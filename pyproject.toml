@@ -1,0 +1,56 @@
+[project]
+name = "echo-monorepo"
+version = "0.3.0"
+description = "Unified Echo AI Runtime & Echo OS Monorepo workspace."
+requires-python = ">=3.11"
+
+[tool.uv]
+required-version = "==0.11.25"
+constraint-dependencies = [
+    "anyio>=4.14.2",
+    "certifi>=2026.10.18",
+    "setuptools>=84.1.0",
+]
+
+[tool.uv.workspace]
+members = [
+    "packages/echo-runtime",
+    "packages/echo-appliance",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = [
+    "packages/echo-appliance/tests/appliance",
+]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+    "--timeout=60",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: end-to-end integration tests",
+    "contract: schema, packaging, and generated-artifact contract tests",
+    "platform: operating-system and filesystem portability tests",
+    "live: tests that require real external services or credentials",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [
+    "packages/echo-runtime/tools/lint/fixtures",
+    "packages/echo-runtime/runtime/sensing/gateway/agent_market_sources",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "N", "SIM", "RET"]
+ignore = [
+    "E501",
+    "N818",
+]
+
+[tool.ruff.format]
+quote-style = "double"

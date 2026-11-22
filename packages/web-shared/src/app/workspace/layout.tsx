@@ -1,0 +1,230 @@
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+
+import { Banner } from "@/components/ui/banner";
+import { AttentionNotifierHost } from "@/components/workspace/attention-notifier-host";
+import {
+  SidebarInset,
+  SidebarProvider,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import {
+  DesktopSidebarState,
+  useDesktopShell,
+} from "@/components/workspace/desktop-shell-context";
+import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
+import { WorkspaceRouteOutlet } from "@/components/workspace/workspace-route-outlet";
+import { useElectronTitleBar } from "@/components/electron-title-bar";
+import {
+  STUB_RESPONSE_EVENT,
+  type StubResponseDetail,
+} from "@/core/api/client";
+import { useEvent } from "@/core/events";
+import { useModuleRouteGuard } from "@/core/modules/use-module-route-guard";
+import { PRIMARY_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
+import { swallow } from "@/core/utils/log";
+import { uuid } from "@/core/utils/uuid";
+import { useWorkspaceShortcuts } from "@/core/shortcuts/use-global-shortcuts";
+import { useI18n } from "@/core/i18n/hooks";
+import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import { useActiveAgentId } from "@/core/agents/active";
+import { workspacePresetForAgent } from "@/core/workspace/workspace-presets";
+import { useWorkbenchAvailabilitySync } from "@/core/workbench/availability";
+import {
+  isKnowledgeApplication,
+  isMainConversationRoute,
+  useConversationReturnRoute,
+} from "@/core/workspace/knowledge-application";
+import { KnowledgeApplicationLayout } from "@/components/workspace/knowledge-application-layout";
+
+const CommandPalette = lazy(() =>
+  import("@/components/workspace/command-palette").then((m) => ({
+    default: m.CommandPalette,
+  })),
+);
+
+function showStubResponseBanner(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.localStorage?.getItem?.("echo.debug.showStubResponses") === "true"
+    );
+  } catch (e) {
+    swallow(e);
+    return false;
+  }
+}
+
+function StubResponseBannerHost() {
+  const { t } = useI18n();
+  const [latest, setLatest] = useState<StubResponseDetail | null>(null);
+  const showStubBanner = showStubResponseBanner();
+
+  useEffect(() => {
+    if (!showStubBanner) return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<StubResponseDetail>).detail;
+      if (!detail?.method || !detail.path) return;
+      setLatest(detail);
+    };
+    window.addEventListener(STUB_RESPONSE_EVENT, handler);
+    return () => window.removeEventListener(STUB_RESPONSE_EVENT, handler);
+  }, [showStubBanner]);
+
+  if (!showStubBanner || !latest) return null;
+
+  return (
+    <div className="border-b bg-background/95 px-3 py-2 backdrop-blur">
+      <Banner
+        tone="warning"
+        title={t.common.stubResponseTitle}
+        onDismiss={() => setLatest(null)}
+        className="rounded-lg"
+      >
+        {t.common.stubResponseDescription(latest.method, latest.path)}
+      </Banner>
+    </div>
+  );
+}
+
+function DesktopSidebarBridge() {
+  const { toggleSidebar } = useSidebar();
+  useEffect(() => {
+    const toggle = () => toggleSidebar();
+    window.addEventListener("echo:desktop-sidebar", toggle);
+    return () => window.removeEventListener("echo:desktop-sidebar", toggle);
+  }, [toggleSidebar]);
+  return null;
+}
+
+export default function WorkspaceLayout() {
+  const { pathname } = useLocation();
+  const conversationReturn = useConversationReturnRoute();
+  const conversationNavigation = isMainConversationRoute(pathname);
+  const framed = useDesktopShell();
+  const desktopSidebar = useContext(DesktopSidebarState);
+  const { titleBarHeight, contentTopInset, controlsSafeInset } =
+    useElectronTitleBar();
+  // The shell reserves the title row once, including pages without a header.
+  const titleBarReserve = "0px";
+  const navigate = useNavigate();
+  const activeAgentId = useActiveAgentId() ?? "general";
+  const personaThemeId = workspacePresetForAgent(activeAgentId).themeId;
+  const [searchParams] = useSearchParams();
+  const embeddedDesignChat = searchParams.get("embedded") === "design";
+  const embeddedApp = searchParams.get("embedded") === "app";
+  const embeddedWorkspace = embeddedDesignChat || embeddedApp;
+  useWorkspaceShortcuts();
+  useWorkbenchAvailabilitySync();
+  // A hidden module's route must also be unreachable by URL, not just absent
+  // from the sidebar.
+  useModuleRouteGuard(PRIMARY_WORKSPACE_ROUTE);
+  useEvent(
+    "task:new",
+    (taskIdentity) => {
+      const taskNonce = uuid();
+      void navigate(
+        taskWorkspaceRoute({
+          agentId: taskIdentity?.agentId,
+          workspacePath: taskIdentity?.workspacePath,
+        }),
+        {
+          state: {
+            taskNonce,
+            workspacePath: taskIdentity?.workspacePath,
+          },
+        },
+      );
+    },
+    [navigate],
+  );
+  if (isKnowledgeApplication(pathname) && !embeddedWorkspace) {
+    return (
+      <SidebarProvider
+        className={`workspace-shell ${framed ? "h-full min-h-0" : "h-screen"} overflow-hidden`}
+        defaultOpen={false}
+        style={!framed ? { paddingTop: contentTopInset } : undefined}
+      >
+        <AttentionNotifierHost />
+        <KnowledgeApplicationLayout returnTo={conversationReturn}>
+          <WorkspaceRouteOutlet />
+        </KnowledgeApplicationLayout>
+        {!framed && (
+          <Suspense fallback={null}>
+            <CommandPalette />
+          </Suspense>
+        )}
+      </SidebarProvider>
+    );
+  }
+  return (
+    <Fragment>
+      {embeddedWorkspace ? (
+        <SidebarProvider
+          data-persona-theme={personaThemeId}
+          className="persona-shell workspace-shell h-screen overflow-hidden bg-background"
+          defaultOpen={false}
+          style={
+            titleBarHeight > 0 && embeddedApp
+              ? ({
+                  paddingTop: contentTopInset,
+                  "--window-content-top-inset": contentTopInset,
+                  "--window-controls-safe-inset": controlsSafeInset,
+                } as React.CSSProperties)
+              : undefined
+          }
+        >
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <WorkspaceRouteOutlet />
+          </div>
+        </SidebarProvider>
+      ) : (
+        <>
+          {/* Before the sidebar and pages so it subscribes to run-status
+              events ahead of their first publish. */}
+          <AttentionNotifierHost />
+          <SidebarProvider
+            data-persona-theme={personaThemeId}
+            className={`persona-shell workspace-shell ${framed ? "h-full min-h-0" : "h-screen"} overflow-hidden`}
+            defaultOpen
+            open={
+              framed && !conversationNavigation ? false : desktopSidebar?.open
+            }
+            onOpenChange={
+              framed && !conversationNavigation
+                ? () => {}
+                : desktopSidebar?.setOpen
+            }
+            style={
+              titleBarHeight > 0 && !framed
+                ? ({
+                    paddingTop: contentTopInset,
+                    "--window-content-top-inset": contentTopInset,
+                    "--window-controls-safe-inset": controlsSafeInset,
+                    "--window-titlebar-reserve": titleBarReserve,
+                  } as React.CSSProperties)
+                : undefined
+            }
+          >
+            {conversationNavigation && <DesktopSidebarBridge />}
+            <WorkspaceSidebar />
+            <SidebarInset className="relative z-[1] flex min-w-0 flex-col overflow-hidden">
+              <StubResponseBannerHost />
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+                <WorkspaceRouteOutlet />
+              </div>
+            </SidebarInset>
+          </SidebarProvider>
+          <Suspense fallback={null}>{!framed && <CommandPalette />}</Suspense>
+        </>
+      )}
+    </Fragment>
+  );
+}

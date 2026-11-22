@@ -1,0 +1,63 @@
+/* Echo app icons (core/icons/echo-app-icons.tsx): macOS 26 style colourful
+   glass icons with original artwork, shared by the Dock, Launchpad,
+   Spotlight, desktop shortcuts and intent chips. Each SVG draws its own
+   background, so the tile itself is only the squircle mask and the shadow. */
+:root {
+  --echo-glass-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Consumed by the icon block at the end of macos-desktop.css. */
+  --echo-glass-plate-fill: transparent;
+  --echo-glass-plate-blur: none;
+  --echo-glass-plate-shadow:
+    0 0.5px 1px rgb(0 0 0 / 0.12), 0 2px 4px -1px rgb(0 0 0 / 0.14),
+    0 8px 16px -8px rgb(0 0 0 / 0.4);
+  --echo-glass-symbol-shadow: none;
+}
+
+.macos-desktop-root .mac-app-icon.echo-app-tile[data-icon-source="glass"] {
+  border-radius: 22.5% !important;
+  corner-shape: squircle;
+}
+
+.macos-desktop-root
+  .mac-app-icon.echo-app-tile[data-icon-source="glass"]
+  .mac-app-icon-art-svg {
+  position: relative;
+  z-index: 3;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit;
+}
+
+/* Dock utilities: Downloads is a squircle app tile, Trash a free object. */
+.mac-dock-glass-plate[data-plate-kind] {
+  display: block;
+  background: none !important;
+}
+
+.mac-dock-glass-plate[data-plate-kind="squircle"] {
+  border-radius: 22.5%;
+  corner-shape: squircle;
+  box-shadow: var(--echo-glass-plate-shadow);
+}
+
+.mac-dock-glass-plate[data-plate-kind="object"] {
+  overflow: visible;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.mac-dock-glass-plate[data-plate-kind] > svg.mac-dock-app-svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: visible;
+}
+
+.mac-dock-glass-plate[data-plate-kind="squircle"] > svg.mac-dock-app-svg {
+  filter: none !important;
+}
+
+.mac-dock-glass-plate[data-plate-kind="object"] > svg.mac-dock-app-svg {
+  filter: none !important;
+}

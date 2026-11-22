@@ -1,0 +1,1178 @@
+/* The shelf artwork continues under the first row, as it does on tvOS. */
+.echo-tv:has(.tv-home) {
+  --tv-tray-inset: 2.2vw;
+  --tv-tray-pad: 2vw;
+  --tv-card-gap: 2.5vw;
+  --tv-home-columns: 6;
+  --tv-row-gap: 1.82vw;
+  --tv-grid-inset: calc(var(--tv-tray-inset) + var(--tv-tray-pad));
+  --tv-card-radius: clamp(9px, 1.55vw, 52px);
+}
+.echo-tv:not(:has(.tv-home))::before {
+  background-image: linear-gradient(#102331ce, #102331e6), var(--tv-wallpaper);
+}
+.echo-tv:has(.tv-home) .tv-header {
+  position: fixed;
+  inset: max(12px, 4.4vh) var(--tv-tray-inset) auto auto;
+  min-height: 0;
+  z-index: 20;
+  margin: 0;
+}
+.echo-tv:has(.tv-home) .tv-brand {
+  display: none;
+}
+/* Liquid Glass capsules (clock/mode/settings pill and the "向上全屏" hint):
+   a thin translucent body that brightens what is behind it, a bright
+   specular rim, and a soft inner glow that reads as refraction. */
+.echo-tv:has(.tv-home) .tv-header-end,
+.echo-tv .tv-home .tv-shelf-expand {
+  --tv-lg-rim: linear-gradient(
+    160deg,
+    rgb(255 255 255 / 0.95),
+    rgb(255 255 255 / 0.22) 28%,
+    rgb(255 255 255 / 0.06) 52%,
+    rgb(255 255 255 / 0.28) 78%,
+    rgb(255 255 255 / 0.8)
+  );
+  isolation: isolate;
+  border: 1px solid transparent;
+  background:
+    radial-gradient(
+      130% 120% at 50% -30%,
+      rgb(255 255 255 / 0.3),
+      transparent 58%
+    ),
+    radial-gradient(
+      90% 80% at 50% 130%,
+      rgb(255 255 255 / 0.16),
+      transparent 62%
+    ),
+    linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.03)),
+    rgb(16 24 36 / 0.16);
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0.5px rgb(255 255 255 / 0.7),
+    inset 0 -1px 0.5px rgb(255 255 255 / 0.22),
+    inset 0 0 0.9em rgb(255 255 255 / 0.1),
+    inset 0 -0.45em 0.9em -0.5em rgb(180 210 255 / 0.18),
+    0 0.45em 1.6em rgb(0 0 0 / 0.24),
+    0 0.08em 0.25em rgb(0 0 0 / 0.16);
+  backdrop-filter: blur(14px) saturate(185%) brightness(1.08);
+  -webkit-backdrop-filter: blur(14px) saturate(185%) brightness(1.08);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .echo-tv:has(.tv-home) .tv-header-end::before,
+  .echo-tv .tv-home .tv-shelf-expand::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    padding: 1px;
+    border-radius: inherit;
+    background: var(--tv-lg-rim);
+    pointer-events: none;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+}
+.echo-tv:has(.tv-home) .tv-header-end {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.32em;
+  padding: 0.22em 0.28em 0.22em 0.82em;
+  border-radius: 3em;
+  font-size: 0.84em;
+}
+.echo-tv:has(.tv-home) .tv-header-end time {
+  padding-right: 0.22em;
+  font-weight: 600;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.echo-tv:has(.tv-home) .tv-header-end button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 2.12em;
+  height: 2.12em;
+  min-height: 0;
+  color: #fff;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 0.35);
+  transition:
+    background 180ms ease,
+    color 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.echo-tv:has(.tv-home) .tv-header-end button:hover {
+  background: rgb(255 255 255 / 0.24);
+}
+.echo-tv:has(.tv-home) .tv-header-end .tv-switch-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  width: auto;
+  padding: 0 0.82em;
+  border-radius: 999px;
+  font-size: 0.92em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.echo-tv:has(.tv-home) .tv-header-end .tv-switch-mode svg {
+  width: 1.05em;
+  height: 1.05em;
+  flex-shrink: 0;
+}
+.echo-tv:has(.tv-home) .tv-header-end button:focus-visible {
+  background: #fff;
+  color: #16191d;
+  text-shadow: none;
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.tv-continue h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.echo-tv:has(.tv-home[data-preview-expanded="true"]) .tv-header {
+  visibility: hidden;
+}
+
+.tv-home {
+  position: relative;
+  isolation: isolate;
+  min-height: 100svh;
+  padding-bottom: max(22px, 4.5vh);
+  overflow: clip;
+  background: #10161d;
+}
+/* Top-shelf scenes (rendered by <ShelfScenes>). Each scene layer carries the
+   sharp artwork, fading out towards the rows, over a blurred continuation of
+   the same picture behind the second row, so there is never a horizontal
+   seam. The newest layer fades in over the previous one (~400 ms). */
+.tv-shelf-scenes {
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tv-shelf-scene {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  /* Leaving scenes stay opaque underneath until the new one has covered them. */
+  transition: opacity 240ms linear 560ms;
+}
+.tv-shelf-scene[data-active] {
+  opacity: 1;
+  transition: opacity 420ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+@starting-style {
+  .tv-shelf-scene[data-active] {
+    opacity: 0;
+  }
+}
+.tv-shelf-scene::before,
+.tv-shelf-scene::after {
+  content: "";
+  position: absolute;
+  background: #1c2c38 var(--scene-art, var(--tv-wallpaper)) center / cover
+    no-repeat;
+}
+.tv-shelf-scene::before {
+  inset: -6%;
+  background-position: center 72%;
+  filter: blur(44px) saturate(1.25) brightness(0.62);
+}
+.tv-shelf-scene::after {
+  inset: 0 0 auto;
+  height: 100svh;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 58%,
+    transparent 98%
+  );
+  mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 98%);
+}
+.tv-shelf-scene[data-scene="echo"]::after {
+  background-position: 82% center;
+}
+.tv-shelf-scene:is(
+    [data-scene="library"],
+    [data-scene="search"],
+    [data-scene="file"],
+    [data-scene="wallpaper"],
+    [data-scene="device"],
+    [data-scene="sources"],
+    [data-scene="plugins"]
+  )::after {
+  background-position: 62% 38%;
+}
+.tv-home[data-preview-expanded="true"] .tv-shelf-scene::after {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.tv-top-shelf {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  height: 72.5svh;
+  min-height: 11.5em;
+}
+.tv-top-shelf::after,
+.tv-home .tv-shelf-media {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: max(100svh, 100%);
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 58%,
+    transparent 98%
+  );
+  mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 98%);
+}
+.tv-home .tv-shelf-media {
+  z-index: -2;
+  object-fit: cover;
+  object-position: center;
+}
+.tv-home[data-preview-expanded="true"] .tv-top-shelf::after,
+.tv-home[data-preview-expanded="true"] .tv-shelf-media {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.tv-top-shelf::after {
+  z-index: -1;
+  content: "";
+  background:
+    linear-gradient(112deg, #050d16a6, #06101a3d 34%, transparent 58%),
+    linear-gradient(0deg, transparent 0%, #0a101833 26%, transparent 58%);
+}
+.echo-tv .tv-home {
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI Variable Display",
+    "Segoe UI",
+    "PingFang SC",
+    "Noto Sans CJK SC",
+    "Microsoft YaHei",
+    sans-serif;
+}
+/* tvOS hierarchy: a bold display title, a lighter secondary line. */
+.echo-tv .tv-home .tv-shelf-copy,
+.echo-tv[data-wallpaper] .tv-home .tv-shelf-copy {
+  color: #fff;
+  width: 72%;
+  padding: max(1.1em, 6.5vh) 0 0 var(--tv-grid-inset);
+  text-shadow:
+    0 0.03em 0.12em rgb(0 0 0 / 0.28),
+    0 0.05em 0.6em rgb(0 0 0 / 0.32);
+}
+.echo-tv .tv-home .tv-shelf-copy h1,
+.echo-tv[data-wallpaper] .tv-home .tv-shelf-copy h1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: clamp(2.25em, 5.2vw, 4.1em);
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.06;
+  text-wrap: balance;
+  text-shadow: inherit;
+  animation: tv-shelf-copy-in 460ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes tv-shelf-copy-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.22em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .echo-tv .tv-home .tv-shelf-copy :is(h1, .tv-shelf-description) {
+    animation: none;
+  }
+}
+.echo-tv[data-reduce-motion="true"]
+  .tv-home
+  .tv-shelf-copy
+  :is(h1, .tv-shelf-description) {
+  animation: none;
+}
+.tv-home[data-selected-app="echo"][data-shelf-kind="app"] .tv-shelf-title {
+  letter-spacing: -0.06em;
+  font-weight: 720;
+}
+.tv-shelf-kicker,
+.tv-home .tv-shelf-action {
+  display: none;
+}
+.echo-tv .tv-home .tv-shelf-description,
+.echo-tv[data-wallpaper] .tv-home .tv-shelf-description {
+  max-width: 30em;
+  margin: 0.6em 0 0;
+  color: rgb(255 255 255 / 0.8);
+  font-size: clamp(0.95em, 1.3vw, 1.18em);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.005em;
+  text-shadow: inherit;
+  animation: tv-shelf-copy-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms both;
+}
+.echo-tv .tv-home .tv-shelf-description:empty {
+  display: none;
+}
+.echo-tv .tv-home .tv-shelf-expand {
+  position: absolute;
+  left: 50%;
+  bottom: 0.37em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12em;
+  min-height: 0;
+  padding: 0.28em 0.95em;
+  transform: translateX(-50%);
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  border-radius: 999px;
+  transition:
+    opacity 420ms ease,
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms ease,
+    color 200ms ease;
+}
+.echo-tv .tv-home .tv-shelf-expand:hover {
+  background-color: rgb(255 255 255 / 0.14);
+  transform: translateX(-50%) translateY(-2px) scale(1.03);
+}
+.echo-tv .tv-home .tv-shelf-expand svg {
+  width: 1.3em;
+  height: 0.8em;
+  stroke-width: 3;
+}
+.echo-tv .tv-home .tv-shelf-expand:focus-visible {
+  background: #f6f6f7;
+  color: #1d1d21;
+  text-shadow: none;
+  transform: translateX(-50%) scale(1.06);
+}
+.tv-home[data-preview-expanded="true"] {
+  padding-bottom: 0;
+}
+.tv-home[data-preview-expanded="true"] .tv-top-shelf {
+  height: 100svh;
+  min-height: 100svh;
+  align-items: flex-end;
+}
+.echo-tv .tv-home[data-preview-expanded="true"] .tv-shelf-copy {
+  width: min(79%, 53em);
+  padding: 0 0 9vh var(--tv-grid-inset);
+}
+.tv-home[data-preview-expanded="true"] .tv-top-shelf::after {
+  background: linear-gradient(0deg, #08101bda, #10151c28 62%, transparent);
+}
+.tv-home[data-preview-expanded="true"]
+  :is(.tv-shelf-kicker, .tv-shelf-description) {
+  display: block;
+}
+.tv-shelf-kicker {
+  margin-bottom: 0.65em;
+  font-weight: 650;
+}
+.echo-tv .tv-home[data-preview-expanded="true"] .tv-shelf-action,
+.echo-tv .tv-home .tv-preview-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5em;
+  margin-top: 1.2em;
+  border-radius: 3em;
+  background: #191c23a8;
+  color: #fff;
+}
+.echo-tv .tv-home .tv-preview-back {
+  position: absolute;
+  top: 4.4vh;
+  left: var(--tv-grid-inset);
+  margin: 0;
+}
+.echo-tv .tv-home :is(.tv-shelf-action, .tv-preview-back):focus {
+  background: #fff;
+  color: #202127;
+  box-shadow: 0 0.35em 1em #0005;
+}
+/* No tray: like tvOS, the first row floats directly over the top shelf. */
+.echo-tv .tv-home .tv-launcher,
+.echo-tv[data-wallpaper] .tv-home .tv-launcher {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--tv-home-columns), minmax(0, 1fr));
+  align-items: start;
+  gap: max(var(--tv-card-gap), 2.4em) var(--tv-card-gap);
+  margin-inline: var(--tv-tray-inset);
+  padding: var(--tv-tray-pad) var(--tv-tray-pad) max(var(--tv-tray-pad), 2.3em);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.tv-home .tv-launcher::after {
+  display: none;
+}
+
+/* tvOS focus engine. Unfocused tiles stay flat; the focused tile lifts with
+   a deep soft shadow. With a pointer it tilts toward the pointer while a
+   specular sheen follows it and the artwork counter-shifts (parallax), all
+   driven by CSS variables written by home.tsx. With a remote it shows a slow
+   idle sheen instead. */
+.echo-tv .tv-home :is(.tv-launcher-app, .tv-shortcut) {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tv-card-radius);
+  background: none;
+  box-shadow: none;
+  color: #fff;
+  transform: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.echo-tv .tv-home :is(.tv-launcher-app, .tv-shortcut):is(:hover, :focus) {
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  color: #fff;
+  transform: none;
+}
+.echo-tv .tv-home :is(.tv-launcher-app, .tv-shortcut):focus {
+  z-index: 3;
+}
+.echo-tv .tv-home .tv-shortcut {
+  scroll-margin-block: 0.55em;
+}
+.echo-tv .tv-home :is(.tv-app-tile, .tv-shortcut-art) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 5 / 3;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--tv-card-radius);
+  background: linear-gradient(
+    158deg,
+    var(--art-top, #5d7286),
+    var(--art-base, #2c3b4b)
+  );
+  box-shadow: 0 0.14em 0.4em rgb(0 0 0 / 0.3);
+  transform-origin: 50% 55%;
+  backface-visibility: hidden;
+  transition:
+    transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.echo-tv
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut):focus
+  :is(.tv-app-tile, .tv-shortcut-art) {
+  box-shadow:
+    0 1.05em 1.8em -0.45em rgb(0 0 0 / 0.62),
+    0 0.3em 0.7em -0.15em rgb(0 0 0 / 0.38);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .echo-tv:not([data-reduce-motion="true"])
+    .tv-home
+    :is(.tv-launcher-app, .tv-shortcut):focus
+    :is(.tv-app-tile, .tv-shortcut-art) {
+    transform: perspective(36vw) translate3d(0, -0.16em, 0)
+      scale(var(--tv-focus-scale, 1.1))
+      rotateX(calc(var(--tv-tilt-x, 0) * 1deg))
+      rotateY(calc(var(--tv-tilt-y, 0) * 1deg));
+  }
+  /* Follow the pointer closely; the lift itself keeps its softer curve. */
+  .echo-tv:not([data-reduce-motion="true"])
+    .tv-home
+    :is(.tv-launcher-app, .tv-shortcut)[data-pointer]:focus
+    :is(.tv-app-tile, .tv-shortcut-art) {
+    transition:
+      transform 170ms cubic-bezier(0.25, 0.8, 0.3, 1),
+      box-shadow 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+/* Specular sheen layer, above the artwork and its rim. */
+.echo-tv .tv-home :is(.tv-app-tile, .tv-shortcut-art)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--tv-sheen-x, 50%) var(--tv-sheen-y, 0%),
+    rgb(255 255 255 / 0.36),
+    rgb(255 255 255 / 0.1) 26%,
+    transparent 58%
+  );
+  box-shadow:
+    inset 0 1px 0.5px rgb(255 255 255 / 0.7),
+    inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  transition: opacity 320ms ease;
+}
+.echo-tv
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut):focus
+  :is(.tv-app-tile, .tv-shortcut-art)::after {
+  opacity: 1;
+}
+.echo-tv
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut):focus:not([data-pointer])
+  :is(.tv-app-tile, .tv-shortcut-art)::after {
+  background:
+    linear-gradient(
+        105deg,
+        transparent 38%,
+        rgb(255 255 255 / 0.22) 50%,
+        transparent 62%
+      )
+      no-repeat,
+    radial-gradient(
+      ellipse at var(--tv-light-origin, 50% 0%),
+      rgb(255 255 255 / 0.2),
+      transparent 64%
+    );
+  background-size:
+    300% 100%,
+    100% 100%;
+  background-position:
+    100% 0,
+    0 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .echo-tv:not([data-reduce-motion="true"])
+    .tv-home
+    :is(.tv-launcher-app, .tv-shortcut):focus:not([data-pointer])
+    :is(.tv-app-tile, .tv-shortcut-art)::after {
+    animation: tv-idle-sheen 6.5s cubic-bezier(0.45, 0, 0.25, 1) 0.5s infinite;
+  }
+}
+@keyframes tv-idle-sheen {
+  0% {
+    background-position:
+      100% 0,
+      0 0;
+  }
+  45%,
+  100% {
+    background-position:
+      0% 0,
+      0 0;
+  }
+}
+
+/* tvOS 26 labels: the app name appears under the focused first-row tile
+   only; second-row labels stay visible but dim and brighten on focus. */
+.echo-tv .tv-home .tv-launcher-app::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 0.95em);
+  z-index: 4;
+  max-width: 140%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fff;
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 0.4),
+    0 0 0.8em rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -0.45em);
+  transition:
+    opacity 200ms ease,
+    transform 340ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.echo-tv .tv-home .tv-launcher-app:focus::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+/* Compact below-fold system utilities: understated 16:7 Liquid Glass tiles
+   that stay out of the first 100svh screen and brighten on focus. */
+.tv-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(var(--tv-home-columns), minmax(0, 1fr));
+  gap: 0.65em var(--tv-card-gap);
+  margin: max(var(--tv-row-gap), 2.8vh) calc(var(--tv-grid-inset) + 1px) 0;
+}
+.echo-tv .tv-home .tv-shortcuts > button {
+  opacity: 0.82;
+  transition: opacity 240ms ease;
+}
+.echo-tv .tv-home .tv-shortcuts > button:is(:hover, :focus) {
+  opacity: 1;
+}
+.echo-tv .tv-home .tv-shortcuts > button :is(.tv-shortcut-art, .tv-app-tile) {
+  aspect-ratio: 16 / 7;
+  border-radius: clamp(8px, 1.15vw, 36px);
+}
+.echo-tv .tv-home .tv-shortcut::after {
+  content: attr(data-label);
+  display: block;
+  margin-top: 0.52em;
+  overflow: hidden;
+  font-size: 0.76em;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgb(255 255 255 / 0.56);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
+  transition:
+    color 220ms ease,
+    transform 340ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.echo-tv .tv-home .tv-shortcut:focus::after {
+  color: #fff;
+  transform: translateY(0.32em);
+}
+.tv-shortcut[data-action="search"] {
+  --art-top: #9aa4b6;
+  --art-base: #505a70;
+}
+.tv-shortcut[data-action="file"] {
+  --art-top: #a778dd;
+  --art-base: #7545a8;
+}
+.tv-shortcut[data-action="wallpaper"] {
+  --art-top: #59bba8;
+  --art-base: #277d88;
+}
+.tv-shortcut[data-action="device"] {
+  --art-top: #fe9577;
+  --art-base: #d35c54;
+}
+.tv-shortcut[data-action="sources"] {
+  --art-top: #579fc3;
+  --art-base: #326596;
+}
+.tv-shortcut[data-action="plugins"] {
+  --art-top: #7b8ace;
+  --art-base: #4b5593;
+}
+.echo-tv .tv-shortcut-art > svg {
+  width: 48%;
+  height: 66%;
+  stroke-width: 1.65;
+  filter: drop-shadow(0 0.06em 0.08em #182f4a40);
+}
+.tv-home:has(.tv-shortcut:focus) .tv-shelf-expand {
+  visibility: hidden;
+}
+/* Reduced motion: no lift, tilt, parallax or sheen animation; a clear ring
+   marks focus instead. */
+.echo-tv[data-reduce-motion="true"]
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut):focus
+  :is(.tv-app-tile, .tv-shortcut-art) {
+  transform: none;
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+.echo-tv[data-reduce-motion="true"]
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut),
+.echo-tv[data-reduce-motion="true"]
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut)::after,
+.echo-tv[data-reduce-motion="true"]
+  .tv-home
+  :is(.tv-app-tile, .tv-shortcut-art)::after {
+  transition: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .echo-tv
+    .tv-home
+    :is(.tv-launcher-app, .tv-shortcut):focus
+    :is(.tv-app-tile, .tv-shortcut-art) {
+    transform: none;
+    outline: 3px solid white;
+    outline-offset: 2px;
+  }
+  .echo-tv .tv-home :is(.tv-launcher-app, .tv-shortcut)::after,
+  .echo-tv .tv-home :is(.tv-app-tile, .tv-shortcut-art)::after,
+  .tv-shelf-scene,
+  .tv-shelf-scene[data-active] {
+    transition: none;
+    animation: none;
+  }
+}
+.echo-tv[data-reduce-motion="true"] .tv-shelf-scene {
+  transition: none;
+}
+.tv-continue {
+  position: relative;
+  margin: 1.82vw var(--tv-grid-inset) 0;
+  color: white;
+}
+.tv-resume-list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% - 5 * var(--tv-card-gap)) / 6);
+  gap: var(--tv-card-gap);
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: -0.65em;
+  padding: 0.65em;
+}
+.echo-tv .tv-resume-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.4em;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: white;
+  scroll-margin: 0.65em;
+  border-radius: var(--tv-card-radius);
+}
+.echo-tv .tv-resume-card:is(:hover, :focus) {
+  background: none;
+  color: white;
+  box-shadow: none;
+  transform: none;
+}
+.tv-resume-art {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5/3;
+  overflow: hidden;
+  border-radius: var(--tv-card-radius);
+  color: white;
+  background: linear-gradient(145deg, #916c80, #754b62);
+  box-shadow: 0 2px 7px #0003;
+}
+.tv-resume-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tv-resume-card > span:last-child {
+  display: grid;
+  text-align: center;
+  min-width: 0;
+}
+.tv-resume-card strong,
+.tv-resume-card small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv-resume-card strong {
+  font-size: 0.88em;
+}
+.tv-resume-card small {
+  font-size: 0.75em;
+  color: #dde1e4;
+}
+.echo-tv .tv-resume-card:focus .tv-resume-art {
+  outline: 0.12em solid white;
+  outline-offset: 0.1em;
+  box-shadow: 0 0.35em 0.8em #0007;
+}
+.tv-photo-viewer {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #122331;
+  color: white;
+}
+.tv-photo-viewer header {
+  display: flex;
+  align-items: center;
+  gap: 1.2em;
+  padding: 2.5vh 4.5vw;
+}
+.tv-photo-viewer h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.15em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-photo-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.tv-photo-stage img {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.tv-photo-stage p {
+  grid-area: 1 / 1;
+}
+@media (max-width: 720px), (max-aspect-ratio: 1/1) {
+  .echo-tv:has(.tv-home) {
+    --tv-tray-inset: 3vw;
+    --tv-tray-pad: 2.4vw;
+    --tv-card-gap: 3.2vw;
+    --tv-home-columns: 3;
+  }
+  .tv-top-shelf {
+    height: 55svh;
+  }
+  .tv-resume-list {
+    grid-auto-columns: calc((100% - 2 * var(--tv-card-gap)) / 3);
+  }
+  .echo-tv .tv-home .tv-shelf-copy {
+    padding-top: 4.4em;
+    width: 87%;
+  }
+}
+@media (max-width: 480px) {
+  .echo-tv:has(.tv-home) {
+    --tv-home-columns: 2;
+    --tv-row-gap: 1.1em;
+  }
+  .echo-tv:has(.tv-home) {
+    --tv-focus-scale: 1.075;
+  }
+  .tv-shelf-scene[data-scene="echo"]::after {
+    background-position: 68% center;
+  }
+  .tv-top-shelf {
+    height: 49svh;
+  }
+  .tv-continue {
+    margin-top: 1.1em;
+  }
+  .tv-resume-list {
+    grid-auto-columns: calc((100% - var(--tv-card-gap)) / 2);
+  }
+}
+@media (min-width: 620px) and (max-width: 720px) and (max-height: 640px) and (orientation: landscape) {
+  .echo-tv:has(.tv-home) {
+    --tv-tray-inset: 2.2vw;
+    --tv-tray-pad: 2vw;
+    --tv-card-gap: 2.5vw;
+    --tv-home-columns: 6;
+  }
+  .tv-top-shelf {
+    height: 71svh;
+    min-height: 0;
+  }
+  .echo-tv .tv-home .tv-shelf-copy {
+    padding-top: 4vh;
+    width: 70%;
+  }
+  .tv-resume-list {
+    grid-auto-columns: calc((100% - 5 * var(--tv-card-gap)) / 6);
+  }
+}
+/* Fill the full first 100svh viewport with the single-row floating launcher so
+   Row 2 (.tv-shortcuts) never peeks into the bottom of the living-room screen. */
+@media (min-width: 721px) and (orientation: landscape),
+  (min-width: 620px) and (max-width: 720px) and (max-height: 640px) and (orientation: landscape) {
+  .tv-home[data-preview-expanded="false"] .tv-home-lead {
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+    padding-bottom: max(28px, 4.8vh);
+  }
+  .tv-home[data-preview-expanded="false"] .tv-top-shelf {
+    height: auto;
+    min-height: min(11.5em, 52svh);
+    flex: 1 0 auto;
+  }
+}
+
+/* 4K Ambient Picture Frame Mode: pure, gallery-grade scenery with zero icon
+   clutter until pointer or remote input wakes the single-row rail. */
+.echo-tv
+  .tv-home
+  :is(.tv-launcher, .tv-shortcuts, .tv-continue, .tv-shelf-copy) {
+  transition:
+    opacity 520ms ease,
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.echo-tv:has(.tv-home) .tv-header,
+.tv-top-shelf::after {
+  transition: opacity 520ms ease;
+}
+.echo-tv:has(.tv-home[data-ambient="true"])
+  .tv-header:not(:hover):not(:focus-within) {
+  opacity: 0.42;
+}
+.tv-home[data-ambient="true"] .tv-shelf-scene::after,
+.tv-home[data-ambient="true"] .tv-shelf-media {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.tv-home[data-ambient="true"] .tv-top-shelf::after {
+  opacity: 0;
+}
+.echo-tv
+  .tv-home[data-ambient="true"]
+  :is(.tv-launcher, .tv-shortcuts, .tv-continue, .tv-shelf-copy) {
+  opacity: 0;
+  transform: translate3d(0, 1.8em, 0);
+}
+.echo-tv .tv-home[data-ambient="true"] .tv-shelf-expand {
+  opacity: 0;
+  transform: translate3d(-50%, 1.8em, 0);
+}
+.tv-ambient-whisper {
+  position: fixed;
+  left: 50%;
+  bottom: max(22px, 4.2vh);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  max-width: min(88vw, 48em);
+  padding: 0.38em 1.08em;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.04)),
+    rgb(10 16 26 / 0.42);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.42),
+    0 12px 32px rgb(0 0 0 / 0.32);
+  color: rgb(255 255 255 / 0.94);
+  font-size: clamp(13px, 0.72em, 24px);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-50%, 0.7em, 0);
+  transition:
+    opacity 460ms ease,
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tv-ambient-whisper > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv-ambient-whisper[data-handoff="true"] {
+  border-color: rgb(125 211 252 / 0.48);
+  background:
+    linear-gradient(180deg, rgb(125 211 252 / 0.22), rgb(56 189 248 / 0.06)),
+    rgb(10 22 38 / 0.58);
+}
+.tv-home[data-ambient="true"] .tv-ambient-whisper,
+.tv-home .tv-ambient-whisper[data-handoff="true"] {
+  opacity: 0.88;
+  transform: translate3d(-50%, 0, 0);
+}
+.tv-ambient-dot {
+  width: 0.46em;
+  height: 0.46em;
+  border-radius: 50%;
+  background: #91e8be;
+  box-shadow: 0 0 10px rgb(145 232 190 / 0.8);
+  animation: tv-ambient-pulse 3.6s ease-in-out infinite;
+}
+@keyframes tv-ambient-pulse {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .echo-tv
+    .tv-home
+    :is(.tv-launcher, .tv-shortcuts, .tv-continue, .tv-shelf-copy),
+  .tv-ambient-whisper,
+  .tv-ambient-dot {
+    transition: none;
+    animation: none;
+  }
+  .echo-tv
+    .tv-home[data-ambient="true"]
+    :is(.tv-launcher, .tv-shortcuts, .tv-continue, .tv-shelf-copy) {
+    transform: none;
+  }
+  .echo-tv .tv-home[data-ambient="true"] .tv-shelf-expand,
+  .tv-ambient-whisper {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .tv-ambient-whisper {
+    background: #242932;
+    border-color: rgb(255 255 255 / 0.45);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .echo-tv:has(.tv-home) .tv-header-end,
+  .echo-tv .tv-home .tv-shelf-expand {
+    background: #242932;
+    border-color: rgb(255 255 255 / 0.4);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 0.3em 1em rgb(0 0 0 / 0.3);
+  }
+  .echo-tv:has(.tv-home) .tv-header-end::before,
+  .echo-tv .tv-home .tv-shelf-expand::before {
+    display: none;
+  }
+  .echo-tv .tv-home .tv-shelf-title,
+  .echo-tv .tv-home .tv-shelf-description,
+  .echo-tv .tv-home .tv-launcher-app::after {
+    background: #10151a;
+    width: fit-content;
+  }
+  .echo-tv .tv-home .tv-launcher-app::after {
+    padding: 0.1em 0.5em;
+    border-radius: 0.4em;
+  }
+  .echo-tv .tv-home .tv-shortcut::after {
+    color: rgb(255 255 255 / 0.88);
+  }
+}
+@media (forced-colors: active) {
+  .tv-shelf-scenes,
+  .tv-top-shelf::after,
+  .tv-shelf-media,
+  .echo-tv .tv-home :is(.tv-app-tile, .tv-shortcut-art)::after,
+  .echo-tv:has(.tv-home) .tv-header-end::before,
+  .echo-tv .tv-home .tv-shelf-expand::before {
+    display: none;
+  }
+  .tv-home,
+  .echo-tv:has(.tv-home) .tv-header-end,
+  .echo-tv .tv-home .tv-shelf-copy,
+  .echo-tv .tv-home .tv-shelf-description {
+    color: CanvasText;
+    background: Canvas;
+  }
+  .echo-tv .tv-home :is(.tv-app-tile, .tv-shortcut-art) {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+  .echo-tv .tv-home :is(.tv-launcher-app, .tv-shortcut)::after {
+    color: CanvasText;
+    text-shadow: none;
+  }
+  .echo-tv .tv-home button:focus,
+  .echo-tv
+    .tv-home
+    :is(.tv-launcher-app, .tv-shortcut):focus
+    :is(.tv-app-tile, .tv-shortcut-art),
+  .echo-tv .tv-resume-card:focus .tv-resume-art {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+.echo-tv .tv-organize {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  background: #07111bc9;
+  backdrop-filter: blur(20px);
+}
+.tv-organize-panel {
+  background: #202e3a;
+  border: 1px solid #ffffff36;
+  border-radius: 1em;
+  box-shadow: 0 0.6em 3em #0005;
+  padding: 1.3em;
+  width: min(26em, 90vw);
+  display: grid;
+  gap: 0.4em;
+  max-height: 88svh;
+  overflow: auto;
+}
+.tv-organize-panel h2 {
+  margin: 0 0 0.4em;
+  font-size: 1.35em;
+}
+.tv-organize-panel :is(input, button) {
+  min-height: 2.6em;
+  padding: 0.4em 0.8em;
+}
+.tv-folder-panel {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.tv-folder-panel h2 {
+  grid-column: 1/-1;
+}
+.tv-home :is(.tv-launcher, .tv-shortcuts, .tv-top-shelf) {
+  touch-action: none;
+}

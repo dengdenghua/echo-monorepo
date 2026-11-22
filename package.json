@@ -1,0 +1,30 @@
+{
+  "name": "echo-monorepo",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Unified Echo AI Runtime & Echo OS Monorepo",
+  "packageManager": "pnpm@10.26.2",
+  "scripts": {
+    "dev:os": "pnpm --filter @echo/os-desktop dev",
+    "dev:ai": "pnpm --filter @echo/ai-web dev",
+    "typecheck:os": "pnpm --filter @echo/os-desktop run typecheck",
+    "typecheck:ai": "pnpm --filter @echo/ai-web run typecheck",
+    "typecheck": "pnpm typecheck:os && pnpm typecheck:ai",
+    "build:os": "pnpm --filter @echo/os-desktop run build",
+    "build:ai": "pnpm --filter @echo/ai-web run build",
+    "build": "pnpm build:os && pnpm build:ai",
+    "test:os": "pnpm --filter @echo/os-desktop exec vitest run src/appliance/intent-desktop-surface.test.tsx src/appliance/ambient-memory-sentinel-sheet.test.tsx src/appliance/dock.test.tsx src/appliance/macos-shell.test.tsx src/app/tv ../../packages/web-shared/src/core/ambient/ambient-os.test.ts",
+    "test:ai": "pnpm --filter @echo/ai-web exec vitest run",
+    "audit:convergence": "E:/AGENT/echo-os/.venv/Scripts/python.exe scripts/convergence_audit.py --verify-monorepo"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp"
+    ],
+    "overrides": {
+      "d3": "7.9.0",
+      "d3-selection": "3.0.0"
+    }
+  }
+}

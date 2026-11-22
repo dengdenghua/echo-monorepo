@@ -1,0 +1,446 @@
+{
+  "generated_at": "2026-11-22T06:18:38.378330+00:00",
+  "sources": {
+    "echo_ai": "E:\\AGENT\\echo-ai",
+    "echo_os": "E:\\AGENT\\echo-os"
+  },
+  "totals": {
+    "echo_os_tracked": 9356,
+    "echo_ai_tracked": 11589,
+    "shared_paths": 5593,
+    "shared_identical": 2942,
+    "shared_diverged": 2651,
+    "echo_os_only": 3763,
+    "echo_ai_only": 5996
+  },
+  "runtime": {
+    "common": 2456,
+    "identical": 1771,
+    "format_only": 23,
+    "non_py_diff": 14,
+    "ast_ai_newer": 276,
+    "ast_os_newer": 44,
+    "ast_both_recent": 328,
+    "os_only_total": 721,
+    "os_only_all_skills_redundant": 668,
+    "os_only_core_additions": 53,
+    "ai_only_total": 437,
+    "os_only_core_files": [
+      "runtime/adapters/integrations/local_auth/desktop_owner.py",
+      "runtime/adapters/integrations/local_auth/passwords.py",
+      "runtime/core/cerebrum/react_approval_checkpoint.py",
+      "runtime/execution/agent_policy.py",
+      "runtime/execution/agents/context_contracts.py",
+      "runtime/execution/codex_backend/timeouts.py",
+      "runtime/execution/misc/document_extraction.py",
+      "runtime/execution/misc/document_process_limits.py",
+      "runtime/execution/misc/document_worker.py",
+      "runtime/execution/misc/notebook_extractor.py",
+      "runtime/execution/parallel_agents/_batch_host.py",
+      "runtime/execution/suckers/resource_refs.py",
+      "runtime/execution/suckers/work_computer_skills.py",
+      "runtime/execution/tool_engine/_native_tool_approval.py",
+      "runtime/memory/hemolymph/_image_index_builder.py",
+      "runtime/memory/hemolymph/_image_index_state.py",
+      "runtime/memory/hemolymph/_image_model_runtime.py",
+      "runtime/memory/hemolymph/_image_prototype_identity.py",
+      "runtime/memory/runtime_state/_file_rollback_io.py",
+      "runtime/platform/observability/crash_reporter.py",
+      "runtime/platform/plugins/bundled/clip_studio/readiness.py",
+      "runtime/platform/process/task_execution.py",
+      "runtime/platform/resource_identity.py",
+      "runtime/platform/system_memory.py",
+      "runtime/platform/ui/_app_reset.py",
+      "runtime/platform/work_computer.py",
+      "runtime/projectos/cowork_bridge.py",
+      "runtime/safety/privacy.py",
+      "runtime/safety/storage_privacy.py",
+      "runtime/sensing/gateway/_agents_endpoints_local_partners.py",
+      "runtime/sensing/gateway/_config_endpoints_local_setup.py",
+      "runtime/sensing/gateway/_fs_router_content.py",
+      "runtime/sensing/gateway/_observability_crashes.py",
+      "runtime/sensing/gateway/_observability_rollback_scope.py",
+      "runtime/sensing/gateway/agent_market_sources/hardware-startup/agent-plugins/patent-fto-screener/skills/claim-extract/SKILL.md",
+      "runtime/sensing/gateway/agent_market_sources/hardware-startup/agent-plugins/patent-fto-screener/skills/fto-compare/SKILL.md",
+      "runtime/sensing/gateway/agent_market_sources/hardware-startup/agent-plugins/patent-fto-screener/skills/patent-import-xlsx/SKILL.md",
+      "runtime/sensing/gateway/agent_market_sources/hardware-startup/agent-plugins/patent-fto-screener/skills/patent-risk-register/SKILL.md",
+      "runtime/sensing/gateway/agent_market_sources/hardware-startup/agent-plugins/patent-fto-screener/skills/patent-search/SKILL.md",
+      "runtime/sensing/gateway/agents_local_partner.py",
+      "runtime/sensing/gateway/organizations_router.py",
+      "runtime/sensing/gateway/realtime_execution_evidence.py",
+      "runtime/sensing/gateway/work_computer_router.py",
+      "runtime/sensing/model_router/local_ai_deployment.py",
+      "runtime/sensing/model_router/local_model_setup.py",
+      "runtime/sensing/model_router/managed_ollama.py",
+      "runtime/sensing/model_router/managed_rknn.py",
+      "runtime/storage/__init__.py",
+      "runtime/storage/desktop_provider.py",
+      "runtime/storage/service.py",
+      "runtime/storage/text_documents.py",
+      "runtime/tentacle/dashboard_support.py",
+      "runtime/workspace/cowork_bridge.py"
+    ],
+    "os_newer_files": [
+      "runtime/__init__.py",
+      "runtime/cloud_edge/shares.py",
+      "runtime/core/cerebrum/ai_mode.py",
+      "runtime/core/cerebrum/leader.py",
+      "runtime/core/cerebrum/turn_complexity.py",
+      "runtime/execution/codex_backend/_config_validation.py",
+      "runtime/execution/codex_backend/approvals.py",
+      "runtime/execution/codex_backend/responses_proxy.py",
+      "runtime/execution/codex_backend/types.py",
+      "runtime/execution/codex_backend/upstream_update.py",
+      "runtime/execution/engines.py",
+      "runtime/execution/model_services.py",
+      "runtime/execution/request.py",
+      "runtime/execution/suckers/agent_meta_skills.py",
+      "runtime/execution/suckers/fs_search_skills.py",
+      "runtime/memory/hemolymph/image_semantic_index.py",
+      "runtime/memory/threads/_replay.py",
+      "runtime/platform/config/schema.py",
+      "runtime/platform/observability/redactor.py",
+      "runtime/platform/plugins/bundled/mx2025_viewer/cloud_sync.py",
+      "runtime/platform/plugins/marketplace_package.py",
+      "runtime/platform/reach/channels/rss.py",
+      "runtime/platform/ui/_app_routers.py",
+      "runtime/platform/ui/_app_setup.py",
+      "runtime/platform/ui/_chat_page_js_login.py",
+      "runtime/platform/ui/app.py",
+      "runtime/platform/ui/reach_router.py",
+      "runtime/safety/auth/path_denylist.py",
+      "runtime/safety/auth/path_guard.py",
+      "runtime/safety/sandboxing/sandbox.py",
+      "runtime/sensing/gateway/_config_endpoints.py",
+      "runtime/sensing/gateway/_cowork_group_models.py",
+      "runtime/sensing/gateway/_team_stream_group_fanout.py",
+      "runtime/sensing/gateway/asset_registry_router.py",
+      "runtime/sensing/gateway/realtime_engine_history.py",
+      "runtime/sensing/gateway/realtime_execution.py",
+      "runtime/sensing/gateway/realtime_execution_context.py",
+      "runtime/sensing/gateway/realtime_thread_ops.py",
+      "runtime/sensing/gateway/realtime_turn_input.py",
+      "runtime/sensing/gateway/realtime_turn_outcome.py",
+      "runtime/sensing/gateway/task_runs_router.py",
+      "runtime/sensing/gateway/thread_share_store.py",
+      "runtime/sensing/model_router/openai_router.py",
+      "runtime/tentacle/mobile/apks/version.py"
+    ],
+    "both_recent_top_subpkgs": [
+      [
+        "runtime/sensing/gateway",
+        64
+      ],
+      [
+        "runtime/execution/suckers",
+        29
+      ],
+      [
+        "runtime/core/cerebrum",
+        27
+      ],
+      [
+        "runtime/platform/plugins",
+        16
+      ],
+      [
+        "runtime/platform/ui",
+        15
+      ],
+      [
+        "runtime/memory/cowork",
+        11
+      ],
+      [
+        "runtime/execution/codex_backend",
+        10
+      ],
+      [
+        "runtime/execution/tool_engine",
+        9
+      ],
+      [
+        "runtime/sensing/model_router",
+        9
+      ],
+      [
+        "runtime/execution/misc",
+        7
+      ],
+      [
+        "runtime/platform/process",
+        7
+      ],
+      [
+        "runtime/safety/evolution",
+        7
+      ],
+      [
+        "runtime/execution/parallel_agents",
+        6
+      ],
+      [
+        "runtime/execution/subagents",
+        6
+      ],
+      [
+        "runtime/adapters/channels",
+        5
+      ]
+    ],
+    "ai_newer_top_subpkgs": [
+      [
+        "runtime/sensing/gateway",
+        72
+      ],
+      [
+        "runtime/execution/suckers",
+        24
+      ],
+      [
+        "runtime/adapters/channels",
+        14
+      ],
+      [
+        "runtime/core/cerebrum",
+        13
+      ],
+      [
+        "runtime/platform/plugins",
+        11
+      ],
+      [
+        "runtime/safety/evolution",
+        10
+      ],
+      [
+        "runtime/memory/cowork",
+        9
+      ],
+      [
+        "runtime/execution/loops",
+        8
+      ],
+      [
+        "runtime/platform/ui",
+        8
+      ],
+      [
+        "runtime/sensing/model_router",
+        6
+      ],
+      [
+        "runtime/execution/agents",
+        5
+      ],
+      [
+        "runtime/execution/tool_engine",
+        5
+      ],
+      [
+        "runtime/adapters/mcp_client",
+        4
+      ],
+      [
+        "runtime/platform/process",
+        4
+      ],
+      [
+        "runtime/adapters/integrations",
+        3
+      ]
+    ]
+  },
+  "frontend_src": {
+    "echo_os_total": 1765,
+    "echo_ai_total": 1921,
+    "common": 1119,
+    "identical": 392,
+    "diverged": 727,
+    "os_only": 646,
+    "ai_only": 802,
+    "top_diverged_buckets": [
+      [
+        "frontend/src/components/workspace",
+        317
+      ],
+      [
+        "frontend/src/app/workspace",
+        38
+      ],
+      [
+        "frontend/src/components/browser",
+        26
+      ],
+      [
+        "frontend/src/components/ui",
+        23
+      ],
+      [
+        "frontend/src/core/realtime",
+        19
+      ],
+      [
+        "frontend/src/core/threads",
+        19
+      ],
+      [
+        "frontend/src/core/agents",
+        16
+      ],
+      [
+        "frontend/src/core/artifacts",
+        14
+      ],
+      [
+        "frontend/src/core/i18n",
+        11
+      ],
+      [
+        "frontend/src/core/workspace",
+        11
+      ],
+      [
+        "frontend/src/components/landing",
+        10
+      ],
+      [
+        "frontend/src/core/cowork",
+        10
+      ],
+      [
+        "frontend/src/components/store",
+        9
+      ],
+      [
+        "frontend/src/core/browser",
+        9
+      ],
+      [
+        "frontend/src/components/ai-elements",
+        8
+      ],
+      [
+        "frontend/src/core/auth",
+        8
+      ],
+      [
+        "frontend/src/core/modules",
+        7
+      ],
+      [
+        "frontend/src/core/settings",
+        7
+      ],
+      [
+        "frontend/src/core/workbench",
+        6
+      ],
+      [
+        "frontend/src/core/api",
+        5
+      ]
+    ]
+  },
+  "tests": {
+    "common": 1098,
+    "diverged": 871
+  },
+  "legacy_contract_probe_against_echo_ai": {
+    "total": 51,
+    "ok": 38,
+    "gaps": [
+      {
+        "domain": "auth",
+        "label": "password_hash",
+        "module": "runtime.adapters.integrations.local_auth.passwords",
+        "name": "hash_password",
+        "reason": "ModuleNotFoundError: No module named 'runtime.adapters.integrations.local_auth.passwords'"
+      },
+      {
+        "domain": "auth",
+        "label": "password_verify",
+        "module": "runtime.adapters.integrations.local_auth.passwords",
+        "name": "verify_password",
+        "reason": "ModuleNotFoundError: No module named 'runtime.adapters.integrations.local_auth.passwords'"
+      },
+      {
+        "domain": "auth",
+        "label": "legacy_session_cookie",
+        "module": "runtime.safety.auth.principal",
+        "name": "LEGACY_SESSION_COOKIE_NAME",
+        "reason": "AttributeError: module 'runtime.safety.auth.principal' has no attribute 'LEGACY_SESSION_COOKIE_NAME'"
+      },
+      {
+        "domain": "tasks",
+        "label": "approval_block_reason",
+        "module": "runtime.platform.process._task_approval_identity",
+        "name": "approval_block_reason",
+        "reason": "AttributeError: module 'runtime.platform.process._task_approval_identity' has no attribute 'approval_block_reason'"
+      },
+      {
+        "domain": "images",
+        "label": "build_index",
+        "module": "runtime.memory.hemolymph.image_semantic_index",
+        "name": "build_index",
+        "reason": "TypeError: Descriptors cannot be created directly.\nIf this call came from a _pb2.py file, your generated code is out of date and must be regenerated with protoc >= 3.19.0.\nIf you cannot immediately regenerate your protos, some other possible workarounds are:\n 1. Downgrade the protobuf package to 3.20.x or lower.\n 2. Set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python (but this will use pure-Python parsing and will be much slower).\n\nMore information: https://developers.google.com/protocol-buffers/docs/news/2022-05-06#python-updates"
+      },
+      {
+        "domain": "images",
+        "label": "search",
+        "module": "runtime.memory.hemolymph.image_semantic_index",
+        "name": "search_by_text",
+        "reason": "TypeError: Descriptors cannot be created directly.\nIf this call came from a _pb2.py file, your generated code is out of date and must be regenerated with protoc >= 3.19.0.\nIf you cannot immediately regenerate your protos, some other possible workarounds are:\n 1. Downgrade the protobuf package to 3.20.x or lower.\n 2. Set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python (but this will use pure-Python parsing and will be much slower).\n\nMore information: https://developers.google.com/protocol-buffers/docs/news/2022-05-06#python-updates"
+      },
+      {
+        "domain": "images",
+        "label": "safe_iterator_seam",
+        "module": "runtime.memory.hemolymph.image_semantic_index",
+        "name": "_iter_images",
+        "reason": "TypeError: Descriptors cannot be created directly.\nIf this call came from a _pb2.py file, your generated code is out of date and must be regenerated with protoc >= 3.19.0.\nIf you cannot immediately regenerate your protos, some other possible workarounds are:\n 1. Downgrade the protobuf package to 3.20.x or lower.\n 2. Set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python (but this will use pure-Python parsing and will be much slower).\n\nMore information: https://developers.google.com/protocol-buffers/docs/news/2022-05-06#python-updates"
+      },
+      {
+        "domain": "images",
+        "label": "safe_image_loader",
+        "module": "runtime.memory.hemolymph.image_semantic_index",
+        "name": "_load_image",
+        "reason": "TypeError: Descriptors cannot be created directly.\nIf this call came from a _pb2.py file, your generated code is out of date and must be regenerated with protoc >= 3.19.0.\nIf you cannot immediately regenerate your protos, some other possible workarounds are:\n 1. Downgrade the protobuf package to 3.20.x or lower.\n 2. Set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python (but this will use pure-Python parsing and will be much slower).\n\nMore information: https://developers.google.com/protocol-buffers/docs/news/2022-05-06#python-updates"
+      },
+      {
+        "domain": "images",
+        "label": "safe_mtime",
+        "module": "runtime.memory.hemolymph.image_semantic_index",
+        "name": "_mtime",
+        "reason": "TypeError: Descriptors cannot be created directly.\nIf this call came from a _pb2.py file, your generated code is out of date and must be regenerated with protoc >= 3.19.0.\nIf you cannot immediately regenerate your protos, some other possible workarounds are:\n 1. Downgrade the protobuf package to 3.20.x or lower.\n 2. Set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python (but this will use pure-Python parsing and will be much slower).\n\nMore information: https://developers.google.com/protocol-buffers/docs/news/2022-05-06#python-updates"
+      },
+      {
+        "domain": "documents",
+        "label": "extraction_budget",
+        "module": "runtime.execution.misc.document_extraction",
+        "name": "DocumentExtractionBudget",
+        "reason": "ModuleNotFoundError: No module named 'runtime.execution.misc.document_extraction'"
+      },
+      {
+        "domain": "documents",
+        "label": "extraction_cleanup_error",
+        "module": "runtime.execution.misc.document_extraction",
+        "name": "DocumentWorkerCleanupError",
+        "reason": "ModuleNotFoundError: No module named 'runtime.execution.misc.document_extraction'"
+      },
+      {
+        "domain": "documents",
+        "label": "extract_isolated",
+        "module": "runtime.execution.misc.document_extraction",
+        "name": "extract_document_isolated",
+        "reason": "ModuleNotFoundError: No module named 'runtime.execution.misc.document_extraction'"
+      },
+      {
+        "domain": "storage",
+        "label": "desktop_file_manager",
+        "module": "runtime.storage.desktop_provider",
+        "name": "desktop_file_manager",
+        "reason": "ModuleNotFoundError: No module named 'runtime.storage'"
+      }
+    ]
+  }
+}

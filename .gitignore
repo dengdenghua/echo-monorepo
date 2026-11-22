@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.pytest-tmp/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# JavaScript / pnpm
+node_modules/
+dist/
+release/
+.turbo/
+
+# Runtime & local state
+data/
+logs/
+artifacts/
+test-results/
+playwright-report/
+*.db
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+*.jsonl
+vite-transform-trace.log
+
+# OS
+.DS_Store
+Thumbs.db
