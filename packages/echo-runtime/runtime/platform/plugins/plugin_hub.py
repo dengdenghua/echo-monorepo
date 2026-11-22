@@ -35,6 +35,7 @@ from typing import Any
 from runtime.platform.io import atomic_write_json
 from runtime.platform.plugins.contribution_registry import ContributionRegistry
 from runtime.platform.plugins.plugin_base import ModuleContext, ModulePlugin
+from runtime.platform.plugins.reversibility import PluginEffectScope
 from runtime.platform.plugins.workbench_activation import WorkbenchActivationStore
 from runtime.safety.auth.websocket_auth import authenticate_websocket
 
@@ -176,6 +177,8 @@ class PluginHub:
         # Exact FastAPI route objects registered while each plugin loaded.
         # Removing by identity avoids touching routes owned by the host app.
         self._plugin_routes: dict[str, list[Any]] = {}
+        # Cordis-style LIFO reversible side-effect scopes per loaded plugin.
+        self._effect_scopes: dict[str, PluginEffectScope] = {}
         # Plugins whose on_start hook completed.
         self._started: set[str] = set()
         # External plugins use top-level import names for backward
@@ -410,6 +413,7 @@ class PluginHub:
                     )
                     return None
 
+            effect_scope = PluginEffectScope(name)
             ctx = ModuleContext(
                 plugin_name=name,
                 plugin_dir=str(plugin_dir),
@@ -429,6 +433,7 @@ class PluginHub:
                 data_dir=str(self._activation_store.data_path(name))
                 if self._activation_store.is_factory(name)
                 else None,
+                effect_scope=effect_scope,
             )
 
             # 5. Call on_load (which triggers register_skills/channels/routes).
@@ -456,6 +461,7 @@ class PluginHub:
             with self._lock_internal:
                 self._plugins[name] = instance
                 self._contexts[name] = ctx
+                self._effect_scopes[name] = effect_scope
                 self._plugin_routes[name] = self._routes_added_since(route_snapshot)
                 if self._plugin_routes[name]:
                     self._invalidate_openapi_schema()
@@ -648,6 +654,13 @@ class PluginHub:
                     ctx.cleanup_registrations()
                 except Exception as exc:
                     _LOG.debug("Plugin %s cleanup_registrations error: %s", name, exc)
+
+            effect_scope = self._effect_scopes.pop(name, None) or getattr(
+                ctx, "effect_scope", None
+            )
+            if effect_scope is not None:
+                with suppress(Exception):
+                    effect_scope.dispose_all()
 
             self._routers.pop(name, None)
             self._remove_plugin_routes(name)
@@ -1203,6 +1216,10 @@ class PluginHub:
             instance.on_unload(ctx)
         with suppress(Exception):
             ctx.cleanup_registrations()
+        effect_scope = self._effect_scopes.pop(name, None) or getattr(ctx, "effect_scope", None)
+        if effect_scope is not None:
+            with suppress(Exception):
+                effect_scope.dispose_all()
         self._remove_route_objects(self._routes_added_since(route_snapshot))
         self._routers.pop(name, None)
         self._plugin_routes.pop(name, None)

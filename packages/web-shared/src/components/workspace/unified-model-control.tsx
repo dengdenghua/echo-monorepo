@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { apiGet } from "@/core/api/request";
 import { parseCodeBuddyModels } from "@/core/agents/codebuddy-status";
+import { fetchDshStatus } from "@/core/agents/dsh-status";
 import {
   coderQueryKeys,
   getCoderAccount,
@@ -25,6 +26,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import {
   CodeBuddyIcon,
   CodexIcon,
+  DshIcon,
   OpenCodeIcon,
 } from "./execution-engine-picker";
 import { ModelPicker, type PickerModel } from "./model-picker";
@@ -109,6 +111,21 @@ export function UnifiedModelControl({
       ),
     staleTime: 60_000,
   });
+  const dshStatus = useQuery({
+    enabled: (open && sourceFilter === "dsh") || engine === "dsh",
+    queryKey: ["dsh-status"],
+    queryFn: ({ signal }) => fetchDshStatus(signal),
+    staleTime: 60_000,
+  });
+  const dshModels = dshStatus.data?.available
+    ? Array.from(
+        new Set([
+          dshStatus.data.default_model || "deepseek-chat",
+          "deepseek-chat",
+          "deepseek-reasoner",
+        ]),
+      )
+    : [];
   const buddyCapability = codebuddy.data?.model_capabilities?.[(value || "").replace(/^codebuddy\//, "")];
   useEffect(() => {
     if (engine !== "codebuddy" || !buddyCapability) return;
@@ -143,6 +160,18 @@ export function UnifiedModelControl({
           reasoning_efforts: model.reasoning_efforts.filter(isReasoningEffort),
         },
         account.data?.account?.type === "apiKey" ? copy.api : copy.subscription,
+      ),
+    ),
+    ...dshModels.map((id) =>
+      routedModel(
+        "dsh",
+        id,
+        {
+          name: id,
+          display_name: id,
+          supports_reasoning_effort: false,
+        },
+        "DeepSeek DSH",
       ),
     ),
   ];
@@ -236,30 +265,44 @@ export function UnifiedModelControl({
     },
   });
   const Icon =
-    engine === "codebuddy"
-      ? CodeBuddyIcon
-      : engine === "codex"
-        ? CodexIcon
-        : engine === "opencode"
-          ? OpenCodeIcon
-          : SparklesIcon;
+    engine === "dsh"
+      ? DshIcon
+      : engine === "codebuddy"
+        ? CodeBuddyIcon
+        : engine === "codex"
+          ? CodexIcon
+          : engine === "opencode"
+            ? OpenCodeIcon
+            : SparklesIcon;
   const label =
     selected?.display_name ||
     (wireValue && wireValue !== "auto"
       ? wireValue.replace(/^codebuddy\//, "")
       : copy.default);
   const pending = disabled || save.isPending || effort.isPending;
-  const sourceModels = catalog.filter((model) => model.executionEngine === sourceFilter);
-  const sourceLoading = sourceFilter === "codebuddy"
-    ? codebuddy.isPending || codebuddy.isFetching
-    : sourceFilter === "codex"
-      ? account.isPending || account.isFetching || Boolean(account.data?.account && (codex.isPending || codex.isFetching))
-      : false;
-  const sourceError = sourceFilter === "codebuddy"
-    ? codebuddy.isError
-    : sourceFilter === "codex"
-      ? account.isError || codex.isError
-      : false;
+  const sourceModels = catalog.filter(
+    (model) => model.executionEngine === sourceFilter,
+  );
+  const sourceLoading =
+    sourceFilter === "codebuddy"
+      ? codebuddy.isPending || codebuddy.isFetching
+      : sourceFilter === "dsh"
+        ? dshStatus.isPending || dshStatus.isFetching
+        : sourceFilter === "codex"
+          ? account.isPending ||
+            account.isFetching ||
+            Boolean(
+              account.data?.account && (codex.isPending || codex.isFetching),
+            )
+          : false;
+  const sourceError =
+    sourceFilter === "codebuddy"
+      ? codebuddy.isError
+      : sourceFilter === "dsh"
+        ? dshStatus.isError
+        : sourceFilter === "codex"
+          ? account.isError || codex.isError
+          : false;
   return (
     <ModelPicker
       models={sourceModels}
@@ -280,7 +323,9 @@ export function UnifiedModelControl({
             ? copy.unavailable
             : sourceFilter === "codebuddy"
               ? copy.codebuddyEmpty
-              : copy.noModels
+              : sourceFilter === "dsh"
+                ? dshStatus.data?.reason || copy.noModels
+                : copy.noModels
       }
       disabled={pending}
       header={
@@ -288,7 +333,7 @@ export function UnifiedModelControl({
           aria-label={copy.modelSourceLabel}
           className="mb-1 flex items-center justify-between gap-2 border-b border-border-subtle px-1"
         >
-          {(["codebuddy", "codex", "opencode", "echo"] as const).map(
+          {(["codebuddy", "codex", "opencode", "echo", "dsh"] as const).map(
             (source) => (
               <button
                 key={source}
@@ -303,7 +348,9 @@ export function UnifiedModelControl({
                     ? "CodeBuddy"
                     : source === "codex"
                       ? "Codex"
-                      : "OpenCode"}
+                      : source === "dsh"
+                        ? "DSH"
+                        : "OpenCode"}
               </button>
             ),
           )}

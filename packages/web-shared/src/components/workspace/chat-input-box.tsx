@@ -151,10 +151,10 @@ export interface ChatInputBoxProps {
   /** Expected execution kernel for this task. Model source remains independently
    * selectable: Echo uses per-thread model_name, Codex uses its scoped
    * server profile. */
-  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy";
+  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh";
   /** A unified model pick binds both model and execution engine. */
   onExecutionEngineChange?: (
-    engine: "echo" | "codex" | "opencode" | "codebuddy",
+    engine: "echo" | "codex" | "opencode" | "codebuddy" | "dsh",
   ) => void;
   /** That engine can answer now; null while checking. Hides the first-run line. */
   executionEngineReady?: boolean | null;

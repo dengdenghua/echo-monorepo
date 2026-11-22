@@ -91,4 +91,19 @@ describe("engine selection failures", () => {
       engineSelectionFailureMessage(copy, "opencode", "unavailable", "boom"),
     ).toBe(copy.turnBlocked.opencode);
   });
+
+  test("DSH falls back to setup instructions when detail is empty", () => {
+    const copy = executionEngineCopy("zh-CN");
+    expect(
+      engineSelectionFailureMessage(copy, "dsh", "not_installed", ""),
+    ).toBe(copy.dshCheckSetup);
+    expect(
+      engineSelectionFailureMessage(
+        copy,
+        "dsh",
+        "profile_blocked",
+        "ECHO_DSH_ALLOW_CREATOR=1 required",
+      ),
+    ).toBe("ECHO_DSH_ALLOW_CREATOR=1 required");
+  });
 });

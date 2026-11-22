@@ -20,6 +20,7 @@ export interface EngineReadiness {
   /** Codex is configured and signed in. */
   codexReady: boolean;
   codebuddyReady?: boolean;
+  dshReady?: boolean;
   /** Echo's own catalog lists a model that answers. */
   echoReady: boolean;
 }
@@ -30,6 +31,7 @@ export function canAnswerOn(
   readiness: EngineReadiness,
 ): boolean {
   if (choice === "codebuddy") return readiness.codebuddyReady === true;
+  if (choice === "dsh") return readiness.dshReady === true;
   if (choice === "codex") return readiness.codexReady;
   if (choice === "opencode") return readiness.opencodeReady;
   if (choice === "echo") return readiness.echoReady;

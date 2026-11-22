@@ -84,6 +84,25 @@ export function CodeBuddyIcon({ className }: { className?: string }) {
   );
 }
 
+/** DeepSeek Harness (DSH) inline geometric prism mark. */
+export function DshIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      data-testid="dsh-logo"
+      aria-hidden="true"
+    >
+      <rect width="24" height="24" rx="5" fill="#1D4ED8" />
+      <path
+        d="M7 16.5L12 6.5L17 16.5H14.2L12 11.8L9.8 16.5H7Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
 export function ExecutionEnginePicker({
   value,
   resolvedEngine,
@@ -96,6 +115,8 @@ export function ExecutionEnginePicker({
   opencodeCapabilityChecks,
   codebuddyAvailable = false,
   codebuddyUnavailableReason,
+  dshAvailable = false,
+  dshUnavailableReason,
   disabled,
   checking = false,
 }: {
@@ -112,6 +133,8 @@ export function ExecutionEnginePicker({
   opencodeCapabilityChecks?: EngineCapabilityChecks;
   codebuddyAvailable?: boolean;
   codebuddyUnavailableReason?: string | null;
+  dshAvailable?: boolean;
+  dshUnavailableReason?: string | null;
   disabled?: boolean;
   /** Readiness is still loading: no warning dot or reason until it is known. */
   checking?: boolean;
@@ -128,6 +151,7 @@ export function ExecutionEnginePicker({
     codex: "Codex",
     opencode: "OpenCode",
     codebuddy: "CodeBuddy",
+    dsh: "DeepSeek DSH",
   };
   // Auto on Echo's own models (no OpenCode installed yet) reads as "Echo",
   // not as the legacy native mode a stored preference can select.
@@ -149,6 +173,8 @@ export function ExecutionEnginePicker({
       ? unavailable
       : value === "codebuddy" && !codebuddyAvailable
         ? codebuddyUnavailableReason || copy.codebuddyCheckSetup
+      : value === "dsh" && !dshAvailable
+        ? dshUnavailableReason || copy.dshCheckSetup
       : value === "opencode" && !opencodeAvailable
         ? opencodeUnavailableReason || copy.opencodeCheckSetup
         : null;
@@ -161,9 +187,10 @@ export function ExecutionEnginePicker({
   // stray click (or one meant to pick the engine) only asks.
   const [armedInstall, setArmedInstall] = useState<string | null>(null);
   const installable = (
-    engine: "auto" | "codex" | "opencode" | "codebuddy",
+    engine: "auto" | "codex" | "opencode" | "codebuddy" | "dsh",
   ): EngineStatus | undefined => {
-    if (engine === "auto" || engine === "codebuddy") return undefined;
+    if (engine === "auto" || engine === "codebuddy" || engine === "dsh")
+      return undefined;
     if (engine === "codex" ? codexAvailable : opencodeAvailable)
       return undefined;
     const status = engines.data?.engines.find((item) => item.id === engine);
@@ -197,6 +224,8 @@ export function ExecutionEnginePicker({
             <OpenCodeIcon className="size-3.5 shrink-0" />
           ) : visibleEngine === "codebuddy" ? (
             <CodeBuddyIcon className="size-4 shrink-0" />
+          ) : visibleEngine === "dsh" ? (
+            <DshIcon className="size-3.5 shrink-0" />
           ) : visibleEngine === "codex" ? (
             <CodexIcon className="size-3.5 shrink-0" />
           ) : (
@@ -226,79 +255,91 @@ export function ExecutionEnginePicker({
             {copy.legacyNotice}
           </p>
         ) : null}
-        {(["auto", "opencode", "codex", "codebuddy"] as const).map((engine) => {
-          const missing = installable(engine);
-          return (
-            <DropdownMenuItem
-              key={engine}
-              disabled={
-                !missing &&
-                ((engine === "codex" && !codexSelectable) ||
-                  (engine === "opencode" && !opencodeAvailable) ||
-                  (engine === "codebuddy" && !codebuddyAvailable))
-              }
-              onSelect={(event) => {
-                if (!missing) return onChange(engine);
-                // Stay open so the row can show the download's progress.
-                event.preventDefault();
-                if (missing.state === "installing") return;
-                if (armedInstall !== missing.id) {
-                  setArmedInstall(missing.id);
-                  return;
+        {(["auto", "opencode", "codex", "codebuddy", "dsh"] as const).map(
+          (engine) => {
+            const missing = installable(engine);
+            return (
+              <DropdownMenuItem
+                key={engine}
+                disabled={
+                  !missing &&
+                  ((engine === "codex" && !codexSelectable) ||
+                    (engine === "opencode" && !opencodeAvailable) ||
+                    (engine === "codebuddy" && !codebuddyAvailable) ||
+                    (engine === "dsh" && !dshAvailable))
                 }
-                setArmedInstall(null);
-                engineAction.mutate(
-                  { id: missing.id, action: "install" },
-                  {
-                    onError: (error) =>
-                      toast.error(workbenchActionErrorMessage(error)),
-                  },
-                );
-              }}
-              className={`items-start gap-2.5 py-2 ${value === engine ? "bg-accent" : ""}`}
-            >
-              {engine === "auto" ? (
-                <SparklesIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "opencode" ? (
-                <OpenCodeIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "codebuddy" ? (
-                <CodeBuddyIcon className="mt-0.5 size-4 shrink-0" />
-              ) : (
-                <CodexIcon className="mt-0.5 size-4 shrink-0" />
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{labels[engine]}</span>
-                <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
-                  {missing
-                    ? installText(missing)
-                    : engine === "auto"
-                      ? copy.autoDescription(resolvedLabel)
-                      : engine === "opencode"
-                        ? !opencodeAvailable
-                          ? opencodeUnavailableReason || copy.opencodeCheckSetup
-                          : copy.opencodeDescription
-                        : engine === "codebuddy"
-                          ? codebuddyAvailable ? copy.codebuddyDescription : codebuddyUnavailableReason || copy.codebuddyCheckSetup
-                        : (unavailable ?? copy.codexDescription)}
-                </span>
-                {(engine === "codex" && codexAvailable) ||
-                (engine === "opencode" && opencodeAvailable) ? (
+                onSelect={(event) => {
+                  if (!missing) return onChange(engine);
+                  // Stay open so the row can show the download's progress.
+                  event.preventDefault();
+                  if (missing.state === "installing") return;
+                  if (armedInstall !== missing.id) {
+                    setArmedInstall(missing.id);
+                    return;
+                  }
+                  setArmedInstall(null);
+                  engineAction.mutate(
+                    { id: missing.id, action: "install" },
+                    {
+                      onError: (error) =>
+                        toast.error(workbenchActionErrorMessage(error)),
+                    },
+                  );
+                }}
+                className={`items-start gap-2.5 py-2 ${value === engine ? "bg-accent" : ""}`}
+              >
+                {engine === "auto" ? (
+                  <SparklesIcon className="mt-0.5 size-4 shrink-0" />
+                ) : engine === "opencode" ? (
+                  <OpenCodeIcon className="mt-0.5 size-4 shrink-0" />
+                ) : engine === "codebuddy" ? (
+                  <CodeBuddyIcon className="mt-0.5 size-4 shrink-0" />
+                ) : engine === "dsh" ? (
+                  <DshIcon className="mt-0.5 size-4 shrink-0" />
+                ) : (
+                  <CodexIcon className="mt-0.5 size-4 shrink-0" />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{labels[engine]}</span>
                   <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
-                    {engineVerificationLabel(
-                      engine === "codex"
-                        ? codexCapabilityChecks
-                        : opencodeCapabilityChecks,
-                      locale,
-                    )}
+                    {missing
+                      ? installText(missing)
+                      : engine === "auto"
+                        ? copy.autoDescription(resolvedLabel)
+                        : engine === "opencode"
+                          ? !opencodeAvailable
+                            ? opencodeUnavailableReason || copy.opencodeCheckSetup
+                            : copy.opencodeDescription
+                          : engine === "codebuddy"
+                            ? codebuddyAvailable
+                              ? copy.codebuddyDescription
+                              : codebuddyUnavailableReason ||
+                                copy.codebuddyCheckSetup
+                            : engine === "dsh"
+                              ? dshAvailable
+                                ? copy.dshDescription
+                                : dshUnavailableReason || copy.dshCheckSetup
+                              : (unavailable ?? copy.codexDescription)}
                   </span>
+                  {(engine === "codex" && codexAvailable) ||
+                  (engine === "opencode" && opencodeAvailable) ? (
+                    <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
+                      {engineVerificationLabel(
+                        engine === "codex"
+                          ? codexCapabilityChecks
+                          : opencodeCapabilityChecks,
+                        locale,
+                      )}
+                    </span>
+                  ) : null}
+                </span>
+                {value === engine ? (
+                  <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
                 ) : null}
-              </span>
-              {value === engine ? (
-                <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-              ) : null}
-            </DropdownMenuItem>
-          );
-        })}
+              </DropdownMenuItem>
+            );
+          },
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -307,18 +348,34 @@ export function ExecutionEnginePicker({
 /** Historical evidence only. Never infer an engine from today's role or setting. */
 export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
   const { locale } = useI18n();
-  if (engine !== "codex" && engine !== "echo" && engine !== "opencode" && engine !== "codebuddy")
+  if (
+    engine !== "codex" &&
+    engine !== "echo" &&
+    engine !== "opencode" &&
+    engine !== "codebuddy" &&
+    engine !== "dsh"
+  )
     return null;
   const name =
-    engine === "codebuddy" ? "CodeBuddy" : engine === "opencode" ? "OpenCode" : engine === "codex" ? "Codex" : "Echo";
+    engine === "dsh"
+      ? "DeepSeek DSH"
+      : engine === "codebuddy"
+        ? "CodeBuddy"
+        : engine === "opencode"
+          ? "OpenCode"
+          : engine === "codex"
+            ? "Codex"
+            : "Echo";
   const Icon =
     engine === "opencode"
       ? OpenCodeIcon
       : engine === "codebuddy"
         ? CodeBuddyIcon
-      : engine === "codex"
-        ? CodexIcon
-        : SparklesIcon;
+        : engine === "dsh"
+          ? DshIcon
+          : engine === "codex"
+            ? CodexIcon
+            : SparklesIcon;
   const copy = executionEngineCopy(locale);
   // A quiet meta line with the engine's mark: as a bordered chip beside the
   // avatar it read like the speaker's name.

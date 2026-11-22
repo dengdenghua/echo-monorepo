@@ -88,6 +88,7 @@ class ModuleContext:
     _registration_disposers: list[Callable[[], Any]] = field(default_factory=list)
     _provided_capabilities: list[ProvidedCapability] = field(default_factory=list)
     _jobs_lifecycle_registered: bool = False
+    effect_scope: Any = None
     _pending_cleanup_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
 
     @property

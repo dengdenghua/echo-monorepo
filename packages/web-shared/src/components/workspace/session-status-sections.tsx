@@ -40,6 +40,7 @@ const ENGINE_NAMES: Record<ExecutionEngine, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   codebuddy: "CodeBuddy",
+  dsh: "DeepSeek DSH",
 };
 
 /** What the page knows about the model context (use-thread-timeline.tsx). */

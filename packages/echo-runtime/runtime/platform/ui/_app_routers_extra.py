@@ -915,6 +915,35 @@ def mount_routers_b(
             _cont_exc,
         )
 
+    # ─── DeepSeek Harness (dsh) & Event-Sourced Trajectories ───────
+    try:
+        from runtime.execution.dsh_backend import create_dsh_router
+        from runtime.execution.trajectory import create_trajectory_router
+
+        app.include_router(
+            create_dsh_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+        app.include_router(
+            create_trajectory_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _dsh_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "dsh/trajectory routers failed to mount: %s",
+            _dsh_exc,
+        )
+
     # Broad compatibility stubs must always be registered last. FastAPI uses
     # first-match route ordering; placing these catch-alls earlier shadowed
     # real A2A / Teach & Repeat / extension routes and bypassed their auth

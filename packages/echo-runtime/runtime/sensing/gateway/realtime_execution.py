@@ -302,6 +302,24 @@ async def select_turn_execution(
             )
         resolve_model(requested_model or getattr(turn.params, "model", None))
         return route
+    if route.engine is EngineId.DSH:
+        from runtime.execution.dsh_backend import (
+            inspect_readiness as inspect_dsh_readiness,
+        )
+        from runtime.execution.dsh_backend import (
+            resolve_model as resolve_dsh_model,
+        )
+        from runtime.sensing.gateway.realtime_dsh_backend import (
+            scope_for_turn as dsh_scope_for_turn,
+        )
+
+        status = await asyncio.to_thread(inspect_dsh_readiness, dsh_scope_for_turn(turn))
+        if not status["available"]:
+            raise EngineSelectionError(
+                status["reason"], engine=EngineId.DSH, reason="unavailable"
+            )
+        resolve_dsh_model(requested_model or getattr(turn.params, "model", None))
+        return route
     if route.engine is EngineId.ECHO:
         return route
     if route.engine is EngineId.OPENCODE:
@@ -487,6 +505,30 @@ class CodeBuddyExecutionAdapter:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class DshExecutionAdapter:
+    host: _TurnHost
+    engine = EngineId.DSH
+
+    async def execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
+        from runtime.sensing.gateway.realtime_dsh_backend import drive_dsh
+
+        h = self.host
+        async with h.context.activate(h.runtime, h.turn, h.agent, request.intent, request.text):
+            if await _dispatch_host_driver(h, request, phase):
+                return
+            await drive_dsh(
+                h.runtime,
+                h.turn,
+                h.log,
+                h.emitter,
+                request.intent,
+                h.agent,
+                h.provider,
+                text=request.text,
+            )
+
+
 def bind_turn_execution(
     runtime: Any,
     turn: Turn,
@@ -528,6 +570,7 @@ def bind_turn_execution(
         EngineId.CODEX: lambda host: CodexExecutionAdapter(host),
         EngineId.OPENCODE: lambda host: OpenCodeExecutionAdapter(host),
         EngineId.CODEBUDDY: lambda host: CodeBuddyExecutionAdapter(host),
+        EngineId.DSH: lambda host: DshExecutionAdapter(host),
         EngineId.ECHO: lambda host: NativeExecutionAdapter(host),
     }
     adapter = adapter_by_engine[route.engine](host)

@@ -21,6 +21,7 @@ class EngineId(StrEnum):
     CODEX = "codex"
     OPENCODE = "opencode"
     CODEBUDDY = "codebuddy"
+    DSH = "dsh"
 
 
 class ExecutionPhase(StrEnum):
@@ -128,6 +129,14 @@ _CAPABILITIES: Mapping[EngineId, EngineCapabilities] = MappingProxyType(
             max_tools=_MAX_HOST_TOOLS,
             credential_scope="client_identity",
         ),
+        EngineId.DSH: EngineCapabilities(
+            tools=True,
+            vision=False,
+            team_orchestration=False,
+            free_tier=False,
+            max_tools=_MAX_HOST_TOOLS,
+            credential_scope="host_router",
+        ),
     }
 )
 
@@ -221,6 +230,8 @@ class ExecutionRoute:
             return "codex_app_server"
         if self.engine is EngineId.CODEBUDDY:
             return "codebuddy_cli"
+        if self.engine is EngineId.DSH:
+            return "dsh_cli"
         if self.engine is EngineId.OPENCODE:
             return "opencode_server"
         return self.driver if phase is ExecutionPhase.PRIMARY else "react"
@@ -293,6 +304,8 @@ def _resolve_route(
         selected = requested_engine or coordinator_engine
         if selected is EngineId.CODEBUDDY:
             return ExecutionRoute(EngineId.CODEBUDDY, "codebuddy_cli", "team_coordinator")
+        if selected is EngineId.DSH:
+            return ExecutionRoute(EngineId.DSH, "dsh_cli", "team_coordinator")
         if selected is EngineId.OPENCODE:
             return ExecutionRoute(EngineId.OPENCODE, "opencode_server", "team_coordinator")
         if selected is EngineId.CODEX:
@@ -300,6 +313,8 @@ def _resolve_route(
         return ExecutionRoute(EngineId.ECHO, "react", "team_coordinator")
     if requested_engine is EngineId.CODEBUDDY:
         return ExecutionRoute(EngineId.CODEBUDDY, "codebuddy_cli", "explicit_engine")
+    if requested_engine is EngineId.DSH:
+        return ExecutionRoute(EngineId.DSH, "dsh_cli", "explicit_engine")
     if requested_engine is EngineId.CODEX:
         return ExecutionRoute(EngineId.CODEX, "codex_app_server", "explicit_engine")
     if requested_engine is EngineId.OPENCODE:
@@ -309,6 +324,8 @@ def _resolve_route(
         return ExecutionRoute(EngineId.ECHO, driver, "explicit_engine")
     if codex_partner:
         return ExecutionRoute(EngineId.CODEX, "codex_app_server", "role_backend")
+    if default_engine is EngineId.DSH:
+        return ExecutionRoute(EngineId.DSH, "dsh_cli", "host_default")
     if default_engine is EngineId.OPENCODE:
         return ExecutionRoute(EngineId.OPENCODE, "opencode_server", "host_default")
     if default_engine is EngineId.CODEX:

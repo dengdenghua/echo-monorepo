@@ -430,11 +430,16 @@ export function applyCoderModelProfileBoundary<
 >(
   agentId: string | null | undefined,
   context: T,
-  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy",
+  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh",
   taskModelOverride?: boolean,
 ): T {
   if (taskModelOverride) return context;
-  if (executionEngine === "opencode" || executionEngine === "codebuddy") return context;
+  if (
+    executionEngine === "opencode" ||
+    executionEngine === "codebuddy" ||
+    executionEngine === "dsh"
+  )
+    return context;
   if (executionEngine !== "codex" && agentId !== "coder") return context;
   const next = { ...context };
   delete next.model_name;

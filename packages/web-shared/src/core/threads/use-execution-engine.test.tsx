@@ -533,3 +533,33 @@ it("applies a settings default to an unpicked chat and preserves an explicit con
   act(() => rememberDefaultModelRoute("alice", "big-pickle", "opencode"));
   expect(result.current.preference).toBe("codex");
 });
+
+it("retains a DeepSeek DSH preference and gates readiness on /api/config/dsh/status", async () => {
+  localStorage.setItem("echo:execution-engine:alice:new", "dsh");
+  vi.mocked(fetch).mockImplementation(
+    async (input) =>
+      ({
+        ok: true,
+        json: async () => {
+          const url = String(input);
+          if (url.includes("/api/llm-models")) return { models: [] };
+          if (url.includes("/api/config/dsh/status")) {
+            return {
+              available: true,
+              reason: null,
+              default_model: "deepseek-chat",
+              profile: "strict",
+            };
+          }
+          return { available: false, reason: "not configured" };
+        },
+      }) as Response,
+  );
+  const { result } = renderEngine();
+  await settled(result);
+  expect(result.current.engine).toBe("dsh");
+  expect(result.current.engineReady).toBe(true);
+  expect(result.current.dshAvailable).toBe(true);
+  expect(result.current.dshDefaultModel).toBe("deepseek-chat");
+  expect(result.current.dshProfile).toBe("strict");
+});

@@ -37,7 +37,8 @@ export function DefaultModelControl({
       previous === "echo" ||
       previous === "codex" ||
       previous === "opencode" ||
-      previous === "codebuddy"
+      previous === "codebuddy" ||
+      previous === "dsh"
     )
       lastChoice = previous;
   } catch {
@@ -49,13 +50,15 @@ export function DefaultModelControl({
       ? "codebuddy"
       : native?.executionEngine || lastChoice || "echo");
   const engineLabel =
-    engine === "codebuddy"
-      ? "CodeBuddy"
-      : engine === "codex"
-        ? "Codex"
-        : engine === "opencode"
-          ? "OpenCode"
-          : "Echo";
+    engine === "dsh"
+      ? "DeepSeek DSH"
+      : engine === "codebuddy"
+        ? "CodeBuddy"
+        : engine === "codex"
+          ? "Codex"
+          : engine === "opencode"
+            ? "OpenCode"
+            : "Echo";
   return (
     <UnifiedModelControl
       models={models}

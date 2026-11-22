@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { coderQueryKeys, getCoderModelProfile } from "@/core/coder/api";
 import { apiGet } from "@/core/api/request";
 import { parseCodeBuddyStatus } from "@/core/agents/codebuddy-status";
+import { fetchDshStatus } from "@/core/agents/dsh-status";
 import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
 import { useModels } from "@/core/models/hooks";
 import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
@@ -123,6 +124,12 @@ export function useExecutionEngine({
     enabled,
     staleTime: 30_000,
   });
+  const dsh = useQuery({
+    queryKey: ["dsh-status", principal],
+    queryFn: ({ signal }) => fetchDshStatus(signal),
+    enabled,
+    staleTime: 30_000,
+  });
   const profile = useQuery({
     queryKey: coderQueryKeys(principal).profile,
     queryFn: ({ signal }) => getCoderModelProfile(signal),
@@ -141,11 +148,13 @@ export function useExecutionEngine({
       opencode.isSuccess &&
       !profile.isPending &&
       !codebuddy.isPending &&
+      !dsh.isPending &&
       catalogKnown,
     opencodeMissing,
     opencodeReady: opencode.data?.available === true && opencodeHasModel,
     codexReady: codexAvailable,
     codebuddyReady: codebuddy.data?.available === true,
+    dshReady: dsh.data?.available === true,
     echoReady: !catalogKnown || hasAnsweringModel(catalog.models),
   };
   const savedPreference =
@@ -217,15 +226,23 @@ export function useExecutionEngine({
         ? codebuddy.isPending
           ? null
           : codebuddy.data?.available === true
-        : readiness.known
-          ? canAnswerOn(engine, readiness)
-          : enabled &&
-              (opencode.isPending || profile.isPending || catalog.isLoading)
+        : engine === "dsh"
+          ? dsh.isPending
             ? null
-            : false,
+            : dsh.data?.available === true
+          : readiness.known
+            ? canAnswerOn(engine, readiness)
+            : enabled &&
+                (opencode.isPending || profile.isPending || catalog.isLoading)
+              ? null
+              : false,
     codebuddyAvailable: codebuddy.data?.available === true,
     codebuddyUnavailableReason: codebuddy.data?.reason ?? null,
     codebuddyCapabilityChecks: codebuddy.data?.capability_checks,
+    dshAvailable: dsh.data?.available === true,
+    dshUnavailableReason: dsh.data?.reason ?? null,
+    dshDefaultModel: dsh.data?.default_model ?? null,
+    dshProfile: dsh.data?.profile ?? "strict",
     codexAvailable,
     /** The model Codex turns run on, as the composer's Codex control shows it. */
     codexModel:
@@ -238,7 +255,8 @@ export function useExecutionEngine({
     engineChecking:
       profile.isPending ||
       opencode.isPending ||
-      (engine === "codebuddy" && codebuddy.isPending),
+      (engine === "codebuddy" && codebuddy.isPending) ||
+      (engine === "dsh" && dsh.isPending),
     codexUnavailableReason:
       profile.data?.execution_unavailable_reason ??
       (profile.isError

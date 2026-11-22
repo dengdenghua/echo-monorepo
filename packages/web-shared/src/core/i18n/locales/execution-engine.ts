@@ -34,6 +34,8 @@ export interface ExecutionEngineCopy {
   codebuddyDescription: string;
   codebuddyCheckSetup: string;
   codebuddyModelUnavailable: string;
+  dshDescription: string;
+  dshCheckSetup: string;
   codexDescription: string;
   executedBy: (engine: string) => string;
   /** The quiet label under an answer, so an engine never reads as a name. */
@@ -55,6 +57,9 @@ const zhCN: ExecutionEngineCopy = {
   codebuddyDescription:
     "使用 CodeBuddy 中国站官方账号与积分，工具与审批由 Echo 管理。",
   codebuddyCheckSetup: "请先在终端安装 CodeBuddy CLI 并登录。",
+  dshDescription:
+    "使用 DeepSeek Harness CLI 执行代码任务，工具与审批由 Echo 管理（默认 strict 安全配置）。",
+  dshCheckSetup: "请先安装 DeepSeek Harness (dsh) CLI 并配置模型凭证。",
   title: "执行引擎",
   auto: "自动",
   legacyNative: "原生兼容模式",
@@ -117,6 +122,10 @@ const enUS: ExecutionEngineCopy = {
     "Use the official CodeBuddy China account and credits with Echo tools and approvals.",
   codebuddyCheckSetup:
     "Install CodeBuddy CLI and sign in from a terminal first.",
+  dshDescription:
+    "Run code tasks with DeepSeek Harness CLI; Echo manages tools and approvals (strict profile by default).",
+  dshCheckSetup:
+    "Install DeepSeek Harness (dsh) CLI and configure model credentials first.",
   title: "Execution engine",
   auto: "Auto",
   legacyNative: "Legacy native mode",
@@ -186,6 +195,10 @@ const jaJP: ExecutionEngineCopy = {
     "CodeBuddy 中国版の公式アカウントとクレジットを使用し、ツールと承認は Echo が管理します。",
   codebuddyCheckSetup:
     "CodeBuddy CLI をインストールし、ターミナルでログインしてください。",
+  dshDescription:
+    "DeepSeek Harness CLI でコードタスクを実行し、ツールと承認は Echo が管理します（既定は strict プロファイル）。",
+  dshCheckSetup:
+    "先に DeepSeek Harness (dsh) CLI をインストールし、モデル認証情報を設定してください。",
   title: "実行エンジン",
   auto: "自動",
   legacyNative: "旧ネイティブ互換モード",
@@ -254,6 +267,10 @@ const koKR: ExecutionEngineCopy = {
   codebuddyDescription:
     "CodeBuddy 중국 공식 계정과 크레딧을 사용하며 도구와 승인은 Echo에서 관리합니다.",
   codebuddyCheckSetup: "CodeBuddy CLI를 설치하고 터미널에서 로그인하세요.",
+  dshDescription:
+    "DeepSeek Harness CLI로 코드 작업을 실행하며 도구와 승인은 Echo에서 관리합니다(기본 strict 프로필).",
+  dshCheckSetup:
+    "먼저 DeepSeek Harness (dsh) CLI를 설치하고 모델 자격 증명을 구성하세요.",
   title: "실행 엔진",
   auto: "자동",
   legacyNative: "기존 네이티브 호환 모드",
@@ -334,6 +351,7 @@ export function engineSelectionFailureMessage(
   detail: string,
 ): string {
   if (engine === "codebuddy") return detail || copy.codebuddyCheckSetup;
+  if (engine === "dsh") return detail || copy.dshCheckSetup;
   if (engine === "opencode") {
     // OpenCode readiness reasons are already written for people (Chinese).
     return /\p{Script=Han}/u.test(detail) ? detail : copy.turnBlocked.opencode;

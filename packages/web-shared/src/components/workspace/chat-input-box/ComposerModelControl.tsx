@@ -54,7 +54,9 @@ export function ComposerModelControl({
       onChange={onModelChange}
       disabled={disabled}
     />
-  ) : modelProfileControl && executionEngine !== "opencode" ? (
+  ) : modelProfileControl &&
+    executionEngine !== "opencode" &&
+    executionEngine !== "dsh" ? (
     <div className="composer-footer__model min-w-0">
       <CoderEngineControl
         systemModels={models}

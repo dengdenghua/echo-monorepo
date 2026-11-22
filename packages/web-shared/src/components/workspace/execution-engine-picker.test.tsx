@@ -154,7 +154,7 @@ it("offers three engines and Auto, without creating new native selections", asyn
   expect(
     screen.getByRole("menuitem", { name: /Codex.*Connect a Codex account/ }),
   ).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getAllByRole("menuitem")).toHaveLength(4);
+  expect(screen.getAllByRole("menuitem")).toHaveLength(5);
   expect(screen.queryByRole("menuitem", { name: /Echo/ })).toBeNull();
   await user.click(
     screen.getByRole("menuitem", { name: /OpenCode.*OpenCode identity/ }),
@@ -262,5 +262,45 @@ it("explains a missing CodeBuddy CLI without starting an unrelated download", as
   expect(screen.getByRole("button", { name: /CodeBuddy.*unavailable/i })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /CodeBuddy/ }));
   expect(screen.getByRole("menuitem", { name: /CodeBuddy/ })).toHaveAttribute("aria-disabled", "true");
+  expect(apiPost).not.toHaveBeenCalled();
+});
+
+it("selects DeepSeek DSH and renders its historical badge", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const { rerender } = renderWithProviders(
+    <ExecutionEnginePicker
+      value="auto"
+      codexAvailable
+      dshAvailable
+      onChange={onChange}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /Execution engine:/ }));
+  await user.click(screen.getByRole("menuitem", { name: /DeepSeek DSH/ }));
+  expect(onChange).toHaveBeenCalledWith("dsh");
+  rerender(<ExecutionEngineBadge engine="dsh" />);
+  expect(screen.getByTitle("Executed by DeepSeek DSH")).toBeVisible();
+  expect(screen.getByTestId("dsh-logo")).toBeInTheDocument();
+});
+
+it("flags unavailable DSH CLI without triggering an install action", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(
+    <ExecutionEnginePicker
+      value="dsh"
+      codexAvailable
+      dshAvailable={false}
+      dshUnavailableReason="Install DeepSeek Harness (dsh) CLI first"
+      onChange={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: /DeepSeek DSH.*unavailable/i }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /DeepSeek DSH/ }));
+  expect(
+    screen.getByRole("menuitem", { name: /DeepSeek DSH/ }),
+  ).toHaveAttribute("aria-disabled", "true");
   expect(apiPost).not.toHaveBeenCalled();
 });
