@@ -462,6 +462,7 @@ export function TVComputer({
             ref={screenRef}
             className="tv-computer-screen"
             data-unified={unifiedDesktop ? "true" : undefined}
+            title={unifiedDesktop ? "点击打开工作模式" : undefined}
             tabIndex={0}
             data-tv-focus
             role="button"
@@ -582,9 +583,6 @@ export function TVComputer({
                   style={{ transform: `scale(${previewScale})` }}
                   onLoad={() => setPreviewLoaded(true)}
                 />
-                <span className="tv-computer-preview-badge">
-                  实时预览 · 点击打开工作模式
-                </span>
               </div>
             ) : state?.running && frame ? (
               <img

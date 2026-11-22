@@ -154,30 +154,6 @@
 .tv-computer-preview-frame[data-loaded="true"] {
   opacity: 1;
 }
-.tv-computer-preview-badge {
-  position: absolute;
-  right: 0.75em;
-  bottom: 0.75em;
-  z-index: 2;
-  padding: 0.3em 0.75em;
-  border-radius: 100px;
-  border: 1px solid #ffffff3d;
-  background: #142233b8;
-  backdrop-filter: blur(12px);
-  color: #f4f8fc;
-  font-size: 0.72em;
-  letter-spacing: 0.01em;
-  pointer-events: none;
-  transition:
-    background-color 180ms ease,
-    border-color 180ms ease;
-}
-.tv-computer-screen[data-unified="true"]:hover .tv-computer-preview-badge,
-.tv-computer-screen[data-unified="true"]:focus-visible
-  .tv-computer-preview-badge {
-  background: #172a40de;
-  border-color: #ffffff6e;
-}
 .tv-computer-empty {
   height: 100%;
   display: flex;

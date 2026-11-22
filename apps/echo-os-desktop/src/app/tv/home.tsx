@@ -663,6 +663,7 @@ export function TVHome({
       className="tv-home"
       aria-label="娱乐模式首页"
       data-ambient={isAmbient ? "true" : "false"}
+      data-covered={covered ? "true" : undefined}
       data-selected-app={shelfTile}
       data-shelf-kind={feature?.kind ?? "app"}
       data-preview-expanded={expanded}

@@ -178,8 +178,8 @@ export function AiNetworkPulse({
           onPointerDown={handlePointerDown}
           onClick={handleClick}
           className={cn(
-            "group inline-flex h-6 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 text-[12px] font-medium text-slate-100 shadow-sm backdrop-blur-md transition-all hover:scale-[1.02] hover:bg-white/20 select-none cursor-pointer",
-            open && "scale-[1.02] bg-white/20 ring-1 ring-white/30",
+            "group inline-flex h-[20px] items-center gap-1.5 rounded-[5px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-inherit transition-colors hover:bg-current/10 select-none cursor-pointer",
+            open && "bg-current/14",
             className,
           )}
           aria-label="打开 AI Network 面板（演示数据）"
@@ -189,8 +189,8 @@ export function AiNetworkPulse({
             <span className="relative inline-flex size-1.5 rounded-full bg-core" />
           </span>
           <span className="font-semibold tracking-tight">AI</span>
-          <span className="opacity-40">·</span>
-          <span className="text-[12px] opacity-70">
+          <span className="opacity-35">·</span>
+          <span className="text-[12px] opacity-55">
             {activeModelObj.id === "auto"
               ? "演示"
               : activeModelObj.name.split(" ")[0]}

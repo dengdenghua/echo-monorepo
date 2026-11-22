@@ -384,17 +384,15 @@ export function MacWorkspaceDropdown({
           // Never wraps: at phone width the label used to break into two
           // lines (全局总 / 览) inside the 22px pill; there it shows only the
           // room icon and chevron and keeps the label for screen readers.
-          "flex shrink-0 items-center gap-1.5 h-[22px] px-2.5 whitespace-nowrap rounded-full text-xs transition-all border cursor-pointer",
-          open
-            ? "bg-current/20 text-inherit border-current/25 shadow-xs"
-            : "bg-current/10 text-inherit border-current/15 hover:bg-current/15",
+          "flex shrink-0 items-center gap-1.5 h-[22px] px-2 whitespace-nowrap rounded-[5px] text-xs transition-colors border border-transparent cursor-pointer",
+          open ? "bg-current/14 text-inherit" : "bg-transparent text-inherit hover:bg-current/10",
         )}
         title="桌面空间与模式：点击切换协作空间或纯净态"
       >
         <span
           className={cn(
             "size-1.5 rounded-full transition-transform",
-            desktopMode === "pure" ? "bg-core animate-pulse" : "bg-primary",
+            desktopMode === "pure" ? "bg-core" : "bg-primary",
           )}
         />
         <span className="flex items-center gap-1 text-[12px] font-medium tracking-tight">
@@ -880,9 +878,9 @@ export function MacMenuBar({
             type="button"
             onClick={onOpenTV}
             title="切换到娱乐大屏模式"
-            className="inline-flex h-[20px] items-center gap-1 rounded-full border border-current/15 bg-current/8 px-2 text-[11px] font-medium tracking-tight transition-all duration-200 hover:border-current/25 hover:bg-current/15 active:scale-95"
+            className="inline-flex h-[20px] items-center gap-1 rounded-[5px] border-0 bg-transparent px-1.5 text-[12px] font-medium tracking-tight transition-colors duration-150 hover:bg-current/10 active:bg-current/14"
           >
-            <TvIcon className="size-3 shrink-0 opacity-85" aria-hidden />
+            <TvIcon className="size-3.5 shrink-0 opacity-85" aria-hidden />
             <span className="max-md:sr-only">娱乐模式</span>
           </button>
         )}

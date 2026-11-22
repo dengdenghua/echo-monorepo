@@ -57,7 +57,6 @@ import {
 } from "@/core/auth/scoped-storage";
 import { formatTimeAgo } from "@/core/utils/datetime";
 import type { EchoGlassIcon } from "@/core/icons/echo-glass-icons";
-import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import "@/styles/echo-glass-icons.css";
 import { AgentPipMonitor, type PipTask } from "./agent-pip-monitor";
 import {
@@ -1085,15 +1084,22 @@ export function IntentDesktopSurface({
           )}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* 形态切换胶囊 */}
+          {/* 形态切换入口 */}
           <button
             type="button"
             onClick={toggleMode}
             className={cn(
-              "group order-last mt-5 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-xl transition-all duration-200 hover:-translate-y-px hover:scale-[1.02] active:scale-[0.98]",
-              theme === "theme-white"
-                ? "border-white/65 bg-white/55 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_8px_22px_-8px_rgba(12,24,42,0.18)] hover:bg-white/70"
-                : "border-white/15 bg-black/35 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_-8px_rgba(0,0,0,0.45)] hover:bg-black/48",
+              "group order-last mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors active:scale-[0.98]",
+              mode === "pure" && activeCount === 0
+                ? theme === "theme-white"
+                  ? "text-foreground/60 hover:bg-white/30 hover:text-foreground/90"
+                  : "text-foreground/60 hover:bg-white/10 hover:text-foreground/90"
+                : cn(
+                    "border backdrop-blur-xl",
+                    theme === "theme-white"
+                      ? "border-white/55 bg-white/48 text-foreground/90 shadow-xs hover:bg-white/65"
+                      : "border-white/14 bg-black/30 text-foreground/90 shadow-xs hover:bg-black/45",
+                  ),
             )}
             title="点击在【极简意图态】与【多窗口工作台】间切换 (快捷键: Alt+D / Space)"
             aria-label="双态形态切换"
@@ -1113,14 +1119,7 @@ export function IntentDesktopSurface({
                   : "收起到纯净态"}
               </span>
             </span>
-            <kbd
-              className={cn(
-                "rounded-md border px-1.5 py-0.5 text-[10px] font-mono",
-                theme === "theme-white"
-                  ? "border-black/10 bg-black/6 text-foreground/70"
-                  : "border-white/15 bg-white/10 text-foreground/75",
-              )}
-            >
+            <kbd className="text-[11px] font-mono opacity-55">
               Alt+D
             </kbd>
           </button>
@@ -1301,78 +1300,19 @@ export function IntentDesktopSurface({
               </div>
             )}
 
-            {/* 副栏：HMAF 双轨路由态势、记忆与守卫入口、权限门控 */}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  data-testid="intent-execution-track"
-                  title={executionTrack.detail}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
-                    executionTrack.track === "sandbox-web"
-                      ? "border-warning/30 bg-warning/10 text-warning"
-                      : executionTrack.track === "device-gui"
-                        ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-600 dark:text-cyan-300"
-                        : "border-core/25 bg-core/10 text-core",
-                  )}
-                >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      executionTrack.track === "sandbox-web"
-                        ? "bg-warning"
-                        : executionTrack.track === "device-gui"
-                          ? "bg-cyan-400"
-                          : "bg-core",
-                    )}
-                  />
-                  {executionTrack.label}
-                </span>
-
-                {onOpenMemorySentinel && (
-                  <button
-                    type="button"
-                    data-testid="open-memory-sentinel"
-                    onClick={onOpenMemorySentinel}
-                    className="inline-flex items-center gap-1 rounded-full border border-black/10 bg-black/[0.03] px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.07] hover:text-foreground dark:border-white/15 dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
-                    title="管理个人/家庭双层白盒记忆、Sentinel 污点守卫与代理符号凭证"
-                  >
-                    <BrainCircuitIcon className="size-3" aria-hidden />
-                    记忆与守卫
-                  </button>
-                )}
-              </div>
-
-              {onDispatchIntent && (
-                <PermissionIndicator
-                  compact
-                  mode={normalizePermissionMode(
-                    settings.context.permission_mode,
-                  )}
-                  onModeChange={(permission_mode) =>
-                    setSettings("context", { permission_mode })
-                  }
-                />
-              )}
-            </div>
-            <div className="relative mt-2.5 flex items-center justify-between gap-3 border-t border-black/5 pt-2.5 ">
+            {/* 底栏：Agent 选择、执行路由、记忆与守卫、权限门控 */}
+            <div className="relative mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
               <div
-                className="relative flex shrink-0 items-center gap-1.5"
+                className="relative flex flex-wrap items-center gap-2"
                 ref={agentMenuRef}
               >
-                <span className="select-none text-[12px] font-semibold text-muted-foreground">
-                  交给：
-                </span>
                 <button
                   type="button"
                   data-testid="agent-selector-trigger"
                   onClick={() => setIsAgentMenuOpen((v) => !v)}
                   className={cn(
-                    "group inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all duration-150 active:scale-95",
-                    "border-black/10 bg-black/[0.04] text-foreground hover:bg-black/[0.07] hover:text-foreground",
-                    " dark:bg-white/[0.06]   ",
-                    isAgentMenuOpen && "border-core/30 bg-core/10 text-core",
+                    "group inline-flex cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-foreground/85 transition-colors hover:bg-black/[0.05] hover:text-foreground active:scale-95 dark:hover:bg-white/[0.08]",
+                    isAgentMenuOpen && "bg-core/10 text-core",
                   )}
                   aria-label={`选择 Agent：${selectedAgent?.name ?? "默认 Agent"}`}
                   aria-haspopup="menu"
@@ -1452,34 +1392,97 @@ export function IntentDesktopSurface({
                     )}
                   </div>
                 )}
+
+                <span
+                  aria-hidden
+                  className="h-3 w-px bg-black/10 dark:bg-white/12"
+                />
+
+                <span
+                  data-testid="intent-execution-track"
+                  title={executionTrack.detail}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 text-[11px] font-normal",
+                    executionTrack.track === "sandbox-web"
+                      ? "text-warning"
+                      : executionTrack.track === "device-gui"
+                        ? "text-cyan-600 dark:text-cyan-300"
+                        : "text-muted-foreground/80",
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      executionTrack.track === "sandbox-web"
+                        ? "bg-warning"
+                        : executionTrack.track === "device-gui"
+                          ? "bg-cyan-400"
+                          : "bg-core/75",
+                    )}
+                  />
+                  {executionTrack.label}
+                </span>
               </div>
 
-              <div
-                className="flex min-w-0 flex-1 items-center justify-end gap-1.5 overflow-hidden"
-                aria-label="起步示例"
-              >
-                {activeSuggestions.slice(0, 3).map((example) => (
+              <div className="flex items-center gap-1.5">
+                {onOpenMemorySentinel && (
                   <button
-                    key={example.label}
                     type="button"
-                    onClick={() => handleApplyExample(example)}
-                    title={example.prompt}
-                    className="group/chip inline-flex shrink-0 items-center gap-1.5 truncate rounded-full border border-black/5 bg-black/[0.03] py-1 pl-1 pr-2.5 text-[12px] text-muted-foreground transition-all duration-200 hover:-translate-y-px hover:bg-black/[0.06] hover:text-foreground dark:bg-white/[0.05]"
+                    data-testid="open-memory-sentinel"
+                    onClick={onOpenMemorySentinel}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                    title="管理个人/家庭双层白盒记忆、Sentinel 污点守卫与代理符号凭证"
                   >
-                    <span
-                      aria-hidden
-                      className="size-[18px] shrink-0 overflow-hidden rounded-[5px] shadow-[0_1px_2px_rgba(9,20,40,0.2)] transition-transform duration-200 group-hover/chip:scale-110"
-                    >
-                      <EchoAppIcon
-                        icon={example.icon.icon}
-                        className="block size-full"
-                      />
-                    </span>
-                    {example.label}
+                    <BrainCircuitIcon className="size-3" aria-hidden />
+                    记忆与守卫
                   </button>
-                ))}
+                )}
+
+                {onDispatchIntent && (
+                  <PermissionIndicator
+                    compact
+                    mode={normalizePermissionMode(
+                      settings.context.permission_mode,
+                    )}
+                    onModeChange={(permission_mode) =>
+                      setSettings("context", { permission_mode })
+                    }
+                  />
+                )}
               </div>
             </div>
+          </div>
+
+          <div
+            className="mt-3 flex flex-wrap items-center justify-center gap-x-1 gap-y-1"
+            aria-label="起步示例"
+          >
+            {activeSuggestions.slice(0, 3).map((example, idx) => (
+              <div key={example.label} className="inline-flex items-center">
+                {idx > 0 && (
+                  <span
+                    aria-hidden
+                    className="mx-0.5 text-foreground/30 select-none"
+                  >
+                    ·
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleApplyExample(example)}
+                  title={example.prompt}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                    theme === "theme-white"
+                      ? "text-foreground/75 drop-shadow-[0_1px_4px_rgba(255,255,255,0.6)] hover:bg-white/45 hover:text-foreground"
+                      : "text-foreground/72 hover:bg-white/10 hover:text-foreground",
+                  )}
+                >
+                  {example.label}
+                </button>
+              </div>
+            ))}
           </div>
 
           {incomingHandoffs && incomingHandoffs.length > 0 && (

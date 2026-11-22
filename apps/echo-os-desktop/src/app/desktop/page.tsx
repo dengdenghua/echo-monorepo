@@ -3206,43 +3206,59 @@ export default function DesktopShellPage() {
           onPointerLeave={scheduleHideDock}
         />
 
-        {!dockRevealed && (
-          <button
-            type="button"
-            data-testid="ambient-dock-pill"
-            data-desktop-interactive
-            onPointerEnter={revealDock}
-            onClick={() => {
-              revealDock();
-              if (decidableApprovalCount > 0) {
-                setDecisionInboxOpen(true);
-              } else if (waitingApprovalCount > 0) {
-                openTaskSpace();
-              }
-            }}
-            className="mac-ambient-dock-pill fixed bottom-[10px] left-1/2 z-[58] inline-flex h-[30px] -translate-x-1/2 items-center gap-2 rounded-full px-3.5 text-xs font-medium backdrop-blur-xl transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
-          >
-            <EchoMark className="size-3.5 shrink-0" />
-            <span
-              aria-hidden="true"
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                waitingApprovalCount > 0
-                  ? "animate-pulse bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
-                  : activeTaskCount > 0
-                    ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
-                    : "bg-cyan-400/80 shadow-[0_0_6px_rgba(34,211,238,0.45)]",
-              )}
-            />
-            <span className="truncate">
-              {waitingApprovalCount > 0
-                ? `${waitingApprovalCount} 项操作待你批准`
-                : activeTaskCount > 0
-                  ? `${activeTaskCount} 个任务后台执行中`
-                  : "探底唤出程序坞 · ⌘K 下达意图"}
-            </span>
-          </button>
-        )}
+        {!dockRevealed &&
+          (waitingApprovalCount > 0 || activeTaskCount > 0 ? (
+            <button
+              type="button"
+              data-testid="ambient-dock-pill"
+              data-desktop-interactive
+              onPointerEnter={revealDock}
+              onClick={() => {
+                revealDock();
+                if (decidableApprovalCount > 0) {
+                  setDecisionInboxOpen(true);
+                } else if (waitingApprovalCount > 0) {
+                  openTaskSpace();
+                }
+              }}
+              className="mac-ambient-dock-pill fixed bottom-[10px] left-1/2 z-[58] inline-flex h-[30px] -translate-x-1/2 items-center gap-2 rounded-full px-3.5 text-xs font-medium backdrop-blur-xl transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <EchoMark className="size-3.5 shrink-0" />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  waitingApprovalCount > 0
+                    ? "animate-pulse bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                    : "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]",
+                )}
+              />
+              <span className="truncate">
+                {waitingApprovalCount > 0
+                  ? `${waitingApprovalCount} 项操作待你批准`
+                  : `${activeTaskCount} 个任务后台执行中`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onPointerEnter={revealDock}
+              onClick={revealDock}
+              aria-label="唤出程序坞"
+              title="探底或点击唤出程序坞 · ⌘K 下达意图"
+              className="group fixed bottom-2 left-1/2 z-[58] flex h-5 w-28 -translate-x-1/2 items-end justify-center pb-0.5 focus-visible:outline-none"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "h-[4px] w-[68px] rounded-full transition-all duration-200 group-hover:w-[88px]",
+                  desktopTheme === "theme-white"
+                    ? "bg-slate-900/30 shadow-[0_1px_4px_rgba(255,255,255,0.65)] group-hover:bg-slate-900/50"
+                    : "bg-white/45 shadow-[0_1px_6px_rgba(0,0,0,0.45)] group-hover:bg-white/80",
+                )}
+              />
+            </button>
+          ))}
 
         {/* 从 Dock 切换应用前收起 Spotlight、启动台等瞬态浮层；应用窗口保持原样。 */}
         <div
