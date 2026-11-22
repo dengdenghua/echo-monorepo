@@ -16,7 +16,10 @@ for (const [name, value] of Object.entries(process.env)) {
 }
 
 const scriptDirectory = fileURLToPath(new URL(".", import.meta.url));
-const osRoot = resolve(scriptDirectory, "../..");
+const monorepoCandidate = resolve(scriptDirectory, "../../..");
+const osRoot = existsSync(resolve(monorepoCandidate, "pnpm-workspace.yaml"))
+  ? monorepoCandidate
+  : resolve(scriptDirectory, "../..");
 const settings = devSettings(osRoot, "os");
 const launchEnvironment = devEnvironment(settings);
 const dataRoot = settings.dataRoot;
@@ -90,7 +93,7 @@ if (
   );
 }
 
-const pythonPath = [osRoot, process.env.PYTHONPATH]
+const pythonPath = [launchEnvironment.PYTHONPATH, osRoot, process.env.PYTHONPATH]
   .filter(Boolean)
   .join(delimiter);
 const child = spawn(

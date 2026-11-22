@@ -44,6 +44,9 @@ importers:
       '@codemirror/view':
         specifier: ^6.35.0
         version: 6.43.15
+      '@echo/electron-shared':
+        specifier: workspace:*
+        version: link:../../packages/electron-shared
       '@echo/web-shared':
         specifier: workspace:*
         version: link:../../packages/web-shared
@@ -387,6 +390,9 @@ importers:
       '@codemirror/view':
         specifier: ^6.35.0
         version: 6.43.15
+      '@echo/electron-shared':
+        specifier: workspace:*
+        version: link:../../packages/electron-shared
       '@echo/web-shared':
         specifier: workspace:*
         version: link:../../packages/web-shared
@@ -703,6 +709,8 @@ importers:
       wait-on:
         specifier: ^8.0.1
         version: 8.0.5
+
+  packages/electron-shared: {}
 
   packages/web-shared:
     dependencies:

@@ -138,6 +138,14 @@ def is_side_effecting(affinity: list[str] | None) -> bool:
     return not bool(tags & _READ_ONLY_AFFINITIES)
 
 
+def should_refresh_read_result(skill: Any) -> bool:
+    """Honor a server-registered live-read policy without weakening write receipts."""
+
+    return getattr(skill, "replay_policy", "durable") == "refresh_read" and not is_side_effecting(
+        getattr(skill, "affinity", None)
+    )
+
+
 def _canonical_effect_class(skill: Any, *, handler_executed: bool) -> EffectClass:
     """Classify only exact in-tree handlers; every replaceable handler fails closed.
 
@@ -743,4 +751,5 @@ __all__ = [
     "indeterminate_step",
     "is_side_effecting",
     "not_executed_effect_receipt",
+    "should_refresh_read_result",
 ]

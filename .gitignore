@@ -32,3 +32,12 @@ vite-transform-trace.log
 # OS
 .DS_Store
 Thumbs.db
+
+# Dev & desktop build scratch
+extras/desktop/build/
+.echo-home/
+.codex-run/
+.echo-cache/
+.echo-config/
+.echo-data/
+.echo-tmp/

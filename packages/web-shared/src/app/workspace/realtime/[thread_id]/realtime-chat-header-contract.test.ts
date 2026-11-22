@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-const realtimeDir = join(process.cwd(), "src/app/workspace/realtime/[thread_id]");
+const realtimeDir = dirname(fileURLToPath(import.meta.url));
 const readSource = (file: string) =>
   readFileSync(join(realtimeDir, file), "utf8");
 

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo } from "react";
 
-import { workspaceFocusTabFromEvents } from "@/components/workspace/agent-workbench-panel";
 import { screenBlocksForAgent } from "@/components/workspace/agent-workbench-snapshot";
 import {
   FINAL_DELIVERABLE_PATTERN,
   finalOutputArtifactEntries,
+  workspaceFocusTabFromEvents,
 } from "@/components/workspace/agent-workbench-utils";
 import { convertToSteps } from "@/components/workspace/messages/message-group";
 import { structuredFailureFromMessages } from "@/components/workspace/messages/message-list-failure";

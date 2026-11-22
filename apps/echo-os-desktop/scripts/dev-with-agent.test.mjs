@@ -90,8 +90,8 @@ http.createServer((req,res)=>{
           ECHO_AGENT_PYTHON: fileURLToPath(
             new URL(
               process.platform === "win32"
-                ? "../../.venv/Scripts/python.exe"
-                : "../../.venv/bin/python",
+                ? "../../../.venv/Scripts/python.exe"
+                : "../../../.venv/bin/python",
               import.meta.url,
             ),
           ),

@@ -399,6 +399,49 @@ def verify_monorepo(root: Path) -> int:
     if os_boundary_violations:
         failures.extend(f"Illegal OS import in web-shared: {v}" for v in os_boundary_violations[:20])
 
+    # 6. Zero identical duplicate files between apps/echo-os-desktop/electron/ and apps/echo-ai-web/electron/
+    os_electron_dir = os_app / "electron"
+    ai_electron_dir = ai_app / "electron"
+    dup_electron_files: list[str] = []
+    if os_electron_dir.is_dir() and ai_electron_dir.is_dir():
+        for p in sorted(os_electron_dir.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(os_electron_dir).as_posix()
+            counterpart = ai_electron_dir / rel
+            if counterpart.is_file() and counterpart.read_bytes() == p.read_bytes():
+                dup_electron_files.append(rel)
+    print(f"electron shared-boundary scan: {len(dup_electron_files)} duplicate file(s)")
+    if dup_electron_files:
+        failures.extend(
+            f"Duplicate identical Electron file (move to packages/electron-shared): {item}"
+            for item in dup_electron_files[:20]
+        )
+
+    # 7. Forbid full-file giant overlays that must stay unified via host-extensions slots
+    forbidden_overlays = [
+        os_app / "src" / "components" / "workspace" / "agent-workbench-panel.tsx",
+        os_app / "src" / "app" / "workspace" / "realtime" / "[thread_id]" / "page.tsx",
+    ]
+    for overlay in forbidden_overlays:
+        if overlay.exists():
+            failures.append(
+                f"Forbidden giant overlay exists (use web-shared + host-extensions slot): {overlay.relative_to(root).as_posix()}"
+            )
+
+    # 8. App copies of dev-instance.mjs must stay byte-identical to scripts/dev-instance.mjs
+    canonical_dev_instance = root / "scripts" / "dev-instance.mjs"
+    if not canonical_dev_instance.is_file():
+        failures.append("Missing canonical scripts/dev-instance.mjs")
+    else:
+        canonical_bytes = canonical_dev_instance.read_bytes()
+        for app_dir in (os_app, ai_app):
+            app_dev_instance = app_dir / "scripts" / "dev-instance.mjs"
+            if not app_dev_instance.is_file() or app_dev_instance.read_bytes() != canonical_bytes:
+                failures.append(
+                    f"Drifted dev-instance.mjs (sync from scripts/dev-instance.mjs): {app_dev_instance.relative_to(root).as_posix()}"
+                )
+
     if failures:
         print("MONOREPO VERIFICATION FAILED:", file=sys.stderr)
         for item in failures:
@@ -410,7 +453,10 @@ def verify_monorepo(root: Path) -> int:
         f"{probe['ok']}/{probe['total']} contract symbols OK, "
         "0 illegal runtime imports in appliance/, "
         "0 duplicate shared core/workspace files in apps/, "
-        "0 illegal @/appliance or @/app/tv imports in web-shared."
+        "0 illegal @/appliance or @/app/tv imports in web-shared, "
+        "0 duplicate electron files in apps/, "
+        "0 forbidden giant page overlays, "
+        "dev-instance.mjs synced."
     )
     return 0
 

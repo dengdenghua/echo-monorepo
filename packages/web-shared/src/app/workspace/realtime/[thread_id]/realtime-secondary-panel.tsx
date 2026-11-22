@@ -1,4 +1,4 @@
-import { memo, useMemo, type ComponentProps } from "react";
+import { lazy, memo, Suspense, useMemo, type ComponentProps } from "react";
 import { XIcon } from "lucide-react";
 
 import {
@@ -13,10 +13,6 @@ import type {
   AgentWorkbenchProcessEventKind,
   AgentWorkbenchProcessEventSnapshot,
 } from "@/components/workspace/agent-workbench-events";
-import { AutomationSubscriptionPanel } from "@/components/workspace/automation/automation-subscription-panel";
-import { DeepResearchHistoryPanel } from "@/components/workspace/deep-research-history-panel";
-import { DeepResearchPanel } from "@/components/workspace/deep-research-panel";
-import { TeachRepeatPanel } from "@/components/workspace/teach-repeat-panel";
 import type { Agent } from "@/core/agents";
 import type { ResearchJob } from "@/core/research/api";
 
@@ -34,6 +30,27 @@ import { turnNeedsModel } from "./use-agent-run-state";
 import { groupMessages } from "@/core/messages/utils";
 import { partitionMessageGroupsIntoTurns } from "@/components/workspace/messages/message-list-turns";
 import { deriveSubagentsFromMessages } from "@/components/workspace/messages/inline-subagent-cards";
+
+const TeachRepeatPanel = lazy(() =>
+  import("@/components/workspace/teach-repeat-panel").then((m) => ({
+    default: m.TeachRepeatPanel,
+  })),
+);
+const AutomationSubscriptionPanel = lazy(() =>
+  import("@/components/workspace/automation/automation-subscription-panel").then(
+    (m) => ({ default: m.AutomationSubscriptionPanel }),
+  ),
+);
+const DeepResearchHistoryPanel = lazy(() =>
+  import("@/components/workspace/deep-research-history-panel").then((m) => ({
+    default: m.DeepResearchHistoryPanel,
+  })),
+);
+const DeepResearchPanel = lazy(() =>
+  import("@/components/workspace/deep-research-panel").then((m) => ({
+    default: m.DeepResearchPanel,
+  })),
+);
 
 /*
  * Surfaces of the single right-hand panel. The page picks one of them in
@@ -65,10 +82,12 @@ export const RealtimeTeachRepeatSurface = memo(
             <XIcon className="size-3.5" />
           </button>
         </div>
-        <TeachRepeatPanel
-          threadId={threadId}
-          className="min-h-0 flex-1 overflow-auto"
-        />
+        <Suspense fallback={null}>
+          <TeachRepeatPanel
+            threadId={threadId}
+            className="min-h-0 flex-1 overflow-auto"
+          />
+        </Suspense>
       </div>
     );
   },
@@ -81,10 +100,12 @@ export const RealtimeAutomationSurface = memo(
     setShowAutomationPanel: StateSetter<boolean>;
   }) {
     return (
-      <AutomationSubscriptionPanel
-        className="size-full"
-        onClose={() => setShowAutomationPanel(false)}
-      />
+      <Suspense fallback={null}>
+        <AutomationSubscriptionPanel
+          className="size-full"
+          onClose={() => setShowAutomationPanel(false)}
+        />
+      </Suspense>
     );
   },
 );
@@ -104,16 +125,18 @@ export const RealtimeResearchHistorySurface = memo(
     setShowResearchHistory: StateSetter<boolean>;
   }) {
     return (
-      <DeepResearchHistoryPanel
-        activeJobId={activeJobId}
-        onSelect={(job) => {
-          setResearchJob(job);
-          setResearchError(null);
-          setShowResearch(true);
-          setShowResearchHistory(false);
-        }}
-        onClose={() => setShowResearchHistory(false)}
-      />
+      <Suspense fallback={null}>
+        <DeepResearchHistoryPanel
+          activeJobId={activeJobId}
+          onSelect={(job) => {
+            setResearchJob(job);
+            setResearchError(null);
+            setShowResearch(true);
+            setShowResearchHistory(false);
+          }}
+          onClose={() => setShowResearchHistory(false)}
+        />
+      </Suspense>
     );
   },
 );
@@ -130,12 +153,14 @@ export const RealtimeResearchSurface = memo(function RealtimeResearchSurface({
   setShowResearch: (visible: boolean) => void;
 }) {
   return (
-    <DeepResearchPanel
-      job={researchJob}
-      loading={researchLoading}
-      error={researchError}
-      onClose={() => setShowResearch(false)}
-    />
+    <Suspense fallback={null}>
+      <DeepResearchPanel
+        job={researchJob}
+        loading={researchLoading}
+        error={researchError}
+        onClose={() => setShowResearch(false)}
+      />
+    </Suspense>
   );
 });
 

@@ -1,19 +1,30 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-const pageSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/realtime/[thread_id]/page.tsx"),
+const realtimeDir = dirname(fileURLToPath(import.meta.url));
+const pageSource = readFileSync(join(realtimeDir, "page.tsx"), "utf8");
+const lifecycleSource = readFileSync(
+  join(realtimeDir, "use-turn-lifecycle.ts"),
+  "utf8",
+);
+const collaboratorSource = readFileSync(
+  join(realtimeDir, "use-collaborator-selection.ts"),
+  "utf8",
+);
+const messageListSource = readFileSync(
+  join(realtimeDir, "../../../../components/workspace/messages/message-list.tsx"),
   "utf8",
 );
 
-function sourceBetween(start: string, end: string): string {
-  const startIndex = pageSource.indexOf(start);
+function sourceBetween(source: string, start: string, end: string): string {
+  const startIndex = source.indexOf(start);
   expect(startIndex).toBeGreaterThanOrEqual(0);
-  const endIndex = pageSource.indexOf(end, startIndex + start.length);
+  const endIndex = source.indexOf(end, startIndex + start.length);
   expect(endIndex).toBeGreaterThan(startIndex);
-  return pageSource.slice(startIndex, endIndex);
+  return source.slice(startIndex, endIndex);
 }
 
 describe("first-turn thread-scoped reads", () => {
@@ -22,18 +33,20 @@ describe("first-turn thread-scoped reads", () => {
     // onStart, so outputs?area=final|deploy hit a thread the server records
     // only when the first turn settles (two 404s per failed first task).
     const fallback = sourceBetween(
-      "if (isNewThread && hasEstablishedMessage) {",
+      lifecycleSource,
+      "if (isNewThread && persistedMessageCount > 0) {",
       "setIsNewThread(false);",
     );
-    expect(fallback).toContain("if (thread.isLoading) {");
+    expect(fallback).toContain("if (isLoading) {");
     expect(fallback).toContain("localStartedThreadIdRef.current = threadId;");
     expect(fallback).toContain("onLocalThreadStart(threadId);");
   });
 
   it("releases the reads once that first turn stops loading", () => {
     const release = sourceBetween(
-      "if (thread.isLoading || fallbackStartedThreadIdRef.current === null) return;",
-      "}, [onLocalThreadStart, thread.isLoading]);",
+      lifecycleSource,
+      "if (isLoading || fallbackStartedThreadIdRef.current === null) return;",
+      "}, [isLoading, localStartedThreadIdRef, onLocalThreadStart]);",
     );
     expect(release).toContain("onLocalThreadStart(null);");
     expect(release).toContain("fallbackStartedThreadIdRef.current = null;");
@@ -46,19 +59,25 @@ describe("first-turn thread-scoped reads", () => {
     expect(pageSource).toContain("fetchEnabled={threadQueryable}");
     expect(pageSource).toContain("artifactFetchEnabled={threadQueryable}");
     expect(pageSource).toContain(
+      "useCollaborationQueries({ threadId, isNewThread, threadQueryable })",
+    );
+    expect(collaboratorSource).toContain(
       "useCoworkGroup(threadQueryable ? threadId : null)",
+    );
+    expect(collaboratorSource).toContain(
+      "useCollabSession(threadQueryable ? threadId : null)",
+    );
+    expect(collaboratorSource).toContain(
+      "useBoundProjectState(threadQueryable ? threadId : null)",
     );
   });
 
   it("never shows the history skeleton on a new chat", () => {
     // Golden path 2026-10: on a cold backend the first resume of a new chat
     // read as loading, so MessageListSkeleton showed through the greeting.
-    const guard = sourceBetween(
-      "const messageListThread = useMemo(",
-      "useAgentPhotoResults(lastTurnToolEvents);",
+    expect(pageSource).toContain("showResumeSkeleton={!isNewThread}");
+    expect(messageListSource).toContain(
+      "showResumeSkeleton && thread.isThreadLoading",
     );
-    expect(guard).toContain("isNewThread && thread.isThreadLoading");
-    expect(guard).toContain("isThreadLoading: false");
-    expect(pageSource).toContain("thread={messageListThread}");
   });
 });

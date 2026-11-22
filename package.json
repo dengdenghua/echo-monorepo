@@ -5,8 +5,10 @@
   "description": "Unified Echo AI Runtime & Echo OS Monorepo",
   "packageManager": "pnpm@10.26.2",
   "scripts": {
-    "dev:os": "pnpm --filter @echo/os-desktop dev",
-    "dev:ai": "pnpm --filter @echo/ai-web dev",
+    "dev:os": "pnpm --filter @echo/os-desktop run dev",
+    "dev:os:full": "pnpm --filter @echo/os-desktop run dev:with-agent",
+    "dev:ai": "pnpm --filter @echo/ai-web run dev",
+    "dev:ai:full": "pnpm --filter @echo/ai-web run dev:full",
     "typecheck:os": "pnpm --filter @echo/os-desktop run typecheck",
     "typecheck:ai": "pnpm --filter @echo/ai-web run typecheck",
     "typecheck": "pnpm typecheck:os && pnpm typecheck:ai",
@@ -15,7 +17,8 @@
     "build": "pnpm build:os && pnpm build:ai",
     "test:os": "pnpm --filter @echo/os-desktop exec vitest run src/appliance/intent-desktop-surface.test.tsx src/appliance/ambient-memory-sentinel-sheet.test.tsx src/appliance/dock.test.tsx src/appliance/macos-shell.test.tsx src/app/tv ../../packages/web-shared/src/core/ambient/ambient-os.test.ts",
     "test:ai": "pnpm --filter @echo/ai-web exec vitest run",
-    "audit:convergence": "E:/AGENT/echo-os/.venv/Scripts/python.exe scripts/convergence_audit.py --verify-monorepo"
+    "test:electron-shared": "node packages/electron-shared/automation-feedback.node-test.cjs && node packages/electron-shared/companion-animation.node-test.cjs && node packages/electron-shared/companion-controller.node-test.cjs && node packages/electron-shared/companion-conversation.node-test.cjs && node packages/electron-shared/companion.node-test.cjs",
+    "audit:convergence": "uv run python scripts/convergence_audit.py --verify-monorepo"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

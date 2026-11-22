@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const webviewSource = await readFile(
-  new URL("../src/components/browser/webview-tab.tsx", import.meta.url),
+  new URL("../../../packages/web-shared/src/components/browser/webview-tab.tsx", import.meta.url),
   "utf8",
 );
 

@@ -155,7 +155,9 @@ def create_host_execution_boundary(
     trusted_metadata["_execution_task"] = task
     if handoff_recorder is not None:
         trusted_metadata["_execution_handoff_recorder"] = handoff_recorder
-    return HostExecutionBoundary(session=session, request=ExecutionRequest(task, normalized_goal))
+    request = ExecutionRequest(task, normalized_goal)
+    session = replace(session, execution_request=request)
+    return HostExecutionBoundary(session=session, request=request)
 
 
 __all__ = [

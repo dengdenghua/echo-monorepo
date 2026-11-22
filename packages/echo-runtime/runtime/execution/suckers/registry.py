@@ -58,6 +58,9 @@ class Skill(BaseModel):
     # status="timeout" by the tool engine instead of holding its worker
     # thread forever. ``None`` (default) keeps the direct call.
     timeout_s: float | None = None
+    replay_policy: Literal["durable", "refresh_read"] = "durable"
+    path_resolution: Literal["workspace", "service"] = "workspace"
+    privacy_local: bool = False
 
     @property
     def has_tests(self) -> bool:

@@ -9,11 +9,16 @@ from pydantic import BaseModel, Field
 
 def development_login_enabled(config: Any) -> bool:
     """Passwordless and fixed-account shortcuts are development-only."""
-    return bool(
-        config is not None
-        and getattr(config, "enabled", False)
-        and os.getenv("ECHO_ENV", "").strip().lower() == "development"
-        and os.getenv("ECHO_DEPLOYMENT_MODE", "local").strip().lower() == "local"
+    if config is None or not getattr(config, "enabled", False):
+        return False
+    if os.getenv("ECHO_DEPLOYMENT_MODE", "local").strip().lower() != "local":
+        return False
+    if os.getenv("ECHO_ENV", "").strip().lower() == "development":
+        return True
+    return (
+        os.getenv("ECHO_APPLIANCE_DEV_PASSWORDLESS", "").strip().lower()
+        in {"1", "true", "yes"}
+        and not getattr(config, "allow_any_username", True)
     )
 
 
@@ -100,6 +105,7 @@ def owner_account_candidate(config: Any) -> bool:
     return bool(
         config is not None
         and getattr(config, "enabled", False)
+        and getattr(config, "allow_any_username", True)
         and not getattr(config, "users", {})
         and not getattr(config, "password_only_username", None)
         and os.getenv("ECHO_ENV", "").strip().lower() != "development"

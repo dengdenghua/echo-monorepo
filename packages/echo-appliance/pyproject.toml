@@ -2,7 +2,7 @@
 name = "echo-os"
 version = "0.3.0"
 description = "Echo OS · 设备层、桌面启动器、NAS 控制与本地应用网关（消费唯一 echo-ai-runtime 内核）。"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Echo OS contributors" }]
 dependencies = [

@@ -15,6 +15,7 @@ import {
   type QuickReplyDetail,
 } from "@/core/messages/quick-reply";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { usePauseTask, type useTasks } from "@/core/tasks/hooks";
 import { consumePendingNewSession } from "@/core/threads/pending-new-session";
 
@@ -37,6 +38,7 @@ export function useThreadRouting({
   embeddedCreationSpace,
   embeddedCreativeProject,
   embeddedDesignParentOrigin,
+  locationSearch = "",
 }: {
   activeAgentId: string;
   embeddedDesignChat: boolean;
@@ -44,11 +46,14 @@ export function useThreadRouting({
   embeddedCreationSpace: string;
   embeddedCreativeProject: string;
   embeddedDesignParentOrigin: string;
+  locationSearch?: string;
 }) {
   const threadRouteFor = useCallback(
     (id: string) => {
       const path = `/workspace/realtime/${encodeURIComponent(id)}`;
-      if (!embeddedDesignChat) return path;
+      if (!embeddedDesignChat) {
+        return preserveWorkbenchPresentation(path, locationSearch);
+      }
       const query = new URLSearchParams({ embedded: "design" });
       if (embeddedDesignProject) query.set("project", embeddedDesignProject);
       if (embeddedCreationSpace)
@@ -58,7 +63,10 @@ export function useThreadRouting({
       if (embeddedDesignParentOrigin !== window.location.origin) {
         query.set("design_parent_origin", embeddedDesignParentOrigin);
       }
-      return `${path}?${query.toString()}`;
+      return preserveWorkbenchPresentation(
+        `${path}?${query.toString()}`,
+        locationSearch,
+      );
     },
     [
       embeddedCreativeProject,
@@ -66,6 +74,7 @@ export function useThreadRouting({
       embeddedDesignChat,
       embeddedDesignProject,
       embeddedDesignParentOrigin,
+      locationSearch,
     ],
   );
   const markSidebarThreadRunning = useCallback(
@@ -96,9 +105,12 @@ export function useThreadRouting({
     (mode: string, prompt?: string) => {
       const agentId =
         mode === "react" || mode === "deep" ? activeAgentId : "general";
-      return taskWorkspaceRoute({ agentId, prompt });
+      return preserveWorkbenchPresentation(
+        taskWorkspaceRoute({ agentId, prompt }),
+        locationSearch,
+      );
     },
-    [activeAgentId],
+    [activeAgentId, locationSearch],
   );
   return {
     threadRouteFor,
@@ -123,6 +135,8 @@ export function useNewThreadRoutePromotion({
   threadRouteFor,
   stageThreadRoute,
   commitThreadRoute,
+  localStartedThreadIdRef,
+  onLocalThreadStart,
 }: {
   threadId: string;
   isNewThread: boolean;
@@ -132,13 +146,22 @@ export function useNewThreadRoutePromotion({
   threadRouteFor: (id: string) => string;
   stageThreadRoute: (path: string) => void;
   commitThreadRoute: () => void;
+  localStartedThreadIdRef: { current: string | null };
+  onLocalThreadStart: (threadId: string | null) => void;
 }) {
+  const fallbackStartedThreadIdRef = useRef<string | null>(null);
+
   // Only the mapped server state is an authoritative receipt here:
   // `thread.messages` also contains locally queued optimistic rows. Promoting
   // one of those rows would commit the UUID route, unmount this `/new`
   // connection, and discard the not-yet-delivered message.
   useEffect(() => {
     if (isNewThread && persistedMessageCount > 0) {
+      if (isLoading) {
+        fallbackStartedThreadIdRef.current = threadId;
+        localStartedThreadIdRef.current = threadId;
+        onLocalThreadStart(threadId);
+      }
       setIsNewThread(false);
       const targetPath = threadRouteFor(threadId);
       // Same deferred route commit as onStart. This fallback can run before
@@ -162,11 +185,24 @@ export function useNewThreadRoutePromotion({
     isNewThread,
     persistedMessageCount,
     isLoading,
+    localStartedThreadIdRef,
+    onLocalThreadStart,
     setIsNewThread,
     stageThreadRoute,
     threadId,
     threadRouteFor,
   ]);
+
+  useEffect(() => {
+    if (isLoading || fallbackStartedThreadIdRef.current === null) return;
+    if (
+      localStartedThreadIdRef.current === fallbackStartedThreadIdRef.current
+    ) {
+      localStartedThreadIdRef.current = null;
+    }
+    fallbackStartedThreadIdRef.current = null;
+    onLocalThreadStart(null);
+  }, [isLoading, localStartedThreadIdRef, onLocalThreadStart]);
 }
 
 /**

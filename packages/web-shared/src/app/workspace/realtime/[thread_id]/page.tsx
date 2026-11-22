@@ -1,5 +1,7 @@
 import { InviteDialog } from "@/components/workspace/collab/invite-dialog";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -14,7 +16,16 @@ import { RightPanelMenu } from "@/components/workspace/realtime/right-panel-menu
 import { ConversationEmptyState } from "@/components/workspace/realtime/conversation-empty-state";
 import { TaskDeliveryReview } from "@/components/workspace/task-delivery-review";
 import { resolveGroupProjectCapabilityAction } from "@/components/workspace/realtime/group-project-capability";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  type NavigateFunction,
+  type NavigateOptions,
+  type To,
+} from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
+import { getRealtimeToolEventObservers } from "@/core/workspace/host-extensions";
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -24,8 +35,6 @@ import {
 import type { ProjectFullState } from "@/components/workspace/agent-workbench-panel/project-os-tab";
 import { CollaborationRealtimeBridge } from "@/components/workspace/collab";
 import { ChatBox, useThreadChat } from "@/components/workspace/chats";
-import { ChatsDrawer } from "@/components/workspace/chats-drawer";
-import { RecRecorderOverlay } from "@/components/workspace/rec-recorder-overlay";
 import { preferredWorkbenchTab } from "@/core/workspace/workbench-preferences";
 import { ChatPageLayout } from "@/components/workspace/chat-page-layout";
 import {
@@ -36,8 +45,6 @@ import { LoadOlderTurnsBanner } from "@/components/workspace/messages/load-older
 import { ThreadProviders } from "@/components/workspace/messages/context";
 import { FileReferenceScope } from "@/core/navigation/file-reference";
 import { AutomationPreviewHost } from "@/components/workspace/automation-preview-host";
-import { PlanPanel } from "@/components/workspace/plan-panel";
-import { StreamingDebugger } from "@/components/workspace/streaming-debugger";
 import { TeamWelcomeCard } from "@/components/workspace/team-welcome-card";
 import {
   usePlanActionHandler,
@@ -74,14 +81,56 @@ import {
 } from "./realtime-chat-header";
 import { RealtimeChatInput } from "./realtime-chat-input";
 import { RealtimeComposerArea } from "./realtime-composer-area";
-import {
-  RealtimeAutomationSurface,
-  RealtimeResearchErrorSurface,
-  RealtimeResearchHistorySurface,
-  RealtimeResearchSurface,
-  RealtimeTeachRepeatSurface,
-  RealtimeWorkbenchSurface,
-} from "./realtime-secondary-panel";
+const ChatsDrawer = lazy(() =>
+  import("@/components/workspace/chats-drawer").then((m) => ({
+    default: m.ChatsDrawer,
+  })),
+);
+const RecRecorderOverlay = lazy(() =>
+  import("@/components/workspace/rec-recorder-overlay").then((m) => ({
+    default: m.RecRecorderOverlay,
+  })),
+);
+const PlanPanel = lazy(() =>
+  import("@/components/workspace/plan-panel").then((m) => ({
+    default: m.PlanPanel,
+  })),
+);
+const StreamingDebugger = lazy(() =>
+  import("@/components/workspace/streaming-debugger").then((m) => ({
+    default: m.StreamingDebugger,
+  })),
+);
+const RealtimeAutomationSurface = lazy(() =>
+  import("./realtime-secondary-panel").then((m) => ({
+    default: m.RealtimeAutomationSurface,
+  })),
+);
+const RealtimeResearchErrorSurface = lazy(() =>
+  import("./realtime-secondary-panel").then((m) => ({
+    default: m.RealtimeResearchErrorSurface,
+  })),
+);
+const RealtimeResearchHistorySurface = lazy(() =>
+  import("./realtime-secondary-panel").then((m) => ({
+    default: m.RealtimeResearchHistorySurface,
+  })),
+);
+const RealtimeResearchSurface = lazy(() =>
+  import("./realtime-secondary-panel").then((m) => ({
+    default: m.RealtimeResearchSurface,
+  })),
+);
+const RealtimeTeachRepeatSurface = lazy(() =>
+  import("./realtime-secondary-panel").then((m) => ({
+    default: m.RealtimeTeachRepeatSurface,
+  })),
+);
+const RealtimeWorkbenchSurface = lazy(() =>
+  import("./realtime-secondary-panel").then((m) => ({
+    default: m.RealtimeWorkbenchSurface,
+  })),
+);
 import { buildRealtimeStreamContext } from "./realtime-stream-context";
 import {
   useAgentDisplayEvents,
@@ -175,21 +224,34 @@ import {
  * the team/code header, list and composer architecture. */
 export default function RealtimePage() {
   const chatState = useThreadChat();
+  const [locallyStartedThreadId, setLocallyStartedThreadId] = useState<
+    string | null
+  >(null);
+  const threadQueryable =
+    !chatState.isNewThread && locallyStartedThreadId !== chatState.threadId;
 
   return (
     <ArtifactsProvider
       threadId={chatState.threadId}
-      threadExists={!chatState.isNewThread}
+      fetchEnabled={threadQueryable}
     >
-      <RealtimePageContent chatState={chatState} />
+      <RealtimePageContent
+        chatState={chatState}
+        threadQueryable={threadQueryable}
+        onLocalThreadStart={setLocallyStartedThreadId}
+      />
     </ArtifactsProvider>
   );
 }
 
 function RealtimePageContent({
   chatState,
+  threadQueryable,
+  onLocalThreadStart,
 }: {
   chatState: ReturnType<typeof useThreadChat>;
+  threadQueryable: boolean;
+  onLocalThreadStart: (threadId: string | null) => void;
 }) {
   const { t, locale } = useI18n();
   const { authStatus, user, isLoading: authLoading } = useAuth();
@@ -264,7 +326,7 @@ function RealtimePageContent({
     ensureCollabRoomMutation,
     postCollabRoomMessageMutation,
     applyRoomMessageProjectActionMutation,
-  } = useCollaborationQueries({ threadId, isNewThread });
+  } = useCollaborationQueries({ threadId, isNewThread, threadQueryable });
   usePersistedWorkspaceSync({
     ...threadQueryScope,
     threadWorkspaceQuery,
@@ -305,8 +367,26 @@ function RealtimePageContent({
     lastCoworkSyncSignatureRef,
   } = useCollaboratorSelectionState(threadId);
 
-  const navigate = useNavigate();
+  const rawNavigate = useNavigate();
   const location = useLocation();
+  const navigate: NavigateFunction = useMemo(() => {
+    const wrapped: NavigateFunction = (
+      toOrDelta: To | number,
+      options?: NavigateOptions,
+    ) => {
+      if (typeof toOrDelta === "number") {
+        return rawNavigate(toOrDelta);
+      }
+      if (typeof toOrDelta === "string") {
+        return rawNavigate(
+          preserveWorkbenchPresentation(toOrDelta, location.search),
+          options,
+        );
+      }
+      return rawNavigate(toOrDelta, options);
+    };
+    return wrapped;
+  }, [location.search, rawNavigate]);
   const {
     showResearchHistory,
     setShowResearchHistory,
@@ -709,6 +789,7 @@ function RealtimePageContent({
     embeddedCreationSpace,
     embeddedCreativeProject,
     embeddedDesignParentOrigin,
+    locationSearch: location.search,
   });
   const openWorkDirInNewTask = useWorkDirSelection({
     isNewThread,
@@ -865,6 +946,7 @@ function RealtimePageContent({
         }
         markSidebarThreadRunning(startedThreadId);
         localStartedThreadIdRef.current = startedThreadId;
+        onLocalThreadStart(startedThreadId);
         setIsNewThread(false);
         const targetPath = threadRouteFor(startedThreadId);
         // The live page deliberately stays mounted until the turn settles, so
@@ -889,6 +971,7 @@ function RealtimePageContent({
         // permanently disable threadIdentityQuery, pinning the header/browser
         // title to "未命名" on every thread the user has messaged this session.
         localStartedThreadIdRef.current = null;
+        onLocalThreadStart(null);
         void qc.invalidateQueries({ queryKey: ["threads", "search"] });
         commitThreadRoute();
       },
@@ -910,6 +993,7 @@ function RealtimePageContent({
       isGroupConversation,
       isProjectCodeMode,
       markSidebarThreadRunning,
+      onLocalThreadStart,
       personalWorkspacePath,
       projectAgentMode,
       projectModePreset,
@@ -977,6 +1061,8 @@ function RealtimePageContent({
     threadRouteFor,
     stageThreadRoute,
     commitThreadRoute,
+    localStartedThreadIdRef,
+    onLocalThreadStart,
   });
 
   usePlanActionHandler(sendMessage, threadId);
@@ -1320,6 +1406,14 @@ function RealtimePageContent({
       />
     ) : undefined;
 
+  const hasSecondaryPanel =
+    (recorderPluginEnabled && showTeachRepeatPanel) ||
+    (isEchoAssistant && showAutomationPanel) ||
+    showResearchHistory ||
+    (showResearch && (Boolean(researchJob) || Boolean(researchError))) ||
+    showAgentPlan ||
+    showAgentWorkbench;
+
   return (
     <SubtasksProvider>
       {resolvedHumanInviteRoomId && (
@@ -1355,6 +1449,7 @@ function RealtimePageContent({
               artifactPanelMode="external"
               threadId={threadId}
               isNewThread={isNewThread}
+              artifactFetchEnabled={threadQueryable}
             >
               <ChatPageLayout
                 composerNeedsAttention={
@@ -1643,6 +1738,9 @@ function RealtimePageContent({
                   />
                 }
                 secondaryPanel={
+                  hasSecondaryPanel ? (
+                  <Suspense fallback={null}>
+                    {
                   recorderPluginEnabled && showTeachRepeatPanel ? (
                     <RealtimeTeachRepeatSurface
                       t={t}
@@ -1727,6 +1825,8 @@ function RealtimePageContent({
                       selectAgentWorkbenchTab={selectAgentWorkbenchTab}
                       openWorkbenchArtifact={openWorkbenchArtifact}
                     />
+                  ) : null}
+                  </Suspense>
                   ) : undefined
                 }
                 onSecondaryClose={closeUnifiedRightPanel}
@@ -1734,12 +1834,15 @@ function RealtimePageContent({
               />
             </ChatBox>
           </CollaborationRealtimeBridge>
-          <ChatsDrawer
-            open={chatsDrawerOpen}
-            onOpenChange={setChatsDrawerOpen}
-          />
+          <Suspense fallback={null}>
+            <ChatsDrawer
+              open={chatsDrawerOpen}
+              onOpenChange={setChatsDrawerOpen}
+            />
+          </Suspense>
           {recorderPluginEnabled ? (
-            <RecRecorderOverlay
+            <Suspense fallback={null}>
+              <RecRecorderOverlay
               open={recOverlayOpen}
               threadId={threadId}
               defaultName={
@@ -1755,11 +1858,18 @@ function RealtimePageContent({
                 openTeachRepeatPanel();
               }}
             />
+            </Suspense>
           ) : null}
         </ToolEffectsProvider>
 
+        {/* Host-injected tool-event observers (e.g. desktop photo search) */}
+        {getRealtimeToolEventObservers().map((Observer, index) => (
+          <Observer key={index} events={lastTurnToolEvents} />
+        ))}
         {/* 流式调试面板 */}
-        <StreamingDebugger events={allToolEvents} />
+        <Suspense fallback={null}>
+          <StreamingDebugger events={allToolEvents} />
+        </Suspense>
         </FileReferenceScope.Provider>
       </ThreadProviders>
     </SubtasksProvider>

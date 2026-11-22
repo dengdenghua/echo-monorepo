@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -12,11 +13,13 @@ import {
   waitForOwnedService,
 } from "./dev-instance.mjs";
 
-const root = fileURLToPath(new URL("../..", import.meta.url));
+const twoUp = fileURLToPath(new URL("../..", import.meta.url));
+const threeUp = resolve(twoUp, "..");
+const root = existsSync(resolve(threeUp, "pnpm-workspace.yaml"))
+  ? threeUp
+  : twoUp;
 if (process.argv.includes("--example"))
-  process.env.ECHO_AGENT_CONFIG = fileURLToPath(
-    new URL("../../config.example.yaml", import.meta.url),
-  );
+  process.env.ECHO_AGENT_CONFIG = resolve(root, "config.example.yaml");
 const settings = devSettings(root, "ai");
 if (process.argv.includes("--check")) {
   await import("./dev-preflight.mjs");

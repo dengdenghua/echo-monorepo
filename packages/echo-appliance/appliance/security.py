@@ -115,7 +115,7 @@ def _verified_appliance_claims(token: str, jwt_secret: str) -> dict[str, Any] | 
         # 若 token 携带 iss，则必须为 echo-agent，避免同一 secret 签发的 evil token 复用；
         # 兼容未带 iss 的旧 token/测试 token
         iss = claims.get("iss")
-        if iss is not None and iss not in {"echo-agent", _LEGACY_AGENT_ISSUER}:
+        if iss is not None and iss not in {"echo-agent", "echo-ai", _LEGACY_AGENT_ISSUER}:
             return None
     except JWTError:
         return None

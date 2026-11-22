@@ -52,14 +52,16 @@ type ThreadIdentityQuery = ReturnType<
 export function useCollaborationQueries({
   threadId,
   isNewThread,
+  threadQueryable = !isNewThread,
 }: {
   threadId: string;
   isNewThread: boolean;
+  threadQueryable?: boolean;
 }) {
   const [collaboratorPickerOpen, setCollaboratorPickerOpen] = useState(false);
-  const coworkGroupQuery = useCoworkGroup(isNewThread ? null : threadId);
-  const collabSessionQuery = useCollabSession(isNewThread ? null : threadId);
-  const boundProjectQuery = useBoundProjectState(isNewThread ? null : threadId);
+  const coworkGroupQuery = useCoworkGroup(threadQueryable ? threadId : null);
+  const collabSessionQuery = useCollabSession(threadQueryable ? threadId : null);
+  const boundProjectQuery = useBoundProjectState(threadQueryable ? threadId : null);
   const detachProjectFromGroupMutation = useDetachProjectFromGroup();
   const { confirm: confirmProjectDetach, confirmDialog: projectDetachDialog } =
     useConfirmDialog();

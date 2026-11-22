@@ -1,4 +1,5 @@
 import { spawn, execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,11 @@ import {
 } from "./dev-service-health.mjs";
 
 const frontendRoot = fileURLToPath(new URL("..", import.meta.url));
-const settings = devSettings(resolve(frontendRoot, ".."), "os");
+const monorepoCandidate = resolve(frontendRoot, "..", "..");
+const osRoot = existsSync(resolve(monorepoCandidate, "pnpm-workspace.yaml"))
+  ? monorepoCandidate
+  : resolve(frontendRoot, "..");
+const settings = devSettings(osRoot, "os");
 const ports = devPorts();
 const require = createRequire(import.meta.url);
 

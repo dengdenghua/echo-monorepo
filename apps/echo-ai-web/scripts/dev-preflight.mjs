@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   devSettings,
@@ -7,7 +9,11 @@ import {
   assertPortFree,
 } from "./dev-instance.mjs";
 
-const root = fileURLToPath(new URL("../..", import.meta.url));
+const scriptTwoUp = fileURLToPath(new URL("../..", import.meta.url));
+const scriptThreeUp = resolve(scriptTwoUp, "..");
+const root = existsSync(resolve(scriptThreeUp, "pnpm-workspace.yaml"))
+  ? scriptThreeUp
+  : scriptTwoUp;
 const settings = devSettings(root, "ai");
 try {
   const probe = process.argv.indexOf("--probe");

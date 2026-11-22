@@ -4,7 +4,7 @@ import {
   hasAgentWorkbenchContent,
   type AgentWorkbenchTabId,
   type workspaceFocusTabFromEvents,
-} from "@/components/workspace/agent-workbench-panel";
+} from "@/components/workspace/agent-workbench-utils";
 import { isAIMessage, type Message } from "@/core/api/types";
 
 import type { RealtimeToolEvents, StateSetter } from "./realtime-page-types";

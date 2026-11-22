@@ -4,7 +4,7 @@ version = "0.2.0"
 description = "Biomimetic self-evolving agent OS."
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 authors = [{name = "echo-ai contributors"}]
 classifiers = [
     "Development Status :: 4 - Beta",

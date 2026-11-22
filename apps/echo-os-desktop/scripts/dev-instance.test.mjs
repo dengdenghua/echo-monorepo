@@ -16,7 +16,7 @@ import {
   devInstancePlugin,
 } from "./dev-instance.mjs";
 
-const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(
     ([key]) =>

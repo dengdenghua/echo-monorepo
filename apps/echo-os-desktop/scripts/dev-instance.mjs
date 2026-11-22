@@ -4,7 +4,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { createRequire } from "node:module";
-import { delimiter, dirname, resolve } from "node:path";
+import { basename, delimiter, dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const SCHEMA = "echo.dev-instance.v1";
@@ -101,9 +101,12 @@ export function devSettings(root, kind, env = process.env) {
         resolve(root, ".venv/Scripts/python.exe"),
         resolve(root, ".venv/bin/python"),
       ].find(isFile);
+  const frontendRoot = existsSync(resolve(root, "apps"))
+    ? resolve(root, kind === "os" ? "apps/echo-os-desktop" : "apps/echo-ai-web")
+    : resolve(root, "frontend");
   return {
     root,
-    frontendRoot: resolve(root, "frontend"),
+    frontendRoot,
     kind,
     ports,
     homeRoot,
@@ -123,11 +126,39 @@ export function devEnvironment(settings, env = process.env) {
         .concat("tools.dev_instance"),
     ),
   ].join(",");
+  // Packaged builds pin the vetted Codex bundle via ECHO_CODEX_EXECUTABLE. Do
+  // the same in source runs once `pnpm codex:prepare:*` has produced it:
+  // other Codex builds (PATH, the Codex desktop app) enable features Echo's
+  // effective-config check rejects. An explicit setting always wins.
+  const bundledCodex = resolve(
+    settings.root,
+    "extras/desktop/build/codex/bin",
+    process.platform === "win32" ? "codex.exe" : "codex",
+  );
+  const codexEnv =
+    !env.ECHO_CODEX_EXECUTABLE && isFile(bundledCodex)
+      ? { ECHO_CODEX_EXECUTABLE: bundledCodex }
+      : {};
+  const runtimePkg = resolve(settings.root, "packages/echo-runtime");
+  const appliancePkg = resolve(settings.root, "packages/echo-appliance");
+  const pythonPath = [
+    settings.root,
+    ...(existsSync(runtimePkg) ? [runtimePkg] : []),
+    ...(existsSync(appliancePkg) ? [appliancePkg] : []),
+    env.PYTHONPATH,
+  ]
+    .filter(Boolean)
+    .join(delimiter);
   return {
     ...env,
+    ...codexEnv,
+    // A development instance on a loopback port: its sign-in is the local
+    // guest login (by name, this machine only). Deployments never set this;
+    // there a passwordless config becomes the first-run owner account.
+    ECHO_ENV: env.ECHO_ENV || "development",
     PYTHONUTF8: "1",
     PYTHONDONTWRITEBYTECODE: "1",
-    PYTHONPATH: [settings.root, env.PYTHONPATH].filter(Boolean).join(delimiter),
+    PYTHONPATH: pythonPath,
     ECHO_HOME: settings.homeRoot,
     ECHO_DATA_DIR: settings.dataRoot,
     ECHO_DEV_DATA_DIR: settings.dataRoot,
@@ -197,10 +228,14 @@ export function inspectDevSetup(settings, env = process.env) {
     try {
       if (result.status !== 0) throw new Error("Python import probe failed");
       python = JSON.parse(result.stdout.trim());
-      if (
-        canonicalPath(dirname(dirname(python.runtimeFile))) !==
-        canonicalPath(settings.root)
-      )
+      const runtimeCheckout = canonicalPath(
+        dirname(dirname(python.runtimeFile)),
+      );
+      const allowedCheckouts = new Set([
+        canonicalPath(settings.root),
+        canonicalPath(resolve(settings.root, "packages/echo-runtime")),
+      ]);
+      if (!allowedCheckouts.has(runtimeCheckout))
         errors.push("Python imports runtime from a different checkout");
       if (python.version[0] !== 3 || python.version[1] < 11)
         errors.push("Python 3.11+ is required");
@@ -225,10 +260,10 @@ export function inspectDevSetup(settings, env = process.env) {
         relative,
       );
       if (!isFile(entry)) throw new Error("missing");
+      const canonicalEntry = canonicalPath(entry);
       if (
-        !canonicalPath(entry).startsWith(
-          canonicalPath(settings.frontendRoot) + "/",
-        )
+        !canonicalEntry.startsWith(canonicalPath(settings.frontendRoot) + "/") &&
+        !canonicalEntry.startsWith(canonicalPath(settings.root) + "/")
       )
         throw new Error("outside checkout");
       entries[name] = entry;
@@ -325,7 +360,7 @@ export async function probeOwnedService(
     const health = await readJson(port, "/api/health", timeoutMs);
     if (
       health?.status !== "ok" ||
-      health?.runtime?.name !== "echo-agent-runtime"
+      !["echo-ai-runtime", "echo-agent-runtime"].includes(health?.runtime?.name)
     )
       throw new Error("Echo runtime is not healthy");
     return {
@@ -383,7 +418,14 @@ export function devInstancePlugin(kind) {
     name: "echo-development-instance",
     apply: "serve",
     configureServer(server) {
-      const settings = devSettings(resolve(server.config.root, ".."), kind);
+      const rootCandidate = server.config.root;
+      const twoUp = resolve(rootCandidate, "../..");
+      const checkoutRoot =
+        basename(resolve(rootCandidate, "..")) === "apps" &&
+        existsSync(resolve(twoUp, "pnpm-workspace.yaml"))
+          ? twoUp
+          : resolve(rootCandidate, "..");
+      const settings = devSettings(checkoutRoot, kind);
       server.middlewares.use((req, res, next) => {
         if (
           req.method !== "GET" ||

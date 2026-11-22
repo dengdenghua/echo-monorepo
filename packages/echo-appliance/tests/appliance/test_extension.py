@@ -22,7 +22,7 @@ from runtime.platform.extensions import AppExtensionContext
 
 
 def test_extension_passes_one_authenticator_to_routes_instead_of_raw_jwt() -> None:
-    path = Path("appliance/extension.py")
+    path = Path(__file__).resolve().parents[2] / "appliance/extension.py"
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     router_calls = {
         "create_account_security_router",

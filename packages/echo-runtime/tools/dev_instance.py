@@ -17,7 +17,17 @@ def development_identity() -> dict[str, str]:
     import runtime
     from runtime.platform.process.paths import app_paths
 
-    project = _canonical(Path(runtime.__file__).parent.parent)
+    package_root = Path(runtime.__file__).parent.parent
+    repo_root = package_root.parent.parent
+    if (
+        package_root.name == "echo-runtime"
+        and package_root.parent.name == "packages"
+        and (repo_root / "pnpm-workspace.yaml").is_file()
+    ):
+        project_root = repo_root
+    else:
+        project_root = package_root
+    project = _canonical(project_root)
     data = _canonical(app_paths().data_dir)
     return {
         "schema": "echo.dev-instance.v1",

@@ -38,10 +38,13 @@ export function resolveDevConfiguration(osRoot, env = process.env) {
     );
   }
 
-  const manifestPath = resolve(
+  const monorepoManifestPath = resolve(
     osRoot,
-    "deploy/appliance/agent-codex/echo-codex-bundle.json",
+    "packages/echo-appliance/deploy/appliance/agent-codex/echo-codex-bundle.json",
   );
+  const manifestPath = existsSync(monorepoManifestPath)
+    ? monorepoManifestPath
+    : resolve(osRoot, "deploy/appliance/agent-codex/echo-codex-bundle.json");
   let packagedCodexVersion = env.ECHO_PACKAGED_CODEX_VERSION?.trim();
   if (!packagedCodexVersion && existsSync(manifestPath)) {
     let manifest;

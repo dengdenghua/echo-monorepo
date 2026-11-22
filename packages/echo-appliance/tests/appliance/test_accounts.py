@@ -459,6 +459,7 @@ def test_member_disable_reactivate_and_password_reset_revoke_only_that_member(
     )
     alice_after_enable = token_for("alice", alice_password)
 
+    client.cookies.clear()
     client.cookies.set("echo_session", admin_token)
     password_desired = {"username": "alice", "newPassword": replacement}
     stale_desired = {
@@ -509,6 +510,7 @@ def test_member_disable_reactivate_and_password_reset_revoke_only_that_member(
     )
     assert token_for("alice", replacement)
 
+    client.cookies.clear()
     client.cookies.set("echo_session", admin_token)
     assert (
         client.post(

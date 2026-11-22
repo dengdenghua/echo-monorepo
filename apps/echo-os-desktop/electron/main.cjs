@@ -27,9 +27,9 @@ const fs = require("fs");
 const fsp = require("fs/promises");
 const os = require("os");
 const path = require("path");
-const { createAutomationFeedback } = require("./automation-feedback.cjs");
+const { createAutomationFeedback } = require("@echo/electron-shared/automation-feedback.cjs");
 let automationFeedback = null;
-const { createDesktopCompanion } = require("./desktop-companion.cjs");
+const { createDesktopCompanion } = require("@echo/electron-shared/desktop-companion.cjs");
 let desktopCompanion = null;
 const { pathToFileURL } = require("url");
 const {

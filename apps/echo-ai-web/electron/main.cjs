@@ -42,11 +42,11 @@ const managedBackend = require("./backend-process-state.cjs").manageBackend({
   killBackend,
 });
 const petSidecar = require("./pet-sidecar.cjs");
-const { createDesktopCompanion } = require("./desktop-companion.cjs");
+const { createDesktopCompanion } = require("@echo/electron-shared/desktop-companion.cjs");
 let desktopCompanion = null;
 const desktopCore = require("./desktop-shell-core.cjs");
 const { selectPreviewSource } = require("./automation-preview.cjs");
-const { createAutomationFeedback } = require("./automation-feedback.cjs");
+const { createAutomationFeedback } = require("@echo/electron-shared/automation-feedback.cjs");
 let automationFeedback = null;
 const { registerClipboardWrite, isTrustedClipboardFrame, writeClipboardText } = require("./clipboard-write.cjs");
 const { createVisibleAutomationBrowser } = require("./visible-automation-browser.cjs");

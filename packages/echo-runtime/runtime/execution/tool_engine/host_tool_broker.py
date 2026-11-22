@@ -32,6 +32,7 @@ from runtime.execution.misc.skill_policy import (
     resolve_agent_skill_policy,
     resolve_context_tool_policy,
 )
+from runtime.execution.tool_engine.effect_receipts import should_refresh_read_result
 from runtime.execution.tool_engine.native_tool_execution import execute_native_tool_call
 from runtime.execution.tool_engine.session_metadata import project_tool_session_metadata
 from runtime.execution.tool_engine.tool_images import valid_inline_image
@@ -683,8 +684,9 @@ class HostToolBroker:
             cached_tool, cached_fingerprint, cached_result = cached
             if cached_tool != advertised or cached_fingerprint != fingerprint:
                 return dynamic_tool_failure("dynamic tool callId was reused with different input")
-            self._results.move_to_end(call_id)
-            return dict(cached_result)
+            if not should_refresh_read_result(entry.skill_ref):
+                self._results.move_to_end(call_id)
+                return dict(cached_result)
 
         # Re-check every mutable gate at dispatch time. This closes revoked
         # plugin/disabled-skill and tenant changes after thread/resume.

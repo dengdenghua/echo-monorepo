@@ -63,6 +63,7 @@ import { conversationLandingTab } from "./agent-workbench-panel/conversation-lan
 import { useOptionalArtifacts } from "./artifacts/context";
 import { WorkbenchSnapshotCache } from "@/core/cache/workbench-snapshot-cache";
 import { workspacePresetForAgent } from "@/core/workspace/workspace-presets";
+import { getWorkbenchHeaderBanner } from "@/core/workspace/host-extensions";
 
 // Re-export items that were exported from the original file
 export { hasAgentWorkbenchContent, __testing } from "./agent-workbench-utils";
@@ -842,6 +843,8 @@ function AgentWorkbenchPanelImpl({
       agentKanbanPage
     );
 
+  const HostWorkbenchBanner = getWorkbenchHeaderBanner();
+
   return (
     <div
       className={cn(
@@ -873,6 +876,10 @@ function AgentWorkbenchPanelImpl({
         showWorkspaceLabel={!selectedAgent}
         mainRunStatusLabel={selectedAgent ? (selectedAgent.status === "running" ? t.agentWorkbenchPanel.agentStatusRunning : selectedAgent.status === "error" ? t.agentWorkbenchPanel.agentStatusError : selectedAgent.status) : mainRunStatus.label}
       />
+
+      {threadId && HostWorkbenchBanner ? (
+        <HostWorkbenchBanner key={threadId} threadId={threadId} />
+      ) : null}
 
       {threadId &&
       effectiveActiveTab !== "project" &&

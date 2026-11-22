@@ -1,13 +1,18 @@
+import { existsSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { devSettings, probeOwnedService } from "./dev-instance.mjs";
 
-export function devPorts(
-  env = process.env,
-  root = fileURLToPath(new URL("../..", import.meta.url)),
-) {
+const defaultTwoUp = fileURLToPath(new URL("../..", import.meta.url));
+const defaultThreeUp = resolve(defaultTwoUp, "..");
+const defaultRoot = existsSync(resolve(defaultThreeUp, "pnpm-workspace.yaml"))
+  ? defaultThreeUp
+  : defaultTwoUp;
+
+export function devPorts(env = process.env, root = defaultRoot) {
   const { backend, frontend } = devSettings(root, "os", env).ports;
   return { backend, frontend };
 }
@@ -67,7 +72,7 @@ export async function probeDevService(
     ]);
     if (
       health?.status !== "ok" ||
-      health?.runtime?.name !== "echo-agent-runtime"
+      !["echo-ai-runtime", "echo-agent-runtime"].includes(health?.runtime?.name)
     )
       throw new Error("Echo runtime is not healthy");
     if (

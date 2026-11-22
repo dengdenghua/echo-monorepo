@@ -193,6 +193,11 @@ def _call_handler_with_transient_retry(
         raise
 
 
+def _uses_workspace_paths(skill: Skill) -> bool:
+    """Only immutable server registration selects the path namespace."""
+    return getattr(skill, "path_resolution", "workspace") != "service"
+
+
 def _prepare_scoped_args(
     skill: Skill,
     sucker_id: SkillId,
@@ -259,11 +264,12 @@ def _prepare_scoped_args(
     read_primary = scope.primary_read
     _mutates_files = bool(set(skill.affinity or []) & {"write", "edit", "exec", "dangerous"})
     arg_primary = scope.primary_write if _mutates_files else read_primary
+    workspace_paths = _uses_workspace_paths(skill)
 
     # Read-side root injection — if the LLM didn't supply the root (or
     # supplied the meaningless "."), inject the scope primary so the
     # read scans the user's selected folder.
-    if has_root_param and arg_primary is not None:
+    if workspace_paths and has_root_param and arg_primary is not None:
         for _rp in _root_params:
             if _rp not in handler_params:
                 continue
@@ -274,7 +280,7 @@ def _prepare_scoped_args(
 
     # Path-param injection — relative paths resolve against the scope
     # primary instead of the process CWD.
-    if has_path_param and arg_primary is not None:
+    if workspace_paths and has_path_param and arg_primary is not None:
         from runtime.safety.auth.path_guard import normalize_scoped_relative_path
 
         for _pp in _path_params:
@@ -320,9 +326,11 @@ def _prepare_scoped_args(
                 "plan summary to transition to chat / "
                 "team / code mode."
             )
-        if not _mutates_files and read_primary is None:
+        if workspace_paths and not _mutates_files and read_primary is None:
             raise PermissionError(f"read skill {sucker_id!r} blocked: no readable workspace")
         supplied = args.get("sandbox_dir")
+        if not workspace_paths and not supplied:
+            return args
         default_sandbox = scope.primary_write if _mutates_files else read_primary
         # A tool may target any granted root, not only the primary project
         # directory. Pick the most specific containing root for an absolute
@@ -420,6 +428,11 @@ def _declared_write_scope_violation(
     affinity = set(skill.affinity or [])
     if "file" not in affinity or not affinity & {"write", "edit", "delete", "dangerous"}:
         return None
+    if not _uses_workspace_paths(skill):
+        return (
+            f"[write-scope-denied] {sucker_id}: a workspace write allowlist cannot "
+            "authorize a service-managed target"
+        )
     workspace_value = metadata.get("workspace_path")
     if not isinstance(workspace_value, str) or not workspace_value.strip():
         return (
@@ -613,6 +626,8 @@ def _read_before_write_violation(
 
 
 def _file_write_lease_target(skill: Skill, args: dict[str, Any]) -> Path | None:
+    if not _uses_workspace_paths(skill):
+        return None
     affinity = set(skill.affinity or [])
     if "file" not in affinity:
         return None

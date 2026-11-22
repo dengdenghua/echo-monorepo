@@ -19,6 +19,12 @@ import {
   nasResourceId,
   registerApplianceDirectoryFallback,
 } from "@/core/storage/api";
+import {
+  registerRealtimeToolEventObserver,
+  registerWorkbenchHeaderBanner,
+} from "@/core/workspace/host-extensions";
+import { TaskApprovalBanner } from "@/components/workspace/agent-workbench-panel/task-approval-banner";
+import { useAgentPhotoResults } from "@/appliance/use-agent-photo-results";
 
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
@@ -44,6 +50,14 @@ registerApplianceDirectoryFallback(async (path: string) => {
       entry.resource_id ??
       null,
   }));
+});
+
+registerWorkbenchHeaderBanner(TaskApprovalBanner);
+registerRealtimeToolEventObserver(function AgentPhotoResultsObserver({
+  events,
+}) {
+  useAgentPhotoResults(events);
+  return null;
 });
 
 async function bootstrap() {

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, test } from "vitest";
 
-const realtimeDir = join(process.cwd(), "src/app/workspace/realtime/[thread_id]");
+const realtimeDir = dirname(fileURLToPath(import.meta.url));
 
 // The roster/response-mode sync moved out of page.tsx: the writer lives in
 // use-cowork-roster-sync.ts and the saved roster projection in

@@ -53,6 +53,7 @@ from runtime.execution.tool_engine.effect_receipts import (
     build_server_effect_receipt,
     is_side_effecting,
     recovered_effect_step,
+    should_refresh_read_result,
 )
 from runtime.execution.tool_engine.effect_store import EffectStore, SQLiteEffectStore
 from runtime.execution.tool_engine.skill_gate import (
@@ -721,7 +722,11 @@ class ToolExecutor:
                                 f"file-safety: {_fs_verdict.reason}"
                             )
                     _effect_side = is_side_effecting(skill.affinity)
-                    if caller == "react_loop" and _effect_receipt_index is not None:
+                    if (
+                        caller == "react_loop"
+                        and _effect_receipt_index is not None
+                        and not should_refresh_read_result(skill)
+                    ):
                         _effect_resolution = _effect_receipt_index.begin(
                             task_id=task_id,
                             step_id=step_id,
