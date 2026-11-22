@@ -456,11 +456,16 @@ def mount_routers_b(
             _project_os_hooks: dict[str, Any] = {}
             if ctx.project_model_router is not None:
                 try:
-                    from runtime.projectos.llm_hooks import create_llm_hooks
+                    from runtime.projectos.llm_hooks import DEFAULT_MODEL, create_llm_hooks
+                    from runtime.projectos.plan_execute import ModelTierConfig
 
+                    _tier_cfg = ModelTierConfig.from_env(_chat_model or DEFAULT_MODEL)
                     _project_os_hooks = create_llm_hooks(
                         ctx.project_model_router,
-                        **({"model": _chat_model} if _chat_model else {}),
+                        model=_tier_cfg.planner_model,
+                        planner_model=_tier_cfg.planner_model,
+                        executor_model=_tier_cfg.executor_model,
+                        review_cadence_tasks=_tier_cfg.review_cadence_tasks,
                         subagent_runner=ctx.subagent_runner,
                     )
                     from functools import partial

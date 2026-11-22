@@ -19,10 +19,16 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from runtime.execution.claim_guard import ExecutionClaimGuard
+from runtime.execution.workspace_isolation import (
+    IsolatedWorkspace,
+    WorkspaceIsolator,
+    infer_workspace_mode,
+)
 from runtime.projectos._default_plan import (
     stub_decompose_tasks as stub_decompose_tasks,
 )
@@ -40,6 +46,12 @@ from runtime.projectos.model import (
     Project,
     Task,
     ready_tasks,
+)
+from runtime.projectos.plan_execute import (
+    PlanExecuteCoordinator,
+    ReplanHook,
+    ReplanTrigger,
+    evaluate_replan_redlines,
 )
 from runtime.projectos.store import ProjectStore
 from runtime.safety.auth.scope import TenantScope
@@ -128,6 +140,10 @@ class ProjectEngine(ProjectInterventionMixin):
         task_claim_timeout_seconds: float = DEFAULT_TASK_CLAIM_TIMEOUT_SECONDS,
         required_execution_thread_id: str = "",
         require_initiation_approval: bool = False,
+        replan_milestone: ReplanHook | None = None,
+        plan_execute: PlanExecuteCoordinator | None = None,
+        workspace_isolator: WorkspaceIsolator | None = None,
+        auto_land_workspace: bool = True,
     ) -> None:
         if scope is None and owner_id and tenant_id:
             scope = TenantScope(tenant_id=tenant_id, actor_id=owner_id)
@@ -149,6 +165,10 @@ class ProjectEngine(ProjectInterventionMixin):
         # Surfaces outside chat also hold legacy (pre-governance) projects for
         # one owner approval; chat keeps running them as before.
         self._require_initiation_approval = require_initiation_approval
+        self._replan_milestone = replan_milestone
+        self._plan_execute = plan_execute
+        self._workspace_isolator = workspace_isolator
+        self._auto_land_workspace = auto_land_workspace
 
     # ── planning ─────────────────────────────────────────────────────────────
     def plan(
@@ -634,106 +654,314 @@ class ProjectEngine(ProjectInterventionMixin):
             commit(task, claim_id, event, events)
             current_cancellation_token().throw_if_cancelled()
             return
-        context = {}
+        context: dict[str, Any] = {}
         execution_started = False
+        isolated_ws: IsolatedWorkspace | None = None
         try:
-            guard.checkpoint()
-            # A review outage does not invalidate an already produced
-            # deliverable. Retry QA without repeating task side effects.
-            if not (task.qa_verdict or {}).get("review_error"):
-                context_tasks = [task if item.id == task.id else item for item in tasks]
-                context = self._context(project, ms, context_tasks)
-                context["task_id"] = task.id
-                execution_started = True
-                if task.team_mode in TEAM_MODES_HUMAN:
-                    runner = self._run_task_human
-                    if runner is None:
-                        # Fail closed. Nobody can claim human work yet, so the
-                        # node blocks and says so. Letting an agent run it
-                        # would pass QA and then be sealed into the delivery
-                        # fingerprint, i.e. an AI impersonating the human
-                        # whose signature the acceptance gate relies on.
-                        task.status = "blocked"
-                        task.output = HUMAN_NODE_UNCLAIMED
-                        commit(task, claim_id, f"task_awaiting_human:{task.id}", events)
-                        return
-                    task.output = runner(task, context)
-                    # A human run consumes no provider tokens, so this
-                    # context has no usage to report.
-                    context["_usage_seen"] = True
-                elif task.team_mode in TEAM_MODES_AI and self._run_task_team is not None:
-                    task.output = self._run_task_team(task, context)
-                else:
-                    task.output = self._execute(task, context)
-                if ms.spec.get("ai_budget_usd") is not None and not context.get("_usage_seen"):
-                    context["record_project_usage"]({})
-        except Exception as exc:  # noqa: BLE001 — one task failing must not kill the loop
-            if (
-                execution_started
-                and ms.spec.get("ai_budget_usd") is not None
-                and not context.get("_usage_seen")
-            ):
-                from runtime.projectos.governance import record_usage
+            try:
+                guard.checkpoint()
+                # A review outage does not invalidate an already produced
+                # deliverable. Retry QA without repeating task side effects.
+                if not (task.qa_verdict or {}).get("review_error"):
+                    context_tasks = [task if item.id == task.id else item for item in tasks]
+                    context = self._context(project, ms, context_tasks)
+                    context["task_id"] = task.id
+                    if task.input.get("planner_guidance"):
+                        context["planner_guidance"] = str(task.input["planner_guidance"])
+                    if (
+                        self._workspace_isolator is not None
+                        and task.team_mode not in TEAM_MODES_HUMAN
+                        and isinstance(context.get("workspace_path"), str)
+                        and context["workspace_path"]
+                        and Path(context["workspace_path"]).is_dir()
+                    ):
+                        requested_ws = str(
+                            task.workspace_mode or task.input.get("workspace_mode") or ""
+                        )
+                        ws_mode = infer_workspace_mode(task.type, requested=requested_ws or None)
+                        isolated_ws = self._workspace_isolator.acquire(
+                            context["workspace_path"],
+                            worker_id=f"{task.id}-{task.assigned_agent or task.assigned_role}",
+                            mode=ws_mode,
+                        )
+                        context["workspace_path"] = str(isolated_ws.work_path)
+                        context["workspace_isolation"] = {
+                            "mode": isolated_ws.mode,
+                            "source_path": str(isolated_ws.source_path),
+                            "work_path": str(isolated_ws.work_path),
+                        }
+                    execution_started = True
+                    if task.team_mode in TEAM_MODES_HUMAN:
+                        runner = self._run_task_human
+                        if runner is None:
+                            # Fail closed. Nobody can claim human work yet, so the
+                            # node blocks and says so. Letting an agent run it
+                            # would pass QA and then be sealed into the delivery
+                            # fingerprint, i.e. an AI impersonating the human
+                            # whose signature the acceptance gate relies on.
+                            task.status = "blocked"
+                            task.output = HUMAN_NODE_UNCLAIMED
+                            commit(task, claim_id, f"task_awaiting_human:{task.id}", events)
+                            return
+                        task.output = runner(task, context)
+                        # A human run consumes no provider tokens, so this
+                        # context has no usage to report.
+                        context["_usage_seen"] = True
+                    elif task.team_mode in TEAM_MODES_AI and self._run_task_team is not None:
+                        task.output = self._run_task_team(task, context)
+                    else:
+                        task.output = self._execute(task, context)
+                    if ms.spec.get("ai_budget_usd") is not None and not context.get("_usage_seen"):
+                        context["record_project_usage"]({})
+            except Exception as exc:  # noqa: BLE001 — one task failing must not kill the loop
+                if (
+                    execution_started
+                    and ms.spec.get("ai_budget_usd") is not None
+                    and not context.get("_usage_seen")
+                ):
+                    from runtime.projectos.governance import record_usage
 
-                record_usage(self.store, project.id, {}, task_id=task.id, milestone_id=ms.id)
-            interrupt_claimed_task(task, claim_id, events, commit)
-            task.output = f"error: {type(exc).__name__}: {exc}"
+                    record_usage(self.store, project.id, {}, task_id=task.id, milestone_id=ms.id)
+                interrupt_claimed_task(task, claim_id, events, commit)
+                error_str = f"error: {type(exc).__name__}: {exc}"
+                task.output = error_str
+                if self._maybe_handle_replan(
+                    project,
+                    ms,
+                    tasks,
+                    task,
+                    claim_id,
+                    events,
+                    commit,
+                    error_text=error_str,
+                    is_qa_reject=False,
+                ):
+                    return
+                if task.attempts >= MAX_TASK_ATTEMPTS:
+                    task.status = "failed"
+                    event = f"task_failed:{task.id}"
+                else:
+                    task.status = "pending"
+                    event = f"task_error_retry:{task.id}"
+                commit(task, claim_id, event, events)
+                return
+            interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+            if (
+                self._replan_milestone is not None
+                and evaluate_replan_redlines(task, output=str(task.output or "")) is not None
+                and self._maybe_handle_replan(
+                    project,
+                    ms,
+                    tasks,
+                    task,
+                    claim_id,
+                    events,
+                    commit,
+                    error_text="",
+                    is_qa_reject=False,
+                )
+            ):
+                return
+            try:
+                guard.checkpoint()
+                verdict = self._qa(task, ms)
+            except Exception as exc:  # noqa: BLE001 — QA is an injected hook
+                interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+                task.qa_verdict = {
+                    "approved": False,
+                    "review_error": True,
+                    "reason": f"qa error: {_error_text(exc)}",
+                }
+                if task.attempts >= MAX_TASK_ATTEMPTS:
+                    task.status = "failed"
+                    event = f"task_failed_qa_error:{task.id}"
+                else:
+                    task.status = "pending"
+                    event = f"task_qa_error_retry:{task.id}"
+                commit(task, claim_id, event, events)
+                current_cancellation_token().throw_if_cancelled()
+                return
+            interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+            task.qa_verdict = verdict
+            if verdict.get("approved"):
+                if (
+                    isolated_ws is not None
+                    and isolated_ws.mode != "inherit"
+                    and self._workspace_isolator is not None
+                    and self._auto_land_workspace
+                ):
+                    landed = self._workspace_isolator.land(isolated_ws)
+                    events.append(f"task_workspace_landed:{task.id}:{len(landed.get('files', []))}")
+                task.status = "done"
+                # Review chain: only the human paths sign a delivery. The AI
+                # path is explicitly stamped "ai_auto" with an empty reviewer —
+                # an AI verdict can never be presented as a human approval.
+                if task.team_mode == "human":
+                    task.review_mode = "human_run"
+                    task.reviewed_by = (
+                        str(
+                            (task.output or {}).get("completed_by")
+                            if isinstance(task.output, dict)
+                            else ""
+                        ).strip()
+                        or "human"
+                    )
+                else:
+                    task.review_mode = "ai_auto"
+                    task.reviewed_by = ""
+                event = f"task_done:{task.id}"
+                if commit(task, claim_id, event, events):
+                    self._maybe_run_scheduled_review(project, ms, task, events)
+                return
+            if self._maybe_handle_replan(
+                project,
+                ms,
+                tasks,
+                task,
+                claim_id,
+                events,
+                commit,
+                error_text="",
+                is_qa_reject=True,
+            ):
+                return
             if task.attempts >= MAX_TASK_ATTEMPTS:
                 task.status = "failed"
-                event = f"task_failed:{task.id}"
+                event = f"task_failed_qa:{task.id}"
             else:
-                task.status = "pending"
-                event = f"task_error_retry:{task.id}"
+                task.status = "pending"  # QA rejected → retry next tick
+                event = f"task_rejected:{task.id}"
             commit(task, claim_id, event, events)
-            return
-        interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
-        try:
-            guard.checkpoint()
-            verdict = self._qa(task, ms)
-        except Exception as exc:  # noqa: BLE001 — QA is an injected hook
-            interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+        finally:
+            if isolated_ws is not None and self._workspace_isolator is not None:
+                self._workspace_isolator.release(isolated_ws)
+
+    def _maybe_handle_replan(
+        self,
+        project: Project,
+        ms: Milestone,
+        tasks: list[Task],
+        task: Task,
+        claim_id: str,
+        events: list[str],
+        commit: Callable[..., bool],
+        *,
+        error_text: str,
+        is_qa_reject: bool,
+    ) -> bool:
+        if self._replan_milestone is None:
+            return False
+        matched_redline = evaluate_replan_redlines(
+            task,
+            output=str(task.output or ""),
+            verdict=task.qa_verdict,
+            error=error_text,
+        )
+        streak_hit = (
+            self._plan_execute.record_failure(ms.id) if self._plan_execute is not None else False
+        )
+        qa_trigger = bool(
+            is_qa_reject
+            and (self._plan_execute is None or self._plan_execute.config.replan_on_qa_reject)
+        )
+        if not (matched_redline or streak_hit or qa_trigger):
+            return False
+
+        reason = (
+            "redline_triggered"
+            if matched_redline
+            else "consecutive_failures"
+            if streak_hit
+            else "qa_rejected"
+        )
+        trigger = ReplanTrigger(
+            reason=reason,
+            project_id=project.id,
+            milestone_id=ms.id,
+            task_id=task.id,
+            matched_redline=matched_redline or "",
+            evidence={
+                "error": error_text,
+                "qa_verdict": task.qa_verdict,
+                "attempts": task.attempts,
+            },
+        )
+        latest_tasks = [task if item.id == task.id else item for item in tasks]
+        decision = self._replan_milestone(project, ms, trigger, latest_tasks)
+        if decision.action == "retry_with_guidance":
+            task.input["planner_guidance"] = decision.guidance or decision.reason
+            task.status = "pending"
+            commit(task, claim_id, f"task_replanned_guidance:{task.id}", events)
+            return True
+        if decision.action == "block":
+            task.status = "blocked"
             task.qa_verdict = {
                 "approved": False,
-                "review_error": True,
-                "reason": f"qa error: {_error_text(exc)}",
+                "reason": decision.reason or "blocked by planner replan",
             }
-            if task.attempts >= MAX_TASK_ATTEMPTS:
-                task.status = "failed"
-                event = f"task_failed_qa_error:{task.id}"
-            else:
-                task.status = "pending"
-                event = f"task_qa_error_retry:{task.id}"
-            commit(task, claim_id, event, events)
-            current_cancellation_token().throw_if_cancelled()
-            return
-        interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
-        task.qa_verdict = verdict
-        if verdict.get("approved"):
-            task.status = "done"
-            # Review chain: only the human paths sign a delivery. The AI
-            # path is explicitly stamped "ai_auto" with an empty reviewer —
-            # an AI verdict can never be presented as a human approval.
-            if task.team_mode == "human":
-                task.review_mode = "human_run"
-                task.reviewed_by = (
-                    str(
-                        (task.output or {}).get("completed_by")
-                        if isinstance(task.output, dict)
-                        else ""
-                    ).strip()
-                    or "human"
+            commit(task, claim_id, f"task_replan_blocked:{task.id}", events)
+            return True
+        if decision.action == "replan_milestone" and decision.revised_tasks:
+            task.status = "rejected"
+            task.qa_verdict = {
+                "approved": False,
+                "reason": decision.reason or "superseded by milestone replan",
+            }
+            committed = commit(task, claim_id, f"task_superseded_by_replan:{task.id}", events)
+            if committed:
+                saved_ms, _ = self.store.replan_milestone_tasks(
+                    project.id,
+                    ms.id,
+                    decision.revised_tasks,
+                    reason=decision.reason or reason,
                 )
-            else:
-                task.review_mode = "ai_auto"
-                task.reviewed_by = ""
-            event = f"task_done:{task.id}"
-        elif task.attempts >= MAX_TASK_ATTEMPTS:
-            task.status = "failed"
-            event = f"task_failed_qa:{task.id}"
-        else:
-            task.status = "pending"  # QA rejected → retry next tick
-            event = f"task_rejected:{task.id}"
-        commit(task, claim_id, event, events)
+                ms.task_ids = list(saved_ms.task_ids)
+                if self._plan_execute is not None:
+                    self._plan_execute.reset_failure_streak(ms.id)
+                    self._plan_execute.reset_review_counter(ms.id)
+                events.append(f"milestone_replanned:{ms.id}")
+            return True
+        return False
+
+    def _maybe_run_scheduled_review(
+        self,
+        project: Project,
+        ms: Milestone,
+        completed_task: Task,
+        events: list[str],
+    ) -> None:
+        if self._plan_execute is None:
+            return
+        due = self._plan_execute.record_success(ms.id)
+        if not due or self._replan_milestone is None:
+            return
+        self._plan_execute.reset_review_counter(ms.id)
+        current_tasks = self.store.tasks_for_milestone(ms.id)
+        trigger = ReplanTrigger(
+            reason="scheduled_review",
+            project_id=project.id,
+            milestone_id=ms.id,
+            task_id=completed_task.id,
+            evidence={"completed_task_id": completed_task.id},
+        )
+        decision = self._replan_milestone(project, ms, trigger, current_tasks)
+        events.append(f"milestone_plan_reviewed:{ms.id}")
+        if decision.action == "replan_milestone" and decision.revised_tasks:
+            saved_ms, _ = self.store.replan_milestone_tasks(
+                project.id,
+                ms.id,
+                decision.revised_tasks,
+                reason=decision.reason or "scheduled_review",
+            )
+            ms.task_ids = list(saved_ms.task_ids)
+            events.append(f"milestone_replanned:{ms.id}")
+        elif decision.action == "block":
+            ms.status = "blocked"
+            self.store.save_milestone(project.id, ms)
+            events.append(f"milestone_review_blocked:{ms.id}")
+            self._block_project(
+                project, ms.id, events, reason=decision.reason or "scheduled_review_blocked"
+            )
 
     def _commit_task_claim(
         self,
@@ -927,6 +1155,10 @@ class ProjectEngine(ProjectInterventionMixin):
             )
 
         context["record_project_usage"] = observe_usage
+        if self._plan_execute is not None and self._plan_execute.config.planner_model:
+            context.setdefault("planner_model", self._plan_execute.config.planner_model)
+        if self._plan_execute is not None and self._plan_execute.config.executor_model:
+            context.setdefault("execution_model", self._plan_execute.config.executor_model)
         if self._resolve_thread_context is not None:
             resolved = self._resolve_thread_context(thread_id)
             if not isinstance(resolved, dict):
@@ -937,4 +1169,10 @@ class ProjectEngine(ProjectInterventionMixin):
                 context["workspace_path"] = workspace_path
             if isinstance(runtime_metadata, dict):
                 context["runtime_session_metadata"] = dict(runtime_metadata)
+        if (
+            not context.get("workspace_path")
+            and isinstance(ms.spec.get("workspace_path"), str)
+            and ms.spec["workspace_path"]
+        ):
+            context["workspace_path"] = ms.spec["workspace_path"]
         return context

@@ -105,6 +105,8 @@ class Task:
     estimate: float = 0.0  # person-days (or story points)
     due_at: str = ""  # ISO date this node should be done by
     acceptance_criteria: list[str] = field(default_factory=list)  # definition of done
+    replan_if: list[str] = field(default_factory=list)  # stop / re-plan redlines
+    workspace_mode: str = ""  # "", "inherit", "share", or "branch"
     status: TaskStatus = "pending"
     depends_on: list[str] = field(default_factory=list)
     input: dict[str, Any] = field(default_factory=dict)
@@ -141,6 +143,13 @@ class Task:
             else 0.0,
             due_at=str(raw.get("due_at") or ""),
             acceptance_criteria=[str(c) for c in (raw.get("acceptance_criteria") or [])],
+            replan_if=[str(r) for r in (raw.get("replan_if") or []) if str(r).strip()],
+            workspace_mode=(
+                str(raw.get("workspace_mode") or "").strip().lower()
+                if str(raw.get("workspace_mode") or "").strip().lower()
+                in ("inherit", "share", "branch")
+                else ""
+            ),
             status=raw.get("status")
             if raw.get("status")
             in ("pending", "ready", "running", "blocked", "done", "failed", "rejected")

@@ -950,6 +950,143 @@ class ProjectStore(
                 )
         return task, created
 
+    def replan_milestone_tasks(
+        self,
+        project_id: str,
+        milestone_id: str,
+        revised_tasks: list[Task],
+        *,
+        reason: str = "",
+        scope: TenantScope | None = None,
+    ) -> tuple[Milestone, list[Task]]:
+        """Atomically preserve ``done`` tasks and replace unfinished tasks on ``milestone_id``."""
+
+        safe_project_id = _require_id(project_id, label="project_id")
+        safe_ms_id = _require_id(milestone_id, label="milestone_id")
+        if not revised_tasks:
+            raise ValueError("revised_tasks must be non-empty")
+
+        with self._lock, self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            assert_project_not_deleting(conn, safe_project_id)
+            if self._project_doc_for_scope(conn, safe_project_id, scope) is None:
+                raise PermissionError("project belongs to another tenant or does not exist")
+            ms_row = conn.execute(
+                "SELECT doc, project_id FROM milestones WHERE id=?",
+                (safe_ms_id,),
+            ).fetchone()
+            if not ms_row or str(ms_row[1]) != safe_project_id:
+                raise ValueError("milestone does not belong to project")
+            milestone = _milestone_from_doc(str(ms_row[0]))
+            if milestone is None:
+                raise ValueError(f"corrupt existing milestone row: {safe_ms_id}")
+
+            existing_rows = conn.execute(
+                "SELECT id, doc FROM tasks WHERE milestone_id=?",
+                (safe_ms_id,),
+            ).fetchall()
+            done_tasks: list[Task] = []
+            replaced_tasks: list[Task] = []
+            for _tid, raw_doc in existing_rows:
+                parsed = _task_from_doc(str(raw_doc))
+                if parsed is None:
+                    continue
+                if parsed.status == "done":
+                    done_tasks.append(parsed)
+                else:
+                    replaced_tasks.append(parsed)
+
+            replaced_ids = [t.id for t in replaced_tasks]
+            if replaced_ids:
+                placeholders = ",".join("?" for _ in replaced_ids)
+                active_claims = conn.execute(
+                    f"SELECT task_id FROM task_claims WHERE task_id IN ({placeholders})",
+                    replaced_ids,
+                ).fetchall()
+                if active_claims:
+                    project = self._project_doc_for_scope(conn, safe_project_id, scope)
+                    if project is None:
+                        raise RuntimeError("claimed task project is unavailable")
+                    raise _ProjectClaimActiveError(
+                        project,
+                        task_ids=tuple(str(row[0]) for row in active_claims),
+                    )
+                conn.execute(
+                    f"DELETE FROM tasks WHERE id IN ({placeholders})",
+                    replaced_ids,
+                )
+
+            done_ids = {t.id for t in done_tasks}
+            global_existing_ids = {
+                str(r[0]) for r in conn.execute("SELECT id FROM tasks").fetchall()
+            }
+            taken_ids = done_ids | global_existing_ids | set(replaced_ids)
+            epoch = uuid4().hex[:6]
+            id_map: dict[str, str] = {}
+            for idx, candidate in enumerate(revised_tasks, start=1):
+                orig_id = str(candidate.id or f"R{idx}").strip()
+                new_id = orig_id
+                if not new_id or new_id in taken_ids:
+                    new_id = f"{safe_ms_id}-R{epoch}-T{idx}"
+                taken_ids.add(new_id)
+                id_map[orig_id] = new_id
+
+            normalized_revised: list[Task] = []
+            for idx, candidate in enumerate(revised_tasks, start=1):
+                orig_id = str(candidate.id or f"R{idx}").strip()
+                new_id = id_map[orig_id]
+                remapped_deps: list[str] = []
+                for dep in candidate.depends_on:
+                    mapped = id_map.get(dep, dep)
+                    if mapped in done_ids or (mapped in id_map.values() and mapped != new_id):
+                        remapped_deps.append(mapped)
+                updated = Task(
+                    id=new_id,
+                    milestone_id=safe_ms_id,
+                    type=candidate.type,
+                    goal=candidate.goal,
+                    assigned_role=candidate.assigned_role,
+                    assigned_agent=candidate.assigned_agent,
+                    team_mode=candidate.team_mode,
+                    priority=candidate.priority,
+                    estimate=candidate.estimate,
+                    due_at=candidate.due_at,
+                    acceptance_criteria=list(candidate.acceptance_criteria),
+                    replan_if=list(candidate.replan_if),
+                    workspace_mode=candidate.workspace_mode,
+                    status="pending",
+                    depends_on=remapped_deps,
+                    input=dict(candidate.input),
+                )
+                normalized = _normalize_task(updated)
+                conn.execute(
+                    "INSERT INTO tasks(id, milestone_id, doc) VALUES (?, ?, ?)",
+                    (
+                        normalized.id,
+                        normalized.milestone_id,
+                        json.dumps(normalized.to_dict(), ensure_ascii=False),
+                    ),
+                )
+                normalized_revised.append(normalized)
+
+            superseded = list(milestone.spec.get("superseded_tasks") or [])
+            if replaced_tasks:
+                superseded.append(
+                    {
+                        "reason": reason[:512],
+                        "replaced_at": time.time(),
+                        "task_ids": replaced_ids,
+                    }
+                )
+                milestone.spec["superseded_tasks"] = superseded[-20:]
+            milestone.task_ids = [t.id for t in done_tasks] + [t.id for t in normalized_revised]
+            milestone = _normalize_milestone(milestone)
+            conn.execute(
+                "UPDATE milestones SET doc=? WHERE id=?",
+                (json.dumps(milestone.to_dict(), ensure_ascii=False), milestone.id),
+            )
+        return milestone, normalized_revised
+
     def get_task(self, task_id: str, *, scope: TenantScope | None = None) -> Task | None:
         task_id = _require_id(task_id, label="task_id")
         with self._lock, self._conn() as conn:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -25,7 +26,9 @@ from runtime.execution.claim_guard import ExecutionClaimGuard
 from runtime.memory.cowork.async_work import AsyncTask, AsyncWorkStore
 from runtime.memory.cowork.context_view import materialize_messages, resolve_view
 from runtime.memory.cowork.group_store import GroupStore
+from runtime.memory.cowork.member_runtime import MemberSessionPool, extract_mentions
 from runtime.memory.cowork.nominate import CompetenceStore, tokenize
+from runtime.memory.cowork.stall_monitor import GroupStallMonitor
 from runtime.safety.approval.cancellation import current_cancellation_token
 
 _LOG = logging.getLogger("echo.cowork.async_runner")
@@ -57,6 +60,9 @@ class AsyncWorkRunner:
         history_provider: HistoryProvider | None = None,
         completion_observer: CompletionObserver | None = None,
         admission: Callable[[AsyncTask], bool] | None = None,
+        member_pool: MemberSessionPool | None = None,
+        stall_monitor: GroupStallMonitor | None = None,
+        stall_check_interval_seconds: float = 30.0,
         recover_stale_seconds: float = 900.0,
         max_attempts: int = 3,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
@@ -69,6 +75,11 @@ class AsyncWorkRunner:
         self._history = history_provider or (lambda _tid: [])
         self._completion_observer = completion_observer
         self._admission = admission
+        self._member_pool = member_pool
+        self._stall_monitor = stall_monitor
+        self._stall_check_interval_seconds = max(0.0, float(stall_check_interval_seconds))
+        self._last_stall_scan_monotonic = 0.0
+        self._last_stalls: list[dict[str, Any]] = []
         self._recover_stale_seconds = max(0.0, float(recover_stale_seconds))
         self._max_attempts = max(1, int(max_attempts))
         self._max_concurrency = max(1, int(max_concurrency))
@@ -111,6 +122,10 @@ class AsyncWorkRunner:
                 "last_recovered": dict(self._last_recovered),
                 "last_ran_count": self._last_ran_count,
                 "last_concurrency": self._last_concurrency,
+                "stall_monitor": (
+                    self._stall_monitor.status() if self._stall_monitor is not None else None
+                ),
+                "last_stalls": list(self._last_stalls),
             }
 
     def _record_tick_result(
@@ -144,12 +159,18 @@ class AsyncWorkRunner:
         msgs = self._history(task.thread_id)
         view = resolve_view(state, task.assignee, max(0, len(msgs) - 1))
         history = materialize_messages(view, msgs) if view else []
-        return {
+        roster = [m.id for m in state.roster]
+        ctx: dict[str, Any] = {
             "history": history,
             "blackboard": self._groups.blackboard_snapshot(task.thread_id),
-            "roster": [m.id for m in state.roster],
+            "roster": roster,
             "grant_scope": view.scope if view else None,
+            "mentions": extract_mentions(task.prompt, roster),
         }
+        if self._member_pool is not None:
+            session_rec = self._member_pool.get_or_create(task.thread_id, task.assignee)
+            ctx["member_session"] = session_rec.to_dict()
+        return ctx
 
     def _record_competence(self, assignee: str, prompt: str, success: bool) -> None:
         if not self._competence:
@@ -202,27 +223,46 @@ class AsyncWorkRunner:
             unlink()
 
     def _run_claimed(self, task: AsyncTask, guard: ExecutionClaimGuard) -> bool:
+        if self._member_pool is not None:
+            self._member_pool.wake(
+                task.thread_id,
+                task.assignee,
+                task_id=task.task_id,
+                woken_by="async_task",
+            )
+        sleep_output = ""
         try:
-            guard.token.throw_if_cancelled()
-            result = self._execute(task, self._build_context(task))
-            guard.token.throw_if_cancelled()
-        except Exception as exc:  # noqa: BLE001 — a failed task must not kill the loop
-            if guard.claim_lost:
+            try:
+                guard.token.throw_if_cancelled()
+                result = self._execute(task, self._build_context(task))
+                guard.token.throw_if_cancelled()
+                sleep_output = str(result or "")
+            except Exception as exc:  # noqa: BLE001 — a failed task must not kill the loop
+                if guard.claim_lost:
+                    return True
+                if guard.token.is_cancelled:
+                    self._store.cancel_claim(
+                        task.task_id, expected_attempt=task.attempts, reason=guard.token.reason
+                    )
+                    return True
+                error = f"{type(exc).__name__}: {exc}"
+                sleep_output = error
+                failed = self._store.fail(task.task_id, error, expected_attempt=task.attempts)
+                if not failed:
+                    _LOG.info("discarded failure from obsolete async claim %s", task.task_id)
+                    return True
+                self._record_competence(task.assignee, task.prompt, success=False)
+                self._notify_completion(task, success=False, result=error)
+                _LOG.warning("async task %s failed: %s", task.task_id, exc)
                 return True
-            if guard.token.is_cancelled:
-                self._store.cancel_claim(
-                    task.task_id, expected_attempt=task.attempts, reason=guard.token.reason
+        finally:
+            if self._member_pool is not None:
+                self._member_pool.sleep(
+                    task.thread_id,
+                    task.assignee,
+                    prompt=task.prompt,
+                    output=sleep_output,
                 )
-                return True
-            error = f"{type(exc).__name__}: {exc}"
-            failed = self._store.fail(task.task_id, error, expected_attempt=task.attempts)
-            if not failed:
-                _LOG.info("discarded failure from obsolete async claim %s", task.task_id)
-                return True
-            self._record_competence(task.assignee, task.prompt, success=False)
-            self._notify_completion(task, success=False, result=error)
-            _LOG.warning("async task %s failed: %s", task.task_id, exc)
-            return True
         if guard.claim_lost:
             return True
         completed = self._store.complete(task.task_id, result, expected_attempt=task.attempts)
@@ -307,11 +347,27 @@ class AsyncWorkRunner:
         ran, _concurrency = self._run_fair_pending()
         return ran
 
+    def _maybe_scan_stalls(self, *, force: bool = False) -> None:
+        if self._stall_monitor is None:
+            return
+        now_mono = time.monotonic()
+        if (
+            not force
+            and self._last_stall_scan_monotonic > 0.0
+            and (now_mono - self._last_stall_scan_monotonic) < self._stall_check_interval_seconds
+        ):
+            return
+        self._last_stall_scan_monotonic = now_mono
+        reports = self._stall_monitor.scan_active_threads()
+        with self._state_lock:
+            self._last_stalls = [r.to_dict() for r in reports[:20]]
+
     def tick_once(self) -> int:
         """Run one recover+drain tick and record runner health."""
         try:
             recovered = self.recover_stale()
             ran, concurrency = self._run_fair_pending(limit=self._max_tasks_per_tick)
+            self._maybe_scan_stalls(force=True)
         except Exception as exc:  # noqa: BLE001 — tick health must capture store/context failures
             self._record_tick_result(
                 success=False,
@@ -398,6 +454,7 @@ class AsyncWorkRunner:
                         ran_count=ran,
                         concurrency=len(active),
                     )
+                    self._maybe_scan_stalls()
                 except Exception as exc:  # noqa: BLE001 — one worker must not kill dispatch
                     self._record_tick_result(success=False, error=f"{type(exc).__name__}: {exc}")
                     _LOG.warning("async runner dispatch error: %s", exc, exc_info=True)

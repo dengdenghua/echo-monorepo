@@ -168,6 +168,12 @@ def _normalize_task(task: Task) -> Task:
         estimate=max(0.0, float(task.estimate or 0)),
         due_at=_text(task.due_at, label="due_at", max_length=64),
         acceptance_criteria=_text_list(task.acceptance_criteria, label="acceptance criterion"),
+        replan_if=_text_list(task.replan_if, label="replan condition"),
+        workspace_mode=(
+            str(task.workspace_mode or "").strip().lower()
+            if str(task.workspace_mode or "").strip().lower() in ("inherit", "share", "branch")
+            else ""
+        ),
         status=task.status if task.status in _TASK_STATUSES else "pending",
         depends_on=_id_list(task.depends_on, label="task dependency"),
         input=_json_dict(task.input, label="task input"),

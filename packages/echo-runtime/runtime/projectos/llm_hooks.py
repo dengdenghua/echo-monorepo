@@ -22,7 +22,13 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
-from runtime.projectos.model import ROLE_FOR_TASK, Milestone, Task, normalize_team_mode
+from runtime.projectos.model import ROLE_FOR_TASK, Milestone, Project, Task, normalize_team_mode
+from runtime.projectos.plan_execute import (
+    ModelTierConfig,
+    PlanExecuteCoordinator,
+    ReplanDecision,
+    ReplanTrigger,
+)
 from runtime.projectos.standing_model_calls import project_model_call
 
 _LOG = logging.getLogger("echo.projectos.hooks")
@@ -114,6 +120,11 @@ def parse_tasks(text: str, milestone_id: str) -> list[Task]:
             estimate = float(item.get("estimate") or 0)
         except (TypeError, ValueError):
             estimate = 0.0
+        raw_wmode = str(item.get("workspace_mode") or "").strip().lower()
+        workspace_mode = raw_wmode if raw_wmode in ("inherit", "share", "branch") else ""
+        replan_if = [
+            str(r).strip() for r in (item.get("replan_if") or []) if str(r or "").strip()
+        ]
         out.append(
             Task(
                 id=tid,
@@ -126,6 +137,8 @@ def parse_tasks(text: str, milestone_id: str) -> list[Task]:
                 estimate=max(0.0, estimate),
                 due_at=str(item.get("due_at") or ""),
                 acceptance_criteria=[str(c) for c in (item.get("acceptance_criteria") or [])],
+                replan_if=replan_if,
+                workspace_mode=workspace_mode,
                 depends_on=[str(d) for d in (item.get("depends_on") or [])],
             )
         )
@@ -183,9 +196,12 @@ def llm_decompose_tasks(router: Any, *, model: str = DEFAULT_MODEL):
             'ONLY a JSON array; each item: {"id":"T1","type":"design|code|research|analysis|'
             'review","goal","team_mode":"single|swarm|cluster",'
             '"priority":"P0|P1|P2|P3","estimate":1.5,"due_at":"YYYY-MM-DD",'
-            '"acceptance_criteria":["..."],"depends_on":["T1"]}. '
+            '"acceptance_criteria":["..."],"replan_if":["..."],'
+            '"workspace_mode":"inherit|share|branch","depends_on":["T1"]}. '
             "Use unique ids T1, T2, etc. The first task has depends_on: []; "
             "dependencies must reference exact ids of earlier tasks, never the task itself. "
+            "Include clear replan_if stop redlines and workspace_mode=share for concurrent "
+            "code writers (inherit for read/review). "
             "team_mode=swarm for research that benefits from diverse angles; "
             "team_mode=cluster for big build tasks that need orchestration; "
             "single otherwise. Keep estimates in person-days and due dates within "
@@ -239,6 +255,8 @@ def subagent_execute_task(
             "approved_brief": (context.get("milestone_spec") or {}).get("approved_brief")
             or context.get("project_goal", ""),
             "task_acceptance_criteria": task.acceptance_criteria,
+            "replan_if": task.replan_if,
+            "planner_guidance": task.input.get("planner_guidance", ""),
             "completed_task_outputs": context.get("done_outputs", {}),
             "prerequisite_milestone_outputs": context.get("prerequisite_outputs", {}),
         },
@@ -248,6 +266,7 @@ def subagent_execute_task(
     actor = str(context.get("owner_actor_id") or context.get("owner_id") or "")
     tenant_id = str(context.get("tenant_id") or "")
     project_id = str(context.get("project_id") or "")
+    execution_model = str(context.get("execution_model") or "").strip()
     inherited_runtime_metadata = context.get("runtime_session_metadata")
     runtime_session_metadata = (
         dict(inherited_runtime_metadata) if isinstance(inherited_runtime_metadata, dict) else {}
@@ -259,12 +278,16 @@ def subagent_execute_task(
             "tenant_id": tenant_id or None,
         }
     )
+    if execution_model:
+        runtime_session_metadata["model"] = execution_model
     dispatch_context: dict[str, Any] = {
         "source": "projectos_task",
         "task_id": task.id,
         "projectos": {key: value for key, value in context.items() if not callable(value)},
         "runtime_session_metadata": runtime_session_metadata,
     }
+    if execution_model:
+        dispatch_context["model"] = execution_model
     if thread_id:
         dispatch_context["thread_id"] = thread_id
     if callable(context.get("record_project_usage")):
@@ -384,24 +407,126 @@ def _criterion_touched(criterion: str, output: str) -> bool:
     return any(w in low for w in words) if words else True
 
 
+def parse_replan_decision(text: str, milestone_id: str) -> ReplanDecision:
+    """Parse structured planner re-plan JSON output safely."""
+    block = re.search(r"\{.*\}", text or "", re.DOTALL)
+    if not block:
+        return ReplanDecision(action="continue", reason="unstructured planner response")
+    try:
+        data = json.loads(block.group(0))
+    except (ValueError, TypeError):
+        return ReplanDecision(action="continue", reason="invalid planner JSON")
+    if not isinstance(data, dict):
+        return ReplanDecision(action="continue", reason="non-object planner JSON")
+    action = str(data.get("action") or "continue").strip()
+    if action not in ("continue", "retry_with_guidance", "replan_milestone", "block"):
+        action = "continue"
+    reason = str(data.get("reason") or "")
+    guidance = str(data.get("guidance") or "")
+    revised_raw = data.get("revised_tasks")
+    revised_tasks: list[Task] = []
+    if action == "replan_milestone" and isinstance(revised_raw, list) and revised_raw:
+        try:
+            revised_tasks = parse_tasks(json.dumps(revised_raw, ensure_ascii=False), milestone_id)
+        except (ValueError, TypeError):
+            revised_tasks = []
+        if not revised_tasks:
+            action = "retry_with_guidance" if guidance else "block"
+    return ReplanDecision(
+        action=action,  # type: ignore[arg-type]
+        reason=reason,
+        guidance=guidance,
+        revised_tasks=revised_tasks,
+    )
+
+
+def llm_replan_milestone(router: Any, *, model: str = DEFAULT_MODEL):
+    """Planner-tier hook called on periodic cadence or when execution hits a Re-plan redline."""
+
+    def _replan(
+        project: Project,
+        ms: Milestone,
+        trigger: ReplanTrigger,
+        tasks: list[Task],
+    ) -> ReplanDecision:
+        summary = [
+            {
+                "id": t.id,
+                "status": t.status,
+                "goal": t.goal,
+                "attempts": t.attempts,
+                "qa_verdict": t.qa_verdict,
+                "output_preview": str(t.output or "")[:400],
+            }
+            for t in tasks
+        ]
+        prompt = (
+            "You are the planning model supervising an execution model on a milestone. "
+            "Review the trigger and current task states, then decide how to recover cleanly. "
+            'Reply ONLY JSON: {"action":"continue|retry_with_guidance|replan_milestone|block",'
+            '"reason":"...","guidance":"...","revised_tasks":[...optional Task array...]}.\n\n'
+            + json.dumps(
+                {
+                    "project_goal": project.goal,
+                    "milestone_id": ms.id,
+                    "milestone_goal": ms.goal,
+                    "trigger": {
+                        "reason": trigger.reason,
+                        "task_id": trigger.task_id,
+                        "matched_redline": trigger.matched_redline,
+                        "evidence": trigger.evidence,
+                    },
+                    "tasks": summary,
+                },
+                ensure_ascii=False,
+            )
+        )
+        try:
+            reply = _llm_text(router, prompt, model=model, max_tokens=1500)
+        except Exception as exc:  # noqa: BLE001
+            _LOG.warning("planner replan call failed: %s", type(exc).__name__)
+            return ReplanDecision(action="block", reason="规划复盘调用失败，已暂停以等待恢复。")
+        return parse_replan_decision(reply, ms.id)
+
+    return _replan
+
+
 def create_llm_hooks(
     router: Any,
     *,
     model: str = DEFAULT_MODEL,
+    planner_model: str | None = None,
+    executor_model: str | None = None,
+    review_cadence_tasks: int = 0,
     subagent_runner: Callable[..., str] | None = None,
 ) -> dict[str, Any]:
-    """Hook kwargs for ProjectEngine: LLM milestones/tasks/QA + subagent execute."""
+    """Hook kwargs for ProjectEngine: strong planner + fast executor + periodic/redline replan."""
+
+    resolved_planner = (planner_model or model or DEFAULT_MODEL).strip()
+    resolved_executor = (executor_model or resolved_planner).strip()
 
     def _execute_task(task: Task, context: dict[str, Any]) -> str:
+        exec_ctx = dict(context)
+        exec_ctx.setdefault("execution_model", resolved_executor)
         return subagent_execute_task(
             task,
-            context,
+            exec_ctx,
             subagent_runner=subagent_runner,
         )
 
-    return {
-        "generate_milestones": llm_generate_milestones(router, model=model),
-        "decompose_tasks": llm_decompose_tasks(router, model=model),
+    hooks: dict[str, Any] = {
+        "generate_milestones": llm_generate_milestones(router, model=resolved_planner),
+        "decompose_tasks": llm_decompose_tasks(router, model=resolved_planner),
         "execute_task": _execute_task,
-        "qa_task": spec_qa(router, model=model),
+        "qa_task": spec_qa(router, model=resolved_planner),
+        "replan_milestone": llm_replan_milestone(router, model=resolved_planner),
     }
+    if review_cadence_tasks > 0 or resolved_executor != resolved_planner:
+        hooks["plan_execute"] = PlanExecuteCoordinator(
+            ModelTierConfig(
+                planner_model=resolved_planner,
+                executor_model=resolved_executor,
+                review_cadence_tasks=max(0, int(review_cadence_tasks)),
+            )
+        )
+    return hooks
