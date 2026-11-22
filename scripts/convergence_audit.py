@@ -461,6 +461,67 @@ def verify_monorepo(root: Path) -> int:
     return 0
 
 
+def verify_ecosystem(root: Path) -> int:
+    """Verify cross-repo design tokens, protocol artifacts, and read-only echo-ai drift."""
+    failures: list[str] = []
+
+    scripts_dir = str((root / "scripts").resolve())
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import sync_echo_icons  # noqa: E402
+
+    rc = sync_echo_icons.run(generate=False, check=True, include_siblings=True)
+    if rc != 0:
+        failures.append("Icon spec out of sync (run sync_echo_icons.py --generate)")
+
+    required_files = [
+        root / "design-tokens" / "echo-icons.json",
+        root / "packages" / "echo-runtime" / "protocols" / "echo_package_v1.md",
+        root / "packages" / "echo-runtime" / "runtime" / "platform" / "echo_package.py",
+        root / "packages" / "echo-runtime" / "runtime" / "tentacle" / "continuity_bus.py",
+    ]
+    for path in required_files:
+        if not path.is_file():
+            failures.append(f"Missing canonical ecosystem file: {path.relative_to(root).as_posix()}")
+
+    ai_fe_src = root.parent / "echo-ai" / "frontend" / "src"
+    shared_src = root / "packages" / "web-shared" / "src"
+    if ai_fe_src.is_dir():
+        in_sync = 0
+        diverged: list[str] = []
+        missing_in_ai: list[str] = []
+        for subtree in ("core/icons", "components/store", "components/workspace/agents"):
+            src_dir = shared_src / subtree
+            if not src_dir.is_dir():
+                continue
+            for fp in sorted(src_dir.rglob("*")):
+                if not fp.is_file() or fp.suffix not in {".ts", ".tsx"}:
+                    continue
+                rel = fp.relative_to(shared_src).as_posix()
+                ai_fp = ai_fe_src / rel
+                if not ai_fp.is_file():
+                    missing_in_ai.append(rel)
+                elif ai_fp.read_bytes() == fp.read_bytes():
+                    in_sync += 1
+                else:
+                    diverged.append(rel)
+        print(
+            f"echo-ai frontend hub/icons parity (read-only): "
+            f"{in_sync} byte-identical, {len(diverged)} diverged, {len(missing_in_ai)} monorepo-only"
+        )
+    else:
+        print("echo-ai sibling repo not present; skipped read-only parity summary")
+
+    if failures:
+        print("ECOSYSTEM VERIFICATION FAILED:", file=sys.stderr)
+        for item in failures:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+
+    print("ECOSYSTEM VERIFICATION PASSED.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -476,6 +537,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify converged Monorepo single-source invariants and 51/51 contract",
     )
+    parser.add_argument(
+        "--verify-ecosystem",
+        action="store_true",
+        help="Verify 3-platform icon codegen parity, ecosystem protocols, and read-only echo-ai drift summary",
+    )
     args = parser.parse_args(argv)
 
     if args.audit_sources:
@@ -485,8 +551,13 @@ def main(argv: list[str] | None = None) -> int:
             args.md,
             args.json,
         )
-    if args.verify_monorepo:
-        return verify_monorepo(MONOREPO_ROOT)
+    if args.verify_monorepo or args.verify_ecosystem:
+        rc = 0
+        if args.verify_monorepo:
+            rc = max(rc, verify_monorepo(MONOREPO_ROOT))
+        if args.verify_ecosystem:
+            rc = max(rc, verify_ecosystem(MONOREPO_ROOT))
+        return rc
     parser.print_help()
     return 1
 

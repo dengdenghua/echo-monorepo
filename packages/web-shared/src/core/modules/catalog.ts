@@ -87,6 +87,14 @@ export const MODULE_CATALOG: ModuleDescriptor[] = [
   // (`storage/page.tsx`). Hiding a subset saves no download — they are
   // separate entries only because each is a distinct destination.
   {
+    id: "local-database",
+    to: "/workspace/storage?surface=company&library=overview",
+    labelKey: "navDatabase",
+    group: "knowledge",
+    section: "storageLibrary",
+    removable: true,
+  },
+  {
     id: "knowledge",
     to: "/workspace/knowledge?surface=chat",
     labelKey: "navKnowledgeGraph",

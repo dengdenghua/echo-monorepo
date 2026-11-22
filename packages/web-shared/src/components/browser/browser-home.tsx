@@ -1,7 +1,7 @@
 import { resolveBrowserInput } from "./task-browser-start";
 import { SEARCH_ENGINES, type SearchEngine } from "./search-engines";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { EchoAppTile } from "@/components/ui/echo-app-tile";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import {
   useEffect,
   useState,
@@ -417,10 +417,14 @@ function DesktopAppLogo({
 
   if (failed || !app.logoUrl) {
     return (
-      <EchoAppTile
-        icon={app.icon}
-        className={cn("rounded-md", className)}
-        iconClassName={iconClassName}
+      <EchoEntityIcon
+        id={app.moduleId ?? app.name}
+        name={app.name}
+        category={app.category}
+        tags={app.description ? [app.description] : undefined}
+        kind="app"
+        size="lg"
+        className={cn("size-full rounded-[22.5%]", className)}
       />
     );
   }

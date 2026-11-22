@@ -52,6 +52,7 @@ export const MODULE_ICONS: Record<
   evolution: WORKBENCH_APP_ICONS.evolution,
   community: WORKBENCH_APP_ICONS.community,
   mail: WORKBENCH_APP_ICONS.mail,
+  "local-database": WORKBENCH_APP_ICONS.database,
   knowledge: DatabaseIcon,
   "library.apps": AppWindowIcon,
   "library.docs": FileTextIcon,

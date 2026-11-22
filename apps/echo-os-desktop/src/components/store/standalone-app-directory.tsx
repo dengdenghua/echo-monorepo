@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2Icon,
   ExternalLinkIcon,
-  MonitorUpIcon,
 } from "lucide-react";
+
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 
 import { fetchHubCatalog, type HubApp } from "@/appliance/hub";
 import { PanelLoading } from "@/components/ui/progress-line";
@@ -103,9 +104,13 @@ export function StandaloneAppDirectory({
               key={app.id}
               className="group flex min-h-16 items-center gap-3 border-b border-border-subtle px-2 py-2 transition-colors hover:bg-muted/25"
             >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted/50 text-foreground/80 ring-1 ring-inset ring-border-default">
-                <MonitorUpIcon className="size-[18px] stroke-[1.8]" />
-              </span>
+              <EchoEntityIcon
+                id={app.id}
+                name={app.nameZh || app.name}
+                tags={app.summary ? [app.summary] : undefined}
+                kind="app"
+                size="md"
+              />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate text-sm font-semibold text-foreground">

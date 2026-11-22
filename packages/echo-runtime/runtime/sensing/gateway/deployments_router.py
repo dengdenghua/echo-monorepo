@@ -8,6 +8,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
+from runtime.platform.echo_package import (
+    SCHEMA_PACKAGE,
+    personal_app_to_mobile_manifest,
+    personal_app_to_package,
+)
 from runtime.platform.io import AtomicWriteError
 from runtime.platform.personal_app_data import (
     MAX_DATA_BYTES,
@@ -110,6 +115,24 @@ def create_deployments_router(
                 if (entry.get("app") or {}).get("schema") == "echo.app.v1"
                 and _visible(principal, entry)
             ]
+        }
+
+    @router.get("/api/personal-apps/{deployment_id}/package")
+    def export_personal_app_package(request: Request, deployment_id: str) -> dict[str, Any]:
+        entry = _require_visible(request, deployment_id)
+        app_manifest = entry.get("app") or {}
+        if app_manifest.get("schema") != "echo.app.v1":
+            raise HTTPException(404, "app not found")
+        try:
+            package = personal_app_to_package(app_manifest, entry_url=entry.get("url"))
+            mobile_manifest = personal_app_to_mobile_manifest(app_manifest)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "schema": SCHEMA_PACKAGE,
+            "package": package,
+            "mobile_manifest": mobile_manifest,
+            "deployment": public_deployment(entry),
         }
 
     @router.get("/api/personal-apps/{deployment_id}/data/{key}")

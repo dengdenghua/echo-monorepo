@@ -19,6 +19,7 @@ from runtime.platform.io import atomic_write_json
 from runtime.platform.process.paths import app_paths
 
 from .base import ToolResult
+from .continuity_bus import ContinuityBus
 from .execution import ActionGrant, ApprovalEnvelope, DeviceActionExecutor
 from .procedure import (
     Procedure,
@@ -39,6 +40,7 @@ class TaskWorkspace:
         )
         self.action_executor = executor
         self.executor = ProcedureExecutor(executor, self.store)
+        self.continuity = ContinuityBus(root / "continuity.json")
         self.records: dict[str, dict[str, Any]] = {}
         self.procedures = {p.procedure_id: p for p in self.store.load_all()}
         self.running: dict[str, asyncio.Task] = {}
@@ -278,6 +280,50 @@ class TaskWorkspace:
         if command == "list":
             rows = [self.view(r) for r in self.records.values() if self._visible(r, source)]
             return {"tasks": sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:50]}
+        if command == "continuity_snapshot":
+            return self.continuity.snapshot(device_id=source)
+        if command == "continuity_decide":
+            approval_id = args.get("approval_id")
+            approved = args.get("approved")
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise ValueError("缺少审批单 ID")
+            if type(approved) is not bool:
+                raise ValueError("审批决定必须为布尔值")
+            reason = str(args.get("reason") or "").strip()
+            try:
+                item = self.continuity.decide_approval(
+                    approval_id.strip(),
+                    approved=approved,
+                    decided_by=actor,
+                    reason=reason,
+                )
+            except KeyError as exc:
+                raise ValueError("未找到对应的审批请求") from exc
+            return {"schema": self.continuity.schema, "item": item.to_dict()}
+        if command == "continuity_handoff":
+            run_id = args.get("run_id")
+            title = args.get("title")
+            target_device = args.get("target_device")
+            if (
+                not isinstance(run_id, str)
+                or not run_id.strip()
+                or not isinstance(title, str)
+                or not title.strip()
+                or not isinstance(target_device, str)
+                or not target_device.strip()
+            ):
+                raise ValueError("接力请求需要 run_id、title 和 target_device")
+            if not self._allowed(source, target_device.strip()):
+                raise PermissionError("尚未授权向目标设备发起接力")
+            item = self.continuity.create_handoff(
+                run_id=run_id.strip(),
+                title=title.strip(),
+                target_device=target_device.strip(),
+                source_device=source or "desktop",
+                summary=str(args.get("summary") or "").strip(),
+                route=str(args.get("route") or "").strip(),
+            )
+            return {"schema": self.continuity.schema, "item": item.to_dict()}
         task_id = args.get("id", "")
         if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", task_id):
             raise ValueError("任务 ID 无效")
@@ -340,6 +386,15 @@ class TaskWorkspace:
                 )
             self.records[task_id] = record
             self._save(record)
+            self.continuity.publish_progress(
+                task_id,
+                title=record["task"][:120],
+                phase="planning",
+                summary=f"target={target}",
+                status="running",
+                source_device=source or "desktop",
+                target_devices=[target],
+            )
             self._schedule(task_id, self._plan(record))
             return self.view(record)
         if record is None:

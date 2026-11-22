@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeftIcon,
-  FileImageIcon,
   FilmIcon,
   FolderOpenIcon,
   ImageIcon,
@@ -35,7 +34,7 @@ import {
 } from "@/core/storage/api";
 import { cn } from "@/lib/utils";
 import { BrandLoadingPanel } from "@/components/brand/brand-progress";
-import { EchoAppTile } from "@/components/ui/echo-app-tile";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 
 export type MediaAppKind = "image" | "video";
 
@@ -248,9 +247,12 @@ export default function MediaAppPage({ kind }: MediaAppPageProps) {
             >
               <ArrowLeftIcon className="size-4" />
             </Button>
-            <EchoAppTile
-              icon={isPhotos ? FileImageIcon : FilmIcon}
-              className="size-10"
+            <EchoEntityIcon
+              id={isPhotos ? "photos" : "media"}
+              iconKey={isPhotos ? "photos" : "media"}
+              name={title}
+              kind="app"
+              size="lg"
             />
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold">{title}</h1>
