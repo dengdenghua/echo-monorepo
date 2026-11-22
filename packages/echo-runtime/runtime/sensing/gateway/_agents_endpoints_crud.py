@@ -327,6 +327,9 @@ When making changes, first read the surrounding code.
             raise HTTPException(
                 500, f"agent registry update failed after creation: {type(exc).__name__}: {exc}"
             ) from exc
+        from runtime.execution.sync_catalog import bump_role_catalog_version
+
+        bump_role_catalog_version("create")
         return _to_detail_wire(new_agent)
 
     @router.put("/api/agents/{agent_id}")
@@ -440,6 +443,9 @@ When making changes, first read the surrounding code.
             raise HTTPException(
                 500, f"agent registry update failed after update: {type(exc).__name__}: {exc}"
             ) from exc
+        from runtime.execution.sync_catalog import bump_role_catalog_version
+
+        bump_role_catalog_version("update")
         return _to_detail_wire(updated_agent)
 
     @router.get("/api/agents/{agent_id}")
@@ -597,6 +603,9 @@ When making changes, first read the surrounding code.
 
         if hasattr(registry, "remove"):
             registry.remove(agent_id)
+        from runtime.execution.sync_catalog import bump_role_catalog_version
+
+        bump_role_catalog_version("delete")
         return
 
     @router.get("/api/agents/{agent_id}/avatar", include_in_schema=False)
@@ -687,6 +696,9 @@ When making changes, first read the surrounding code.
                 f"agent rebuild failed: {type(exc).__name__}: {exc}",
             ) from exc
         prev = registry.replace(new_agent)
+        from runtime.execution.sync_catalog import bump_role_catalog_version
+
+        bump_role_catalog_version("reload")
         return {
             "ok": True,
             "agent": _to_wire(new_agent).model_dump(),
@@ -725,6 +737,9 @@ When making changes, first read the surrounding code.
                 added += 1
             else:
                 replaced += 1
+        from runtime.execution.sync_catalog import bump_role_catalog_version
+
+        bump_role_catalog_version("reload_all")
         return {
             "ok": True,
             "replaced": replaced,

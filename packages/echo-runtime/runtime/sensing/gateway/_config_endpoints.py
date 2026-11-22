@@ -29,6 +29,7 @@ from runtime.sensing.gateway._config_endpoints_codex_prewarm import register_cod
 from runtime.sensing.gateway._config_endpoints_custom_models import (
     _register_custom_models,
 )
+from runtime.sensing.gateway._config_endpoints_gemini import _register_gemini
 from runtime.sensing.gateway._config_endpoints_local_models import (
     _register_local_models,
 )
@@ -96,6 +97,7 @@ def _build_endpoints(ctx: _ConfigCtx) -> None:
         }
 
     _register_codebuddy(router, ctx)
+    _register_gemini(router, ctx)
 
 
 __all__ = ["_ConfigCtx", "_build_endpoints"]

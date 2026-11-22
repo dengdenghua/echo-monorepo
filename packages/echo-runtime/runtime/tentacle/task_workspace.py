@@ -282,6 +282,20 @@ class TaskWorkspace:
             return {"tasks": sorted(rows, key=lambda r: r["updated_at"], reverse=True)[:50]}
         if command == "continuity_snapshot":
             return self.continuity.snapshot(device_id=source)
+        if command == "engines_catalog":
+            from runtime.execution.sync_catalog import build_engine_catalog
+
+            return build_engine_catalog()
+        if command == "roles_catalog":
+            from runtime.execution.sync_catalog import build_role_catalog
+
+            registry = getattr(self.coordinator, "agent_registry", None)
+            return build_role_catalog(registry, include_visuals=False)
+        if command == "sync_bootstrap":
+            from runtime.execution.sync_catalog import build_sync_bootstrap
+
+            registry = getattr(self.coordinator, "agent_registry", None)
+            return build_sync_bootstrap(registry, include_visuals=False)
         if command == "continuity_decide":
             approval_id = args.get("approval_id")
             approved = args.get("approved")

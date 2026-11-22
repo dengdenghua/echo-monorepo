@@ -36,6 +36,11 @@ function refreshEngineReadiness(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ["opencode-status"] });
   void queryClient.invalidateQueries({ queryKey: ["codebuddy-models"] });
   void queryClient.invalidateQueries({ queryKey: ["codebuddy-status"] });
+  void queryClient.invalidateQueries({ queryKey: ["dsh-status"] });
+  void queryClient.invalidateQueries({ queryKey: ["gemini-status"] });
+  void queryClient.invalidateQueries({ queryKey: ["gemini-models"] });
+  void queryClient.invalidateQueries({ queryKey: ["engine-catalog"] });
+  void queryClient.invalidateQueries({ queryKey: ["sync-bootstrap"] });
 }
 
 export function useEngines(enabled = true) {

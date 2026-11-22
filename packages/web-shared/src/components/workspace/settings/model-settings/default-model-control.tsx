@@ -38,7 +38,8 @@ export function DefaultModelControl({
       previous === "codex" ||
       previous === "opencode" ||
       previous === "codebuddy" ||
-      previous === "dsh"
+      previous === "dsh" ||
+      previous === "gemini"
     )
       lastChoice = previous;
   } catch {
@@ -48,17 +49,21 @@ export function DefaultModelControl({
     saved ||
     (value.startsWith("codebuddy/")
       ? "codebuddy"
-      : native?.executionEngine || lastChoice || "echo");
+      : value.startsWith("gemini/")
+        ? "gemini"
+        : native?.executionEngine || lastChoice || "echo");
   const engineLabel =
     engine === "dsh"
       ? "DeepSeek DSH"
-      : engine === "codebuddy"
-        ? "CodeBuddy"
-        : engine === "codex"
-          ? "Codex"
-          : engine === "opencode"
-            ? "OpenCode"
-            : "Echo";
+      : engine === "gemini"
+        ? "Google Gemini"
+        : engine === "codebuddy"
+          ? "CodeBuddy"
+          : engine === "codex"
+            ? "Codex"
+            : engine === "opencode"
+              ? "OpenCode"
+              : "Echo";
   return (
     <UnifiedModelControl
       models={models}

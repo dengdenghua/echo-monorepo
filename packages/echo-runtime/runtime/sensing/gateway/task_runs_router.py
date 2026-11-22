@@ -67,7 +67,7 @@ class TaskStartRequest(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     computer: bool = False
-    execution_engine: Literal["codex", "codebuddy"] = "codex"
+    execution_engine: Literal["auto", "echo", "codex", "opencode", "codebuddy", "dsh", "gemini"] = "codex"
     model: str | None = Field(default=None, max_length=160)
     permission_mode: Literal["default", "acceptEdits", "bypassPermissions", "plan"] = "default"
     network_access: Literal["deny", "common", "full"] = "deny"

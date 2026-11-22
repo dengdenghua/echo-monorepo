@@ -106,4 +106,19 @@ describe("engine selection failures", () => {
       ),
     ).toBe("ECHO_DSH_ALLOW_CREATOR=1 required");
   });
+
+  test("Gemini falls back to setup instructions when detail is empty", () => {
+    const copy = executionEngineCopy("zh-CN");
+    expect(
+      engineSelectionFailureMessage(copy, "gemini", "not_installed", ""),
+    ).toBe(copy.geminiCheckSetup);
+    expect(
+      engineSelectionFailureMessage(
+        copy,
+        "gemini",
+        "unavailable",
+        "Gemini login required",
+      ),
+    ).toBe("Gemini login required");
+  });
 });

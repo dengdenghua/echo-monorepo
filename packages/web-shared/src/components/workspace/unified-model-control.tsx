@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiGet } from "@/core/api/request";
 import { parseCodeBuddyModels } from "@/core/agents/codebuddy-status";
 import { fetchDshStatus } from "@/core/agents/dsh-status";
+import { fetchGeminiModels, fetchGeminiStatus } from "@/core/agents/gemini-status";
 import {
   coderQueryKeys,
   getCoderAccount,
@@ -27,6 +28,7 @@ import {
   CodeBuddyIcon,
   CodexIcon,
   DshIcon,
+  GeminiIcon,
   OpenCodeIcon,
 } from "./execution-engine-picker";
 import { ModelPicker, type PickerModel } from "./model-picker";
@@ -117,6 +119,20 @@ export function UnifiedModelControl({
     queryFn: ({ signal }) => fetchDshStatus(signal),
     staleTime: 60_000,
   });
+  const geminiStatus = useQuery({
+    enabled: (open && sourceFilter === "gemini") || engine === "gemini",
+    queryKey: ["gemini-status"],
+    queryFn: ({ signal }) => fetchGeminiStatus(signal),
+    staleTime: 60_000,
+  });
+  const geminiModelsQuery = useQuery({
+    enabled:
+      ((open && sourceFilter === "gemini") || engine === "gemini") &&
+      geminiStatus.data?.available === true,
+    queryKey: ["gemini-models"],
+    queryFn: ({ signal }) => fetchGeminiModels(signal),
+    staleTime: 60_000,
+  });
   const dshModels = dshStatus.data?.available
     ? Array.from(
         new Set([
@@ -125,6 +141,11 @@ export function UnifiedModelControl({
           "deepseek-reasoner",
         ]),
       )
+    : [];
+  const geminiModels = geminiStatus.data?.available
+    ? geminiModelsQuery.data?.models?.length
+      ? geminiModelsQuery.data.models
+      : ["gemini-2.5-pro", "gemini-2.5-flash"]
     : [];
   const buddyCapability = codebuddy.data?.model_capabilities?.[(value || "").replace(/^codebuddy\//, "")];
   useEffect(() => {
@@ -172,6 +193,18 @@ export function UnifiedModelControl({
           supports_reasoning_effort: false,
         },
         "DeepSeek DSH",
+      ),
+    ),
+    ...geminiModels.map((id) =>
+      routedModel(
+        "gemini",
+        `gemini/${id}`,
+        {
+          name: id,
+          display_name: id,
+          supports_reasoning_effort: false,
+        },
+        "Google Gemini",
       ),
     ),
   ];
@@ -267,17 +300,19 @@ export function UnifiedModelControl({
   const Icon =
     engine === "dsh"
       ? DshIcon
-      : engine === "codebuddy"
-        ? CodeBuddyIcon
-        : engine === "codex"
-          ? CodexIcon
-          : engine === "opencode"
-            ? OpenCodeIcon
-            : SparklesIcon;
+      : engine === "gemini"
+        ? GeminiIcon
+        : engine === "codebuddy"
+          ? CodeBuddyIcon
+          : engine === "codex"
+            ? CodexIcon
+            : engine === "opencode"
+              ? OpenCodeIcon
+              : SparklesIcon;
   const label =
     selected?.display_name ||
     (wireValue && wireValue !== "auto"
-      ? wireValue.replace(/^codebuddy\//, "")
+      ? wireValue.replace(/^(codebuddy|gemini)\//, "")
       : copy.default);
   const pending = disabled || save.isPending || effort.isPending;
   const sourceModels = catalog.filter(
@@ -288,21 +323,27 @@ export function UnifiedModelControl({
       ? codebuddy.isPending || codebuddy.isFetching
       : sourceFilter === "dsh"
         ? dshStatus.isPending || dshStatus.isFetching
-        : sourceFilter === "codex"
-          ? account.isPending ||
-            account.isFetching ||
-            Boolean(
-              account.data?.account && (codex.isPending || codex.isFetching),
-            )
-          : false;
+        : sourceFilter === "gemini"
+          ? geminiStatus.isPending ||
+            geminiStatus.isFetching ||
+            geminiModelsQuery.isFetching
+          : sourceFilter === "codex"
+            ? account.isPending ||
+              account.isFetching ||
+              Boolean(
+                account.data?.account && (codex.isPending || codex.isFetching),
+              )
+            : false;
   const sourceError =
     sourceFilter === "codebuddy"
       ? codebuddy.isError
       : sourceFilter === "dsh"
         ? dshStatus.isError
-        : sourceFilter === "codex"
-          ? account.isError || codex.isError
-          : false;
+        : sourceFilter === "gemini"
+          ? geminiStatus.isError || geminiModelsQuery.isError
+          : sourceFilter === "codex"
+            ? account.isError || codex.isError
+            : false;
   return (
     <ModelPicker
       models={sourceModels}
@@ -325,7 +366,9 @@ export function UnifiedModelControl({
               ? copy.codebuddyEmpty
               : sourceFilter === "dsh"
                 ? dshStatus.data?.reason || copy.noModels
-                : copy.noModels
+                : sourceFilter === "gemini"
+                  ? geminiStatus.data?.reason || copy.noModels
+                  : copy.noModels
       }
       disabled={pending}
       header={
@@ -333,7 +376,9 @@ export function UnifiedModelControl({
           aria-label={copy.modelSourceLabel}
           className="mb-1 flex items-center justify-between gap-2 border-b border-border-subtle px-1"
         >
-          {(["codebuddy", "codex", "opencode", "echo", "dsh"] as const).map(
+          {(
+            ["codebuddy", "codex", "opencode", "echo", "dsh", "gemini"] as const
+          ).map(
             (source) => (
               <button
                 key={source}
@@ -350,7 +395,9 @@ export function UnifiedModelControl({
                       ? "Codex"
                       : source === "dsh"
                         ? "DSH"
-                        : "OpenCode"}
+                        : source === "gemini"
+                          ? "Gemini"
+                          : "OpenCode"}
               </button>
             ),
           )}

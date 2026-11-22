@@ -56,7 +56,8 @@ export function ComposerModelControl({
     />
   ) : modelProfileControl &&
     executionEngine !== "opencode" &&
-    executionEngine !== "dsh" ? (
+    executionEngine !== "dsh" &&
+    executionEngine !== "gemini" ? (
     <div className="composer-footer__model min-w-0">
       <CoderEngineControl
         systemModels={models}

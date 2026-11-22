@@ -320,6 +320,24 @@ async def select_turn_execution(
             )
         resolve_dsh_model(requested_model or getattr(turn.params, "model", None))
         return route
+    if route.engine is EngineId.GEMINI:
+        from runtime.execution.gemini_backend import (
+            inspect_readiness as inspect_gemini_readiness,
+        )
+        from runtime.execution.gemini_backend import (
+            resolve_model as resolve_gemini_model,
+        )
+        from runtime.sensing.gateway.realtime_gemini_backend import (
+            scope_for_turn as gemini_scope_for_turn,
+        )
+
+        status = await asyncio.to_thread(inspect_gemini_readiness, gemini_scope_for_turn(turn))
+        if not status["available"]:
+            raise EngineSelectionError(
+                status["reason"], engine=EngineId.GEMINI, reason="unavailable"
+            )
+        resolve_gemini_model(requested_model or getattr(turn.params, "model", None))
+        return route
     if route.engine is EngineId.ECHO:
         return route
     if route.engine is EngineId.OPENCODE:
@@ -529,6 +547,30 @@ class DshExecutionAdapter:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class GeminiExecutionAdapter:
+    host: _TurnHost
+    engine = EngineId.GEMINI
+
+    async def execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
+        from runtime.sensing.gateway.realtime_gemini_backend import drive_gemini
+
+        h = self.host
+        async with h.context.activate(h.runtime, h.turn, h.agent, request.intent, request.text):
+            if await _dispatch_host_driver(h, request, phase):
+                return
+            await drive_gemini(
+                h.runtime,
+                h.turn,
+                h.log,
+                h.emitter,
+                request.intent,
+                h.agent,
+                h.provider,
+                text=request.text,
+            )
+
+
 def bind_turn_execution(
     runtime: Any,
     turn: Turn,
@@ -571,6 +613,7 @@ def bind_turn_execution(
         EngineId.OPENCODE: lambda host: OpenCodeExecutionAdapter(host),
         EngineId.CODEBUDDY: lambda host: CodeBuddyExecutionAdapter(host),
         EngineId.DSH: lambda host: DshExecutionAdapter(host),
+        EngineId.GEMINI: lambda host: GeminiExecutionAdapter(host),
         EngineId.ECHO: lambda host: NativeExecutionAdapter(host),
     }
     adapter = adapter_by_engine[route.engine](host)

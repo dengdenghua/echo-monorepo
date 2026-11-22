@@ -129,3 +129,72 @@ it("offers the official models and submits the selected CodeBuddy model", async 
     "codebuddy/hy4std",
   );
 });
+
+it("syncs engines and roles from /api/engines/catalog and /api/roles/catalog", async () => {
+  api.profile.mockResolvedValue({ execution_available: true });
+  api.start.mockResolvedValue({ thread_id: "dsh-role-task" });
+  api.tv.mockImplementation(async (url: string) => {
+    if (url.startsWith("/api/engines/catalog")) {
+      return {
+        schema: "echo.ecosystem_catalog.v1",
+        revision: "rev1",
+        engines: [
+          {
+            id: "codex",
+            display_name: "Codex",
+            available: true,
+            models: [],
+          },
+          {
+            id: "dsh",
+            display_name: "DeepSeek DSH",
+            available: true,
+            models: ["deepseek-chat", "deepseek-reasoner"],
+          },
+          {
+            id: "gemini",
+            display_name: "Google Gemini",
+            available: true,
+            models: ["gemini-2.5-pro"],
+          },
+        ],
+      };
+    }
+    if (url.startsWith("/api/roles/catalog")) {
+      return {
+        schema: "echo.role_catalog.v1",
+        revision: "v1:abc",
+        count: 1,
+        roles: [
+          {
+            id: "coder",
+            name: "coder",
+            display_name: "研发工程师",
+            description: "负责架构设计与代码修改",
+            default_engine: "dsh",
+          },
+        ],
+      };
+    }
+    return { available: true };
+  });
+
+  renderWithProviders(<TVAgentPanel initialPrompt="优化运行时" onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "DeepSeek DSH" }));
+  const roleSelect = await screen.findByRole("combobox", { name: "执行角色" });
+  fireEvent.change(roleSelect, { target: { value: "coder" } });
+  const modelSelect = await screen.findByRole("combobox", { name: "引擎模型" });
+  fireEvent.change(modelSelect, { target: { value: "deepseek-reasoner" } });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "发送任务" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "发送任务" }));
+  expect(await screen.findByText("电视对话 dsh-role-task")).toBeInTheDocument();
+  expect(api.start).toHaveBeenCalledWith(
+    "优化运行时",
+    "coder",
+    false,
+    "dsh",
+    "deepseek-reasoner",
+  );
+});

@@ -50,7 +50,13 @@ export interface RealtimeComposerAreaProps {
   replyTarget: CoworkRoomMessage | null;
   setReplyTarget: StateSetter<CoworkRoomMessage | null>;
   modelName: string | undefined;
-  selectedExecutionEngine: "echo" | "codex" | "opencode" | "codebuddy" | "dsh";
+  selectedExecutionEngine:
+    | "echo"
+    | "codex"
+    | "opencode"
+    | "codebuddy"
+    | "dsh"
+    | "gemini";
   isStopping: boolean;
   handleSubmit: (message: { text: string }) => void | boolean;
   /** The composer itself (see RealtimeChatInput). */

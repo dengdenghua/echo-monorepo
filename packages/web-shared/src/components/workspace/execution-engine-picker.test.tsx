@@ -154,7 +154,7 @@ it("offers three engines and Auto, without creating new native selections", asyn
   expect(
     screen.getByRole("menuitem", { name: /Codex.*Connect a Codex account/ }),
   ).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getAllByRole("menuitem")).toHaveLength(5);
+  expect(screen.getAllByRole("menuitem")).toHaveLength(6);
   expect(screen.queryByRole("menuitem", { name: /Echo/ })).toBeNull();
   await user.click(
     screen.getByRole("menuitem", { name: /OpenCode.*OpenCode identity/ }),
@@ -303,4 +303,23 @@ it("flags unavailable DSH CLI without triggering an install action", async () =>
     screen.getByRole("menuitem", { name: /DeepSeek DSH/ }),
   ).toHaveAttribute("aria-disabled", "true");
   expect(apiPost).not.toHaveBeenCalled();
+});
+
+it("selects Google Gemini and renders its historical badge", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const { rerender } = renderWithProviders(
+    <ExecutionEnginePicker
+      value="auto"
+      codexAvailable
+      geminiAvailable
+      onChange={onChange}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /Execution engine:/ }));
+  await user.click(screen.getByRole("menuitem", { name: /Google Gemini/ }));
+  expect(onChange).toHaveBeenCalledWith("gemini");
+  rerender(<ExecutionEngineBadge engine="gemini" />);
+  expect(screen.getByTitle("Executed by Google Gemini")).toBeVisible();
+  expect(screen.getByTestId("gemini-logo")).toBeInTheDocument();
 });

@@ -41,6 +41,7 @@ const ENGINE_NAMES: Record<ExecutionEngine, string> = {
   opencode: "OpenCode",
   codebuddy: "CodeBuddy",
   dsh: "DeepSeek DSH",
+  gemini: "Google Gemini",
 };
 
 /** What the page knows about the model context (use-thread-timeline.tsx). */

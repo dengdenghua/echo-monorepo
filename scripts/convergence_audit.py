@@ -479,10 +479,46 @@ def verify_ecosystem(root: Path) -> int:
         root / "packages" / "echo-runtime" / "protocols" / "echo_package_v1.md",
         root / "packages" / "echo-runtime" / "runtime" / "platform" / "echo_package.py",
         root / "packages" / "echo-runtime" / "runtime" / "tentacle" / "continuity_bus.py",
+        root / "packages" / "echo-runtime" / "runtime" / "execution" / "sync_catalog.py",
+        root / "packages" / "web-shared" / "src" / "core" / "engines" / "catalog.ts",
     ]
     for path in required_files:
         if not path.is_file():
             failures.append(f"Missing canonical ecosystem file: {path.relative_to(root).as_posix()}")
+
+    # Cross-platform schema constant alignment for Engine + Role Sync Catalog
+    expected_schemas = {
+        "SCHEMA_ECOSYSTEM_CATALOG": "echo.ecosystem_catalog.v1",
+        "SCHEMA_ROLE_CATALOG": "echo.role_catalog.v1",
+        "SCHEMA_SYNC_BOOTSTRAP": "echo.sync_bootstrap.v1",
+    }
+    schema_targets = [
+        root / "packages" / "echo-runtime" / "runtime" / "execution" / "sync_catalog.py",
+        root / "packages" / "web-shared" / "src" / "core" / "engines" / "catalog.ts",
+    ]
+    mobile_sync_file = (
+        root.parent
+        / "echo-mobile"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "apk"
+        / "claw"
+        / "android"
+        / "tentacle"
+        / "EcosystemSyncCatalog.kt"
+    )
+    if mobile_sync_file.is_file():
+        schema_targets.append(mobile_sync_file)
+    for target in schema_targets:
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="ignore")
+        for sym, val in expected_schemas.items():
+            if sym not in text or val not in text:
+                failures.append(f"Missing or mismatched {sym}={val} in {target}")
 
     ai_fe_src = root.parent / "echo-ai" / "frontend" / "src"
     shared_src = root / "packages" / "web-shared" / "src"

@@ -5,6 +5,7 @@ import { coderQueryKeys, getCoderModelProfile } from "@/core/coder/api";
 import { apiGet } from "@/core/api/request";
 import { parseCodeBuddyStatus } from "@/core/agents/codebuddy-status";
 import { fetchDshStatus } from "@/core/agents/dsh-status";
+import { fetchGeminiStatus } from "@/core/agents/gemini-status";
 import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
 import { useModels } from "@/core/models/hooks";
 import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
@@ -130,6 +131,12 @@ export function useExecutionEngine({
     enabled,
     staleTime: 30_000,
   });
+  const gemini = useQuery({
+    queryKey: ["gemini-status", principal],
+    queryFn: ({ signal }) => fetchGeminiStatus(signal),
+    enabled,
+    staleTime: 30_000,
+  });
   const profile = useQuery({
     queryKey: coderQueryKeys(principal).profile,
     queryFn: ({ signal }) => getCoderModelProfile(signal),
@@ -149,12 +156,14 @@ export function useExecutionEngine({
       !profile.isPending &&
       !codebuddy.isPending &&
       !dsh.isPending &&
+      !gemini.isPending &&
       catalogKnown,
     opencodeMissing,
     opencodeReady: opencode.data?.available === true && opencodeHasModel,
     codexReady: codexAvailable,
     codebuddyReady: codebuddy.data?.available === true,
     dshReady: dsh.data?.available === true,
+    geminiReady: gemini.data?.available === true,
     echoReady: !catalogKnown || hasAnsweringModel(catalog.models),
   };
   const savedPreference =
@@ -230,7 +239,11 @@ export function useExecutionEngine({
           ? dsh.isPending
             ? null
             : dsh.data?.available === true
-          : readiness.known
+          : engine === "gemini"
+            ? gemini.isPending
+              ? null
+              : gemini.data?.available === true
+            : readiness.known
             ? canAnswerOn(engine, readiness)
             : enabled &&
                 (opencode.isPending || profile.isPending || catalog.isLoading)
@@ -243,6 +256,8 @@ export function useExecutionEngine({
     dshUnavailableReason: dsh.data?.reason ?? null,
     dshDefaultModel: dsh.data?.default_model ?? null,
     dshProfile: dsh.data?.profile ?? "strict",
+    geminiAvailable: gemini.data?.available === true,
+    geminiUnavailableReason: gemini.data?.reason ?? null,
     codexAvailable,
     /** The model Codex turns run on, as the composer's Codex control shows it. */
     codexModel:
@@ -256,7 +271,8 @@ export function useExecutionEngine({
       profile.isPending ||
       opencode.isPending ||
       (engine === "codebuddy" && codebuddy.isPending) ||
-      (engine === "dsh" && dsh.isPending),
+      (engine === "dsh" && dsh.isPending) ||
+      (engine === "gemini" && gemini.isPending),
     codexUnavailableReason:
       profile.data?.execution_unavailable_reason ??
       (profile.isError

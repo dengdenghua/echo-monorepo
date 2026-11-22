@@ -12,8 +12,13 @@ import {
 } from "@/core/ambient";
 import { currentActorId } from "@/core/auth/api";
 import { getCoderModelProfile } from "@/core/coder/api";
+import {
+  parseEngineCatalog,
+  parseRoleCatalog,
+} from "@/core/engines/catalog";
 import { loadMemory } from "@/core/memory/api";
 import { memoryQueryKey } from "@/core/memory/hooks";
+import type { ExecutionEngine } from "@/core/realtime/execution-policy";
 import { tvRequest } from "@/core/tv/api";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTVDialogFocus } from "./use-tv-focus";
@@ -92,8 +97,43 @@ export function TVAgentPanel({
     staleTime: 0,
     retry: false,
   });
-  const [engine, setEngine] = useState<"codex" | "codebuddy">("codex");
+  const [engine, setEngine] = useState<ExecutionEngine>("codex");
   const [model, setModel] = useState("auto");
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const engineCatalogQuery = useQuery({
+    queryKey: ["tv-engines-catalog"],
+    queryFn: async ({ signal }) =>
+      parseEngineCatalog(
+        await tvRequest<unknown>(
+          "/api/engines/catalog",
+          "GET",
+          undefined,
+          signal,
+        ),
+      ),
+    retry: false,
+  });
+  const roleCatalogQuery = useQuery({
+    queryKey: ["tv-roles-catalog"],
+    queryFn: async ({ signal }) =>
+      parseRoleCatalog(
+        await tvRequest<unknown>(
+          "/api/roles/catalog?include_visuals=false",
+          "GET",
+          undefined,
+          signal,
+        ),
+      ),
+    retry: false,
+  });
+  const catalogEngines =
+    (engineCatalogQuery.data?.engines.length ?? 0) > 0
+      ? engineCatalogQuery.data!.engines.filter(
+          (item) => item.id !== "echo" || item.available,
+        )
+      : null;
+  const activeCatalogEngine = catalogEngines?.find((item) => item.id === engine);
+  const syncedRoles = roleCatalogQuery.data?.roles ?? [];
   const models = useQuery({
     queryKey: ["codebuddy-models"],
     queryFn: ({ signal }) =>
@@ -118,8 +158,18 @@ export function TVAgentPanel({
     retry: false,
   });
   const projection = useEchoTaskProjection(true);
-  const ready =
-    engine === "codex"
+  const activeModels =
+    activeCatalogEngine && activeCatalogEngine.models.length > 0
+      ? activeCatalogEngine.models
+      : engine === "codebuddy"
+        ? (models.data?.models ?? [])
+        : [];
+  const ready = activeCatalogEngine
+    ? engine === "codex"
+      ? activeCatalogEngine.available &&
+        readiness.data?.execution_available !== false
+      : activeCatalogEngine.available
+    : engine === "codex"
       ? readiness.data?.execution_available === true
       : buddy.data?.available === true;
   const tasks = projection.projection?.tasks ?? [];
@@ -167,14 +217,20 @@ export function TVAgentPanel({
     setBusy(true);
     setError("");
     try {
+      const selectedModelArg =
+        model !== "auto"
+          ? engine === "codebuddy"
+            ? `codebuddy/${model}`
+            : engine === "gemini"
+              ? `gemini/${model}`
+              : model
+          : undefined;
       const result = await startEchoTask(
         prompt.trim(),
-        undefined,
+        selectedAgentId || undefined,
         false,
         engine,
-        engine === "codebuddy" && model !== "auto"
-          ? `codebuddy/${model}`
-          : undefined,
+        selectedModelArg,
       );
       registerTVVisibleThread(result.thread_id, actor);
       if (alive.current) {
@@ -292,8 +348,12 @@ export function TVAgentPanel({
               actor={actor}
               engine={engine}
               model={
-                engine === "codebuddy" && model !== "auto"
-                  ? `codebuddy/${model}`
+                model !== "auto"
+                  ? engine === "codebuddy"
+                    ? `codebuddy/${model}`
+                    : engine === "gemini"
+                      ? `gemini/${model}`
+                      : model
                   : undefined
               }
               task={projection.projection?.tasks.find(
@@ -496,30 +556,81 @@ export function TVAgentPanel({
               <div className="tv-echo-compose-bar">
                 <div className="tv-echo-engine-group">
                   <div className="tv-engine-pills" aria-label="执行引擎">
-                    <button
-                      data-tv-focus
-                      aria-pressed={engine === "codex"}
-                      onClick={() => setEngine("codex")}
-                    >
-                      Codex
-                    </button>
-                    <button
-                      data-tv-focus
-                      aria-pressed={engine === "codebuddy"}
-                      onClick={() => setEngine("codebuddy")}
-                    >
-                      CodeBuddy
-                    </button>
+                    {catalogEngines ? (
+                      catalogEngines.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-tv-focus
+                          aria-pressed={engine === item.id}
+                          onClick={() => {
+                            setEngine(item.id as ExecutionEngine);
+                            setModel("auto");
+                          }}
+                        >
+                          {item.display_name}
+                        </button>
+                      ))
+                    ) : (
+                      <>
+                        <button
+                          data-tv-focus
+                          aria-pressed={engine === "codex"}
+                          onClick={() => setEngine("codex")}
+                        >
+                          Codex
+                        </button>
+                        <button
+                          data-tv-focus
+                          aria-pressed={engine === "codebuddy"}
+                          onClick={() => setEngine("codebuddy")}
+                        >
+                          CodeBuddy
+                        </button>
+                      </>
+                    )}
                   </div>
-                  {engine === "codebuddy" && models.data?.models?.length ? (
+                  {syncedRoles.length > 0 ? (
                     <select
                       data-tv-focus
-                      aria-label="CodeBuddy 模型"
+                      aria-label="执行角色"
+                      value={selectedAgentId}
+                      onChange={(e) => {
+                        const nextRoleId = e.target.value;
+                        setSelectedAgentId(nextRoleId);
+                        const chosen = syncedRoles.find((r) => r.id === nextRoleId);
+                        if (
+                          chosen &&
+                          chosen.default_engine &&
+                          chosen.default_engine !== "auto" &&
+                          catalogEngines?.some((item) => item.id === chosen.default_engine)
+                        ) {
+                          setEngine(chosen.default_engine as ExecutionEngine);
+                          setModel("auto");
+                        }
+                      }}
+                    >
+                      <option value="">默认助手</option>
+                      {syncedRoles.map((role) => (
+                        <option key={role.id} value={role.id}>
+                          {role.display_name || role.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  {activeModels.length > 0 ? (
+                    <select
+                      data-tv-focus
+                      aria-label={
+                        engine === "codebuddy" ? "CodeBuddy 模型" : "引擎模型"
+                      }
                       value={model}
                       onChange={(e) => setModel(e.target.value)}
                     >
-                      <option value="auto">官方默认模型</option>
-                      {models.data.models.map((m) => (
+                      <option value="auto">
+                        {engine === "codebuddy" ? "官方默认模型" : "默认模型"}
+                      </option>
+                      {activeModels.map((m) => (
                         <option key={m} value={m}>
                           {m}
                         </option>

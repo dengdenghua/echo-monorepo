@@ -944,6 +944,26 @@ def mount_routers_b(
             _dsh_exc,
         )
 
+    # ─── Unified Cross-Platform Engine & Role Sync Catalog ─────────
+    try:
+        from runtime.execution.sync_catalog import create_ecosystem_sync_router
+
+        app.include_router(
+            create_ecosystem_sync_router(
+                agent_registry=ctx.agent_registry,
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _sync_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "ecosystem sync router failed to mount: %s",
+            _sync_exc,
+        )
+
     # Broad compatibility stubs must always be registered last. FastAPI uses
     # first-match route ordering; placing these catch-alls earlier shadowed
     # real A2A / Teach & Repeat / extension routes and bypassed their auth

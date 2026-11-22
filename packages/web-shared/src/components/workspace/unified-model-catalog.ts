@@ -1,6 +1,12 @@
 import { selectionValue, type PickerModel } from "./model-picker-selection";
 
-export type ModelEngine = "echo" | "codex" | "opencode" | "codebuddy" | "dsh";
+export type ModelEngine =
+  | "echo"
+  | "codex"
+  | "opencode"
+  | "codebuddy"
+  | "dsh"
+  | "gemini";
 export interface RoutedPickerModel extends PickerModel {
   executionEngine: ModelEngine;
   wireModel: string;

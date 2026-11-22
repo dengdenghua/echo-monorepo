@@ -36,6 +36,8 @@ export interface ExecutionEngineCopy {
   codebuddyModelUnavailable: string;
   dshDescription: string;
   dshCheckSetup: string;
+  geminiDescription: string;
+  geminiCheckSetup: string;
   codexDescription: string;
   executedBy: (engine: string) => string;
   /** The quiet label under an answer, so an engine never reads as a name. */
@@ -60,6 +62,9 @@ const zhCN: ExecutionEngineCopy = {
   dshDescription:
     "使用 DeepSeek Harness CLI 执行代码任务，工具与审批由 Echo 管理（默认 strict 安全配置）。",
   dshCheckSetup: "请先安装 DeepSeek Harness (dsh) CLI 并配置模型凭证。",
+  geminiDescription:
+    "使用 Google Gemini CLI 执行任务，工具与审批由 Echo 宿主统一管理。",
+  geminiCheckSetup: "请先安装 Google Gemini CLI (@google/gemini-cli) 并完成登录。",
   title: "执行引擎",
   auto: "自动",
   legacyNative: "原生兼容模式",
@@ -126,6 +131,10 @@ const enUS: ExecutionEngineCopy = {
     "Run code tasks with DeepSeek Harness CLI; Echo manages tools and approvals (strict profile by default).",
   dshCheckSetup:
     "Install DeepSeek Harness (dsh) CLI and configure model credentials first.",
+  geminiDescription:
+    "Run tasks with Google Gemini CLI while Echo manages tools and approvals.",
+  geminiCheckSetup:
+    "Install Google Gemini CLI (@google/gemini-cli) and sign in from a terminal first.",
   title: "Execution engine",
   auto: "Auto",
   legacyNative: "Legacy native mode",
@@ -199,6 +208,10 @@ const jaJP: ExecutionEngineCopy = {
     "DeepSeek Harness CLI でコードタスクを実行し、ツールと承認は Echo が管理します（既定は strict プロファイル）。",
   dshCheckSetup:
     "先に DeepSeek Harness (dsh) CLI をインストールし、モデル認証情報を設定してください。",
+  geminiDescription:
+    "Google Gemini CLI でタスクを実行し、ツールと承認は Echo が管理します。",
+  geminiCheckSetup:
+    "Google Gemini CLI (@google/gemini-cli) をインストールし、ターミナルでサインインしてください。",
   title: "実行エンジン",
   auto: "自動",
   legacyNative: "旧ネイティブ互換モード",
@@ -271,6 +284,10 @@ const koKR: ExecutionEngineCopy = {
     "DeepSeek Harness CLI로 코드 작업을 실행하며 도구와 승인은 Echo에서 관리합니다(기본 strict 프로필).",
   dshCheckSetup:
     "먼저 DeepSeek Harness (dsh) CLI를 설치하고 모델 자격 증명을 구성하세요.",
+  geminiDescription:
+    "Google Gemini CLI로 작업을 실행하며 도구와 승인은 Echo 호스트에서 관리합니다.",
+  geminiCheckSetup:
+    "먼저 Google Gemini CLI(@google/gemini-cli)를 설치하고 터미널에서 로그인하세요.",
   title: "실행 엔진",
   auto: "자동",
   legacyNative: "기존 네이티브 호환 모드",
@@ -352,6 +369,7 @@ export function engineSelectionFailureMessage(
 ): string {
   if (engine === "codebuddy") return detail || copy.codebuddyCheckSetup;
   if (engine === "dsh") return detail || copy.dshCheckSetup;
+  if (engine === "gemini") return detail || copy.geminiCheckSetup;
   if (engine === "opencode") {
     // OpenCode readiness reasons are already written for people (Chinese).
     return /\p{Script=Han}/u.test(detail) ? detail : copy.turnBlocked.opencode;

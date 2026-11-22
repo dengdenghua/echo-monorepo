@@ -10,7 +10,8 @@ export function executionEnginePreference(
     value === "echo" ||
     value === "opencode" ||
     value === "codebuddy" ||
-    value === "dsh"
+    value === "dsh" ||
+    value === "gemini"
     ? value
     : "auto";
 }

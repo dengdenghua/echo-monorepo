@@ -5,6 +5,10 @@ import type {
 } from "@/appliance/task-space";
 import { pushCrossScreenHandoff, useVoiceDictation } from "@/core/ambient";
 import { currentActorId } from "@/core/auth/api";
+import {
+  executionEnginePreference,
+  type ExecutionEngine,
+} from "@/core/realtime/execution-policy";
 import { useRealtimeThread } from "@/core/realtime/use-realtime-thread";
 import type { Item } from "@/core/realtime/items";
 import { useOptionalAuth } from "@/providers/AuthProvider";
@@ -63,7 +67,7 @@ export function TVThread({
 }: {
   threadId: string;
   actor?: string;
-  engine?: "codex" | "codebuddy";
+  engine?: ExecutionEngine;
   model?: string;
   task?: EchoTaskProjection;
   decideApproval: ReturnType<typeof useEchoTaskProjection>["decideApproval"];
@@ -116,10 +120,9 @@ export function TVThread({
     }
   }, [draft, busy, active, live.connected, live.state.resumeState]);
   const recordedEngine = turn?.execution?.engine ?? task?.executionEngine;
-  const conversationEngine =
-    recordedEngine === "codebuddy" || recordedEngine === "codex"
-      ? recordedEngine
-      : engine;
+  const parsedRecorded = executionEnginePreference(recordedEngine);
+  const conversationEngine: ExecutionEngine =
+    parsedRecorded !== "auto" ? parsedRecorded : engine;
   const approvals = live.state.pendingApprovals;
   const held =
     !approvals.length &&

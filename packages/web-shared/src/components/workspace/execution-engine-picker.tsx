@@ -103,6 +103,38 @@ export function DshIcon({ className }: { className?: string }) {
   );
 }
 
+/** Official 4-pointed Gemini sparkle mark with Google Gemini gradient. */
+export function GeminiIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      data-testid="gemini-logo"
+      className={className}
+    >
+      <defs>
+        <linearGradient
+          id="gemini-sparkle-gradient"
+          x1="2"
+          y1="2"
+          x2="22"
+          y2="22"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#4285F4" />
+          <stop offset="50%" stopColor="#9B72CB" />
+          <stop offset="100%" stopColor="#D96570" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
+        fill="url(#gemini-sparkle-gradient)"
+      />
+    </svg>
+  );
+}
+
 export function ExecutionEnginePicker({
   value,
   resolvedEngine,
@@ -117,6 +149,8 @@ export function ExecutionEnginePicker({
   codebuddyUnavailableReason,
   dshAvailable = false,
   dshUnavailableReason,
+  geminiAvailable = false,
+  geminiUnavailableReason,
   disabled,
   checking = false,
 }: {
@@ -135,6 +169,8 @@ export function ExecutionEnginePicker({
   codebuddyUnavailableReason?: string | null;
   dshAvailable?: boolean;
   dshUnavailableReason?: string | null;
+  geminiAvailable?: boolean;
+  geminiUnavailableReason?: string | null;
   disabled?: boolean;
   /** Readiness is still loading: no warning dot or reason until it is known. */
   checking?: boolean;
@@ -152,6 +188,7 @@ export function ExecutionEnginePicker({
     opencode: "OpenCode",
     codebuddy: "CodeBuddy",
     dsh: "DeepSeek DSH",
+    gemini: "Google Gemini",
   };
   // Auto on Echo's own models (no OpenCode installed yet) reads as "Echo",
   // not as the legacy native mode a stored preference can select.
@@ -175,6 +212,8 @@ export function ExecutionEnginePicker({
         ? codebuddyUnavailableReason || copy.codebuddyCheckSetup
       : value === "dsh" && !dshAvailable
         ? dshUnavailableReason || copy.dshCheckSetup
+      : value === "gemini" && !geminiAvailable
+        ? geminiUnavailableReason || copy.geminiCheckSetup
       : value === "opencode" && !opencodeAvailable
         ? opencodeUnavailableReason || copy.opencodeCheckSetup
         : null;
@@ -187,9 +226,14 @@ export function ExecutionEnginePicker({
   // stray click (or one meant to pick the engine) only asks.
   const [armedInstall, setArmedInstall] = useState<string | null>(null);
   const installable = (
-    engine: "auto" | "codex" | "opencode" | "codebuddy" | "dsh",
+    engine: "auto" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini",
   ): EngineStatus | undefined => {
-    if (engine === "auto" || engine === "codebuddy" || engine === "dsh")
+    if (
+      engine === "auto" ||
+      engine === "codebuddy" ||
+      engine === "dsh" ||
+      engine === "gemini"
+    )
       return undefined;
     if (engine === "codex" ? codexAvailable : opencodeAvailable)
       return undefined;
@@ -226,6 +270,8 @@ export function ExecutionEnginePicker({
             <CodeBuddyIcon className="size-4 shrink-0" />
           ) : visibleEngine === "dsh" ? (
             <DshIcon className="size-3.5 shrink-0" />
+          ) : visibleEngine === "gemini" ? (
+            <GeminiIcon className="size-3.5 shrink-0" />
           ) : visibleEngine === "codex" ? (
             <CodexIcon className="size-3.5 shrink-0" />
           ) : (
@@ -255,7 +301,9 @@ export function ExecutionEnginePicker({
             {copy.legacyNotice}
           </p>
         ) : null}
-        {(["auto", "opencode", "codex", "codebuddy", "dsh"] as const).map(
+        {(
+          ["auto", "opencode", "codex", "codebuddy", "dsh", "gemini"] as const
+        ).map(
           (engine) => {
             const missing = installable(engine);
             return (
@@ -266,7 +314,8 @@ export function ExecutionEnginePicker({
                   ((engine === "codex" && !codexSelectable) ||
                     (engine === "opencode" && !opencodeAvailable) ||
                     (engine === "codebuddy" && !codebuddyAvailable) ||
-                    (engine === "dsh" && !dshAvailable))
+                    (engine === "dsh" && !dshAvailable) ||
+                    (engine === "gemini" && !geminiAvailable))
                 }
                 onSelect={(event) => {
                   if (!missing) return onChange(engine);
@@ -296,6 +345,8 @@ export function ExecutionEnginePicker({
                   <CodeBuddyIcon className="mt-0.5 size-4 shrink-0" />
                 ) : engine === "dsh" ? (
                   <DshIcon className="mt-0.5 size-4 shrink-0" />
+                ) : engine === "gemini" ? (
+                  <GeminiIcon className="mt-0.5 size-4 shrink-0" />
                 ) : (
                   <CodexIcon className="mt-0.5 size-4 shrink-0" />
                 )}
@@ -319,7 +370,12 @@ export function ExecutionEnginePicker({
                               ? dshAvailable
                                 ? copy.dshDescription
                                 : dshUnavailableReason || copy.dshCheckSetup
-                              : (unavailable ?? copy.codexDescription)}
+                              : engine === "gemini"
+                                ? geminiAvailable
+                                  ? copy.geminiDescription
+                                  : geminiUnavailableReason ||
+                                    copy.geminiCheckSetup
+                                : (unavailable ?? copy.codexDescription)}
                   </span>
                   {(engine === "codex" && codexAvailable) ||
                   (engine === "opencode" && opencodeAvailable) ? (
@@ -353,19 +409,22 @@ export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
     engine !== "echo" &&
     engine !== "opencode" &&
     engine !== "codebuddy" &&
-    engine !== "dsh"
+    engine !== "dsh" &&
+    engine !== "gemini"
   )
     return null;
   const name =
     engine === "dsh"
       ? "DeepSeek DSH"
-      : engine === "codebuddy"
-        ? "CodeBuddy"
-        : engine === "opencode"
-          ? "OpenCode"
-          : engine === "codex"
-            ? "Codex"
-            : "Echo";
+      : engine === "gemini"
+        ? "Google Gemini"
+        : engine === "codebuddy"
+          ? "CodeBuddy"
+          : engine === "opencode"
+            ? "OpenCode"
+            : engine === "codex"
+              ? "Codex"
+              : "Echo";
   const Icon =
     engine === "opencode"
       ? OpenCodeIcon
@@ -373,9 +432,11 @@ export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
         ? CodeBuddyIcon
         : engine === "dsh"
           ? DshIcon
-          : engine === "codex"
-            ? CodexIcon
-            : SparklesIcon;
+          : engine === "gemini"
+            ? GeminiIcon
+            : engine === "codex"
+              ? CodexIcon
+              : SparklesIcon;
   const copy = executionEngineCopy(locale);
   // A quiet meta line with the engine's mark: as a bordered chip beside the
   // avatar it read like the speaker's name.
