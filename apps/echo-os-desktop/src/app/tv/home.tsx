@@ -16,7 +16,7 @@ import {
   Play,
 } from "lucide-react";
 import { isRemoteBack } from "@/core/tv/navigation";
-import { useCrossScreenHandoffs } from "@/core/ambient";
+import { dismissCrossScreenHandoff, useCrossScreenHandoffs } from "@/core/ambient";
 import { TVTileArt } from "./tile-art";
 import { timeLabel } from "./player";
 import { useTVVideoStills } from "./video-still";
@@ -908,6 +908,50 @@ export function TVHome({
           {layout.slice(0, 6).map((entry, i) => tile(entry, true, i === 0))}
         </div>
       </div>
+      {topDesktopHandoff && !expanded && (
+        <div
+          className="tv-handoff-strip"
+          data-testid="tv-home-handoff-strip"
+          role="region"
+          aria-label="桌面跨屏接力"
+          inert={covered || undefined}
+        >
+          <span className="tv-ambient-dot" aria-hidden="true" />
+          <div className="tv-handoff-strip-copy">
+            <strong>{`来自桌面接力：${topDesktopHandoff.title}`}</strong>
+            {topDesktopHandoff.summary && (
+              <span>{topDesktopHandoff.summary}</span>
+            )}
+          </div>
+          <div className="tv-handoff-strip-actions">
+            <button
+              type="button"
+              className="tv-handoff-strip-btn tv-handoff-strip-primary"
+              data-tv-focus
+              onClick={() => {
+                setAmbient(false);
+                onOpen("echo");
+              }}
+            >
+              打开 Echo 接力
+            </button>
+            <button
+              type="button"
+              className="tv-handoff-strip-btn"
+              data-tv-focus
+              aria-label="忽略桌面接力"
+              onClick={() =>
+                dismissCrossScreenHandoff(topDesktopHandoff.id, actor)
+              }
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
+      <h2 className="tv-section-heading" hidden={expanded} aria-hidden="true">
+        系统与媒体
+      </h2>
       <div
         ref={shortcutGrid}
         className="tv-shortcuts"

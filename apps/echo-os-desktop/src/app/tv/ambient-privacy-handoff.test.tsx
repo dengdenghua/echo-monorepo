@@ -413,11 +413,20 @@ describe("OSTA × Muse Living-Room TV privacy shield, dual-tier memory, voice & 
 
     renderWithProviders(<TVPage />, { initialRoute: "/tv" });
 
-    // 1. TVHome ambient whisper highlights the incoming desktop handoff!
+    // 1. TVHome ambient whisper highlights the incoming desktop handoff,
+    //    and the non-overlapping interactive strip lets the user open or dismiss it.
     expect(
       screen.getByText(
         "桌面投送了「国庆家庭云南旅行幻灯片」· 按确认键呼出 Echo 接力",
       ),
+    ).toBeInTheDocument();
+    const handoffStrip = screen.getByTestId("tv-home-handoff-strip");
+    expect(handoffStrip).toHaveTextContent("来自桌面接力：国庆家庭云南旅行幻灯片");
+    expect(
+      within(handoffStrip).getByRole("button", { name: "打开 Echo 接力" }),
+    ).toBeInTheDocument();
+    expect(
+      within(handoffStrip).getByRole("button", { name: "忽略桌面接力" }),
     ).toBeInTheDocument();
 
     // 2. Open Echo overlay -> prominent desktop handoff banner appears!
@@ -519,6 +528,27 @@ describe("OSTA × Muse Living-Room TV privacy shield, dual-tier memory, voice & 
     fireEvent.click(within(secondBanner).getByRole("button", { name: "忽略" }));
     expect(
       within(dialog).queryByTestId("tv-desktop-handoff-banner"),
+    ).not.toBeInTheDocument();
+
+    // Close dialog, push a third handoff, and verify inline strip dismiss works cleanly.
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    act(() => {
+      pushCrossScreenHandoff(
+        {
+          direction: "desktop-to-tv",
+          threadId: null,
+          title: "测试忽略横幅",
+          prompt: "忽略条测试",
+        },
+        "tv-test",
+      );
+    });
+    const inlineStrip = screen.getByTestId("tv-home-handoff-strip");
+    fireEvent.click(
+      within(inlineStrip).getByRole("button", { name: "忽略桌面接力" }),
+    );
+    expect(
+      screen.queryByTestId("tv-home-handoff-strip"),
     ).not.toBeInTheDocument();
   });
 });
