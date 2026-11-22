@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { DatabaseIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { getBackendBaseURL } from "@/core/config";
 import { authHeaders } from "@/core/auth/api";
 type HubLifecycleAction = "install" | "enable" | "disable" | "uninstall";
@@ -84,9 +84,11 @@ export function KnowledgePluginCard({
       className="shrink-0 border-b border-border px-4 py-3"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <DatabaseIcon
-          className="size-4 text-muted-foreground"
-          aria-hidden="true"
+        <EchoEntityIcon
+          id="knowledge_storage"
+          name="知识库"
+          kind="plugin"
+          size="sm"
         />
         <span className="text-sm font-medium">知识库</span>
         <span role="status" className="text-xs text-muted-foreground">

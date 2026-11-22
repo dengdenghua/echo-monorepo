@@ -10,6 +10,7 @@ import {
 import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { creationCopy } from "@/core/i18n/locales/asset-creation";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { PersonalAppViewer, type PersonalAppInfo } from "./personal-app-viewer";
 
 export function PersonalAppsPanel({
@@ -77,6 +78,13 @@ export function PersonalAppsPanel({
             key={item.id}
             className="flex items-center gap-3 rounded-lg border p-3"
           >
+            <EchoEntityIcon
+              id={item.app.id}
+              name={item.app.name}
+              tags={[item.app.description]}
+              kind="app"
+              size="lg"
+            />
             <div className="min-w-0 flex-1">
               <h4 className="font-medium">{item.app.name}</h4>
               <p className="text-sm text-muted-foreground">

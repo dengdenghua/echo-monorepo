@@ -145,15 +145,15 @@ export function RegistryPluginsPanel() {
                   key={plugin.id}
                   name={plugin.name}
                   description={plugin.description}
-                  category={null}
+                  category={plugin.category ?? null}
                   categoryLabel={plugin.category ?? undefined}
+                  kind="plugin"
                   typeLabel={
                     isBundle
                       ? t.store.typeLabelPluginBundle
                       : t.store.typeLabelPromptCapability
                   }
                   iconUrl={registryAssetUrl(plugin.logo_url || plugin.icon_url)}
-                  iconText={plugin.icon || "🔌"}
                   actionSlot={
                     <Button
                       size="sm"

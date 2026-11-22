@@ -34,6 +34,7 @@ import {
   type UnifiedAssetSource,
   type UnifiedAssetsSummary,
 } from "@/core/agents/agent-world-api";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { cn } from "@/lib/utils";
 
 // 统一资产面板:插件 / 技能 / 角色 一次看全,不管来自 WorkBuddy / Codex / 本地 / 内置。
@@ -49,11 +50,6 @@ const KIND_TABS: {
   { key: "agent", label: "角色", icon: BotIcon },
   { key: "team", label: "专家团", icon: UsersIcon },
 ];
-
-function KindIcon({ kind, className }: { kind: string; className: string }) {
-  const Icon = KIND_TABS.find((tab) => tab.key === kind)?.icon ?? BotIcon;
-  return <Icon className={className} strokeWidth={1.5} />;
-}
 
 const SOURCE_FILTERS: { key: UnifiedAssetSource | "all"; label: string }[] = [
   { key: "all", label: "全部" },
@@ -112,12 +108,13 @@ function AssetCard({
       onClick={() => onOpen(asset)}
     >
       <CardHeader className="flex flex-row items-start gap-3 p-4">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-default bg-muted">
-          <KindIcon
-            kind={asset.kind}
-            className="size-4 text-muted-foreground"
-          />
-        </div>
+        <EchoEntityIcon
+          id={asset.id}
+          name={asset.name_zh || asset.name}
+          category={asset.category}
+          kind={asset.kind === "team" ? "agent" : asset.kind}
+          size="md"
+        />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <CardTitle className="truncate text-sm font-semibold">
@@ -175,12 +172,13 @@ function DetailDialog({
       />
       <div className="relative w-full max-w-md rounded-xl border border-border-default bg-background p-5 shadow-xl">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-default bg-muted">
-            <KindIcon
-              kind={asset.kind}
-              className="size-5 text-muted-foreground"
-            />
-          </div>
+          <EchoEntityIcon
+            id={asset.id}
+            name={asset.name_zh || asset.name}
+            category={asset.category}
+            kind={asset.kind === "team" ? "agent" : asset.kind}
+            size="lg"
+          />
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-base font-bold">
               {asset.name_zh || asset.name || asset.id}

@@ -60,6 +60,7 @@ export const ECHO_GLASS_ICON_IDS = [
   "helix",
   "bolt",
   "people",
+  "mail",
   "downloads",
   "trash",
   "trash-full",
@@ -102,6 +103,7 @@ const DESKTOP_APP_ICONS: Record<string, EchoGlassIcon> = {
   "echo:/workspace/evolution": glass("helix", "brand"),
   "echo:/workspace/intelligence": glass("bolt", "amber"),
   "echo:/workspace/community": glass("people", "ocean"),
+  "echo:/workspace/mail": glass("mail", "ocean"),
 };
 
 /** Query strings select a surface inside an app, never a different app. */

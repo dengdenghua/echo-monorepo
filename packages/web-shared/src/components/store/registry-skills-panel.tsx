@@ -126,11 +126,11 @@ export function RegistrySkillsPanel() {
                 key={skill.id}
                 name={skill.name}
                 description={skill.description}
-                category={null}
+                category={skill.category ?? null}
                 categoryLabel={skill.category ?? undefined}
+                kind="skill"
                 typeLabel={t.store.typeLabelStore}
                 iconUrl={registryAssetUrl(skill.logo_url || skill.icon_url)}
-                iconText={skill.icon || "🧩"}
                 actionSlot={
                   <Button
                     size="sm"

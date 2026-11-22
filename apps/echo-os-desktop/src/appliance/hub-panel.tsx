@@ -21,36 +21,30 @@ import {
   ActivityIcon,
   BotIcon,
   CheckCircle2Icon,
-  CloudIcon,
   CopyIcon,
   CpuIcon,
-  DownloadIcon,
   ExternalLinkIcon,
   FileTextIcon,
-  FilmIcon,
   HardDriveIcon,
-  HomeIcon,
-  ImageIcon,
   InfoIcon,
   LibraryIcon,
   Loader2Icon,
   LockKeyholeIcon,
   NetworkIcon,
-  PanelsTopLeftIcon,
-  PuzzleIcon,
   PowerIcon,
   RefreshCwIcon,
   SearchIcon,
   ServerIcon,
   ShieldCheckIcon,
   ShoppingBagIcon,
-  SparklesIcon,
   Trash2Icon,
   UnplugIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 
 import { requestHighRiskApproval } from "@/appliance/approval";
 import {
@@ -174,20 +168,6 @@ const AGENT_AUTH_LABELS: Record<string, string> = {
   "server-side": "服务端代管认证",
   token: "访问令牌",
 };
-
-const ICONS = {
-  photos: ImageIcon,
-  media: FilmIcon,
-  sync: RefreshCwIcon,
-  home: HomeIcon,
-  download: DownloadIcon,
-  cloud: CloudIcon,
-  documents: FileTextIcon,
-  ai: BotIcon,
-} as const;
-
-/** Every hub app sits on the ECHO graphite tile; apps differ by glyph, not colour. */
-const ECHO_TILE = "from-[#1b1f25] to-[#0c0e11]";
 
 const BLOCKER_LABELS: Record<HubInstallBlocker, string> = {
   PACKAGE_NOT_PUBLISHED: "安全安装包正在接入",
@@ -353,7 +333,6 @@ function AppCard({
   onUninstall: (app: HubApp) => void;
   onDetails: (app: HubApp) => void;
 }) {
-  const Icon = ICONS[app.icon as keyof typeof ICONS] ?? ShoppingBagIcon;
   const status = appStatus(app);
   const installedVersion = app.installation.version;
   const versionLabel = app.installation.installed
@@ -373,14 +352,14 @@ function AppCard({
   return (
     <article className="group flex min-h-[194px] flex-col rounded-[18px] bg-card/66 p-4 shadow-[0_1px_0_rgba(255,255,255,.9),0_10px_30px_rgba(51,65,85,.07)] transition hover:-translate-y-0.5 hover:bg-card/82 hover:shadow-[0_16px_36px_rgba(51,65,85,.12)]">
       <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            "grid size-12 shrink-0 place-items-center rounded-[14px] bg-gradient-to-br text-white shadow-[inset_0_1px_0_rgba(255,255,255,.4),0_7px_18px_rgba(51,65,85,.18)]",
-            ECHO_TILE,
-          )}
-        >
-          <Icon className="size-6" strokeWidth={1.8} />
-        </div>
+        <EchoEntityIcon
+          id={app.id}
+          name={app.nameZh || app.name}
+          category={app.category}
+          iconKey={app.icon}
+          kind="app"
+          size="xl"
+        />
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-[15px] font-semibold text-foreground">
@@ -803,7 +782,6 @@ function AppDetailSheet({
   const preflight = detail?.resourcePreflight;
   const appRuntime = detail?.appRuntime;
   const diagnostics = detail?.diagnostics;
-  const Icon = ICONS[app.icon as keyof typeof ICONS] ?? ShoppingBagIcon;
   const status = appStatus(app);
   const ports =
     preflight?.network.ports ??
@@ -859,14 +837,15 @@ function AppDetailSheet({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-6 sm:px-7">
           <div className="flex items-start gap-4">
-            <div
-              className={cn(
-                "grid size-16 shrink-0 place-items-center rounded-[18px] bg-gradient-to-br text-white shadow-[inset_0_1px_0_rgba(255,255,255,.42),0_10px_24px_rgba(51,65,85,.2)]",
-                ECHO_TILE,
-              )}
-            >
-              <Icon className="size-8" strokeWidth={1.7} />
-            </div>
+            <EchoEntityIcon
+              id={app.id}
+              name={app.nameZh || app.name}
+              category={app.category}
+              iconKey={app.icon}
+              kind="app"
+              size="xl"
+              className="size-16"
+            />
             <div className="min-w-0 flex-1 pt-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-semibold tracking-tight text-foreground">
@@ -1323,14 +1302,6 @@ function AgentAssetCard({
   primaryBusy?: boolean;
   onPrimaryAction?: (asset: AgentHubAsset) => void;
 }) {
-  const Icon =
-    asset.kind === "workbench"
-      ? PanelsTopLeftIcon
-      : asset.kind === "connector"
-        ? NetworkIcon
-        : asset.kind === "plugin"
-          ? PuzzleIcon
-          : SparklesIcon;
   const stateBadge = asset.permissionReviewRequired
     ? { label: "待确认权限", tone: "bg-warning/10 text-warning" }
     : asset.lifecycleState === "update_available"
@@ -1365,14 +1336,13 @@ function AgentAssetCard({
   return (
     <article className="group flex min-h-[212px] flex-col rounded-[18px] bg-card/66 p-4 shadow-[0_1px_0_rgba(255,255,255,.9),0_10px_30px_rgba(51,65,85,.07)] transition hover:-translate-y-0.5 hover:bg-card/82 hover:shadow-[0_16px_36px_rgba(51,65,85,.12)]">
       <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            "grid size-12 shrink-0 place-items-center rounded-[14px] bg-gradient-to-br text-white shadow-[inset_0_1px_0_rgba(255,255,255,.4),0_7px_18px_rgba(51,65,85,.18)]",
-            ECHO_TILE,
-          )}
-        >
-          <Icon className="size-6" strokeWidth={1.8} />
-        </div>
+        <EchoEntityIcon
+          id={asset.id}
+          name={asset.name}
+          tags={[asset.description, asset.source]}
+          kind={asset.kind === "workbench" ? "app" : asset.kind}
+          size="xl"
+        />
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-[15px] font-semibold text-foreground">
@@ -1609,17 +1579,13 @@ function AgentAssetDetailSheet({
         className="flex h-full w-full max-w-[520px] flex-col overflow-hidden rounded-[24px] border border-border bg-card/96 text-foreground shadow-[var(--echo-shadow-window)]"
       >
         <header className="flex items-start gap-4 border-b border-border px-6 py-5">
-          <div className="grid size-12 shrink-0 place-items-center rounded-[15px] bg-primary text-primary-foreground shadow-[0_8px_22px_rgba(79,70,229,.24)]">
-            {target.kind === "connector" ? (
-              <NetworkIcon className="size-6" />
-            ) : target.kind === "workbench" ? (
-              <PanelsTopLeftIcon className="size-6" />
-            ) : target.kind === "skill" ? (
-              <SparklesIcon className="size-6" />
-            ) : (
-              <PuzzleIcon className="size-6" />
-            )}
-          </div>
+          <EchoEntityIcon
+            id={target.id}
+            name={target.name}
+            tags={[target.description, target.source]}
+            kind={target.kind === "workbench" ? "app" : target.kind}
+            size="xl"
+          />
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-medium text-muted-foreground">
               {AGENT_ASSET_LABELS[target.kind]} ·{" "}

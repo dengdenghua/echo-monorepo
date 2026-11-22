@@ -11,9 +11,43 @@ import {
   hubGetPluginConfig,
   hubUpdatePluginConfig,
 } from "@/core/plugins/api";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { TVTextField } from "./text-field";
 import { TVConfirm, useTVAction } from "./settings-shared";
 import { useTVDialogFocus } from "./use-tv-focus";
+
+type PluginStatusTone = "running" | "stopped" | "error" | "idle";
+
+function pluginStateBadge(
+  state: string,
+  enabled: boolean,
+  hasError?: boolean,
+): { label: string; tone: PluginStatusTone } {
+  const normalized = state.trim().toLowerCase();
+  if (
+    hasError ||
+    normalized === "error" ||
+    normalized === "failed" ||
+    normalized === "broken"
+  ) {
+    return { label: "异常", tone: "error" };
+  }
+  if (
+    normalized === "running" ||
+    normalized === "active" ||
+    normalized === "started" ||
+    (enabled && normalized === "enabled")
+  ) {
+    return { label: "运行中", tone: "running" };
+  }
+  if (normalized === "stopped" || normalized === "disabled" || !enabled) {
+    return { label: "已停用", tone: "stopped" };
+  }
+  if (normalized === "installed" || normalized === "loaded") {
+    return { label: "已加载", tone: "idle" };
+  }
+  return { label: state || "未知", tone: "idle" };
+}
 
 export function TVPluginSettings() {
   const actor = currentActorId(),
@@ -50,73 +84,114 @@ export function TVPluginSettings() {
           </button>
         </p>
       )}
-      {plugins.data?.map((p) => (
-        <div className="tv-plugin-card" key={p.id}>
-          <h4>
-            {p.display_name || p.name} · {p.version}
-          </h4>
-          <p>{p.description}</p>
-          <p>
-            {p.state}
-            {p.error && ` · ${p.error}`}
-          </p>
-          <div className="tv-actions">
+      {plugins.data?.map((p) => {
+        const badge = pluginStateBadge(p.state, p.enabled, Boolean(p.error));
+        return (
+          <div className="tv-plugin-card" key={p.id}>
+            <div className="tv-plugin-head">
+              <EchoEntityIcon
+                id={p.id || p.name}
+                name={p.display_name || p.name}
+                tags={p.description ? [p.description] : undefined}
+                kind="plugin"
+                size="xl"
+                className="tv-plugin-icon"
+              />
+              <div className="tv-plugin-meta">
+                <div className="tv-plugin-title-row">
+                  <h4>
+                    {p.display_name || p.name} · {p.version}
+                  </h4>
+                  <span
+                    className={`tv-plugin-status tv-plugin-status-${badge.tone}`}
+                  >
+                    <span className="tv-plugin-status-dot" aria-hidden="true" />
+                    {badge.label}
+                  </span>
+                </div>
+                <p className="tv-plugin-desc">{p.description}</p>
+                {p.error && (
+                  <p role="alert" className="tv-plugin-error">
+                    {p.error}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="tv-actions">
+              <button
+                data-tv-focus
+                disabled={action.busy}
+                onClick={() =>
+                  void action.run(async () => {
+                    await (p.enabled ? hubStopPlugin : hubStartPlugin)(p.id);
+                    await refresh();
+                  }, "插件状态已更新")
+                }
+              >
+                {p.enabled ? "停止" : "启动"} {p.display_name || p.name}
+              </button>
+              <button
+                data-tv-focus
+                disabled={action.busy}
+                onClick={() =>
+                  setConfirm({ id: p.id, name: p.display_name || p.name })
+                }
+              >
+                卸载运行实例
+              </button>
+              <button
+                data-tv-focus
+                disabled={action.busy}
+                onClick={() =>
+                  void action.run(
+                    async () =>
+                      setConfig({
+                        id: p.id,
+                        values: await hubGetPluginConfig(p.id),
+                      }),
+                    "配置已读取",
+                  )
+                }
+              >
+                配置 {p.display_name || p.name}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      {discovered.data
+        ?.filter((p) => !p.loaded)
+        .map((p) => (
+          <div className="tv-plugin-card tv-plugin-discovered-row" key={p.id}>
+            <div className="tv-plugin-head">
+              <EchoEntityIcon
+                id={p.id || p.name}
+                name={p.display_name || p.name}
+                tags={p.description ? [p.description] : undefined}
+                kind="plugin"
+                size="lg"
+                className="tv-plugin-icon"
+              />
+              <div className="tv-plugin-meta">
+                <h4>{p.display_name || p.name}</h4>
+                {p.description && (
+                  <p className="tv-plugin-desc">{p.description}</p>
+                )}
+              </div>
+            </div>
             <button
               data-tv-focus
               disabled={action.busy}
               onClick={() =>
                 void action.run(async () => {
-                  await (p.enabled ? hubStopPlugin : hubStartPlugin)(p.id);
+                  await hubLoadPlugin(p.id);
                   await refresh();
-                }, "插件状态已更新")
+                }, "插件已加载")
               }
             >
-              {p.enabled ? "停止" : "启动"} {p.display_name || p.name}
-            </button>
-            <button
-              data-tv-focus
-              disabled={action.busy}
-              onClick={() =>
-                setConfirm({ id: p.id, name: p.display_name || p.name })
-              }
-            >
-              卸载运行实例
-            </button>
-            <button
-              data-tv-focus
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(
-                  async () =>
-                    setConfig({
-                      id: p.id,
-                      values: await hubGetPluginConfig(p.id),
-                    }),
-                  "配置已读取",
-                )
-              }
-            >
-              配置 {p.display_name || p.name}
+              加载 {p.display_name || p.name}
             </button>
           </div>
-        </div>
-      ))}
-      {discovered.data
-        ?.filter((p) => !p.loaded)
-        .map((p) => (
-          <button
-            data-tv-focus
-            disabled={action.busy}
-            key={p.id}
-            onClick={() =>
-              void action.run(async () => {
-                await hubLoadPlugin(p.id);
-                await refresh();
-              }, "插件已加载")
-            }
-          >
-            加载 {p.display_name || p.name}
-          </button>
         ))}
       {config && (
         <TVPluginConfig

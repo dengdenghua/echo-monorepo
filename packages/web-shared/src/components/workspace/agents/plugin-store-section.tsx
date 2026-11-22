@@ -9,25 +9,17 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpenIcon,
-  CandlestickChartIcon,
-  ClapperboardIcon,
   DownloadIcon,
-  EyeIcon,
-  GitPullRequestIcon,
   Loader2Icon,
   LockIcon,
-  MessagesSquareIcon,
   MoreHorizontalIcon,
   PowerIcon,
   PowerOffIcon,
-  PuzzleIcon,
-  ScissorsIcon,
   Trash2Icon,
-  WorkflowIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 
 import {
   DropdownMenu,
@@ -52,17 +44,6 @@ import {
 } from "@/core/workbench/workbench-permissions";
 
 import { EngineStoreSection } from "./engine-store-section";
-
-const PLUGIN_ICONS: Record<string, LucideIcon> = {
-  clip_studio: ScissorsIcon,
-  director_stage: ClapperboardIcon,
-  comfyui_bridge: WorkflowIcon,
-  mx2025_viewer: MessagesSquareIcon,
-  whale_eye: EyeIcon,
-  github: GitPullRequestIcon,
-  project_wiki: BookOpenIcon,
-  paper_trading_replica: CandlestickChartIcon,
-};
 
 const ACTION_BUTTON =
   "absolute right-2 top-1/2 flex h-7 -translate-y-1/2 items-center gap-1 px-2 text-micro font-medium";
@@ -110,7 +91,6 @@ function PluginRow({
   pending: boolean;
   onAction: (action: HubLifecycleAction) => void;
 }) {
-  const Icon = PLUGIN_ICONS[plugin.id] ?? PuzzleIcon;
   const title = pluginTitle(plugin, copy);
   const status = pluginStatus(plugin, copy);
   const installed = plugin.installed !== false;
@@ -120,9 +100,12 @@ function PluginRow({
       data-testid={`optional-plugin-${plugin.id}`}
     >
       <div className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-24 text-left">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted ring-1 ring-inset ring-border">
-          <Icon className="size-[18px] text-foreground" aria-hidden="true" />
-        </span>
+        <EchoEntityIcon
+          id={plugin.id}
+          name={title}
+          kind="plugin"
+          size="md"
+        />
         <span className="min-w-0">
           <span className="block text-sm font-semibold text-foreground">
             {title}

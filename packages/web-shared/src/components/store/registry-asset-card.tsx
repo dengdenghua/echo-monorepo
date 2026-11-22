@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import {
@@ -8,6 +8,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  EchoEntityIcon,
+  type EchoEntityKind,
+} from "@/core/icons/echo-entity-icon";
 import { cn } from "@/lib/utils";
 
 // 商城资产(角色/插件/技能)卡片——视觉语言对齐本地角色库的 AgentCard /
@@ -77,47 +81,11 @@ interface RegistryAssetCardProps {
   category?: string | null;
   categoryLabel?: string;
   typeLabel: string;
+  kind?: EchoEntityKind;
   featured?: boolean;
   iconUrl?: string | null;
   iconText?: string | null;
   actionSlot: ReactNode;
-}
-
-function AssetBrandIcon({
-  name,
-  style,
-  iconUrl,
-  iconText,
-}: {
-  name: string;
-  style: { bg: string; text: string; icon: string };
-  iconUrl?: string | null;
-  iconText?: string | null;
-}) {
-  const [failed, setFailed] = useState(false);
-  const showImage = Boolean(iconUrl) && !failed;
-  return (
-    <div
-      className={cn(
-        "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-default",
-        style.bg,
-      )}
-    >
-      {showImage ? (
-        <img
-          src={iconUrl ?? undefined}
-          alt={`${name} logo`}
-          className="h-full w-full object-contain p-1.5"
-          loading="lazy"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <span className={cn("text-lg leading-none", style.text)}>
-          {iconText || style.icon}
-        </span>
-      )}
-    </div>
-  );
 }
 
 export function RegistryAssetCard({
@@ -126,9 +94,9 @@ export function RegistryAssetCard({
   category,
   categoryLabel,
   typeLabel,
+  kind = "plugin",
   featured,
   iconUrl,
-  iconText,
   actionSlot,
 }: RegistryAssetCardProps) {
   const style = categoryStyleFor(category);
@@ -144,12 +112,13 @@ export function RegistryAssetCard({
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-warning/60 via-primary/40 to-violet-500/60" />
       )}
       <CardHeader className="flex flex-1 flex-col px-3 pb-2 pt-3">
-        <div className="flex items-start gap-2">
-          <AssetBrandIcon
+        <div className="flex items-start gap-2.5">
+          <EchoEntityIcon
             name={name}
-            style={style}
+            category={category ?? categoryLabel}
+            kind={kind}
             iconUrl={iconUrl}
-            iconText={iconText}
+            size="lg"
           />
           <div className="min-w-0 flex-1">
             <CardTitle className="truncate text-sm font-semibold leading-5">

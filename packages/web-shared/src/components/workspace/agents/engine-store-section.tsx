@@ -20,6 +20,7 @@ import {
   CodeBuddyIcon,
   OpenCodeIcon,
 } from "@/components/workspace/execution-engine-picker";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -96,9 +97,13 @@ function EngineRow({
       data-testid={`engine-${engine.id}`}
     >
       <div className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-24 text-left">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted ring-1 ring-inset ring-border">
-          {engineIcon(engine.id)}
-        </span>
+        <EchoEntityIcon
+          id={engine.id}
+          name={engine.name}
+          kind="engine"
+          size="md"
+          brandSlot={engineIcon(engine.id)}
+        />
         <span className="min-w-0">
           <span className="block text-sm font-semibold text-foreground">
             {engine.name}

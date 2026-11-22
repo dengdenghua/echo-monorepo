@@ -1221,6 +1221,40 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
       },
     ],
   },
+
+  mail: {
+    bg: ["#56B8FF", "#1C74EA", "#0E42A8"],
+    ambient: "#7EE0FF",
+    shadow: "#08245E",
+    layers: [
+      {
+        d: rr(16, 26, 68, 48, 11),
+        depth: "mid",
+        kind: "glass",
+      },
+      {
+        d: "M22 31C22 28.5 24.5 27 27.5 27H72.5C75.5 27 78 28.5 78 31L50 50Z",
+        depth: "front",
+        kind: "tint",
+        colors: ["#E4F3FF", "#A8D8FF"],
+        opacity: 0.72,
+      },
+      {
+        d: "M23 35L50 54L77 35",
+        depth: "front",
+        kind: "flat",
+        colors: ["#1C74EA", "#0E42A8"],
+        stroke: 4.5,
+      },
+      {
+        d: circle(76, 25, 6.8),
+        depth: "front",
+        kind: "tint",
+        colors: ["#7EE8FF", "#18A6E8"],
+        halo: [76, 25, 13, "#7EE8FF"],
+      },
+    ],
+  },
 };
 
 function gradientStops(stops: Stops) {

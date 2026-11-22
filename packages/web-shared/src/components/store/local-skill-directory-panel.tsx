@@ -1,122 +1,10 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
-  ArrowUpRight,
-  AtSign,
-  Award,
-  Banknote,
-  BarChart3,
-  Beaker,
-  Binary,
-  BookMarked,
-  BookOpen,
-  Bot,
   Boxes,
-  Brain,
-  BriefcaseBusiness,
-  Brush,
-  Bug,
-  Calculator,
-  CalendarCheck,
-  Camera,
   CheckCircle2,
-  CheckSquare,
-  ClipboardCheck,
-  Clock,
-  Cloud,
-  CloudCog,
-  Code2,
-  Cog,
-  Coins,
-  Compass,
-  Component,
-  Container,
-  Cpu,
-  CreditCard,
-  Database,
-  DollarSign,
-  Eye,
-  FileBadge,
-  FileBarChart,
-  FileCheck,
-  FileCode,
-  FileSpreadsheet,
-  FileText,
-  Film,
-  Fingerprint,
-  Flag,
-  FlaskConical,
-  GitBranch,
-  GitCommit,
-  Globe,
-  GraduationCap,
-  Handshake,
-  HardDrive,
-  Hash,
-  Image,
-  Inbox,
-  Key,
-  Layers,
-  LayoutDashboard,
-  LayoutTemplate,
-  Library,
-  Lightbulb,
-  LineChart,
-  ListTodo,
-  Lock,
-  Mail,
-  Medal,
-  Megaphone,
-  MessagesSquare,
-  Mic,
-  Microscope,
-  Milestone,
-  Monitor,
-  Music,
-  Network,
-  Package,
-  Palette,
-  PenLine,
-  Pencil,
-  PencilRuler,
-  PieChart,
-  PiggyBank,
   Plus,
-  Presentation,
-  Puzzle,
-  Radar,
-  Scale,
-  ScanLine,
-  Scroll,
-  ScrollText,
   Search,
-  SearchCheck,
-  Send,
-  Server,
-  Settings2,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
-  ShoppingCart,
-  Sparkles,
-  Star,
-  Store,
-  Table,
-  Tag,
-  Target,
-  Terminal,
-  TestTube,
-  Timer,
-  TrendingUp,
-  Type,
-  UserCheck,
-  Users,
-  Video,
-  Wallet,
-  Workflow,
-  Wrench,
-  type LucideIcon,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -124,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PanelLoading } from "@/components/ui/progress-line";
 import { useI18n } from "@/core/i18n/hooks";
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { useEnableSkill, useSkills } from "@/core/skills/hooks";
 import { cn } from "@/lib/utils";
 import {
@@ -134,67 +23,6 @@ import {
   searchableSkillText,
   useLocalSkillCategoryLabel,
 } from "./store-utils";
-
-const CATEGORY_ICON_POOL: Record<string, LucideIcon[]> = {
-  "browser-search": [SearchCheck, Globe, Compass, Radar, ScanLine],
-  "agent-tools": [Bot, Cpu, Puzzle, Workflow, Brain],
-  "webapp-frontend": [Layers, LayoutDashboard, Component, Monitor, Globe],
-  "backend-api": [Server, Database, Network, CloudCog, GitBranch],
-  "code-quality": [Code2, GitCommit, Bug, ShieldCheck, FileCode],
-  "devops-cloud": [Cloud, Server, Container, HardDrive, Terminal],
-  "office-docs": [
-    FileText,
-    FileSpreadsheet,
-    FileCheck,
-    ClipboardCheck,
-    ScrollText,
-  ],
-  "slides-report": [Presentation, Monitor, LayoutTemplate, Image, Star],
-  "chart-viz": [BarChart3, FileBarChart, LineChart, PieChart, Activity],
-  "writing-editing": [PenLine, Pencil, PencilRuler, Type, BookOpen],
-  "marketing-copy": [Megaphone, Sparkles, Tag, Target, Send],
-  "seo-growth": [TrendingUp, Search, ArrowUpRight, Hash, Eye],
-  ecommerce: [ShoppingCart, ShoppingBag, Store, CreditCard, Package],
-  "market-product": [
-    BriefcaseBusiness,
-    Handshake,
-    TrendingUp,
-    ShoppingCart,
-    Target,
-    Medal,
-  ],
-  "project-goal": [CheckCircle2, Flag, Target, Milestone, ListTodo],
-  "finance-stock": [Wallet, Banknote, DollarSign, Coins, TrendingUp],
-  "finance-model": [Calculator, FileSpreadsheet, Banknote, PiggyBank, Coins],
-  "data-stats": [BarChart3, FileBarChart, Table, Binary, Activity],
-  "data-insight": [LineChart, Activity, Eye, Lightbulb, Microscope],
-  "academic-paper": [GraduationCap, BookOpen, BookMarked, Library, Scroll],
-  "deep-research": [SearchCheck, Microscope, FlaskConical, Beaker, TestTube],
-  "education-coach": [GraduationCap, BookOpen, Lightbulb, Star, Award],
-  "hr-career": [Users, UserCheck, BriefcaseBusiness, Award, Medal],
-  "email-comms": [Mail, Send, MessagesSquare, Inbox, AtSign],
-  "legal-compliance": [Scale, Shield, ShieldCheck, ScrollText, FileBadge],
-  "security-audit": [ShieldAlert, Lock, Fingerprint, Key, Bug],
-  "design-creative": [Palette, Brush, PencilRuler, Image, Layers],
-  "media-audio-video": [Video, Film, Music, Mic, Camera],
-  "personal-productivity": [CheckSquare, Timer, Clock, ListTodo, CalendarCheck],
-  other: [Wrench, Cog, Settings2, Puzzle, Sparkles],
-};
-
-function hashString(str: string): number {
-  let h = 0;
-  for (let i = 0; i < str.length; i++) {
-    h = (h << 5) - h + str.charCodeAt(i);
-    h |= 0;
-  }
-  return Math.abs(h);
-}
-
-function getSkillIcon(category: string, skillName: string): LucideIcon {
-  const pool = CATEGORY_ICON_POOL[category] ??
-    CATEGORY_ICON_POOL.other ?? [Wrench];
-  return pool[hashString(skillName) % pool.length] ?? pool[0] ?? Wrench;
-}
 
 type LocalSkillDirectoryPanelProps = {
   searchQuery?: string;
@@ -404,7 +232,6 @@ export function LocalSkillDirectoryPanel({
           {visibleSkills.length ? (
             <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3">
               {visibleSkills.map((skill) => {
-                const SkillIcon = getSkillIcon(skill.localCategory, skill.name);
                 return (
                   <article
                     key={skill.name}
@@ -414,16 +241,15 @@ export function LocalSkillDirectoryPanel({
                     )}
                   >
                     <div className="flex min-w-0 items-start gap-3">
-                      <div
-                        className={cn(
-                          "flex size-12 shrink-0 items-center justify-center border shadow-none",
-                          skill.enabled
-                            ? "border-border bg-primary/10 text-primary"
-                            : "border-border bg-muted text-muted-foreground",
-                        )}
-                      >
-                        <SkillIcon className="size-5" />
-                      </div>
+                      <EchoEntityIcon
+                        id={skill.name}
+                        name={skill.name}
+                        category={skill.localCategory}
+                        tags={skill.affinity}
+                        kind="skill"
+                        size="lg"
+                        className={cn(!skill.enabled && "opacity-55")}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-2">
                           <h3 className="truncate text-sm font-semibold leading-5 text-foreground">

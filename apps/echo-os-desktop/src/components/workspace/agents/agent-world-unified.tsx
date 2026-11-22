@@ -11,26 +11,17 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircleIcon,
-  BookOpenIcon,
   BotIcon,
-  CompassIcon,
-  FolderKanbanIcon,
-  type LayoutGridIcon,
   ChevronDownIcon,
   CloudDownloadIcon,
-  DnaIcon,
   CirclePauseIcon,
   Loader2Icon,
-  MailIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
   PlusIcon,
   PuzzleIcon,
-  PaletteIcon,
-  RadioIcon,
   SearchIcon,
   StoreIcon,
-  TrendingUpIcon,
   Trash2Icon,
   PowerIcon,
   ArrowRightIcon,
@@ -38,6 +29,8 @@ import {
   RotateCcwIcon,
   SparklesIcon,
 } from "lucide-react";
+
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -111,7 +104,6 @@ import {
 import {
   WORKBENCH_BUILTIN_APPS,
   type WorkbenchBuiltinApp,
-  type WorkbenchBuiltinIcon,
 } from "@/core/workbench/apps";
 
 import { AgentCard } from "@/components/workspace/agents/agent-card";
@@ -155,31 +147,6 @@ const ECHO_CHARACTER_DISPLAY_NAMES = new Set([
   "shion",
   "zero",
 ]);
-
-const BUILTIN_APP_ICONS = {
-  database: FolderKanbanIcon,
-  mail: MailIcon,
-  projects: FolderKanbanIcon,
-  trading: TrendingUpIcon,
-  design: PaletteIcon,
-  narrative: BookOpenIcon,
-  evolution: DnaIcon,
-  intelligence: RadioIcon,
-  community: CompassIcon,
-} satisfies Record<WorkbenchBuiltinIcon, typeof LayoutGridIcon>;
-
-// ECHO: apps are told apart by glyph, not colour — one neutral tile for all.
-const BUILTIN_APP_ICON_STYLES = {
-  database: "bg-muted text-foreground ring-border",
-  mail: "bg-muted text-foreground ring-border",
-  projects: "bg-muted text-foreground ring-border",
-  trading: "bg-muted text-foreground ring-border",
-  design: "bg-muted text-foreground ring-border",
-  narrative: "bg-muted text-foreground ring-border",
-  evolution: "bg-muted text-foreground ring-border",
-  intelligence: "bg-muted text-foreground ring-border",
-  community: "bg-muted text-foreground ring-border",
-} satisfies Record<WorkbenchBuiltinIcon, string>;
 
 function normalizeAgentNameKey(value: string): string {
   return value
@@ -1836,7 +1803,6 @@ export function AgentWorldUnified() {
                   </div>
                   <div className="grid gap-x-8 sm:grid-cols-2">
                     {WORKBENCH_BUILTIN_APPS.map((app) => {
-                      const Icon = BUILTIN_APP_ICONS[app.icon];
                       const isInSidebar = enabledModuleIdSet.has(app.moduleId);
                       const isCore = app.delivery === "core";
                       const packageStatus = app.packageId
@@ -1910,14 +1876,14 @@ export function AgentWorldUnified() {
                             className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-20 text-left disabled:cursor-wait"
                             aria-label={`${app.name} · ${app.description}`}
                           >
-                            <span
-                              className={cn(
-                                "grid size-9 shrink-0 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-200 group-hover:scale-[1.04]",
-                                BUILTIN_APP_ICON_STYLES[app.icon],
-                              )}
-                            >
-                              <Icon className="size-[18px] stroke-[1.8]" />
-                            </span>
+                            <EchoEntityIcon
+                              id={app.id}
+                              name={app.name}
+                              iconKey={app.icon}
+                              kind="app"
+                              size="md"
+                              className="transition-transform duration-200 group-hover:scale-[1.04]"
+                            />
                             <span className="min-w-0">
                               <span className="block text-sm font-semibold text-foreground">
                                 {app.name}

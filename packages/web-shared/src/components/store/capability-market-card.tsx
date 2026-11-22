@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
 import {
-  Boxes,
   ChevronDown,
   KeyRound,
   Loader2,
   MoreHorizontal,
   Plug,
   Plus,
-  SquareTerminal,
   Trash2,
   Unplug,
 } from "lucide-react";
+
+import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -90,35 +90,31 @@ function useCapabilityIconUrl(capability: CapabilityInfo): string | null {
   return resolvedUrl;
 }
 
-function CapabilityIcon({ capability }: { capability: CapabilityInfo }) {
-  const [failed, setFailed] = useState(false);
+function CapabilityIcon({
+  capability,
+  compact = false,
+}: {
+  capability: CapabilityInfo;
+  compact?: boolean;
+}) {
   const imageUrl = useCapabilityIconUrl(capability);
-  useEffect(() => setFailed(false), [imageUrl]);
-  if (imageUrl && !failed) {
-    return (
-      <img
-        src={imageUrl}
-        alt=""
-        data-testid={`capability-icon-${capability.id}`}
-        className="size-8 object-contain"
-        onError={() => setFailed(true)}
-      />
-    );
-  }
-  const raw = capability.icon?.trim();
-  if (raw && !raw.includes("/") && !/^https?:/i.test(raw)) {
-    return <span className="text-lg leading-none">{raw}</span>;
-  }
-  if (capability.source === "codex_plugin") {
-    return <Boxes className="size-4 text-primary" />;
-  }
-  if (capability.type === "mcp") {
-    return <Plug className="size-4 text-primary" />;
-  }
-  if (capability.type === "cli") {
-    return <SquareTerminal className="size-4 text-primary" />;
-  }
-  return <Boxes className="size-4 text-primary" />;
+  return (
+    <EchoEntityIcon
+      id={capability.id}
+      name={capability.name_zh || capability.name}
+      category={capability.category}
+      kind={
+        capability.source === "codex_plugin"
+          ? "plugin"
+          : capability.type === "cli"
+            ? "engine"
+            : "connector"
+      }
+      iconUrl={imageUrl}
+      imgTestId={`capability-icon-${capability.id}`}
+      size={compact ? "md" : "lg"}
+    />
+  );
 }
 
 export function CapabilityCategoryHeader({
@@ -252,14 +248,7 @@ export function CapabilityMarketCard({
           compact && "col-start-1 row-start-1 pr-0",
         )}
       >
-        <div
-          className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-default bg-muted text-base",
-            compact && "size-9 rounded-lg border-0 bg-transparent",
-          )}
-        >
-          <CapabilityIcon capability={cap} />
-        </div>
+        <CapabilityIcon capability={cap} compact={compact} />
         <div className="min-w-0 flex-1 space-y-0.5">
           <CardTitle className="truncate text-sm leading-5">
             {cap.name_zh}
