@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   useEchoTaskProjection,
   EchoTaskProjection,
 } from "@/appliance/task-space";
-import { pushCrossScreenHandoff } from "@/core/ambient";
+import { pushCrossScreenHandoff, useVoiceDictation } from "@/core/ambient";
 import { currentActorId } from "@/core/auth/api";
 import { useRealtimeThread } from "@/core/realtime/use-realtime-thread";
 import type { Item } from "@/core/realtime/items";
@@ -78,11 +78,23 @@ export function TVThread({
     [details, setDetails] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [handoffStatus, setHandoffStatus] = useState("");
+    [handoffStatus, setHandoffStatus] = useState(""),
+    [scrolledUp, setScrolledUp] = useState(false);
   const sending = useRef(false),
-    alive = useRef(true);
+    alive = useRef(true),
+    sendButton = useRef<HTMLButtonElement>(null),
+    focusSendNext = useRef(false);
   const transcript = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
+  const voice = useVoiceDictation({
+    onTranscript: (finalText) => {
+      focusSendNext.current = true;
+      setDraft((prev) => {
+        const base = prev.trim();
+        return base ? `${base} ${finalText}` : finalText;
+      });
+    },
+  });
   useEffect(() => {
     const element = transcript.current;
     if (element && followLatest.current)
@@ -96,6 +108,13 @@ export function TVThread({
   }, []);
   const turn = live.state.turns.at(-1),
     active = turn?.status === "inProgress";
+  useLayoutEffect(() => {
+    if (!focusSendNext.current) return;
+    focusSendNext.current = false;
+    if (sendButton.current && !sendButton.current.disabled) {
+      sendButton.current.focus();
+    }
+  }, [draft, busy, active, live.connected, live.state.resumeState]);
   const recordedEngine = turn?.execution?.engine ?? task?.executionEngine;
   const conversationEngine =
     recordedEngine === "codebuddy" || recordedEngine === "codex"
@@ -181,18 +200,6 @@ export function TVThread({
         </button>
         <button
           data-tv-focus
-          onClick={() => {
-            if (transcript.current) {
-              transcript.current.scrollTop = transcript.current.scrollHeight;
-              followLatest.current = true;
-              transcript.current.focus();
-            }
-          }}
-        >
-          最新消息
-        </button>
-        <button
-          data-tv-focus
           aria-pressed={details}
           onClick={() => setDetails((v) => !v)}
         >
@@ -222,79 +229,100 @@ export function TVThread({
           {error}
         </p>
       )}
-      <div
-        ref={transcript}
-        className="tv-transcript"
-        data-tv-focus
-        data-tv-scroll
-        tabIndex={0}
-        onScroll={() => {
-          const element = transcript.current;
-          if (element)
-            followLatest.current =
+      <div className="tv-transcript-wrap">
+        <div
+          ref={transcript}
+          className="tv-transcript"
+          data-tv-focus
+          data-tv-scroll
+          tabIndex={0}
+          onScroll={() => {
+            const element = transcript.current;
+            if (!element) return;
+            const atBottom =
               element.scrollHeight - element.clientHeight - element.scrollTop <
               40;
-        }}
-        aria-label={details ? "任务执行记录" : "对话内容"}
-      >
-        {live.state.hasMoreTurns && (
+            followLatest.current = atBottom;
+            setScrolledUp(!atBottom);
+          }}
+          aria-label={details ? "任务执行记录" : "对话内容"}
+        >
+          {live.state.hasMoreTurns && (
+            <button
+              data-tv-focus
+              disabled={busy}
+              onClick={() => void action(live.loadOlderTurns)}
+            >
+              加载更早对话
+            </button>
+          )}
+          {live.state.turns.length === 0 && (
+            <p className="tv-muted">正在读取任务记录…</p>
+          )}
+          {live.state.turns.map((t) => (
+            <section key={t.id} className="tv-turn">
+              <p className="tv-turn-status">{tvStatus(t.status)}</p>
+              {t.items
+                .filter(
+                  (item) =>
+                    details ||
+                    [
+                      "agentMessage",
+                      "userMessage",
+                      "steeringUserMessage",
+                    ].includes(item.type),
+                )
+                .map((item) => (
+                  <article
+                    key={item.id}
+                    className={`tv-message tv-message-${item.type}`}
+                  >
+                    <h3>
+                      {item.type === "agentMessage"
+                        ? "Echo"
+                        : item.type === "userMessage" ||
+                            item.type === "steeringUserMessage"
+                          ? "你"
+                          : `${item.type} · ${tvStatus(item.status)}`}
+                    </h3>
+                    <pre>{tvItemText(item)}</pre>
+                  </article>
+                ))}
+              {t.error && (
+                <p className="tv-error">
+                  {String(
+                    t.error.message ?? t.error.error ?? JSON.stringify(t.error),
+                  )}
+                </p>
+              )}
+              {t.grounding?.length ? (
+                <aside className="tv-citations">
+                  <h3>参考资料</h3>
+                  {t.grounding.map((g, i) => (
+                    <p key={i}>{g.path}</p>
+                  ))}
+                </aside>
+              ) : null}
+            </section>
+          ))}
+        </div>
+        {scrolledUp && (
           <button
+            type="button"
+            className="tv-jump-latest"
             data-tv-focus
-            disabled={busy}
-            onClick={() => void action(live.loadOlderTurns)}
+            onClick={() => {
+              if (transcript.current) {
+                transcript.current.scrollTop = transcript.current.scrollHeight;
+                followLatest.current = true;
+                setScrolledUp(false);
+                transcript.current.focus();
+              }
+            }}
           >
-            加载更早对话
+            最新消息
           </button>
         )}
-        {live.state.turns.length === 0 && (
-          <p className="tv-muted">正在读取任务记录…</p>
-        )}
-        {live.state.turns.map((t) => (
-          <section key={t.id} className="tv-turn">
-            <p className="tv-turn-status">{tvStatus(t.status)}</p>
-            {t.items
-              .filter(
-                (item) =>
-                  details ||
-                  [
-                    "agentMessage",
-                    "userMessage",
-                    "steeringUserMessage",
-                  ].includes(item.type),
-              )
-              .map((item) => (
-                <article
-                  key={item.id}
-                  className={`tv-message tv-message-${item.type}`}
-                >
-                  <h3>
-                    {item.type === "agentMessage"
-                      ? "Echo"
-                      : item.type === "userMessage" ||
-                          item.type === "steeringUserMessage"
-                        ? "你"
-                        : `${item.type} · ${tvStatus(item.status)}`}
-                  </h3>
-                  <pre>{tvItemText(item)}</pre>
-                </article>
-              ))}
-            {t.error && (
-              <p className="tv-error">
-                {String(
-                  t.error.message ?? t.error.error ?? JSON.stringify(t.error),
-                )}
-              </p>
-            )}
-            {t.grounding?.length ? (
-              <aside className="tv-citations">
-                <h3>参考资料</h3>
-                {t.grounding.map((g, i) => (
-                  <p key={i}>{g.path}</p>
-                ))}
-              </aside>
-            ) : null}
-          </section>
-        ))}
       </div>
       {(approvals.length > 0 || held) && (
         <section
@@ -377,6 +405,19 @@ export function TVThread({
         />
         <div className="tv-actions">
           <button
+            type="button"
+            data-tv-focus
+            data-testid="tv-thread-voice-button"
+            className="tv-voice-pill"
+            aria-pressed={voice.listening}
+            onClick={() => {
+              voice.toggle();
+            }}
+          >
+            {voice.listening ? "停止聆听" : "语音追问"}
+          </button>
+          <button
+            ref={sendButton}
             data-tv-focus
             className="tv-primary"
             disabled={
@@ -401,6 +442,17 @@ export function TVThread({
             </button>
           )}
         </div>
+        {(voice.interimTranscript || voice.error) && (
+          <p
+            aria-live="polite"
+            className="tv-voice-status"
+            data-tone={voice.error ? "error" : "listening"}
+          >
+            {voice.interimTranscript
+              ? `正在聆听：${voice.interimTranscript}`
+              : voice.error}
+          </p>
+        )}
       </div>
     </>
   );

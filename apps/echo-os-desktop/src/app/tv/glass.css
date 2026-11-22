@@ -211,7 +211,7 @@
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 0.72em;
+  gap: 0.56em;
 }
 .tv-conversation .tv-welcome-view .tv-panel-header {
   display: flex;
@@ -614,6 +614,24 @@
 }
 .tv-conversation .tv-history-list {
   margin: 1em 0 0;
+}
+.tv-transcript-wrap {
+  position: relative;
+}
+.tv-jump-latest {
+  position: absolute;
+  right: 0.75em;
+  bottom: 0.75em;
+  z-index: 2;
+  padding: 0.36em 0.9em;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(18, 28, 44, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  font-size: 0.72em;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
 }
 .tv-conversation .tv-transcript {
   height: min(42svh, 15.5em);

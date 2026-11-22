@@ -16,7 +16,11 @@ import {
   Play,
 } from "lucide-react";
 import { isRemoteBack } from "@/core/tv/navigation";
-import { dismissCrossScreenHandoff, useCrossScreenHandoffs } from "@/core/ambient";
+import {
+  dismissCrossScreenHandoff,
+  useCrossScreenHandoffs,
+  type CrossScreenHandoff,
+} from "@/core/ambient";
 import { TVTileArt } from "./tile-art";
 import { timeLabel } from "./player";
 import { useTVVideoStills } from "./video-still";
@@ -103,31 +107,49 @@ const shelfScenes: Record<string, string> = {
 };
 
 /**
- * Crossfading top-shelf scenes. Each visited scene keeps a stable DOM node
- * (so CSS transitions are never restarted by reordering); the newest scene
- * gets the highest z-index and fades in over the previous one.
+ * Double-buffered top-shelf scenes: at most two DOM blur layers exist during a
+ * crossfade (`previous` + `current`), and the retired layer unmounts once the
+ * transition completes so idle GPU memory stays minimal.
  */
 function ShelfScenes({ scene }: { scene: string }) {
-  const [layers, setLayers] = useState(() => [{ id: scene, z: 1 }]);
-  const top = Math.max(...layers.map((layer) => layer.z));
-  const current = layers.find((layer) => layer.id === scene);
-  if (!current || current.z !== top)
-    setLayers((previous) => {
-      const z = Math.max(...previous.map((layer) => layer.z)) + 1;
-      return previous.some((layer) => layer.id === scene)
-        ? previous.map((layer) =>
-            layer.id === scene ? { ...layer, z } : layer,
-          )
-        : [...previous, { id: scene, z }];
-    });
+  const [layers, setLayers] = useState<{
+    current: string;
+    previous: string | null;
+    z: number;
+  }>({ current: scene, previous: null, z: 2 });
+
+  useEffect(() => {
+    if (scene === layers.current) return;
+    setLayers((prev) => ({
+      current: scene,
+      previous: prev.current,
+      z: prev.z + 1,
+    }));
+  }, [scene, layers.current]);
+
+  useEffect(() => {
+    if (!layers.previous) return;
+    const timer = window.setTimeout(() => {
+      setLayers((prev) => (prev.previous ? { ...prev, previous: null } : prev));
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [layers.previous, layers.current]);
+
+  const activeLayers = layers.previous
+    ? [
+        { id: layers.previous, z: layers.z - 1, active: false },
+        { id: layers.current, z: layers.z, active: true },
+      ]
+    : [{ id: layers.current, z: layers.z, active: true }];
+
   return (
     <div className="tv-shelf-scenes" aria-hidden="true">
-      {layers.map((layer) => (
+      {activeLayers.map((layer) => (
         <span
           key={layer.id}
           className="tv-shelf-scene"
           data-scene={layer.id}
-          data-active={layer.id === scene || undefined}
+          data-active={layer.active || undefined}
           style={
             {
               zIndex: layer.z,
@@ -329,6 +351,7 @@ export function TVHome({
   movies,
   onOpen,
   onShortcut,
+  onAcceptHandoff,
   unavailable,
   recent,
   movie,
@@ -340,6 +363,7 @@ export function TVHome({
   movies: TVShelfItem[];
   onOpen: (app: TVHomeAction) => void;
   onShortcut: (app: TVShortcutAction) => void;
+  onAcceptHandoff?: (handoff: CrossScreenHandoff) => void;
   unavailable: boolean;
   recent: TVShelfItem[];
   movie?: TVShelfItem;
@@ -448,6 +472,15 @@ export function TVHome({
   const ambientBlocked =
     expanded || Boolean(editId) || Boolean(folderId) || covered;
   const isAmbient = ambient && !ambientBlocked;
+  const prevAmbient = useRef(isAmbient);
+  useEffect(() => {
+    if (isAmbient && !prevAmbient.current) {
+      home.current
+        ?.querySelector<HTMLButtonElement>('[data-home-id="echo"]')
+        ?.focus({ preventScroll: true });
+    }
+    prevAmbient.current = isAmbient;
+  }, [isAmbient]);
 
   useEffect(() => {
     if (ambientBlocked) return;
@@ -528,9 +561,11 @@ export function TVHome({
   const shelfShortcut = shortcuts.find((x) => x.id === shelfTile);
   const scene = feature ? "media" : shelfTile;
   useEffect(() => {
-    // Warm the scene cache so focus changes crossfade without a blank frame.
+    // Warm only primary row-1 scene backgrounds so focus crossfades without bloating memory.
     const timer = window.setTimeout(() => {
-      for (const src of Object.values(shelfScenes)) {
+      for (const item of apps) {
+        const src = shelfScenes[item.id];
+        if (!src) continue;
         const image = new Image();
         image.decoding = "async";
         image.src = src;
@@ -931,7 +966,8 @@ export function TVHome({
               data-tv-focus
               onClick={() => {
                 setAmbient(false);
-                onOpen("echo");
+                if (onAcceptHandoff) onAcceptHandoff(topDesktopHandoff);
+                else onOpen("echo");
               }}
             >
               打开 Echo 接力

@@ -112,18 +112,23 @@ export function useTVFocus(
       });
     };
     // A focused button can become disabled during a request, moving focus to
-    // body. Keep Back reachable and repair focus when async content changes.
+    // body. Keep Back reachable and coalesce repair checks per animation frame.
+    let repairFrame = 0;
     const repair = new MutationObserver(() => {
-      const active = document.activeElement as HTMLElement | null;
-      if (
-        !active ||
-        active === document.body ||
-        active.matches(":disabled") ||
-        active.closest("[hidden],[inert]") ||
-        !scope().contains(active)
-      ) {
-        initial()?.focus();
-      }
+      if (repairFrame) return;
+      repairFrame = requestAnimationFrame(() => {
+        repairFrame = 0;
+        const active = document.activeElement as HTMLElement | null;
+        if (
+          !active ||
+          active === document.body ||
+          active.matches(":disabled") ||
+          active.closest("[hidden],[inert]") ||
+          !scope().contains(active)
+        ) {
+          initial()?.focus();
+        }
+      });
     });
     repair.observe(element, {
       childList: true,
@@ -134,6 +139,7 @@ export function useTVFocus(
     document.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(frame);
+      if (repairFrame) cancelAnimationFrame(repairFrame);
       document.removeEventListener("keydown", onKey);
       repair.disconnect();
     };

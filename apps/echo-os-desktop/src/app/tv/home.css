@@ -855,10 +855,32 @@
   color: white;
 }
 .tv-photo-viewer header {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 1.2em;
   padding: 2.5vh 4.5vw;
+  transition:
+    opacity 260ms ease,
+    transform 260ms ease;
+}
+.tv-photo-viewer[data-hud="hidden"] header {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-0.6em);
+}
+.tv-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  flex-shrink: 0;
+}
+.tv-photo-counter {
+  padding-inline: 0.4em;
+  font-size: 0.78em;
+  font-variant-numeric: tabular-nums;
+  color: rgb(255 255 255 / 0.78);
 }
 .tv-photo-viewer h2 {
   flex: 1;

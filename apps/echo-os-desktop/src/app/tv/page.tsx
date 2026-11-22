@@ -30,6 +30,11 @@ import { TVComponentInstallDialog } from "./component-install-dialog";
 import { photoOriginalUrl, photoThumbnailUrl } from "@/appliance/photos";
 import { readDesktopWallpaperUrl } from "@/appliance/use-desktop-appearance";
 import { useAgentDesktopHealth } from "@/appliance/agent-health";
+import {
+  dismissCrossScreenHandoff,
+  registerTVVisibleThread,
+  type CrossScreenHandoff,
+} from "@/core/ambient";
 import { continuityActor, useContinueItems } from "@/core/tv/continuity";
 import {
   loadTVLibrary,
@@ -38,10 +43,11 @@ import {
 } from "@/core/tv/library";
 import { TVComputer } from "./computer";
 import { TVAgentPanel } from "./agent-panel";
-import { TVPlayer, type TVMedia } from "./player";
+import { TVPlayer, timeLabel, type TVMedia } from "./player";
 import { bindRemoteInput } from "./remote-input";
 import { useTVFocus } from "./use-tv-focus";
 import { useTVCompanion } from "./use-tv-companion";
+import { useTVVideoStills } from "./video-still";
 import {
   TVHome,
   type TVHomeAction,
@@ -129,7 +135,8 @@ function TVWorkspace({ actor }: { actor: string }) {
     [loading, setLoading] = useState(true),
     [error, setError] = useState<string | null>(null),
     [revision, setRevision] = useState(0),
-    [query, setQuery] = useState("");
+    [query, setQuery] = useState(""),
+    [libraryFilter, setLibraryFilter] = useState<"all" | "continue">("all");
   const [clock, setClock] = useState(new Date());
   const [partial, setPartial] = useState(false);
   const selectThread = useCallback(
@@ -149,6 +156,25 @@ function TVWorkspace({ actor }: { actor: string }) {
     setAgent(false);
     selectThread(null);
   }, [selectThread]);
+  const acceptDesktopHandoff = useCallback(
+    (handoff: CrossScreenHandoff) => {
+      dismissCrossScreenHandoff(handoff.id, actor);
+      const targetThread = handoff.threadId?.trim() || null;
+      if (targetThread) {
+        registerTVVisibleThread(targetThread, actor);
+        selectThread(targetThread);
+        setAgentPrompt("");
+      } else {
+        selectThread(null);
+        setAgentPrompt(
+          handoff.prompt?.trim() || handoff.summary?.trim() || handoff.title,
+        );
+      }
+      setControls(false);
+      setAgent(true);
+    },
+    [actor, selectThread],
+  );
   useEffect(() => {
     const open = (event: Event) => {
       const id = (event as CustomEvent<{ threadId?: string }>).detail?.threadId;
@@ -351,11 +377,59 @@ function TVWorkspace({ actor }: { actor: string }) {
       root.current?.scrollTo({ top: 0, behavior: "instant" });
     }
   }, [section, homeCovered, homeGeneration]);
+  const progressById = useMemo(() => {
+    const map = new Map<string, { position: number; duration: number }>();
+    for (const item of continued) {
+      if (item.kind === "video") {
+        map.set(item.id, {
+          position: item.position,
+          duration: item.duration,
+        });
+      }
+    }
+    return map;
+  }, [continued]);
   const visible = assets.filter(
     (asset) =>
-      !query ||
-      asset.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+      (!query ||
+        asset.name
+          .toLocaleLowerCase()
+          .includes(query.trim().toLocaleLowerCase())) &&
+      (section !== "library" ||
+        libraryFilter === "all" ||
+        progressById.has(asset.asset_id)),
   );
+  const libraryStillSources = useMemo(() => {
+    if (
+      (section !== "library" && section !== "search") ||
+      homeCovered ||
+      loading ||
+      error
+    ) {
+      return [];
+    }
+    const trimmed = query.trim().toLocaleLowerCase();
+    const out: { url: string; position: number }[] = [];
+    for (const asset of assets) {
+      if (trimmed && !asset.name.toLocaleLowerCase().includes(trimmed)) {
+        continue;
+      }
+      if (
+        section === "library" &&
+        libraryFilter === "continue" &&
+        !progressById.has(asset.asset_id)
+      ) {
+        continue;
+      }
+      out.push({
+        url: tvAssetContentURL(asset),
+        position: progressById.get(asset.asset_id)?.position ?? 0,
+      });
+      if (out.length >= 12) break;
+    }
+    return out;
+  }, [section, homeCovered, loading, error, assets, query, libraryFilter, progressById]);
+  const libraryFrames = useTVVideoStills(libraryStillSources);
   const openSettings = (
     category: TVSettingsSection = "general",
     direct = false,
@@ -396,6 +470,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     else if (app === "settings") openSettings();
     else {
       setSection(app);
+      setLibraryFilter("all");
       setResumeMessage("");
       setQuery("");
     }
@@ -403,6 +478,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   const openShortcut = (shortcut: TVShortcutAction) => {
     if (shortcut === "search") {
       searchFromHome.current = true;
+      setLibraryFilter("all");
       setQuery("");
       setResumeMessage("");
       setReturnToDesktop(false);
@@ -468,26 +544,53 @@ function TVWorkspace({ actor }: { actor: string }) {
     return undefined;
   }, [history, assets, openAsset]);
 
-  const mediaCard = (asset: TVLibraryAsset) => (
-    <button
-      key={asset.asset_id}
-      className="tv-media-card"
-      data-tv-focus
-      onClick={() => openAsset(asset)}
-    >
-      <span className="tv-media-art">
-        <Film />
-        <span className="tv-media-format">
-          {asset.extension.replace(/^\./, "").toUpperCase()}
+  const mediaCard = (asset: TVLibraryAsset) => {
+    const contentURL = tvAssetContentURL(asset);
+    const thumb = libraryFrames.get(contentURL);
+    const progress = progressById.get(asset.asset_id);
+    const pct =
+      progress && progress.position > 0 && progress.duration > 0
+        ? Math.min(100, Math.round((progress.position / progress.duration) * 100))
+        : 0;
+    return (
+      <button
+        key={asset.asset_id}
+        className="tv-media-card"
+        data-tv-focus
+        onClick={() => openAsset(asset)}
+      >
+        <span className="tv-media-art">
+          {thumb ? (
+            <img
+              className="tv-media-thumb"
+              src={thumb}
+              alt=""
+              loading="lazy"
+            />
+          ) : (
+            <Film />
+          )}
+          <span className="tv-media-format">
+            {asset.extension.replace(/^\./, "").toUpperCase()}
+          </span>
+          <span className="tv-media-play">
+            <Play />
+          </span>
+          {pct > 0 && (
+            <span className="tv-media-progress" aria-hidden="true">
+              <i style={{ width: `${pct}%` }} />
+            </span>
+          )}
         </span>
-        <span className="tv-media-play">
-          <Play />
-        </span>
-      </span>
-      <strong>{asset.name}</strong>
-      <small>来自你的媒体库</small>
-    </button>
-  );
+        <strong>{asset.name}</strong>
+        <small>
+          {progress && progress.position > 0
+            ? `继续播放 · ${timeLabel(progress.position)} / ${timeLabel(progress.duration)}`
+            : "来自你的媒体库"}
+        </small>
+      </button>
+    );
+  };
   return (
     <div
       ref={root}
@@ -525,6 +628,7 @@ function TVWorkspace({ actor }: { actor: string }) {
                   aria-current={section === id ? "page" : undefined}
                   onClick={() => {
                     setSection(id);
+                    setLibraryFilter("all");
                     setQuery("");
                     setResumeMessage("");
                     setReturnToDesktop(false);
@@ -571,6 +675,7 @@ function TVWorkspace({ actor }: { actor: string }) {
               reduceMotion={preferences.reduceMotion}
               onOpen={openHomeApp}
               onShortcut={openShortcut}
+              onAcceptHandoff={acceptDesktopHandoff}
               unavailable={health.state === "unavailable"}
               recent={recent}
               movies={assets.slice(0, 8).map((asset) => ({
@@ -616,6 +721,31 @@ function TVWorkspace({ actor }: { actor: string }) {
                 onChange={setQuery}
                 placeholder="搜索视频名称"
               />
+              {section === "library" &&
+                assets.some((asset) => progressById.has(asset.asset_id)) && (
+                  <div
+                    className="tv-library-filters"
+                    role="group"
+                    aria-label="筛选影视"
+                  >
+                    <button
+                      type="button"
+                      data-tv-focus
+                      aria-pressed={libraryFilter === "all"}
+                      onClick={() => setLibraryFilter("all")}
+                    >
+                      全部影片
+                    </button>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      aria-pressed={libraryFilter === "continue"}
+                      onClick={() => setLibraryFilter("continue")}
+                    >
+                      继续观看
+                    </button>
+                  </div>
+                )}
               {resumeMessage && (
                 <div>
                   <p role="status" className="tv-muted">
@@ -724,6 +854,28 @@ function TVWorkspace({ actor }: { actor: string }) {
                 <button
                   data-tv-focus
                   className="tv-app-card"
+                  onClick={openComputerSession}
+                >
+                  <Monitor />
+                  <div>
+                    <strong>Echo 的电脑</strong>
+                    <small>预览 Echo 工作模式桌面状态</small>
+                  </div>
+                </button>
+                <button
+                  data-tv-focus
+                  className="tv-app-card"
+                  onClick={openDesktopMode}
+                >
+                  <Monitor />
+                  <div>
+                    <strong>工作模式桌面</strong>
+                    <small>切换到完整桌面环境工作</small>
+                  </div>
+                </button>
+                <button
+                  data-tv-focus
+                  className="tv-app-card"
                   onClick={() => openSettings("device")}
                 >
                   <Settings />
@@ -762,7 +914,6 @@ function TVWorkspace({ actor }: { actor: string }) {
           <span>
             <ArrowLeft /> Esc 返回
           </span>
-          <span className="tv-preview-label">娱乐模式预览</span>
         </footer>
       </div>
       {pendingComponent && osProfile.findComponent(pendingComponent) && (
@@ -795,8 +946,12 @@ function TVWorkspace({ actor }: { actor: string }) {
       {photoSelection && (
         <TVRecentPhotos
           photo={photoSelection}
+          photos={continued.filter(
+            (item): item is RecentPhoto => item.kind === "photo",
+          )}
           covered={agent || controls}
           actor={actor}
+          onSelect={setPhotoSelection}
           onClose={() => setPhotoSelection(null)}
         />
       )}
