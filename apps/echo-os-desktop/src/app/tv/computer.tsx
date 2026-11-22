@@ -105,16 +105,18 @@ export function TVComputer({
     if (!unifiedDesktop || minimized) return;
     const el = screenRef.current;
     if (!el) return;
-    const syncScale = (width: number) => {
-      if (width > 0) {
-        setPreviewScale(Math.max(0.2, Math.min(1.5, width / 1280)));
+    const syncScale = (width: number, height: number) => {
+      if (width > 0 && height > 0) {
+        const coverScale = Math.max((width + 3) / 1280, (height + 3) / 720);
+        setPreviewScale(Math.max(0.2, Math.min(1.5, coverScale)));
       }
     };
-    syncScale(el.getBoundingClientRect().width);
+    const rect = el.getBoundingClientRect();
+    syncScale(rect.width, rect.height);
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        syncScale(entry.contentRect.width);
+        syncScale(entry.contentRect.width, entry.contentRect.height);
       }
     });
     observer.observe(el);
@@ -313,6 +315,9 @@ export function TVComputer({
             ref={screenRef}
             className="tv-computer-screen"
             data-unified={unifiedDesktop ? "true" : undefined}
+            data-preview-loaded={
+              unifiedDesktop && previewLoaded ? "true" : undefined
+            }
             title={unifiedDesktop ? "点击打开工作模式" : undefined}
             tabIndex={0}
             data-tv-focus
@@ -428,10 +433,13 @@ export function TVComputer({
                   className="tv-computer-preview-frame"
                   src={desktopPreviewURL()}
                   title="Echo 工作模式桌面实时预览"
+                  scrolling="no"
                   tabIndex={-1}
                   aria-hidden="true"
                   data-loaded={previewLoaded ? "true" : "false"}
-                  style={{ transform: `scale(${previewScale})` }}
+                  style={{
+                    transform: `translate(-50%, -50%) scale(${previewScale})`,
+                  }}
                   onLoad={() => setPreviewLoaded(true)}
                 />
               </div>

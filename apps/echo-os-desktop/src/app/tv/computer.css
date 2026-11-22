@@ -81,15 +81,30 @@
 }
 .tv-computer-screen[data-unified="true"] {
   cursor: pointer;
-  transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+  border: 0;
+  transition: box-shadow 180ms ease;
+}
+.tv-computer-screen[data-unified="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+  pointer-events: none;
+  transition: box-shadow 180ms ease;
 }
 .tv-computer-screen[data-unified="true"]:hover {
-  border-color: #ffffff96;
   box-shadow:
     0 1.2em 3.2em #102a4348,
     0 4px 12px #102a4332;
+}
+.tv-computer-screen[data-unified="true"]:hover::after {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+}
+.tv-computer-screen[data-preview-loaded="true"],
+.tv-computer-screen[data-preview-loaded="true"] .tv-computer-preview-stage {
+  background: transparent;
 }
 .tv-computer-preview-stage {
   position: relative;
@@ -116,12 +131,14 @@
 }
 .tv-computer-preview-frame {
   position: absolute;
-  top: 0;
-  left: 0;
+  top: 50%;
+  left: 50%;
   width: 1280px;
   height: 720px;
   border: 0;
-  transform-origin: top left;
+  display: block;
+  overflow: hidden;
+  transform-origin: center center;
   pointer-events: none;
   opacity: 0;
   transition: opacity 280ms ease;
