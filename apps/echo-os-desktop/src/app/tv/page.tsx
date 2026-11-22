@@ -10,7 +10,6 @@ import {
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
-  Bot,
   Film,
   FolderOpen,
   Grid2X2,
@@ -22,6 +21,7 @@ import {
   Search,
   Settings,
 } from "lucide-react";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { useAuth } from "@/providers/AuthProvider";
 import { listNASFiles } from "@/core/storage/api";
 import { chooseShellMode } from "@/core/router/shell-mode";
@@ -812,7 +812,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card tv-app-agent"
                   onClick={() => openAgent()}
                 >
-                  <Bot />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="echo-brand" variant="square" />
+                  </span>
                   <div>
                     <strong>Echo Agent</strong>
                     <small>在大屏发起任务</small>
@@ -823,7 +825,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card tv-app-media"
                   onClick={() => setSection("library")}
                 >
-                  <Film />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="play" variant="square" />
+                  </span>
                   <div>
                     <strong>影视库</strong>
                     <small>浏览与播放自己的视频</small>
@@ -834,7 +838,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card"
                   onClick={manageSources}
                 >
-                  <Library />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="book" variant="square" />
+                  </span>
                   <div>
                     <strong>知识库</strong>
                     <small>管理资料目录与索引</small>
@@ -845,7 +851,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card"
                   onClick={() => openSettings("plugins")}
                 >
-                  <Grid2X2 />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="puzzle" variant="square" />
+                  </span>
                   <div>
                     <strong>插件中心</strong>
                     <small>管理插件启停与配置</small>
@@ -856,7 +864,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card"
                   onClick={openComputerSession}
                 >
-                  <Monitor />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="monitor" variant="square" />
+                  </span>
                   <div>
                     <strong>Echo 的电脑</strong>
                     <small>预览 Echo 工作模式桌面状态</small>
@@ -867,7 +877,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card"
                   onClick={openDesktopMode}
                 >
-                  <Monitor />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="grid" variant="square" />
+                  </span>
                   <div>
                     <strong>工作模式桌面</strong>
                     <small>切换到完整桌面环境工作</small>
@@ -878,7 +890,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                   className="tv-app-card"
                   onClick={() => openSettings("device")}
                 >
-                  <Settings />
+                  <span className="tv-app-card-icon" aria-hidden="true">
+                    <EchoAppIcon icon="gear" variant="square" />
+                  </span>
                   <div>
                     <strong>设备设置</strong>
                     <small>声音、显示与连接</small>

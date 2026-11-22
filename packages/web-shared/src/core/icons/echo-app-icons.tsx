@@ -29,6 +29,8 @@ interface ShapeLayer {
   stroke?: number;
   opacity?: number;
   transform?: string;
+  /** Optional SVG path clipping this layer cleanly inside a screen or card interior. */
+  clipTo?: string;
   /** Pure-vector radial halo behind glowing elements: [cx, cy, r, hexColor]. */
   halo?: readonly [number, number, number, string];
   evenodd?: boolean;
@@ -38,7 +40,11 @@ interface IconSpec {
   bg?: Stops;
   tvBg?: Stops;
   ambient?: string;
+  /** Optional contact shadow color; defaults to the darkest stop of bg/tvBg. */
+  shadow?: string;
   layers: ShapeLayer[];
+  /** Wide 160x96 ambient vectors rendered behind the centered icon on TV tiles. */
+  tvBackdrop?: ShapeLayer[];
   group?: { from: number; to: number; className: string };
 }
 
@@ -148,7 +154,7 @@ const HUB_RIGHT_FACE = "M77.7 34L50 50V82L77.7 66Z";
 const ICONS: Record<EchoGlassIconId, IconSpec> = {
   "echo-brand": {
     bg: ["#4862FF", "#2838D6", "#131B82"],
-    tvBg: ["#232E66", "#12183B", "#080C20"],
+    tvBg: ["#2D44A8", "#182466", "#0B1033"],
     ambient: "#38D6FF",
     layers: [
       { d: ECHO_C_SHELL, depth: "mid", kind: "glass" },
@@ -160,24 +166,32 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         halo: [66.5, 50, 22, "#4CE2FF"],
       },
     ],
+    tvBackdrop: [
+      {
+        d: "M34 16a46 46 0 0 0 0 64M126 16a46 46 0 0 1 0 64",
+        kind: "flat",
+        colors: ["rgba(110,224,255,0.22)", "rgba(56,214,255,0.06)"],
+        stroke: 1.6,
+      },
+    ],
   },
 
   folder: {
     bg: ["#5AC4FF", "#1F7EF2", "#0D52C4"],
-    tvBg: ["#3E9CF5", "#1964D6", "#0B3280"],
-    ambient: "#85E3FF",
+    tvBg: ["#2BC2D4", "#0F85A3", "#07435C"],
+    ambient: "#85F2FF",
     layers: [
       {
         d: "M16 30a7 7 0 0 1 7-7h16.5a7 7 0 0 1 5.4 2.6l3.4 4.2H77a7 7 0 0 1 7 7V68a7 7 0 0 1-7 7H23a7 7 0 0 1-7-7Z",
         depth: "mid",
         kind: "tint",
-        colors: ["rgba(255,255,255,0.62)", "rgba(210,236,255,0.38)"],
+        colors: ["rgba(255,255,255,0.68)", "rgba(210,248,255,0.42)"],
       },
       {
         d: rr(21.5, 31.5, 57, 15, 4),
         depth: "mid",
         kind: "tint",
-        colors: ["#E0F3FF", "#AED8FF"],
+        colors: ["#E5FCFF", "#B4EFF8"],
       },
       {
         d: rr(15.5, 37.5, 69, 40.5, 8.5),
@@ -188,7 +202,15 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         d: rr(37, 54.5, 26, 4.2, 2.1),
         depth: "front",
         kind: "flat",
-        colors: ["#52AEFF", "#237DF2"],
+        colors: ["#45D4E8", "#0F8DA8"],
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M12 22h22M126 22h22M12 74h26M122 74h26",
+        kind: "flat",
+        colors: ["rgba(180,250,255,0.2)", "rgba(180,250,255,0.06)"],
+        stroke: 2,
       },
     ],
   },
@@ -196,8 +218,8 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
   grid: {
     // Original Echo 2x2 Bento Glass Grid (3 pearl tiles + 1 tilted cyan active tile)
     bg: ["#3D6AE0", "#21409E", "#102059"],
-    tvBg: ["#2E53BA", "#19317A", "#0C1842"],
-    ambient: "#4EE2FF",
+    tvBg: ["#6B5BFF", "#3D2BBF", "#1D136E"],
+    ambient: "#7AE8FF",
     layers: [
       { d: rr(20, 20, 26, 26, 7.5), depth: "mid", kind: "glass" },
       { d: rr(20, 54, 26, 26, 7.5), depth: "front", kind: "glass" },
@@ -205,7 +227,7 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         d: rr(54, 54, 26, 26, 7.5),
         depth: "mid",
         kind: "glass",
-        opacity: 0.88,
+        opacity: 0.9,
       },
       {
         d: rr(54, 20, 26, 26, 7.5),
@@ -214,6 +236,14 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         colors: ["#C8FCFF", "#4AD8FF", "#1492F0"],
         transform: "rotate(12 67 33)",
         halo: [67, 33, 22, "#4CE2FF"],
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M14 28H146M14 68H146M30 10V86M130 10V86",
+        kind: "flat",
+        colors: ["rgba(255,255,255,0.16)", "rgba(255,255,255,0.04)"],
+        stroke: 1.2,
       },
     ],
   },
@@ -334,6 +364,7 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         depth: "front",
         kind: "tint",
         colors: ["#FFFFE0", "#FFD44D"],
+        clipTo: rr(26.5, 26.5, 49, 49, 6.8),
         transform: "rotate(3 51 51)",
       },
       {
@@ -341,6 +372,7 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         depth: "front",
         kind: "tint",
         colors: ["#38BDF8", "#1D4ED8"],
+        clipTo: rr(26.5, 26.5, 49, 49, 6.8),
         transform: "rotate(3 51 51)",
       },
     ],
@@ -494,11 +526,18 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
   },
 
   gear: {
-    // Original Echo Hexagonal-Core Precision Gear on dark slate titanium (no 3-spoke car wheel)
+    // Original Echo Hexagonal-Core Precision Gear on dark slate titanium (desktop) & warm silver-titanium (TV)
     bg: ["#525E73", "#2B3445", "#151A24"],
-    tvBg: ["#465268", "#252D3D", "#121721"],
-    ambient: "#7CC4FF",
+    tvBg: ["#8592A6", "#535F73", "#2B3342"],
+    ambient: "#8ED2FF",
     layers: [
+      {
+        d: ring(50, 50, 21.5, 16),
+        depth: "mid",
+        kind: "flat",
+        colors: ["rgba(255,255,255,0.28)", "rgba(255,255,255,0.08)"],
+        evenodd: true,
+      },
       {
         d: HEX_GEAR,
         depth: "mid",
@@ -506,11 +545,19 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         evenodd: true,
       },
       {
-        d: circle(50, 50, 6.2),
+        d: circle(50, 50, 6.8),
         depth: "front",
         kind: "tint",
-        colors: ["#B8F4FF", "#46B8FF", "#1678E8"],
-        halo: [50, 50, 16, "#46B8FF"],
+        colors: ["#C8F7FF", "#46B8FF", "#1678E8"],
+        halo: [50, 50, 17, "#46B8FF"],
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M20 48a60 60 0 0 1 120 0M28 48a52 52 0 0 0 104 0",
+        kind: "flat",
+        colors: ["rgba(255,255,255,0.22)", "rgba(255,255,255,0.06)"],
+        stroke: 1.5,
       },
     ],
   },
@@ -612,21 +659,21 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
 
   play: {
     bg: ["#FF6272", "#DF1E3E", "#8A0A22"],
-    tvBg: ["#FF5468", "#C81434", "#590617"],
-    ambient: "#FF8596",
+    tvBg: ["#FF5A6E", "#D61B3C", "#6E081D"],
+    ambient: "#FF9CA8",
     layers: [
       {
         d: ring(50, 50, 39, 37.5),
         depth: "back",
         kind: "flat",
-        colors: ["rgba(255,255,255,0.22)", "rgba(255,255,255,0.04)"],
+        colors: ["rgba(255,255,255,0.24)", "rgba(255,255,255,0.06)"],
         evenodd: true,
       },
       {
         d: circle(50, 50, 29.5),
         depth: "mid",
         kind: "tint",
-        colors: ["rgba(255,255,255,0.3)", "rgba(255,255,255,0.12)"],
+        colors: ["rgba(255,255,255,0.34)", "rgba(255,255,255,0.14)"],
       },
       {
         d: "M42 34.5c0-3.1 3.4-5 6-3.3l22.2 15.5c2.4 1.6 2.4 5 0 6.6L48 68.8c-2.6 1.7-6-.2-6-3.3Z",
@@ -634,12 +681,20 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         kind: "glass",
       },
     ],
+    tvBackdrop: [
+      {
+        d: "M12 24h10M12 40h10M12 56h10M12 72h10M138 24h10M138 40h10M138 56h10M138 72h10",
+        kind: "flat",
+        colors: ["rgba(255,255,255,0.22)", "rgba(255,255,255,0.08)"],
+        stroke: 3,
+      },
+    ],
   },
 
   book: {
-    // Original Echo Knowledge Base: Deep lagoon-teal + open glass codex + rising Echo star
+    // Original Echo Knowledge Base: Deep lagoon-teal + open glass codex + spine + rising Echo star
     bg: ["#32DFC6", "#0E9A94", "#075059"],
-    tvBg: ["#26C8B4", "#0C807E", "#063C47"],
+    tvBg: ["#2AD4BC", "#0D8C86", "#06454E"],
     ambient: "#8CFCEB",
     layers: [
       {
@@ -654,6 +709,13 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         kind: "glass",
       },
       {
+        d: "M50 39.5V76",
+        depth: "mid",
+        kind: "flat",
+        colors: ["rgba(10,120,115,0.34)", "rgba(10,120,115,0.18)"],
+        stroke: 2.2,
+      },
+      {
         d: star4(50, 24.5, 9.5, 2.4),
         depth: "front",
         kind: "tint",
@@ -661,11 +723,19 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         halo: [50, 24.5, 16, "#8CFCEB"],
       },
     ],
+    tvBackdrop: [
+      {
+        d: "M16 48c16-14 32-18 46-18M144 48c-16-14-32-18-46-18",
+        kind: "flat",
+        colors: ["rgba(168,255,244,0.24)", "rgba(168,255,244,0.06)"],
+        stroke: 1.6,
+      },
+    ],
   },
 
   monitor: {
     bg: ["#2B3954", "#182236", "#0C1220"],
-    tvBg: ["#26344F", "#151E30", "#0A0F1A"],
+    tvBg: ["#1E4B7A", "#112B4C", "#09162B"],
     ambient: "#45B8FF",
     layers: [
       {
@@ -694,71 +764,104 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         d: "M18 51c14-10 28 6 44-6 8-5.5 14-4 20-1v20H18Z",
         depth: "front",
         kind: "flat",
-        colors: ["rgba(156,246,255,0.68)", "rgba(20,184,166,0.55)"],
+        colors: ["rgba(156,246,255,0.72)", "rgba(20,184,166,0.58)"],
+        clipTo: rr(18, 22.5, 64, 41.5, 4.5),
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M10 62c38-8 102-8 140 0",
+        kind: "flat",
+        colors: ["rgba(92,224,255,0.22)", "rgba(92,224,255,0.08)"],
+        stroke: 2,
       },
     ],
   },
 
   search: {
     bg: ["#63C9FF", "#1E7BF2", "#0B46B5"],
-    tvBg: ["#3CA4FA", "#165FD0", "#092970"],
-    ambient: "#7EE0FF",
+    tvBg: ["#48B2FF", "#186CE0", "#0A3380"],
+    ambient: "#85E4FF",
     layers: [
       {
-        d: ring(44, 44, 34, 32.5),
+        d: ring(46, 44, 33, 31.5),
         depth: "back",
         kind: "flat",
-        colors: ["rgba(255,255,255,0.2)", "rgba(255,255,255,0.04)"],
+        colors: ["rgba(255,255,255,0.22)", "rgba(255,255,255,0.05)"],
         evenodd: true,
       },
       {
-        d: circle(44, 44, 19.5),
+        d: circle(46, 44, 19.2),
         depth: "mid",
         kind: "tint",
-        colors: ["rgba(255,255,255,0.34)", "rgba(186,236,255,0.14)"],
+        colors: ["rgba(255,255,255,0.36)", "rgba(186,236,255,0.16)"],
       },
       {
-        d: SEARCH_HANDLE,
+        d: capsule(60, 58, 76.5, 74.5, 4.9),
         depth: "mid",
         kind: "glass",
       },
       {
-        d: SEARCH_LOUPE_RING,
+        d: ring(46, 44, 24, 15),
         depth: "front",
         kind: "glass",
+        evenodd: true,
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: ring(80, 48, 60, 58.6),
+        kind: "flat",
+        colors: ["rgba(255,255,255,0.18)", "rgba(255,255,255,0.04)"],
         evenodd: true,
       },
     ],
   },
 
   "play-file": {
-    bg: ["#58BAFF", "#216EEB", "#0E3EA3"],
-    tvBg: ["#3A98F5", "#1756C4", "#0A2668"],
-    ambient: "#72D4FF",
+    // Distinct royal violet local video document card + folded corner + play badge
+    bg: ["#9C66FF", "#6830D8", "#34147E"],
+    tvBg: ["#9C66FF", "#6830D8", "#34147E"],
+    ambient: "#C69CFF",
     layers: [
       {
-        d: rr(17, 23, 66, 54, 10),
+        d: "M22 25a8 8 0 0 1 8-8h30l18 18v40a8 8 0 0 1-8 8H30a8 8 0 0 1-8-8Z",
         depth: "mid",
         kind: "glass",
       },
       {
-        d: circle(50, 50, 14.5),
-        depth: "front",
+        d: "M60 17v12a6 6 0 0 0 6 6h12Z",
+        depth: "mid",
         kind: "tint",
-        colors: ["#4BA6FF", "#1660E6"],
+        colors: ["#E4D4FF", "#B494F6"],
       },
       {
-        d: "M46.2 43.8c0-1.5 1.7-2.4 3-1.5l9.4 6.2c1.2.8 1.2 2.2 0 3l-9.4 6.2c-1.3.9-3 0-3-1.5Z",
+        d: circle(50, 53, 14.5),
+        depth: "front",
+        kind: "tint",
+        colors: ["#9C66FF", "#5B26CC"],
+      },
+      {
+        d: "M46.2 46.8c0-1.5 1.7-2.4 3-1.5l9.4 6.2c1.2.8 1.2 2.2 0 3l-9.4 6.2c-1.3.9-3 0-3-1.5Z",
         depth: "front",
         kind: "glass",
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M14 26v44M146 26v44M22 34v28M138 34v28",
+        kind: "flat",
+        colors: ["rgba(232,216,255,0.22)", "rgba(232,216,255,0.06)"],
+        stroke: 3,
       },
     ],
   },
 
   picture: {
+    // Warm sunset amber-coral TV card with aligned front layers & clean clipPath (zero parallax drift!)
     bg: ["#FFFFFF", "#F1F5FA", "#DCE3EE"],
-    tvBg: ["#2B3A59", "#18233B", "#0C1324"],
-    ambient: "#64C8FF",
+    tvBg: ["#FFA94D", "#E85D4A", "#7A2848"],
+    ambient: "#FFD27D",
     layers: [
       {
         d: rr(14, 19, 72, 62, 10),
@@ -767,35 +870,46 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
       },
       {
         d: rr(18.5, 23.5, 63, 53, 7),
-        depth: "mid",
+        depth: "front",
         kind: "tint",
-        colors: ["#5BC4FF", "#A8E4FF", "#FFE0A8"],
+        colors: ["#FFE0A8", "#FF9A70", "#5BC4FF"],
       },
       {
         d: circle(63, 36, 6.5),
         depth: "front",
         kind: "tint",
         colors: ["#FFF9C8", "#FFD24C"],
+        clipTo: rr(18.5, 23.5, 63, 53, 7),
       },
       {
         d: "M18.5 64l19.5-19.5 15.5 14.5 11-10 17 15.5v5a7 7 0 0 1-7 7h-49a7 7 0 0 1-7-7Z",
         depth: "front",
         kind: "tint",
         colors: ["#3E9BFF", "#1560D4"],
+        clipTo: rr(18.5, 23.5, 63, 53, 7),
       },
       {
         d: "M18.5 68.5l17.5-15.5 19.5 16.5 26-10v10a7 7 0 0 1-7 7h-49a7 7 0 0 1-7-7Z",
         depth: "front",
         kind: "tint",
         colors: ["#2ED4C4", "#0E8F8C"],
-        opacity: 0.88,
+        opacity: 0.9,
+        clipTo: rr(18.5, 23.5, 63, 53, 7),
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M12 68a76 28 0 0 1 136 0",
+        kind: "flat",
+        colors: ["rgba(255,235,190,0.24)", "rgba(255,180,120,0.08)"],
+        stroke: 1.8,
       },
     ],
   },
 
   speaker: {
     bg: ["#3B4250", "#1E232B", "#0E1015"],
-    tvBg: ["#2C3340", "#171B24", "#0A0D12"],
+    tvBg: ["#475366", "#272F3D", "#121720"],
     ambient: "#45C8FF",
     layers: [
       {
@@ -819,12 +933,20 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         kind: "glass",
       },
     ],
+    tvBackdrop: [
+      {
+        d: "M24 26a36 36 0 0 0 0 44M136 26a36 36 0 0 1 0 44",
+        kind: "flat",
+        colors: ["rgba(110,218,255,0.2)", "rgba(110,218,255,0.05)"],
+        stroke: 1.6,
+      },
+    ],
   },
 
   puzzle: {
-    // Original Echo Modular Plugin: Left pearl socket module + right cyan plug module snapping together
+    // Original Echo Modular Plugin: Left pearl socket module + right cyan plug module on warm coral-rose TV tile
     bg: ["#8566FF", "#4E2FD9", "#241278"],
-    tvBg: ["#6244DB", "#381FA1", "#180C54"],
+    tvBg: ["#FF7B54", "#D93860", "#6B1538"],
     ambient: "#5EE6FF",
     layers: [
       // Left pearl base module with circular socket cutout (evenodd)
@@ -841,6 +963,14 @@ const ICONS: Record<EchoGlassIconId, IconSpec> = {
         kind: "tint",
         colors: ["#CAFCFF", "#4AD6FF", "#1685F0"],
         halo: [66, 50, 24, "#5EE6FF"],
+      },
+    ],
+    tvBackdrop: [
+      {
+        d: "M12 48h20M128 48h20",
+        kind: "flat",
+        colors: ["rgba(255,255,255,0.22)", "rgba(255,255,255,0.06)"],
+        stroke: 2,
       },
     ],
   },
@@ -1120,14 +1250,18 @@ export const EchoAppIcon = memo(function EchoAppIcon({
   const vbW = isTV ? 160 : 100;
   const vbH = isTV ? 96 : 100;
   const bgStops = (isTV && spec.tvBg) || spec.bg;
+  const shadowColor = spec.shadow ?? bgStops?.at(-1) ?? "#07152B";
 
   const rimLight = `${uid}-rl`;
   const rimEdge = `${uid}-re`;
+  const domeSheen = `${uid}-dome`;
+  const bottomBounce = `${uid}-bounce`;
 
-  const renderShape = (layer: ShapeLayer, i: number): ReactNode => {
-    const id = `${uid}-l${i}`;
+  const renderShape = (layer: ShapeLayer, i: number, keyPrefix = "l"): ReactNode => {
+    const id = `${uid}-${keyPrefix}${i}`;
     const body = `${id}-g`;
     const clip = `${id}-c`;
+    const extClip = `${id}-xc`;
     const haloId = `${id}-h`;
     const stops = layer.colors ?? PEARL_GLASS;
     const glassy = layer.kind !== "flat";
@@ -1143,6 +1277,43 @@ export const EchoAppIcon = memo(function EchoAppIcon({
           }
         : { fill };
 
+    const geometry = (
+      <>
+        {/* Pure-vector multi-step colored contact elevation (zero SVG <filter> blur!) */}
+        {glassy && (
+          <>
+            <use
+              href={`#${id}`}
+              {...paint(shadowColor)}
+              opacity={0.09}
+              transform="translate(0 3.2)"
+            />
+            <use
+              href={`#${id}`}
+              {...paint(shadowColor)}
+              opacity={0.16}
+              transform="translate(0 1.4)"
+            />
+          </>
+        )}
+        <use href={`#${id}`} {...paint(`url(#${body})`)} />
+        {glassy && !isStroke && (
+          <g clipPath={`url(#${clip})`}>
+            <use href={`#${id}`} fill={`url(#${domeSheen})`} />
+            {spec.ambient && (
+              <use href={`#${id}`} fill={`url(#${bottomBounce})`} />
+            )}
+            <use
+              href={`#${id}`}
+              fill="none"
+              stroke={`url(#${rimLight})`}
+              strokeWidth={1.9}
+            />
+          </g>
+        )}
+      </>
+    );
+
     return (
       <g key={id} opacity={layer.opacity} transform={layer.transform}>
         <defs>
@@ -1152,19 +1323,37 @@ export const EchoAppIcon = memo(function EchoAppIcon({
             fillRule={layer.evenodd ? "evenodd" : undefined}
             clipRule={layer.evenodd ? "evenodd" : undefined}
           />
-          <linearGradient
-            id={body}
-            gradientUnits="userSpaceOnUse"
-            x1="0"
-            y1="14"
-            x2="0"
-            y2="86"
-          >
-            {gradientStops(stops)}
-          </linearGradient>
+          {isStroke ? (
+            <linearGradient
+              id={body}
+              gradientUnits="userSpaceOnUse"
+              x1="0"
+              y1="14"
+              x2="0"
+              y2="86"
+            >
+              {gradientStops(stops)}
+            </linearGradient>
+          ) : (
+            <linearGradient
+              id={body}
+              gradientUnits="objectBoundingBox"
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              {gradientStops(stops)}
+            </linearGradient>
+          )}
           {glassy && !isStroke && (
             <clipPath id={clip}>
               <use href={`#${id}`} />
+            </clipPath>
+          )}
+          {layer.clipTo && (
+            <clipPath id={extClip}>
+              <path d={layer.clipTo} />
             </clipPath>
           )}
           {layer.halo && (
@@ -1183,33 +1372,10 @@ export const EchoAppIcon = memo(function EchoAppIcon({
             fill={`url(#${haloId})`}
           />
         )}
-        {/* Pure-vector multi-step contact elevation (zero SVG <filter> blur!) */}
-        {glassy && (
-          <>
-            <use
-              href={`#${id}`}
-              {...paint("#07152B")}
-              opacity={0.07}
-              transform="translate(0 3.2)"
-            />
-            <use
-              href={`#${id}`}
-              {...paint("#07152B")}
-              opacity={0.13}
-              transform="translate(0 1.4)"
-            />
-          </>
-        )}
-        <use href={`#${id}`} {...paint(`url(#${body})`)} />
-        {glassy && !isStroke && (
-          <g clipPath={`url(#${clip})`}>
-            <use
-              href={`#${id}`}
-              fill="none"
-              stroke={`url(#${rimLight})`}
-              strokeWidth={2}
-            />
-          </g>
+        {layer.clipTo ? (
+          <g clipPath={`url(#${extClip})`}>{geometry}</g>
+        ) : (
+          geometry
         )}
       </g>
     );
@@ -1218,6 +1384,9 @@ export const EchoAppIcon = memo(function EchoAppIcon({
   let bodyNodes: ReactNode;
   if (isTV) {
     const center = "translate(32 0) scale(0.96)";
+    const backdropNodes = (spec.tvBackdrop ?? []).map((l, i) =>
+      renderShape(l, i, "b"),
+    );
     const backNodes = spec.layers
       .map((l, i) =>
         (l.depth ?? "front") === "back" ? renderShape(l, i) : null,
@@ -1246,6 +1415,7 @@ export const EchoAppIcon = memo(function EchoAppIcon({
               fill={`url(#${uid}-amb)`}
             />
           )}
+          {backdropNodes}
           <g transform={center}>{backNodes}</g>
         </g>
         <g className="tv-layer-mid">
@@ -1302,6 +1472,19 @@ export const EchoAppIcon = memo(function EchoAppIcon({
           <stop offset="78%" stopColor="#FFFFFF" stopOpacity="0" />
           <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.38" />
         </linearGradient>
+        <linearGradient id={domeSheen} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.42" />
+          <stop offset="40%" stopColor="#FFFFFF" stopOpacity="0.06" />
+          <stop offset="46%" stopColor="#FFFFFF" stopOpacity="0" />
+          <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+        </linearGradient>
+        {spec.ambient && (
+          <linearGradient id={bottomBounce} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
+            <stop offset="68%" stopColor={spec.ambient} stopOpacity="0" />
+            <stop offset="100%" stopColor={spec.ambient} stopOpacity="0.2" />
+          </linearGradient>
+        )}
         {bgStops && (
           <>
             <linearGradient id={`${uid}-bg`} x1="0" y1="0" x2="0" y2="1">
@@ -1357,12 +1540,8 @@ export const EchoAppIcon = memo(function EchoAppIcon({
       {bodyNodes}
 
       {bgStops && !isTV && (
-        <rect
-          x="0.75"
-          y="0.75"
-          width="98.5"
-          height="98.5"
-          rx="22"
+        <path
+          d="M50 0.75C86 0.75 99.25 14 99.25 50C99.25 86 86 99.25 50 99.25C14 99.25 0.75 86 0.75 50C0.75 14 14 0.75 50 0.75Z"
           fill="none"
           stroke={`url(#${rimEdge})`}
           strokeWidth="1.5"
