@@ -1,20 +1,24 @@
-/* The desktop is the window. Auxiliary controls float outside its image. */
+/* The desktop is the window. Unified bottom dock centers cleanly under it. */
 .echo-tv .tv-computer-window {
-  --computer-width: min(55vw, calc((60vh - 4em) * 16 / 9));
+  --computer-width: min(62vw, calc((60vh - 3.6em) * 16 / 9));
   position: fixed;
   z-index: 80;
-  left: calc((100vw - var(--computer-width)) / 2);
-  top: 8vh;
-  width: var(--computer-width);
+  left: 50%;
+  top: 41vh;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 94vw;
   display: flex;
   flex-direction: column;
-  gap: 0.65em;
   border: 0;
   padding: 0;
   background: transparent;
   box-shadow: none;
   color: #f5f5f7;
   font-size: clamp(14px, 1.15vw, 36px);
+}
+.echo-tv .tv-computer-window[data-drawer-open="true"] {
+  --computer-width: min(54vw, calc((60vh - 3.6em) * 16 / 9));
 }
 .echo-tv .tv-computer-window[hidden],
 .echo-tv .tv-computer-mini[hidden],
@@ -40,51 +44,22 @@
 .echo-tv .tv-computer-window button:disabled {
   opacity: 0.38;
 }
-.tv-computer-title {
-  position: absolute;
-  bottom: calc(100% + 0.55em);
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.4em;
-}
-.tv-computer-title > span {
-  flex: 1;
-}
-.tv-computer-brand,
-.echo-tv .tv-computer-title > button {
-  background: #243044b8;
-  backdrop-filter: blur(16px);
-  border: 1px solid #ffffff35;
-  border-radius: 100px;
-  box-shadow: 0 2px 10px #17233318;
-}
-.tv-computer-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-  padding: 0.4em 0.8em;
-  font-size: 0.8em;
-}
-.tv-computer-brand strong {
-  font-weight: 500;
-}
-.tv-computer-brand svg,
-.tv-computer-title button svg {
-  width: 1.1em;
-  height: 1.1em;
-}
-.echo-tv .tv-computer-title > button {
-  display: grid;
-  place-items: center;
-  width: 2.2em;
-  padding: 0;
-}
 .tv-computer-body {
-  order: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1vw;
   position: relative;
   min-width: 0;
+}
+.tv-computer-stage {
+  width: var(--computer-width);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7em;
+  min-width: 0;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tv-computer-screen {
   position: relative;
@@ -182,21 +157,26 @@
   pointer-events: none;
   box-shadow: 0 0 0 1px #000;
 }
-.tv-computer-toolbar {
-  order: 1;
+.tv-computer-dock {
+  position: relative;
   align-self: center;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.8em;
-  padding: 0.35em 0.4em 0.35em 0.9em;
+  gap: 0.45em;
+  padding: 0.32em 0.38em 0.32em 0.9em;
   width: max-content;
   max-width: 100%;
-  border: 1px solid #ffffffb0;
+  border: 1px solid #ffffffb5;
   border-radius: 100px;
-  background: #f9fbfcf0;
+  background: #f9fbfcf2;
   color: #263442;
   backdrop-filter: blur(20px);
-  box-shadow: 0 0.3em 1em #18334a1f;
+  box-shadow: 0 0.35em 1.2em #18334a22;
+}
+.tv-computer-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75em;
 }
 .tv-computer-toolbar > span {
   display: flex;
@@ -221,13 +201,41 @@
   color: white;
   border: 0;
   border-radius: 100px;
-  padding: 0.55em 1em;
+  padding: 0.52em 1.05em;
+}
+.tv-computer-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18em;
+  padding-left: 0.38em;
+  border-left: 1px solid #2634421f;
+}
+.echo-tv .tv-computer-controls > button {
+  display: grid;
+  place-items: center;
+  width: 2.05em;
+  height: 2.05em;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #263442b8;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+.echo-tv .tv-computer-controls > button:hover {
+  background: #26344214;
+  color: #162230;
+}
+.tv-computer-controls svg {
+  width: 1.05em;
+  height: 1.05em;
 }
 .tv-computer-menu,
 .tv-computer-inputs,
 .tv-computer-tasks {
-  position: absolute;
-  z-index: 2;
   padding: 0.9em;
   border: 1px solid #ffffff35;
   border-radius: 1em;
@@ -236,8 +244,10 @@
   color: #f5f7fa;
 }
 .tv-computer-menu {
+  position: absolute;
+  z-index: 4;
   right: 0;
-  top: 0;
+  bottom: calc(100% + 0.55em);
   width: 14em;
   display: grid;
   gap: 0.3em;
@@ -252,10 +262,11 @@
 }
 .tv-computer-inputs,
 .tv-computer-tasks {
-  left: calc(100% + 1vw);
-  top: 0;
-  width: clamp(14em, 20vw, 28rem);
-  max-height: 58vh;
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  width: clamp(14em, 20vw, 24rem);
+  max-height: calc(var(--computer-width) * 9 / 16);
   overflow: auto;
 }
 .tv-computer-inputs {
@@ -321,9 +332,11 @@
 }
 .tv-computer-window footer {
   position: absolute;
-  top: calc(100% + 0.4em);
-  left: 0;
-  right: 0;
+  top: calc(100% + 0.45em);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
   padding: 0.4em 0.8em;
   border-radius: 0.7em;
   background: #1e2a3bf2;

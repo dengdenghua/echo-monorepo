@@ -282,6 +282,7 @@ export function TVComputer({
       ref={panel}
       hidden={covered}
       className="tv-computer-window"
+      data-drawer-open={tasksOpen || (human && keyboardOpen) ? "true" : undefined}
       data-tv-dialog
       role="dialog"
       onKeyDown={(e) => {
@@ -306,158 +307,8 @@ export function TVComputer({
       }}
       aria-label="Echo 的电脑悬浮窗口"
     >
-      <header className="tv-computer-title">
-        <div className="tv-computer-brand">
-          <Monitor />
-          <strong>
-            {unifiedDesktop ? "Echo 的电脑 · 工作模式" : "Echo 的电脑"}
-          </strong>
-        </div>
-        <span />
-        <button
-          ref={moreButton}
-          data-tv-focus
-          aria-label="更多电脑操作"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((v) => !v)}
-        >
-          <MoreHorizontal />
-        </button>
-        <button
-          ref={closeButton}
-          data-tv-focus
-          aria-label="关闭电脑窗口"
-          onClick={onClose}
-        >
-          <X />
-        </button>
-      </header>
-      {menuOpen && (
-        <div
-          className="tv-computer-menu"
-          data-tv-dialog
-          role="dialog"
-          aria-label="电脑操作菜单"
-        >
-          <button
-            data-tv-focus
-            data-tv-back
-            onClick={() => {
-              setMenuOpen(false);
-              moreButton.current?.focus();
-            }}
-          >
-            返回电脑
-          </button>
-          {unifiedDesktop && onOpenDesktop && (
-            <button
-              data-tv-focus
-              onClick={() => {
-                setMenuOpen(false);
-                openWorkMode();
-              }}
-            >
-              进入工作模式
-            </button>
-          )}
-          <button
-            data-tv-focus
-            onClick={() => {
-              setTasksOpen((v) => !v);
-              setKeyboardOpen(false);
-              setMenuOpen(false);
-            }}
-          >
-            {tasksOpen ? "收起任务" : "任务"}
-          </button>
-          {human && (
-            <button
-              data-tv-focus
-              onClick={() => {
-                setKeyboardOpen((v) => !v);
-                setTasksOpen(false);
-                setMenuOpen(false);
-              }}
-            >
-              {keyboardOpen ? "收起输入" : "电脑键盘"}
-            </button>
-          )}
-          {!unifiedDesktop && (
-            <button
-              data-tv-focus
-              disabled={busy || !human}
-              onClick={() => {
-                setMenuOpen(false);
-                void input({ action: "home" });
-              }}
-            >
-              工作笔记
-            </button>
-          )}
-          <button
-            data-tv-focus
-            onClick={() => {
-              setSteering(false);
-              setMenuOpen(false);
-              setMinimized(true);
-            }}
-          >
-            收起电脑窗口
-          </button>
-          {state?.running && (
-            <button
-              data-tv-focus
-              disabled={busy}
-              onClick={() => {
-                setMenuOpen(false);
-                autoStarted.current = true;
-                void run(() => computerRequest("stop", {}));
-              }}
-            >
-              停止会话
-            </button>
-          )}
-        </div>
-      )}
-      <div
-        className="tv-computer-toolbar"
-        data-controller={unifiedDesktop ? "agent" : state?.controller}
-      >
-        <span>
-          <i aria-hidden="true" />
-          {label}
-        </span>
-        {unifiedDesktop ? (
-          <button data-tv-focus onClick={openWorkMode}>
-            打开工作模式
-          </button>
-        ) : !state?.running ? (
-          <button
-            data-tv-focus
-            disabled={busy || opening}
-            onClick={() => void run(() => computerRequest("start", {}))}
-          >
-            {opening ? "正在打开…" : "打开电脑"}
-          </button>
-        ) : (
-          <button
-            data-tv-focus
-            disabled={busy}
-            onClick={() =>
-              void run(() =>
-                computerRequest("control", {
-                  controller: human ? "agent" : "human",
-                  generation: state.generation,
-                }),
-              )
-            }
-          >
-            {human ? "交还 Echo" : "我来接管"}
-          </button>
-        )}
-      </div>
       <div className="tv-computer-body" data-tasks-open={tasksOpen}>
-        <div>
+        <div className="tv-computer-stage">
           <div
             ref={screenRef}
             className="tv-computer-screen"
@@ -625,8 +476,154 @@ export function TVComputer({
               />
             )}
           </div>
-          {human && keyboardOpen && (
-            <div className="tv-computer-inputs">
+          <div className="tv-computer-dock">
+            <div
+              className="tv-computer-toolbar"
+              data-controller={unifiedDesktop ? "agent" : state?.controller}
+            >
+              <span>
+                <i aria-hidden="true" />
+                {label}
+              </span>
+              {unifiedDesktop ? (
+                <button data-tv-focus onClick={openWorkMode}>
+                  打开工作模式
+                </button>
+              ) : !state?.running ? (
+                <button
+                  data-tv-focus
+                  disabled={busy || opening}
+                  onClick={() => void run(() => computerRequest("start", {}))}
+                >
+                  {opening ? "正在打开…" : "打开电脑"}
+                </button>
+              ) : (
+                <button
+                  data-tv-focus
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() =>
+                      computerRequest("control", {
+                        controller: human ? "agent" : "human",
+                        generation: state.generation,
+                      }),
+                    )
+                  }
+                >
+                  {human ? "交还 Echo" : "我来接管"}
+                </button>
+              )}
+            </div>
+            <div className="tv-computer-controls">
+              <button
+                ref={moreButton}
+                data-tv-focus
+                aria-label="更多电脑操作"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                <MoreHorizontal />
+              </button>
+              <button
+                ref={closeButton}
+                data-tv-focus
+                aria-label="关闭电脑窗口"
+                onClick={onClose}
+              >
+                <X />
+              </button>
+            </div>
+            {menuOpen && (
+              <div
+                className="tv-computer-menu"
+                data-tv-dialog
+                role="dialog"
+                aria-label="电脑操作菜单"
+              >
+                <button
+                  data-tv-focus
+                  data-tv-back
+                  onClick={() => {
+                    setMenuOpen(false);
+                    moreButton.current?.focus();
+                  }}
+                >
+                  返回电脑
+                </button>
+                {unifiedDesktop && onOpenDesktop && (
+                  <button
+                    data-tv-focus
+                    onClick={() => {
+                      setMenuOpen(false);
+                      openWorkMode();
+                    }}
+                  >
+                    进入工作模式
+                  </button>
+                )}
+                <button
+                  data-tv-focus
+                  onClick={() => {
+                    setTasksOpen((v) => !v);
+                    setKeyboardOpen(false);
+                    setMenuOpen(false);
+                  }}
+                >
+                  {tasksOpen ? "收起任务" : "任务"}
+                </button>
+                {human && (
+                  <button
+                    data-tv-focus
+                    onClick={() => {
+                      setKeyboardOpen((v) => !v);
+                      setTasksOpen(false);
+                      setMenuOpen(false);
+                    }}
+                  >
+                    {keyboardOpen ? "收起输入" : "电脑键盘"}
+                  </button>
+                )}
+                {!unifiedDesktop && (
+                  <button
+                    data-tv-focus
+                    disabled={busy || !human}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void input({ action: "home" });
+                    }}
+                  >
+                    工作笔记
+                  </button>
+                )}
+                <button
+                  data-tv-focus
+                  onClick={() => {
+                    setSteering(false);
+                    setMenuOpen(false);
+                    setMinimized(true);
+                  }}
+                >
+                  收起电脑窗口
+                </button>
+                {state?.running && (
+                  <button
+                    data-tv-focus
+                    disabled={busy}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      autoStarted.current = true;
+                      void run(() => computerRequest("stop", {}));
+                    }}
+                  >
+                    停止会话
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        {human && keyboardOpen && (
+          <div className="tv-computer-inputs">
               <div className="tv-computer-drawer-title">
                 <h3>输入到电脑</h3>
                 <button
@@ -672,8 +669,7 @@ export function TVComputer({
                 打开
               </button>
             </div>
-          )}
-        </div>
+        )}
         <aside hidden={!tasksOpen} className="tv-computer-tasks">
           <div className="tv-computer-drawer-title">
             <h3>任务</h3>
