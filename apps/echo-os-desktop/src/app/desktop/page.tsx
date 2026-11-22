@@ -44,7 +44,7 @@ import {
   Suspense,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 const BrowserPage = lazy(() => import("@/app/browser/page"));
 import {
   AppWindowIcon,
@@ -482,6 +482,8 @@ function ApprovalCountBadge({ count }: { count: number }) {
 
 export default function DesktopShellPage() {
   const navigate = useNavigate();
+  const [desktopSearchParams] = useSearchParams();
+  const isTvPreview = desktopSearchParams.get("tv_preview") === "1";
   const {
     authStatus,
     authError,
@@ -1256,9 +1258,10 @@ export default function DesktopShellPage() {
   // identity expires while the desktop is open, return to the system login
   // screen instead of letting an embedded workbench render another login.
   useEffect(() => {
-    if (authLoading || applianceAuthRequired !== true) return;
+    if (authLoading || applianceAuthRequired !== true || !authStatus?.enabled)
+      return;
     setApplianceAuthed(isAuthenticated);
-  }, [applianceAuthRequired, authLoading, isAuthenticated]);
+  }, [applianceAuthRequired, authLoading, authStatus?.enabled, isAuthenticated]);
 
   const {
     systemControls,
@@ -2487,6 +2490,7 @@ export default function DesktopShellPage() {
   const desktop = (
     <main
       aria-label="ECHO OS 桌面"
+      data-tv-preview={isTvPreview ? "true" : undefined}
       className={cn(
         // Clip, never scroll: a scrollIntoView() inside a window must not
         // shift the whole desktop (overflow: hidden can be scrolled by script).
@@ -2717,26 +2721,28 @@ export default function DesktopShellPage() {
               if (app) openApp(app);
             }}
           >
-            <DesktopStartGuide
-              identity={user?.actor_id || user?.user_id || "local"}
-              completedTasks={taskProjection?.counts.completed ?? 0}
-              onStorage={() => openSystemSettingsSection("sharing")}
-              onModel={() => openSystemAgentSettings("models")}
-              onPermissions={() =>
-                openSystemAgentSettings("automationSecurity")
-              }
-              onStart={(prompt) =>
-                openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({ prompt }))
-              }
-              onResults={() => setTaskSpaceOpen(true)}
-              onDatabase={() => {
-                const app = visibleDesktopApps.find((entry) =>
-                  isLocalDatabaseRoute(entry.route),
-                );
-                if (app) openApp(app);
-              }}
-              onApps={openAppStore}
-            />
+            {!isTvPreview && (
+              <DesktopStartGuide
+                identity={user?.actor_id || user?.user_id || "local"}
+                completedTasks={taskProjection?.counts.completed ?? 0}
+                onStorage={() => openSystemSettingsSection("sharing")}
+                onModel={() => openSystemAgentSettings("models")}
+                onPermissions={() =>
+                  openSystemAgentSettings("automationSecurity")
+                }
+                onStart={(prompt) =>
+                  openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({ prompt }))
+                }
+                onResults={() => setTaskSpaceOpen(true)}
+                onDatabase={() => {
+                  const app = visibleDesktopApps.find((entry) =>
+                    isLocalDatabaseRoute(entry.route),
+                  );
+                  if (app) openApp(app);
+                }}
+                onApps={openAppStore}
+              />
+            )}
             {desktopMode !== "pure" && (
               <div className="mac-desktop-icons">
                 {desktopShortcuts.map((app) => (

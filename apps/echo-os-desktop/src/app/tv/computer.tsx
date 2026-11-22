@@ -14,6 +14,23 @@ export type ComputerState = {
   threads: string[];
   activity: { id: string; kind: string; label: string; threadId: string }[];
 };
+export class ComputerRequestError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "ComputerRequestError";
+    this.status = status;
+  }
+}
+
+function desktopPreviewURL(): string {
+  try {
+    return `${window.location.origin}${window.location.pathname}#/desktop?tv_preview=1`;
+  } catch {
+    return "/#/desktop?tv_preview=1";
+  }
+}
+
 export async function computerRequest<T>(
   path: string,
   body?: unknown,
@@ -28,8 +45,9 @@ export async function computerRequest<T>(
   );
   if (!response.ok) {
     const result = await response.json().catch(() => null);
-    throw new Error(
+    throw new ComputerRequestError(
       typeof result?.detail === "string" ? result.detail : "工作窗口暂时不可用",
+      response.status,
     );
   }
   return response.json() as Promise<T>;
@@ -56,7 +74,11 @@ export function TVComputer({
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [unifiedDesktop, setUnifiedDesktop] = useState(false);
+  const [previewLoaded, setPreviewLoaded] = useState(false);
+  const [previewScale, setPreviewScale] = useState(0.55);
   const autoStarted = useRef(false);
+  const screenRef = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState("");
   const [text, setText] = useState("");
@@ -68,6 +90,11 @@ export function TVComputer({
   const locked = useRef(false),
     alive = useRef(true);
   const projection = useEchoTaskProjection(true);
+  const openWorkMode = () => {
+    if (!onOpenDesktop) return;
+    onClose();
+    onOpenDesktop();
+  };
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -75,7 +102,28 @@ export function TVComputer({
     };
   }, []);
   useEffect(() => {
+    if (!unifiedDesktop || minimized) return;
+    const el = screenRef.current;
+    if (!el) return;
+    const syncScale = (width: number) => {
+      if (width > 0) {
+        setPreviewScale(Math.max(0.2, Math.min(1.5, width / 1280)));
+      }
+    };
+    syncScale(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        syncScale(entry.contentRect.width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [unifiedDesktop, minimized]);
+  useEffect(() => {
+    if (unifiedDesktop) return;
     let active = true,
+      stopPolling = false,
       timer: ReturnType<typeof setTimeout>,
       imageURL = "";
     const controller = new AbortController();
@@ -110,12 +158,25 @@ export function TVComputer({
           setConnectionError("");
         }
       } catch (e) {
+        if (
+          e instanceof ComputerRequestError &&
+          (e.status === 404 || e.status === 501 || e.status === 503) &&
+          onOpenDesktop
+        ) {
+          stopPolling = true;
+          if (active) {
+            setUnifiedDesktop(true);
+            setConnectionError("");
+            setError("");
+          }
+          return;
+        }
         if (active)
           setConnectionError(
             e instanceof Error ? e.message : "正在重新连接工作窗口…",
           );
       } finally {
-        if (active)
+        if (active && !stopPolling)
           timer = setTimeout(update, minimized || covered ? 2500 : 900);
       }
     };
@@ -126,7 +187,7 @@ export function TVComputer({
       controller.abort();
       if (imageURL) URL.revokeObjectURL(imageURL);
     };
-  }, [minimized, covered]);
+  }, [minimized, covered, unifiedDesktop, onOpenDesktop]);
   useEffect(() => {
     if (!minimized && !covered) closeButton.current?.focus();
   }, [minimized, covered]);
@@ -143,7 +204,7 @@ export function TVComputer({
     setError("");
     try {
       await fn();
-      if (alive.current)
+      if (alive.current && !unifiedDesktop)
         setState(await computerRequest<ComputerState>("status"));
     } catch (e) {
       if (alive.current)
@@ -173,20 +234,35 @@ export function TVComputer({
         setTasksOpen(false);
       }
     });
-  const human = state?.running && state.controller === "human";
-  const tasks =
-    projection.projection?.tasks
-      .filter((t) => t.threadId && state?.threads.includes(t.threadId))
-      .slice(0, 4) ?? [];
-  const label = !state?.running
-    ? opening
-      ? "正在准备电脑"
-      : "电脑未打开"
-    : state.controller === "human"
-      ? "你正在操作"
-      : state.controller === "agent"
-        ? "Echo 可操作"
-        : "电脑已就绪";
+  const human = !unifiedDesktop && state?.running && state.controller === "human";
+  const allProjectionTasks = projection.projection?.tasks ?? [];
+  const tasks = (
+    unifiedDesktop
+      ? allProjectionTasks.filter((t) => Boolean(t.threadId))
+      : allProjectionTasks.filter(
+          (t) => t.threadId && state?.threads.includes(t.threadId),
+        )
+  ).slice(0, 4);
+  const activeTaskCount = allProjectionTasks.filter((t) =>
+    ["running", "in_progress", "waiting_clarification", "queued"].includes(
+      t.status,
+    ),
+  ).length;
+  const label = unifiedDesktop
+    ? activeTaskCount > 0
+      ? `工作模式 · ${activeTaskCount} 项任务运行中`
+      : "工作模式预览 · 已就绪"
+    : !state && !connectionError && !opening
+      ? "正在连接电脑…"
+      : !state?.running
+        ? opening
+          ? "正在准备电脑"
+          : "电脑未打开"
+        : state.controller === "human"
+          ? "你正在操作"
+          : state.controller === "agent"
+            ? "Echo 可操作"
+            : "电脑已就绪";
   if (minimized)
     return (
       <button
@@ -233,7 +309,9 @@ export function TVComputer({
       <header className="tv-computer-title">
         <div className="tv-computer-brand">
           <Monitor />
-          <strong>Echo 的电脑</strong>
+          <strong>
+            {unifiedDesktop ? "Echo 的电脑 · 工作模式" : "Echo 的电脑"}
+          </strong>
         </div>
         <span />
         <button
@@ -271,6 +349,17 @@ export function TVComputer({
           >
             返回电脑
           </button>
+          {unifiedDesktop && onOpenDesktop && (
+            <button
+              data-tv-focus
+              onClick={() => {
+                setMenuOpen(false);
+                openWorkMode();
+              }}
+            >
+              进入工作模式
+            </button>
+          )}
           <button
             data-tv-focus
             onClick={() => {
@@ -293,16 +382,18 @@ export function TVComputer({
               {keyboardOpen ? "收起输入" : "电脑键盘"}
             </button>
           )}
-          <button
-            data-tv-focus
-            disabled={busy || !human}
-            onClick={() => {
-              setMenuOpen(false);
-              void input({ action: "home" });
-            }}
-          >
-            工作笔记
-          </button>
+          {!unifiedDesktop && (
+            <button
+              data-tv-focus
+              disabled={busy || !human}
+              onClick={() => {
+                setMenuOpen(false);
+                void input({ action: "home" });
+              }}
+            >
+              工作笔记
+            </button>
+          )}
           <button
             data-tv-focus
             onClick={() => {
@@ -328,12 +419,19 @@ export function TVComputer({
           )}
         </div>
       )}
-      <div className="tv-computer-toolbar" data-controller={state?.controller}>
+      <div
+        className="tv-computer-toolbar"
+        data-controller={unifiedDesktop ? "agent" : state?.controller}
+      >
         <span>
           <i aria-hidden="true" />
           {label}
         </span>
-        {!state?.running ? (
+        {unifiedDesktop ? (
+          <button data-tv-focus onClick={openWorkMode}>
+            打开工作模式
+          </button>
+        ) : !state?.running ? (
           <button
             data-tv-focus
             disabled={busy || opening}
@@ -361,16 +459,24 @@ export function TVComputer({
       <div className="tv-computer-body" data-tasks-open={tasksOpen}>
         <div>
           <div
+            ref={screenRef}
             className="tv-computer-screen"
+            data-unified={unifiedDesktop ? "true" : undefined}
             tabIndex={0}
             data-tv-focus
             role="button"
             aria-label={
-              steering
-                ? "电脑指针，方向键移动，确认点击，返回退出"
-                : "电脑画面，确认后操作指针"
+              unifiedDesktop
+                ? "Echo 工作模式桌面实时预览，点击或按确认进入工作模式"
+                : steering
+                  ? "电脑指针，方向键移动，确认点击，返回退出"
+                  : "电脑画面，确认后操作指针"
             }
             onClick={(e) => {
+              if (unifiedDesktop) {
+                openWorkMode();
+                return;
+              }
               if (!human || busy) return;
               const r = e.currentTarget.getBoundingClientRect();
               if (e.detail)
@@ -394,6 +500,14 @@ export function TVComputer({
               else setSteering(true);
             }}
             onKeyDown={(e) => {
+              if (unifiedDesktop) {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openWorkMode();
+                }
+                return;
+              }
               if (!human) return;
               if (!steering && e.key === "Enter") {
                 e.preventDefault();
@@ -450,7 +564,29 @@ export function TVComputer({
                 }));
             }}
           >
-            {state?.running && frame ? (
+            {unifiedDesktop ? (
+              <div className="tv-computer-preview-stage">
+                {!previewLoaded && (
+                  <div className="tv-computer-preview-placeholder">
+                    <Monitor />
+                    <span>正在载入工作模式桌面预览…</span>
+                  </div>
+                )}
+                <iframe
+                  className="tv-computer-preview-frame"
+                  src={desktopPreviewURL()}
+                  title="Echo 工作模式桌面实时预览"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  data-loaded={previewLoaded ? "true" : "false"}
+                  style={{ transform: `scale(${previewScale})` }}
+                  onLoad={() => setPreviewLoaded(true)}
+                />
+                <span className="tv-computer-preview-badge">
+                  实时预览 · 点击打开工作模式
+                </span>
+              </div>
+            ) : state?.running && frame ? (
               <img
                 src={frame}
                 alt="这台 Echo OS 上的独立工作窗口画面"
@@ -565,6 +701,12 @@ export function TVComputer({
             disabled={busy || !draft.trim() || opening}
             onClick={() =>
               void run(async () => {
+                if (unifiedDesktop) {
+                  await startEchoTask(draft, undefined, true);
+                  setDraft("");
+                  projection.refresh();
+                  return;
+                }
                 let current = await computerRequest<ComputerState>("status");
                 if (!current.running)
                   current = await computerRequest<ComputerState>("start", {});
@@ -611,10 +753,12 @@ export function TVComputer({
           </div>
         </aside>
       </div>
-      {(error || connectionError || steering) && (
+      {(error || (!unifiedDesktop && (connectionError || steering))) && (
         <footer>
-          {error || connectionError ? (
-            <span role="alert">{error || connectionError}</span>
+          {error || (!unifiedDesktop && connectionError) ? (
+            <span role="alert">
+              {error || (!unifiedDesktop ? connectionError : "")}
+            </span>
           ) : (
             <span>
               {steering

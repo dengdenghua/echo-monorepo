@@ -380,8 +380,11 @@ function TVWorkspace({ actor }: { actor: string }) {
     navigate(chooseShellMode("desktop"));
   };
   const openComputerSession = () => {
-    if (!osProfile.isInstalled("computer-session")) {
-      setPendingComponent("computer-session");
+    if (
+      !osProfile.isInstalled("computer-session") &&
+      !osProfile.isInstalled("desktop-env")
+    ) {
+      setPendingComponent("desktop-env");
       return;
     }
     setComputer(true);
@@ -543,11 +546,12 @@ function TVWorkspace({ actor }: { actor: string }) {
             <button
               data-tv-focus
               className="tv-switch-mode"
-              title="办公模式"
+              aria-label="办公模式"
+              title="工作模式"
               onClick={openDesktopMode}
             >
               <Monitor />
-              <span className="tv-mode-label">办公模式</span>
+              <span className="tv-mode-label">工作模式</span>
             </button>
             <button
               data-tv-focus

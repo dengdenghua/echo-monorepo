@@ -52,8 +52,8 @@ const apps = [
   {
     id: "computer",
     label: "Echo 的电脑",
-    description: "查看 Echo 的工作画面，随时接手操作。",
-    action: "查看电脑",
+    description: "预览 Echo 的工作模式桌面，打开即进入工作模式。",
+    action: "预览工作模式",
   },
   {
     id: "settings",

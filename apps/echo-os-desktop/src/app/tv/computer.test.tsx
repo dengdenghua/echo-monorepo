@@ -153,3 +153,73 @@ it("does not undo an explicit stop with another automatic start", async () => {
   await new Promise((resolve) => setTimeout(resolve, 1100));
   expect(calls.filter((c) => c.path.endsWith("/start"))).toHaveLength(0);
 });
+
+it("falls back cleanly to unified desktop live preview when work-computer session returns 404", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: false,
+      status: 404,
+      json: async () => ({ detail: "Not Found" }),
+    })),
+  );
+  const close = vi.fn();
+  const openDesktop = vi.fn();
+  const view = renderWithProviders(
+    <TVComputer onClose={close} onThread={vi.fn()} onOpenDesktop={openDesktop} />,
+  );
+
+  await screen.findByText("工作模式预览 · 已就绪");
+  expect(screen.queryByText("Not Found")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  const iframe = view.container.querySelector("iframe.tv-computer-preview-frame");
+  expect(iframe).toBeInTheDocument();
+  expect(iframe?.getAttribute("src")).toContain("#/desktop?tv_preview=1");
+
+  const toolbar = view.container.querySelector(".tv-computer-toolbar") as HTMLElement;
+  expect(within(toolbar).getAllByRole("button")).toHaveLength(1);
+
+  fireEvent.click(within(toolbar).getByRole("button", { name: "打开工作模式" }));
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(openDesktop).toHaveBeenCalledTimes(1);
+
+  const previewButton = screen.getByRole("button", {
+    name: "Echo 工作模式桌面实时预览，点击或按确认进入工作模式",
+  });
+  fireEvent.click(previewButton);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(openDesktop).toHaveBeenCalledTimes(2);
+
+  fireEvent.keyDown(previewButton, { key: "Enter" });
+  expect(close).toHaveBeenCalledTimes(3);
+  expect(openDesktop).toHaveBeenCalledTimes(3);
+});
+
+it("starts Echo tasks in unified preview mode without calling work-computer start", async () => {
+  const fetchSpy = vi.fn(async () => ({
+    ok: false,
+    status: 404,
+    json: async () => ({ detail: "Not Found" }),
+  }));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  renderWithProviders(
+    <TVComputer onClose={vi.fn()} onThread={vi.fn()} onOpenDesktop={vi.fn()} />,
+  );
+  await screen.findByText("工作模式预览 · 已就绪");
+  const initialFetches = fetchSpy.mock.calls.length;
+
+  fireEvent.click(screen.getByRole("button", { name: "更多电脑操作" }));
+  fireEvent.click(screen.getByRole("button", { name: "任务", exact: true }));
+  fireEvent.change(screen.getByRole("textbox", { name: "交给 Echo" }), {
+    target: { value: "整理本周文档" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+
+  await waitFor(() =>
+    expect(start).toHaveBeenCalledWith("整理本周文档", undefined, true),
+  );
+  expect(fetchSpy.mock.calls).toHaveLength(initialFetches);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
