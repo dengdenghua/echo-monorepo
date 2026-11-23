@@ -16,6 +16,7 @@ import {
   ElectronTitleBar,
   ElectronTitleBarProvider,
 } from "@/components/electron-title-bar";
+import { WebCompanionPet } from "@/components/companion/web-companion-pet";
 import { useI18n } from "@/core/i18n/hooks";
 import { sharesWorkspaceTitlebar } from "@/core/workspace/window-chrome";
 import { loadAgentsPage } from "@/core/navigation/workspace-route-preload";
@@ -371,6 +372,7 @@ export function AppRouter() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
+        <WebCompanionPet brand="Echo AI" />
       </ElectronTitleBarProvider>
     </ErrorBoundary>
   );

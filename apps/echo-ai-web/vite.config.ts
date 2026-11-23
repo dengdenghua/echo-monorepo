@@ -12,6 +12,8 @@ import fs from "fs";
 import { devSettings, devInstancePlugin } from "./scripts/dev-instance.mjs";
 // @ts-expect-error untyped mjs helper in workspace package
 import { createLayeredAliasPlugin } from "../../packages/web-shared/vite-layered-alias.mjs";
+// @ts-expect-error untyped mjs helper in workspace package
+import { createCompanionAssetsPlugin } from "../../packages/web-shared/vite-companion-assets.mjs";
 
 const devInstance = devSettings(
   fileURLToPath(new URL("../..", import.meta.url)),
@@ -208,6 +210,11 @@ export default defineConfig({
     }),
     devInstancePlugin("ai"),
     omitDuplicatePetAssetsFromWebBuild(),
+    createCompanionAssetsPlugin({
+      assetsDir: fileURLToPath(
+        new URL("../../packages/electron-shared/companion-assets", import.meta.url),
+      ),
+    }),
     ...(process.env.ECHO_BUILD_TRACE === "1" ? [buildTracePlugin()] : []),
     react(),
     // Build-size audit capability. Gated behind an env var so ordinary

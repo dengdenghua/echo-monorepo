@@ -11,6 +11,7 @@ import {
   ElectronTitleBar,
   ElectronTitleBarProvider,
 } from "@/components/electron-title-bar";
+import { WebCompanionPet } from "@/components/companion/web-companion-pet";
 import { useI18n } from "@/core/i18n/hooks";
 import { createWorkspaceRoute } from "@/app/workspace/workspace-routes";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
@@ -146,6 +147,7 @@ export function AppRouter() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </RetainedShellRoutes>
         </Suspense>
+        <WebCompanionPet brand="Echo OS" />
       </ElectronTitleBarProvider>
     </ErrorBoundary>
   );
