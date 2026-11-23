@@ -4,22 +4,20 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+const SHELL_APP_DIR = fs.existsSync(
+  path.join(REPO_ROOT, "apps", "echo-os-desktop"),
+)
+  ? path.join(REPO_ROOT, "apps", "echo-os-desktop")
+  : path.join(REPO_ROOT, "frontend");
 const asar = require(
-  path.resolve(
-    __dirname,
-    "..",
-    "..",
-    "frontend",
-    "node_modules",
-    "@electron",
-    "asar",
-  ),
+  require.resolve("@electron/asar", {
+    paths: [path.join(REPO_ROOT, "apps", "echo-os-desktop"), REPO_ROOT],
+  }),
 );
 const {
   verifyNativeShellPackage,
 } = require("./verify-native-shell-package.cjs");
-
-const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
 function fakeElf(machine = 62) {
   const header = Buffer.alloc(64);
@@ -61,7 +59,7 @@ async function fixture({
     "<!doctype html>\n",
   );
   fs.cpSync(
-    path.join(REPO_ROOT, "frontend", "electron"),
+    path.join(SHELL_APP_DIR, "electron"),
     path.join(asarSource, "electron"),
     {
       recursive: true,
@@ -86,16 +84,14 @@ async function fixture({
     fs.mkdirSync(path.join(asarSource, "native"), { recursive: true });
     fs.writeFileSync(path.join(asarSource, "native", "host.node"), "binary\n");
   }
+  const sourcePackage = JSON.parse(
+    fs.readFileSync(path.join(SHELL_APP_DIR, "package.json"), "utf8"),
+  );
   fs.writeFileSync(
     path.join(asarSource, "package.json"),
     JSON.stringify({
-      name: "echo-frontend",
-      version: JSON.parse(
-        fs.readFileSync(
-          path.join(REPO_ROOT, "frontend", "package.json"),
-          "utf8",
-        ),
-      ).version,
+      name: sourcePackage.name,
+      version: sourcePackage.version,
       main: "electron/main.cjs",
     }),
   );
@@ -136,14 +132,14 @@ async function run() {
   await rejectsMutation({ testFile: true });
   await rejectsMutation({ nativeAddon: true });
   for (const missingResource of [
-    "automation-feedback.html",
-    "automation-feedback-preload.cjs",
-    "companion.html",
-    "companion-assets/idle.webp",
     "work-desktop.html",
+    "work-desktop-preload.cjs",
+    "work-computer.html",
+    "preload.cjs",
+    "shell-profile.cjs",
   ])
     await rejectsMutation({ missingResource });
-  await rejectsMutation({ staleResource: "companion.css" });
+  await rejectsMutation({ staleResource: "work-openbox.theme" });
   await rejectsMutation({}, (packageRoot) =>
     fs.writeFileSync(path.join(packageRoot, "echo-os-desktop"), fakeElf(183)),
   );

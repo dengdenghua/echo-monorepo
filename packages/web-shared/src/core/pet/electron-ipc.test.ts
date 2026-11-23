@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const requireElectronModule = createRequire(import.meta.url);
 const { createAttentionNotifications } = requireElectronModule(
-  resolve("electron/attention-notifications.cjs"),
+  resolve(__dirname, "../../../../electron-shared/attention-notifications.cjs"),
 ) as {
   createAttentionNotifications: (deps: Record<string, unknown>) => {
     registerIpc: (ipcMain: unknown) => void;
@@ -19,7 +19,9 @@ const { registerClipboardWrite, isTrustedClipboardFrame }: {
     event: unknown,
     policy: Record<string, unknown>,
   ) => boolean;
-} = requireElectronModule(resolve("electron/clipboard-write.cjs"));
+} = requireElectronModule(
+  resolve(__dirname, "../../../../electron-shared/clipboard-write.cjs"),
+);
 const desktopProtocol: {
   DESKTOP_APP_ENTRY_URL: string;
   isDesktopAppURL: (url: string) => boolean;

@@ -6,8 +6,17 @@ const path = require("node:path");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const asar = require(
-  path.join(REPO_ROOT, "frontend", "node_modules", "@electron", "asar"),
+  require.resolve("@electron/asar", {
+    paths: [path.join(REPO_ROOT, "apps", "echo-os-desktop"), REPO_ROOT],
+  }),
 );
+
+function resolveShellAppDir(sourceRoot) {
+  const monorepoDir = path.join(sourceRoot, "apps", "echo-os-desktop");
+  return fs.existsSync(monorepoDir)
+    ? monorepoDir
+    : path.join(sourceRoot, "frontend");
+}
 
 const EXPECTED_RESOURCE_ENTRIES = [
   "app.asar",
@@ -152,12 +161,13 @@ function verifyAsar(archive, sourceRoot) {
       }
     }
   }
-  visit(path.join(sourceRoot, "frontend", "electron"), "electron");
+  const shellAppDir = resolveShellAppDir(sourceRoot);
+  visit(path.join(shellAppDir, "electron"), "electron");
   for (const relative of runtimeFiles) {
     if (!entries.includes(relative))
       fail(`ASAR runtime resource is missing: ${relative}`);
     const packaged = asar.extractFile(archive, path.normalize(relative));
-    const source = fs.readFileSync(path.join(sourceRoot, "frontend", relative));
+    const source = fs.readFileSync(path.join(shellAppDir, relative));
     if (!packaged.equals(source))
       fail(`ASAR source differs from checkout: ${relative}`);
   }
@@ -166,10 +176,10 @@ function verifyAsar(archive, sourceRoot) {
   );
   // The packaged identity must be the checkout's own product version.
   const sourceManifest = JSON.parse(
-    fs.readFileSync(path.join(sourceRoot, "frontend", "package.json"), "utf8"),
+    fs.readFileSync(path.join(shellAppDir, "package.json"), "utf8"),
   );
   if (
-    packagedManifest.name !== "echo-frontend" ||
+    !["@echo/os-desktop", "echo-frontend"].includes(packagedManifest.name) ||
     packagedManifest.version !== sourceManifest.version ||
     packagedManifest.main !== "electron/main.cjs"
   ) {

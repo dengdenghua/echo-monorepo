@@ -1,6 +1,7 @@
 import { lazy, type ReactElement, useEffect } from "react";
 import { Navigate, Route, useLocation, useNavigate } from "react-router-dom";
 
+import { AssistantThreadAlias } from "@/components/workspace/assistant-thread-alias";
 import { emitOpenSettings } from "@/core/events";
 import {
   loadAgentsPage,
@@ -104,7 +105,7 @@ function EmbeddedBrowserRoute({ onOpen }: { onOpen: () => void }) {
 }
 
 const LEGACY_REDIRECTS = {
-  mobile: "/workspace/computer",
+  mobile: "/workspace/devices",
   store: "/workspace/agents?surface=chat",
   replay: "/workspace/observability",
   workflows: "/workspace/agents?surface=chat&tab=skills",
@@ -112,6 +113,9 @@ const LEGACY_REDIRECTS = {
 
 const ChatPage = lazy(() => import("@/app/workspace/realtime/[thread_id]/page"));
 const TeamJoinPage = lazy(() => import("./team/join/page"));
+const OrganizationsPage = lazy(() => import("./organizations/page"));
+const DevicesPage = lazy(() => import("./devices/page"));
+const MailPage = lazy(() => import("./mail/page"));
 const ComputerPage = lazy(() => import("./computer/page"));
 const DesktopOrganizerPage = lazy(() => import("./desktop-organizer/page"));
 const AgentsPage = lazy(loadAgentsPage);
@@ -153,8 +157,18 @@ export function createWorkspaceRoute({
         path="realtime"
         element={<WorkspaceRedirect to="/workspace/realtime/new" />}
       />
-      <Route path="realtime/:threadId" element={<ChatPage />} />
+      <Route
+        path="realtime/:threadId"
+        element={
+          <AssistantThreadAlias>
+            <ChatPage />
+          </AssistantThreadAlias>
+        }
+      />
       <Route path="team/join" element={<TeamJoinPage />} />
+      <Route path="organizations" element={<OrganizationsPage />} />
+      <Route path="devices" element={<DevicesPage />} />
+      <Route path="mail" element={<MailPage />} />
       <Route
         path="browser"
         element={

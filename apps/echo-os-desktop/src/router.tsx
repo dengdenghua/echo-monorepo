@@ -13,9 +13,11 @@ import {
 } from "@/components/electron-title-bar";
 import { WebCompanionPet } from "@/components/companion/web-companion-pet";
 import { useI18n } from "@/core/i18n/hooks";
+import { RouteTitle } from "@/core/navigation/route-title";
 import { createWorkspaceRoute } from "@/app/workspace/workspace-routes";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { preferredShellRoute } from "@/core/router/shell-mode";
+import { sharesWorkspaceTitlebar } from "@/core/workspace/window-chrome";
 import { readCachedDefaultShellMode } from "@/core/appliance/profile";
 
 const AboutPage = lazy(() => import("@/app/about/page"));
@@ -85,11 +87,15 @@ export function PageLoading() {
 }
 
 export function AppRouter() {
+  const { pathname, search } = useLocation();
   const { user } = useAuth();
   const sessionIdentity = user?.actor_id || user?.user_id || "signed-out";
   return (
     <ErrorBoundary>
-      <ElectronTitleBarProvider>
+      <RouteTitle />
+      <ElectronTitleBarProvider
+        sharedToolbar={sharesWorkspaceTitlebar(pathname, search)}
+      >
         <ElectronTitleBar />
         <Suspense fallback={<PageLoading />}>
           <RetainedShellRoutes key={sessionIdentity}>

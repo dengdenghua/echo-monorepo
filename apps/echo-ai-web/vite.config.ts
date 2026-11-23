@@ -352,7 +352,10 @@ export default defineConfig({
         test: {
           name: "electron",
           environment: "node",
-          include: ["electron/**/*.test.mjs"],
+          include: [
+            "electron/**/*.test.mjs",
+            "../../packages/electron-shared/**/*.test.mjs",
+          ],
           testTimeout: 15_000,
         },
       },

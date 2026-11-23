@@ -32,14 +32,18 @@ const EVENT_CHANNELS = [
   "browser:close-webcontents",
   "desktop:organize-now",
   "desktop:items-changed",
+  "backend:bootstrap-progress",
   "window:fullscreen-changed",
+  "notification:clicked",
 ];
 
 const api = {
   isElectron: true,
   platform: process.platform,
+  windowControlsOverlay: process.argv.includes("--echo-titlebar-overlay"),
   backendBaseURL: ipcRenderer.sendSync("backend:getBaseURLSync"),
   auth: { desktopOwnerLogin: invoke("auth:desktopOwnerLogin") },
+  clipboard: { writeText: invoke("clipboard:writeText") },
 
   // 原生 shell(A 路线):本地已装应用 枚举/启动。Dock/启动器渲染真实应用清单。
   apps: {
@@ -59,6 +63,7 @@ const api = {
   browser: {
     setDevice: invoke("browser:setDevice"),
     executeJS: invoke("browser:executeJS"),
+    executeIsolated: invoke("browser:executeIsolated"),
     reload: invoke("browser:reload"),
     goBack: invoke("browser:goBack"),
     goForward: invoke("browser:goForward"),
@@ -79,6 +84,9 @@ const api = {
     savePassword: invoke("browser:savePassword"),
     deletePassword: invoke("browser:deletePassword"),
     fillPassword: invoke("browser:fillPassword"),
+    resolvePasswordOffer: invoke("browser:resolvePasswordOffer"),
+    listPasswordNeverSites: invoke("browser:listPasswordNeverSites"),
+    removePasswordNeverSite: invoke("browser:removePasswordNeverSite"),
     listSitePermissions: invoke("browser:listSitePermissions"),
     setSitePermission: invoke("browser:setSitePermission"),
     showDownloadInFolder: invoke("browser:showDownloadInFolder"),
@@ -87,6 +95,10 @@ const api = {
     resumeDownload: invoke("browser:resumeDownload"),
     cancelDownload: invoke("browser:cancelDownload"),
     retryDownload: invoke("browser:retryDownload"),
+    print: invoke("browser:print"),
+    importBookmarks: invoke("browser:importBookmarks"),
+    getNavigationHistory: invoke("browser:getNavigationHistory"),
+    queueNavigationRestore: invoke("browser:queueNavigationRestore"),
   },
 
   dialog: {
@@ -97,14 +109,25 @@ const api = {
   extensions: {
     list: invoke("extensions:list"),
     installFromFolder: invoke("extensions:installFromFolder"),
+    installFromStore: invoke("extensions:installFromStore"),
     setEnabled: invoke("extensions:setEnabled"),
     remove: invoke("extensions:remove"),
+    actions: invoke("extensions:actions"),
+    clickAction: invoke("extensions:clickAction"),
+    showActionMenu: invoke("extensions:showActionMenu"),
+    setPinned: invoke("extensions:setPinned"),
+    openOptions: invoke("extensions:openOptions"),
+    sidePanelState: invoke("extensions:sidePanelState"),
+    setSidePanelBounds: invoke("extensions:setSidePanelBounds"),
+    closeSidePanel: invoke("extensions:closeSidePanel"),
   },
 
   app: {
     getVersion: invoke("app:getVersion"),
     openExternal: invoke("app:openExternal"),
     getPlatform: invoke("app:getPlatform"),
+    checkForUpdate: () => ipcRenderer.send("app:check-for-update"),
+    installUpdate: () => ipcRenderer.send("app:install-update"),
   },
 
   nativeGlass: {
@@ -137,6 +160,8 @@ const api = {
     list: invoke("notifications:list"),
     close: invoke("notifications:close"),
     clear: invoke("notifications:clear"),
+    isSupported: invoke("notifications:isSupported"),
+    show: invoke("notifications:show"),
   },
 
   desktop: {
@@ -144,17 +169,21 @@ const api = {
     openAutomationPermission: invoke("desktop:openAutomationPermission"),
     listItems: invoke("desktop:listItems"),
     openItem: invoke("desktop:openItem"),
+    trashItem: invoke("desktop:trashItem"),
     installContextMenu: invoke("desktop:installContextMenu"),
     removeContextMenu: invoke("desktop:removeContextMenu"),
     moveItem: invoke("desktop:moveItem"),
     moveItemsBatch: invoke("desktop:moveItemsBatch"),
     undoMoves: invoke("desktop:undoMoves"),
     getSystemInfo: invoke("desktop:getSystemInfo"),
+    captureAutomationPreview: invoke("desktop:captureAutomationPreview"),
   },
 
   backend: {
+    getStatus: invoke("backend:getStatus"),
     getBaseURL: invoke("backend:getBaseURL"),
     restart: invoke("backend:restart"),
+    ensureOptionalDeps: invoke("backend:ensureOptionalDeps"),
   },
 
   window: {

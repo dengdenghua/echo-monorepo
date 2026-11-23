@@ -15,8 +15,8 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { app } = require("electron");
-const { requirePackagedOpenCode } = require("./opencode-runtime.cjs");
-const { terminateBackendChild } = require("./backend-process.cjs");
+const { requirePackagedOpenCode } = require("@echo/electron-shared/opencode-runtime.cjs");
+const { terminateBackendChild } = require("@echo/electron-shared/backend-process.cjs");
 const backendAddress = require("./backend-address.cjs");
 
 const PACKAGED_CODEX_VERSION = "0.162.0";
@@ -760,7 +760,7 @@ async function spawnBackend(configPath, onProgress) {
         backendPort(),
       ];
   const logFd = packaged
-    ? require("./desktop-logging.cjs").openDesktopLog(
+    ? require("@echo/electron-shared/desktop-logging.cjs").openDesktopLog(
         app.getPath("userData"),
         "backend.log",
       )

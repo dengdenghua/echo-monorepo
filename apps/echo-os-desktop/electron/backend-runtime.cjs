@@ -10,13 +10,20 @@
 // unpackaged `--smoke-test-backend` workflow useful without becoming a hidden
 // network or host-tool fallback in a released installer.
 
-const { spawn, spawnSync } = require("child_process");
-const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { spawn } = require("child_process");
 const { app } = require("electron");
+const {
+  requirePackagedOpenCode,
+} = require("@echo/electron-shared/opencode-runtime.cjs");
+const {
+  terminateBackendChild,
+} = require("@echo/electron-shared/backend-process.cjs");
+const { openDesktopLog } = require("@echo/electron-shared/desktop-logging.cjs");
 
 const PACKAGED_CODEX_VERSION = "0.162.0";
+const crypto = require("crypto");
 const IS_WINDOWS = process.platform === "win32";
 
 // Shared provenance of the codex 0.162.0 rust closure — identical across
@@ -473,6 +480,33 @@ function requirePackagedCodexExecutable() {
   return requirePackagedCodexBundle();
 }
 
+function bundledEngine(name) {
+  try {
+    fs.lstatSync(path.join(resourcesPath(), name));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function packagedEngineEnv(env) {
+  delete env.ECHO_CODEX_EXECUTABLE;
+  delete env.ECHO_OPENCODE_BIN;
+  env.ECHO_ENGINES_DIR = path.join(app.getPath("userData"), "engines");
+  env.ECHO_ENGINES_STRICT = "1";
+  const bundled = [];
+  if (bundledEngine("codex")) {
+    env.ECHO_CODEX_EXECUTABLE = requirePackagedCodexExecutable();
+    bundled.push("codex");
+  }
+  if (bundledEngine("opencode")) {
+    env.ECHO_OPENCODE_BIN = requirePackagedOpenCode(resourcesPath());
+    bundled.push("opencode");
+  }
+  env.ECHO_ENGINES_BUNDLED = bundled.join(",");
+  return env;
+}
+
 function developmentUvCmd() {
   if (app.isPackaged) {
     throw new Error("packaged desktop builds must not invoke uv");
@@ -679,12 +713,7 @@ async function spawnBackend(configPath, onProgress) {
   const executable = packaged
     ? requirePackagedBackendExecutable()
     : pythonExe();
-  if (packaged) {
-    // This absolute, verified resource path is the only Codex executable the
-    // packaged backend may resolve. Never inherit a host PATH installation.
-    env.ECHO_CODEX_EXECUTABLE = requirePackagedCodexExecutable();
-    env.ECHO_ENGINES_BUNDLED = "codex";
-  }
+  if (packaged) packagedEngineEnv(env);
   const args = packaged
     ? [
         "serve",
@@ -706,13 +735,21 @@ async function spawnBackend(configPath, onProgress) {
         "--port",
         backendPort(),
       ];
-  const child = spawn(executable, args, {
-    // Keep packaged backend state out of the OS launcher's working directory.
-    cwd: packaged ? app.getPath("userData") : undefined,
-    stdio: "inherit",
-    env,
-    windowsHide: true,
-  });
+  const logFd = packaged
+    ? openDesktopLog(app.getPath("userData"), "backend.log")
+    : null;
+  let child;
+  try {
+    child = spawn(executable, args, {
+      // Keep packaged backend state out of the OS launcher's working directory.
+      cwd: packaged ? app.getPath("userData") : undefined,
+      stdio: packaged ? ["ignore", logFd, logFd] : "inherit",
+      env,
+      windowsHide: true,
+    });
+  } finally {
+    if (logFd !== null) fs.closeSync(logFd);
+  }
   backendChild = child;
   child.on("exit", (code, signal) => {
     console.warn(
@@ -732,15 +769,7 @@ async function spawnBackend(configPath, onProgress) {
 // bootloader alone (what child.kill() does on Windows) orphans that child,
 // which keeps serving the port after Echo quits. Stop the whole tree there.
 function terminateBackendProcess(child) {
-  if (process.platform === "win32" && child.pid) {
-    const result = spawnSync(
-      "taskkill",
-      ["/PID", String(child.pid), "/T", "/F"],
-      { stdio: "ignore", windowsHide: true },
-    );
-    if (result.status === 0) return;
-  }
-  child.kill();
+  terminateBackendChild(child);
 }
 
 async function killBackend() {
@@ -793,4 +822,5 @@ module.exports = {
   packagedCodexExecutable,
   requirePackagedCodexBundle,
   requirePackagedCodexExecutable,
+  packagedEngineEnv,
 };

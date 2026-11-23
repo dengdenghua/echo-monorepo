@@ -25,7 +25,7 @@ const {
   webContents,
 } = require("electron");
 if (app.isPackaged) {
-  require("./desktop-logging.cjs").installDesktopLogging(app.getPath("userData"));
+  require("@echo/electron-shared/desktop-logging.cjs").installDesktopLogging(app.getPath("userData"));
 }
 const fs = require("fs");
 const fsp = require("fs/promises");
@@ -37,7 +37,7 @@ const {
   ensureOptionalDeps,
   loginDesktopOwner,
 } = require("./backend-runtime.cjs");
-const managedBackend = require("./backend-process-state.cjs").manageBackend({
+const managedBackend = require("@echo/electron-shared/backend-process-state.cjs").manageBackend({
   spawnBackend,
   killBackend,
 });
@@ -45,17 +45,17 @@ const petSidecar = require("@echo/electron-shared/pet-sidecar.cjs");
 const { createDesktopCompanion } = require("@echo/electron-shared/desktop-companion.cjs");
 let desktopCompanion = null;
 const desktopCore = require("./desktop-shell-core.cjs");
-const { selectPreviewSource } = require("./automation-preview.cjs");
+const { selectPreviewSource } = require("@echo/electron-shared/automation-preview.cjs");
 const { createAutomationFeedback } = require("@echo/electron-shared/automation-feedback.cjs");
 let automationFeedback = null;
-const { registerClipboardWrite, isTrustedClipboardFrame, writeClipboardText } = require("./clipboard-write.cjs");
-const { createVisibleAutomationBrowser } = require("./visible-automation-browser.cjs");
+const { registerClipboardWrite, isTrustedClipboardFrame, writeClipboardText } = require("@echo/electron-shared/clipboard-write.cjs");
+const { createVisibleAutomationBrowser } = require("@echo/electron-shared/visible-automation-browser.cjs");
 const desktopProtocol = require("./desktop-protocol.cjs");
 const backendAddress = require("./backend-address.cjs");
 const mcpOAuthDeepLink = require("./mcp-oauth-deep-link.cjs");
-const { startBrowserControlBridge } = require("./browser-control-bridge.cjs");
-const extensionStore = require("./extension-store.cjs");
-const { createExtensionHost } = require("./extension-host.cjs");
+const { startBrowserControlBridge } = require("@echo/electron-shared/browser-control-bridge.cjs");
+const extensionStore = require("@echo/electron-shared/extension-store.cjs");
+const { createExtensionHost } = require("@echo/electron-shared/extension-host.cjs");
 let browserControlBridge = null;
 let activeBrowserTabId = null;
 const {
@@ -64,7 +64,7 @@ const {
 } = require("./desktop-config.cjs");
 const {
   createAttentionNotifications,
-} = require("./attention-notifications.cjs");
+} = require("@echo/electron-shared/attention-notifications.cjs");
 
 const DEV_URL = process.env.ELECTRON_START_URL || "http://127.0.0.1:3310";
 const DESKTOP_DIR = path.join(os.homedir(), "Desktop");
@@ -1159,7 +1159,7 @@ const webviewAttachQueue = [];
 
 function restoreQueuedNavigation(contents) {
   contents.on("will-attach-webview", (_event, webPreferences, params) => {
-    webPreferences.preload = path.join(__dirname, "webview-preload.cjs");
+    webPreferences.preload = require.resolve("@echo/electron-shared/webview-preload.cjs");
     const now = Date.now();
     for (const [src, item] of pendingNavigationRestores) {
       if (now - item.queuedAt > 30_000) pendingNavigationRestores.delete(src);
