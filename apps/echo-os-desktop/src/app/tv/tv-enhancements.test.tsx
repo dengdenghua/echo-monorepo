@@ -343,7 +343,7 @@ describe("TV mode living-room enhancements", () => {
     expect(screen.getByText("深海奇观.mp4")).toBeInTheDocument();
     expect(screen.queryByText("未观看风景.mp4")).toBeNull();
 
-    // Apps page exposes Echo's computer & Desktop mode
+    // Apps page exposes Echo's computer & local file playback without duplicating desktop-mode switch
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
     const appsGrid = view.container.querySelector(
       ".tv-apps-page",
@@ -352,7 +352,13 @@ describe("TV mode living-room enhancements", () => {
       within(appsGrid).getByRole("button", { name: /^Echo 的电脑/ }),
     ).toBeInTheDocument();
     expect(
-      within(appsGrid).getByRole("button", { name: /^工作模式桌面/ }),
+      within(appsGrid).getByRole("button", { name: /^本地播放/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(appsGrid).queryByRole("button", { name: /^工作模式桌面/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "办公模式" }),
     ).toBeInTheDocument();
 
     // Back to Home and 1-click "打开 Echo 接力" goes straight into TVThread!

@@ -649,11 +649,11 @@ function TVWorkspace({ actor }: { actor: string }) {
       onOpen: openComputerSession,
     },
     {
-      id: "tv-desktop",
-      title: "工作模式桌面",
-      subtitle: "切换到完整桌面环境工作",
-      icon: "grid",
-      onOpen: openDesktopMode,
+      id: "tv-local-file",
+      title: "本地播放",
+      subtitle: "直接打开本机视频文件",
+      icon: "play-file",
+      onOpen: () => fileInput.current?.click(),
     },
     {
       id: "tv-device",
@@ -661,13 +661,6 @@ function TVWorkspace({ actor }: { actor: string }) {
       subtitle: "声音、显示与连接",
       icon: "gear",
       onOpen: () => openSettings("device"),
-    },
-    {
-      id: "tv-local-file",
-      title: "本地播放",
-      subtitle: "直接打开本机视频文件",
-      icon: "play-file",
-      onOpen: () => fileInput.current?.click(),
     },
   ];
   return (

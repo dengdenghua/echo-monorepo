@@ -97,7 +97,7 @@ describe("Echo Liquid Glass icon suite", () => {
       ".tv-apps-page",
     ) as HTMLElement;
     const cards = within(appsGrid).getAllByRole("button");
-    expect(cards.length).toBeGreaterThanOrEqual(7);
+    expect(cards).toHaveLength(6);
     for (const card of cards) {
       expect(
         card.querySelector('.tv-app-card-icon svg[data-plate="squircle"]'),
