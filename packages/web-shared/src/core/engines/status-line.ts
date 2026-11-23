@@ -39,21 +39,55 @@ export function engineStatusLine(
   }
   if (!engine.supported) return { text: copy.unsupported, tone: "muted" };
   if (engine.state === "update_available") {
-    return { text: copy.updateAvailable(engine.version), tone: "primary" };
+    return {
+      text: copy.updateAvailable(engine.latest_version ?? engine.version),
+      tone: "primary",
+    };
+  }
+  if (
+    engine.state === "ready" &&
+    engine.update_available &&
+    engine.latest_version
+  ) {
+    const current =
+      engine.installed_version ??
+      engine.detected_version ??
+      (engine.source === "bundled" ? engine.version : null);
+    return {
+      text: copy.newVersionAvailable(engine.latest_version, current),
+      tone: "primary",
+    };
   }
   if (engine.state === "ready") {
-    const text =
+    const baseText =
       engine.source === "bundled"
         ? copy.bundled(engine.version)
         : engine.source === "configured"
-          ? copy.configured
+          ? engine.detected_version
+            ? `${copy.configured} · ${engine.detected_version}`
+            : copy.configured
           : engine.source === "system"
-            ? copy.system
+            ? engine.detected_version
+              ? copy.systemVersion(engine.detected_version)
+              : copy.system
             : copy.ready(engine.installed_version ?? engine.version);
+    const text = engine.latest_version
+      ? `${baseText} · ${copy.upToDate}`
+      : baseText;
     return { text, tone: "muted" };
   }
+  const suffixParts: string[] = [];
+  if (typeof engine.download_size === "number" && engine.download_size > 0) {
+    suffixParts.push(copy.size(engineMegabytes(engine.download_size)));
+  }
+  if (engine.latest_version) {
+    suffixParts.push(`v${engine.latest_version}`);
+  }
   return {
-    text: `${copy.notInstalled} · ${copy.size(engineMegabytes(engine.download_size))}`,
+    text:
+      suffixParts.length > 0
+        ? `${copy.notInstalled} · ${suffixParts.join(" · ")}`
+        : copy.notInstalled,
     tone: "muted",
   };
 }

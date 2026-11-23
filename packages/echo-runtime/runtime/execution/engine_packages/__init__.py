@@ -16,6 +16,7 @@ from .store import (
     missing_reason,
     read_installed,
 )
+from .updates import update_cache
 
 __all__ = [
     "ENGINES",
@@ -32,4 +33,5 @@ __all__ = [
     "missing_reason",
     "platform_key",
     "read_installed",
+    "update_cache",
 ]

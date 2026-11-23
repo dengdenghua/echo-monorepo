@@ -1,5 +1,5 @@
 /**
- * Which HUB section and view a URL opens.
+ * Which HUB section and view a URL opens, and which deep links redirect to Organization.
  */
 
 export const LOCAL_LIBRARY_INSTALLED_ONLY = false;
@@ -8,7 +8,7 @@ export const LOCAL_LIBRARY_INSTALLED_ONLY = false;
 // since #22 (CUA productization).
 export const HIDDEN_LOCAL_AGENT_IDS = new Set(["admin"]);
 
-export type HubMarketSection = "agents" | "applications" | "plugins" | "skills";
+export type HubMarketSection = "applications" | "plugins" | "skills";
 export type HubApplicationView =
   | "featured"
   | "all"
@@ -19,23 +19,35 @@ export type HubApplicationView =
   | "remote";
 export type HubTalentView = "roles" | "cloud" | "experts" | "teams" | "remote";
 
+export function resolveHubOrgRedirect(search: string): string | null {
+  const params = new URLSearchParams(search);
+  if (params.get("hud") === "1") return null;
+  const tab = params.get("tab");
+  const view = params.get("view");
+  const talent = params.get("talent");
+  const isRemote = view === "remote" || talent === "remote";
+  if (tab === "agents" || tab === "enterprise" || isRemote || Boolean(talent)) {
+    return isRemote
+      ? "/workspace/organizations?view=agents&remote=1"
+      : "/workspace/organizations?view=agents";
+  }
+  return null;
+}
+
 export function resolveHubMarketRoute(search: string): {
   section: HubMarketSection;
   applicationView: HubApplicationView;
 } {
-  const tab = new URLSearchParams(search).get("tab");
-  if (tab === "agents" || tab === "enterprise") {
-    return { section: "agents", applicationView: "all" };
-  }
+  const params = new URLSearchParams(search);
+  const tab = params.get("tab");
   if (tab === "skills" || tab === "skill-packs") {
     return { section: "skills", applicationView: "all" };
   }
-  if (tab === "applications" || tab === "apps") {
+  if (tab === "applications" || tab === "apps" || tab === "assets") {
     return { section: "applications", applicationView: "all" };
   }
   if (tab === "plugins" || tab === "packs") {
-    const view = new URLSearchParams(search).get("view");
-    if (view === "remote") return { section: "agents", applicationView: "all" };
+    const view = params.get("view");
     return {
       section: "plugins",
       applicationView:
@@ -45,10 +57,7 @@ export function resolveHubMarketRoute(search: string): {
   if (tab === "codex-plugins") {
     return { section: "plugins", applicationView: "codex" };
   }
-  if (tab === "assets") {
-    return { section: "applications", applicationView: "all" };
-  }
-  return { section: "agents", applicationView: "all" };
+  return { section: "applications", applicationView: "all" };
 }
 
 export function resolveHubTalentView(search: string): HubTalentView {

@@ -28,11 +28,12 @@ export function usePlugins(options?: { enabled?: boolean }) {
  * List all PluginHub plugins (the new pluggable module architecture).
  * Use this when the workspace has migrated to PluginHub.
  */
-export function useHubPlugins() {
+export function useHubPlugins(options?: { enabled?: boolean }) {
   const { data, isLoading, error, refetch } = useQuery<HubPluginInfo[]>({
     queryKey: ["plugins", "hub"],
     queryFn: hubListPlugins,
     staleTime: 30_000,
+    enabled: options?.enabled ?? true,
   });
   return {
     plugins: data ?? [],

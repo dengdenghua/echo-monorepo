@@ -1,6 +1,6 @@
 import { CreateAssetButton } from "./create-asset-button";
 import { skillDescription } from "@/core/utils/display-value";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckIcon,
   CloudIcon,
@@ -28,25 +28,27 @@ import {
 } from "@/components/ui/dialog";
 import {
   fetchCloudInstalled,
-  fetchCloudSkills,
   streamInstallCloudSkill,
   manageCloudSkill,
-  type CloudInstalledStatus,
   type CloudSkillInstallProgress,
   type CloudSkillItem,
-  type CloudSkillsResponse,
   type UnifiedAsset,
 } from "@/core/agents/agent-world-api";
 import {
+  SKILL_INSTALL_FILTERS,
   SKILL_NAMES,
   authorLabel,
   entryCategories,
-  loadFallbackLocalSkills,
+  isBuiltinSkillEntry,
+  isUserInstalledSkillEntry,
   localSkillAliases,
+  matchesSkillInstallFilter,
   normalizeSkillName,
   sourceLabel,
   type SkillEntry,
+  type SkillInstallFilter,
 } from "./cloud-skills-data";
+import { useCloudSkillsCatalog } from "./use-cloud-skills-catalog";
 
 const PAGE_SIZE = 40;
 export function CloudSkillsPanel({
@@ -59,131 +61,37 @@ export function CloudSkillsPanel({
   const navigate = useNavigate();
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [installedOnly, setInstalledOnly] = useState(false);
+  const [installFilter, setInstallFilter] = useState<SkillInstallFilter>("all");
   const [tagFilter, setTagFilter] = useState("");
-  const [cloudSkills, setCloudSkills] = useState<CloudSkillItem[]>([]);
-  const [externalSkills, setExternalSkills] = useState<CloudSkillItem[]>([]);
   const [sourceFilter, setSourceFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
-  const [skillUsers, setSkillUsers] =
-    useState<CloudInstalledStatus["skill_users"]>(undefined);
-  const [externalLoading, setExternalLoading] = useState(true);
-  const [sourceStates, setSourceStates] = useState<
-    NonNullable<CloudSkillsResponse["meta"]>["sources"]
-  >([]);
-  const [localSkills, setLocalSkills] = useState<UnifiedAsset[]>([]);
-  const [installedNames, setInstalledNames] = useState<Set<string>>(new Set());
-  const [skillStates, setSkillStates] = useState<
-    NonNullable<CloudInstalledStatus["skill_states"]>
-  >({});
   const [managing, setManaging] = useState(false);
   const [confirmRemoval, setConfirmRemoval] = useState<string | null>(null);
   const [progress, setProgress] = useState<
     Record<string, CloudSkillInstallProgress>
   >({});
-  const [loading, setLoading] = useState(true);
-  // Installed status arrives after the catalog; until then an install
-  // button would guess. ``installedError`` keeps a failed check honest.
-  const [installedPending, setInstalledPending] = useState(true);
-  const [installedError, setInstalledError] = useState(false);
-  const [cloudError, setCloudError] = useState<string | null>(null);
   const [detail, setDetail] = useState<SkillEntry | null>(null);
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const {
+    cloudSkills,
+    externalSkills,
+    externalLoading,
+    sourceStates,
+    localSkills,
+    installedNames,
+    skillStates,
+    skillUsers,
+    loading,
+    installedPending,
+    installedError,
+    cloudError,
+    load,
+    markInstalled,
+  } = useCloudSkillsCatalog(searchQuery);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [searchQuery, sourceFilter, installedOnly, tagFilter, roleFilter]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setCloudError(null);
-    setInstalledPending(true);
-    // The catalog answers in milliseconds; installed status scans local
-    // skills and roles and can take seconds. Show the catalog first and fill
-    // in what is installed when that answer arrives.
-    // Settle it right away so an early failure is never an unhandled rejection.
-    const installedRequest = Promise.allSettled([fetchCloudInstalled()]);
-    const [cloudResult] = await Promise.allSettled([
-      fetchCloudSkills({ limit: 500 }),
-    ]);
-
-    if (cloudResult.status === "fulfilled") {
-      setCloudSkills(cloudResult.value.items);
-    } else {
-      setCloudSkills([]);
-      setCloudError(
-        cloudResult.reason instanceof Error
-          ? cloudResult.reason.message
-          : String(cloudResult.reason),
-      );
-    }
-    setLoading(false);
-
-    const [installedResult] = await installedRequest;
-    const liveLocalSkills =
-      installedResult.status === "fulfilled"
-        ? installedResult.value.local_skills
-        : undefined;
-    setInstalledNames(
-      new Set(
-        installedResult.status === "fulfilled"
-          ? installedResult.value.skills.map(normalizeSkillName)
-          : [],
-      ),
-    );
-    setSkillStates(
-      installedResult.status === "fulfilled"
-        ? (installedResult.value.skill_states ?? {})
-        : {},
-    );
-    setSkillUsers(
-      installedResult.status === "fulfilled"
-        ? installedResult.value.skill_users
-        : undefined,
-    );
-    setLocalSkills(liveLocalSkills ?? (await loadFallbackLocalSkills()));
-    setInstalledError(installedResult.status === "rejected");
-    setInstalledPending(false);
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setExternalLoading(true);
-    const timer = setTimeout(
-      () => {
-        void fetchCloudSkills({
-          source: "external",
-          search: searchQuery.trim(),
-          limit: 500,
-          signal: controller.signal,
-        })
-          .then((result) => {
-            if (controller.signal.aborted) return;
-            setExternalSkills(result.items);
-            setSourceStates(result.meta?.sources ?? []);
-          })
-          .catch(() => {
-            if (controller.signal.aborted) return;
-            setExternalSkills([]);
-            setSourceStates([
-              { source: "external", state: "unavailable", count: 0 },
-            ]);
-          })
-          .finally(() => {
-            if (!controller.signal.aborted) setExternalLoading(false);
-          });
-      },
-      searchQuery.trim() ? 350 : 0,
-    );
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [searchQuery]);
+  }, [searchQuery, sourceFilter, installFilter, tagFilter, roleFilter]);
 
   const entries = useMemo(() => {
     const localByAlias = new Map<string, UnifiedAsset>();
@@ -274,6 +182,20 @@ export function CloudSkillsPanel({
   const tags = SKILL_CATEGORIES.filter((category) =>
     availableCategories.has(category),
   );
+  const stateFor = (entry: SkillEntry) => skillStates[runtimeId(entry)];
+  const isBuiltinEntry = (entry: SkillEntry) =>
+    isBuiltinSkillEntry(entry, stateFor(entry));
+  const installedGroupCount = groups.filter((group) =>
+    group.variants.some(isInstalled),
+  ).length;
+  const builtinGroupCount = groups.filter((group) =>
+    group.variants.some(isBuiltinEntry),
+  ).length;
+  const userInstalledGroupCount = groups.filter((group) =>
+    group.variants.some((entry) =>
+      isUserInstalledSkillEntry(entry, isInstalled(entry), stateFor(entry)),
+    ),
+  ).length;
   const query = searchQuery.trim().toLowerCase();
   const matchesFilters = (entry: SkillEntry) =>
     (!sourceFilter ||
@@ -286,7 +208,11 @@ export function CloudSkillsPanel({
                 entry.cloud?.search_match === searchQuery.trim() && query,
               ) || entry.source === "skills.sh"
             : entry.source === sourceFilter)) &&
-    (!installedOnly || isInstalled(entry)) &&
+    matchesSkillInstallFilter(
+      installFilter,
+      isInstalled(entry),
+      isBuiltinEntry(entry),
+    ) &&
     (!roleFilter ||
       (skillUsers !== undefined &&
         isInstalled(entry) &&
@@ -331,7 +257,6 @@ export function CloudSkillsPanel({
     void navigate(`/workspace/realtime/new?${new URLSearchParams({ prompt })}`);
   };
 
-  const stateFor = (entry: SkillEntry) => skillStates[runtimeId(entry)];
   const manage = async (
     entry: SkillEntry,
     action: "enable" | "disable" | "uninstall",
@@ -360,7 +285,7 @@ export function CloudSkillsPanel({
   };
 
   const clearFilters = () => {
-    setInstalledOnly(false);
+    setInstallFilter("all");
     setTagFilter("");
     setSourceFilter("");
     setRoleFilter("");
@@ -377,10 +302,8 @@ export function CloudSkillsPanel({
       await streamInstallCloudSkill(skill.name, (event) => {
         setProgress((current) => ({ ...current, [key]: event }));
       });
-      setInstalledNames((current) => new Set(current).add(key));
       const status = await fetchCloudInstalled().catch(() => null);
-      if (status?.skill_states) setSkillStates(status.skill_states);
-      if (status?.skill_users) setSkillUsers(status.skill_users);
+      markInstalled(skill.name, status);
       toast.success(`技能「${skill.name}」已安装`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -399,10 +322,13 @@ export function CloudSkillsPanel({
           <h3 className="mr-auto text-sm font-medium">技能目录</h3>
           <CreateAssetButton kind="skill" />
           <span className="text-xs text-muted-foreground">
-            已安装{" "}
-            {groups.filter((group) => group.variants.some(isInstalled)).length}{" "}
-            · 当前目录 {groups.length}
+            已安装 {installedGroupCount} · 当前目录 {groups.length}
           </span>
+          {builtinGroupCount > 0 ? (
+            <span data-testid="skills-installed-breakdown" className="text-xs text-muted-foreground">
+              （自定义 {userInstalledGroupCount} · 系统内置 {builtinGroupCount}）
+            </span>
+          ) : null}
           <Button
             variant="ghost"
             size="icon"
@@ -415,16 +341,16 @@ export function CloudSkillsPanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex gap-1" role="group" aria-label="技能安装状态">
-            {[false, true].map((only) => (
+            {SKILL_INSTALL_FILTERS.map(([mode, label]) => (
               <Button
-                key={String(only)}
+                key={mode}
                 size="sm"
-                variant={installedOnly === only ? "secondary" : "ghost"}
-                aria-pressed={installedOnly === only}
-                onClick={() => setInstalledOnly(only)}
+                variant={installFilter === mode ? "secondary" : "ghost"}
+                aria-pressed={installFilter === mode}
+                onClick={() => setInstallFilter(mode)}
                 className="h-8 text-xs"
               >
-                {only ? "已安装" : "全部"}
+                {label}
               </Button>
             ))}
           </div>
@@ -540,9 +466,11 @@ export function CloudSkillsPanel({
           <p>
             {externalLoading
               ? "正在查找技能…"
-              : installedOnly && !query && !tagFilter && !sourceFilter
-                ? "还没有已安装的技能。"
-                : "没有匹配的技能。"}
+              : installFilter === "custom" && !query && !tagFilter && !sourceFilter
+                ? "还没有自定义安装的技能，可从「全部」浏览并安装。"
+                : installFilter === "installed" && !query && !tagFilter && !sourceFilter
+                  ? "还没有已安装的技能。"
+                  : "没有匹配的技能。"}
           </p>
           <p className="mt-2 text-xs">
             可调整关键词或清除筛选；输入至少 2 个字会同时搜索远程市场。
@@ -593,6 +521,11 @@ export function CloudSkillsPanel({
                           <span className="truncate text-sm font-medium">
                             {displayName(entry)}
                           </span>
+                          {isBuiltinEntry(entry) && (
+                            <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+                              内置
+                            </Badge>
+                          )}
                           {installed && (
                             <CheckIcon
                               className="size-3.5 shrink-0 text-success"
@@ -806,8 +739,10 @@ export function CloudSkillsPanel({
             <dd>{cloudSkills.length}</dd>
             <dt className="text-muted-foreground">远程已载入</dt>
             <dd>{externalSkills.length}</dd>
-            <dt className="text-muted-foreground">本地技能</dt>
-            <dd>{localSkills.length}</dd>
+            <dt className="text-muted-foreground">自定义安装</dt>
+            <dd>{userInstalledGroupCount}</dd>
+            <dt className="text-muted-foreground">系统内置</dt>
+            <dd>{builtinGroupCount}</dd>
           </dl>
           <p className="text-sm leading-6 text-muted-foreground">
             同名技能合并为一个入口，各来源的内容、安装状态独立保留，可在详情切换。搜索会同时查询已接入的远程来源；Skills.sh

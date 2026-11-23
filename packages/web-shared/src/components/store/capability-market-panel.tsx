@@ -26,7 +26,6 @@ import {
   getCapabilityDeviceFlow,
   getCapabilityStatus,
   installCapability,
-  listCapabilities,
   setCapabilityEnabled,
   uninstallCapability,
   type CapabilityInfo,
@@ -34,8 +33,11 @@ import {
   type CapabilitySource,
 } from "@/core/agents/agent-world-api";
 import { ACCOUNT_FREE_TOKEN, getToken } from "@/core/auth/api";
+import { useI18n } from "@/core/i18n/hooks";
+import { hubCopy } from "@/core/i18n/locales/hub";
 import { CAPABILITY_SURFACE_QUERY_KEY } from "@/core/plugins/use-capability-surface";
 import { cn } from "@/lib/utils";
+import { useCapabilityMarketCatalog } from "./use-capability-market-catalog";
 
 import { pollOAuth, supportsDeviceFlow } from "./capability-auth-flow";
 import { ConnectDialog } from "./capability-connect-dialog";
@@ -83,7 +85,6 @@ export interface CapabilityMarketPanelProps {
   requiredCapabilityIds?: readonly string[];
 }
 
-const CAPABILITY_PAGE_SIZE = 60;
 const CAPABILITY_CATEGORY_STATE_KEY = "echoai.plugin-category-collapse.v1";
 
 function capabilityMatchesQuery(capability: CapabilityInfo, query: string) {
@@ -112,26 +113,43 @@ export function CapabilityMarketPanel({
   compact = false,
   requiredCapabilityIds,
 }: CapabilityMarketPanelProps = {}) {
+  const { locale } = useI18n();
+  const accountFreeHint = hubCopy(locale).plugins.accountFreeHint;
   const queryClient = useQueryClient();
   const { confirm, confirmDialog } = useConfirmDialog();
   const isAccountFree = getToken() === ACCOUNT_FREE_TOKEN;
-  const [loadedOffset, setLoadedOffset] = useState(0);
-  const [items, setItems] = useState<CapabilityInfo[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const serverQuery = useDeferredValue(searchQuery.trim() || query.trim());
+  /** 显示只能手动填 token 的插件(默认隐藏,对齐「都能跳网页授权」)。 */
+  const [showManual, setShowManual] = useState(
+    Boolean(requiredCapabilityIds?.length),
+  );
+  const {
+    items,
+    total,
+    loadedOffset,
+    loading,
+    loadingMore,
+    queryError,
+    reload,
+    loadMore,
+    patchItem,
+  } = useCapabilityMarketCatalog({
+    view,
+    source,
+    showManual,
+    serverQuery,
+    isAccountFree,
+  });
+  const error = actionError ?? queryError;
   const [typeFilter, setTypeFilter] = useState<CapabilityTypeFilter>("all");
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
   const [statusMap, setStatusMap] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<
     Record<string, string | null>
   >({});
-  /** 显示只能手动填 token 的插件(默认隐藏,对齐「都能跳网页授权」)。 */
-  const [showManual, setShowManual] = useState(Boolean(requiredCapabilityIds?.length));
   const [collapsedCategories, setCollapsedCategories] = useState<
     Partial<Record<CapabilityCategoryId, boolean>>
   >(() => {
@@ -165,58 +183,6 @@ export function CapabilityMarketPanel({
     url: string;
     cap: CapabilityInfo;
   } | null>(null);
-
-  const load = useCallback(
-    async (offset = 0) => {
-      if (isAccountFree) {
-        setItems([]);
-        setTotal(0);
-        setLoadedOffset(0);
-        setError("免账号模式仅支持本地内置能力，云端插件需登录后查看。");
-        setLoading(false);
-        setLoadingMore(false);
-        return;
-      }
-      const append = offset > 0;
-      if (append) setLoadingMore(true);
-      else setLoading(true);
-      setError(null);
-      try {
-        // Featured and installed views need the complete catalog for their
-        // client-side predicates. The high-volume full market is page-backed.
-        const paged = view === "all";
-        const res = await listCapabilities({
-          search: serverQuery || undefined,
-          source,
-          limit: paged ? CAPABILITY_PAGE_SIZE : 500,
-          offset: paged ? offset : 0,
-          includeManual: showManual,
-        });
-        setItems((current) =>
-          Array.from(
-            new Map(
-              (append
-                ? [...current, ...res.capabilities]
-                : res.capabilities
-              ).map((cap) => [cap.id, cap]),
-            ).values(),
-          ),
-        );
-        setTotal(res.total);
-        setLoadedOffset(offset + res.capabilities.length);
-      } catch (err) {
-        setError(serviceErrorMessage(err));
-      } finally {
-        if (append) setLoadingMore(false);
-        else setLoading(false);
-      }
-    },
-    [isAccountFree, serverQuery, showManual, source, view],
-  );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   // 拉取已安装能力的连接状态
   const refreshStatus = useCallback(async (installed: CapabilityInfo[]) => {
@@ -372,21 +338,15 @@ export function CapabilityMarketPanel({
       const permissions =
         res.permissions ?? reviewedPlan?.permissions ?? cap.permissions ?? [];
       let enabledAfterInstall = res.enabled ?? false;
-      setItems((prev) =>
-        prev.map((c) =>
-          c.id === cap.id
-            ? {
-                ...c,
-                installed: true,
-                enabled: enabledAfterInstall,
-                permissions,
-                permission_review_required:
-                  res.permission_review_required ?? permissions.length > 0,
-                permission_active: enabledAfterInstall,
-              }
-            : c,
-        ),
-      );
+      patchItem(cap.id, (c) => ({
+        ...c,
+        installed: true,
+        enabled: enabledAfterInstall,
+        permissions,
+        permission_review_required:
+          res.permission_review_required ?? permissions.length > 0,
+        permission_active: enabledAfterInstall,
+      }));
       if (reviewedPlan) {
         if (cap.model_provider) {
           setPermissionReview(null);
@@ -399,21 +359,15 @@ export function CapabilityMarketPanel({
         }
         await setCapabilityEnabled(cap.id, true, permissions);
         enabledAfterInstall = true;
-        setItems((prev) =>
-          prev.map((c) =>
-            c.id === cap.id
-              ? {
-                  ...c,
-                  installed: true,
-                  enabled: true,
-                  permissions,
-                  permissions_granted: permissions,
-                  permission_review_required: false,
-                  permission_active: true,
-                }
-              : c,
-          ),
-        );
+        patchItem(cap.id, (c) => ({
+          ...c,
+          installed: true,
+          enabled: true,
+          permissions,
+          permissions_granted: permissions,
+          permission_review_required: false,
+          permission_active: true,
+        }));
       }
       // CLI 连接器生命周期提示(init/版本)不阻断安装
       const cli = res.cli_lifecycle;
@@ -530,11 +484,7 @@ export function CapabilityMarketPanel({
         }
       }
       await uninstallCapability(cap.id);
-      setItems((prev) =>
-        prev.map((c) =>
-          c.id === cap.id ? { ...c, installed: false, enabled: false } : c,
-        ),
-      );
+      patchItem(cap.id, (c) => ({ ...c, installed: false, enabled: false }));
       setStatusMap((m) => ({ ...m, [cap.id]: false }));
       void queryClient.invalidateQueries({
         queryKey: CAPABILITY_SURFACE_QUERY_KEY,
@@ -551,11 +501,7 @@ export function CapabilityMarketPanel({
     setError(null);
     try {
       await setCapabilityEnabled(cap.id, false);
-      setItems((current) =>
-        current.map((item) =>
-          item.id === cap.id ? { ...item, enabled: false } : item,
-        ),
-      );
+      patchItem(cap.id, (item) => ({ ...item, enabled: false }));
       void queryClient.invalidateQueries({
         queryKey: CAPABILITY_SURFACE_QUERY_KEY,
       });
@@ -624,20 +570,14 @@ export function CapabilityMarketPanel({
         permissions,
         review.plan.plan_id,
       );
-      setItems((current) =>
-        current.map((capability) =>
-          capability.id === review.capability.id
-            ? {
-                ...capability,
-                enabled: true,
-                permissions,
-                permissions_granted: permissions,
-                permission_review_required: false,
-                permission_active: true,
-              }
-            : capability,
-        ),
-      );
+      patchItem(review.capability.id, (capability) => ({
+        ...capability,
+        enabled: true,
+        permissions,
+        permissions_granted: permissions,
+        permission_review_required: false,
+        permission_active: true,
+      }));
       setPermissionReview(null);
       if (pendingTryRef.current?.id === review.capability.id) {
         pendingTryRef.current = null;
@@ -793,8 +733,20 @@ export function CapabilityMarketPanel({
           showManual={showManual}
           onToggleManual={() => setShowManual((v) => !v)}
           loading={loading}
-          onRefresh={() => void load()}
+          onRefresh={() => {
+            setError(null);
+            void reload();
+          }}
         />
+      ) : null}
+
+      {isAccountFree ? (
+        <div
+          role="status"
+          className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          {accountFreeHint}
+        </div>
       ) : null}
 
       {error ? (
@@ -856,7 +808,7 @@ export function CapabilityMarketPanel({
               />
             ),
           )}
-          {visibleItems.length === 0 && !loading && (
+          {!isAccountFree && visibleItems.length === 0 && !loading && (
             <div className="col-span-full py-8 text-center text-sm text-muted-foreground">
               {serverQuery
                 ? `没有与“${serverQuery}”匹配的插件`
@@ -877,7 +829,7 @@ export function CapabilityMarketPanel({
           size="sm"
           className="mx-auto flex"
           disabled={loadingMore}
-          onClick={() => void load(loadedOffset)}
+          onClick={() => void loadMore()}
         >
           {loadingMore ? "加载中…" : `加载更多(${total - loadedOffset})`}
         </Button>
@@ -906,19 +858,13 @@ export function CapabilityMarketPanel({
           }}
           onConnected={() => {
             if (connectTarget.model_provider) {
-              setItems((current) =>
-                current.map((cap) =>
-                  cap.id === connectTarget.id
-                    ? {
-                        ...cap,
-                        enabled: true,
-                        permission_active: true,
-                        permission_review_required: false,
-                        permissions_granted: connectTarget.permissions_granted,
-                      }
-                    : cap,
-                ),
-              );
+              patchItem(connectTarget.id, (cap) => ({
+                ...cap,
+                enabled: true,
+                permission_active: true,
+                permission_review_required: false,
+                permissions_granted: connectTarget.permissions_granted,
+              }));
               void queryClient.invalidateQueries({
                 queryKey: CAPABILITY_SURFACE_QUERY_KEY,
               });

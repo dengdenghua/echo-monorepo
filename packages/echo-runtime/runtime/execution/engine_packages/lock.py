@@ -194,4 +194,17 @@ ENGINES: dict[str, EngineSpec] = {
 
 __all__ = ["ENGINES", "MIRROR_BASE", "EngineArtifact", "EngineSpec", "platform_key"]
 
-ENGINES["codebuddy"] = EngineSpec(id="codebuddy", name="CodeBuddy", version="2.181.0", license="Proprietary", homepage="https://www.codebuddy.ai/")
+ENGINES["codebuddy"] = EngineSpec(
+    id="codebuddy",
+    name="CodeBuddy",
+    version="2.181.0",
+    license="Proprietary",
+    homepage="https://www.codebuddy.ai/",
+)
+ENGINES["gemini"] = EngineSpec(
+    id="gemini",
+    name="Gemini CLI",
+    version="0.1.0",
+    license="Apache-2.0",
+    homepage="https://github.com/google-gemini/gemini-cli",
+)

@@ -31,7 +31,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
-REPO = Path(__file__).resolve().parents[3]
+from runtime.platform.process.paths import extensions_root
+
+REPO = extensions_root()
 UNIFIED_ROOT = Path.home() / ".echo" / "assets"
 INDEX_FILE = UNIFIED_ROOT / "index.json"
 
@@ -41,7 +43,7 @@ CODEX_PLUGIN_ROOT: Path | None = None
 CONNECTOR_ROOT = REPO / "extensions" / "workbuddy-connectors" / "connectors"
 CONNECTOR_MANIFEST = REPO / "extensions" / "workbuddy-connectors" / "echo-manifest.json"
 LOCAL_SKILLS = Path.home() / ".echo" / "skills"
-BUILTIN_SKILLS = REPO / "runtime" / "execution" / "all_skills"
+BUILTIN_SKILLS = Path(__file__).resolve().parents[2] / "execution" / "all_skills"
 IMPORTED_ROOT = Path.home() / ".echo" / "imported"
 AGENTS_ROOT = REPO / "agents"
 EXPERT_STORE = (

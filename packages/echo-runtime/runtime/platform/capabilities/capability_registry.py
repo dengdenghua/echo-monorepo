@@ -33,7 +33,7 @@ from runtime.platform.capabilities._icon_metadata import (
     _ICON_PRIORITY as _ICON_PRIORITY,
 )
 from runtime.platform.io import JsonMutation, mutate_json_file, read_json_file, read_snapshot
-from runtime.platform.process.paths import app_paths
+from runtime.platform.process.paths import app_paths, extensions_root
 
 # ── 默认路径 ────────────────────────────────────────────────
 # Codex 格式插件统一放在我们 echo 名下(~/.echo/plugins/codex),
@@ -43,7 +43,7 @@ CONNECTOR_ROOT = app_paths().data_dir / "connectors"
 CONNECTOR_STATE_FILE = CONNECTOR_ROOT / "state.json"
 CAPABILITY_STATE_FILE = app_paths().data_dir / "capabilities" / "state.json"
 SKILLS_ROOT = app_paths().data_dir / "skills"
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = extensions_root()
 NATIVE_PLUGIN_ICON_ROOT = REPO_ROOT / ".echo" / "plugins" / "codex"
 WORKBUDDY_CONNECTOR_ICON_ROOT = REPO_ROOT / "extensions" / "workbuddy-connectors" / "icons"
 STOREFRONT_ICON_ROOT = (

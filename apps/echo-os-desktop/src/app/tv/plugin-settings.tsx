@@ -1,16 +1,22 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  HUB_APPLICATION_PLUGIN_IDS,
+  filterStorePlugins,
+  pluginStatus,
+  pluginTitle,
+} from "@/components/workspace/agents/plugin-store-section";
 import { currentActorId } from "@/core/auth/api";
+import { I18nContext } from "@/core/i18n/context";
+import { pluginStoreCopy } from "@/core/i18n/locales/plugin-store";
 import {
   hubListPlugins,
-  hubDiscoverPlugins,
-  hubLoadPlugin,
-  hubStartPlugin,
-  hubStopPlugin,
-  hubUnloadPlugin,
+  hubChangeLifecycle,
   hubGetPluginConfig,
   hubUpdatePluginConfig,
+  type HubLifecycleAction,
 } from "@/core/plugins/api";
+import type { HubPluginInfo } from "@/core/plugins/types";
 import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import { TVTextField } from "./text-field";
 import { TVConfirm, useTVAction } from "./settings-shared";
@@ -18,41 +24,29 @@ import { useTVDialogFocus } from "./use-tv-focus";
 
 type PluginStatusTone = "running" | "stopped" | "error" | "idle";
 
-function pluginStateBadge(
-  state: string,
-  enabled: boolean,
-  hasError?: boolean,
+function tvPluginBadge(
+  plugin: HubPluginInfo,
+  copy: ReturnType<typeof pluginStoreCopy>,
 ): { label: string; tone: PluginStatusTone } {
-  const normalized = state.trim().toLowerCase();
-  if (
-    hasError ||
-    normalized === "error" ||
-    normalized === "failed" ||
-    normalized === "broken"
-  ) {
-    return { label: "异常", tone: "error" };
+  if (plugin.installed === false) {
+    return { label: copy.notInstalled, tone: "idle" };
   }
-  if (
-    normalized === "running" ||
-    normalized === "active" ||
-    normalized === "started" ||
-    (enabled && normalized === "enabled")
-  ) {
-    return { label: "运行中", tone: "running" };
+  const status = pluginStatus(plugin, copy);
+  if (status.tone === "destructive") {
+    return { label: status.text, tone: "error" };
   }
-  if (normalized === "stopped" || normalized === "disabled" || !enabled) {
-    return { label: "已停用", tone: "stopped" };
+  if (!plugin.enabled) {
+    return { label: status.text, tone: "stopped" };
   }
-  if (normalized === "installed" || normalized === "loaded") {
-    return { label: "已加载", tone: "idle" };
-  }
-  return { label: state || "未知", tone: "idle" };
+  return { label: status.text, tone: "running" };
 }
 
 export function TVPluginSettings() {
   const actor = currentActorId(),
     cache = useQueryClient(),
-    action = useTVAction();
+    action = useTVAction(),
+    locale = useContext(I18nContext)?.locale || "zh-CN",
+    copy = pluginStoreCopy(locale);
   const [confirm, setConfirm] = useState<{ name: string; id: string } | null>(
       null,
     ),
@@ -65,34 +59,57 @@ export function TVPluginSettings() {
     queryFn: hubListPlugins,
     retry: false,
   });
-  const discovered = useQuery({
-    queryKey: ["tv-settings", actor, "discovered"],
-    queryFn: hubDiscoverPlugins,
-    retry: false,
+  const refresh = async () => {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ["tv-settings", actor] }),
+      cache.invalidateQueries({ queryKey: ["plugins", "hub"] }),
+    ]);
+  };
+  const runLifecycle = (
+    id: string,
+    lifecycleAction: HubLifecycleAction,
+    feedback: string,
+  ) =>
+    void action.run(async () => {
+      await hubChangeLifecycle(id, lifecycleAction);
+      await refresh();
+    }, feedback);
+  const storePlugins = filterStorePlugins(plugins.data ?? [], {
+    excludeIds: HUB_APPLICATION_PLUGIN_IDS,
+    copy,
   });
-  const refresh = () =>
-    cache.invalidateQueries({ queryKey: ["tv-settings", actor] });
   return (
     <section>
-      <h3>插件</h3>
-      <p className="tv-muted">启停现有插件，保留插件自己的数据目录。</p>
-      {(plugins.isError || discovered.isError) && (
+      <h3>{copy.sectionTitle}</h3>
+      <p className="tv-muted">{copy.sectionHint}</p>
+      {plugins.isError && (
         <p role="alert">
-          插件列表读取失败
+          {copy.unavailable}
           <button data-tv-focus onClick={() => void refresh()}>
             重试
           </button>
         </p>
       )}
-      {plugins.data?.map((p) => {
-        const badge = pluginStateBadge(p.state, p.enabled, Boolean(p.error));
+      {storePlugins.map((p) => {
+        const title = pluginTitle(p, copy);
+        const description =
+          copy.plugins[p.id]?.description || p.description || "";
+        const badge = tvPluginBadge(p, copy);
+        const installed = p.installed !== false;
+        const configurable =
+          installed &&
+          (p.loaded || Object.keys(p.config_schema ?? {}).length > 0);
         return (
-          <div className="tv-plugin-card" key={p.id}>
+          <div
+            className="tv-plugin-card"
+            data-testid={`tv-optional-plugin-${p.id}`}
+            key={p.id}
+          >
             <div className="tv-plugin-head">
               <EchoEntityIcon
                 id={p.id || p.name}
-                name={p.display_name || p.name}
-                tags={p.description ? [p.description] : undefined}
+                name={title}
+                tags={description ? [description] : undefined}
                 kind="plugin"
                 size="xl"
                 className="tv-plugin-icon"
@@ -100,7 +117,7 @@ export function TVPluginSettings() {
               <div className="tv-plugin-meta">
                 <div className="tv-plugin-title-row">
                   <h4>
-                    {p.display_name || p.name} · {p.version}
+                    {title} · {p.version}
                   </h4>
                   <span
                     className={`tv-plugin-status tv-plugin-status-${badge.tone}`}
@@ -109,7 +126,7 @@ export function TVPluginSettings() {
                     {badge.label}
                   </span>
                 </div>
-                <p className="tv-plugin-desc">{p.description}</p>
+                {description && <p className="tv-plugin-desc">{description}</p>}
                 {p.error && (
                   <p role="alert" className="tv-plugin-error">
                     {p.error}
@@ -118,81 +135,62 @@ export function TVPluginSettings() {
               </div>
             </div>
             <div className="tv-actions">
-              <button
-                data-tv-focus
-                disabled={action.busy}
-                onClick={() =>
-                  void action.run(async () => {
-                    await (p.enabled ? hubStopPlugin : hubStartPlugin)(p.id);
-                    await refresh();
-                  }, "插件状态已更新")
-                }
-              >
-                {p.enabled ? "停止" : "启动"} {p.display_name || p.name}
-              </button>
-              <button
-                data-tv-focus
-                disabled={action.busy}
-                onClick={() =>
-                  setConfirm({ id: p.id, name: p.display_name || p.name })
-                }
-              >
-                卸载运行实例
-              </button>
-              <button
-                data-tv-focus
-                disabled={action.busy}
-                onClick={() =>
-                  void action.run(
-                    async () =>
-                      setConfig({
-                        id: p.id,
-                        values: await hubGetPluginConfig(p.id),
-                      }),
-                    "配置已读取",
-                  )
-                }
-              >
-                配置 {p.display_name || p.name}
-              </button>
+              {!installed ? (
+                <button
+                  data-tv-focus
+                  disabled={action.busy}
+                  onClick={() =>
+                    runLifecycle(p.id, "install", copy.installed(title))
+                  }
+                >
+                  {copy.install} {title}
+                </button>
+              ) : (
+                <>
+                  <button
+                    data-tv-focus
+                    disabled={action.busy}
+                    onClick={() =>
+                      runLifecycle(
+                        p.id,
+                        p.enabled ? "disable" : "enable",
+                        "插件状态已更新",
+                      )
+                    }
+                  >
+                    {p.enabled ? copy.disable : copy.enable} {title}
+                  </button>
+                  <button
+                    data-tv-focus
+                    disabled={action.busy}
+                    onClick={() => setConfirm({ id: p.id, name: title })}
+                  >
+                    {copy.uninstall}
+                  </button>
+                  {configurable && (
+                    <button
+                      data-tv-focus
+                      disabled={action.busy}
+                      onClick={() =>
+                        void action.run(
+                          async () =>
+                            setConfig({
+                              id: p.id,
+                              values: await hubGetPluginConfig(p.id),
+                            }),
+                          "配置已读取",
+                        )
+                      }
+                    >
+                      配置 {title}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           </div>
         );
       })}
-      {discovered.data
-        ?.filter((p) => !p.loaded)
-        .map((p) => (
-          <div className="tv-plugin-card tv-plugin-discovered-row" key={p.id}>
-            <div className="tv-plugin-head">
-              <EchoEntityIcon
-                id={p.id || p.name}
-                name={p.display_name || p.name}
-                tags={p.description ? [p.description] : undefined}
-                kind="plugin"
-                size="lg"
-                className="tv-plugin-icon"
-              />
-              <div className="tv-plugin-meta">
-                <h4>{p.display_name || p.name}</h4>
-                {p.description && (
-                  <p className="tv-plugin-desc">{p.description}</p>
-                )}
-              </div>
-            </div>
-            <button
-              data-tv-focus
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(async () => {
-                  await hubLoadPlugin(p.id);
-                  await refresh();
-                }, "插件已加载")
-              }
-            >
-              加载 {p.display_name || p.name}
-            </button>
-          </div>
-        ))}
       {config && (
         <TVPluginConfig
           id={config.id}
@@ -209,13 +207,13 @@ export function TVPluginSettings() {
           onCancel={() => setConfirm(null)}
           onConfirm={() =>
             void action.run(async () => {
-              await hubUnloadPlugin(confirm.id);
+              await hubChangeLifecycle(confirm.id, "uninstall");
               setConfirm(null);
               await refresh();
             }, "插件实例已卸载")
           }
         >
-          停止并卸载 {confirm.name}，插件文件和数据保留，可重新加载。
+          停止并卸载 {confirm.name}，插件文件和数据保留，可重新安装。
         </TVConfirm>
       )}
     </section>

@@ -11,11 +11,14 @@ export interface PluginStoreEntryCopy {
 export interface PluginStoreCopy {
   sectionTitle: string;
   sectionHint: string;
+  openApp: string;
+  openAppOf: (plugin: string) => string;
   install: string;
   enable: string;
   disable: string;
   uninstall: string;
   manage: (plugin: string) => string;
+  viewDetails: (plugin: string) => string;
   installPlugin: (plugin: string) => string;
   notInstalled: string;
   active: (version: string) => string;
@@ -29,14 +32,17 @@ export interface PluginStoreCopy {
 }
 
 const zhCN: PluginStoreCopy = {
-  sectionTitle: "扩展插件",
+  sectionTitle: "本地内置插件",
   sectionHint:
     "随 ECHO AI 提供，但不在启动时加载。用到时在这里安装，装好立即可用，重启后保持启用；卸载会保留你的数据。",
+  openApp: "打开",
+  openAppOf: (plugin) => `打开${plugin}`,
   install: "安装",
   enable: "启用",
   disable: "停用",
   uninstall: "卸载（保留数据）",
   manage: (plugin) => `管理${plugin}`,
+  viewDetails: (plugin) => `查看${plugin}详情`,
   installPlugin: (plugin) => `安装${plugin}`,
   notInstalled: "未安装",
   active: (version) => `已安装 · v${version}`,
@@ -74,6 +80,10 @@ const zhCN: PluginStoreCopy = {
       name: "项目 Wiki 接口",
       description: "向智能体和外部工具提供项目 Wiki 的生成与存储约定",
     },
+    knowledge_storage: {
+      name: "知识库",
+      description: "本地目录授权、中文全文检索、知识图谱与来源引用",
+    },
     paper_trading_replica: {
       name: "模拟炒股 · 复刻版",
       description: "仍在打磨的复刻版交易页，使用模拟炒股的行情与交易后端",
@@ -82,14 +92,17 @@ const zhCN: PluginStoreCopy = {
 };
 
 const enUS: PluginStoreCopy = {
-  sectionTitle: "Add-on plugins",
+  sectionTitle: "Local built-in plugins",
   sectionHint:
     "Included with ECHO AI but not loaded at startup. Install one here when you need it: it is ready right away, stays on after restarts, and uninstalling keeps your data.",
+  openApp: "Open",
+  openAppOf: (plugin) => `Open ${plugin}`,
   install: "Install",
   enable: "Enable",
   disable: "Disable",
   uninstall: "Uninstall (keep data)",
   manage: (plugin) => `Manage ${plugin}`,
+  viewDetails: (plugin) => `View ${plugin} details`,
   installPlugin: (plugin) => `Install ${plugin}`,
   notInstalled: "Not installed",
   active: (version) => `Installed · v${version}`,
@@ -134,6 +147,11 @@ const enUS: PluginStoreCopy = {
       description:
         "Gives agents and external tools the project Wiki generation and storage contract",
     },
+    knowledge_storage: {
+      name: "Knowledge Base",
+      description:
+        "Authorized local folder indexing, full-text search, knowledge graph and citations",
+    },
     paper_trading_replica: {
       name: "Paper Trading · Replica",
       description:
@@ -143,14 +161,17 @@ const enUS: PluginStoreCopy = {
 };
 
 const jaJP: PluginStoreCopy = {
-  sectionTitle: "拡張プラグイン",
+  sectionTitle: "ローカル内蔵プラグイン",
   sectionHint:
     "ECHO AI に含まれていますが、起動時には読み込みません。必要になったらここでインストールすると、すぐに使え、再起動後も有効のままです。アンインストールしてもデータは残ります。",
+  openApp: "開く",
+  openAppOf: (plugin) => `${plugin}を開く`,
   install: "インストール",
   enable: "有効にする",
   disable: "無効にする",
   uninstall: "アンインストール（データは保持）",
   manage: (plugin) => `${plugin}を管理`,
+  viewDetails: (plugin) => `${plugin}の詳細を表示`,
   installPlugin: (plugin) => `${plugin}をインストール`,
   notInstalled: "未インストール",
   active: (version) => `インストール済み · v${version}`,
@@ -195,6 +216,11 @@ const jaJP: PluginStoreCopy = {
       description:
         "エージェントや外部ツールにプロジェクト Wiki の生成・保存仕様を提供します",
     },
+    knowledge_storage: {
+      name: "ナレッジベース",
+      description:
+        "許可フォルダのローカル索引、全文検索、知識グラフと出典引用",
+    },
     paper_trading_replica: {
       name: "模擬株取引・レプリカ版",
       description:
@@ -204,14 +230,17 @@ const jaJP: PluginStoreCopy = {
 };
 
 const koKR: PluginStoreCopy = {
-  sectionTitle: "확장 플러그인",
+  sectionTitle: "로컬 내장 플러그인",
   sectionHint:
     "ECHO AI에 포함되어 있지만 시작할 때는 불러오지 않습니다. 필요할 때 여기서 설치하면 바로 쓸 수 있고 다시 시작해도 켜져 있습니다. 제거해도 데이터는 남습니다.",
+  openApp: "열기",
+  openAppOf: (plugin) => `${plugin} 열기`,
   install: "설치",
   enable: "사용",
   disable: "사용 중지",
   uninstall: "제거(데이터 유지)",
   manage: (plugin) => `${plugin} 관리`,
+  viewDetails: (plugin) => `${plugin} 상세 보기`,
   installPlugin: (plugin) => `${plugin} 설치`,
   notInstalled: "설치되지 않음",
   active: (version) => `설치됨 · v${version}`,
@@ -254,6 +283,11 @@ const koKR: PluginStoreCopy = {
       name: "프로젝트 위키 API",
       description:
         "에이전트와 외부 도구에 프로젝트 위키 생성·저장 규약을 제공합니다",
+    },
+    knowledge_storage: {
+      name: "지식 베이스",
+      description:
+        "허용된 로컬 폴더 색인, 전문 검색, 지식 그래프 및 출처 인용",
     },
     paper_trading_replica: {
       name: "모의 주식 · 복각판",

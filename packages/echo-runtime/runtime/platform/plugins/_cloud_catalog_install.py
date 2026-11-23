@@ -170,14 +170,7 @@ class CloudCatalogInstallMixin:
                     "paper-trading": "paper_trading",
                 }.get(safe)
                 if plugin_kind == "workbench" and remote_backend:
-                    backend_source = (
-                        _support.REPO
-                        / "runtime"
-                        / "platform"
-                        / "plugins"
-                        / "bundled"
-                        / remote_backend
-                    )
+                    backend_source = Path(__file__).resolve().parent / "bundled" / remote_backend
                     if not backend_source.is_dir():
                         raise KeyError(f"{safe} runtime source is unavailable")
                     shutil.copytree(

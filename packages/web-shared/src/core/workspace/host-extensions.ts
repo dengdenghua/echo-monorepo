@@ -10,10 +10,16 @@ export type RealtimeToolEventObserverComponent = ComponentType<{
   events: readonly LiveToolEvent[];
 }>;
 
+export type HubStandaloneAppsSectionComponent = ComponentType<{
+  searchQuery: string;
+}>;
+
 let registeredWorkbenchHeaderBanner: WorkbenchHeaderBannerComponent | null =
   null;
 const registeredToolEventObservers =
   new Set<RealtimeToolEventObserverComponent>();
+let registeredHubStandaloneAppsSection: HubStandaloneAppsSectionComponent | null =
+  null;
 
 /**
  * Registers an optional host banner rendered below the shared workbench tab bar.
@@ -42,4 +48,18 @@ export function registerRealtimeToolEventObserver(
 
 export function getRealtimeToolEventObservers(): RealtimeToolEventObserverComponent[] {
   return Array.from(registeredToolEventObservers);
+}
+
+/**
+ * Registers an optional host-owned standalone apps directory inside HUB's 应用 tab.
+ * Keeps Echo OS appliance catalog panels decoupled from `@echo/web-shared`.
+ */
+export function registerHubStandaloneAppsSection(
+  component: HubStandaloneAppsSectionComponent | null,
+): void {
+  registeredHubStandaloneAppsSection = component;
+}
+
+export function getHubStandaloneAppsSection(): HubStandaloneAppsSectionComponent | null {
+  return registeredHubStandaloneAppsSection;
 }

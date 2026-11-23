@@ -30,7 +30,7 @@ from typing import Any
 
 from runtime.execution.agents.loader import default_agents_root
 from runtime.platform.plugins._secure_fetch import fetch_public_https_bytes
-from runtime.platform.process.paths import resources_root
+from runtime.platform.process.paths import extensions_root, resources_root
 from runtime.sensing.gateway._agent_world_helpers import _category_for
 
 # 远程商城数据(发布脚本 scripts/publish-cloud.py 推到 gh-pages)
@@ -38,8 +38,9 @@ REMOTE_STORE_URL = os.environ.get(
     "ECHO_CLOUD_EXPERT_URL",
     "https://raw.githubusercontent.com/dengdenghua/workbuddy-expert-market/gh-pages/data/expert-store.json",
 )
+_EXT_ROOT = extensions_root()
 LOCAL_MIRROR = (
-    Path(__file__).resolve().parents[3]
+    _EXT_ROOT
     / "extensions"
     / "workbuddy-experts"
     / "storefront"
@@ -57,7 +58,7 @@ _MAX_EXTRACTED_BYTES = 256 * 1024 * 1024
 _MAX_MEMBER_BYTES = 64 * 1024 * 1024
 
 # Stable marketplace identity, with an Echo-owned general-purpose replacement.
-_INDUSTRY_PACK = Path(__file__).resolve().parents[3] / "extensions/echo-experts/industry-research"
+_INDUSTRY_PACK = _EXT_ROOT / "extensions" / "echo-experts" / "industry-research"
 
 
 def _echo_expert(e: dict[str, Any]) -> dict[str, Any]:

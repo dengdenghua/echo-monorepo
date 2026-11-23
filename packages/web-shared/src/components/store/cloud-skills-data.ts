@@ -94,6 +94,45 @@ export interface SkillEntry {
   local: UnifiedAsset | null;
 }
 
+export type SkillInstallFilter = "all" | "installed" | "custom" | "builtin";
+
+export const SKILL_INSTALL_FILTERS: ReadonlyArray<
+  readonly [SkillInstallFilter, string]
+> = [
+  ["all", "全部"],
+  ["installed", "已安装"],
+  ["custom", "自定义安装"],
+  ["builtin", "系统内置"],
+];
+
+export function isBuiltinSkillEntry(
+  entry: SkillEntry,
+  state?: { can_uninstall?: boolean },
+): boolean {
+  return Boolean(
+    entry.local && entry.local.source === "builtin" && !state?.can_uninstall,
+  );
+}
+
+export function isUserInstalledSkillEntry(
+  entry: SkillEntry,
+  installed: boolean,
+  state?: { can_uninstall?: boolean },
+): boolean {
+  return installed && !isBuiltinSkillEntry(entry, state);
+}
+
+export function matchesSkillInstallFilter(
+  filter: SkillInstallFilter,
+  installed: boolean,
+  isBuiltin: boolean,
+): boolean {
+  if (filter === "installed") return installed;
+  if (filter === "builtin") return isBuiltin;
+  if (filter === "custom") return installed && !isBuiltin;
+  return true;
+}
+
 export function entryCategories(entry: SkillEntry): string[] {
   const name = entry.cloud?.original_name || entry.name;
   return [

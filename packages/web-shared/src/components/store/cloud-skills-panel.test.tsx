@@ -766,4 +766,54 @@ describe("CloudSkillsPanel", () => {
       within(dialog).getByText("暂无用途说明，可查看来源与版本。"),
     ).toBeVisible();
   });
+
+  it("separates custom installed skills from system built-in skills with breakdown and filters", async () => {
+    mocks.fetchCloudSkills.mockResolvedValue({
+      items: [
+        { name: "skill-creator", source: "echo", description: "Create skills" },
+        { name: "my-custom-skill", source: "echo", description: "Custom installed skill" },
+        { name: "remote-only", source: "echo", description: "Not installed yet" },
+      ],
+    });
+    mocks.fetchCloudInstalled.mockResolvedValue({
+      skills: ["skill-creator", "my-custom-skill"],
+      plugins: [],
+      local_skills: [
+        { id: "skill-creator", name: "skill-creator", kind: "skill", source: "builtin" },
+        { id: "my-custom-skill", name: "my-custom-skill", kind: "skill", source: "local" },
+      ],
+      skill_states: {
+        "skill-creator": { enabled: true, can_toggle: true, can_uninstall: false },
+        "my-custom-skill": { enabled: true, can_toggle: true, can_uninstall: true },
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
+
+    expect(await screen.findByText("已安装 2 · 当前目录 3")).toBeVisible();
+    expect(screen.getByTestId("skills-installed-breakdown")).toHaveTextContent(
+      "（自定义 1 · 系统内置 1）",
+    );
+    const builtinRow = screen.getByText("技能创建器").closest('[role="listitem"]')!;
+    expect(within(builtinRow).getByText("内置")).toBeVisible();
+
+    const filterGroup = screen.getByRole("group", { name: "技能安装状态" });
+    await user.click(within(filterGroup).getByRole("button", { name: "自定义安装" }));
+    expect(screen.getByText("my custom skill")).toBeVisible();
+    expect(screen.queryByText("技能创建器")).not.toBeInTheDocument();
+    expect(screen.queryByText("remote only")).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole("button", { name: "系统内置" }));
+    expect(screen.getByText("技能创建器")).toBeVisible();
+    expect(screen.queryByText("my custom skill")).not.toBeInTheDocument();
+    expect(screen.queryByText("remote only")).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole("button", { name: "已安装" }));
+    expect(screen.getByText("技能创建器")).toBeVisible();
+    expect(screen.getByText("my custom skill")).toBeVisible();
+    expect(screen.queryByText("remote only")).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole("button", { name: "全部" }));
+    expect(screen.getByText("remote only")).toBeVisible();
+  });
 });

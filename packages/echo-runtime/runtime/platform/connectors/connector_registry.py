@@ -136,8 +136,9 @@ class ConnectorRegistry:
     ) -> None:
         # 默认指向仓库内 fork: extensions/workbuddy-connectors/
         if marketplace_root is None:
-            repo = Path(__file__).resolve().parents[3]  # echo-ai/
-            marketplace_root = repo / "extensions" / "workbuddy-connectors"
+            from runtime.platform.process.paths import extensions_root
+
+            marketplace_root = extensions_root() / "extensions" / "workbuddy-connectors"
         self._root = Path(marketplace_root)
         self._skills_root = Path(skills_root or Path(os.path.expanduser("~/.echo/skills")))
         self._state_file = Path(state_file or STATE_FILE)

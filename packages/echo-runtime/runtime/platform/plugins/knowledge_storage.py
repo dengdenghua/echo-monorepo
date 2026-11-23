@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import json
 import logging
 import os
@@ -13,6 +15,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any
+
+from runtime.platform.process.paths import extensions_root
 
 PLUGIN_ID = "knowledge_storage"
 
@@ -37,11 +41,11 @@ def service_command() -> list[str]:
         if candidate.is_file():
             return [str(candidate)]
         raise RuntimeError("知识库运行组件缺失，请修复安装或升级桌面包")
-    repo = Path(__file__).resolve().parents[3]
-    source = repo.parent / "echo-storage"
-    python = source / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if python.is_file() and (source / "octopus_storage/cli.py").is_file():
-        return [str(python), "-m", "octopus_storage.cli"]
+    for candidate_root in (extensions_root(), Path(__file__).resolve().parents[3]):
+        source = candidate_root.parent / "echo-storage"
+        python = source / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if python.is_file() and (source / "octopus_storage/cli.py").is_file():
+            return [str(python), "-m", "octopus_storage.cli"]
     raise RuntimeError("知识库开发运行环境缺失，请安装 echo-storage")
 
 
@@ -54,6 +58,7 @@ class ManagedStorage:
         self._url = ""
         self._token = ""
         self.error: str | None = None
+        atexit.register(self.stop)
 
     @property
     def running(self) -> bool:
@@ -181,17 +186,26 @@ class ManagedStorage:
         with self._lock:
             process, self._process = self._process, None
             self._url = self._token = ""
-            if process:
-                if process.stdin:
-                    process.stdin.close()  # EOF requests graceful child shutdown.
-                try:
-                    process.wait(timeout=8)
-                except subprocess.TimeoutExpired:
-                    process.terminate()
-                    process.wait(timeout=5)
-            if self._lease:
-                self._lease.close()
-                self._lease = None
+            try:
+                if process:
+                    if process.stdin:
+                        with contextlib.suppress(OSError):
+                            process.stdin.close()  # EOF requests graceful child shutdown.
+                    try:
+                        process.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                                process.wait(timeout=3)
+            finally:
+                if self._lease:
+                    with contextlib.suppress(Exception):
+                        self._lease.close()
+                    self._lease = None
 
 
 def managed_service(request: Any) -> ManagedStorage | None:

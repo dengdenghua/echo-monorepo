@@ -102,4 +102,13 @@ describe("personal apps", () => {
     );
     expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
   });
+
+  it("collapses automatically when there are no personal apps", async () => {
+    vi.mocked(untypedApi.get).mockResolvedValue({ apps: [] });
+    renderWithProviders(<PersonalAppsPanel />, { locale: "zh-CN" });
+    await waitFor(() => expect(untypedApi.get).toHaveBeenCalled());
+    expect(
+      screen.queryByRole("region", { name: "我的应用" }),
+    ).not.toBeInTheDocument();
+  });
 });

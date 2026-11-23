@@ -1,15 +1,27 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { HubPluginInfo } from "@/core/plugins/types";
 import { renderWithProviders } from "@/test/harness";
 import { TVModelSettings } from "./model-settings";
-import { parseTVPluginConfig } from "./plugin-settings";
+import { parseTVPluginConfig, TVPluginSettings } from "./plugin-settings";
 import { TVConfirm } from "./settings-shared";
 import { detectHostPlatformLabel, TVSettings } from "./settings";
 const api = vi.hoisted(() => ({
   request: vi.fn(),
   updateProfile: vi.fn(async () => ({})),
+  listPlugins: vi.fn(async (): Promise<HubPluginInfo[]> => []),
+  changeLifecycle: vi.fn(async () => {}),
+  getPluginConfig: vi.fn(async () => ({})),
+  updatePluginConfig: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/core/tv/api", () => ({ tvRequest: api.request }));
+vi.mock("@/core/plugins/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/plugins/api")>()),
+  hubListPlugins: api.listPlugins,
+  hubChangeLifecycle: api.changeLifecycle,
+  hubGetPluginConfig: api.getPluginConfig,
+  hubUpdatePluginConfig: api.updatePluginConfig,
+}));
 vi.mock("@/core/coder/api", () => ({
   getCoderModelProfile: async () => ({
     execution_available: true,
@@ -21,6 +33,10 @@ vi.mock("@/core/coder/api", () => ({
 vi.mock("@/core/models/api", () => ({ loadModels: async () => [] }));
 beforeEach(() => {
   api.request.mockReset();
+  api.listPlugins.mockReset();
+  api.listPlugins.mockResolvedValue([]);
+  api.changeLifecycle.mockReset();
+  api.changeLifecycle.mockResolvedValue();
   api.request.mockImplementation(async (url: string) =>
     url === "/api/engines"
       ? { engines: [] }
@@ -142,4 +158,132 @@ it("exposes TV general companion, default shell mode, language, and platform det
   expect(screen.getByRole("button", { name: "桌面小怪兽：显示" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "重置小怪兽位置" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "English" })).toBeInTheDocument();
+});
+
+it("aligns TV plugins with AI optional store plugins without duplicates or retired clutter", async () => {
+  const basePlugin = {
+    version: "0.7.0",
+    description: "",
+    author: "Echo",
+    capabilities: [],
+    dir: "/plugins",
+    dependencies: [],
+  };
+  api.listPlugins.mockResolvedValue([
+    {
+      ...basePlugin,
+      id: "computer_control",
+      name: "computer_control",
+      display_name: "电脑控制",
+      loaded: true,
+      installed: true,
+      enabled: true,
+      optional: false,
+      state: "active",
+    },
+    {
+      ...basePlugin,
+      id: "knowledge_storage",
+      name: "knowledge_storage",
+      display_name: "知识库",
+      loaded: false,
+      installed: false,
+      enabled: false,
+      optional: true,
+      state: "uninstalled",
+    },
+    {
+      ...basePlugin,
+      id: "mx2025_viewer",
+      name: "mx2025_viewer",
+      display_name: "MX技术小筑",
+      loaded: false,
+      installed: false,
+      enabled: false,
+      optional: true,
+      state: "uninstalled",
+    },
+    {
+      ...basePlugin,
+      id: "paper_trading_replica",
+      name: "paper_trading_replica",
+      display_name: "模拟炒股 · 复刻版",
+      loaded: false,
+      installed: false,
+      enabled: false,
+      optional: true,
+      state: "uninstalled",
+    },
+    {
+      ...basePlugin,
+      id: "whale_eye",
+      name: "whale_eye",
+      display_name: "鲸鱼之眼",
+      loaded: false,
+      installed: false,
+      enabled: false,
+      optional: true,
+      state: "uninstalled",
+    },
+    {
+      ...basePlugin,
+      id: "clip_studio",
+      name: "clip_studio",
+      display_name: "AI 剪辑工坊",
+      loaded: false,
+      installed: false,
+      enabled: false,
+      optional: true,
+      state: "uninstalled",
+    },
+    {
+      ...basePlugin,
+      id: "github",
+      name: "github",
+      loaded: true,
+      installed: true,
+      enabled: true,
+      optional: true,
+      state: "active",
+    },
+  ]);
+
+  renderWithProviders(<TVPluginSettings />);
+
+  expect(
+    await screen.findByRole("heading", { level: 4, name: /AI Clip Studio/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { level: 4, name: /GitHub/ }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/电脑控制|computer_control/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Knowledge Base|知识库/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/MX技术小筑|mx2025_viewer/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Paper Trading|模拟炒股/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Whale Eye|鲸鱼之眼/)).not.toBeInTheDocument();
+  expect(screen.getAllByTestId(/^tv-optional-plugin-/)).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Install AI Clip Studio" }));
+  await vi.waitFor(() =>
+    expect(api.changeLifecycle).toHaveBeenCalledWith("clip_studio", "install"),
+  );
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Disable GitHub" })).toBeEnabled(),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Disable GitHub" }));
+  await vi.waitFor(() =>
+    expect(api.changeLifecycle).toHaveBeenCalledWith("github", "disable"),
+  );
+  await vi.waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Uninstall (keep data)" }),
+    ).toBeEnabled(),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Uninstall (keep data)" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认" }));
+  await vi.waitFor(() =>
+    expect(api.changeLifecycle).toHaveBeenCalledWith("github", "uninstall"),
+  );
 });

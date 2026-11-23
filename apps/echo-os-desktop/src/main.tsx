@@ -26,9 +26,11 @@ import {
   registerApplianceDirectoryFallback,
 } from "@/core/storage/api";
 import {
+  registerHubStandaloneAppsSection,
   registerRealtimeToolEventObserver,
   registerWorkbenchHeaderBanner,
 } from "@/core/workspace/host-extensions";
+import { StandaloneAppDirectory } from "@/components/store/standalone-app-directory";
 import { TaskApprovalBanner } from "@/components/workspace/agent-workbench-panel/task-approval-banner";
 import { useAgentPhotoResults } from "@/appliance/use-agent-photo-results";
 
@@ -80,6 +82,7 @@ registerApplianceDirectoryFallback(async (path: string) => {
 });
 
 registerWorkbenchHeaderBanner(TaskApprovalBanner);
+registerHubStandaloneAppsSection(StandaloneAppDirectory);
 registerRealtimeToolEventObserver(function AgentPhotoResultsObserver({
   events,
 }) {

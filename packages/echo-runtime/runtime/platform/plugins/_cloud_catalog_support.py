@@ -17,9 +17,9 @@ import httpx
 from runtime.platform.plugins._secure_fetch import fetch_public_https_bytes
 from runtime.platform.plugins.host_api import HOST_API_VERSION as HOST_API_VERSION
 from runtime.platform.plugins.install_errors import ContentPackUnavailableError
-from runtime.platform.process.paths import app_paths
+from runtime.platform.process.paths import app_paths, extensions_root
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = extensions_root()
 LOCAL_MIRROR_DIR = REPO / "extensions" / "workbuddy-experts" / "storefront" / "data"
 CACHE_DIR = app_paths().data_dir / "cache"
 

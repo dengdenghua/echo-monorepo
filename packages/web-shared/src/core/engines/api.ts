@@ -13,10 +13,36 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
-import { apiDelete, apiGet, apiPost, type ApiData } from "@/core/api/request";
+import {
+  apiDelete,
+  apiGet,
+  apiPost,
+  untypedApi,
+  type ApiData,
+} from "@/core/api/request";
 
-export type EngineList = ApiData<"/api/engines", "get">;
-export type EngineStatus = EngineList["engines"][number];
+type GeneratedEngineList = ApiData<"/api/engines", "get">;
+type GeneratedEngineStatus = GeneratedEngineList["engines"][number];
+
+export interface EngineStatus extends GeneratedEngineStatus {
+  detected_version?: string | null;
+  latest_version?: string | null;
+  update_checked_at?: number | null;
+  update_check_error?: string | null;
+}
+
+export interface EngineList {
+  engines: EngineStatus[];
+  checking_updates?: boolean;
+  updates_checked_at?: number | null;
+}
+
+export interface CheckEngineUpdatesSummary {
+  updatableCount: number;
+  failedCount: number;
+  checkedAt: number | null;
+}
+
 export type EngineAction = "install" | "update" | "rollback" | "uninstall";
 
 export const ENGINES_QUERY_KEY = ["engines"] as const;
@@ -36,21 +62,24 @@ function refreshEngineReadiness(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ["opencode-status"] });
   void queryClient.invalidateQueries({ queryKey: ["codebuddy-models"] });
   void queryClient.invalidateQueries({ queryKey: ["codebuddy-status"] });
-  void queryClient.invalidateQueries({ queryKey: ["dsh-status"] });
-  void queryClient.invalidateQueries({ queryKey: ["gemini-status"] });
+  void queryClient.invalidateQueries({
+    queryKey: ["codebuddy-settings-status"],
+  });
   void queryClient.invalidateQueries({ queryKey: ["gemini-models"] });
-  void queryClient.invalidateQueries({ queryKey: ["engine-catalog"] });
-  void queryClient.invalidateQueries({ queryKey: ["sync-bootstrap"] });
+  void queryClient.invalidateQueries({ queryKey: ["gemini-status"] });
+  void queryClient.invalidateQueries({ queryKey: ["gemini-settings-status"] });
 }
 
 export function useEngines(enabled = true) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ENGINES_QUERY_KEY,
-    queryFn: ({ signal }) => apiGet("/api/engines", { signal }),
+    queryFn: ({ signal }): Promise<EngineList> =>
+      apiGet("/api/engines", { signal }),
     enabled,
     staleTime: 30_000,
     refetchInterval: (current) =>
+      current.state.data?.checking_updates ||
       current.state.data?.engines.some(
         (engine) =>
           engine.state === "installing" ||
@@ -118,6 +147,52 @@ export function useEngineAction() {
       );
       void queryClient.invalidateQueries({ queryKey: ENGINES_QUERY_KEY });
       refreshEngineReadiness(queryClient);
+    },
+  });
+}
+
+function summarizeUpdateCheck(payload: unknown): CheckEngineUpdatesSummary {
+  if (typeof payload !== "object" || payload === null) {
+    return { updatableCount: 0, failedCount: 0, checkedAt: null };
+  }
+  const rawEngines = Reflect.get(payload, "engines");
+  const checkedAtRaw = Reflect.get(payload, "updates_checked_at");
+  let updatableCount = 0;
+  let failedCount = 0;
+  if (Array.isArray(rawEngines)) {
+    for (const item of rawEngines) {
+      if (typeof item !== "object" || item === null) continue;
+      if (
+        Reflect.get(item, "supported") === true &&
+        Reflect.get(item, "update_available") === true
+      ) {
+        updatableCount += 1;
+      }
+      if (typeof Reflect.get(item, "update_check_error") === "string") {
+        failedCount += 1;
+      }
+    }
+  }
+  return {
+    updatableCount,
+    failedCount,
+    checkedAt: typeof checkedAtRaw === "number" ? checkedAtRaw : null,
+  };
+}
+
+export function useCheckEngineUpdates() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (force: boolean): Promise<CheckEngineUpdatesSummary> => {
+      const payload = await untypedApi.post("/api/engines/check-updates", {
+        body: { force },
+        reason:
+          "Engine update check endpoint added ahead of OpenAPI snapshot regen",
+      });
+      return summarizeUpdateCheck(payload);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ENGINES_QUERY_KEY });
     },
   });
 }

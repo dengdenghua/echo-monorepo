@@ -29,7 +29,12 @@ STRICT_ENV = "ECHO_ENGINES_STRICT"
 MANIFEST_NAME = "echo-engine.json"
 MANIFEST_SCHEMA = "echo.engine_install.v1"
 # The variable that points each engine at a bundled or hand-picked binary.
-EXECUTABLE_ENV = {"codex": "ECHO_CODEX_EXECUTABLE", "opencode": "ECHO_OPENCODE_BIN", "codebuddy": "ECHO_CODEBUDDY_BIN"}
+EXECUTABLE_ENV = {
+    "codex": "ECHO_CODEX_EXECUTABLE",
+    "opencode": "ECHO_OPENCODE_BIN",
+    "codebuddy": "ECHO_CODEBUDDY_BIN",
+    "gemini": "ECHO_GEMINI_BIN",
+}
 _MANIFEST_LIMIT = 8 * 1024 * 1024
 
 
@@ -80,6 +85,7 @@ def read_installed(engine_id: str, root: Path | None = None) -> InstalledEngine 
     """
 
     from .versions import release_folder
+
     return read_release(release_folder(root or engines_root(), engine_id), engine_id)
 
 
@@ -177,5 +183,7 @@ def refresh_managed_command(engine_id: str, command: str) -> str:
     """Refresh a host-owned command after admission, preserving explicit embeddings."""
     path = Path(command).expanduser().resolve()
     configured = os.environ.get(EXECUTABLE_ENV[engine_id])
-    owned = path.is_relative_to(engines_root().resolve()) or bool(configured and path == Path(configured).expanduser().resolve())
+    owned = path.is_relative_to(engines_root().resolve()) or bool(
+        configured and path == Path(configured).expanduser().resolve()
+    )
     return (installed_executable(engine_id) or command) if owned else command

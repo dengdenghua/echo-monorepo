@@ -1,5 +1,6 @@
 import { CreateAssetButton } from "@/components/store/create-asset-button";
 import { PersonalAppsPanel } from "@/components/store/personal-apps-panel";
+import { usePersonalApps } from "@/components/store/use-personal-apps";
 import { creationCopy } from "@/core/i18n/locales/asset-creation";
 import { agentCreationRoute } from "@/core/agents/creation-route";
 import {
@@ -10,46 +11,38 @@ import {
   useMemo,
   useState,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import {
-  BotIcon,
-  ChevronDownIcon,
-  SearchIcon,
-  SparklesIcon,
-  XIcon,
-} from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { SearchIcon, XIcon } from "lucide-react";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useEchoDesktopWindowChrome } from "@/components/workspace/embedded-window-bridge";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
+import { getHubStandaloneAppsSection } from "@/core/workspace/host-extensions";
 import { ACTIVE_AGENT_KEY, useActiveAgentId } from "@/core/agents/active";
+import { useEngines } from "@/core/engines/api";
 import { emitAgentChanged } from "@/core/events";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { swallow } from "@/core/utils/log";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 import { useI18n } from "@/core/i18n/hooks";
 import {
-  fetchRuntimePluginStatus,
+  hubChangeLifecycle,
+  type HubLifecycleAction,
+} from "@/core/plugins/api";
+import { useHubPlugins } from "@/core/plugins/hooks";
+import { pluginStoreCopy } from "@/core/i18n/locales/plugin-store";
+import { KNOWLEDGE_STATUS_QUERY_KEY } from "@/core/storage/use-knowledge-status";
+import { STORAGE_SNAPSHOT_QUERY_KEY } from "@/core/storage/use-storage-snapshot";
+import {
   installCloudPlugin,
   rollbackCloudPlugin,
   setCloudPluginEnabled,
   uninstallCloudPlugin,
-  type RuntimePluginStatus,
 } from "@/core/agents/agent-world-api";
 import { listAgents as listLocalAgents } from "@/core/agents/api";
 import { waitForBackendAvailability } from "@/core/backend/readiness";
@@ -63,45 +56,47 @@ import {
   setModuleAvailable,
   useEnabledModuleIds,
 } from "@/core/modules/enabled-modules";
-import {
-  loadWorkbenchAvailabilitySnapshot,
-  syncWorkbenchAvailability,
-} from "@/core/workbench/availability";
-import {
-  WORKBENCH_BUILTIN_APPS,
-  type WorkbenchBuiltinApp,
-} from "@/core/workbench/apps";
+import { useWorkbenchPackages } from "@/core/workbench/use-workbench-packages";
+import type { WorkbenchBuiltinApp } from "@/core/workbench/apps";
 import {
   useCanManageWorkbenches,
   workbenchActionErrorMessage,
 } from "@/core/workbench/workbench-permissions";
-import { WORKBENCH_APP_ICONS } from "@/components/workspace/module-icons";
-import { A2AAgentsPanel } from "@/components/workspace/a2a-agents-panel";
 import { CloudSkillsPanel } from "@/components/store/cloud-skills-panel";
-import { WorkBuddyCloudStorePanel } from "@/components/store/workbuddy-cloud-store-panel";
-import { SmartTeamDialog } from "./smart-team-dialog";
 import {
   RestoreWorkbenchDialog,
   UninstallWorkbenchDialog,
 } from "./workbench-app-dialogs";
 import { hubCopy } from "@/core/i18n/locales/hub";
-import { OnDemandStoreSections } from "./plugin-store-section";
+import {
+  EngineStoreSection,
+  matchesEngineStatusFilter,
+} from "./engine-store-section";
+import {
+  HubAppsFilterBar,
+  type HubAppStatusFilter,
+} from "./hub-apps-filter-bar";
 import { AgentWorldPluginsTab } from "./agent-world-plugins-tab";
 import {
-  WorkbenchInstallControl,
-  WorkbenchManageMenu,
-  WorkbenchStatusLine,
-} from "./workbench-app-actions";
+  buildWorkbenchRows,
+  HubWorkbenchSection,
+  type HubBundledPluginAppRow,
+} from "./hub-workbench-section";
+import {
+  HUB_APPLICATION_PLUGIN_IDS,
+  pluginStatus,
+  pluginTitle,
+} from "./plugin-store-section";
 import { localAgentToWorldAgent } from "./agent-world-data";
 import {
   resolveHudAgent,
   dedupeAgentWorldAgents,
 } from "./agent-world-identity";
-import { AgentsTab } from "./agents-tab";
 import {
   LOCAL_LIBRARY_INSTALLED_ONLY,
   HIDDEN_LOCAL_AGENT_IDS,
   resolveHubMarketRoute,
+  resolveHubOrgRedirect,
 } from "./hub-routes";
 import type { HubMarketSection } from "./hub-routes";
 
@@ -111,7 +106,11 @@ export {
   dedupeAgentWorldAgents,
 } from "./agent-world-identity";
 export { AgentsTab } from "./agents-tab";
-export { resolveHubMarketRoute, resolveHubTalentView } from "./hub-routes";
+export {
+  resolveHubMarketRoute,
+  resolveHubOrgRedirect,
+  resolveHubTalentView,
+} from "./hub-routes";
 export type {
   HubMarketSection,
   HubApplicationView,
@@ -137,6 +136,8 @@ export function AgentWorldUnified() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  const echoDesktopOwnsChrome = useEchoDesktopWindowChrome();
+  const StandaloneAppsSection = getHubStandaloneAppsSection();
   const activeAgentId = useActiveAgentId() ?? DEFAULT_PRIMARY_AGENT_ID;
   const enabledModuleIds = useEnabledModuleIds(activeAgentId);
   const enabledModuleIdSet = useMemo(
@@ -146,11 +147,7 @@ export function AgentWorldUnified() {
 
   // State
   const [searchQuery, setSearchQuery] = useState("");
-  const matchingApps = WORKBENCH_BUILTIN_APPS.filter((app) =>
-    `${app.id} ${app.name} ${app.description}`
-      .toLowerCase()
-      .includes(searchQuery.trim().toLowerCase()),
-  );
+  const [appsFilter, setAppsFilter] = useState<HubAppStatusFilter>("all");
   const marketRoute = useMemo(
     () => resolveHubMarketRoute(location.search),
     [location.search],
@@ -166,38 +163,32 @@ export function AgentWorldUnified() {
   const [selectedAgent, setSelectedAgent] = useState<AgentWorldAgent | null>(
     null,
   );
-  const [hubSmartTeamOpen, setHubSmartTeamOpen] = useState(false);
-  const [remoteAgentsOpen, setRemoteAgentsOpen] = useState(false);
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (params.get("view") === "remote" || params.get("talent") === "remote") {
-      setRemoteAgentsOpen(true);
-    }
-  }, [location.search]);
   const hudOnly = new URLSearchParams(location.search).get("hud") === "1";
+  const orgRedirectTarget = hudOnly
+    ? null
+    : resolveHubOrgRedirect(location.search);
   const requestedAgentName =
     new URLSearchParams(location.search).get("agent")?.trim() || "";
 
   // Data
   const [agents, setAgents] = useState<AgentWorldAgent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [agentsLoadError, setAgentsLoadError] = useState(false);
-  const [installedWorkbenchPackages, setInstalledWorkbenchPackages] = useState<
-    Set<string>
-  >(new Set());
-  const [workbenchPackageLoading, setWorkbenchPackageLoading] = useState(false);
-  const [workbenchPackageError, setWorkbenchPackageError] = useState<
-    string | null
-  >(null);
+  const {
+    installedSet: installedWorkbenchPackages,
+    packageStatuses: workbenchPackageStatuses,
+    runtimeStatuses: runtimeWorkbenchStatuses,
+    isLoading: workbenchPackageLoading,
+    error: workbenchPackageQueryError,
+    refetch: refetchWorkbenchPackages,
+    invalidate: invalidateWorkbenchPackages,
+  } = useWorkbenchPackages(
+    !hudOnly && !orgRedirectTarget && activeMarket === "applications",
+  );
+  const workbenchPackageError = workbenchPackageQueryError
+    ? serviceErrorMessage(workbenchPackageQueryError)
+    : null;
   const [workbenchPackageMutating, setWorkbenchPackageMutating] = useState<
     Set<string>
   >(new Set());
-  const [runtimeWorkbenchStatuses, setRuntimeWorkbenchStatuses] = useState<
-    Map<string, RuntimePluginStatus>
-  >(new Map());
-  const [workbenchPackageStatuses, setWorkbenchPackageStatuses] = useState<
-    Map<string, RuntimePluginStatus>
-  >(new Map());
   const [uninstallWorkbenchApp, setUninstallWorkbenchApp] =
     useState<WorkbenchBuiltinApp | null>(null);
   const [restoreWorkbenchApp, setRestoreWorkbenchApp] =
@@ -206,53 +197,58 @@ export function AgentWorldUnified() {
     "keep" | "trash"
   >("keep");
   const canManageWorkbenches = useCanManageWorkbenches();
+  const enginesQuery = useEngines(!hudOnly && !orgRedirectTarget);
+  const personalAppsQuery = usePersonalApps(
+    !hudOnly && !orgRedirectTarget && activeMarket === "applications",
+  );
+  const pluginCopy = useMemo(() => pluginStoreCopy(locale), [locale]);
+  const hubPluginsQuery = useHubPlugins({
+    enabled: !hudOnly && !orgRedirectTarget && activeMarket === "applications",
+  });
+  const bundledAppMutation = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: HubLifecycleAction }) =>
+      hubChangeLifecycle(id, action),
+    onSuccess: (_result, { id, action }) => {
+      const target = hubPluginsQuery.plugins.find((entry) => entry.id === id);
+      const name = target ? pluginTitle(target, pluginCopy) : id;
+      if (action === "install") {
+        toast.success(pluginCopy.installed(name));
+      } else if (action === "enable") {
+        toast.success(hub.apps.enabled(name));
+      } else if (action === "disable") {
+        toast.success(hub.apps.disabled(name));
+      } else if (action === "uninstall") {
+        toast.success(hub.apps.uninstalledKept(name));
+      }
+    },
+    onError: (failure) => toast.error(workbenchActionErrorMessage(failure)),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["plugins", "hub"] });
+      void queryClient.invalidateQueries({
+        queryKey: KNOWLEDGE_STATUS_QUERY_KEY,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: STORAGE_SNAPSHOT_QUERY_KEY,
+      });
+    },
+  });
 
-  // Fetch agents
+  // Fetch HUD agents only when rendered in HUD deep-link mode
   const fetchAgents = useCallback(async () => {
-    setLoading(true);
-    setAgentsLoadError(false);
     try {
       await waitForBackendAvailability();
       const localAgents = await listLocalAgents();
       setAgents(localAgents.map(localAgentToWorldAgent));
     } catch (e) {
       swallow(e);
-      // Preserve the last good scene roster during a later refresh failure.
-      // This keeps the HUB usable while the backend reconnects.
-      setAgentsLoadError(true);
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void fetchAgents();
-  }, [fetchAgents]);
-
-  const refreshWorkbenchPackages = useCallback(async () => {
-    setWorkbenchPackageLoading(true);
-    try {
-      const { installed, runtimeStatuses } =
-        await loadWorkbenchAvailabilitySnapshot();
-      const installedSet = new Set(installed.plugins);
-      setInstalledWorkbenchPackages(installedSet);
-      setWorkbenchPackageStatuses(
-        new Map(Object.entries(installed.plugin_states ?? {})),
-      );
-      setRuntimeWorkbenchStatuses(new Map(runtimeStatuses));
-      await syncWorkbenchAvailability({ installed, runtimeStatuses });
-      setWorkbenchPackageError(null);
-    } catch (error) {
-      swallow(error);
-      setWorkbenchPackageError(serviceErrorMessage(error));
-    } finally {
-      setWorkbenchPackageLoading(false);
+    if (hudOnly) {
+      void fetchAgents();
     }
-  }, []);
-
-  useEffect(() => {
-    if (activeMarket === "applications") void refreshWorkbenchPackages();
-  }, [activeMarket, refreshWorkbenchPackages]);
+  }, [fetchAgents, hudOnly]);
 
   const mutateWorkbenchPackage = useCallback(
     async (
@@ -275,17 +271,6 @@ export function AgentWorldUnified() {
             restoreData: options.restoreData,
             recoveryId: options.recoveryId,
           });
-          setInstalledWorkbenchPackages((current) =>
-            new Set(current).add(app.packageId as string),
-          );
-          if (app.runtimePlugin) {
-            const next = await fetchRuntimePluginStatus(app.runtimePlugin);
-            setRuntimeWorkbenchStatuses((current) => {
-              const updated = new Map(current);
-              updated.set(app.runtimePlugin as string, next);
-              return updated;
-            });
-          }
           setModuleAvailable(app.moduleId, true);
           if (!wasInstalled)
             setModuleEnabled(app.moduleId, true, activeAgentId);
@@ -302,19 +287,7 @@ export function AgentWorldUnified() {
             dataPolicy: options.dataPolicy,
             confirmDataMove: options.dataPolicy === "trash",
           });
-          setInstalledWorkbenchPackages((current) => {
-            const next = new Set(current);
-            next.delete(app.packageId as string);
-            return next;
-          });
           setModuleAvailable(app.moduleId, false);
-          if (app.runtimePlugin) {
-            setRuntimeWorkbenchStatuses((current) => {
-              const updated = new Map(current);
-              updated.delete(app.runtimePlugin as string);
-              return updated;
-            });
-          }
           setUninstallWorkbenchApp(null);
           toast.success(
             result.data?.status === "trashed"
@@ -328,11 +301,6 @@ export function AgentWorldUnified() {
             packageStatus?.transaction_id ?? undefined,
           );
           if (!result.installed) {
-            setInstalledWorkbenchPackages((current) => {
-              const next = new Set(current);
-              next.delete(app.packageId as string);
-              return next;
-            });
             setModuleAvailable(app.moduleId, false);
           }
           toast.success(
@@ -342,26 +310,14 @@ export function AgentWorldUnified() {
           );
         } else {
           const enabled = operation === "enable";
-          const next = await setCloudPluginEnabled(app.cloudId, enabled);
-          setWorkbenchPackageStatuses((current) => {
-            const updated = new Map(current);
-            updated.set(app.packageId as string, next);
-            return updated;
-          });
-          if (app.runtimePlugin) {
-            setRuntimeWorkbenchStatuses((current) => {
-              const updated = new Map(current);
-              updated.set(app.runtimePlugin as string, next);
-              return updated;
-            });
-          }
+          await setCloudPluginEnabled(app.cloudId, enabled);
           setModuleAvailable(app.moduleId, enabled);
           if (enabled) setModuleEnabled(app.moduleId, true, activeAgentId);
           toast.success(
             enabled ? hub.apps.enabled(app.name) : hub.apps.disabled(app.name),
           );
         }
-        await refreshWorkbenchPackages();
+        await invalidateWorkbenchPackages();
       } catch (error) {
         toast.error(workbenchActionErrorMessage(error));
       } finally {
@@ -376,7 +332,7 @@ export function AgentWorldUnified() {
       activeAgentId,
       hub.apps,
       installedWorkbenchPackages,
-      refreshWorkbenchPackages,
+      invalidateWorkbenchPackages,
       workbenchPackageStatuses,
     ],
   );
@@ -452,9 +408,6 @@ export function AgentWorldUnified() {
     setSelectedAgent(nextAgent);
   }, [agents, dedupedAgents, hudOnly, requestedAgentName, selectedAgent]);
 
-  const handleSelectAgent = useCallback((agent: AgentWorldAgent) => {
-    setSelectedAgent(agent);
-  }, []);
   const handleSwitchAgent = useCallback((agent: AgentWorldAgent) => {
     setSelectedAgent(agent);
     if (isPrimaryPersonaAgentId(agent.name)) {
@@ -472,13 +425,18 @@ export function AgentWorldUnified() {
   }, []);
 
   const navigateToHubSection = useCallback(
-    (section: HubMarketSection) => {
+    (
+      section: HubMarketSection,
+      options: { preserveSearch?: boolean } = {},
+    ) => {
+      if (!options.preserveSearch) {
+        setSearchQuery("");
+      }
       const params = new URLSearchParams(location.search);
       params.delete("tab");
       params.delete("talent");
       params.delete("installed");
       params.delete("view");
-      if (section === "agents") params.set("tab", "agents");
       if (section === "applications") params.set("tab", "applications");
       if (section === "plugins") {
         params.set("tab", "plugins");
@@ -486,9 +444,13 @@ export function AgentWorldUnified() {
       }
       if (section === "skills") params.set("tab", "skills");
       const query = params.toString();
-      void navigate(`/workspace/agents${query ? `?${query}` : ""}`, {
-        replace: true,
-      });
+      void navigate(
+        preserveWorkbenchPresentation(
+          `/workspace/agents${query ? `?${query}` : ""}`,
+          location.search,
+        ),
+        { replace: true },
+      );
     },
     [location.search, navigate],
   );
@@ -500,24 +462,165 @@ export function AgentWorldUnified() {
       params.set("view", view);
       params.delete("connect");
       const query = params.toString();
-      void navigate(`/workspace/agents${query ? `?${query}` : ""}`, {
-        replace: true,
-      });
+      void navigate(
+        preserveWorkbenchPresentation(
+          `/workspace/agents${query ? `?${query}` : ""}`,
+          location.search,
+        ),
+        { replace: true },
+      );
     },
     [location.search, navigate],
   );
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const workbenchRows = useMemo(
+    () =>
+      buildWorkbenchRows({
+        enabledModuleIdSet,
+        workbenchPackageStatuses,
+        installedWorkbenchPackages,
+        workbenchPackageMutating,
+        runtimeWorkbenchStatuses,
+        normalizedSearch,
+        appsFilter,
+      }),
+    [
+      appsFilter,
+      enabledModuleIdSet,
+      installedWorkbenchPackages,
+      normalizedSearch,
+      runtimeWorkbenchStatuses,
+      workbenchPackageMutating,
+      workbenchPackageStatuses,
+    ],
+  );
+  const engineItems = useMemo(
+    () => enginesQuery.data?.engines ?? [],
+    [enginesQuery.data?.engines],
+  );
+  const personalAppsCount = useMemo(() => {
+    const latest = new Set<string>();
+    let count = 0;
+    for (const item of personalAppsQuery.data?.apps ?? []) {
+      if (item.app?.schema !== "echo.app.v1" || latest.has(item.app.id)) continue;
+      latest.add(item.app.id);
+      if (
+        !normalizedSearch ||
+        `${item.app.name} ${item.app.description}`
+          .toLowerCase()
+          .includes(normalizedSearch)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [normalizedSearch, personalAppsQuery.data?.apps]);
+  const workbenchUpdateCount = workbenchRows.filter(
+    (row) => row.isUpdateAvailable,
+  ).length;
+  const bundledAppRows = useMemo<HubBundledPluginAppRow[]>(
+    () =>
+      hubPluginsQuery.plugins
+        .filter((plugin) => HUB_APPLICATION_PLUGIN_IDS.has(plugin.id))
+        .map((plugin) => {
+          const title = pluginTitle(plugin, pluginCopy);
+          const description =
+            pluginCopy.plugins[plugin.id]?.description || plugin.description;
+          const status = pluginStatus(plugin, pluginCopy);
+          return {
+            plugin,
+            title,
+            description,
+            statusText: status.text,
+            statusTone: status.tone,
+            route: "/workspace/storage",
+            isInstalled: plugin.installed !== false,
+            isPending:
+              bundledAppMutation.isPending &&
+              bundledAppMutation.variables?.id === plugin.id,
+          };
+        }),
+    [
+      bundledAppMutation.isPending,
+      bundledAppMutation.variables?.id,
+      hubPluginsQuery.plugins,
+      pluginCopy,
+    ],
+  );
+  const filteredBundledAppRows = useMemo(
+    () =>
+      bundledAppRows.filter((item) => {
+        if (appsFilter === "installed" && !item.isInstalled) return false;
+        if (appsFilter === "updatable") return false;
+        if (!normalizedSearch) return true;
+        return `${item.plugin.id} ${item.plugin.name} ${item.title} ${item.description}`
+          .toLowerCase()
+          .includes(normalizedSearch);
+      }),
+    [appsFilter, bundledAppRows, normalizedSearch],
+  );
+  const engineUpdateCount = engineItems.filter((engine) =>
+    matchesEngineStatusFilter(engine, "updatable"),
+  ).length;
+  const totalUpdateCount = workbenchUpdateCount + engineUpdateCount;
+  const appsFilterCounts = {
+    all:
+      workbenchRows.length +
+      bundledAppRows.length +
+      engineItems.length +
+      personalAppsCount,
+    installed:
+      workbenchRows.filter((row) => row.isInstalled).length +
+      bundledAppRows.filter((row) => row.isInstalled).length +
+      engineItems.filter((engine) =>
+        matchesEngineStatusFilter(engine, "installed"),
+      ).length +
+      personalAppsCount,
+    updatable: totalUpdateCount,
+  };
+  const filteredWorkbenchRows = workbenchRows.filter(
+    (row) => row.matchesQuery && row.matchesFilter,
+  );
+  const filteredEnginesCount = engineItems.filter(
+    (engine) =>
+      matchesEngineStatusFilter(engine, appsFilter) &&
+      (!normalizedSearch ||
+        `${engine.id} ${engine.name}`
+          .toLowerCase()
+          .includes(normalizedSearch)),
+  ).length;
+  const hasAnyApplicationMatch =
+    filteredWorkbenchRows.length > 0 ||
+    filteredBundledAppRows.length > 0 ||
+    filteredEnginesCount > 0 ||
+    (appsFilter !== "updatable" && personalAppsCount > 0);
+
   const searchPlaceholder =
-    activeMarket === "agents"
-      ? hub.search.agents
-      : activeMarket === "skills"
-        ? hub.search.skills
+    activeMarket === "skills"
+      ? hub.search.skills
+      : activeMarket === "plugins"
+        ? hub.search.plugins
         : hub.search.applications;
+
+  if (orgRedirectTarget) {
+    return (
+      <Navigate
+        to={preserveWorkbenchPresentation(orgRedirectTarget, location.search)}
+        replace
+      />
+    );
+  }
 
   return (
     <div className="relative flex size-full flex-col px-2 pb-2 pt-[calc(0.5rem+var(--window-titlebar-reserve,0px))] md:px-3">
       {!hudOnly ? (
-        <div className="-mx-2 -mt-2 flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-background/95 px-2 md:hidden">
+        <div
+          className={cn(
+            "-mx-2 -mt-2 flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-background/95 px-2 md:hidden",
+            echoDesktopOwnsChrome && "pl-16",
+          )}
+        >
           <SidebarTrigger
             className="size-9 shrink-0"
             aria-label={t.common.openSidebarMenu}
@@ -547,14 +650,19 @@ export function AgentWorldUnified() {
                   variant="line"
                   className="mb-0 w-fit justify-start gap-1 overflow-x-auto pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:pr-0"
                 >
-                  <TabsTrigger value="agents" className="h-9 px-3 text-ui">
-                    {hub.tabs.agents}
-                  </TabsTrigger>
                   <TabsTrigger
                     value="applications"
-                    className="h-9 px-3 text-ui"
+                    className="h-9 gap-1.5 px-3 text-ui"
                   >
-                    {hub.tabs.applications}
+                    <span>{hub.tabs.applications}</span>
+                    {totalUpdateCount > 0 ? (
+                      <span
+                        data-testid="hub-apps-update-badge"
+                        className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold leading-4 text-primary"
+                      >
+                        {totalUpdateCount}
+                      </span>
+                    ) : null}
                   </TabsTrigger>
                   <TabsTrigger value="plugins" className="h-9 px-3 text-ui">
                     {creationCopy(locale).plugins}
@@ -595,315 +703,135 @@ export function AgentWorldUnified() {
               </div>
             </header>
 
-            <TabsContent value="agents" className="mt-0">
-              <h2 className="sr-only">{hub.tabs.agents}</h2>
-              <div className="mb-2 flex flex-wrap justify-end gap-1.5">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-8 text-ui text-muted-foreground"
-                  onClick={() => setRemoteAgentsOpen(true)}
-                >
-                  {hub.agents.connectExternal}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-8 rounded-md border-primary/20 bg-primary/5 px-2.5 text-ui text-primary shadow-none hover:bg-primary/10"
-                  onClick={() => setHubSmartTeamOpen(true)}
-                >
-                  <SparklesIcon className="mr-1.5 size-3.5" />
-                  {hub.agents.smartTeam}
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 shrink-0 rounded-md px-2.5 text-ui text-muted-foreground shadow-none"
-                    >
-                      {hub.agents.add}
-                      <ChevronDownIcon className="ml-1 size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
-                    <DropdownMenuItem
-                      onSelect={() => navigate(agentCreationRoute())}
-                    >
-                      <BotIcon className="size-4" />
-                      {hub.agents.createMember}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-
-              <AgentsTab
-                agents={dedupedAgents}
-                filteredAgents={dedupedAgents}
-                loading={loading}
-                loadError={agentsLoadError}
-                activeCategory="all"
-                onCategoryChange={() => undefined}
-                onSelectAgent={handleSelectAgent}
-                onInstallChange={handleInstallChange}
-                onRetry={() => void fetchAgents()}
-                onCreateAgent={() => navigate(agentCreationRoute())}
-                showManagementActions={false}
-                sceneOnly
-              />
-
-              <Dialog
-                open={remoteAgentsOpen}
-                onOpenChange={setRemoteAgentsOpen}
-              >
-                <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
-                  <DialogHeader>
-                    <DialogTitle>{hub.agents.externalTitle}</DialogTitle>
-                    <DialogDescription>
-                      {hub.agents.externalDescription}
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="min-h-0 overflow-y-auto">
-                    <A2AAgentsPanel className="rounded-xl border border-border-subtle" />
-                  </div>
-                </DialogContent>
-              </Dialog>
-
-              <SmartTeamDialog
-                open={hubSmartTeamOpen}
-                onOpenChange={setHubSmartTeamOpen}
-                agents={dedupedAgents}
-                onInstallChange={handleInstallChange}
-              />
-
-              <section
-                aria-labelledby="remote-role-directory-title"
-                className="mt-5 border-t border-border-subtle pt-4"
-              >
-                <div className="mb-3">
-                  <h3
-                    id="remote-role-directory-title"
-                    className="text-sm font-semibold text-foreground"
-                  >
-                    {hub.agents.directory}
-                  </h3>
-                </div>
-                <WorkBuddyCloudStorePanel
-                  digitalEmployeesOnly
-                  embedded
-                  showTypeFilter={false}
-                  showTeamFilter
-                  searchQuery={searchQuery}
-                  onInstalled={() => handleInstallChange()}
-                />
-              </section>
-            </TabsContent>
-
             <TabsContent value="applications" className="mt-0 space-y-4">
               <section aria-labelledby="application-library-title">
                 <h2 id="application-library-title" className="sr-only">
                   {hub.apps.center}
                 </h2>
-                <div className="mb-6">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold">
-                      {hub.apps.heading}
-                    </h3>
-                    <CreateAssetButton kind="app" />
-                  </div>
-                  <PersonalAppsPanel searchQuery={searchQuery} />
-                  {workbenchPackageError ? (
-                    <div
-                      role="alert"
-                      className="mb-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-ui text-muted-foreground"
-                    >
-                      {hub.apps.statusUnread(workbenchPackageError)}
-                      <Button
-                        size="sm"
-                        variant="link"
-                        disabled={workbenchPackageLoading}
-                        onClick={() => void refreshWorkbenchPackages()}
-                      >
-                        {hub.apps.retry}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {matchingApps.length === 0 && (
-                    <p className="py-4 text-sm text-muted-foreground">
-                      {hub.apps.noMatch(searchQuery)}
-                      <button
-                        type="button"
-                        className="ml-2 text-primary underline"
-                        onClick={() => setSearchQuery("")}
-                      >
-                        {hub.apps.clearSearch}
-                      </button>
-                    </p>
-                  )}
-                  <div className="grid gap-x-8 sm:grid-cols-2">
-                    {matchingApps.map((app) => {
-                      const Icon = WORKBENCH_APP_ICONS[app.icon];
-                      const isInSidebar = enabledModuleIdSet.has(app.moduleId);
-                      const isCore = app.delivery === "core";
-                      const packageStatus = app.packageId
-                        ? workbenchPackageStatuses.get(app.packageId)
-                        : undefined;
-                      const isInstalled =
-                        isCore ||
-                        (packageStatus
-                          ? packageStatus.installed
-                          : app.packageId
-                            ? installedWorkbenchPackages.has(app.packageId)
-                            : false);
-                      const isMutating = app.packageId
-                        ? workbenchPackageMutating.has(app.packageId)
-                        : false;
-                      const runtimeStatus = app.runtimePlugin
-                        ? runtimeWorkbenchStatuses.get(app.runtimePlugin)
-                        : undefined;
-                      const lifecycleState =
-                        packageStatus?.lifecycle_state ??
-                        runtimeStatus?.lifecycle_state;
-                      const isBroken =
-                        lifecycleState === "broken" ||
-                        runtimeStatus?.lifecycle_state === "broken";
-                      const isIncompatible =
-                        lifecycleState === "incompatible" ||
-                        runtimeStatus?.lifecycle_state === "incompatible";
-                      const isUpdateAvailable =
-                        lifecycleState === "update_available";
-                      const isRuntimeEnabled = Boolean(
-                        isInstalled &&
-                        !isBroken &&
-                        !isIncompatible &&
-                        (packageStatus?.enabled ?? true) &&
-                        (runtimeStatus?.enabled ?? true),
-                      );
-                      const recoveries = packageStatus?.recoveries ?? [];
-                      const requestInstall = () => {
-                        if (!isInstalled && recoveries.length > 0) {
-                          setRestoreWorkbenchApp(app);
-                          return;
-                        }
-                        void mutateWorkbenchPackage(app, "install");
-                      };
-                      return (
-                        <div
-                          key={app.id}
-                          className="group relative border-b border-border-subtle transition-colors hover:bg-muted/25"
-                        >
-                          <button
-                            type="button"
-                            disabled={isMutating}
-                            onClick={() => {
-                              // Without the admin role the app's own page
-                              // explains its state; nothing to install here.
-                              if (
-                                workbenchPackageError ||
-                                !canManageWorkbenches
-                              ) {
-                                void navigate(app.workspaceRoute);
-                              } else if (isInstalled && isRuntimeEnabled) {
-                                void navigate(app.workspaceRoute);
-                              } else if (
-                                isInstalled &&
-                                !isBroken &&
-                                !isIncompatible
-                              ) {
-                                void mutateWorkbenchPackage(app, "enable");
-                              } else {
-                                requestInstall();
-                              }
-                            }}
-                            className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-20 text-left disabled:cursor-wait"
-                            aria-label={`${app.name} · ${app.description}`}
-                          >
-                            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-foreground ring-1 ring-inset ring-border transition-transform duration-200 group-hover:scale-[1.04]">
-                              <Icon className="size-[18px] stroke-[1.8]" />
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block text-sm font-semibold text-foreground">
-                                {app.name}
-                              </span>
-                              <span className="mt-0.5 block truncate text-ui text-muted-foreground">
-                                {app.description}
-                              </span>
-                              <WorkbenchStatusLine
-                                canManage={canManageWorkbenches}
-                                isBroken={isBroken}
-                                isIncompatible={isIncompatible}
-                                isUpdateAvailable={isUpdateAvailable}
-                                isDisabled={isInstalled && !isRuntimeEnabled}
-                                hasRecoveries={
-                                  !isInstalled && recoveries.length > 0
-                                }
-                              />
-                            </span>
-                          </button>
-                          {isCore ? (
-                            <span className="absolute right-2 top-1/2 -translate-y-1/2 px-2 text-micro font-medium text-muted-foreground">
-                              {hub.apps.builtIn}
-                            </span>
-                          ) : isInstalled ? (
-                            <WorkbenchManageMenu
-                              appName={app.name}
-                              canManage={canManageWorkbenches}
-                              isInSidebar={isInSidebar}
-                              isRuntimeEnabled={isRuntimeEnabled}
-                              isUpdateAvailable={isUpdateAvailable}
-                              needsRepair={isBroken || isIncompatible}
-                              rollbackOperation={
-                                packageStatus?.rollback_available
-                                  ? (packageStatus.rollback_operation ??
-                                    "install")
-                                  : null
-                              }
-                              onToggleSidebar={() =>
-                                setModuleEnabled(
-                                  app.moduleId,
-                                  !isInSidebar,
-                                  activeAgentId,
-                                )
-                              }
-                              onOperation={(operation) =>
-                                void mutateWorkbenchPackage(app, operation)
-                              }
-                              onUninstall={() => {
-                                setUninstallDataPolicy("keep");
-                                setUninstallWorkbenchApp(app);
-                              }}
-                            />
-                          ) : (
-                            <WorkbenchInstallControl
-                              appName={app.name}
-                              canManage={canManageWorkbenches}
-                              isInSidebar={isInSidebar}
-                              hasRecoveries={recoveries.length > 0}
-                              isMutating={isMutating}
-                              disabled={
-                                isMutating ||
-                                workbenchPackageLoading ||
-                                Boolean(workbenchPackageError)
-                              }
-                              statusUnread={Boolean(workbenchPackageError)}
-                              onRemoveFromSidebar={() =>
-                                setModuleEnabled(
-                                  app.moduleId,
-                                  false,
-                                  activeAgentId,
-                                )
-                              }
-                              onInstall={requestInstall}
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <HubAppsFilterBar
+                    value={appsFilter}
+                    counts={appsFilterCounts}
+                    copy={hub.apps}
+                    onChange={setAppsFilter}
+                  />
+                  <CreateAssetButton kind="app" />
                 </div>
-                <OnDemandStoreSections />
+                {appsFilter !== "updatable" ? (
+                  <PersonalAppsPanel searchQuery={searchQuery} />
+                ) : null}
+                {appsFilter !== "updatable" && StandaloneAppsSection ? (
+                  <StandaloneAppsSection searchQuery={searchQuery} />
+                ) : null}
+                {workbenchPackageError ? (
+                  <div
+                    role="alert"
+                    className="mb-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-ui text-muted-foreground"
+                  >
+                    {hub.apps.statusUnread(workbenchPackageError)}
+                    <Button
+                      size="sm"
+                      variant="link"
+                      disabled={workbenchPackageLoading}
+                      onClick={() => void refetchWorkbenchPackages()}
+                    >
+                      {hub.apps.retry}
+                    </Button>
+                  </div>
+                ) : null}
+                <HubWorkbenchSection
+                  rows={filteredWorkbenchRows}
+                  bundledApps={filteredBundledAppRows}
+                  heading={hub.apps.heading}
+                  builtInLabel={hub.apps.builtIn}
+                  updateBadgeLabel={hub.apps.updateBadge}
+                  canManage={canManageWorkbenches}
+                  workbenchPackageLoading={workbenchPackageLoading}
+                  workbenchPackageError={workbenchPackageError}
+                  pluginCopy={pluginCopy}
+                  onNavigate={(route) =>
+                    void navigate(
+                      preserveWorkbenchPresentation(route, location.search),
+                    )
+                  }
+                  onToggleSidebar={(moduleId, next) =>
+                    setModuleEnabled(moduleId, next, activeAgentId)
+                  }
+                  onMutate={(app, operation) =>
+                    void mutateWorkbenchPackage(app, operation)
+                  }
+                  onRestore={(app) => setRestoreWorkbenchApp(app)}
+                  onUninstall={(app) => {
+                    setUninstallDataPolicy("keep");
+                    setUninstallWorkbenchApp(app);
+                  }}
+                  onBundledPluginAction={(pluginId, action) =>
+                    bundledAppMutation.mutate({ id: pluginId, action })
+                  }
+                />
+                <EngineStoreSection
+                  searchQuery={searchQuery}
+                  statusFilter={appsFilter}
+                  hideWhenEmpty
+                />
+                {!hasAnyApplicationMatch &&
+                (normalizedSearch || appsFilter !== "all") ? (
+                  <div
+                    data-testid="hub-apps-empty-state"
+                    className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground"
+                  >
+                    <p>
+                      {normalizedSearch
+                        ? hub.apps.noMatchAny(searchQuery)
+                        : appsFilter === "updatable"
+                          ? hub.apps.noUpdates
+                          : hub.apps.noInstalled}
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                      {normalizedSearch ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              navigateToHubSection("plugins", {
+                                preserveSearch: true,
+                              })
+                            }
+                          >
+                            {hub.apps.searchInPlugins(searchQuery)}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              navigateToHubSection("skills", {
+                                preserveSearch: true,
+                              })
+                            }
+                          >
+                            {hub.apps.searchInSkills(searchQuery)}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setSearchQuery("")}
+                          >
+                            {hub.apps.clearSearch}
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setAppsFilter("all")}
+                        >
+                          {hub.apps.filterAll}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
               </section>
             </TabsContent>
 
@@ -956,7 +884,12 @@ export function AgentWorldUnified() {
             }}
             onSelectAgent={handleSwitchAgent}
             onCreateAgent={() =>
-              navigate(agentCreationRoute({ returnTo: "hud" }))
+              navigate(
+                preserveWorkbenchPresentation(
+                  agentCreationRoute({ returnTo: "hud" }),
+                  location.search,
+                ),
+              )
             }
           />
         </Suspense>

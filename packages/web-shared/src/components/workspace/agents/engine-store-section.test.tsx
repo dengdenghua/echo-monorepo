@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiDelete, apiGet, apiPost } from "@/core/api/request";
+import { apiDelete, apiGet, apiPost, untypedApi } from "@/core/api/request";
 import type * as Request from "@/core/api/request";
 import type { EngineStatus } from "@/core/engines/api";
 import { renderWithProviders } from "@/test/harness";
@@ -14,6 +14,13 @@ vi.mock("@/core/api/request", async (original) => ({
   apiGet: vi.fn(),
   apiPost: vi.fn(),
   apiDelete: vi.fn(),
+  untypedApi: {
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+  },
 }));
 
 function engine(overrides: Partial<EngineStatus> = {}): EngineStatus {
@@ -49,6 +56,7 @@ beforeEach(() => {
   vi.mocked(apiGet).mockReset();
   vi.mocked(apiPost).mockReset();
   vi.mocked(apiDelete).mockReset();
+  vi.mocked(untypedApi.post).mockReset();
 });
 
 describe("EngineStoreSection", () => {
@@ -179,4 +187,121 @@ it("shows waiting tasks and prevents duplicate changes", async () => {
   renderWithProviders(<EngineStoreSection />);
   expect(await screen.findByText(/Waiting for 2 tasks/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Manage Codex" })).toBeNull();
+});
+
+it("prompts update sync badges, triggers /update and check-updates, and formats npm engines cleanly", async () => {
+  const user = userEvent.setup();
+  const readyOutdatedCodex = engine({
+    state: "ready",
+    source: "installed",
+    installed_version: "0.162.0",
+    detected_version: "0.162.0",
+    latest_version: "0.165.0",
+    update_available: true,
+    can_uninstall: true,
+  });
+  const missingGemini = engine({
+    id: "gemini",
+    name: "Gemini CLI",
+    version: "0.1.0",
+    download_size: null,
+    state: "not_installed",
+    latest_version: "0.20.0",
+    update_available: false,
+  });
+  vi.mocked(apiGet).mockResolvedValue({
+    engines: [readyOutdatedCodex, missingGemini],
+    checking_updates: false,
+    updates_checked_at: 1_700_000_000,
+  });
+  vi.mocked(apiPost).mockResolvedValue({
+    ...readyOutdatedCodex,
+    state: "installing",
+  });
+  vi.mocked(untypedApi.post).mockResolvedValue({
+    engines: [readyOutdatedCodex, missingGemini],
+    checking_updates: false,
+    updates_checked_at: 1_700_000_100,
+  });
+
+  const view = renderWithProviders(<EngineStoreSection />);
+  expect(await screen.findByTestId("engine-updates-badge")).toHaveTextContent(
+    "1 update available",
+  );
+  expect(screen.getByTestId("engine-update-badge-codex")).toHaveTextContent(
+    "v0.165.0 available",
+  );
+  expect(screen.getByTestId("engine-codex")).toHaveTextContent(
+    "Update available: v0.165.0 (current v0.162.0)",
+  );
+  expect(screen.getByTestId("engine-gemini")).toHaveTextContent(
+    "Not installed · v0.20.0",
+  );
+  expect(screen.getByTestId("engine-gemini")).not.toHaveTextContent("1 MB");
+
+  await user.click(screen.getByRole("button", { name: "Update Codex" }));
+  expect(apiPost).toHaveBeenCalledWith("/api/engines/{engine_id}/update", {
+    path: { engine_id: "codex" },
+  });
+
+  await user.click(screen.getByTestId("engine-update-all"));
+  expect(apiPost).toHaveBeenCalledTimes(2);
+
+  await user.click(screen.getByTestId("engine-check-updates"));
+  expect(untypedApi.post).toHaveBeenCalledWith("/api/engines/check-updates", {
+    body: { force: true },
+    reason: expect.any(String),
+  });
+
+  view.unmount();
+
+  vi.mocked(apiGet).mockResolvedValue({
+    engines: [
+      engine({
+        id: "codebuddy",
+        name: "CodeBuddy",
+        version: "2.181.0",
+        download_size: null,
+        state: "ready",
+        source: "system",
+        detected_version: "2.181.0",
+        latest_version: "2.181.0",
+        update_available: false,
+      }),
+    ],
+    checking_updates: false,
+    updates_checked_at: 1_700_000_200,
+  });
+  renderWithProviders(<EngineStoreSection />);
+  expect(await screen.findByTestId("engine-synced-badge")).toHaveTextContent(
+    "Up to date",
+  );
+  expect(screen.getByTestId("engine-codebuddy")).toHaveTextContent(
+    "System install · 2.181.0 · Up to date",
+  );
+  view.unmount();
+
+  vi.mocked(apiGet).mockResolvedValue({
+    engines: [readyOutdatedCodex, missingGemini],
+    checking_updates: false,
+    updates_checked_at: 1_700_000_300,
+  });
+  const updatableView = renderWithProviders(
+    <EngineStoreSection statusFilter="updatable" />,
+  );
+  expect(await screen.findByTestId("engine-codex")).toBeVisible();
+  expect(screen.queryByTestId("engine-gemini")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "View Codex details" }));
+  const dialog = await screen.findByTestId("hub-asset-detail-dialog");
+  expect(within(dialog).getByText("Apache-2.0")).toBeVisible();
+  expect(within(dialog).getByText("0.165.0")).toBeVisible();
+  expect(
+    within(dialog).getByRole("link", { name: "Open homepage" }),
+  ).toHaveAttribute("href", "https://github.com/openai/codex");
+  updatableView.unmount();
+
+  renderWithProviders(<EngineStoreSection statusFilter="installed" />);
+  expect(await screen.findByTestId("engine-codex")).toBeVisible();
+  expect(screen.queryByTestId("engine-gemini")).not.toBeInTheDocument();
 });

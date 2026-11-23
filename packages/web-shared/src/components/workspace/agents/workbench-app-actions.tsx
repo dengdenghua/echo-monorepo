@@ -177,13 +177,19 @@ export function WorkbenchManageMenu({
   onOperation: (operation: WorkbenchMenuOperation) => void;
   onUninstall: () => void;
 }) {
-  const copy = hubCopy(useI18n().locale).card;
-  return (
+  const fullCopy = hubCopy(useI18n().locale);
+  const copy = fullCopy.card;
+  const inlineUpdate = isUpdateAvailable && canManage;
+  const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 place-items-center text-muted-foreground opacity-70 transition-colors hover:text-foreground group-hover:opacity-100"
+          className={
+            inlineUpdate
+              ? "grid size-8 place-items-center text-muted-foreground opacity-70 transition-colors hover:text-foreground group-hover:opacity-100"
+              : "absolute right-2 top-1/2 grid size-8 -translate-y-1/2 place-items-center text-muted-foreground opacity-70 transition-colors hover:text-foreground group-hover:opacity-100"
+          }
           aria-label={copy.manageOf(appName)}
           title={copy.manageOf(appName)}
         >
@@ -239,5 +245,20 @@ export function WorkbenchManageMenu({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  if (!inlineUpdate) return menu;
+  return (
+    <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+      <button
+        type="button"
+        aria-label={fullCopy.apps.updateOf(appName)}
+        onClick={() => onOperation("install")}
+        className="flex h-7 items-center gap-1 px-2 text-micro font-medium text-primary transition-colors hover:text-primary/75"
+      >
+        <RefreshCwIcon className="size-3.5" />
+        {fullCopy.apps.updateNow}
+      </button>
+      {menu}
+    </div>
   );
 }

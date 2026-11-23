@@ -287,18 +287,28 @@ def extensions_root() -> Path:
     WorkBuddy connectors live under ``<root>/extensions/workbuddy-connectors``.
     ``resources_root()`` already follows ``ECHO_RESOURCES_DIR`` — the desktop
     build seeds that directory, while a PyInstaller bundle resolves this
-    module's ``parents[3]`` to a temporary extraction directory that carries
-    no ``extensions/`` tree at all. Prefer the resources root when it really
-    has the tree, then the source-tree root next to this package, then the
-    resources root unchanged (so callers see the same miss as before instead
-    of silently resolving into an unrelated directory).
+    module's ancestors to a temporary extraction directory that carries no
+    ``extensions/`` tree at all. Prefer the resources root when it really has
+    the tree, then search source ancestors (handling both standalone
+    ``runtime/platform/process/paths.py`` and ``echo-monorepo``'s
+    ``packages/echo-runtime/runtime/platform/process/paths.py``), then fall back
+    to the resources root unchanged.
     """
     root = resources_root()
-    if (root / "extensions" / "workbuddy-connectors").is_dir():
+    if (
+        (root / "extensions" / "workbuddy-connectors").is_dir()
+        or (root / "extensions" / "workbuddy-experts").is_dir()
+    ):
         return root
-    pkg_root = Path(__file__).resolve().parents[3]
-    if (pkg_root / "extensions" / "workbuddy-connectors").is_dir():
-        return pkg_root
+    here = Path(__file__).resolve()
+    for candidate in here.parents:
+        ext_dir = candidate / "extensions"
+        if (
+            (ext_dir / "workbuddy-connectors").is_dir()
+            or (ext_dir / "workbuddy-experts").is_dir()
+            or (ext_dir / "workbench-apps").is_dir()
+        ):
+            return candidate
     return root
 
 

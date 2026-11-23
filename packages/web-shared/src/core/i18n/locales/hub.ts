@@ -22,6 +22,7 @@ export interface HubCopy {
   search: {
     agents: string;
     skills: string;
+    plugins: string;
     applications: string;
     clear: string;
   };
@@ -43,11 +44,24 @@ export interface HubCopy {
   apps: {
     center: string;
     heading: string;
+    filterLabel: string;
+    filterAll: string;
+    filterInstalled: string;
+    filterUpdatable: string;
     statusUnread: (detail: string) => string;
     retry: string;
     noMatch: (query: string) => string;
+    noMatchAny: (query: string) => string;
+    noInstalled: string;
+    noUpdates: string;
+    searchInPlugins: (query: string) => string;
+    searchInSkills: (query: string) => string;
     clearSearch: string;
     builtIn: string;
+    updateBadge: string;
+    updateNow: string;
+    updateOf: (name: string) => string;
+    updatesTooltip: (count: number) => string;
     installed: (name: string) => string;
     installedRestored: (name: string) => string;
     updated: (name: string) => string;
@@ -67,6 +81,23 @@ export interface HubCopy {
     featured: string;
     all: string;
     installed: string;
+    accountFreeHint: string;
+  };
+  detail: {
+    version: string;
+    latestVersion: string;
+    source: string;
+    license: string;
+    author: string;
+    status: string;
+    capabilities: string;
+    noCapabilities: string;
+    dependencies: string;
+    openHomepage: string;
+    close: string;
+    errorDetail: string;
+    rollbackAvailable: string;
+    activeTasks: string;
   };
   restore: {
     title: (name: string) => string;
@@ -126,6 +157,7 @@ const zhCN: HubCopy = {
   search: {
     agents: "搜索智能体…",
     skills: "搜索技能名称、用途或标签…",
+    plugins: "搜索插件…",
     applications: "搜索应用…",
     clear: "清空搜索",
   },
@@ -168,11 +200,24 @@ const zhCN: HubCopy = {
   apps: {
     center: "应用中心",
     heading: "应用",
+    filterLabel: "按状态筛选",
+    filterAll: "全部",
+    filterInstalled: "已安装",
+    filterUpdatable: "可更新",
     statusUnread: (detail) => `应用安装状态未读取：${detail}`,
     retry: "重试",
     noMatch: (query) => `没有与“${query}”匹配的应用。`,
+    noMatchAny: (query) => `未找到与“${query}”匹配的应用或执行引擎。`,
+    noInstalled: "暂无已安装的应用或执行引擎。",
+    noUpdates: "当前所有应用和执行引擎均已是最新。",
+    searchInPlugins: (query) => `在「插件」中搜索“${query}”`,
+    searchInSkills: (query) => `在「技能」中搜索“${query}”`,
     clearSearch: "清除搜索",
     builtIn: "内置",
+    updateBadge: "有更新",
+    updateNow: "更新",
+    updateOf: (name) => `更新${name}`,
+    updatesTooltip: (count) => `${count} 个可更新`,
     installed: (name) => `${name}已安装`,
     installedRestored: (name) => `${name}已安装，作品已恢复`,
     updated: (name) => `${name}已更新`,
@@ -192,6 +237,24 @@ const zhCN: HubCopy = {
     featured: "推荐",
     all: "全部",
     installed: "已安装",
+    accountFreeHint:
+      "当前为免账号模式：下方云端连接器与 MCP 目录需登录后查看，上方的本地内置插件可正常安装和使用。",
+  },
+  detail: {
+    version: "当前版本",
+    latestVersion: "官方最新版",
+    source: "安装来源",
+    license: "开源协议",
+    author: "提供方",
+    status: "当前状态",
+    capabilities: "提供能力",
+    noCapabilities: "该扩展暂无单独声明的子能力条目。",
+    dependencies: "依赖插件",
+    openHomepage: "访问官方主页",
+    close: "关闭",
+    errorDetail: "诊断详情",
+    rollbackAvailable: "支持回退至上一个版本",
+    activeTasks: "当前运行任务数",
   },
   restore: {
     title: (name) => `恢复${name}作品`,
@@ -253,6 +316,7 @@ const enUS: HubCopy = {
   search: {
     agents: "Search agents…",
     skills: "Search skills by name, purpose or tag…",
+    plugins: "Search plugins…",
     applications: "Search apps…",
     clear: "Clear search",
   },
@@ -300,11 +364,25 @@ const enUS: HubCopy = {
   apps: {
     center: "App center",
     heading: "Apps",
+    filterLabel: "Filter by status",
+    filterAll: "All",
+    filterInstalled: "Installed",
+    filterUpdatable: "Updates",
     statusUnread: (detail) => `App install status could not be read: ${detail}`,
     retry: "Retry",
     noMatch: (query) => `No apps match “${query}”.`,
+    noMatchAny: (query) => `No apps or execution engines match “${query}”.`,
+    noInstalled: "No installed apps or execution engines yet.",
+    noUpdates: "All apps and execution engines are up to date.",
+    searchInPlugins: (query) => `Search “${query}” in Plugins`,
+    searchInSkills: (query) => `Search “${query}” in Skills`,
     clearSearch: "Clear search",
     builtIn: "Built in",
+    updateBadge: "Update",
+    updateNow: "Update",
+    updateOf: (name) => `Update ${name}`,
+    updatesTooltip: (count) =>
+      `${count} update${count === 1 ? "" : "s"} available`,
     installed: (name) => `${name} installed`,
     installedRestored: (name) => `${name} installed and its work restored`,
     updated: (name) => `${name} updated`,
@@ -326,6 +404,24 @@ const enUS: HubCopy = {
     featured: "Featured",
     all: "All",
     installed: "Installed",
+    accountFreeHint:
+      "Account-free mode: sign in to browse cloud connectors and MCP directories; local built-in plugins above remain fully available.",
+  },
+  detail: {
+    version: "Current version",
+    latestVersion: "Latest official",
+    source: "Source",
+    license: "License",
+    author: "Author",
+    status: "Status",
+    capabilities: "Capabilities",
+    noCapabilities: "No additional sub-capabilities declared.",
+    dependencies: "Dependencies",
+    openHomepage: "Open homepage",
+    close: "Close",
+    errorDetail: "Diagnostic details",
+    rollbackAvailable: "Rollback available",
+    activeTasks: "Active tasks",
   },
   restore: {
     title: (name) => `Restore ${name} work`,
@@ -389,6 +485,7 @@ const jaJP: HubCopy = {
   search: {
     agents: "エージェントを検索…",
     skills: "スキル名・用途・タグで検索…",
+    plugins: "プラグインを検索…",
     applications: "アプリを検索…",
     clear: "検索をクリア",
   },
@@ -436,12 +533,26 @@ const jaJP: HubCopy = {
   apps: {
     center: "アプリセンター",
     heading: "アプリ",
+    filterLabel: "ステータスで絞り込み",
+    filterAll: "すべて",
+    filterInstalled: "インストール済み",
+    filterUpdatable: "更新あり",
     statusUnread: (detail) =>
       `アプリのインストール状態を読み込めません：${detail}`,
     retry: "再試行",
     noMatch: (query) => `「${query}」に一致するアプリはありません。`,
+    noMatchAny: (query) =>
+      `「${query}」に一致するアプリまたは実行エンジンはありません。`,
+    noInstalled: "インストール済みのアプリや実行エンジンはまだありません。",
+    noUpdates: "すべてのアプリと実行エンジンは最新です。",
+    searchInPlugins: (query) => `「プラグイン」で「${query}」を検索`,
+    searchInSkills: (query) => `「スキル」で「${query}」を検索`,
     clearSearch: "検索をクリア",
     builtIn: "内蔵",
+    updateBadge: "更新あり",
+    updateNow: "更新",
+    updateOf: (name) => `${name} を更新`,
+    updatesTooltip: (count) => `${count} 件の更新あり`,
     installed: (name) => `${name} をインストールしました`,
     installedRestored: (name) => `${name} をインストールし、作品を復元しました`,
     updated: (name) => `${name} を更新しました`,
@@ -465,6 +576,24 @@ const jaJP: HubCopy = {
     featured: "おすすめ",
     all: "すべて",
     installed: "インストール済み",
+    accountFreeHint:
+      "アカウント不要モード：クラウドのコネクタや MCP 一覧を見るにはログインしてください。上のローカル内蔵プラグインは引き続き利用できます。",
+  },
+  detail: {
+    version: "現在のバージョン",
+    latestVersion: "公式最新版",
+    source: "ソース",
+    license: "ライセンス",
+    author: "提供元",
+    status: "ステータス",
+    capabilities: "機能一覧",
+    noCapabilities: "個別の機能項目は宣言されていません。",
+    dependencies: "依存プラグイン",
+    openHomepage: "公式サイトを開く",
+    close: "閉じる",
+    errorDetail: "診断詳細",
+    rollbackAvailable: "前バージョンへのロールバック対応",
+    activeTasks: "実行中タスク",
   },
   restore: {
     title: (name) => `${name} の作品を復元`,
@@ -528,6 +657,7 @@ const koKR: HubCopy = {
   search: {
     agents: "에이전트 검색…",
     skills: "스킬 이름, 용도 또는 태그로 검색…",
+    plugins: "플러그인 검색…",
     applications: "앱 검색…",
     clear: "검색 지우기",
   },
@@ -575,11 +705,25 @@ const koKR: HubCopy = {
   apps: {
     center: "앱 센터",
     heading: "앱",
+    filterLabel: "상태별 필터",
+    filterAll: "전체",
+    filterInstalled: "설치됨",
+    filterUpdatable: "업데이트",
     statusUnread: (detail) => `앱 설치 상태를 읽을 수 없습니다: ${detail}`,
     retry: "다시 시도",
     noMatch: (query) => `“${query}”와(과) 일치하는 앱이 없습니다.`,
+    noMatchAny: (query) =>
+      `“${query}”와(과) 일치하는 앱 또는 실행 엔진이 없습니다.`,
+    noInstalled: "설치된 앱이나 실행 엔진이 아직 없습니다.",
+    noUpdates: "모든 앱과 실행 엔진이 최신 상태입니다.",
+    searchInPlugins: (query) => `플러그인에서 “${query}” 검색`,
+    searchInSkills: (query) => `스킬에서 “${query}” 검색`,
     clearSearch: "검색 지우기",
     builtIn: "기본 제공",
+    updateBadge: "업데이트",
+    updateNow: "업데이트",
+    updateOf: (name) => `${name} 업데이트`,
+    updatesTooltip: (count) => `업데이트 ${count}개`,
     installed: (name) => `${name} 설치됨`,
     installedRestored: (name) => `${name} 설치 및 작업물 복원 완료`,
     updated: (name) => `${name} 업데이트됨`,
@@ -601,6 +745,24 @@ const koKR: HubCopy = {
     featured: "추천",
     all: "전체",
     installed: "설치됨",
+    accountFreeHint:
+      "계정 없는 모드입니다. 클라우드 커넥터와 MCP 목록을 보려면 로그인하세요. 위의 로컬 내장 플러그인은 계속 사용할 수 있습니다.",
+  },
+  detail: {
+    version: "현재 버전",
+    latestVersion: "공식 최신 버전",
+    source: "설치 출처",
+    license: "라이선스",
+    author: "제공자",
+    status: "상태",
+    capabilities: "제공 기능",
+    noCapabilities: "별도로 선언된 하위 기능이 없습니다.",
+    dependencies: "의존 플러그인",
+    openHomepage: "공식 페이지 열기",
+    close: "닫기",
+    errorDetail: "진단 상세",
+    rollbackAvailable: "이전 버전으로 롤백 가능",
+    activeTasks: "실행 중인 작업",
   },
   restore: {
     title: (name) => `${name} 작업물 복원`,

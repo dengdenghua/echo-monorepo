@@ -4,6 +4,7 @@ import { CreateAssetButton } from "@/components/store/create-asset-button";
 import type { HubCopy } from "@/core/i18n/locales/hub";
 import { cn } from "@/lib/utils";
 import type { HubApplicationView } from "./hub-routes";
+import { PluginStoreSection } from "./plugin-store-section";
 
 type PluginsCopy = HubCopy["plugins"];
 
@@ -73,6 +74,10 @@ export function AgentWorldPluginsTab({
             ))}
           </div>
         </div>
+        <PluginStoreSection
+          searchQuery={searchQuery}
+          installedOnly={view === "installed"}
+        />
         <CapabilityMarketPanel
           searchQuery={searchQuery}
           view={view}

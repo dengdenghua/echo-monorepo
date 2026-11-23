@@ -7,6 +7,7 @@
  * only the instance admin is offered the actions, like engines and
  * workbench packages.
  */
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   DownloadIcon,
@@ -38,24 +39,76 @@ import {
 } from "@/core/plugins/api";
 import { useHubPlugins } from "@/core/plugins/hooks";
 import type { HubPluginInfo } from "@/core/plugins/types";
+import { KNOWLEDGE_STATUS_QUERY_KEY } from "@/core/storage/use-knowledge-status";
 import {
   useCanManageWorkbenches,
   workbenchActionErrorMessage,
 } from "@/core/workbench/workbench-permissions";
 
 import { EngineStoreSection } from "./engine-store-section";
+import {
+  HubAssetDetailDialog,
+  type HubDetailAsset,
+} from "./hub-asset-detail-dialog";
 
 const ACTION_BUTTON =
   "absolute right-2 top-1/2 flex h-7 -translate-y-1/2 items-center gap-1 px-2 text-micro font-medium";
 
 // Retired store entries remain manageable for existing installations.
-const RETIRED_STORE_PLUGINS = new Set([
+export const RETIRED_STORE_PLUGINS: ReadonlySet<string> = new Set([
   "mx2025_viewer",
   "paper_trading_replica",
   "whale_eye",
 ]);
 
-function pluginTitle(plugin: HubPluginInfo, copy: PluginStoreCopy): string {
+/** Bundled plugins surfaced as full-featured applications in HUB →「应用」rather than Plugins. */
+export const HUB_APPLICATION_PLUGIN_IDS: ReadonlySet<string> = new Set([
+  "knowledge_storage",
+]);
+
+/** Filter optional store plugins consistently across HUB and TV Settings. */
+export function filterStorePlugins(
+  plugins: readonly HubPluginInfo[],
+  {
+    excludeIds = HUB_APPLICATION_PLUGIN_IDS,
+    installedOnly = false,
+    searchQuery = "",
+    copy,
+  }: {
+    excludeIds?: ReadonlySet<string>;
+    installedOnly?: boolean;
+    searchQuery?: string;
+    copy?: PluginStoreCopy;
+  } = {},
+): HubPluginInfo[] {
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  return plugins
+    .filter((plugin) => {
+      if (excludeIds.has(plugin.id)) return false;
+      if (
+        !(
+          plugin.optional === true &&
+          !(plugin.installed === false && RETIRED_STORE_PLUGINS.has(plugin.id))
+        )
+      ) {
+        return false;
+      }
+      if (installedOnly && plugin.installed === false) return false;
+      if (!normalizedQuery) return true;
+      const title = copy ? pluginTitle(plugin, copy) : plugin.display_name || plugin.name || plugin.id;
+      const description =
+        copy?.plugins[plugin.id]?.description || plugin.description || "";
+      return `${plugin.id} ${plugin.name} ${title} ${description}`
+        .toLowerCase()
+        .includes(normalizedQuery);
+    })
+    .sort((a, b) => Number(b.installed !== false) - Number(a.installed !== false));
+}
+
+export function pluginTitle(
+  plugin: HubPluginInfo,
+  copy: PluginStoreCopy,
+): string {
   return (
     copy.plugins[plugin.id]?.name ||
     plugin.display_name ||
@@ -64,7 +117,7 @@ function pluginTitle(plugin: HubPluginInfo, copy: PluginStoreCopy): string {
   );
 }
 
-function pluginStatus(
+export function pluginStatus(
   plugin: HubPluginInfo,
   copy: PluginStoreCopy,
 ): { text: string; tone: "muted" | "destructive" } {
@@ -84,22 +137,30 @@ function PluginRow({
   canManage,
   pending,
   onAction,
+  onInspect,
 }: {
   plugin: HubPluginInfo;
   copy: PluginStoreCopy;
   canManage: boolean;
   pending: boolean;
   onAction: (action: HubLifecycleAction) => void;
+  onInspect: () => void;
 }) {
   const title = pluginTitle(plugin, copy);
   const status = pluginStatus(plugin, copy);
+  const description = copy.plugins[plugin.id]?.description || plugin.description;
   const installed = plugin.installed !== false;
   return (
     <div
       className="group relative border-b border-border-subtle transition-colors hover:bg-muted/25"
       data-testid={`optional-plugin-${plugin.id}`}
     >
-      <div className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-24 text-left">
+      <button
+        type="button"
+        onClick={onInspect}
+        aria-label={copy.viewDetails(title)}
+        className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-24 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
         <EchoEntityIcon
           id={plugin.id}
           name={title}
@@ -110,8 +171,11 @@ function PluginRow({
           <span className="block text-sm font-semibold text-foreground">
             {title}
           </span>
-          <span className="mt-0.5 block truncate text-ui text-muted-foreground">
-            {copy.plugins[plugin.id]?.description || plugin.description}
+          <span
+            title={description}
+            className="mt-0.5 block truncate text-ui text-muted-foreground"
+          >
+            {description}
           </span>
           <span
             role={status.tone === "destructive" ? "alert" : undefined}
@@ -124,7 +188,7 @@ function PluginRow({
             {status.text}
           </span>
         </span>
-      </div>
+      </button>
       {pending ? (
         <span className={ACTION_BUTTON}>
           <Loader2Icon className="size-4 animate-spin text-primary" />
@@ -184,12 +248,21 @@ function PluginRow({
   );
 }
 
-export function PluginStoreSection() {
+export function PluginStoreSection({
+  searchQuery = "",
+  installedOnly = false,
+  excludeIds = HUB_APPLICATION_PLUGIN_IDS,
+}: {
+  searchQuery?: string;
+  installedOnly?: boolean;
+  excludeIds?: ReadonlySet<string>;
+} = {}) {
   const { locale } = useI18n();
   const copy = pluginStoreCopy(locale);
   const canManage = useCanManageWorkbenches();
   const client = useQueryClient();
   const { plugins, error } = useHubPlugins();
+  const [inspectingId, setInspectingId] = useState<string | null>(null);
   const mutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: HubLifecycleAction }) =>
       hubChangeLifecycle(id, action),
@@ -200,14 +273,38 @@ export function PluginStoreSection() {
       }
     },
     onError: (failure) => toast.error(workbenchActionErrorMessage(failure)),
-    onSettled: () => client.invalidateQueries({ queryKey: ["plugins", "hub"] }),
+    onSettled: (_result, _error, { id }) => {
+      void client.invalidateQueries({ queryKey: ["plugins", "hub"] });
+      if (id === "knowledge_storage") {
+        void client.invalidateQueries({ queryKey: KNOWLEDGE_STATUS_QUERY_KEY });
+      }
+    },
   });
-  const optional = plugins.filter(
-    (plugin) =>
-      plugin.optional === true &&
-      !(plugin.installed === false && RETIRED_STORE_PLUGINS.has(plugin.id)),
-  );
+  const optional = filterStorePlugins(plugins, {
+    excludeIds,
+    installedOnly,
+    searchQuery,
+    copy,
+  });
   if (!error && optional.length === 0) return null;
+  const inspectingPlugin = inspectingId
+    ? plugins.find((entry) => entry.id === inspectingId) ?? null
+    : null;
+  const detailAsset: HubDetailAsset | null = inspectingPlugin
+    ? {
+        kind: "plugin",
+        plugin: inspectingPlugin,
+        title: pluginTitle(inspectingPlugin, copy),
+        description:
+          copy.plugins[inspectingPlugin.id]?.description ||
+          inspectingPlugin.description,
+        statusText: pluginStatus(inspectingPlugin, copy).text,
+        canManage,
+        pending:
+          mutation.isPending && mutation.variables?.id === inspectingPlugin.id,
+        onAction: (action) => mutation.mutate({ id: inspectingPlugin.id, action }),
+      }
+    : null;
   return (
     <div className="mb-6" data-testid="plugin-store">
       <h3 className="mb-1 text-sm font-semibold">{copy.sectionTitle}</h3>
@@ -228,19 +325,31 @@ export function PluginStoreSection() {
             canManage={canManage}
             pending={mutation.isPending && mutation.variables?.id === plugin.id}
             onAction={(action) => mutation.mutate({ id: plugin.id, action })}
+            onInspect={() => setInspectingId(plugin.id)}
           />
         ))}
       </div>
+      <HubAssetDetailDialog
+        asset={detailAsset}
+        open={Boolean(detailAsset)}
+        onOpenChange={(open) => {
+          if (!open) setInspectingId(null);
+        }}
+      />
     </div>
   );
 }
 
 /** The HUB 应用 groups whose items are installed on demand. */
-export function OnDemandStoreSections() {
+export function OnDemandStoreSections({
+  searchQuery = "",
+}: {
+  searchQuery?: string;
+} = {}) {
   return (
     <>
-      <EngineStoreSection />
-      <PluginStoreSection />
+      <EngineStoreSection searchQuery={searchQuery} />
+      <PluginStoreSection searchQuery={searchQuery} />
     </>
   );
 }

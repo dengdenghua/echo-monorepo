@@ -113,4 +113,97 @@ describe("PluginStoreSection", () => {
     await waitFor(() => expect(api.hubListPlugins).toHaveBeenCalled());
     expect(screen.queryByTestId("plugin-store")).not.toBeInTheDocument();
   });
+
+  it("filters on-demand plugins by searchQuery and hides when none match", async () => {
+    api.hubListPlugins.mockResolvedValue([
+      plugin({ id: "clip_studio", name: "AI 剪辑工坊" }),
+      plugin({ id: "github", name: "github" }),
+    ]);
+
+    const { rerender } = renderWithProviders(
+      <PluginStoreSection searchQuery="剪辑" />,
+      { locale: "zh-CN" },
+    );
+
+    expect(
+      await screen.findByTestId("optional-plugin-clip_studio"),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId("optional-plugin-github"),
+    ).not.toBeInTheDocument();
+
+    rerender(<PluginStoreSection searchQuery="nomatch-plugin-xyz" />);
+    await waitFor(() =>
+      expect(screen.queryByTestId("plugin-store")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("sorts installed plugins first, supports installedOnly, and opens the detail dialog", async () => {
+    const user = userEvent.setup();
+    api.hubListPlugins.mockResolvedValue([
+      plugin({ id: "github", name: "GitHub", installed: false }),
+      plugin({
+        id: "clip_studio",
+        name: "AI 剪辑工坊",
+        installed: true,
+        enabled: true,
+        loaded: true,
+        capabilities: [
+          {
+            type: "skill",
+            name: "video-cut",
+            description: "Cut multi-track videos",
+          },
+        ],
+      }),
+    ]);
+
+    const view = renderWithProviders(<PluginStoreSection />, { locale: "zh-CN" });
+    const rows = await screen.findAllByTestId(/^optional-plugin-/);
+    expect(rows.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "optional-plugin-clip_studio",
+      "optional-plugin-github",
+    ]);
+
+    await user.click(
+      screen.getByRole("button", { name: "查看AI 剪辑工坊详情" }),
+    );
+    const dialog = await screen.findByTestId("hub-asset-detail-dialog");
+    expect(within(dialog).getByText("video-cut")).toBeVisible();
+    expect(within(dialog).getByText("Cut multi-track videos")).toBeVisible();
+    await user.click(within(dialog).getAllByRole("button", { name: "关闭" })[0]!);
+    view.unmount();
+
+    renderWithProviders(<PluginStoreSection installedOnly />, {
+      locale: "zh-CN",
+    });
+    expect(
+      await screen.findByTestId("optional-plugin-clip_studio"),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId("optional-plugin-github"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("excludes bundled application plugins such as knowledge_storage from the Plugins list by default", async () => {
+    api.hubListPlugins.mockResolvedValue([
+      plugin({
+        id: "knowledge_storage",
+        name: "知识库",
+        display_name: "知识库",
+        optional: true,
+        installed: false,
+      }),
+      plugin({ id: "clip_studio", name: "AI 剪辑工坊", optional: true }),
+    ]);
+
+    renderWithProviders(<PluginStoreSection />, { locale: "zh-CN" });
+
+    expect(
+      await screen.findByTestId("optional-plugin-clip_studio"),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId("optional-plugin-knowledge_storage"),
+    ).not.toBeInTheDocument();
+  });
 });
