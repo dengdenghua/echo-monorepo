@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const ALLOWED_ASSET_RE = /^\/companion-assets\/([a-z0-9_-]+\.(?:png|webp|js))(?:\?.*)?$/i;
+const ALLOWED_ASSET_RE = /^\/companion-assets\/([a-z0-9_-]+\.(?:png|webp|gif|js))(?:\?.*)?$/i;
 
 const MIME_TYPES = {
   ".png": "image/png",
   ".webp": "image/webp",
+  ".gif": "image/gif",
   ".js": "application/javascript; charset=utf-8",
 };
 
@@ -52,7 +53,7 @@ export function createCompanionAssetsPlugin({ assetsDir }) {
       fs.mkdirSync(targetDir, { recursive: true });
       for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
         if (!entry.isFile()) continue;
-        if (!/\.(png|webp)$/i.test(entry.name)) continue;
+        if (!/\.(png|webp|gif)$/i.test(entry.name)) continue;
         fs.copyFileSync(
           path.join(assetsDir, entry.name),
           path.join(targetDir, entry.name),

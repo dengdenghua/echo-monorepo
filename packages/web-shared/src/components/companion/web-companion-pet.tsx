@@ -82,6 +82,14 @@ const HIDDEN_STORAGE_KEY = "echo:web-companion:hidden";
 const PET_WIDTH = 136;
 const PET_HEIGHT = 152;
 
+function expandRuns(runs: ReadonlyArray<readonly [number, number]>): number[] {
+  const out: number[] = [];
+  for (const [tile, count] of runs) {
+    for (let i = 0; i < count; i += 1) out.push(tile);
+  }
+  return out;
+}
+
 const CLIPS: Record<string, ClipSpec> = {
   idle: {
     file: "idle.webp",
@@ -89,11 +97,10 @@ const CLIPS: Record<string, ClipSpec> = {
     columns: 4,
     size: 320,
     loop: true,
-    sequence: [
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6,
-      3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    ],
+    sequence: expandRuns([
+      [0, 14], [1, 6], [2, 10], [0, 8], [4, 3], [0, 7],
+      [3, 10], [7, 6], [8, 6], [9, 8], [8, 6], [6, 6], [0, 6],
+    ]),
   },
   think: {
     file: "think.webp",
@@ -101,10 +108,7 @@ const CLIPS: Record<string, ClipSpec> = {
     columns: 3,
     size: 320,
     loop: true,
-    sequence: [
-      0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
-      4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1,
-    ],
+    sequence: expandRuns([[0, 14], [1, 8], [3, 12], [0, 10], [4, 12], [5, 8], [2, 8]]),
   },
   work: {
     file: "work.webp",
@@ -112,10 +116,7 @@ const CLIPS: Record<string, ClipSpec> = {
     columns: 3,
     size: 320,
     loop: true,
-    sequence: [
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-      3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-    ],
+    sequence: expandRuns([[0, 12], [1, 10], [2, 12], [3, 12], [4, 12], [2, 8], [5, 6]]),
   },
   wait: {
     file: "think.webp",
@@ -131,10 +132,7 @@ const CLIPS: Record<string, ClipSpec> = {
     columns: 3,
     size: 320,
     loop: false,
-    sequence: [
-      0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2,
-      3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5,
-    ],
+    sequence: expandRuns([[0, 6], [1, 6], [2, 10], [3, 8], [4, 10], [5, 8]]),
   },
   greet: {
     file: "idle.webp",
@@ -142,10 +140,7 @@ const CLIPS: Record<string, ClipSpec> = {
     columns: 4,
     size: 320,
     loop: false,
-    sequence: [
-      0, 0, 0, 0, 0, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 8, 8, 8, 8,
-      8, 10, 10, 10, 10, 10, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6, 0, 0, 0, 0, 0, 0, 0, 0,
-    ],
+    sequence: expandRuns([[0, 4], [7, 5], [8, 6], [9, 8], [10, 6], [9, 7], [7, 6], [0, 6]]),
   },
 };
 
