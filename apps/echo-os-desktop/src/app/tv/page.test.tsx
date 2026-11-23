@@ -139,7 +139,6 @@ it.each([
   ["壁纸", "画面与操作"],
   ["声音与设备", "声音与设备"],
   ["媒体来源", "资料来源"],
-  ["插件中心", "插件"],
 ])("opens the %s shortcut directly in its detail page", (label, heading) => {
   renderWithProviders(<TVPage />);
   const tile = screen.getByRole("button", { name: label, exact: true });
@@ -1053,4 +1052,30 @@ it("shows 10-foot remote quick-intent pills and live background task status in E
   ).toHaveValue("总结最近新增的家庭照片");
   await waitFor(() => expect(sendButton).toBeEnabled());
   expect(sendButton).toHaveFocus();
+});
+
+it("opens the full-screen TV plugin market from home and header and returns cleanly on Escape", () => {
+  renderWithProviders(<TVPage />);
+  expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
+
+  fireEvent.click(screen.getByRole("button", { name: "插件中心", exact: true }));
+  expect(
+    screen.getByRole("heading", { name: "插件市场", level: 1 }),
+  ).toBeVisible();
+  expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
+
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  fireEvent.keyUp(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  expect(screen.queryByRole("heading", { name: "插件市场", level: 1 })).toBeNull();
+  expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
+
+  fireEvent.click(screen.getByRole("button", { name: "插件市场", exact: true }));
+  expect(
+    screen.getByRole("heading", { name: "插件市场", level: 1 }),
+  ).toBeVisible();
+  expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
 });

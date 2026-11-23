@@ -17,6 +17,7 @@ import {
   Library,
   Monitor,
   Play,
+  Puzzle,
   RefreshCw,
   Search,
   Settings,
@@ -44,6 +45,7 @@ import {
 import { TVComputer } from "./computer";
 import { TVAgentPanel } from "./agent-panel";
 import { TVPlayer, timeLabel, type TVMedia } from "./player";
+import { TVPluginStore } from "./plugin-store";
 import { bindRemoteInput } from "./remote-input";
 import { useTVFocus } from "./use-tv-focus";
 import { useTVCompanion } from "./use-tv-companion";
@@ -64,11 +66,12 @@ import "./atv.css";
 import "./glass.css";
 import "./home.css";
 
-type TVSection = "home" | "library" | "apps" | "search";
+type TVSection = "home" | "library" | "apps" | "plugins" | "search";
 const navigation = [
   { id: "home", title: "首页", icon: Home },
   { id: "library", title: "影视库", icon: Film },
   { id: "apps", title: "应用", icon: Grid2X2 },
+  { id: "plugins", title: "插件市场", icon: Puzzle },
   { id: "search", title: "搜索", icon: Search },
 ] as const;
 
@@ -440,6 +443,22 @@ function TVWorkspace({ actor }: { actor: string }) {
     setControls(true);
   };
   const manageSources = () => openSettings("sources");
+  const openPluginStore = () => {
+    closeAgent();
+    setControls(false);
+    setLibraryFilter("all");
+    setQuery("");
+    setResumeMessage("");
+    setReturnToDesktop(false);
+    setSection("plugins");
+  };
+  const openDesktopPlugins = () => {
+    if (!osProfile.isInstalled("desktop-env")) {
+      setPendingComponent("desktop-env");
+      return;
+    }
+    navigate("/workspace/agents?tab=applications&view=all");
+  };
   const openAgent = (prompt = "") => {
     selectThread(null);
     setAgentPrompt(prompt);
@@ -484,6 +503,7 @@ function TVWorkspace({ actor }: { actor: string }) {
       setReturnToDesktop(false);
       setSection("search");
     } else if (shortcut === "file") fileInput.current?.click();
+    else if (shortcut === "plugins") openPluginStore();
     else openSettings(shortcut === "wallpaper" ? "general" : shortcut, true);
   };
   const history = useMemo<TVShelfItem[]>(
@@ -647,6 +667,18 @@ function TVWorkspace({ actor }: { actor: string }) {
                 minute: "2-digit",
               })}
             </time>
+            {section === "home" && (
+              <button
+                data-tv-focus
+                className="tv-switch-mode"
+                aria-label="插件市场"
+                title="插件市场"
+                onClick={openPluginStore}
+              >
+                <Puzzle />
+                <span className="tv-mode-label">插件市场</span>
+              </button>
+            )}
             <button
               data-tv-focus
               className="tv-switch-mode"
@@ -849,14 +881,14 @@ function TVWorkspace({ actor }: { actor: string }) {
                 <button
                   data-tv-focus
                   className="tv-app-card"
-                  onClick={() => openSettings("plugins")}
+                  onClick={openPluginStore}
                 >
                   <span className="tv-app-card-icon" aria-hidden="true">
                     <EchoAppIcon icon="puzzle" variant="square" />
                   </span>
                   <div>
                     <strong>插件中心</strong>
-                    <small>管理插件启停与配置</small>
+                    <small>浏览 174+ 插件市场，一键安装与管理</small>
                   </div>
                 </button>
                 <button
@@ -900,6 +932,9 @@ function TVWorkspace({ actor }: { actor: string }) {
                 </button>
               </div>
             </section>
+          )}
+          {section === "plugins" && (
+            <TVPluginStore onOpenWorkbenchHub={openDesktopPlugins} />
           )}
         </main>
         <input
@@ -983,6 +1018,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           initialSection={settingsSection}
           direct={directSettings}
           onClose={() => setControls(false)}
+          onOpenPluginStore={openPluginStore}
         />
       )}
       {agent && (

@@ -309,10 +309,12 @@ export function TVSettings({
   onClose,
   initialSection = "general",
   direct = false,
+  onOpenPluginStore,
 }: {
   onClose: () => void;
   initialSection?: TVSettingsSection;
   direct?: boolean;
+  onOpenPluginStore?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useTVDialogFocus(root);
@@ -577,7 +579,9 @@ export function TVSettings({
             )}
             {section === "models" && <TVModelSettings />}
             {section === "sources" && <TVLibrarySettings />}
-            {section === "plugins" && <TVPluginSettings />}
+            {section === "plugins" && (
+              <TVPluginSettings onOpenStore={onOpenPluginStore} />
+            )}
             {section === "device" && <TVDeviceSettings />}
           </div>
         </div>
