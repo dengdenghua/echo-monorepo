@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   ChevronRight,
@@ -9,7 +9,31 @@ import {
   Volume2,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { readDesktopWallpaperUrl } from "@/appliance/use-desktop-appearance";
+import {
+  readDesktopWallpaperLabel,
+  readDesktopWallpaperUrl,
+} from "@/appliance/use-desktop-appearance";
+import {
+  COMPANION_HIDDEN_KEY,
+  COMPANION_PREFS_EVENT,
+  type CompanionPrefsDetail,
+  hasElectronCompanionBridge,
+  isWebCompanionVisible,
+  readElectronCompanionEnabled,
+  refreshElectronCompanion,
+  resetWebCompanionPositions,
+  setElectronCompanionEnabled,
+  setWebCompanionVisible,
+} from "@/components/companion/companion-preferences";
+import { readCachedDefaultShellMode } from "@/core/appliance/profile";
+import { I18nContext } from "@/core/i18n/context";
+import type { Locale } from "@/core/i18n/locale";
+import {
+  SHELL_MODE_CHANGED_EVENT,
+  chooseShellMode,
+  readEffectiveShellMode,
+  type ShellMode,
+} from "@/core/router/shell-mode";
 import { useTVDialogFocus } from "./use-tv-focus";
 import { TVModelSettings } from "./model-settings";
 import { TVLibrarySettings } from "./library-settings";
@@ -21,6 +45,28 @@ import {
   DEFAULT_TV_WALLPAPER,
 } from "@/core/tv/preferences";
 import { useTVAction, TVConfirm } from "./settings-shared";
+
+const TV_LANGUAGE_OPTIONS: Array<{ value: Locale; label: string }> = [
+  { value: "zh-CN", label: "简体中文" },
+  { value: "en-US", label: "English" },
+  { value: "ja-JP", label: "日本語" },
+  { value: "ko-KR", label: "한국어" },
+];
+
+export function detectHostPlatformLabel(infoPlatform?: string): string {
+  const raw =
+    infoPlatform?.trim() ||
+    (typeof window !== "undefined" ? window.echo?.platform : undefined);
+  if (raw === "win32" || /^windows$/i.test(raw || "")) return "Windows";
+  if (raw === "darwin" || /^(mac|darwin|macos)$/i.test(raw || "")) return "macOS";
+  if (raw === "linux" || /^linux$/i.test(raw || "")) return "Linux";
+  if (raw) return raw;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (/Windows/i.test(ua)) return "Windows";
+  if (/Mac/i.test(ua)) return "macOS";
+  if (/Linux/i.test(ua)) return "Linux";
+  return "浏览器";
+}
 
 export type TVSettingsSection =
   | "general"
@@ -100,7 +146,7 @@ function TVDeviceSettings() {
     <section>
       <h3>声音与设备</h3>
       <p>
-        Echo OS {version.data} · {info.data?.platform ?? "Linux"}
+        Echo OS {version.data} · {detectHostPlatformLabel(info.data?.platform)}
       </p>
       {info.data?.ok && (
         <p>
@@ -270,11 +316,54 @@ export function TVSettings({
 }) {
   const root = useRef<HTMLDivElement>(null);
   useTVDialogFocus(root);
+  const i18n = useContext(I18nContext);
+  const currentLocale = i18n?.locale ?? "zh-CN";
   const [section, setSection] = useState<TVSettingsSection>(initialSection),
     [preferences, setPreferences] = useState(readTVPreferences);
+  const [shellMode, setShellMode] = useState<ShellMode>(() =>
+    readEffectiveShellMode(readCachedDefaultShellMode()),
+  );
+  const isElectronCompanion = hasElectronCompanionBridge();
+  const [companionVisible, setCompanionVisible] = useState<boolean>(() =>
+    isElectronCompanion ? true : isWebCompanionVisible(),
+  );
   const [overview, setOverview] = useState(
     initialSection === "general" && !direct,
   );
+  useEffect(() => {
+    const onShellMode = (event: Event) => {
+      const next = (event as CustomEvent<{ mode?: ShellMode }>).detail?.mode;
+      if (next === "desktop" || next === "tv") setShellMode(next);
+    };
+    window.addEventListener(SHELL_MODE_CHANGED_EVENT, onShellMode);
+    if (!isElectronCompanion) {
+      setCompanionVisible(isWebCompanionVisible());
+      const onPrefs = (event: Event) => {
+        const detail = (event as CustomEvent<CompanionPrefsDetail>).detail;
+        if (detail?.action === "visibility") setCompanionVisible(detail.visible);
+      };
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === COMPANION_HIDDEN_KEY) {
+          setCompanionVisible(event.newValue !== "1");
+        }
+      };
+      window.addEventListener(COMPANION_PREFS_EVENT, onPrefs);
+      window.addEventListener("storage", onStorage);
+      return () => {
+        window.removeEventListener(SHELL_MODE_CHANGED_EVENT, onShellMode);
+        window.removeEventListener(COMPANION_PREFS_EVENT, onPrefs);
+        window.removeEventListener("storage", onStorage);
+      };
+    }
+    let active = true;
+    void readElectronCompanionEnabled().then((enabled) => {
+      if (active && typeof enabled === "boolean") setCompanionVisible(enabled);
+    });
+    return () => {
+      active = false;
+      window.removeEventListener(SHELL_MODE_CHANGED_EVENT, onShellMode);
+    };
+  }, [isElectronCompanion]);
   const selected = sections.find((s) => s.id === section)!;
   const SectionIcon = overview ? Settings : selected.icon;
   const openSection = (id: TVSettingsSection) => {
@@ -365,7 +454,11 @@ export function TVSettings({
                         src={wallpaper.image ?? readDesktopWallpaperUrl()}
                         alt=""
                       />
-                      <span>{wallpaper.label}</span>
+                      <span>
+                        {wallpaper.id === "shared"
+                          ? `跟随办公模式（${readDesktopWallpaperLabel()}）`
+                          : wallpaper.label}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -405,7 +498,77 @@ export function TVSettings({
                   >
                     减少动效：{preferences.reduceMotion ? "开" : "关"}
                   </button>
+                  <button
+                    data-tv-focus
+                    aria-pressed={shellMode === "tv"}
+                    onClick={() =>
+                      void action.run(async () => {
+                        const next: ShellMode =
+                          shellMode === "tv" ? "desktop" : "tv";
+                        chooseShellMode(next);
+                        setShellMode(next);
+                      }, "默认启动模式已更新")
+                    }
+                  >
+                    默认启动：{shellMode === "tv" ? "娱乐模式" : "工作模式"}
+                  </button>
+                  <button
+                    data-tv-focus
+                    aria-pressed={companionVisible}
+                    disabled={action.busy}
+                    onClick={() =>
+                      void action.run(async () => {
+                        const next = !companionVisible;
+                        if (isElectronCompanion) {
+                          const updated = await setElectronCompanionEnabled(next);
+                          setCompanionVisible(updated);
+                        } else {
+                          setWebCompanionVisible(next);
+                          setCompanionVisible(next);
+                        }
+                      }, "桌面小怪兽设置已更新")
+                    }
+                  >
+                    桌面小怪兽：{companionVisible ? "显示" : "隐藏"}
+                  </button>
+                  <button
+                    data-tv-focus
+                    disabled={action.busy}
+                    onClick={() =>
+                      void action.run(async () => {
+                        if (isElectronCompanion) {
+                          await refreshElectronCompanion();
+                        } else {
+                          resetWebCompanionPositions();
+                        }
+                      }, "已重置小怪兽位置")
+                    }
+                  >
+                    重置小怪兽位置
+                  </button>
                 </div>
+                {i18n ? (
+                  <>
+                    <h4>界面语言</h4>
+                    <div className="tv-actions" aria-label="界面语言">
+                      {TV_LANGUAGE_OPTIONS.map((option) => (
+                        <button
+                          key={option.value}
+                          data-tv-focus
+                          disabled={action.busy}
+                          aria-pressed={currentLocale === option.value}
+                          onClick={() =>
+                            void action.run(async () => {
+                              await i18n.setLocale(option.value);
+                            }, `语言已切换为 ${option.label}`)
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
                 {action.feedback}
                 <p className="tv-muted">
                   屏幕键盘支持英文、数字、符号及离线逐字拼音；也可直接使用系统中文输入法。

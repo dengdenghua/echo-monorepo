@@ -446,4 +446,60 @@ describe("Echo OS account security settings", () => {
     ).toBeInTheDocument();
     expect(fetchOmvSharingOverview).toHaveBeenCalledOnce();
   });
+
+  it("supports sidebar search jumping directly to AI sub-tabs and top-level appearance", async () => {
+    const user = userEvent.setup();
+    render(
+      <AccountSecurityPanel
+        open
+        userDisplayName="alex"
+        userRoleLabel="设备管理员"
+        onClose={vi.fn()}
+        onSessionEnded={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("alex")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "外观与语言" }));
+    expect(
+      screen.getByRole("heading", { name: "外观与语言" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("embedded-agent-settings")).toHaveTextContent(
+      "appearance",
+    );
+
+    await user.type(screen.getByLabelText("搜索设置"), "mcp");
+    const subtabButton = await screen.findByRole("button", {
+      name: /AI · 工具、技能与 MCP/,
+    });
+    await user.click(subtabButton);
+    expect(screen.getByTestId("embedded-agent-settings")).toHaveTextContent(
+      "tools",
+    );
+  });
+
+  it("hides device-admin sections for family members while allowing personal and AI preferences", () => {
+    render(
+      <AccountSecurityPanel
+        open
+        isDeviceOperator={false}
+        userDisplayName="member-1"
+        onClose={vi.fn()}
+        onSessionEnded={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("member-1")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "账户与安全" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "存储健康" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "外观与语言" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "壁纸与桌面" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "模型与用量" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 与 Agent" })).toBeInTheDocument();
+    expect(fetchAdministratorTotpStatus).not.toHaveBeenCalled();
+  });
 });

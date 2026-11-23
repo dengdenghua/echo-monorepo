@@ -15,6 +15,8 @@ import {
   MonitorIcon,
   PaletteIcon,
   RefreshCwIcon,
+  SparklesIcon,
+  TvIcon,
   Volume2Icon,
   WifiIcon,
 } from "lucide-react";
@@ -24,6 +26,13 @@ import type {
   SystemUpdateCapabilities,
   SystemUpdateStatus,
 } from "@/types/electron";
+import { CompanionSettingsCard } from "@/components/workspace/settings/companion-settings-card";
+import { readCachedDefaultShellMode } from "@/core/appliance/profile";
+import {
+  chooseShellMode,
+  readEffectiveShellMode,
+  type ShellMode,
+} from "@/core/router/shell-mode";
 import { NasAlertDeliveryPanel } from "@/appliance/nas-alert-delivery-panel";
 import { NasEmailAlertDeliveryPanel } from "@/appliance/nas-email-alert-delivery-panel";
 import {
@@ -75,6 +84,9 @@ export interface SystemDeviceSettingsProps {
   onRefreshUpdate?: () => void;
   onApplyUpdate?: () => void;
   onOpenGettingStarted?: () => void;
+  onOpenLiquidGlass?: () => void;
+  defaultShellMode?: ShellMode;
+  onDefaultShellModeChange?: (mode: ShellMode) => void;
 }
 
 function SettingsCard({ children }: { children: React.ReactNode }) {
@@ -209,7 +221,7 @@ const WALLPAPERS: Array<{
   { id: "amber-dusk", label: "暖色暮景" },
 ];
 
-function updateStateLabel(status?: SystemUpdateStatus | null) {
+function updateStateLabel(status?: SystemUpdateStatus | null, native = false) {
   if (!status) return "尚未读取更新状态";
   if (status.state === "ready")
     return `发现新版本${status.version ? ` ${status.version}` : ""}`;
@@ -219,11 +231,24 @@ function updateStateLabel(status?: SystemUpdateStatus | null) {
   if (status.state === "failed") return status.error || "更新失败";
   if (status.state === "unavailable")
     return status.error || "当前环境不支持系统更新";
-  return "系统已是最新状态";
+  return native ? "系统已是最新状态" : "当前桌面端已是最新状态（或等待检查更新）";
 }
 
 export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
   const wallpaperTone = useContext(DesktopWallpaperToneContext);
+  const [shellMode, setShellMode] = useState<ShellMode>(
+    () =>
+      props.defaultShellMode ??
+      readEffectiveShellMode(readCachedDefaultShellMode()),
+  );
+  useEffect(() => {
+    if (props.defaultShellMode) setShellMode(props.defaultShellMode);
+  }, [props.defaultShellMode]);
+  const updateShellMode = (next: ShellMode) => {
+    chooseShellMode(next);
+    setShellMode(next);
+    props.onDefaultShellModeChange?.(next);
+  };
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(
     null,
@@ -396,51 +421,108 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
 
   if (props.section === "wallpaper") {
     return (
-      <SettingsCard>
-        <div className="p-5">
-          <h2 className="text-sm font-semibold">桌面壁纸</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            液态玻璃效果统一采样当前系统壁纸，不再使用独立工作台主题。
-          </p>
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {WALLPAPERS.map((item) => {
-              const selected = props.wallpaper === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => props.onWallpaperChange?.(item.id)}
-                  className={`overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
-                    selected
-                      ? "border-core/30 ring-2 ring-core/30"
-                      : "border-border hover:border-border"
-                  }`}
-                >
-                  <span
-                    className="relative block aspect-[16/10] overflow-hidden rounded-lg bg-muted"
-                    aria-hidden="true"
+      <div className="space-y-4">
+        <SettingsCard>
+          <div className="p-5">
+            <h2 className="text-sm font-semibold">桌面壁纸</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              液态玻璃效果统一采样当前系统壁纸，不再使用独立工作台主题。
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {WALLPAPERS.map((item) => {
+                const selected = props.wallpaper === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => props.onWallpaperChange?.(item.id)}
+                    className={`overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
+                      selected
+                        ? "border-core/30 ring-2 ring-core/30"
+                        : "border-border hover:border-border"
+                    }`}
                   >
-                    {/* The swatch is the wallpaper itself, in the desktop's tone. */}
-                    <img
-                      className="absolute inset-0 size-full object-cover"
-                      src={desktopWallpaperSources(wallpaperTone, item.id).url}
-                      alt=""
-                      loading="lazy"
-                    />
-                  </span>
-                  <span className="mt-2 flex items-center justify-between px-1 text-xs font-medium">
-                    {item.label}
-                    {selected ? (
-                      <CheckCircle2Icon className="size-4 text-core" />
-                    ) : null}
-                  </span>
-                </button>
-              );
-            })}
+                    <span
+                      className="relative block aspect-[16/10] overflow-hidden rounded-lg bg-muted"
+                      aria-hidden="true"
+                    >
+                      {/* The swatch is the wallpaper itself, in the desktop's tone. */}
+                      <img
+                        className="absolute inset-0 size-full object-cover"
+                        src={desktopWallpaperSources(wallpaperTone, item.id).url}
+                        alt=""
+                        loading="lazy"
+                      />
+                    </span>
+                    <span className="mt-2 flex items-center justify-between px-1 text-xs font-medium">
+                      {item.label}
+                      {selected ? (
+                        <CheckCircle2Icon className="size-4 text-core" />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </SettingsCard>
+        </SettingsCard>
+
+        <SettingsCard>
+          {props.onOpenLiquidGlass ? (
+            <SettingsRow
+              icon={SparklesIcon}
+              title="流光玻璃效果"
+              description="统一调整桌面与浮窗的透明度、磨砂模糊、折射与着色深度。"
+            >
+              <button
+                type="button"
+                onClick={props.onOpenLiquidGlass}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium hover:bg-background"
+              >
+                <SparklesIcon className="size-3.5" aria-hidden="true" />
+                调整流光玻璃
+              </button>
+            </SettingsRow>
+          ) : null}
+          <SettingsRow
+            icon={TvIcon}
+            title="默认启动模式"
+            description="选择进入 ECHO OS 时默认打开工作模式桌面，或娱乐模式大屏首页。"
+          >
+            <div className="inline-flex rounded-lg border border-border bg-background p-1">
+              <button
+                type="button"
+                aria-pressed={shellMode === "desktop"}
+                onClick={() => updateShellMode("desktop")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  shellMode === "desktop"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <MonitorIcon className="size-3.5" aria-hidden="true" />
+                工作模式
+              </button>
+              <button
+                type="button"
+                aria-pressed={shellMode === "tv"}
+                onClick={() => updateShellMode("tv")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  shellMode === "tv"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <TvIcon className="size-3.5" aria-hidden="true" />
+                娱乐模式
+              </button>
+            </div>
+          </SettingsRow>
+        </SettingsCard>
+
+        <CompanionSettingsCard />
+      </div>
     );
   }
 
@@ -491,7 +573,7 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
       <SettingsRow
         icon={RefreshCwIcon}
         title="系统更新"
-        description={updateStateLabel(props.updateStatus)}
+        description={updateStateLabel(props.updateStatus, native)}
       >
         <div className="flex gap-2">
           <button

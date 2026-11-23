@@ -519,6 +519,8 @@ export interface EchoElectronAPI {
     getVersion: () => Promise<string>;
     openExternal: (url: string) => Promise<void>;
     getPlatform: () => Promise<NodeJS.Platform>;
+    checkForUpdate?: () => void;
+    installUpdate?: () => void;
   };
 
   nativeGlass?: {

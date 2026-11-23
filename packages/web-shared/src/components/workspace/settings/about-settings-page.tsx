@@ -2,7 +2,7 @@ import { Suspense, lazy } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
 
-import { getAboutMarkdown } from "./about-content";
+import { getAboutMarkdown, type AboutBrand } from "./about-content";
 import { BundleInfo } from "./bundle-info";
 import { CodexUpdateRadar } from "./codex-update-radar";
 
@@ -12,7 +12,12 @@ const LazyStreamdown = lazy(
 
 export default function AboutSettingsPage() {
   const { locale } = useI18n();
-  const aboutMarkdown = getAboutMarkdown(locale);
+  const brand: AboutBrand =
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.echoBrand === "ECHO OS"
+      ? "ECHO OS"
+      : "ECHO AI";
+  const aboutMarkdown = getAboutMarkdown(locale, brand);
 
   return (
     <div>

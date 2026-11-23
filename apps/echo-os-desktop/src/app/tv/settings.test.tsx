@@ -4,13 +4,19 @@ import { renderWithProviders } from "@/test/harness";
 import { TVModelSettings } from "./model-settings";
 import { parseTVPluginConfig } from "./plugin-settings";
 import { TVConfirm } from "./settings-shared";
-const api = vi.hoisted(() => ({ request: vi.fn() }));
+import { detectHostPlatformLabel, TVSettings } from "./settings";
+const api = vi.hoisted(() => ({
+  request: vi.fn(),
+  updateProfile: vi.fn(async () => ({})),
+}));
 vi.mock("@/core/tv/api", () => ({ tvRequest: api.request }));
 vi.mock("@/core/coder/api", () => ({
   getCoderModelProfile: async () => ({
     execution_available: true,
     effective_model: "fixture",
+    reasoning_effort: "medium",
   }),
+  updateCoderModelProfile: api.updateProfile,
 }));
 vi.mock("@/core/models/api", () => ({ loadModels: async () => [] }));
 beforeEach(() => {
@@ -102,4 +108,38 @@ it("requires explicit confirmation for data-affecting actions and disables both 
   );
   expect(screen.getByRole("button", { name: "确认" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
+});
+it("supports one-click saved-connection testing and reasoning effort selection in TV settings", async () => {
+  renderWithProviders(<TVModelSettings />);
+  const testButton = await screen.findByRole("button", { name: "测试连接" });
+  fireEvent.click(testButton);
+  await vi.waitFor(() =>
+    expect(api.request).toHaveBeenCalledWith(
+      "/api/config/custom-models/test",
+      "POST",
+      expect.objectContaining({ id: "saved", model: "fixture" }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "深度思考" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "深度思考" }));
+  await vi.waitFor(() =>
+    expect(api.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ reasoning_effort: "high" }),
+    ),
+  );
+});
+it("exposes TV general companion, default shell mode, language, and platform detection", () => {
+  expect(detectHostPlatformLabel("win32")).toBe("Windows");
+  expect(detectHostPlatformLabel("darwin")).toBe("macOS");
+  expect(detectHostPlatformLabel("linux")).toBe("Linux");
+  renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
+  expect(screen.getByRole("button", { name: /跟随办公模式（/ })).toBeInTheDocument();
+  const modeBtn = screen.getByRole("button", { name: /默认启动：/ });
+  fireEvent.click(modeBtn);
+  expect(screen.getByRole("button", { name: "默认启动：娱乐模式" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "桌面小怪兽：显示" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "重置小怪兽位置" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "English" })).toBeInTheDocument();
 });

@@ -160,6 +160,7 @@ import {
   type AccountSecuritySection,
 } from "@/appliance/account-security-panel";
 import type { OsAgentSettingsSection } from "@/components/workspace/settings/system-agent-settings-content";
+import { normalizeSettingsSection } from "@/components/workspace/settings/settings-sections";
 import { ApplianceLogin, ApplianceSessionGate } from "@/appliance/login";
 import { FileManager } from "@/appliance/file-manager";
 import { listTrash, type TrashEntry } from "@/appliance/files";
@@ -700,8 +701,15 @@ export default function DesktopShellPage() {
   );
   const [settingsBusy, setSettingsBusy] = useState(false);
   useEffect(() => {
-    if (!isDeviceOperator) setAccountSecurityOpen(false);
-  }, [isDeviceOperator, setAccountSecurityOpen]);
+    if (
+      !isDeviceOperator &&
+      !["appearance", "wallpaper", "models", "agent"].includes(
+        accountSecuritySection,
+      )
+    ) {
+      setAccountSecuritySection("appearance");
+    }
+  }, [accountSecuritySection, isDeviceOperator]);
   const [browserOpen, setBrowserOpen] = useSystemAppWindow(
     "browser",
     windows,
@@ -1077,7 +1085,13 @@ export default function DesktopShellPage() {
     setOverlay("liquidGlass", true);
   };
   const openSystemSettingsSection = (section: AccountSecuritySection) => {
-    if (!isDeviceOperator) {
+    const personalSections = new Set<AccountSecuritySection>([
+      "appearance",
+      "wallpaper",
+      "models",
+      "agent",
+    ]);
+    if (!isDeviceOperator && !personalSections.has(section)) {
       toast.info("家庭成员不能修改设备级设置");
       return;
     }
@@ -1091,7 +1105,10 @@ export default function DesktopShellPage() {
     const nativeAppsApi = window.echo?.apps;
     if (
       nativeAppsApi &&
-      resolveSystemSettingsSurface(!!nativeAppsApi) === "native"
+      resolveSystemSettingsSurface(!!nativeAppsApi, {
+        platform: window.echo?.platform,
+        nativeShell: systemControls?.nativeShell === true,
+      }) === "native"
     ) {
       void nativeAppsApi
         .list()
@@ -1115,28 +1132,32 @@ export default function DesktopShellPage() {
     }
     openEchoSettings();
   };
-  const openSystemSettings = () => openSystemSettingsSection("account");
+  const openSystemSettings = () =>
+    openSystemSettingsSection(isDeviceOperator ? "account" : "appearance");
   const openStorageSettings = () => openSystemSettingsSection("storage");
   const openSystemAgentSettings = useCallback(
     (section: OsAgentSettingsSection = "models") => {
-      if (!isDeviceOperator) {
-        toast.info("家庭成员不能修改设备级设置");
-        return;
-      }
       setAgentSettingsSection(section);
-      setAccountSecuritySection(section === "models" ? "models" : "agent");
+      setAccountSecuritySection(
+        section === "models"
+          ? "models"
+          : section === "appearance"
+            ? "appearance"
+            : "agent",
+      );
       setAccountSecurityOpen(true);
     },
-    [isDeviceOperator, setAccountSecurityOpen],
+    [setAccountSecurityOpen],
   );
 
   useEffect(() => {
     const open = (event: Event) => {
-      const requested =
+      const requestedRaw =
         event instanceof CustomEvent &&
         typeof event.detail?.section === "string"
           ? event.detail.section
           : "models";
+      const requested = normalizeSettingsSection(requestedRaw);
       // The AI browser's start page asks for the signed-in account.
       if (requested === "account") {
         if (!isDeviceOperator) {
@@ -1147,23 +1168,7 @@ export default function DesktopShellPage() {
         setAccountSecurityOpen(true);
         return;
       }
-      const allowed = new Set<OsAgentSettingsSection>([
-        "models",
-        "tools",
-        "memory",
-        "browserAutomation",
-        "desktopAutomation",
-        "automationSecurity",
-        "conversation",
-        "notification",
-        "appearance",
-        "privacy",
-      ]);
-      openSystemAgentSettings(
-        allowed.has(requested as OsAgentSettingsSection)
-          ? (requested as OsAgentSettingsSection)
-          : "models",
-      );
+      openSystemAgentSettings(requested as OsAgentSettingsSection);
     };
     window.addEventListener("echo:open-system-settings", open);
     return () => window.removeEventListener("echo:open-system-settings", open);
@@ -2272,13 +2277,27 @@ export default function DesktopShellPage() {
             />
           </Suspense>
         );
-      case "settings":
-        return isDeviceOperator ? (
+      case "settings": {
+        const rawUser = user?.username?.trim();
+        const userDisplayName =
+          user?.mobile ||
+          user?.email ||
+          (rawUser && !/^_*anonymous_*$/i.test(rawUser) ? rawUser : "") ||
+          user?.actor_id ||
+          undefined;
+        return (
           <AccountSecurityPanel
             open={accountSecurityOpen}
             onBusyChange={setSettingsBusy}
             initialSection={accountSecuritySection}
             initialAgentSection={agentSettingsSection}
+            isDeviceOperator={isDeviceOperator}
+            userDisplayName={userDisplayName}
+            userRoleLabel={isDeviceOperator ? "设备管理员" : "家庭成员"}
+            onNavigateWorkspace={(path) => {
+              setAccountSecurityOpen(false);
+              openWorkspace(path);
+            }}
             systemDeviceSettings={{
               controls: systemControls,
               wallpaper: wallpaper,
@@ -2305,6 +2324,10 @@ export default function DesktopShellPage() {
                   window.echo!.systemControls!.setDisplayBrightness(percentage),
                 ),
               onWallpaperChange: setWallpaper,
+              onOpenLiquidGlass: () => {
+                setAccountSecurityOpen(false);
+                openLiquidGlass();
+              },
               onOpenNotifications: () => {
                 setAccountSecurityOpen(false);
                 setOverlay("notifications", true);
@@ -2325,7 +2348,8 @@ export default function DesktopShellPage() {
               toast.success(message);
             }}
           />
-        ) : null;
+        );
+      }
       case "activity-monitor":
         return (
           <ActivityMonitorPanel

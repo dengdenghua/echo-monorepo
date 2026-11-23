@@ -4,6 +4,14 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { companionActivitySnapshot } from "@/core/realtime/companion-activity";
 import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
 import {
+  COMPANION_HIDDEN_KEY,
+  COMPANION_POS_KEY,
+  COMPANION_PREFS_EVENT,
+  COMPANION_TV_POS_KEY,
+  type CompanionPrefsDetail,
+  emitCompanionPrefsChange,
+} from "./companion-preferences";
+import {
   COMPANION_PORTAL_CHANNEL,
   COMPANION_PORTAL_HOST_CLOSED_EVENT,
   findPortalDropTarget,
@@ -91,9 +99,9 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 const HIDDEN_ROUTES = ["/login", "/register", "/about", "/terms", "/privacy", "/share/"];
-const POS_STORAGE_KEY = "echo:web-companion:pos";
-const TV_POS_STORAGE_KEY = "echo:web-companion:pos:tv";
-const HIDDEN_STORAGE_KEY = "echo:web-companion:hidden";
+const POS_STORAGE_KEY = COMPANION_POS_KEY;
+const TV_POS_STORAGE_KEY = COMPANION_TV_POS_KEY;
+const HIDDEN_STORAGE_KEY = COMPANION_HIDDEN_KEY;
 const PET_WIDTH = 136;
 const PET_HEIGHT = 152;
 
@@ -455,6 +463,45 @@ export function WebCompanionPet({
       setOwnsPresence(true);
     }
   }, [embeddedFrame]);
+
+  // Sync visibility and position resets triggered from Settings or other tabs
+  useEffect(() => {
+    if (embeddedFrame) return;
+    const onPrefsChange = (event: Event) => {
+      const detail = (event as CustomEvent<CompanionPrefsDetail>).detail;
+      if (!detail) return;
+      if (detail.action === "visibility") {
+        setMenuOpen(false);
+        setPortalHoverTarget(null);
+        setHoverTargetLabel("");
+        if (!detail.visible) setPortalRemote(null);
+        setCollapsed(!detail.visible);
+      } else if (detail.action === "reset-position") {
+        setMenuOpen(false);
+        returnPosRef.current = null;
+        setPortalRemote(null);
+        setPos(defaultPosition(location.pathname));
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === HIDDEN_STORAGE_KEY) {
+        const nextCollapsed = event.newValue === "1";
+        if (nextCollapsed) setPortalRemote(null);
+        setCollapsed(nextCollapsed);
+      } else if (
+        (event.key === POS_STORAGE_KEY || event.key === TV_POS_STORAGE_KEY) &&
+        event.newValue === null
+      ) {
+        setPos(defaultPosition(location.pathname));
+      }
+    };
+    window.addEventListener(COMPANION_PREFS_EVENT, onPrefsChange);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(COMPANION_PREFS_EVENT, onPrefsChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [embeddedFrame, location.pathname]);
 
   // Re-clamp when TV launcher dock appears/moves/resizes or viewport resizes
   useEffect(() => {
@@ -1172,6 +1219,7 @@ export function WebCompanionPet({
     } catch {
       /* ignore */
     }
+    emitCompanionPrefsChange({ action: "visibility", visible: !nextCollapsed });
   }, []);
 
   if (shouldSuppress || fullscreenQuiet || !ownsPresence) return null;

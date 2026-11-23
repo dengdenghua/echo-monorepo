@@ -11,6 +11,10 @@ import {
   PORTAL_TARGET_ATTR,
   isTrustedPortalOrigin,
 } from "./companion-portal";
+import {
+  resetWebCompanionPositions,
+  setWebCompanionVisible,
+} from "./companion-preferences";
 import { WebCompanionPet } from "./web-companion-pet";
 
 function RouteSwitcher() {
@@ -429,5 +433,27 @@ describe("WebCompanionPet", () => {
     expect(isTrustedPortalOrigin("https://evil.example", "null")).toBe(false);
     expect(isTrustedPortalOrigin("null", "null")).toBe(true);
     expect(isTrustedPortalOrigin("", "")).toBe(true);
+  });
+
+  it("reacts to visibility toggles and position resets emitted from Settings", async () => {
+    render(
+      <MemoryRouter initialEntries={["/desktop"]}>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
+
+    await act(async () => {
+      setWebCompanionVisible(false);
+    });
+    expect(screen.queryByTestId("web-companion-pet")).toBeNull();
+    expect(screen.getByTestId("web-companion-wake")).toBeInTheDocument();
+
+    await act(async () => {
+      setWebCompanionVisible(true);
+      resetWebCompanionPositions();
+    });
+    expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
   });
 });

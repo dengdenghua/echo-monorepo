@@ -21,4 +21,16 @@ describe("localized About content", () => {
       expect(content).toContain("(https://github.com/dengdenghua/echo-ai)");
     },
   );
+
+  it.each(["en-US", "zh-CN", "ja-JP", "ko-KR"])(
+    "adapts %s copy cleanly when ECHO OS brand is requested",
+    (locale) => {
+      const content = getAboutMarkdown(locale, "ECHO OS");
+      expect(content).toContain("ECHO OS");
+      expect(content).toContain("Apache License 2.0");
+      expect(content).toContain("React");
+      expect(content).toContain("Vite");
+      expect(content).not.toContain("ECHO AI");
+    },
+  );
 });

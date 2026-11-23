@@ -1,12 +1,21 @@
 export type SystemSettingsSurface = "native" | "echo";
 
+export interface SystemSettingsSurfaceOptions {
+  platform?: string;
+  nativeShell?: boolean;
+}
+
 /**
- * Native desktop shells own operating-system settings. Browser and NAS
- * desktops always use Echo's internal settings, regardless of whether the
- * appliance authentication gate is enabled.
+ * Native Linux desktop shells own operating-system settings. Windows/macOS
+ * standalone packages, browser sessions, and NAS desktops always use Echo's
+ * internal settings.
  */
 export function resolveSystemSettingsSurface(
   nativeAppsAvailable: boolean,
+  options?: SystemSettingsSurfaceOptions,
 ): SystemSettingsSurface {
-  return nativeAppsAvailable ? "native" : "echo";
+  if (!nativeAppsAvailable) return "echo";
+  if (options?.platform && options.platform !== "linux") return "echo";
+  if (options?.nativeShell === false) return "echo";
+  return "native";
 }

@@ -267,6 +267,27 @@ export function TVModelSettings() {
           <button
             data-tv-focus
             disabled={action.busy}
+            onClick={() =>
+              void action.run(async () => {
+                const tested = await tvRequest<{ ok: boolean; error?: string }>(
+                  "/api/config/custom-models/test",
+                  "POST",
+                  {
+                    id: c.id,
+                    base_url: c.base_url,
+                    model: c.models?.[0] || c.name,
+                    provider: c.provider,
+                  },
+                );
+                if (!tested.ok) throw new Error(tested.error || "连接测试失败");
+              }, `${c.display_name || c.name} 连接正常`)
+            }
+          >
+            测试连接
+          </button>
+          <button
+            data-tv-focus
+            disabled={action.busy}
             onClick={() => setEditing(c)}
           >
             编辑 {c.display_name || c.name}
@@ -280,6 +301,35 @@ export function TVModelSettings() {
           </button>
         </div>
       ))}
+      <h3>推理强度</h3>
+      <div className="tv-actions">
+        {(
+          [
+            { id: "low", label: "轻量思考" },
+            { id: "medium", label: "均衡思考" },
+            { id: "high", label: "深度思考" },
+          ] as const
+        ).map((effort) => (
+          <button
+            key={effort.id}
+            data-tv-focus
+            disabled={action.busy}
+            aria-pressed={(profile.data?.reasoning_effort || "medium") === effort.id}
+            onClick={() =>
+              void action.run(async () => {
+                await updateCoderModelProfile({
+                  source: profile.data?.source ?? "follow_system",
+                  model: profile.data?.selected_model ?? undefined,
+                  reasoning_effort: effort.id,
+                });
+                await refresh();
+              }, `推理强度已切换为${effort.label}`)
+            }
+          >
+            {effort.label}
+          </button>
+        ))}
+      </div>
       <div className="tv-actions">
         <button data-tv-focus onClick={() => setEditing(null)}>
           添加模型

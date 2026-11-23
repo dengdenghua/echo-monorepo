@@ -21,11 +21,40 @@ type KnowledgeStatus = {
   installed_version?: string;
   version?: string;
 };
+function defaultLibraryPath(): string {
+  const platform =
+    typeof window !== "undefined" ? window.echo?.platform : undefined;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (platform === "win32" || /Windows/i.test(ua)) return "C:\\Users";
+  if (platform === "darwin" || /Mac/i.test(ua)) return "/Users";
+  return "/home/echo";
+}
+
+function directoryQuickPresets(): Array<{ label: string; path: string }> {
+  const platform =
+    typeof window !== "undefined" ? window.echo?.platform : undefined;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (platform === "win32" || /Windows/i.test(ua)) {
+    return [
+      { label: "用户目录", path: "C:\\Users" },
+      { label: "文档", path: "C:\\Users\\Public\\Documents" },
+      { label: "下载", path: "C:\\Users\\Public\\Downloads" },
+      { label: "影片", path: "C:\\Users\\Public\\Videos" },
+    ];
+  }
+  return [
+    { label: "主目录", path: "/home/echo" },
+    { label: "文档", path: "/home/echo/Documents" },
+    { label: "下载", path: "/home/echo/Downloads" },
+    { label: "影片", path: "/home/echo/Videos" },
+  ];
+}
+
 export function TVLibrarySettings() {
   const actor = currentActorId(),
     cache = useQueryClient(),
     action = useTVAction();
-  const [path, setPath] = useState("/home/echo"),
+  const [path, setPath] = useState(defaultLibraryPath),
     [entries, setEntries] = useState<NASDirectoryEntry[] | null>(null),
     [job, setJob] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{
@@ -221,6 +250,19 @@ export function TVLibrarySettings() {
               </button>
             </div>
           ))}
+          <div className="tv-actions" aria-label="常用目录">
+            {directoryQuickPresets().map((preset) => (
+              <button
+                key={preset.path}
+                type="button"
+                data-tv-focus
+                disabled={action.busy}
+                onClick={() => setPath(preset.path)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
           <TVTextField
             label="目录路径"
             value={path}

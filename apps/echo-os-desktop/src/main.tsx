@@ -112,6 +112,7 @@ async function bootstrap() {
   setLocaleInCookie(resolvedLocale);
   document.documentElement.lang =
     resolvedLocale.split("-")[0] ?? resolvedLocale;
+  document.documentElement.dataset.echoBrand = "ECHO OS";
 
   createRoot(document.getElementById("root")!).render(
     <HashRouter>

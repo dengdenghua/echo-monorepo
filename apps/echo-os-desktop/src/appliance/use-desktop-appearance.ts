@@ -182,12 +182,32 @@ function loadAppearance(): DesktopAppearance {
   }
 }
 
+export const DESKTOP_WALLPAPER_LABELS: Record<
+  DesktopWallpaperVariant,
+  string
+> = {
+  lakeshore: "湖岸晨光",
+  orbit: "轨道",
+  aurora: "极光",
+  sunset: "日落",
+  midnight: "午夜",
+  daylight: "晴空",
+  "ocean-glass": "深海蓝",
+  "violet-ribbon": "紫色流光",
+  "amber-dusk": "暖色暮景",
+};
+
 export function readDesktopWallpaperUrl(): string {
   const { theme, wallpaper } = loadAppearance();
   return desktopWallpaperSources(
     theme === "theme-white" ? "snow" : "graphite",
     wallpaper,
   ).url;
+}
+
+export function readDesktopWallpaperLabel(): string {
+  const { wallpaper } = loadAppearance();
+  return DESKTOP_WALLPAPER_LABELS[wallpaper] ?? "湖岸晨光";
 }
 
 function persistAppearance(appearance: DesktopAppearance) {

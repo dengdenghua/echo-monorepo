@@ -14,6 +14,11 @@ import { SettingsSection } from "./settings-section";
 export default function NotificationSettingsPage() {
   const { t, locale } = useI18n();
   const zh = locale.toLowerCase().startsWith("zh");
+  const brandName =
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.echoBrand === "ECHO OS"
+      ? "ECHO OS"
+      : "ECHO AI";
   const {
     permission,
     isSupported,
@@ -158,8 +163,8 @@ export default function NotificationSettingsPage() {
             </p>
             <p className="text-xs text-muted-foreground">
               {zh
-                ? "正在查看 ECHO AI 时不弹出系统通知，测试通知除外。"
-                : "Suppress notifications while viewing Echo, except test notifications."}
+                ? `正在查看 ${brandName} 时不弹出系统通知，测试通知除外。`
+                : `Suppress notifications while viewing ${brandName === "ECHO OS" ? "ECHO OS" : "Echo"}, except test notifications.`}
             </p>
           </div>
           <Switch

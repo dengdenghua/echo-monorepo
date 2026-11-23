@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import React from "react";
 import { useI18n } from "@/core/i18n/hooks";
 import packageInfo from "../../../../package.json";
@@ -10,19 +10,43 @@ interface InfoRow {
 
 export function BundleInfo() {
   const { t } = useI18n();
+  const [hostVersion, setHostVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    const getVersion =
+      typeof window === "undefined"
+        ? undefined
+        : window.echo?.app?.getVersion;
+    if (!getVersion) return;
+    let active = true;
+    void getVersion()
+      .then((version) => {
+        if (active && typeof version === "string" && version.trim()) {
+          setHostVersion(version.trim());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const rows: InfoRow[] = useMemo(() => {
     const env = import.meta.env.MODE ?? "unknown";
     const viteVersion = import.meta.env.VITE_VERSION ?? __VITE_VERSION__;
     const reactVersion = React.version;
 
     return [
-      { label: t.bundleInfo.appVersion, value: packageInfo.version },
+      {
+        label: t.bundleInfo.appVersion,
+        value: hostVersion ?? packageInfo.version,
+      },
       { label: t.bundleInfo.license, value: packageInfo.license },
       { label: t.bundleInfo.environment, value: env },
       { label: t.bundleInfo.vite, value: viteVersion },
       { label: t.bundleInfo.react, value: reactVersion },
     ];
-  }, [t]);
+  }, [hostVersion, t]);
 
   return (
     <div className="mt-6 rounded-lg border p-4">

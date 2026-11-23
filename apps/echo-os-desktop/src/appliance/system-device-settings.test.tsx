@@ -204,4 +204,30 @@ describe("SystemDeviceSettings", () => {
     );
     await waitFor(() => expect(button).toBeEnabled());
   });
+
+  it("exposes liquid glass shortcut, default shell mode switch, and companion card in wallpaper settings", async () => {
+    const user = userEvent.setup();
+    const onOpenLiquidGlass = vi.fn();
+    const onDefaultShellModeChange = vi.fn();
+    render(
+      <SystemDeviceSettings
+        section="wallpaper"
+        wallpaper="lakeshore"
+        onOpenLiquidGlass={onOpenLiquidGlass}
+        defaultShellMode="desktop"
+        onDefaultShellModeChange={onDefaultShellModeChange}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "调整流光玻璃" }));
+    expect(onOpenLiquidGlass).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "娱乐模式" }));
+    expect(onDefaultShellModeChange).toHaveBeenCalledWith("tv");
+
+    expect(screen.getByTestId("companion-settings-card")).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: /显示桌面小怪兽/ }),
+    ).toBeChecked();
+  });
 });

@@ -26,6 +26,7 @@ import {
 } from "@/hooks/use-appearance";
 import { cn } from "@/lib/utils";
 
+import { CompanionSettingsCard } from "./companion-settings-card";
 import { SettingsSection } from "./settings-section";
 
 const LANGUAGE_OPTIONS = [
@@ -213,6 +214,10 @@ export default function AppearanceSettingsPage() {
           />
         </SettingsSection>
       </div>
+
+      <Separator />
+
+      <CompanionSettingsCard compact />
     </div>
   );
 }
