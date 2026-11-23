@@ -9,8 +9,23 @@ export function useTVCompanion(
   homeVisible: boolean,
 ) {
   useLayoutEffect(() => {
+    document.documentElement.dataset.tvOverlayOpen = homeVisible ? "0" : "1";
+    window.dispatchEvent(
+      new CustomEvent("echo:tv-overlay-change", {
+        detail: { overlayOpen: !homeVisible },
+      }),
+    );
+  }, [homeVisible]);
+
+  useLayoutEffect(() => {
     const sync = window.echo?.desktopCompanion?.setTVHomeRegion;
     return () => {
+      delete document.documentElement.dataset.tvOverlayOpen;
+      window.dispatchEvent(
+        new CustomEvent("echo:tv-overlay-change", {
+          detail: { overlayOpen: false },
+        }),
+      );
       void sync?.(null).catch(() => {});
     };
   }, []);

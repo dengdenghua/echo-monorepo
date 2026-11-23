@@ -64,7 +64,7 @@ export function TVConfirm({
         className="tv-confirm"
       >
         <h2>{title}</h2>
-        <p>{children}</p>
+        <div className="tv-confirm-body">{children}</div>
         <div className="tv-actions">
           <button data-tv-focus data-tv-back disabled={busy} onClick={onCancel}>
             取消

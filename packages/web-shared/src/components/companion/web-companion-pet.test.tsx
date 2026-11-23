@@ -36,6 +36,7 @@ describe("WebCompanionPet", () => {
   });
 
   afterEach(() => {
+    delete document.documentElement.dataset.tvOverlayOpen;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     Reflect.deleteProperty(window, "__ECHO_DESKTOP__");
@@ -453,6 +454,28 @@ describe("WebCompanionPet", () => {
     await act(async () => {
       setWebCompanionVisible(true);
       resetWebCompanionPositions();
+    });
+    expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
+  });
+
+  it("hides the companion on /tv when an overlay is open and restores it when closed", async () => {
+    render(
+      <MemoryRouter initialEntries={["/tv"]}>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
+
+    await act(async () => {
+      document.documentElement.dataset.tvOverlayOpen = "1";
+      window.dispatchEvent(new CustomEvent("echo:tv-overlay-change"));
+    });
+    expect(screen.queryByTestId("web-companion-pet")).toBeNull();
+
+    await act(async () => {
+      document.documentElement.dataset.tvOverlayOpen = "0";
+      window.dispatchEvent(new CustomEvent("echo:tv-overlay-change"));
     });
     expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
   });

@@ -29,7 +29,12 @@ export function RouteTitle() {
       (pathname === "/workspace/web-app"
         ? new URLSearchParams(search).get("title")
         : undefined);
-    document.title = title ? `${title} - ${t.pages.appName}` : t.pages.appName;
+    const hostBrand =
+      typeof document !== "undefined"
+        ? document.documentElement.dataset.echoBrand?.trim()
+        : "";
+    const appName = hostBrand || t.pages.appName;
+    document.title = title ? `${title} - ${appName}` : appName;
   }, [pathname, search, t.pages.appName, locale]);
   return null;
 }

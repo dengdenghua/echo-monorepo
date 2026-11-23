@@ -389,12 +389,98 @@
   background: rgba(255, 107, 120, 0.16);
   color: #ff6b78;
 }
+.tv-plugin-status-approval {
+  background: rgba(244, 206, 119, 0.16);
+  color: #f4ce77;
+}
 .tv-plugin-discovered-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.8em;
+}
+.tv-plugin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55em;
+  margin-bottom: 0.9em;
+}
+.tv-plugin-tabs button {
+  font-size: 0.72em;
+  padding: 0.45em 1.05em;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.tv-plugin-tabs button[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #fff;
+}
+.tv-plugin-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65em;
+  margin: 0.9em 0 1.1em;
+}
+.tv-plugin-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55em;
+}
+.tv-plugin-toolbar-actions button {
+  font-size: 0.7em;
+}
+.tv-plugin-group {
+  margin-top: 1.35em;
+}
+.tv-plugin-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  margin-bottom: 0.55em;
+}
+.tv-settings-content .tv-plugin-group-head h4 {
+  margin: 0;
+  font-size: 0.88em;
+  font-weight: 600;
+  color: #f2f3f7;
+}
+.tv-plugin-count {
+  font-size: 0.68em;
+  color: #b9bbc4;
+  padding: 0.12em 0.5em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.tv-plugin-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14em 0.52em;
+  border-radius: 999px;
+  font-size: 0.64em;
+  color: #c7c9d3;
+  background: rgba(255, 255, 255, 0.07);
+}
+.tv-plugin-hint {
+  align-self: center;
+  font-size: 0.68em;
+  color: #b9bbc4;
+}
+.tv-plugin-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.9em;
+}
+.tv-plugin-more button {
+  font-size: 0.72em;
+}
+.tv-plugin-perm-list {
+  margin: 0.65em 0 0;
+  padding-left: 1.25em;
+  color: #d5d6de;
+  font-size: 0.92em;
+  line-height: 1.55;
 }
 .tv-wallpaper-picker {
   display: grid;
@@ -651,7 +737,8 @@
   font-size: 1.35em;
   font-weight: 600;
 }
-.tv-confirm p {
+.tv-confirm p,
+.tv-confirm .tv-confirm-body {
   font-size: 0.85em;
   color: #d5d6de;
 }

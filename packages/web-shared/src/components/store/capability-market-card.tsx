@@ -62,7 +62,7 @@ function capabilityIconUrl(capability: CapabilityInfo): string | null {
   return `${getBackendBaseURL()}/api/plugins/${encodeURIComponent(capability.id)}/assets/${encodedPath}`;
 }
 
-function useCapabilityIconUrl(capability: CapabilityInfo): string | null {
+export function useCapabilityIconUrl(capability: CapabilityInfo): string | null {
   const directUrl = capabilityIconUrl(capability);
   const backendApiPrefix = `${getBackendBaseURL()}/api/`;
   const requiresAuthentication = Boolean(

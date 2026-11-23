@@ -813,16 +813,29 @@ export function WebCompanionPet({
 
   const effectiveActive = !shouldSuppress && !collapsed && ownsPresence && !portalRemote;
 
-  // Track fullscreen / TV video player suppression
+  // Track fullscreen / TV overlay / TV video player suppression
   useEffect(() => {
-    if (!effectiveActive) return;
+    if (shouldSuppress || !ownsPresence) return;
     const check = () => {
-      setFullscreenQuiet(Boolean(document.fullscreenElement || document.querySelector(".tv-player")));
+      const isTvOuter = location.pathname.startsWith("/tv") && !embeddedFrame;
+      const tvOverlayOpen =
+        isTvOuter && document.documentElement.dataset.tvOverlayOpen === "1";
+      setFullscreenQuiet(
+        Boolean(
+          document.fullscreenElement ||
+            document.querySelector(".tv-player") ||
+            tvOverlayOpen,
+        ),
+      );
     };
     check();
     document.addEventListener("fullscreenchange", check);
-    return () => document.removeEventListener("fullscreenchange", check);
-  }, [effectiveActive, location.pathname]);
+    window.addEventListener("echo:tv-overlay-change", check);
+    return () => {
+      document.removeEventListener("fullscreenchange", check);
+      window.removeEventListener("echo:tv-overlay-change", check);
+    };
+  }, [shouldSuppress, ownsPresence, location.pathname, embeddedFrame]);
 
   // Dismiss context menu on outside click / Escape
   useEffect(() => {

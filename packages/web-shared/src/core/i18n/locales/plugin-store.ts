@@ -297,9 +297,30 @@ const koKR: PluginStoreCopy = {
   },
 };
 
-export function pluginStoreCopy(locale: string): PluginStoreCopy {
-  if (locale.startsWith("zh")) return zhCN;
-  if (locale.startsWith("ja")) return jaJP;
-  if (locale.startsWith("ko")) return koKR;
-  return enUS;
+function resolveHostBrand(brand?: string): string {
+  if (brand?.trim()) return brand.trim();
+  if (typeof document !== "undefined") {
+    const host = document.documentElement?.dataset?.echoBrand?.trim();
+    if (host) return host;
+  }
+  return "ECHO AI";
+}
+
+export function pluginStoreCopy(
+  locale: string,
+  brand?: string,
+): PluginStoreCopy {
+  const base = locale.startsWith("zh")
+    ? zhCN
+    : locale.startsWith("ja")
+      ? jaJP
+      : locale.startsWith("ko")
+        ? koKR
+        : enUS;
+  const resolvedBrand = resolveHostBrand(brand);
+  if (resolvedBrand === "ECHO AI") return base;
+  return {
+    ...base,
+    sectionHint: base.sectionHint.replace("ECHO AI", resolvedBrand),
+  };
 }

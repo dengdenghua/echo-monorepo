@@ -1,5 +1,9 @@
-import { fireEvent, screen } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type {
+  CapabilityInfo,
+  CapabilityInstallPlan,
+} from "@/core/agents/agent-world-api";
 import type { HubPluginInfo } from "@/core/plugins/types";
 import { renderWithProviders } from "@/test/harness";
 import { TVModelSettings } from "./model-settings";
@@ -13,6 +17,36 @@ const api = vi.hoisted(() => ({
   changeLifecycle: vi.fn(async () => {}),
   getPluginConfig: vi.fn(async () => ({})),
   updatePluginConfig: vi.fn(async () => ({ ok: true })),
+  listCapabilities: vi.fn(async () => ({
+    capabilities: [] as CapabilityInfo[],
+    total: 0,
+  })),
+  getCapabilityInstallPlan: vi.fn(
+    async (): Promise<CapabilityInstallPlan> => ({
+      schema: "echo.capability_install_plan.v1",
+      capability_id: "",
+      kind: "connector",
+      version: "1.0.0",
+      host_api: null,
+      permissions: [],
+      auth_modes: [],
+      dependencies: [],
+      runtime_dependencies: [],
+      changes: [],
+      permission_review_required: false,
+      can_install: true,
+      blockers: [],
+      plan_id: "plan-default",
+    }),
+  ),
+  installCapability: vi.fn(async () => ({
+    installed: true,
+    enabled: true,
+    permissions: [] as string[],
+  })),
+  uninstallCapability: vi.fn(async () => {}),
+  setCapabilityEnabled: vi.fn(async () => {}),
+  loadCapabilityIcon: vi.fn(async () => ""),
 }));
 vi.mock("@/core/tv/api", () => ({ tvRequest: api.request }));
 vi.mock("@/core/plugins/api", async (importOriginal) => ({
@@ -22,6 +56,15 @@ vi.mock("@/core/plugins/api", async (importOriginal) => ({
   hubGetPluginConfig: api.getPluginConfig,
   hubUpdatePluginConfig: api.updatePluginConfig,
 }));
+vi.mock("@/core/agents/agent-world-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/agents/agent-world-api")>()),
+  listCapabilities: api.listCapabilities,
+  getCapabilityInstallPlan: api.getCapabilityInstallPlan,
+  installCapability: api.installCapability,
+  uninstallCapability: api.uninstallCapability,
+  setCapabilityEnabled: api.setCapabilityEnabled,
+  loadCapabilityIcon: api.loadCapabilityIcon,
+}));
 vi.mock("@/core/coder/api", () => ({
   getCoderModelProfile: async () => ({
     execution_available: true,
@@ -30,13 +73,51 @@ vi.mock("@/core/coder/api", () => ({
   }),
   updateCoderModelProfile: api.updateProfile,
 }));
+afterEach(() => {
+  delete document.documentElement.dataset.echoBrand;
+});
+
 vi.mock("@/core/models/api", () => ({ loadModels: async () => [] }));
 beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  delete document.documentElement.dataset.echoBrand;
   api.request.mockReset();
   api.listPlugins.mockReset();
   api.listPlugins.mockResolvedValue([]);
   api.changeLifecycle.mockReset();
   api.changeLifecycle.mockResolvedValue();
+  api.listCapabilities.mockReset();
+  api.listCapabilities.mockResolvedValue({ capabilities: [], total: 0 });
+  api.getCapabilityInstallPlan.mockReset();
+  api.getCapabilityInstallPlan.mockResolvedValue({
+    schema: "echo.capability_install_plan.v1",
+    capability_id: "",
+    kind: "connector",
+    version: "1.0.0",
+    host_api: null,
+    permissions: [],
+    auth_modes: [],
+    dependencies: [],
+    runtime_dependencies: [],
+    changes: [],
+    permission_review_required: false,
+    can_install: true,
+    blockers: [],
+    plan_id: "plan-default",
+  });
+  api.installCapability.mockReset();
+  api.installCapability.mockResolvedValue({
+    installed: true,
+    enabled: true,
+    permissions: [],
+  });
+  api.uninstallCapability.mockReset();
+  api.uninstallCapability.mockResolvedValue();
+  api.setCapabilityEnabled.mockReset();
+  api.setCapabilityEnabled.mockResolvedValue();
+  api.loadCapabilityIcon.mockReset();
+  api.loadCapabilityIcon.mockResolvedValue("");
   api.request.mockImplementation(async (url: string) =>
     url === "/api/engines"
       ? { engines: [] }
@@ -248,11 +329,13 @@ it("aligns TV plugins with AI optional store plugins without duplicates or retir
     },
   ]);
 
+  document.documentElement.dataset.echoBrand = "ECHO OS";
   renderWithProviders(<TVPluginSettings />);
 
   expect(
     await screen.findByRole("heading", { level: 4, name: /AI Clip Studio/ }),
   ).toBeInTheDocument();
+  expect(screen.getByText(/Included with ECHO OS/)).toBeInTheDocument();
   expect(
     screen.getByRole("heading", { level: 4, name: /GitHub/ }),
   ).toBeInTheDocument();
@@ -286,4 +369,237 @@ it("aligns TV plugins with AI optional store plugins without duplicates or retir
   await vi.waitFor(() =>
     expect(api.changeLifecycle).toHaveBeenCalledWith("github", "uninstall"),
   );
+});
+
+it("aligns TV plugins with Echo AI unified capability catalog across featured, all, and installed views", async () => {
+  document.documentElement.dataset.echoBrand = "ECHO OS";
+  let caps: CapabilityInfo[] = [
+    {
+      id: "opencode-zen",
+      name: "OpenCode",
+      name_zh: "OpenCode",
+      description: "Codex coding agent",
+      description_zh: "AI 编程搭档",
+      type: "plugin",
+      auth_mode: "none",
+      source: "codex_plugin",
+      is_codex_marketplace: true,
+      author: "OpenAI",
+      mcp_servers: [],
+      skill_count: 1,
+      installed: false,
+      enabled: false,
+      featured: true,
+      version: "1.0.0",
+    },
+    {
+      id: "browser",
+      name: "Browser",
+      name_zh: "Browser",
+      description: "Browse websites",
+      description_zh: "安全浏览与抓取网页",
+      type: "plugin",
+      auth_mode: "none",
+      source: "codex_plugin",
+      author: "ECHO",
+      mcp_servers: [],
+      skill_count: 2,
+      installed: false,
+      enabled: false,
+      featured: true,
+      version: "1.0.0",
+    },
+    {
+      id: "feishu",
+      name: "Feishu",
+      name_zh: "飞书",
+      description: "Feishu suite",
+      description_zh: "飞书文档与消息联动",
+      category: "productivity",
+      type: "mcp",
+      auth_mode: "oauth",
+      oauth_supported: true,
+      source: "connector",
+      author: "WorkBuddy",
+      mcp_servers: [{ name: "feishu", url: "https://example.test/feishu" }],
+      skill_count: 3,
+      installed: false,
+      enabled: false,
+      version: "1.2.0",
+    },
+    {
+      id: "figma",
+      name: "Figma",
+      name_zh: "Figma",
+      description: "Design collaboration",
+      description_zh: "读取设计稿与标注",
+      category: "creative",
+      type: "mcp",
+      auth_mode: "none",
+      source: "connector",
+      author: "WorkBuddy",
+      mcp_servers: [],
+      skill_count: 1,
+      installed: true,
+      enabled: true,
+      version: "2.0.0",
+    },
+  ];
+
+  api.listPlugins.mockResolvedValue([
+    {
+      id: "clip_studio",
+      name: "clip_studio",
+      version: "0.7.0",
+      description: "",
+      author: "Echo",
+      capabilities: [],
+      dir: "/plugins",
+      dependencies: [],
+      loaded: true,
+      installed: true,
+      enabled: true,
+      optional: true,
+      state: "active",
+    },
+  ]);
+
+  api.listCapabilities.mockImplementation(
+    async (params?: { search?: string; offset?: number }) => {
+      const q = (params?.search ?? "").trim().toLowerCase();
+      const filtered = q
+        ? caps.filter((c) =>
+            `${c.id} ${c.name} ${c.name_zh} ${c.description_zh}`
+              .toLowerCase()
+              .includes(q),
+          )
+        : caps;
+      const offset = params?.offset ?? 0;
+      const slice = offset === 0 ? filtered : [];
+      return {
+        capabilities: slice,
+        total: q ? filtered.length : 80,
+      };
+    },
+  );
+  api.getCapabilityInstallPlan.mockImplementation(
+    async (id: string): Promise<CapabilityInstallPlan> => ({
+      schema: "echo.capability_install_plan.v1",
+      capability_id: id,
+      kind: "connector",
+      version: "1.0.0",
+      host_api: null,
+      permissions: id === "browser" ? ["network.remote"] : [],
+      auth_modes: [],
+      dependencies: [],
+      runtime_dependencies: [],
+      changes: [],
+      permission_review_required: id === "browser",
+      can_install: true,
+      blockers: [],
+      plan_id: `plan-${id}`,
+    }),
+  );
+  api.installCapability.mockImplementation(async (id: string) => {
+    caps = caps.map((c) =>
+      c.id === id
+        ? {
+            ...c,
+            installed: true,
+            enabled: c.is_codex_marketplace === true,
+          }
+        : c,
+    );
+    return {
+      installed: true,
+      enabled: id === "opencode-zen",
+      permissions: id === "browser" ? ["network.remote"] : [],
+    };
+  });
+  api.setCapabilityEnabled.mockImplementation(
+    async (id: string, enabled: boolean) => {
+      caps = caps.map((c) => (c.id === id ? { ...c, enabled } : c));
+    },
+  );
+  api.uninstallCapability.mockImplementation(async (id: string) => {
+    caps = caps.map((c) =>
+      c.id === id ? { ...c, installed: false, enabled: false } : c,
+    );
+  });
+
+  renderWithProviders(<TVPluginSettings />, { locale: "zh-CN" });
+
+  expect(await screen.findByTestId("tv-capability-opencode-zen")).toBeInTheDocument();
+  expect(screen.getByTestId("tv-capability-browser")).toBeInTheDocument();
+  expect(screen.queryByTestId("tv-capability-feishu")).not.toBeInTheDocument();
+  expect(screen.getByText(/随 ECHO OS 提供/)).toBeInTheDocument();
+
+  const opencodeCard = screen.getByTestId("tv-capability-opencode-zen");
+  fireEvent.click(within(opencodeCard).getByRole("button", { name: "安装 OpenCode" }));
+  await waitFor(() =>
+    expect(api.installCapability).toHaveBeenCalledWith("opencode-zen"),
+  );
+  await waitFor(() =>
+    expect(
+      within(screen.getByTestId("tv-capability-opencode-zen")).getByText("已启用"),
+    ).toBeInTheDocument(),
+  );
+
+  const browserCard = screen.getByTestId("tv-capability-browser");
+  fireEvent.click(within(browserCard).getByRole("button", { name: "安装 Browser" }));
+  const permDialog = await screen.findByRole("dialog", {
+    name: "确认插件权限 · Browser",
+  });
+  expect(within(permDialog).getByText("访问外部网络服务")).toBeInTheDocument();
+  fireEvent.click(within(permDialog).getByRole("button", { name: "确认" }));
+  await waitFor(() =>
+    expect(api.installCapability).toHaveBeenCalledWith("browser", "plan-browser"),
+  );
+  await waitFor(() =>
+    expect(api.setCapabilityEnabled).toHaveBeenCalledWith("browser", true, [
+      "network.remote",
+    ]),
+  );
+
+  fireEvent.click(screen.getByRole("tab", { name: /^全部/ }));
+  expect(await screen.findByTestId("tv-capability-feishu")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 4, name: "效率" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /加载更多/ })).toBeInTheDocument();
+
+  const figmaCard = screen.getByTestId("tv-capability-figma");
+  fireEvent.click(within(figmaCard).getByRole("button", { name: "停用 Figma" }));
+  await waitFor(() =>
+    expect(api.setCapabilityEnabled).toHaveBeenCalledWith("figma", false),
+  );
+  await waitFor(() =>
+    expect(
+      within(screen.getByTestId("tv-capability-figma")).getByRole("button", {
+        name: "卸载（保留数据）",
+      }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(
+    within(screen.getByTestId("tv-capability-figma")).getByRole("button", {
+      name: "卸载（保留数据）",
+    }),
+  );
+  const uninstallDialog = await screen.findByRole("dialog", { name: "卸载插件" });
+  fireEvent.click(within(uninstallDialog).getByRole("button", { name: "确认" }));
+  await waitFor(() =>
+    expect(api.uninstallCapability).toHaveBeenCalledWith("figma"),
+  );
+
+  fireEvent.change(screen.getByLabelText("搜索插件"), {
+    target: { value: "飞书" },
+  });
+  await waitFor(() =>
+    expect(api.listCapabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ search: "飞书" }),
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("tab", { name: /^已安装/ }));
+  expect(await screen.findByTestId("tv-capability-browser")).toBeInTheDocument();
+  expect(screen.getByTestId("tv-optional-plugin-clip_studio")).toBeInTheDocument();
+  expect(screen.queryByTestId("tv-capability-figma")).not.toBeInTheDocument();
 });
