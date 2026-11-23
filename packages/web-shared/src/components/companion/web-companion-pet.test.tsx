@@ -1,9 +1,25 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
+import {
+  COMPANION_PORTAL_CHANNEL,
+  COMPANION_PORTAL_HOST_CLOSED_EVENT,
+  PORTAL_FRAME_ATTR,
+  PORTAL_LABEL_ATTR,
+  PORTAL_TARGET_ATTR,
+} from "./companion-portal";
 import { WebCompanionPet } from "./web-companion-pet";
+
+function RouteSwitcher() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" data-testid="switch-to-desktop" onClick={() => navigate("/desktop")}>
+      Go Desktop
+    </button>
+  );
+}
 
 describe("WebCompanionPet", () => {
   beforeEach(() => {
@@ -11,10 +27,12 @@ describe("WebCompanionPet", () => {
     sessionStorage.clear();
     Reflect.deleteProperty(window, "__ECHO_DESKTOP__");
     Reflect.deleteProperty(window, "echo");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     Reflect.deleteProperty(window, "__ECHO_DESKTOP__");
     Reflect.deleteProperty(window, "echo");
   });
@@ -116,5 +134,255 @@ describe("WebCompanionPet", () => {
     expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
 
     window.removeEventListener(DEFAULT_MODEL_ROUTE_EVENT, listener);
+  });
+
+  it("stays silent inside embedded preview iframe until portal:enter arrives and exits cleanly on portal:recall", async () => {
+    const parentPostSpy = vi.spyOn(window, "postMessage");
+
+    render(
+      <MemoryRouter initialEntries={["/desktop?tv_preview=1"]}>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    // Embedded preview must never spawn a duplicate clone by default
+    expect(screen.queryByTestId("web-companion-pet")).toBeNull();
+
+    // Parent triggers portal entry into embedded iframe
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            channel: COMPANION_PORTAL_CHANNEL,
+            type: "portal:enter",
+            targetId: "tv-work-preview",
+            transferId: "tx-1",
+            entryPoint: { nx: 0.75, ny: 0.6 },
+          },
+        }),
+      );
+    });
+
+    const pet = await screen.findByTestId("web-companion-pet");
+    expect(pet).toHaveAttribute("data-embedded", "true");
+    expect(pet).toHaveAttribute("data-portal-state", "portal-in");
+    expect(parentPostSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: COMPANION_PORTAL_CHANNEL,
+        type: "portal:entered",
+        targetId: "tv-work-preview",
+        transferId: "tx-1",
+      }),
+      expect.any(String),
+    );
+
+    // Parent triggers recall back out of iframe
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            channel: COMPANION_PORTAL_CHANNEL,
+            type: "portal:recall",
+            targetId: "tv-work-preview",
+            transferId: "tx-2",
+          },
+        }),
+      );
+    });
+
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId("web-companion-pet")).toBeNull();
+      },
+      { timeout: 1500 },
+    );
+    expect(parentPostSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: COMPANION_PORTAL_CHANNEL,
+        type: "portal:exited",
+        targetId: "tv-work-preview",
+        transferId: "tx-2",
+      }),
+      expect.any(String),
+    );
+  });
+
+  it("transfers single presence into a portal target via menu and recalls on orb click or host close", async () => {
+    const childPostSpy = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={["/tv"]}>
+        <div
+          data-testid="mock-preview-target"
+          {...{
+            [PORTAL_TARGET_ATTR]: "tv-work-preview",
+            [PORTAL_LABEL_ATTR]: "工作模式",
+          }}
+        >
+          <iframe
+            title="preview"
+            data-testid="mock-preview-frame"
+            {...{ [PORTAL_FRAME_ATTR]: "tv-work-preview" }}
+          />
+        </div>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    const targetEl = screen.getByTestId("mock-preview-target");
+    targetEl.getBoundingClientRect = () =>
+      ({ left: 200, top: 100, right: 900, bottom: 500, width: 700, height: 400 }) as DOMRect;
+    const frameEl = screen.getByTestId("mock-preview-frame") as HTMLIFrameElement;
+    Object.defineProperty(frameEl, "contentWindow", {
+      value: { postMessage: childPostSpy },
+      configurable: true,
+    });
+
+    const outerPet = screen.getByTestId("web-companion-pet");
+    fireEvent.contextMenu(outerPet);
+    const enterBtn = await screen.findByText("穿越进「工作模式」");
+    fireEvent.click(enterBtn);
+
+    // Outer pet hides and is replaced strictly by the recall orb after portal-out
+    const orb = await screen.findByTestId("web-companion-portal-orb", {}, { timeout: 1500 });
+    expect(orb).toHaveAttribute("data-portal-target", "tv-work-preview");
+    expect(screen.queryByTestId("web-companion-pet")).toBeNull();
+    expect(childPostSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: COMPANION_PORTAL_CHANNEL,
+        type: "portal:enter",
+        targetId: "tv-work-preview",
+      }),
+      expect.any(String),
+    );
+
+    // Clicking recall orb sends portal:recall and brings outer pet back
+    fireEvent.click(orb);
+    expect(childPostSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: COMPANION_PORTAL_CHANNEL,
+        type: "portal:recall",
+        targetId: "tv-work-preview",
+      }),
+      expect.any(String),
+    );
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
+        expect(screen.queryByTestId("web-companion-portal-orb")).toBeNull();
+      },
+      { timeout: 1500 },
+    );
+
+    // Enter again and simulate closing the preview host window directly
+    fireEvent.contextMenu(screen.getByTestId("web-companion-pet"));
+    fireEvent.click(await screen.findByText("穿越进「工作模式」"));
+    await screen.findByTestId("web-companion-portal-orb", {}, { timeout: 1500 });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(COMPANION_PORTAL_HOST_CLOSED_EVENT, {
+          detail: { targetId: "tv-work-preview" },
+        }),
+      );
+    });
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
+      },
+      { timeout: 1500 },
+    );
+  });
+
+  it("keeps outer TV pet above the bottom dock and animates portal transition when switching to /desktop", async () => {
+    render(
+      <MemoryRouter initialEntries={["/tv"]}>
+        <Routes>
+          <Route
+            path="/tv"
+            element={
+              <>
+                <div className="tv-launcher" data-testid="tv-launcher-mock" />
+                <RouteSwitcher />
+              </>
+            }
+          />
+          <Route path="/desktop" element={<div>Desktop</div>} />
+        </Routes>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    const pet = screen.getByTestId("web-companion-pet");
+    // Under default jsdom 768px height with 220px TV dock clearance, top <= 768 - 152 - 220 = 396
+    const topPx = Number.parseInt(pet.style.top, 10);
+    expect(topPx).toBeLessThanOrEqual(420);
+
+    fireEvent.click(screen.getByTestId("switch-to-desktop"));
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("web-companion-pet")).toHaveAttribute("data-portal-state", "portal-in");
+      },
+      { timeout: 1500 },
+    );
+  });
+
+  it("lights up target portal rim when dragging nearby and enters portal on drop", async () => {
+    const childPostSpy = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={["/tv"]}>
+        <div
+          data-testid="drop-preview-target"
+          {...{
+            [PORTAL_TARGET_ATTR]: "tv-work-preview",
+            [PORTAL_LABEL_ATTR]: "工作模式",
+          }}
+        >
+          <iframe
+            title="preview"
+            data-testid="drop-preview-frame"
+            {...{ [PORTAL_FRAME_ATTR]: "tv-work-preview" }}
+          />
+        </div>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    const targetEl = screen.getByTestId("drop-preview-target");
+    targetEl.getBoundingClientRect = () =>
+      ({ left: 100, top: 80, right: 600, bottom: 380, width: 500, height: 300 }) as DOMRect;
+    const frameEl = screen.getByTestId("drop-preview-frame") as HTMLIFrameElement;
+    Object.defineProperty(frameEl, "contentWindow", {
+      value: { postMessage: childPostSpy },
+      configurable: true,
+    });
+
+    const trigger = screen.getByTestId("web-companion-trigger");
+    fireEvent.pointerDown(trigger, { button: 0, clientX: 800, clientY: 360 });
+    fireEvent.pointerMove(trigger, { clientX: 350, clientY: 230 });
+
+    expect(targetEl).toHaveAttribute("data-companion-portal-hover", "true");
+    expect(screen.getByTestId("web-companion-portal-hint").textContent).toBe("松手穿入工作模式");
+
+    fireEvent.pointerUp(trigger, { clientX: 350, clientY: 230 });
+
+    expect(targetEl).not.toHaveAttribute("data-companion-portal-hover");
+    const orb = await screen.findByTestId("web-companion-portal-orb", {}, { timeout: 1500 });
+    expect(orb).toHaveAttribute("data-portal-target", "tv-work-preview");
+    expect(childPostSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: COMPANION_PORTAL_CHANNEL,
+        type: "portal:enter",
+        targetId: "tv-work-preview",
+        entryPoint: { nx: 0.5, ny: 0.5 },
+      }),
+      expect.any(String),
+    );
   });
 });

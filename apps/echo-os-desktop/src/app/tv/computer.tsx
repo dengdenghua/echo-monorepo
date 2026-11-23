@@ -79,6 +79,7 @@ export function TVComputer({
   const [previewScale, setPreviewScale] = useState(0.55);
   const autoStarted = useRef(false);
   const screenRef = useRef<HTMLDivElement>(null);
+  const previewFrameRef = useRef<HTMLIFrameElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState("");
   const [text, setText] = useState("");
@@ -101,6 +102,22 @@ export function TVComputer({
       alive.current = false;
     };
   }, []);
+  useEffect(() => {
+    const notifyHostClosed = () => {
+      if (typeof window === "undefined") return;
+      window.dispatchEvent(
+        new CustomEvent("echo:companion-portal-host-closed", {
+          detail: { targetId: "tv-work-preview" },
+        }),
+      );
+    };
+    if (minimized || covered || !unifiedDesktop) {
+      notifyHostClosed();
+    }
+    return () => {
+      notifyHostClosed();
+    };
+  }, [minimized, covered, unifiedDesktop]);
   useEffect(() => {
     if (!unifiedDesktop || minimized) return;
     const el = screenRef.current;
@@ -318,6 +335,12 @@ export function TVComputer({
             data-preview-loaded={
               unifiedDesktop && previewLoaded ? "true" : undefined
             }
+            data-companion-portal-target={
+              unifiedDesktop && previewLoaded && !minimized && !covered
+                ? "tv-work-preview"
+                : undefined
+            }
+            data-companion-portal-label={unifiedDesktop ? "工作模式" : undefined}
             title={unifiedDesktop ? "点击打开工作模式" : undefined}
             tabIndex={0}
             data-tv-focus
@@ -430,9 +453,11 @@ export function TVComputer({
                   </div>
                 )}
                 <iframe
+                  ref={previewFrameRef}
                   className="tv-computer-preview-frame"
                   src={desktopPreviewURL()}
                   title="Echo 工作模式桌面实时预览"
+                  data-companion-portal-frame="tv-work-preview"
                   scrolling="no"
                   tabIndex={-1}
                   aria-hidden="true"
@@ -442,6 +467,9 @@ export function TVComputer({
                   }}
                   onLoad={() => setPreviewLoaded(true)}
                 />
+                <div className="tv-computer-portal-aura" aria-hidden="true">
+                  <span>松手穿越进工作模式</span>
+                </div>
               </div>
             ) : state?.running && frame ? (
               <img

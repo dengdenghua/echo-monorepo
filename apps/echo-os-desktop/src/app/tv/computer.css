@@ -102,6 +102,48 @@
 .tv-computer-screen[data-unified="true"]:hover::after {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
 }
+.tv-computer-screen[data-companion-portal-hover="true"] {
+  box-shadow:
+    0 0 0 2px rgba(103, 232, 249, 0.9),
+    0 0 28px rgba(34, 211, 238, 0.48),
+    0 1.2em 3.2em #102a4348;
+}
+.tv-computer-screen[data-companion-portal-hover="true"]::after {
+  box-shadow:
+    inset 0 0 0 2px rgba(165, 243, 252, 0.95),
+    inset 0 0 26px rgba(34, 211, 238, 0.35);
+}
+.tv-computer-portal-aura {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at center,
+    rgba(34, 211, 238, 0.14) 0%,
+    rgba(15, 23, 42, 0.32) 100%
+  );
+  transition: opacity 160ms ease;
+}
+.tv-computer-portal-aura span {
+  padding: 0.45em 1.1em;
+  border-radius: 999px;
+  border: 1px solid rgba(165, 243, 252, 0.78);
+  background: rgba(11, 37, 54, 0.84);
+  color: #ecfeff;
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 24px rgba(8, 145, 178, 0.42);
+  backdrop-filter: blur(10px);
+}
+.tv-computer-screen[data-companion-portal-hover="true"] .tv-computer-portal-aura {
+  opacity: 1;
+}
 .tv-computer-screen[data-preview-loaded="true"],
 .tv-computer-screen[data-preview-loaded="true"] .tv-computer-preview-stage {
   background: transparent;
