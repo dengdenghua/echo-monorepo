@@ -269,7 +269,7 @@ function computeTvDockLimitY(vh: number, baseMaxY: number): number {
   if (!launcher || launcher.closest("[hidden]")) return baseMaxY;
   const rect = launcher.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0 || rect.top <= 120) return baseMaxY;
-  const dockSafeY = Math.round(rect.top - PET_HEIGHT - 16);
+  const dockSafeY = Math.round(rect.top - PET_HEIGHT - 20);
   return Math.max(44, Math.min(baseMaxY, dockSafeY));
 }
 
@@ -456,7 +456,7 @@ export function WebCompanionPet({
     }
   }, [embeddedFrame]);
 
-  // Re-clamp when TV launcher dock appears/resizes or viewport resizes
+  // Re-clamp when TV launcher dock appears/moves/resizes or viewport resizes
   useEffect(() => {
     if (shouldSuppress) return;
     const syncBounds = () => {
@@ -465,23 +465,47 @@ export function WebCompanionPet({
         return next.x === prev.x && next.y === prev.y ? prev : next;
       });
     };
+    let syncRaf: number | null = null;
+    const scheduleSync = () => {
+      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        syncBounds();
+        return;
+      }
+      if (syncRaf !== null) return;
+      syncRaf = window.requestAnimationFrame(() => {
+        syncRaf = null;
+        syncBounds();
+      });
+    };
     syncBounds();
-    window.addEventListener("resize", syncBounds);
+    window.addEventListener("resize", scheduleSync);
 
+    const isTvOuter = location.pathname.startsWith("/tv") && !embeddedFrame && typeof document !== "undefined";
     let resizeObs: ResizeObserver | null = null;
+    let attrObs: MutationObserver | null = null;
     let mutObs: MutationObserver | null = null;
     const attachLauncherObserver = () => {
       const launcher = document.querySelector<HTMLElement>(".tv-launcher");
       if (!launcher) return false;
       syncBounds();
       if (typeof ResizeObserver !== "undefined") {
-        resizeObs = new ResizeObserver(syncBounds);
+        resizeObs = new ResizeObserver(scheduleSync);
         resizeObs.observe(launcher);
+      }
+      const tvHome = launcher.closest<HTMLElement>(".tv-home");
+      if (tvHome && typeof MutationObserver !== "undefined") {
+        attrObs = new MutationObserver(scheduleSync);
+        attrObs.observe(tvHome, {
+          attributes: true,
+          attributeFilter: ["data-ambient", "data-preview-expanded"],
+        });
       }
       return true;
     };
 
-    if (location.pathname.startsWith("/tv") && !embeddedFrame && typeof document !== "undefined") {
+    if (isTvOuter) {
+      window.addEventListener("scroll", scheduleSync, { capture: true, passive: true });
+      window.addEventListener("transitionend", scheduleSync, { capture: true, passive: true });
       if (!attachLauncherObserver() && typeof MutationObserver !== "undefined" && document.body) {
         mutObs = new MutationObserver(() => {
           if (attachLauncherObserver()) {
@@ -494,8 +518,17 @@ export function WebCompanionPet({
     }
 
     return () => {
-      window.removeEventListener("resize", syncBounds);
+      if (syncRaf !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(syncRaf);
+        syncRaf = null;
+      }
+      window.removeEventListener("resize", scheduleSync);
+      if (isTvOuter) {
+        window.removeEventListener("scroll", scheduleSync, { capture: true });
+        window.removeEventListener("transitionend", scheduleSync, { capture: true });
+      }
       resizeObs?.disconnect();
+      attrObs?.disconnect();
       mutObs?.disconnect();
     };
   }, [shouldSuppress, location.pathname, embeddedFrame]);

@@ -333,6 +333,40 @@ describe("WebCompanionPet", () => {
     );
   });
 
+  it("re-clamps TV pet above the launcher when scrolling down reveals lower rows", async () => {
+    let launcherTop = 640;
+    const launcher = document.createElement("div");
+    launcher.className = "tv-launcher";
+    launcher.getBoundingClientRect = () =>
+      ({ left: 40, top: launcherTop, right: 1240, bottom: launcherTop + 110, width: 1200, height: 110 }) as DOMRect;
+    document.body.appendChild(launcher);
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/tv"]}>
+          <WebCompanionPet brand="Echo OS" forceVisible />
+        </MemoryRouter>,
+      );
+
+      const pet = screen.getByTestId("web-companion-pet");
+      expect(Number.parseInt(pet.style.top, 10)).toBeLessThanOrEqual(420);
+
+      launcherTop = 410;
+      await act(async () => {
+        window.dispatchEvent(new Event("scroll"));
+      });
+
+      await waitFor(
+        () => {
+          expect(Number.parseInt(screen.getByTestId("web-companion-pet").style.top, 10)).toBeLessThanOrEqual(238);
+        },
+        { timeout: 1500 },
+      );
+    } finally {
+      launcher.remove();
+    }
+  });
+
   it("lights up target portal rim when dragging nearby and enters portal on drop", async () => {
     const childPostSpy = vi.fn();
 
