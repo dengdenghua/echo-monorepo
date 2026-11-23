@@ -418,6 +418,27 @@ def verify_monorepo(root: Path) -> int:
             for item in dup_electron_files[:20]
         )
 
+    # 6b. Canonical pet-sidecar lives in packages/electron-shared and preloads align
+    canonical_pet_sidecar = root / "packages" / "electron-shared" / "pet-sidecar.cjs"
+    if not canonical_pet_sidecar.is_file():
+        failures.append("Missing canonical packages/electron-shared/pet-sidecar.cjs")
+    for app_electron_dir, label in ((os_electron_dir, "echo-os-desktop"), (ai_electron_dir, "echo-ai-web")):
+        local_pet = app_electron_dir / "pet-sidecar.cjs"
+        if local_pet.exists():
+            failures.append(
+                f"Duplicate local pet-sidecar.cjs in {label}/electron (use @echo/electron-shared/pet-sidecar.cjs)"
+            )
+        preload_path = app_electron_dir / "preload.cjs"
+        if not preload_path.is_file():
+            failures.append(f"Missing Electron preload in {label}: {preload_path.relative_to(root).as_posix()}")
+        else:
+            preload_text = preload_path.read_text(encoding="utf-8", errors="ignore")
+            for bridge_key in ("desktopCompanion:", "pet:", "setTVHomeRegion"):
+                if bridge_key not in preload_text:
+                    failures.append(
+                        f"Missing `{bridge_key}` bridge parity in {preload_path.relative_to(root).as_posix()}"
+                    )
+
     # 7. Forbid full-file giant overlays that must stay unified via host-extensions slots
     forbidden_overlays = [
         os_app / "src" / "components" / "workspace" / "agent-workbench-panel.tsx",

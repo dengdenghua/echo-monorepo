@@ -41,7 +41,7 @@ const managedBackend = require("./backend-process-state.cjs").manageBackend({
   spawnBackend,
   killBackend,
 });
-const petSidecar = require("./pet-sidecar.cjs");
+const petSidecar = require("@echo/electron-shared/pet-sidecar.cjs");
 const { createDesktopCompanion } = require("@echo/electron-shared/desktop-companion.cjs");
 let desktopCompanion = null;
 const desktopCore = require("./desktop-shell-core.cjs");
@@ -1452,6 +1452,26 @@ function registerIpc() {
     const sent = petSidecar.sendPetEvent(type, extra);
     return { ok: sent, running: petSidecar.isPetRunning() };
   });
+  handle("desktopCompanion:getEnabled", () =>
+    desktopCompanion ? desktopCompanion.getEnabled() : null,
+  );
+  handle("desktopCompanion:setEnabled", (enabled) =>
+    desktopCompanion ? desktopCompanion.setEnabled(Boolean(enabled)) : null,
+  );
+  handle("desktopCompanion:setCovered", (covered) => {
+    desktopCompanion?.setCovered(Boolean(covered));
+    return null;
+  });
+  handle("desktopCompanion:setTVHomeRegion", (region) => {
+    desktopCompanion?.setTVHomeRegion(region ?? null);
+    return null;
+  });
+  handle("desktopCompanion:getState", () =>
+    desktopCompanion ? desktopCompanion.getState() : null,
+  );
+  handle("desktopCompanion:refresh", () =>
+    desktopCompanion ? desktopCompanion.refresh(true) : null,
+  );
 
   // desktop organizer
   handle("desktop:getAutomationPermissions", () => {

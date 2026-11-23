@@ -152,6 +152,15 @@ const api = {
     isFullScreen: invoke("window:isFullScreen"),
   },
 
+  desktopCompanion: {
+    getEnabled: invoke("desktopCompanion:getEnabled"),
+    setEnabled: invoke("desktopCompanion:setEnabled"),
+    setCovered: invoke("desktopCompanion:setCovered"),
+    setTVHomeRegion: invoke("desktopCompanion:setTVHomeRegion"),
+    getState: invoke("desktopCompanion:getState"),
+    refresh: invoke("desktopCompanion:refresh"),
+  },
+
   pet: {
     start: invoke("pet:start"),
     stop: invoke("pet:stop"),

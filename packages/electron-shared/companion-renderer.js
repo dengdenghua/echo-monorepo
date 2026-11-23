@@ -1,15 +1,18 @@
 "use strict";
-const root=document.getElementById("companion"),button=document.getElementById("droplet"),status=document.getElementById("status"),detail=document.getElementById("detail");
+const root=document.getElementById("companion"),button=document.getElementById("droplet"),status=document.getElementById("status"),detail=document.getElementById("detail"),meta=document.getElementById("meta");
 const animation=createCompanionPlayer(root,document.getElementById("motion"),document.getElementById("fallback"));
 let pressed=false,start=null,opening=false,dragged=false;
 function render(state){
  root.dataset.mood=state.mood||"offline";
- root.dataset.attention=String(["waiting","success","error"].includes(state.mood));
+ root.dataset.attention=String(Boolean(state.attention)||["waiting","success","error"].includes(state.mood));
  root.dataset.status=state.status||"offline";
  status.textContent=state.label||"正在连接 Echo";
- detail.textContent=state.title||"";
+ detail.textContent=state.title||state.detail||"";
+ if(meta)meta.textContent=state.meta||"";
  document.getElementById("count").textContent=state.activeCount>1?"· "+state.activeCount:"";
- button.setAttribute("aria-label","和 Echo 聊聊，"+status.textContent+"；可拖动移动");
+ const summary=[status.textContent,state.meta].filter(Boolean).join(" · ");
+ button.setAttribute("aria-label","和 Echo 聊聊，"+summary+"；可拖动移动");
+ button.title=(state.meta?state.meta+" · ":"")+"点击对话 · 拖动移动 · 右键切换角色/引擎或收起";
  animation.state(state);
 }
 async function chat(){if(opening)return;opening=true;animation.greet();try{await window.companion.openChat()}finally{opening=false}}
@@ -33,4 +36,3 @@ document.addEventListener("mousemove",updateHit);
 document.addEventListener("pointerleave",()=>{if(!pressed){hit=false;window.companion.hit(false)}});
 window.companion.onState(render);void window.companion.ready().then(render);
 window.addEventListener("pagehide",()=>animation.dispose(),{once:true});
-

@@ -1,5 +1,9 @@
 "use strict";
 const {safeThread}=require("./companion-state.cjs");
+const VALID_ENGINES=new Set(["auto","echo","codex","opencode","codebuddy","dsh","gemini"]);
+function safeAgentId(value){return typeof value==="string"&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)?value:"";}
+function safeEngineId(value){const v=typeof value==="string"?value.trim():"";return VALID_ENGINES.has(v)?v:"";}
+function safeWorkspaceRoute(value){return typeof value==="string"&&/^\/workspace\/[a-zA-Z0-9_/?=&%-]{1,160}$/.test(value)?value:"";}
 function trustedMainURL(raw,devURL){
  try{const u=new URL(raw);if(u.protocol==="echo-app:")return u.hostname==="app"&&["/","/index.html"].includes(u.pathname);
  const d=new URL(devURL);return ["http:","https:"].includes(u.protocol)&&u.origin===d.origin&&u.pathname===d.pathname;}catch{return false;}
@@ -20,12 +24,33 @@ async function readTasks(contents,devURL){
   return {connected:true,scope:String(user?.actor_id||user?.user_id||body.filters?.owner_id||"local"),
    quiet:Boolean(document.fullscreenElement||document.querySelector(".tv-player")),
    streams:typeof window.echoCompanionActivity==="function"?window.echoCompanionActivity():[],
-   items:(body.items||body.tasks).map(item=>{const t=item.task_run||item;return {task_run:{task_id:t.task_id,thread_id:t.thread_id,status:t.status,title:String(t.title||"").slice(0,100),updated_at:t.updated_at,completed_at:t.completed_at,created_at:t.created_at,turn_id:t.metadata?.turn_id},lease_health:{state:item.lease_health?.state}}})};
+   items:(body.items||body.tasks).map(item=>{const t=item.task_run||item;return {task_run:{task_id:t.task_id,thread_id:t.thread_id,status:t.status,title:String(t.title||"").slice(0,100),updated_at:t.updated_at,completed_at:t.completed_at,created_at:t.created_at,turn_id:t.metadata?.turn_id,agent_name:String(t.agent_name||t.metadata?.agent_name||t.metadata?.agent_id||"").slice(0,48),execution_engine:String(t.execution_engine||t.metadata?.execution_engine||t.metadata?.engine||"").slice(0,32)},lease_health:{state:item.lease_health?.state}}})};
  })()`);
+}
+async function readEcosystemContext(contents,devURL){
+ const wc=contents?.webContents||contents;
+ if(!wc||wc.isDestroyed()||!trustedMainURL(wc.getURL(),devURL))return null;
+ return wc.executeJavaScript(`(async()=>{
+  if(location.hash.startsWith("#/login")||location.hash.startsWith("#/register"))return null;
+  const token=sessionStorage.getItem("echo_auth_token");
+  const headers=token&&token!=="__account_free__"?{Authorization:"Bearer "+token}:{};
+  const req=p=>fetch(p,{headers,credentials:"include",cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():null).catch(()=>null);
+  const [cont,boot]=await Promise.all([req("/api/continuity/snapshot"),req("/api/sync/bootstrap?include_visuals=false")]);
+  if(!cont&&!boot)return null;
+  let scope="local";try{const u=JSON.parse(sessionStorage.getItem("echo_user")||"{}");scope=String(u?.actor_id||u?.user_id||"local");}catch{}
+  let defaultEngine="";try{defaultEngine=String(localStorage.getItem("echo:execution-engine-last:"+scope)||"");}catch{}
+  const approvals=Array.isArray(cont?.pending_approvals)?cont.pending_approvals.slice(0,8).map(a=>({approval_id:String(a.approval_id||"").slice(0,80),title:String(a.title||a.action||"").slice(0,100),device_name:String(a.source_device||a.device_name||"").slice(0,48),action:String(a.action||"").slice(0,48),route:String(a.route||"").slice(0,160),run_id:String(a.run_id||"").slice(0,160)})):[];
+  const rolesRaw=Array.isArray(boot?.roles?.roles)?boot.roles.roles:(Array.isArray(boot?.roles)?boot.roles:[]);
+  const roles=rolesRaw.slice(0,12).map(r=>({id:String(r.id||r.name||"").slice(0,64),name:String(r.display_name||r.name||r.id||"").slice(0,64),category:String(r.category||"").slice(0,32),default_engine:String(r.default_engine||"").slice(0,32)}));
+  const engRaw=Array.isArray(boot?.engines?.engines)?boot.engines.engines:(Array.isArray(boot?.engines)?boot.engines:[]);
+  const engines=engRaw.slice(0,12).map(e=>({id:String(e.id||"").slice(0,32),label:String(e.display_name||e.label||e.id||"").slice(0,32),available:e.available!==false}));
+  if(!defaultEngine){const avail=engines.find(e=>e.available&&e.id!=="auto");if(avail)defaultEngine=avail.id;}
+  return {continuity:{pending_approvals:approvals,running_count:Array.isArray(cont?.active_tasks)?cont.active_tasks.length:0,online_devices:0},roles,engines,default_engine:defaultEngine};
+ })()`).catch(()=>null);
 }
 async function openConversation(win,devURL,threadId){
  if(!win||win.isDestroyed()||!trustedMainURL(win.webContents.getURL(),devURL))return false;
- if(win.isMinimized())win.restore();win.show();win.focus();
+ if(win.isMinimized?.())win.restore();win.show?.();win.focus?.();
  const id=safeThread(threadId);
  return win.webContents.executeJavaScript(`(async()=>{
   const id=${JSON.stringify(id)};
@@ -50,5 +75,37 @@ async function openConversation(win,devURL,threadId){
   return true;
  })()`,true);
 }
-module.exports={readTasks,openConversation,trustedMainURL};
-
+async function openCompanionTarget(win,devURL,target={}){
+ if(!win||win.isDestroyed()||!trustedMainURL(win.webContents.getURL(),devURL))return false;
+ if(win.isMinimized?.())win.restore();win.show?.();win.focus?.();
+ const threadId=safeThread(target.threadId);
+ const agentId=safeAgentId(target.agentId);
+ const engine=safeEngineId(target.engine);
+ const route=target.route==="tasks"||target.route==="devices"?"/workspace/devices":safeWorkspaceRoute(target.route);
+ if(threadId&&!agentId&&!engine&&!route)return openConversation(win,devURL,threadId);
+ return win.webContents.executeJavaScript(`(()=>{
+  const agentId=${JSON.stringify(agentId)},engine=${JSON.stringify(engine)},route=${JSON.stringify(route)},threadId=${JSON.stringify(threadId)};
+  let scope="local";try{const u=JSON.parse(sessionStorage.getItem("echo_user")||"{}");scope=String(u?.actor_id||u?.user_id||"local");}catch{}
+  if(engine){
+   try{
+    localStorage.setItem("echo:execution-engine-last:"+scope,engine);
+    const tid=threadId||(location.hash.match(/^#\\/workspace\\/realtime\\/([^?]+)/)||[])[1]||"new";
+    localStorage.setItem("echo:execution-engine:"+scope+":"+tid,engine);
+    window.dispatchEvent(new CustomEvent("echo:default-model-route-changed",{detail:{principal:scope}}));
+   }catch{}
+  }
+  if(route){
+   const hash="#"+route;
+   if(location.hash!==hash)location.hash=hash;
+   return true;
+  }
+  if(agentId||!location.hash.startsWith("#/workspace/realtime/")){
+   const base="#/workspace/realtime/"+(threadId||"new");
+   const hash=agentId?base+"?agent="+encodeURIComponent(agentId):base;
+   if(location.hash!==hash)location.hash=hash;
+  }
+  document.querySelector('[contenteditable="true"],textarea')?.focus();
+  return true;
+ })()`,true);
+}
+module.exports={readTasks,readEcosystemContext,openConversation,openCompanionTarget,trustedMainURL};

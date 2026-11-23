@@ -8,9 +8,11 @@ main:hover .bubble,main:focus-within .bubble,main[data-attention="true"] .bubble
 #droplet:focus-visible{filter:drop-shadow(0 0 3px #448a9f)}
 main[data-dragging="true"] #droplet{cursor:grabbing}
 .detail{height:14px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:#315363;background:rgba(255,255,255,.88);border-radius:8px;padding:0 5px;opacity:0}
-main:hover .detail:not(:empty){opacity:1}
+.meta{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9.5px;line-height:13px;color:#456775;background:rgba(247,253,253,.88);border-radius:7px;padding:0 5px;opacity:0;transition:opacity .18s}
+main:hover .detail:not(:empty),main[data-attention="true"] .detail:not(:empty){opacity:1}
+main:hover .meta:not(:empty),main[data-attention="true"] .meta:not(:empty){opacity:1}
 main[data-mood="error"] .indicator{background:#c77766}
 main[data-mood="waiting"] .indicator{background:#c39a50}
 main[data-mood="offline"] .indicator{background:#a4aab1}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media(forced-colors:active){.bubble,.detail{background:Canvas;color:CanvasText;border:1px solid CanvasText}}
+@media(forced-colors:active){.bubble,.detail,.meta{background:Canvas;color:CanvasText;border:1px solid CanvasText}}

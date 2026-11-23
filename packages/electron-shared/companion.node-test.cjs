@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {createProjector,clampBounds,safeThread}=require("./companion-state.cjs");
-const {trustedMainURL,openConversation,readTasks}=require("./companion-source.cjs");
+const {trustedMainURL,openConversation,openCompanionTarget,readTasks,readEcosystemContext}=require("./companion-source.cjs");
 const task=(id,status,time=1000,lease="ok")=>({task_run:{task_id:id,thread_id:"thread_"+id,status,title:"中文任务 "+id,updated_at:new Date(time).toISOString()},lease_health:{state:lease}});
 const snap=items=>({connected:true,scope:"user-a",items});
 
@@ -18,4 +18,44 @@ test("multi-monitor negative coordinates and small work areas clamp safely",()=>
 test("thread IDs cannot inject URL paths or code",()=>{for(const bad of ["../../settings","a?next=x","a';alert(1)",""])assert.equal(safeThread(bad),"");assert.equal(safeThread("abc_DEF-12"),"abc_DEF-12")});
 test("only pinned app origins can read tasks or navigate",async()=>{assert.ok(trustedMainURL("echo-app://app/index.html#/tv","http://localhost:3310/"));assert.ok(!trustedMainURL("https://evil.invalid/","http://localhost:3310/"));assert.ok(!trustedMainURL("echo-app://app/other.html","http://localhost:3310/"));let called=false;const wc={isDestroyed:()=>false,getURL:()=>"https://evil.invalid",executeJavaScript:()=>{called=true}};assert.deepEqual(await readTasks(wc,"http://localhost:3310/"),{connected:false});assert.equal(await openConversation({isDestroyed:()=>false,webContents:wc},"http://localhost:3310/","abc"),false);assert.equal(called,false)});
 test("polling script returns no token and authenticates fixed task endpoint",async()=>{let script;const wc={isDestroyed:()=>false,getURL:()=>"echo-app://app/index.html",executeJavaScript:async s=>{script=s;return {connected:true,items:[]}}};await readTasks(wc,"http://localhost:3310/");assert.ok(script.includes('/api/task-runs?limit=100'));assert.ok(script.includes('AbortSignal.timeout(5000)'));assert.ok(!script.includes('return {token'))});
+
+test("role and execution engine metadata project into companion meta badge",()=>{
+ const p=createProjector(0);
+ const item={task_run:{task_id:"t-role",thread_id:"th-role",status:"running",title:"代码重构",agent_name:"研发工程师",execution_engine:"dsh",updated_at:new Date(2000).toISOString()},lease_health:{state:"ok"}};
+ const s=p.update(snap([item]),2000,{default_engine:"codex"});
+ assert.equal(s.agentName,"研发工程师");
+ assert.equal(s.executionEngine,"dsh");
+ assert.equal(s.meta,"研发工程师 · DSH");
+ const idle=p.update(snap([]),3000,{default_engine:"gemini",active_role_name:"产品架构师"});
+ assert.equal(idle.meta,"产品架构师 · Gemini");
+});
+
+test("continuity pending approvals surface when idle without interrupting live runs",()=>{
+ const p=createProjector(0);
+ const eco={continuity:{pending_approvals:[{approval_id:"apr-1",title:"手机端发起的部署确认",device_name:"Pixel 9",route:"/workspace/devices"},{approval_id:"apr-2",title:"次要确认"}]},default_engine:"dsh"};
+ const idle=p.update(snap([]),2000,eco);
+ assert.equal(idle.status,"waiting_approval");
+ assert.equal(idle.mood,"waiting");
+ assert.equal(idle.label,"跨设备待确认");
+ assert.equal(idle.title,"手机端发起的部署确认");
+ assert.equal(idle.continuityApprovalCount,2);
+ assert.equal(idle.activeCount,2);
+ const running=p.update(snap([task("r1","running",2500)]),2600,eco);
+ assert.equal(running.status,"running");
+ assert.equal(running.continuityApprovalCount,2);
+});
+
+test("ecosystem reader checks continuity and bootstrap securely without token leaks",async()=>{
+ let script;
+ const evil={isDestroyed:()=>false,getURL:()=>"https://evil.invalid",executeJavaScript:()=>{throw Error("should not run")}};
+ assert.equal(await readEcosystemContext(evil,"http://localhost:3310/"),null);
+ const wc={isDestroyed:()=>false,getURL:()=>"echo-app://app/index.html",executeJavaScript:async s=>{script=s;return {continuity:{pending_approvals:[]},roles:[],engines:[],default_engine:"dsh"}}};
+ const res=await readEcosystemContext(wc,"http://localhost:3310/");
+ assert.equal(res.default_engine,"dsh");
+ assert.ok(script.includes('/api/continuity/snapshot'));
+ assert.ok(script.includes('/api/sync/bootstrap?include_visuals=false'));
+ assert.ok(script.includes('AbortSignal.timeout(5000)'));
+ assert.ok(!script.includes('return {token'));
+ assert.equal(typeof openCompanionTarget,"function");
+});
 

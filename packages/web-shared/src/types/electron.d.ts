@@ -546,6 +546,8 @@ export interface EchoElectronAPI {
     setTVHomeRegion?: (region: {
       x: number; y: number; width: number; height: number;
     } | null) => Promise<null>;
+    getState?: () => Promise<Record<string, unknown> | null>;
+    refresh?: () => Promise<Record<string, unknown> | null>;
   };
 
   system?: {

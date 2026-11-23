@@ -13,7 +13,7 @@ describe("pet sidecar packaging guard", () => {
     fs.mkdirSync(path.join(resources, "pet-sidecar"));
     try {
       const source = fs.readFileSync(
-        new URL("./pet-sidecar.cjs", import.meta.url),
+        new URL("../../../packages/electron-shared/pet-sidecar.cjs", import.meta.url),
         "utf8",
       );
       const module = { exports: {} };

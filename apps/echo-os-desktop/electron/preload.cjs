@@ -166,6 +166,23 @@ const api = {
     getScreenBounds: invoke("window:getScreenBounds"),
   },
 
+  desktopCompanion: {
+    getEnabled: invoke("desktopCompanion:getEnabled"),
+    setEnabled: invoke("desktopCompanion:setEnabled"),
+    setCovered: invoke("desktopCompanion:setCovered"),
+    setTVHomeRegion: invoke("desktopCompanion:setTVHomeRegion"),
+    getState: invoke("desktopCompanion:getState"),
+    refresh: invoke("desktopCompanion:refresh"),
+  },
+
+  pet: {
+    start: invoke("pet:start"),
+    stop: invoke("pet:stop"),
+    isRunning: invoke("pet:isRunning"),
+    sendEvent: invoke("pet:sendEvent"),
+    sendRaw: invoke("pet:sendRaw"),
+  },
+
   bridge: {
     setActiveTab: (webContentsId) =>
       ipcRenderer.send("bridge:setActiveTab", webContentsId),

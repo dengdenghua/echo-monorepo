@@ -29,6 +29,7 @@ const os = require("os");
 const path = require("path");
 const { createAutomationFeedback } = require("@echo/electron-shared/automation-feedback.cjs");
 let automationFeedback = null;
+const petSidecar = require("@echo/electron-shared/pet-sidecar.cjs");
 const { createDesktopCompanion } = require("@echo/electron-shared/desktop-companion.cjs");
 let desktopCompanion = null;
 const { pathToFileURL } = require("url");
@@ -955,6 +956,57 @@ function registerIpc() {
     }
   });
 
+  // pet sidecar & desktop companion
+  const petEnabled = () => process.env.ECHO_PET_DISABLED !== "1";
+  handle("pet:start", () =>
+    petEnabled()
+      ? (desktopCompanion?.start() || petSidecar.startPet())
+      : { ok: false, reason: "pet disabled" },
+  );
+  handle("pet:stop", () => {
+    desktopCompanion?.stop();
+    petSidecar.stopPet();
+    return { ok: true };
+  });
+  handle("pet:isRunning", () => ({
+    ok: true,
+    running: desktopCompanion?.isRunning() || petSidecar.isPetRunning(),
+  }));
+  handle("pet:sendEvent", (state) => {
+    if (!petEnabled()) return { ok: false, reason: "pet disabled" };
+    const event = petSidecar.petEventForAgentState(state);
+    if (!event) return { ok: false, reason: `unknown agent state: ${state}` };
+    const sent = petSidecar.sendPetEvent(event.type, {
+      intensity: event.intensity,
+    });
+    return { ok: sent, running: petSidecar.isPetRunning() };
+  });
+  handle("pet:sendRaw", (type, extra) => {
+    if (!petEnabled()) return { ok: false, reason: "pet disabled" };
+    const sent = petSidecar.sendPetEvent(type, extra);
+    return { ok: sent, running: petSidecar.isPetRunning() };
+  });
+  handle("desktopCompanion:getEnabled", () =>
+    desktopCompanion ? desktopCompanion.getEnabled() : null,
+  );
+  handle("desktopCompanion:setEnabled", (enabled) =>
+    desktopCompanion ? desktopCompanion.setEnabled(Boolean(enabled)) : null,
+  );
+  handle("desktopCompanion:setCovered", (covered) => {
+    desktopCompanion?.setCovered(Boolean(covered));
+    return null;
+  });
+  handle("desktopCompanion:setTVHomeRegion", (region) => {
+    desktopCompanion?.setTVHomeRegion(region ?? null);
+    return null;
+  });
+  handle("desktopCompanion:getState", () =>
+    desktopCompanion ? desktopCompanion.getState() : null,
+  );
+  handle("desktopCompanion:refresh", () =>
+    desktopCompanion ? desktopCompanion.refresh(true) : null,
+  );
+
   // desktop organizer
   handle("desktop:getAutomationPermissions", () => {
     if (process.platform !== "darwin") {
@@ -1634,6 +1686,7 @@ if (!app.requestSingleInstanceLock()) {
   };
   app.on("before-quit", (event) => {
     desktopCompanion?.shutdown();
+    petSidecar.shutdown();
     automationFeedback?.stop();
     if (backendShutdownComplete) return;
     event.preventDefault();

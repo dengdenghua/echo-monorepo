@@ -9,7 +9,7 @@
  * Resolution order for the Godot binary:
  *   1. env ECHO_GODOT_BIN          (explicit, dev/preview)
  *   2. packaged resources: resources/pet-sidecar/<godot-bin>
- *   3. nothing → pet stays disabled (honest no-op), never crashes
+ *   3. nothing -> pet stays disabled (honest no-op), never crashes
  *
  * Resolution order for the project path (dev only):
  *   - env ECHO_PET_PROJECT, else <repo>/pet-sidecar
@@ -82,10 +82,7 @@ function resolveGodot() {
 }
 
 function appIsPackaged() {
-  return !!(
-    process.env.NODE_ENV === "production" ||
-    require("electron")?.app?.isPackaged
-  );
+  return !!(process.env.NODE_ENV === "production" || require("electron")?.app?.isPackaged);
 }
 
 function resolveProject() {
@@ -109,21 +106,18 @@ function ensureSocket() {
 function resolveStartCommand() {
   const godot = resolveGodot();
   const project = resolveProject();
-  if (!godot && !project) {
+  if (!godot) {
     console.warn("[pet] no Godot binary or project found; pet disabled");
     return null;
   }
-  if (godot) {
-    // Dev: run the project with the selected Godot binary.
-    return { cmd: godot, args: project ? ["--path", project] : [] };
-  }
-  // Packaged fallback: project alone (custom launcher).
-  return { cmd: project, args: [] };
+  // A project directory is not an executable. Source-only or missing pet
+  // resources stay disabled until an actual Godot/sidecar binary is present.
+  return { cmd: godot, args: project ? ["--path", project] : [] };
 }
 
 /**
  * Start the Godot pet sidecar process. Idempotent.
- * @returns {{ ok: boolean; reason?: string }}
+ * @returns {{ ok: boolean; reason?: string; alreadyRunning?: boolean }}
  */
 function startPet() {
   if (!enabled) return { ok: false, reason: "pet disabled" };
@@ -215,10 +209,7 @@ function startWindowSync() {
   const push = () => {
     if (!isPetRunning()) return;
     const payload = Buffer.from(
-      JSON.stringify({
-        type: "world.windows",
-        windows: _collectWindowRects(),
-      }) + "\n",
+      JSON.stringify({ type: "world.windows", windows: _collectWindowRects() }) + "\n",
       "utf8",
     );
     _enqueue(payload);
@@ -276,10 +267,7 @@ function sendTired(intensity = 0.5) {
 }
 
 function sendPresence(online, deviceId = "") {
-  return sendPetEvent("agent.presence", {
-    online: !!online,
-    device_id: deviceId,
-  });
+  return sendPetEvent("agent.presence", { online: !!online, device_id: deviceId });
 }
 
 function shutdown() {
