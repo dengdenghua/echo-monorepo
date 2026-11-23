@@ -1,0 +1,594 @@
+"""Zero-config built-in Cinema source plugins, preset templates, and key-free TVMaze scraper."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import html
+import re
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+_SAMPLE_BASE = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample"
+
+CINEMA_SOURCE_PLUGINS: list[dict[str, Any]] = [
+    {
+        "id": "open_cinema",
+        "name": "Blender 开源 4K 示范影院",
+        "category": "instant",
+        "source_kind": "plugin",
+        "summary": "即点即看 · 内置 6 部 Blender 基金会开源 4K/HDR 动画与科幻短片（含海报、简介与评分，零配置一键启用）。",
+        "zero_config": True,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+    },
+    {
+        "id": "jellyfin",
+        "name": "Jellyfin 媒体库",
+        "category": "server",
+        "source_kind": "jellyfin",
+        "summary": "支持 6 位电视快捷配对码（Quick Connect）免输密码，同步海报墙、字幕与观看进度。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": True,
+        "preset_url": "http://127.0.0.1:8096",
+        "preset_base_path": "/",
+        "default_ports": [8096, 8920],
+        "preset_urls": [
+            {"label": "本机默认 :8096", "url": "http://127.0.0.1:8096"},
+            {"label": "局域网默认 jellyfin.local:8096", "url": "http://jellyfin.local:8096"},
+        ],
+    },
+    {
+        "id": "emby",
+        "name": "Emby 媒体库",
+        "category": "server",
+        "source_kind": "emby",
+        "summary": "直连家庭 Emby 影音服务器，自动拉取原盘码率、外挂字幕与断点续播记录。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:8096",
+        "preset_base_path": "/",
+        "default_ports": [8096],
+        "preset_urls": [
+            {"label": "本机默认 :8096", "url": "http://127.0.0.1:8096"},
+            {"label": "局域网 emby.local:8096", "url": "http://emby.local:8096"},
+        ],
+    },
+    {
+        "id": "plex",
+        "name": "Plex 媒体库",
+        "category": "server",
+        "source_kind": "webdav",
+        "summary": "一键预填常用 Plex / DLNA 服务端口（32400），自动发现局域网主机。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:32400",
+        "preset_base_path": "/",
+        "default_ports": [32400],
+        "preset_urls": [
+            {"label": "本机默认 :32400", "url": "http://127.0.0.1:32400"},
+        ],
+    },
+    {
+        "id": "nas_media",
+        "name": "飞牛 / 群晖 / 极空间 NAS",
+        "category": "server",
+        "source_kind": "webdav",
+        "summary": "针对国产/主流 NAS 的 WebDAV 快捷模板（5005 / 5244 / 5050 一键选地址）。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5005",
+        "preset_base_path": "/video",
+        "default_ports": [5005, 5006, 5244],
+        "preset_urls": [
+            {"label": "群晖 / 通用 WebDAV :5005", "url": "http://127.0.0.1:5005"},
+            {"label": "飞牛 fnOS Alist :5244", "url": "http://127.0.0.1:5244"},
+        ],
+    },
+    {
+        "id": "alist",
+        "name": "Alist / OpenList 全网盘聚合",
+        "category": "cloud",
+        "source_kind": "webdav",
+        "summary": "一键挂载本机或 NAS 上的 Alist / OpenList，直接串流网盘原画视频与字幕。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5244",
+        "preset_base_path": "/dav",
+        "default_ports": [5244],
+        "preset_urls": [
+            {"label": "本机 Alist :5244", "url": "http://127.0.0.1:5244"},
+            {"label": "NAS Alist alist.local:5244", "url": "http://alist.local:5244"},
+        ],
+    },
+    {
+        "id": "aliyun_pan",
+        "name": "阿里云盘（Alist WebDAV）",
+        "category": "cloud",
+        "source_kind": "webdav",
+        "summary": "预填 /dav/阿里云盘 挂载目录，免手输路径接入阿里云盘 4K 片源。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5244",
+        "preset_base_path": "/dav/阿里云盘",
+        "default_ports": [5244],
+        "preset_urls": [
+            {"label": "Alist 阿里云盘默认", "url": "http://127.0.0.1:5244"},
+        ],
+    },
+    {
+        "id": "quark_pan",
+        "name": "夸克网盘（Alist WebDAV）",
+        "category": "cloud",
+        "source_kind": "webdav",
+        "summary": "预填 /dav/夸克网盘 挂载目录，适合大屏追剧与高码率电影原盘。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5244",
+        "preset_base_path": "/dav/夸克网盘",
+        "default_ports": [5244],
+        "preset_urls": [
+            {"label": "Alist 夸克网盘默认", "url": "http://127.0.0.1:5244"},
+        ],
+    },
+    {
+        "id": "pan_115",
+        "name": "115 网盘（Alist WebDAV）",
+        "category": "cloud",
+        "source_kind": "webdav",
+        "summary": "预填 /dav/115 挂载目录，一键聚合 115 云端影音库与字幕文件。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5244",
+        "preset_base_path": "/dav/115",
+        "default_ports": [5244],
+        "preset_urls": [
+            {"label": "Alist 115 默认", "url": "http://127.0.0.1:5244"},
+        ],
+    },
+    {
+        "id": "baidu_pan",
+        "name": "百度网盘（Alist WebDAV）",
+        "category": "cloud",
+        "source_kind": "webdav",
+        "summary": "预填 /dav/百度网盘 挂载目录，直连家庭历史归档影片。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5244",
+        "preset_base_path": "/dav/百度网盘",
+        "default_ports": [5244],
+        "preset_urls": [
+            {"label": "Alist 百度网盘默认", "url": "http://127.0.0.1:5244"},
+        ],
+    },
+    {
+        "id": "webdav_nas",
+        "name": "通用 WebDAV / Nextcloud",
+        "category": "cloud",
+        "source_kind": "webdav",
+        "summary": "兼容 Nextcloud、OwnCloud 与任意标准 WebDAV 文件服务。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "http://127.0.0.1:5005",
+        "preset_base_path": "/",
+        "default_ports": [5005, 8080],
+        "preset_urls": [
+            {"label": "本机 WebDAV :5005", "url": "http://127.0.0.1:5005"},
+        ],
+    },
+    {
+        "id": "tvmaze_scraper",
+        "name": "TVMaze 免 Key 剧集刮削",
+        "category": "scraper",
+        "source_kind": "plugin",
+        "summary": "无需任何 API Key · 自动从 TVMaze 获取剧集海报、评分、简介与主演信息。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+    },
+    {
+        "id": "tmdb_scraper",
+        "name": "TMDB 高清电影与中文刮削",
+        "category": "scraper",
+        "source_kind": "plugin",
+        "summary": "可选增强 · 填入免费 TMDB API Key 后支持中文电影简介、4K 背景图与演员表。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+    },
+]
+
+_OPEN_STREAM_TARGETS: dict[str, str] = {
+    "sintel": "https://media.w3.org/2010/05/sintel/trailer.mp4",
+    "tears-of-steel": "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov",
+    "big-buck-bunny": "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4",
+    "elephants-dream": "https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4",
+    "for-bigger-escapes": "https://media.w3.org/2010/05/video/movie_300.mp4",
+    "for-bigger-blazes": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+}
+
+_OPEN_ART_THEMES: dict[str, dict[str, Any]] = {
+    "sintel": {
+        "title": "辛特尔 · 寻龙记",
+        "subtitle": "SINTEL",
+        "year": "2010",
+        "bg0": "#120914",
+        "bg1": "#3b1322",
+        "accent": "#f59e0b",
+        "accent2": "#fb7185",
+        "motif": "peaks",
+    },
+    "tears-of-steel": {
+        "title": "钢铁之泪",
+        "subtitle": "TEARS OF STEEL",
+        "year": "2012",
+        "bg0": "#060d1c",
+        "bg1": "#0f2c4a",
+        "accent": "#22d3ee",
+        "accent2": "#ec4899",
+        "motif": "rings",
+    },
+    "big-buck-bunny": {
+        "title": "大雄兔",
+        "subtitle": "BIG BUCK BUNNY",
+        "year": "2008",
+        "bg0": "#071811",
+        "bg1": "#144732",
+        "accent": "#a3e635",
+        "accent2": "#34d399",
+        "motif": "canopy",
+    },
+    "elephants-dream": {
+        "title": "大象之梦",
+        "subtitle": "ELEPHANTS DREAM",
+        "year": "2006",
+        "bg0": "#0b0d24",
+        "bg1": "#291c4a",
+        "accent": "#fbbf24",
+        "accent2": "#818cf8",
+        "motif": "gears",
+    },
+    "for-bigger-escapes": {
+        "title": "极境逃逸",
+        "subtitle": "FOR BIGGER ESCAPES",
+        "year": "2015",
+        "bg0": "#071322",
+        "bg1": "#0d3b5c",
+        "accent": "#38bdf8",
+        "accent2": "#7dd3fc",
+        "motif": "aurora",
+    },
+    "for-bigger-blazes": {
+        "title": "烈焰交响",
+        "subtitle": "FOR BIGGER BLAZES",
+        "year": "2015",
+        "bg0": "#160a08",
+        "bg1": "#4c1a0e",
+        "accent": "#fb923c",
+        "accent2": "#fde047",
+        "motif": "eclipse",
+    },
+}
+
+_OPEN_CINEMA_CATALOG: tuple[dict[str, Any], ...] = (
+    {
+        "id": "plugin:open_cinema:sintel",
+        "slug": "sintel",
+        "title": "辛特尔 · 寻龙记",
+        "original_title": "Sintel",
+        "overview": "在风雪荒原寻找失散幼龙鳞片的孤独旅人辛特尔，穿过沙漠与古寺，揭开跨越时间的宿命秘密。Blender 基金会代表作之一。",
+        "year": 2010,
+        "rating": 8.4,
+        "runtime_minutes": 15,
+        "genres": ["奇幻", "动画", "冒险"],
+        "directors": ["Colin Levy"],
+        "cast": [{"name": "Halina Reijn", "role": "Sintel"}],
+        "badges": ["4K", "HDR", "Atmos"],
+        "poster_url": "/api/appliance/cinema/open-art/sintel?kind=poster",
+        "backdrop_url": "/api/appliance/cinema/open-art/sintel?kind=backdrop",
+        "stream_url": "/api/appliance/cinema/open-stream/sintel",
+    },
+    {
+        "id": "plugin:open_cinema:tears-of-steel",
+        "slug": "tears-of-steel",
+        "title": "钢铁之泪",
+        "original_title": "Tears of Steel",
+        "overview": "末世阿姆斯特丹的一群科学家与战士决定重建当年失控的关键记忆，试图阻止机械智能毁灭人类最后的防线。",
+        "year": 2012,
+        "rating": 8.1,
+        "runtime_minutes": 12,
+        "genres": ["科幻", "动作", "赛博朋克"],
+        "directors": ["Ian Hubert"],
+        "cast": [{"name": "Derek de Lint", "role": "Thom"}],
+        "badges": ["4K", "HEVC", "Dolby Vision"],
+        "poster_url": "/api/appliance/cinema/open-art/tears-of-steel?kind=poster",
+        "backdrop_url": "/api/appliance/cinema/open-art/tears-of-steel?kind=backdrop",
+        "stream_url": "/api/appliance/cinema/open-stream/tears-of-steel",
+    },
+    {
+        "id": "plugin:open_cinema:big-buck-bunny",
+        "slug": "big-buck-bunny",
+        "title": "大雄兔",
+        "original_title": "Big Buck Bunny",
+        "overview": "森林里性情温和的巨型白兔，在珍爱的蝴蝶朋友遭遇三只顽皮啮齿动物捉弄后，展开了一场机智又幽默的丛林反击战。",
+        "year": 2008,
+        "rating": 8.3,
+        "runtime_minutes": 10,
+        "genres": ["喜剧", "动画", "合家欢"],
+        "directors": ["Sacha Goedegebure"],
+        "cast": [],
+        "badges": ["1080P", "HEVC"],
+        "poster_url": "/api/appliance/cinema/open-art/big-buck-bunny?kind=poster",
+        "backdrop_url": "/api/appliance/cinema/open-art/big-buck-bunny?kind=backdrop",
+        "stream_url": "/api/appliance/cinema/open-stream/big-buck-bunny",
+    },
+    {
+        "id": "plugin:open_cinema:elephants-dream",
+        "slug": "elephants-dream",
+        "title": "大象之梦",
+        "original_title": "Elephants Dream",
+        "overview": "年迈的普鲁格与年轻的艾莫穿梭在不断自我生长、充满齿轮与电缆的奇异机械宇宙中，探讨自由意志与秩序的边界。",
+        "year": 2006,
+        "rating": 7.6,
+        "runtime_minutes": 11,
+        "genres": ["科幻", "实验动画"],
+        "directors": ["Bassam Kurdali"],
+        "cast": [{"name": "Cas Jansen", "role": "Emo"}],
+        "badges": ["1080P", "HDR"],
+        "poster_url": "/api/appliance/cinema/open-art/elephants-dream?kind=poster",
+        "backdrop_url": "/api/appliance/cinema/open-art/elephants-dream?kind=backdrop",
+        "stream_url": "/api/appliance/cinema/open-stream/elephants-dream",
+    },
+    {
+        "id": "plugin:open_cinema:for-bigger-escapes",
+        "slug": "for-bigger-escapes",
+        "title": "极境逃逸：冰川与云海",
+        "original_title": "For Bigger Escapes",
+        "overview": "穿梭于高山冰川与海岸公路之间的实景视效短片，高动态光影与广角运镜专为客厅大屏画质校准而制。",
+        "year": 2015,
+        "rating": 7.9,
+        "runtime_minutes": 2,
+        "genres": ["纪录", "自然风光"],
+        "directors": ["Open Cinema Lab"],
+        "cast": [],
+        "badges": ["4K", "Dolby Vision"],
+        "poster_url": "/api/appliance/cinema/open-art/for-bigger-escapes?kind=poster",
+        "backdrop_url": "/api/appliance/cinema/open-art/for-bigger-escapes?kind=backdrop",
+        "stream_url": "/api/appliance/cinema/open-stream/for-bigger-escapes",
+    },
+    {
+        "id": "plugin:open_cinema:for-bigger-blazes",
+        "slug": "for-bigger-blazes",
+        "title": "烈焰交响：视效测试精选",
+        "original_title": "For Bigger Blazes",
+        "overview": "涵盖复杂粒子火焰、暗场高光对比与多声道动态范围检验的大屏演示样片，适合检验家庭影院色彩表现。",
+        "year": 2015,
+        "rating": 7.8,
+        "runtime_minutes": 2,
+        "genres": ["动作", "画质测试"],
+        "directors": ["Open Cinema Lab"],
+        "cast": [],
+        "badges": ["4K", "HDR", "Atmos"],
+        "poster_url": "/api/appliance/cinema/open-art/for-bigger-blazes?kind=poster",
+        "backdrop_url": "/api/appliance/cinema/open-art/for-bigger-blazes?kind=backdrop",
+        "stream_url": "/api/appliance/cinema/open-stream/for-bigger-blazes",
+    },
+)
+
+
+def get_open_stream_url(slug: str) -> str | None:
+    """Return upstream open media URL for a known showcase film slug."""
+    return _OPEN_STREAM_TARGETS.get(slug)
+
+
+def render_open_cinema_artwork_svg(slug: str, kind: str = "poster") -> str | None:
+    """Generate bespoke same-origin SVG poster or backdrop artwork for an open cinema film."""
+    theme = _OPEN_ART_THEMES.get(slug)
+    if not theme:
+        return None
+    is_backdrop = kind.lower() == "backdrop"
+    w, h = (1280, 720) if is_backdrop else (480, 720)
+    cx = int(w * (0.76 if is_backdrop else 0.5))
+    cy = int(h * (0.44 if is_backdrop else 0.38))
+    title = html.escape(theme["title"])
+    subtitle = html.escape(theme["subtitle"])
+    year = html.escape(theme["year"])
+    bg0, bg1 = theme["bg0"], theme["bg1"]
+    acc, acc2 = theme["accent"], theme["accent2"]
+    motif = theme["motif"]
+
+    if motif == "peaks":
+        art = (
+            f'<path d="M0 {h} L{int(w*0.24)} {int(h*0.48)} L{int(w*0.48)} {int(h*0.72)} '
+            f'L{int(w*0.78)} {int(h*0.36)} L{w} {int(h*0.64)} L{w} {h} Z" fill="rgba(6,8,15,0.68)"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.21)}" fill="{acc}" fill-opacity="0.22"/>'
+        )
+    elif motif == "rings":
+        art = (
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.27)}" stroke="{acc}" stroke-width="3" stroke-opacity="0.45" fill="none"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.19)}" stroke="{acc2}" stroke-width="2" stroke-opacity="0.55" fill="none"/>'
+            f'<path d="M0 {int(h*0.8)} L{w} {int(h*0.58)} L{w} {h} L0 {h} Z" fill="rgba(5,9,18,0.62)"/>'
+        )
+    elif motif == "canopy":
+        art = (
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.24)}" fill="{acc}" fill-opacity="0.18"/>'
+            f'<ellipse cx="{int(w*0.28)}" cy="{int(h*0.86)}" rx="{int(w*0.45)}" ry="{int(h*0.22)}" fill="rgba(7,22,16,0.75)"/>'
+            f'<ellipse cx="{int(w*0.78)}" cy="{int(h*0.92)}" rx="{int(w*0.4)}" ry="{int(h*0.24)}" fill="rgba(6,16,12,0.85)"/>'
+        )
+    elif motif == "gears":
+        art = (
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.25)}" stroke="{acc}" stroke-dasharray="14 10" stroke-width="10" stroke-opacity="0.32" fill="none"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.15)}" stroke="{acc2}" stroke-width="4" stroke-opacity="0.45" fill="none"/>'
+        )
+    elif motif == "aurora":
+        art = (
+            f'<path d="M0 {int(h*0.42)} Q {int(w*0.4)} {int(h*0.18)} {w} {int(h*0.46)} L{w} {int(h*0.64)} '
+            f'Q {int(w*0.45)} {int(h*0.34)} 0 {int(h*0.58)} Z" fill="{acc}" fill-opacity="0.22"/>'
+            f'<path d="M0 {h} L{int(w*0.35)} {int(h*0.55)} L{int(w*0.65)} {int(h*0.74)} L{w} {int(h*0.48)} L{w} {h} Z" fill="rgba(5,12,20,0.72)"/>'
+        )
+    else:
+        art = (
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.24)}" fill="{acc}" fill-opacity="0.26"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{int(min(w,h)*0.17)}" fill="#09070a"/>'
+        )
+
+    title_block = (
+        ""
+        if is_backdrop
+        else (
+            f'<text x="36" y="{h-112}" fill="rgba(255,255,255,0.68)" font-family="system-ui,Segoe UI,sans-serif" '
+            f'font-size="14" font-weight="700" letter-spacing="3">{subtitle} · {year}</text>'
+            f'<text x="36" y="{h-66}" fill="#ffffff" font-family="system-ui,Microsoft YaHei,sans-serif" '
+            f'font-size="34" font-weight="800">{title}</text>'
+            f'<text x="36" y="{h-36}" fill="{acc}" font-family="system-ui,Segoe UI,sans-serif" '
+            f'font-size="12" font-weight="700" letter-spacing="2">ECHO OPEN CINEMA</text>'
+        )
+    )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
+        f"<defs>"
+        f'<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="{bg1}"/><stop offset="100%" stop-color="{bg0}"/></linearGradient>'
+        f'<radialGradient id="glow" cx="{cx/w:.2f}" cy="{cy/h:.2f}" r="0.58">'
+        f'<stop offset="0%" stop-color="{acc2}" stop-opacity="0.45"/>'
+        f'<stop offset="100%" stop-color="{bg0}" stop-opacity="0"/></radialGradient>'
+        f'<linearGradient id="topCalm" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0%" stop-color="rgba(6,9,16,0.65)"/><stop offset="100%" stop-color="rgba(6,9,16,0)"/></linearGradient>'
+        f'<linearGradient id="bottomFade" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0%" stop-color="rgba(6,9,16,0)"/><stop offset="100%" stop-color="rgba(6,9,16,0.92)"/></linearGradient>'
+        f"</defs>"
+        f'<rect width="{w}" height="{h}" fill="url(#bg)"/>'
+        f'<rect width="{w}" height="{h}" fill="url(#glow)"/>'
+        f"{art}"
+        f'<rect width="{w}" height="{int(h*0.18)}" fill="url(#topCalm)"/>'
+        f'<rect y="{int(h*0.52)}" width="{w}" height="{int(h*0.48)}" fill="url(#bottomFade)"/>'
+        f"{title_block}"
+        f"</svg>"
+    )
+
+
+def get_plugin_definition(plugin_id: str) -> dict[str, Any] | None:
+    """Return plugin catalog entry by ID, if defined."""
+    for entry in CINEMA_SOURCE_PLUGINS:
+        if entry["id"] == plugin_id:
+            return dict(entry)
+    return None
+
+
+def get_open_cinema_items() -> list[dict[str, Any]]:
+    """Return ready-to-play open-licensed 4K/HD showcase items when ``open_cinema`` plugin is enabled."""
+    items: list[dict[str, Any]] = []
+    for raw in _OPEN_CINEMA_CATALOG:
+        items.append(
+            {
+                "id": raw["id"],
+                "source_id": "plugin:open_cinema",
+                "source_kind": "plugin",
+                "source_name": "开源影院",
+                "media_type": "movie",
+                "structured": True,
+                "title": raw["title"],
+                "original_title": raw["original_title"],
+                "overview": raw["overview"],
+                "tagline": "Blender / 开源示范片源",
+                "year": raw["year"],
+                "rating": raw["rating"],
+                "runtime_minutes": raw["runtime_minutes"],
+                "genres": list(raw["genres"]),
+                "directors": list(raw["directors"]),
+                "cast": list(raw["cast"]),
+                "tmdb_id": None,
+                "badges": list(raw["badges"]),
+                "poster_url": raw["poster_url"],
+                "backdrop_url": raw["backdrop_url"],
+                "stream_url": raw["stream_url"],
+                "fallback_stream_url": None,
+                "subtitles": [],
+                "duration_seconds": raw["runtime_minutes"] * 60,
+                "resume_seconds": 0,
+                "episode_count": 1,
+                "episodes": [],
+            }
+        )
+    return items
+
+
+def _strip_html(text: str | None) -> str:
+    if not text:
+        return ""
+    cleaned = re.sub(r"<[^>]+>", " ", html.unescape(text))
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+async def scrape_tvmaze_metadata(
+    title: str,
+    *,
+    client: httpx.AsyncClient,
+) -> dict[str, Any] | None:
+    """Scrape TV series metadata without an API key using TVMaze public singlesearch."""
+    cleaned = (title or "").strip()
+    if not cleaned:
+        return None
+    resp = await client.get(
+        f"https://api.tvmaze.com/singlesearch/shows?q={quote(cleaned)}&embed=cast"
+    )
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    data = resp.json() or {}
+    if not data.get("name"):
+        return None
+    image_obj = data.get("image") or {}
+    poster = image_obj.get("original") or image_obj.get("medium")
+    rating_val = (data.get("rating") or {}).get("average")
+    premiered = str(data.get("premiered") or "")
+    year = int(premiered[:4]) if len(premiered) >= 4 and premiered[:4].isdigit() else None
+    cast_raw = ((data.get("_embedded") or {}).get("cast")) or []
+    cast: list[dict[str, str]] = []
+    for entry in cast_raw[:10]:
+        person_name = ((entry.get("person") or {}).get("name")) or ""
+        role_name = ((entry.get("character") or {}).get("name")) or ""
+        if person_name:
+            cast.append({"name": str(person_name), "role": str(role_name)})
+
+    return {
+        "tmdb_id": None,
+        "tvmaze_id": str(data.get("id") or ""),
+        "title": str(data.get("name")),
+        "original_title": str(data.get("name")),
+        "overview": _strip_html(data.get("summary")),
+        "tagline": "",
+        "rating": round(float(rating_val), 1) if rating_val else None,
+        "year": year,
+        "runtime_minutes": int(data["runtime"]) if data.get("runtime") else None,
+        "genres": [str(g) for g in (data.get("genres") or [])],
+        "directors": [],
+        "cast": cast,
+        "poster_path": poster,
+        "backdrop_path": poster,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }

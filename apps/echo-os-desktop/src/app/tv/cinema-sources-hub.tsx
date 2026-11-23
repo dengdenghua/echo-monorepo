@@ -1,0 +1,965 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  CheckCircle2,
+  Cloud,
+  Film,
+  FolderSearch,
+  HardDrive,
+  QrCode,
+  Radar,
+  Server,
+  Sparkles,
+  Trash2,
+  Wand2,
+  X,
+} from "lucide-react";
+import { currentActorId } from "@/core/auth/api";
+import {
+  deleteCinemaSource,
+  discoverCinemaSources,
+  fetchCinemaPlugins,
+  fetchCinemaScraper,
+  initiateJellyfinQuickConnect,
+  listCinemaSources,
+  pollJellyfinQuickConnect,
+  saveCinemaScraper,
+  saveCinemaSource,
+  testCinemaSource,
+  toggleCinemaPlugin,
+  triggerCinemaScrape,
+  type CinemaDiscoveryResult,
+  type CinemaPluginCategory,
+  type CinemaSource,
+  type CinemaSourcePlugin,
+  type DiscoveredServer,
+} from "@/core/tv/cinema";
+import { TVConfirm, useTVAction } from "./settings-shared";
+import { TVTextField } from "./text-field";
+import { useTVDialogFocus } from "./use-tv-focus";
+
+const CATEGORY_TABS: Array<{ id: "all" | CinemaPluginCategory; label: string }> = [
+  { id: "all", label: "全部插件" },
+  { id: "instant", label: "即点即看" },
+  { id: "server", label: "流媒体服务器" },
+  { id: "cloud", label: "网盘聚合" },
+  { id: "scraper", label: "海报刮削" },
+];
+
+const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
+  {
+    id: "open_cinema",
+    name: "Blender 开源 4K 示范影院",
+    category: "instant",
+    source_kind: "plugin",
+    summary: "即点即看 · 内置 6 部 Blender 基金会开源 4K/HDR 动画与科幻短片（零配置一键启用）。",
+    zero_config: true,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "jellyfin",
+    name: "Jellyfin 媒体库",
+    category: "server",
+    source_kind: "jellyfin",
+    summary: "支持 6 位电视快捷配对码（Quick Connect）免输密码。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: true,
+    preset_url: "http://127.0.0.1:8096",
+    preset_base_path: "/",
+    default_ports: [8096],
+    preset_urls: [{ label: "本机默认 :8096", url: "http://127.0.0.1:8096" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "emby",
+    name: "Emby 媒体库",
+    category: "server",
+    source_kind: "emby",
+    summary: "直连家庭 Emby 影音服务器与字幕流。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:8096",
+    preset_base_path: "/",
+    default_ports: [8096],
+    preset_urls: [{ label: "本机默认 :8096", url: "http://127.0.0.1:8096" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "alist",
+    name: "Alist / OpenList 全网盘聚合",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "一键挂载本机或 NAS 上的 Alist，串流多网盘片源。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav",
+    default_ports: [5244],
+    preset_urls: [{ label: "本机 Alist :5244", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "aliyun_pan",
+    name: "阿里云盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "预填 /dav/阿里云盘 挂载目录，免手输路径。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/阿里云盘",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist 阿里云盘默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "quark_pan",
+    name: "夸克网盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "预填 /dav/夸克网盘 挂载目录，适合大屏追剧。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/夸克网盘",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist 夸克网盘默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "pan_115",
+    name: "115 网盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "预填 /dav/115 挂载目录，一键聚合云端影音库。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/115",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist 115 默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "tvmaze_scraper",
+    name: "TVMaze 免 Key 剧集刮削",
+    category: "scraper",
+    source_kind: "plugin",
+    summary: "无需 API Key · 自动补全剧集海报、简介、评分与演员阵容。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+];
+
+function PluginIcon({ category }: { category: CinemaPluginCategory }) {
+  if (category === "instant") return <Sparkles size={18} />;
+  if (category === "server") return <Server size={18} />;
+  if (category === "cloud") return <Cloud size={18} />;
+  return <Wand2 size={18} />;
+}
+
+export function TVCinemaSourcesHub({
+  onChanged,
+}: {
+  onChanged?: () => void;
+}) {
+  const actor = currentActorId();
+  const cache = useQueryClient();
+  const action = useTVAction();
+
+  const [category, setCategory] = useState<"all" | CinemaPluginCategory>("all");
+  const [activePlugin, setActivePlugin] = useState<CinemaSourcePlugin | null>(null);
+  const [selectedUrl, setSelectedUrl] = useState("");
+  const [selectedPath, setSelectedPath] = useState("/");
+  const [showManual, setShowManual] = useState(false);
+  const [showTmdbConfig, setShowTmdbConfig] = useState(false);
+
+  const [manualName, setManualName] = useState("");
+  const [manualUser, setManualUser] = useState("");
+  const [manualPassword, setManualPassword] = useState("");
+  const [manualApiKey, setManualApiKey] = useState("");
+  const [tmdbKey, setTmdbKey] = useState("");
+
+  const [quickCode, setQuickCode] = useState<{
+    url: string;
+    secret: string;
+    code: string;
+    name: string;
+  } | null>(null);
+
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    text: string;
+    run: () => Promise<unknown>;
+  } | null>(null);
+
+  const pluginsQuery = useQuery({
+    queryKey: ["tv-cinema-plugins", actor],
+    queryFn: async () => {
+      try {
+        const list = await fetchCinemaPlugins();
+        return list.length > 0 ? list : FALLBACK_PLUGINS;
+      } catch {
+        return FALLBACK_PLUGINS;
+      }
+    },
+    retry: false,
+  });
+
+  const discoveryQuery = useQuery({
+    queryKey: ["tv-cinema-discovery", actor],
+    queryFn: async (): Promise<CinemaDiscoveryResult> => {
+      try {
+        return await discoverCinemaSources();
+      } catch {
+        return { servers: [], folders: [], scanned_at: "" };
+      }
+    },
+    retry: false,
+  });
+
+  const sourcesQuery = useQuery({
+    queryKey: ["tv-cinema-sources", actor],
+    queryFn: async () => {
+      try {
+        return await listCinemaSources();
+      } catch {
+        return [] as CinemaSource[];
+      }
+    },
+    retry: false,
+  });
+
+  const scraperQuery = useQuery({
+    queryKey: ["tv-cinema-scraper", actor],
+    queryFn: async () => {
+      try {
+        return await fetchCinemaScraper();
+      } catch {
+        return null;
+      }
+    },
+    retry: false,
+  });
+
+  const refreshAll = () => {
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-plugins", actor] });
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-sources", actor] });
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-scraper", actor] });
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-catalog"] });
+    void cache.invalidateQueries({ queryKey: ["tv-library"] });
+    onChanged?.();
+  };
+
+  useEffect(() => {
+    if (!quickCode) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await pollJellyfinQuickConnect(
+          quickCode.url,
+          quickCode.secret,
+          quickCode.name,
+        );
+        if (res.authenticated) {
+          setQuickCode(null);
+          setActivePlugin(null);
+          refreshAll();
+        }
+      } catch {
+        /* Keep polling cleanly on transient timeout */
+      }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [quickCode]);
+
+  const plugins = pluginsQuery.data ?? FALLBACK_PLUGINS;
+  const discoveredServers = discoveryQuery.data?.servers ?? [];
+  const discoveredFolders = discoveryQuery.data?.folders ?? [];
+  const savedSources = sourcesQuery.data ?? [];
+
+  const filteredPlugins = useMemo(
+    () =>
+      category === "all"
+        ? plugins
+        : plugins.filter((p) => p.category === category),
+    [plugins, category],
+  );
+
+  const openPluginConnectPanel = (plugin: CinemaSourcePlugin) => {
+    setActivePlugin(plugin);
+    setShowManual(false);
+    setQuickCode(null);
+    const matchedServer = discoveredServers.find(
+      (srv) =>
+        srv.plugin_id === plugin.id ||
+        srv.kind === plugin.source_kind ||
+        (plugin.category === "cloud" && srv.kind === "webdav"),
+    );
+    setSelectedUrl(
+      matchedServer?.url ?? plugin.preset_urls[0]?.url ?? plugin.preset_url ?? "",
+    );
+    setSelectedPath(plugin.preset_base_path || matchedServer?.base_path || "/");
+    setManualName(plugin.name);
+    setManualUser("");
+    setManualPassword("");
+    setManualApiKey("");
+  };
+
+  const handleOneClickZeroConfig = (plugin: CinemaSourcePlugin) => {
+    void action.run(async () => {
+      await toggleCinemaPlugin(plugin.id, { enabled: !plugin.enabled });
+      refreshAll();
+    }, plugin.enabled ? `已关闭「${plugin.name}」` : `已启用「${plugin.name}」`);
+  };
+
+  const handleConnectDiscovered = (srv: DiscoveredServer) => {
+    void action.run(async () => {
+      await saveCinemaSource({
+        name: srv.name,
+        kind: srv.kind,
+        url: srv.url,
+        base_path: srv.base_path || "/",
+        enabled: true,
+        verify: false,
+      });
+      refreshAll();
+    }, `已一键接入「${srv.name}」`);
+  };
+
+  const handleStartQuickConnect = (url: string, name?: string) => {
+    const cleanUrl = url.trim();
+    if (!cleanUrl) return;
+    void action.run(async () => {
+      const res = await initiateJellyfinQuickConnect(cleanUrl, name);
+      setQuickCode({
+        url: cleanUrl,
+        secret: res.secret,
+        code: res.code,
+        name: name || "Jellyfin 媒体库",
+      });
+    }, "已生成 6 位电视配对码，请在 Jellyfin 客户端确认");
+  };
+
+  const handlePluginConnect = () => {
+    if (!activePlugin) return;
+    const url = selectedUrl.trim();
+    if (!url) return;
+    void action.run(async () => {
+      await toggleCinemaPlugin(activePlugin.id, {
+        enabled: true,
+        url,
+        name: manualName.trim() || activePlugin.name,
+        username: manualUser.trim(),
+        password: manualPassword,
+        api_key: manualApiKey.trim(),
+        base_path: selectedPath.trim() || "/",
+        verify: showManual,
+      });
+      setActivePlugin(null);
+      setShowManual(false);
+      refreshAll();
+    }, `已添加并启用「${activePlugin.name}」`);
+  };
+
+  return (
+    <div className="tv-cinema-hub">
+      {/* 1. LAN & Host Auto Discovery */}
+      <div className="tv-setting-card">
+        <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+          <div>
+            <h3>局域网与本机发现</h3>
+            <p className="tv-setting-hint">
+              自动探测本机与局域网内的 Jellyfin、Emby、Alist 网盘、Plex 与本地影片文件夹，免手动输 IP。
+            </p>
+          </div>
+          <button
+            type="button"
+            data-tv-focus
+            disabled={discoveryQuery.isFetching}
+            onClick={() => void discoveryQuery.refetch()}
+          >
+            <Radar size={15} />
+            {discoveryQuery.isFetching ? "扫描中..." : "重新扫描"}
+          </button>
+        </div>
+
+        {discoveredServers.length > 0 ? (
+          <div className="tv-discovery-strip">
+            {discoveredServers.map((srv) => (
+              <div key={srv.id} className="tv-discovery-card">
+                <div className="tv-discovery-meta">
+                  <strong>{srv.name}</strong>
+                  <span>
+                    {srv.kind.toUpperCase()} · {srv.url} · {srv.via}
+                  </span>
+                </div>
+                <div className="tv-cinema-actions" style={{ marginTop: 0 }}>
+                  {srv.supports_quick_connect && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      disabled={action.busy}
+                      onClick={() => handleStartQuickConnect(srv.url, srv.name)}
+                    >
+                      <QrCode size={14} /> 6 位码配对
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-primary"
+                    disabled={action.busy}
+                    onClick={() => handleConnectDiscovered(srv)}
+                  >
+                    一键接入
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="tv-setting-hint" style={{ margin: "0.4em 0" }}>
+            {discoveryQuery.isFetching
+              ? "正在探测局域网 Jellyfin / Emby / Alist 服务…"
+              : "暂未探测到运行中的局域网媒体服务；你可以直接从下方「一键启用插件来源」选择预设网盘或开源影院。"}
+          </p>
+        )}
+
+        {discoveredFolders.length > 0 && (
+          <div className="tv-chip-row" style={{ marginTop: "0.75em" }}>
+            <span className="tv-setting-hint" style={{ display: "inline-flex", alignItems: "center", gap: "0.35em" }}>
+              <FolderSearch size={14} /> 已识别视频目录：
+            </span>
+            {discoveredFolders.map((folder) => (
+              <span key={folder.path} className="tv-cinema-badge">
+                <HardDrive size={12} style={{ marginRight: "0.3em" }} />
+                {folder.label}（{folder.video_count} 部）
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 2. Quick Connect Pairing Banner if active */}
+      {quickCode && (
+        <div className="tv-setting-card tv-quick-connect-panel" role="status">
+          <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+            <div>
+              <h3>Jellyfin 电视快捷配对（免输密码）</h3>
+              <p className="tv-setting-hint">
+                请在手机或网页打开 {quickCode.url} 的「控制面板 → 快捷连接」，输入以下 6 位配对码：
+              </p>
+            </div>
+            <span className="tv-quick-code-badge" aria-label="电视配对码">
+              {quickCode.code}
+            </span>
+          </div>
+          <div className="tv-cinema-actions">
+            <button
+              type="button"
+              data-tv-focus
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  const res = await pollJellyfinQuickConnect(
+                    quickCode.url,
+                    quickCode.secret,
+                    quickCode.name,
+                  );
+                  if (!res.authenticated) {
+                    throw new Error("尚未在 Jellyfin 客户端确认此配对码，请确认后再试");
+                  }
+                  setQuickCode(null);
+                  setActivePlugin(null);
+                  refreshAll();
+                }, "Jellyfin 配对成功并已接入影视库")
+              }
+            >
+              我已确认，立即完成
+            </button>
+            <button type="button" data-tv-focus onClick={() => setQuickCode(null)}>
+              取消配对
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Inline Zero-Typing Preset Panel for selected server/cloud plugin */}
+      {activePlugin && (
+        <div
+          className="tv-setting-card tv-quick-connect-panel"
+          role="region"
+          aria-label={`快捷接入 ${activePlugin.name}`}
+        >
+          <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+            <div>
+              <h3>快捷接入：{activePlugin.name}</h3>
+              <p className="tv-setting-hint">{activePlugin.summary}</p>
+            </div>
+            <button
+              type="button"
+              data-tv-focus
+              aria-label="收起快捷接入"
+              onClick={() => setActivePlugin(null)}
+            >
+              <X size={15} /> 收起
+            </button>
+          </div>
+
+          <div style={{ marginTop: "0.6em" }}>
+            <div className="tv-setting-hint" style={{ marginBottom: "0.45em" }}>
+              点选常用或已发现地址（无需遥控器输入）：
+            </div>
+            <div className="tv-chip-row">
+              {discoveredServers
+                .filter(
+                  (s) =>
+                    s.kind === activePlugin.source_kind ||
+                    (activePlugin.category === "cloud" && s.kind === "webdav"),
+                )
+                .map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={selectedUrl === s.url}
+                    onClick={() => setSelectedUrl(s.url)}
+                  >
+                    已发现 · {s.name} ({s.url})
+                  </button>
+                ))}
+              {activePlugin.preset_urls.map((preset) => (
+                <button
+                  key={preset.url}
+                  type="button"
+                  data-tv-focus
+                  aria-pressed={selectedUrl === preset.url}
+                  onClick={() => setSelectedUrl(preset.url)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <p className="tv-setting-hint" style={{ marginTop: "0.5em" }}>
+              当前选用：{selectedUrl || "未选择"} · 挂载目录：{selectedPath}
+            </p>
+          </div>
+
+          <div className="tv-cinema-actions">
+            {activePlugin.supports_quick_connect && (
+              <button
+                type="button"
+                data-tv-focus
+                disabled={action.busy || !selectedUrl.trim()}
+                onClick={() => handleStartQuickConnect(selectedUrl, activePlugin.name)}
+              >
+                <QrCode size={15} /> 获取 6 位电视配对码（免输密码）
+              </button>
+            )}
+            <button
+              type="button"
+              data-tv-focus
+              className="tv-primary"
+              disabled={action.busy || !selectedUrl.trim()}
+              onClick={handlePluginConnect}
+            >
+              一键连接并启用
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              aria-expanded={showManual}
+              onClick={() => setShowManual((prev) => !prev)}
+            >
+              手动填写地址与账号（高级）
+            </button>
+          </div>
+
+          {showManual && (
+            <div style={{ marginTop: "0.9em" }}>
+              <div className="tv-cinema-form-grid">
+                <TVTextField
+                  label="来源名称"
+                  value={manualName}
+                  onChange={setManualName}
+                  placeholder={activePlugin.name}
+                />
+                <TVTextField
+                  label="服务器地址"
+                  value={selectedUrl}
+                  onChange={setSelectedUrl}
+                  placeholder={activePlugin.preset_url || "http://192.168.1.20:8096"}
+                />
+                <TVTextField
+                  label="挂载路径"
+                  value={selectedPath}
+                  onChange={setSelectedPath}
+                  placeholder="/dav"
+                />
+                <TVTextField
+                  label="用户名（可选）"
+                  value={manualUser}
+                  onChange={setManualUser}
+                  placeholder="用户名"
+                />
+                <TVTextField
+                  label="密码（可选）"
+                  value={manualPassword}
+                  onChange={setManualPassword}
+                  placeholder="密码"
+                  secret
+                />
+                <TVTextField
+                  label="API Key（可选）"
+                  value={manualApiKey}
+                  onChange={setManualApiKey}
+                  placeholder="API Key"
+                />
+              </div>
+              <div className="tv-cinema-actions">
+                <button
+                  type="button"
+                  data-tv-focus
+                  disabled={action.busy || !selectedUrl.trim()}
+                  onClick={() =>
+                    void action.run(async () => {
+                      await testCinemaSource({
+                        name: manualName.trim() || activePlugin.name,
+                        kind:
+                          activePlugin.source_kind === "emby" ||
+                          activePlugin.source_kind === "jellyfin"
+                            ? activePlugin.source_kind
+                            : "webdav",
+                        url: selectedUrl.trim(),
+                        username: manualUser.trim(),
+                        password: manualPassword,
+                        api_key: manualApiKey.trim(),
+                        base_path: selectedPath.trim() || "/",
+                      });
+                    }, "媒体服务器连接测试成功")
+                  }
+                >
+                  测试连接
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  disabled={action.busy || !selectedUrl.trim()}
+                  onClick={() =>
+                    void action.run(async () => {
+                      await saveCinemaSource({
+                        name: manualName.trim() || activePlugin.name,
+                        kind:
+                          activePlugin.source_kind === "emby" ||
+                          activePlugin.source_kind === "jellyfin"
+                            ? activePlugin.source_kind
+                            : "webdav",
+                        url: selectedUrl.trim(),
+                        username: manualUser.trim(),
+                        password: manualPassword,
+                        api_key: manualApiKey.trim(),
+                        base_path: selectedPath.trim() || "/",
+                        verify: true,
+                      });
+                      setActivePlugin(null);
+                      refreshAll();
+                    }, "已保存并连接到影视库")
+                  }
+                >
+                  保存并启用来源
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. Selectable Plugin Source Catalog */}
+      <div className="tv-setting-card">
+        <h3>一键启用插件来源</h3>
+        <p className="tv-setting-hint">
+          挑选开源示范影院、Emby/Jellyfin 服务器、Alist 各大网盘与免 Key 海报刮削插件，点击即用。
+        </p>
+
+        <div className="tv-library-filters" role="group" aria-label="插件分类">
+          {CATEGORY_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              data-tv-focus
+              aria-pressed={category === tab.id}
+              onClick={() => setCategory(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="tv-plugin-grid">
+          {filteredPlugins.map((plugin) => (
+            <div
+              key={plugin.id}
+              className="tv-plugin-card"
+              data-enabled={plugin.enabled ? "true" : undefined}
+            >
+              <div className="tv-plugin-card-head">
+                <span className="tv-plugin-icon">
+                  <PluginIcon category={plugin.category} />
+                </span>
+                <div>
+                  <strong>{plugin.name}</strong>
+                  <div className="tv-setting-hint">
+                    {plugin.zero_config
+                      ? "零配置插件"
+                      : plugin.preset_base_path !== "/"
+                        ? `预设目录 ${plugin.preset_base_path}`
+                        : plugin.supports_quick_connect
+                          ? "支持 6 位电视配对"
+                          : "一键预设接入"}
+                  </div>
+                </div>
+              </div>
+              <p className="tv-plugin-summary">{plugin.summary}</p>
+              <div className="tv-plugin-card-foot">
+                {plugin.id === "tmdb_scraper" ? (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    onClick={() => setShowTmdbConfig((prev) => !prev)}
+                  >
+                    {scraperQuery.data?.scraper?.has_tmdb_api_key ? "已配置 TMDB" : "配置 Key（可选）"}
+                  </button>
+                ) : plugin.zero_config ? (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className={plugin.enabled ? undefined : "tv-primary"}
+                    disabled={action.busy}
+                    onClick={() => handleOneClickZeroConfig(plugin)}
+                  >
+                    {plugin.enabled ? (
+                      <>
+                        <CheckCircle2 size={14} /> 已启用（点击关闭）
+                      </>
+                    ) : (
+                      "一键启用"
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    onClick={() => openPluginConnectPanel(plugin)}
+                  >
+                    {plugin.connected_count > 0
+                      ? `已接入 (${plugin.connected_count}) · 添加`
+                      : "选择接入"}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 5. Active Connected Sources */}
+      {savedSources.length > 0 && (
+        <div className="tv-setting-card">
+          <h3>已接入的媒体来源</h3>
+          <div className="tv-cinema-source-list">
+            {savedSources.map((src) => (
+              <div key={src.id} className="tv-cinema-source-row">
+                <div>
+                  <strong>{src.name}</strong>
+                  <div className="tv-setting-hint">
+                    {src.kind.toUpperCase()} · {src.url}
+                    {src.base_path && src.base_path !== "/" ? ` (${src.base_path})` : ""}
+                    {src.last_error ? ` · 错误：${src.last_error}` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-tv-focus
+                  disabled={action.busy}
+                  onClick={() =>
+                    setConfirm({
+                      title: `移除“${src.name}”`,
+                      text: "仅解除电视影院聚合，不会删除远程服务器中的任何影片文件。",
+                      run: async () => {
+                        await deleteCinemaSource(src.id);
+                        refreshAll();
+                      },
+                    })
+                  }
+                >
+                  <Trash2 size={14} /> 移除来源
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 6. Scraper card (TVMaze zero-key default + optional TMDB key) */}
+      <div className="tv-setting-card">
+        <h3>海报墙刮削（TVMaze 免 Key + TMDB 可选）</h3>
+        <p className="tv-setting-hint">
+          默认已开启 TVMaze 免 Key 剧集刮削（无需申请任何密钥即可补全剧集海报与简介）；
+          {scraperQuery.data?.scraper?.has_tmdb_api_key
+            ? `已额外配置 TMDB API Key（${scraperQuery.data.scraper.tmdb_api_key_masked}）。`
+            : "如需中文电影详情与 4K 剧照，也可按需展开配置 TMDB Key。"}
+          {scraperQuery.data
+            ? scraperQuery.data.ffmpeg_available
+              ? " · 已检测到 ffmpeg（支持 MKV 兼容转码）"
+              : ""
+            : ""}
+        </p>
+        <div className="tv-cinema-actions">
+          <button
+            type="button"
+            data-tv-focus
+            disabled={action.busy}
+            onClick={() =>
+              void action.run(async () => {
+                const res = await triggerCinemaScrape({ force: false });
+                if (!res.ok && res.error) throw new Error(res.error);
+                refreshAll();
+              }, "全库海报与元数据刮削完成")
+            }
+          >
+            <Film size={15} /> 立即刮削全库海报
+          </button>
+          <button
+            type="button"
+            data-tv-focus
+            aria-expanded={showTmdbConfig}
+            onClick={() => setShowTmdbConfig((prev) => !prev)}
+          >
+            配置 TMDB 高清刮削 Key（可选）
+          </button>
+        </div>
+        {showTmdbConfig && (
+          <div style={{ marginTop: "0.85em" }}>
+            <div className="tv-cinema-form-grid">
+              <TVTextField
+                label="TMDB API Key"
+                value={tmdbKey}
+                onChange={setTmdbKey}
+                placeholder="输入 v3 API Key"
+                secret
+              />
+            </div>
+            <div className="tv-cinema-actions">
+              <button
+                type="button"
+                data-tv-focus
+                disabled={action.busy || !tmdbKey.trim()}
+                onClick={() =>
+                  void action.run(async () => {
+                    await saveCinemaScraper({ tmdb_api_key: tmdbKey.trim(), enabled: true });
+                    setTmdbKey("");
+                    refreshAll();
+                  }, "TMDB 设置已保存")
+                }
+              >
+                保存 TMDB 设置
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {action.feedback}
+      {confirm && (
+        <TVConfirm
+          title={confirm.title}
+          busy={action.busy}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() =>
+            void action.run(async () => {
+              await confirm.run();
+              setConfirm(null);
+            }, "操作已完成")
+          }
+        >
+          {confirm.text}
+        </TVConfirm>
+      )}
+    </div>
+  );
+}
+
+export function TVCinemaSourcesDialog({
+  onClose,
+  onChanged,
+}: {
+  onClose: () => void;
+  onChanged?: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useTVDialogFocus(root);
+
+  return (
+    <div
+      className="tv-cinema-detail-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="影视来源插件中心"
+    >
+      <div ref={root} data-tv-dialog className="tv-cinema-detail-dialog tv-plugin-hub-modal">
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "1em",
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0 }}>影视来源插件中心</h2>
+            <p className="tv-setting-hint" style={{ margin: "0.25em 0 0" }}>
+              一键发现与接入流媒体、网盘聚合与开源 4K 影院片源，免手动繁琐输入。
+            </p>
+          </div>
+          <button
+            type="button"
+            data-tv-focus
+            data-tv-back
+            data-tv-initial
+            aria-label="关闭插件来源中心"
+            onClick={onClose}
+          >
+            <X /> 完成
+          </button>
+        </div>
+        <TVCinemaSourcesHub onChanged={onChanged} />
+      </div>
+    </div>
+  );
+}

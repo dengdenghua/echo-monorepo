@@ -567,6 +567,27 @@ def register_app(app: Any, context: Any) -> None:
         except OSError as sync_exc:
             _alog.warning("Device sync not mounted (%s): %s", nas_root, sync_exc)
 
+    try:
+        from pathlib import Path as _CinemaPath
+
+        from appliance.cinema import CinemaLibraryService, CinemaStateStore, create_cinema_router
+
+        cinema_store = CinemaStateStore(_CinemaPath(data_dir) / "cinema_state.json")
+        cinema_service = CinemaLibraryService(
+            store=cinema_store,
+            nas_root=file_manager.root if files_mounted else None,
+        )
+        app.state.echo_cinema_service = cinema_service
+        app.include_router(
+            create_cinema_router(
+                service=cinema_service,
+                authenticator=authenticator,
+                data_access=family_data_access,
+            )
+        )
+    except OSError as cinema_exc:
+        _alog.warning("Cinema engine not mounted: %s", cinema_exc)
+
     # One contract spans the current OMV provider and future native Echo
     # storage provider. Only advertise file capabilities when their concrete
     # router mounted successfully; application and storage-health providers

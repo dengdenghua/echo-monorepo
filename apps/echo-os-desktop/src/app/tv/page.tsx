@@ -11,13 +11,9 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Film,
-  FolderOpen,
   Grid2X2,
   Home,
-  Library,
   Monitor,
-  Play,
-  RefreshCw,
   Search,
   Settings,
 } from "lucide-react";
@@ -34,15 +30,25 @@ import {
   registerTVVisibleThread,
   type CrossScreenHandoff,
 } from "@/core/ambient";
+import {
+  buildCinemaPlayback,
+  buildUnifiedCinemaCatalog,
+  fetchCinemaCatalog,
+  type CinemaCatalog,
+  type CinemaEpisode,
+  type CinemaItem,
+} from "@/core/tv/cinema";
 import { continuityActor, useContinueItems } from "@/core/tv/continuity";
 import {
   loadTVLibrary,
   tvAssetContentURL,
   type TVLibraryAsset,
 } from "@/core/tv/library";
+import { readWatchProgress } from "@/core/tv/playback";
 import { TVComputer } from "./computer";
 import { TVAgentPanel } from "./agent-panel";
-import { TVPlayer, timeLabel, type TVMedia } from "./player";
+import { TVPlayer, type TVMedia } from "./player";
+import { TVCinemaView, type CinemaFilter } from "./cinema-view";
 import {
   TVPluginStore,
   type StoreTab,
@@ -59,7 +65,6 @@ import {
   type TVShortcutAction,
 } from "./home";
 import { TVSettings, type TVSettingsSection } from "./settings";
-import { TVTextField } from "./text-field";
 import { TVRecentPhotos, type RecentPhoto } from "./recent-photos";
 import { readTVPreferences, DEFAULT_TV_WALLPAPER } from "@/core/tv/preferences";
 import "./interaction.css";
@@ -142,7 +147,8 @@ function TVWorkspace({ actor }: { actor: string }) {
     [error, setError] = useState<string | null>(null),
     [revision, setRevision] = useState(0),
     [query, setQuery] = useState(""),
-    [libraryFilter, setLibraryFilter] = useState<"all" | "continue">("all");
+    [libraryFilter, setLibraryFilter] = useState<CinemaFilter>("all");
+  const [remoteCatalog, setRemoteCatalog] = useState<CinemaCatalog | null>(null);
   const [clock, setClock] = useState(new Date());
   const [partial, setPartial] = useState(false);
   const selectThread = useCallback(
@@ -204,19 +210,28 @@ function TVWorkspace({ actor }: { actor: string }) {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    loadTVLibrary(controller.signal)
-      .then((library) => {
-        if (active) {
-          setAssets(library.items);
-          setPartial(library.partial);
-        }
-      })
-      .catch(() => {
-        if (active) {
+    Promise.allSettled([
+      loadTVLibrary(controller.signal),
+      fetchCinemaCatalog(controller.signal),
+    ])
+      .then(([libResult, cinemaResult]) => {
+        if (!active) return;
+        const cat =
+          cinemaResult.status === "fulfilled" ? cinemaResult.value : null;
+        setRemoteCatalog(cat);
+        if (libResult.status === "fulfilled") {
+          setAssets(libResult.value.items);
+          setPartial(libResult.value.partial);
+          setError(null);
+        } else {
           setAssets([]);
-          setError(
-            "媒体库暂时不可用。可重试，或到来源管理中启用知识库并添加目录。",
-          );
+          if (!cat || cat.items.length === 0) {
+            setError(
+              "媒体库暂时不可用。可重试，或到来源管理中启用知识库并添加目录。",
+            );
+          } else {
+            setError(null);
+          }
         }
       })
       .finally(() => {
@@ -395,15 +410,24 @@ function TVWorkspace({ actor }: { actor: string }) {
     }
     return map;
   }, [continued]);
-  const visible = assets.filter(
-    (asset) =>
-      (!query ||
-        asset.name
-          .toLocaleLowerCase()
-          .includes(query.trim().toLocaleLowerCase())) &&
-      (section !== "library" ||
-        libraryFilter === "all" ||
-        progressById.has(asset.asset_id)),
+  const cinemaCatalog = useMemo(
+    () =>
+      buildUnifiedCinemaCatalog(
+        { items: assets, partial },
+        actor ? readWatchProgress(actor) : [],
+        remoteCatalog,
+      ),
+    [assets, partial, actor, continued, remoteCatalog],
+  );
+  const openCinemaItem = useCallback(
+    (item: CinemaItem, episode?: CinemaEpisode | null) => {
+      const next = buildCinemaPlayback(item, episode);
+      if (!next) return;
+      setReturnToDesktop(false);
+      setResumeMessage("");
+      setMedia(next);
+    },
+    [],
   );
   const libraryStillSources = useMemo(() => {
     if (
@@ -570,53 +594,6 @@ function TVWorkspace({ actor }: { actor: string }) {
     return undefined;
   }, [history, assets, openAsset]);
 
-  const mediaCard = (asset: TVLibraryAsset) => {
-    const contentURL = tvAssetContentURL(asset);
-    const thumb = libraryFrames.get(contentURL);
-    const progress = progressById.get(asset.asset_id);
-    const pct =
-      progress && progress.position > 0 && progress.duration > 0
-        ? Math.min(100, Math.round((progress.position / progress.duration) * 100))
-        : 0;
-    return (
-      <button
-        key={asset.asset_id}
-        className="tv-media-card"
-        data-tv-focus
-        onClick={() => openAsset(asset)}
-      >
-        <span className="tv-media-art">
-          {thumb ? (
-            <img
-              className="tv-media-thumb"
-              src={thumb}
-              alt=""
-              loading="lazy"
-            />
-          ) : (
-            <Film />
-          )}
-          <span className="tv-media-format">
-            {asset.extension.replace(/^\./, "").toUpperCase()}
-          </span>
-          <span className="tv-media-play">
-            <Play />
-          </span>
-          {pct > 0 && (
-            <span className="tv-media-progress" aria-hidden="true">
-              <i style={{ width: `${pct}%` }} />
-            </span>
-          )}
-        </span>
-        <strong>{asset.name}</strong>
-        <small>
-          {progress && progress.position > 0
-            ? `继续播放 · ${timeLabel(progress.position)} / ${timeLabel(progress.duration)}`
-            : "来自你的媒体库"}
-        </small>
-      </button>
-    );
-  };
   const builtinApps: TVBuiltinAppItem[] = [
     {
       id: "echo-agent",
@@ -766,117 +743,27 @@ function TVWorkspace({ actor }: { actor: string }) {
             />
           )}
           {(section === "library" || section === "search") && (
-            <section className="tv-section tv-library">
-              <p className="tv-eyebrow">属于你的内容</p>
-              <div className="tv-heading-row">
-                <h1>{section === "search" ? "找到想看的" : "我的影视库"}</h1>
-                <div className="tv-actions">
-                  <button
-                    data-tv-focus
-                    onClick={() => setRevision((value) => value + 1)}
-                  >
-                    <RefreshCw />
-                    刷新
-                  </button>
-                  <button data-tv-focus onClick={manageSources}>
-                    <Settings />
-                    管理来源
-                  </button>
-                  <button
-                    data-tv-focus
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    <FolderOpen />
-                    打开文件
-                  </button>
-                </div>
-              </div>
-              <TVTextField
-                label="搜索影视库"
-                value={query}
-                onChange={setQuery}
-                placeholder="搜索视频名称"
-              />
-              {section === "library" &&
-                assets.some((asset) => progressById.has(asset.asset_id)) && (
-                  <div
-                    className="tv-library-filters"
-                    role="group"
-                    aria-label="筛选影视"
-                  >
-                    <button
-                      type="button"
-                      data-tv-focus
-                      aria-pressed={libraryFilter === "all"}
-                      onClick={() => setLibraryFilter("all")}
-                    >
-                      全部影片
-                    </button>
-                    <button
-                      type="button"
-                      data-tv-focus
-                      aria-pressed={libraryFilter === "continue"}
-                      onClick={() => setLibraryFilter("continue")}
-                    >
-                      继续观看
-                    </button>
-                  </div>
-                )}
-              {resumeMessage && (
-                <div>
-                  <p role="status" className="tv-muted">
-                    {resumeMessage}
-                  </p>
-                  {returnToDesktop && (
-                    <button data-tv-focus onClick={() => navigate(-1)}>
-                      <ArrowLeft />
-                      返回办公模式
-                    </button>
-                  )}
-                </div>
-              )}
-              {partial && !loading && !error && (
-                <p className="tv-muted">
-                  当前显示部分视频。可在来源管理中选择更具体的目录。
-                </p>
-              )}
-              {loading ? (
-                <div role="status" className="tv-empty">
-                  正在读取你的媒体库…
-                </div>
-              ) : error ? (
-                <div role="alert" className="tv-empty">
-                  <Library />
-                  <h2>连接你的媒体库</h2>
-                  <p>{error}</p>
-                  <button data-tv-focus onClick={manageSources}>
-                    管理媒体来源
-                  </button>
-                </div>
-              ) : visible.length === 0 ? (
-                <div className="tv-empty">
-                  <Film />
-                  <h2>{query ? "没有找到匹配的视频" : "从第一部影片开始"}</h2>
-                  <p>
-                    {query
-                      ? "换个名称试试。"
-                      : "添加已有的视频目录，或直接打开一个视频文件。"}
-                  </p>
-                  <button
-                    data-tv-focus
-                    onClick={() =>
-                      query ? setQuery("") : fileInput.current?.click()
-                    }
-                  >
-                    {query ? "清除搜索" : "打开视频文件"}
-                  </button>
-                </div>
-              ) : (
-                <div className="tv-media-grid">
-                  {visible.map((asset) => mediaCard(asset))}
-                </div>
-              )}
-            </section>
+            <TVCinemaView
+              section={section}
+              catalog={cinemaCatalog}
+              loading={loading}
+              error={error}
+              partial={partial}
+              resumeMessage={resumeMessage}
+              returnToDesktop={returnToDesktop}
+              onReturnToDesktop={() => navigate(-1)}
+              query={query}
+              onQueryChange={setQuery}
+              filter={libraryFilter}
+              onFilterChange={setLibraryFilter}
+              onPlay={openCinemaItem}
+              onOpenSettings={manageSources}
+              onRefresh={() => setRevision((value) => value + 1)}
+              onOpenFile={() => fileInput.current?.click()}
+              onAskEcho={(prompt) => openAgent(prompt)}
+              onCatalogRefresh={() => setRevision((value) => value + 1)}
+              frames={libraryFrames}
+            />
           )}
           {section === "apps" && (
             <TVPluginStore
@@ -959,7 +846,8 @@ function TVWorkspace({ actor }: { actor: string }) {
           media={media}
           actor={actor}
           onClose={closePlayer}
-          onAgent={() => openAgent()}
+          onSelectMedia={setMedia}
+          onAgent={(prompt) => openAgent(prompt ?? "")}
           covered={agent || controls}
         />
       )}

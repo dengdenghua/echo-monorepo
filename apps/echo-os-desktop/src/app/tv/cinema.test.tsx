@@ -1,0 +1,635 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildUnifiedCinemaCatalog,
+  parseClientMediaName,
+  type CinemaCatalog,
+} from "@/core/tv/cinema";
+import { renderWithProviders } from "@/test/harness";
+import { TVCinemaView } from "./cinema-view";
+import { TVLibrarySettings } from "./library-settings";
+import { TVPlayer } from "./player";
+
+const mocks = vi.hoisted(() => ({
+  tvRequest: vi.fn(async (path: string, method = "GET", body?: unknown) => {
+    if (path === "/api/storage/status") {
+      return { installed: false, enabled: false, up: false };
+    }
+    if (path === "/api/appliance/cinema/sources" && method === "GET") {
+      return {
+        sources: [
+          {
+            id: "src_1",
+            name: "客厅 Emby",
+            kind: "emby",
+            url: "http://192.168.1.20:8096",
+            username: "echo",
+            base_path: "/",
+            enabled: true,
+            has_password: true,
+            has_api_key: false,
+            user_id: "u1",
+          },
+        ],
+      };
+    }
+    if (path === "/api/appliance/cinema/scraper" && method === "GET") {
+      return {
+        scraper: {
+          enabled: true,
+          language: "zh-CN",
+          image_base: "https://image.tmdb.org/t/p",
+          has_tmdb_api_key: false,
+          tmdb_api_key_masked: "",
+        },
+        ffmpeg_available: true,
+      };
+    }
+    if (path === "/api/appliance/cinema/sources/test") {
+      return { ok: true, server_name: "Test Emby", version: "4.8" };
+    }
+    if (path === "/api/appliance/cinema/sources" && method === "POST") {
+      return {
+        ok: true,
+        source: {
+          id: "src_new",
+          name: (body as { name?: string })?.name ?? "新来源",
+          kind: (body as { kind?: string })?.kind ?? "webdav",
+          url: (body as { url?: string })?.url ?? "http://nas.local:5244",
+          username: "",
+          base_path: "/",
+          enabled: true,
+          has_password: false,
+          has_api_key: false,
+          user_id: "",
+        },
+      };
+    }
+    if (path === "/api/appliance/cinema/scraper" && method === "POST") {
+      return {
+        ok: true,
+        scraper: {
+          enabled: true,
+          language: "zh-CN",
+          image_base: "https://image.tmdb.org/t/p",
+          has_tmdb_api_key: true,
+          tmdb_api_key_masked: "tmdb****5678",
+        },
+        ffmpeg_available: true,
+      };
+    }
+    if (path === "/api/appliance/cinema/scrape") {
+      return {
+        ok: true,
+        scraped: 3,
+        skipped: 0,
+        failed: 0,
+        scraper: {
+          enabled: true,
+          language: "zh-CN",
+          image_base: "https://image.tmdb.org/t/p",
+          has_tmdb_api_key: true,
+          tmdb_api_key_masked: "tmdb****5678",
+        },
+      };
+    }
+    if (path === "/api/appliance/cinema/discover") {
+      return {
+        servers: [
+          {
+            id: "disc-jf",
+            plugin_id: "jellyfin",
+            kind: "jellyfin",
+            name: "客厅 Jellyfin",
+            url: "http://192.168.1.33:8096",
+            base_path: "/",
+            supports_quick_connect: true,
+            requires_auth: true,
+            mounts: [],
+            via: "udp-7359",
+          },
+        ],
+        folders: [{ label: "NAS · Movies", path: "/nas/Movies", video_count: 12 }],
+        scanned_at: "2026-11-24T04:00:00Z",
+      };
+    }
+    if (path === "/api/appliance/cinema/plugins" && method === "GET") {
+      return {
+        plugins: [
+          {
+            id: "open_cinema",
+            name: "Blender 开源 4K 示范影院",
+            category: "instant",
+            source_kind: "plugin",
+            summary: "零配置内置 6 部开源 4K 示范影院片源。",
+            zero_config: true,
+            default_enabled: false,
+            supports_quick_connect: false,
+            preset_url: "",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [],
+            enabled: false,
+            connected_count: 0,
+          },
+          {
+            id: "aliyun_pan",
+            name: "阿里云盘（Alist WebDAV）",
+            category: "cloud",
+            source_kind: "webdav",
+            summary: "预填 /dav/阿里云盘，免手动输入路径。",
+            zero_config: false,
+            default_enabled: false,
+            supports_quick_connect: false,
+            preset_url: "http://127.0.0.1:5244",
+            preset_base_path: "/dav/阿里云盘",
+            default_ports: [5244],
+            preset_urls: [{ label: "Alist 阿里云盘默认", url: "http://127.0.0.1:5244" }],
+            enabled: false,
+            connected_count: 0,
+          },
+          {
+            id: "jellyfin",
+            name: "Jellyfin 媒体库",
+            category: "server",
+            source_kind: "jellyfin",
+            summary: "支持 6 位配对码免输密码。",
+            zero_config: false,
+            default_enabled: false,
+            supports_quick_connect: true,
+            preset_url: "http://127.0.0.1:8096",
+            preset_base_path: "/",
+            default_ports: [8096],
+            preset_urls: [{ label: "本机默认 :8096", url: "http://127.0.0.1:8096" }],
+            enabled: false,
+            connected_count: 0,
+          },
+          {
+            id: "tvmaze_scraper",
+            name: "TVMaze 免 Key 剧集刮削",
+            category: "scraper",
+            source_kind: "plugin",
+            summary: "免 Key 自动补全剧集海报与评分。",
+            zero_config: true,
+            default_enabled: true,
+            supports_quick_connect: false,
+            preset_url: "",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [],
+            enabled: true,
+            connected_count: 0,
+          },
+        ],
+      };
+    }
+    if (path.startsWith("/api/appliance/cinema/plugins/") && path.endsWith("/toggle")) {
+      return { ok: true, plugins: [] };
+    }
+    if (path === "/api/appliance/cinema/quick-connect/initiate") {
+      return { ok: true, secret: "qc-sec", code: "849201", authenticated: false };
+    }
+    if (path === "/api/appliance/cinema/quick-connect/poll") {
+      return { authenticated: false, source: null };
+    }
+    return {};
+  }),
+  listNASSources: vi.fn(async () => []),
+}));
+
+vi.mock("@/core/tv/api", () => ({
+  tvRequest: mocks.tvRequest,
+}));
+
+vi.mock("@/core/storage/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/storage/api")>()),
+  listNASSources: mocks.listNASSources,
+}));
+
+function makeCatalog(): CinemaCatalog {
+  return {
+    items: [
+      {
+        id: "movie-dune",
+        path: "Movies/Dune.2024.4K.HDR.mkv",
+        source_id: "local",
+        source_kind: "local",
+        source_name: "本地 NAS",
+        media_type: "movie",
+        structured: true,
+        title: "沙丘2",
+        original_title: "Dune: Part Two",
+        overview: "保罗·厄崔迪与弗雷曼人共同踏上沙漠征程。",
+        year: 2024,
+        rating: 8.6,
+        runtime_minutes: 166,
+        genres: ["科幻", "冒险"],
+        directors: ["Denis Villeneuve"],
+        cast: [{ name: "Timothee Chalamet", role: "Paul Atreides" }],
+        badges: ["4K", "Dolby Vision", "Atmos"],
+        poster_url: "/api/appliance/cinema/local-art?path=poster.jpg",
+        backdrop_url: "/api/appliance/cinema/local-art?path=fanart.jpg",
+        stream_url: "/api/appliance/files/download?path=Movies/Dune.2024.4K.HDR.mkv",
+        subtitles: [],
+        duration_seconds: 9960,
+        resume_seconds: 1250,
+        episode_count: 1,
+        episodes: [],
+      },
+      {
+        id: "series-severance",
+        source_id: "emby-1",
+        source_kind: "emby",
+        source_name: "客厅 Emby",
+        media_type: "series",
+        structured: true,
+        title: "人生切割术",
+        original_title: "Severance",
+        overview: "工作记忆与生活记忆被外科手术彻底隔绝的诡谲职场。",
+        year: 2022,
+        rating: 8.7,
+        runtime_minutes: 52,
+        genres: ["悬疑", "科幻"],
+        directors: ["Ben Stiller"],
+        cast: [{ name: "Adam Scott", role: "Mark S." }],
+        badges: ["4K", "HEVC"],
+        stream_url: "/api/appliance/cinema/proxy/stream/emby-1?item_id=ep1",
+        subtitles: [],
+        duration_seconds: 3100,
+        resume_seconds: 0,
+        episode_count: 2,
+        episodes: [
+          {
+            id: "ep-s1e1",
+            source_id: "emby-1",
+            season: 1,
+            episode: 1,
+            code: "S01E01",
+            title: "关于地狱的好消息",
+            badges: ["4K"],
+            duration_seconds: 3100,
+            resume_seconds: 0,
+            stream_url: "/api/appliance/cinema/proxy/stream/emby-1?item_id=ep1",
+            subtitles: [],
+          },
+          {
+            id: "ep-s2e1",
+            source_id: "emby-1",
+            season: 2,
+            episode: 1,
+            code: "S02E01",
+            title: "Hello, Ms. Cobel",
+            badges: ["4K"],
+            duration_seconds: 3000,
+            resume_seconds: 0,
+            stream_url: "/api/appliance/cinema/proxy/stream/emby-1?item_id=ep2",
+            subtitles: [],
+          },
+        ],
+      },
+      {
+        id: "webdav-oppenheimer",
+        source_id: "wd-1",
+        source_kind: "webdav",
+        source_name: "Alist 网盘",
+        media_type: "movie",
+        structured: true,
+        title: "奥本海默",
+        year: 2023,
+        rating: 8.4,
+        genres: ["历史"],
+        directors: ["Christopher Nolan"],
+        cast: [],
+        badges: ["4K"],
+        stream_url: "/api/appliance/cinema/proxy/stream/wd-1?path=Opp.mkv",
+        subtitles: [],
+        duration_seconds: 0,
+        resume_seconds: 0,
+        episode_count: 1,
+        episodes: [],
+      },
+      {
+        id: "clip-plain",
+        source_id: "local",
+        source_kind: "local",
+        source_name: "本地 NAS",
+        media_type: "movie",
+        structured: false,
+        title: "旅行记录.mp4",
+        genres: [],
+        directors: [],
+        cast: [],
+        badges: [],
+        stream_url: "/api/appliance/files/download?path=旅行记录.mp4",
+        subtitles: [],
+        duration_seconds: 0,
+        resume_seconds: 0,
+        episode_count: 1,
+        episodes: [],
+      },
+    ],
+    continue_watching: [],
+    stats: {
+      total_items: 4,
+      movies: 3,
+      series: 1,
+      local_items: 2,
+      remote_items: 2,
+      sources_connected: 2,
+      tmdb_configured: true,
+      ffmpeg_available: true,
+    },
+    sources: [],
+    scraper: {
+      enabled: true,
+      language: "zh-CN",
+      image_base: "https://image.tmdb.org/t/p",
+      has_tmdb_api_key: true,
+      tmdb_api_key_masked: "tmdb****1234",
+    },
+  };
+}
+
+describe("Echo TV Cinema", () => {
+  it("parses plain filenames verbatim and groups structured episodes/movies", () => {
+    const plain = parseClientMediaName("旅行记录.mp4");
+    expect(plain.structured).toBe(false);
+    expect(plain.title).toBe("旅行记录.mp4");
+
+    const dune = parseClientMediaName(
+      "Movies/Dune.Part.Two.2024.2160p.WEB-DL.DoVi.HDR.HEVC.Atmos.mkv",
+    );
+    expect(dune.structured).toBe(true);
+    expect(dune.title).toBe("Dune Part Two");
+    expect(dune.year).toBe(2024);
+    expect(dune.badges).toEqual(
+      expect.arrayContaining(["4K", "Dolby Vision", "HDR", "HEVC", "Atmos"]),
+    );
+
+    const catalog = buildUnifiedCinemaCatalog(
+      {
+        items: [
+          {
+            asset_id: "a1",
+            name: "Severance.S01E01.1080p.mkv",
+            path: "Series/Severance.S01E01.1080p.mkv",
+            extension: ".mkv",
+            size_bytes: 100,
+            mtime: 1,
+          },
+          {
+            asset_id: "a2",
+            name: "Severance.S02E01.1080p.mkv",
+            path: "Series/Severance.S02E01.1080p.mkv",
+            extension: ".mkv",
+            size_bytes: 100,
+            mtime: 2,
+          },
+          {
+            asset_id: "a3",
+            name: "影片 100.mp4",
+            path: "影片 100.mp4",
+            extension: ".mp4",
+            size_bytes: 100,
+            mtime: 3,
+          },
+        ],
+        partial: false,
+      },
+      [
+        {
+          id: "a2",
+          title: "Severance S02E01",
+          position: 420,
+          duration: 3000,
+          updatedAt: 200,
+        },
+      ],
+      null,
+    );
+
+    const titles = catalog.items.map((it) => it.title);
+    expect(titles).toContain("影片 100.mp4");
+    const series = catalog.items.find((it) => it.media_type === "series");
+    expect(series?.title).toBe("Severance");
+    expect(series?.episode_count).toBe(2);
+    expect(series?.active_episode?.code).toBe("S02E01");
+    expect(catalog.continue_watching[0]?.id).toBe(series?.id);
+  });
+
+  it("renders Poster Wall hero, detail season/episode picker, and Echo prompt", () => {
+    const base = makeCatalog();
+    base.continue_watching = [base.items[0]!];
+    const onPlay = vi.fn();
+    const onAskEcho = vi.fn();
+
+    renderWithProviders(
+      <TVCinemaView
+        catalog={base}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={onPlay}
+        onOpenSettings={vi.fn()}
+        onAskEcho={onAskEcho}
+      />,
+    );
+
+    expect(screen.getByLabelText("影院推荐焦聚")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Emby \/ Jellyfin/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /WebDAV \/ 网盘/i })).toBeInTheDocument();
+
+    // Open series detail modal
+    fireEvent.click(screen.getByRole("button", { name: /人生切割术/ }));
+    const dialog = screen.getByRole("dialog", { name: "人生切割术" });
+    expect(within(dialog).getByRole("button", { name: "第 2 季" })).toBeInTheDocument();
+
+    // Switch season to Season 2 and start Episode 1
+    fireEvent.click(within(dialog).getByRole("button", { name: "第 2 季" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Hello, Ms\. Cobel/i }));
+    expect(onPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "series-severance" }),
+      expect.objectContaining({ code: "S02E01" }),
+    );
+
+    // Re-open detail modal and trigger spoiler-free Echo Agent prompt
+    fireEvent.click(screen.getByRole("button", { name: /人生切割术/ }));
+    const dialogAgain = screen.getByRole("dialog", { name: "人生切割术" });
+    fireEvent.click(within(dialogAgain).getByRole("button", { name: /问问 Echo/i }));
+    expect(onAskEcho).toHaveBeenCalledWith(expect.stringContaining("人生切割术"));
+  });
+
+  it("supports subtitles cycling, transcode fallback, next episode auto-play, and contextual Echo in TVPlayer", () => {
+    const onSelectMedia = vi.fn();
+    const onAgent = vi.fn();
+    const nextEp = {
+      id: "ep2",
+      title: "人生切割术 · S01E02",
+      url: "https://example.com/ep2.mp4",
+    };
+
+    const { container } = renderWithProviders(
+      <TVPlayer
+        media={{
+          id: "ep1",
+          title: "人生切割术 · S01E01",
+          url: "https://example.com/ep1.mkv",
+          fallbackStreamUrl: "https://example.com/transcode?path=ep1.mkv",
+          subtitles: [
+            { id: "s1", lang: "zh-Hans", label: "简体中文", format: "vtt", url: "/sub/zh.vtt" },
+            { id: "s2", lang: "en", label: "English", format: "vtt", url: "/sub/en.vtt" },
+          ],
+          nextEpisode: nextEp,
+          agentPrompt: "介绍第一集设定但不要剧透",
+        }}
+        actor="local:admin"
+        onClose={vi.fn()}
+        onSelectMedia={onSelectMedia}
+        onAgent={onAgent}
+        covered={false}
+      />,
+    );
+
+    const video = container.querySelector("video")!;
+    expect(container.querySelectorAll("track").length).toBe(2);
+
+    // Cycle subtitles
+    const subBtn = screen.getByRole("button", { name: "切换字幕" });
+    expect(subBtn).toHaveTextContent("简体中文");
+    fireEvent.click(subBtn);
+    expect(subBtn).toHaveTextContent("English");
+    fireEvent.click(subBtn);
+    expect(subBtn).toHaveTextContent("字幕关");
+
+    // Next episode button
+    fireEvent.click(screen.getByRole("button", { name: "下一集" }));
+    expect(onSelectMedia).toHaveBeenCalledWith(nextEp);
+
+    // Contextual Echo Agent
+    fireEvent.click(screen.getByRole("button", { name: "Echo Agent" }));
+    expect(onAgent).toHaveBeenCalledWith("介绍第一集设定但不要剧透");
+
+    // Ended countdown overlay
+    fireEvent.ended(video);
+    expect(screen.getByText(/秒后自动连播/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "取消连播" }));
+    expect(screen.queryByText(/秒后自动连播/)).not.toBeInTheDocument();
+
+    // Error -> Compatible transcode fallback
+    fireEvent.error(video);
+    const transcodeBtn = screen.getByRole("button", { name: /兼容转码/i });
+    fireEvent.click(transcodeBtn);
+    expect(video.src).toContain("/transcode");
+  });
+
+  it("opens zero-typing plugin hub from TVCinemaView and supports auto-discovery, presets, Quick Connect, and optional TMDB in TVLibrarySettings", async () => {
+    const base = makeCatalog();
+    renderWithProviders(
+      <TVCinemaView
+        catalog={base}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "添加插件来源" }));
+    expect(screen.getByRole("dialog", { name: "影视来源插件中心" })).toBeInTheDocument();
+    expect(await screen.findByText("客厅 Jellyfin")).toBeInTheDocument();
+
+    // No raw inputs cluttered by default
+    expect(screen.queryByLabelText("服务器地址")).toBeNull();
+
+    // One-click zero-config open cinema plugin
+    fireEvent.click(screen.getByRole("button", { name: "一键启用" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/plugins/open_cinema/toggle",
+        "POST",
+        { enabled: true },
+      );
+    });
+
+    // Preset cloud source (Aliyun Pan) connects cleanly without typing URL
+    const aliyunCard = screen.getByText("阿里云盘（Alist WebDAV）").closest(".tv-plugin-card") as HTMLElement;
+    fireEvent.click(within(aliyunCard).getByRole("button", { name: "选择接入" }));
+    const aliyunPanel = screen.getByRole("region", { name: "快捷接入 阿里云盘（Alist WebDAV）" });
+    expect(within(aliyunPanel).getByText(/挂载目录：\/dav\/阿里云盘/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("服务器地址")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "一键连接并启用" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/plugins/aliyun_pan/toggle",
+        "POST",
+        expect.objectContaining({
+          enabled: true,
+          url: "http://127.0.0.1:5244",
+          base_path: "/dav/阿里云盘",
+        }),
+      );
+    });
+
+    // Quick Connect 6-digit code flow on discovered Jellyfin
+    fireEvent.click(screen.getByRole("button", { name: /6 位码配对/ }));
+    expect(await screen.findByLabelText("电视配对码")).toHaveTextContent("849201");
+    fireEvent.click(screen.getByRole("button", { name: "关闭插件来源中心" }));
+
+    // TVLibrarySettings embeds CinemaSourcesHub with optional advanced & TMDB sections
+    renderWithProviders(<TVLibrarySettings />);
+    expect(await screen.findByText("局域网与本机发现")).toBeInTheDocument();
+    expect(await screen.findByText("客厅 Emby")).toBeInTheDocument();
+
+    // Expand advanced manual form only when explicitly requested
+    const jfCard = screen.getByText("Jellyfin 媒体库").closest(".tv-plugin-card") as HTMLElement;
+    fireEvent.click(within(jfCard).getByRole("button", { name: "选择接入" }));
+    fireEvent.click(screen.getByRole("button", { name: "手动填写地址与账号（高级）" }));
+    fireEvent.change(screen.getByLabelText("来源名称"), {
+      target: { value: "客厅 Alist" },
+    });
+    fireEvent.change(screen.getByLabelText("服务器地址"), {
+      target: { value: "http://192.168.1.99:5244" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存并启用来源" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/sources",
+        "POST",
+        expect.objectContaining({
+          name: "客厅 Alist",
+          url: "http://192.168.1.99:5244",
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "配置 TMDB 高清刮削 Key（可选）" }));
+    fireEvent.change(screen.getByLabelText("TMDB API Key"), {
+      target: { value: "tmdb-demo-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存 TMDB 设置" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/scraper",
+        "POST",
+        expect.objectContaining({ tmdb_api_key: "tmdb-demo-key" }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "立即刮削全库海报" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/scrape",
+        "POST",
+        { force: false },
+      );
+    });
+  });
+});

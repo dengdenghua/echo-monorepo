@@ -1,0 +1,800 @@
+"""FastAPI endpoints for ECHO TV Cinema catalog, media sources, TMDB scraping, subtitles, and streaming."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+import mimetypes
+from pathlib import Path, PurePosixPath
+import shutil
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse, Response, StreamingResponse
+import httpx
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
+
+from ..data_access import DataAccessDenied, DataAccessPolicy, DataAccessScope, DataAccessUnavailable
+from ..security import ApplianceAuthenticator
+from .parser import IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, convert_subtitle_to_webvtt
+from .plugins import get_open_stream_url, get_plugin_definition, render_open_cinema_artwork_svg
+from .service import CinemaLibraryService
+from .sources import (
+    _emby_headers,
+    _join_webdav_url,
+    _webdav_auth,
+    emby_authenticate,
+    emby_fetch_series_episodes,
+    jellyfin_quick_connect_initiate,
+    jellyfin_quick_connect_poll,
+    validate_remote_url,
+    webdav_test_connection,
+)
+
+
+class CinemaSourcePayload(BaseModel):
+    """Create, update, or test an Emby/Jellyfin/WebDAV media source."""
+
+    id: str | None = None
+    name: str = Field(..., min_length=1, max_length=80)
+    kind: str = Field(..., pattern="^(emby|jellyfin|webdav)$")
+    url: str = Field(..., min_length=1, max_length=500)
+    username: str = ""
+    password: str = ""
+    api_key: str = ""
+    user_id: str = ""
+    base_path: str = "/"
+    enabled: bool = True
+    verify: bool = True
+
+
+class CinemaScraperPayload(BaseModel):
+    """Update TMDB scraper settings."""
+
+    enabled: bool | None = None
+    language: str | None = None
+    tmdb_api_key: str | None = None
+    clear_tmdb_api_key: bool = False
+
+
+class CinemaScrapeTriggerPayload(BaseModel):
+    """Trigger TMDB metadata scraping across library or single item."""
+
+    item_id: str | None = None
+    force: bool = False
+
+
+class CinemaProgressPayload(BaseModel):
+    """Save watch progress for local or remote media."""
+
+    media_id: str = Field(..., min_length=1, max_length=500)
+    position: float = Field(..., ge=0.0)
+    duration: float = Field(0.0, ge=0.0)
+    completed: bool | None = None
+    source_id: str | None = None
+    remote_item_id: str | None = None
+
+
+class CinemaPluginTogglePayload(BaseModel):
+    """Toggle a zero-config plugin or one-click connect a preset/discovered source plugin."""
+
+    enabled: bool = True
+    url: str | None = None
+    name: str | None = None
+    username: str = ""
+    password: str = ""
+    api_key: str = ""
+    base_path: str | None = None
+    verify: bool = False
+
+
+class CinemaQuickConnectInitiatePayload(BaseModel):
+    """Initiate a 6-digit Jellyfin Quick Connect TV pairing session."""
+
+    url: str = Field(..., min_length=1, max_length=500)
+    name: str | None = None
+
+
+class CinemaQuickConnectPollPayload(BaseModel):
+    """Poll Jellyfin Quick Connect status and persist source once approved."""
+
+    url: str = Field(..., min_length=1, max_length=500)
+    secret: str = Field(..., min_length=1, max_length=500)
+    name: str | None = None
+
+
+def _media_type_for_image(path: str) -> str:
+    guessed, _ = mimetypes.guess_type(path)
+    return guessed or "image/jpeg"
+
+
+def create_cinema_router(
+    *,
+    service: CinemaLibraryService,
+    authenticator: ApplianceAuthenticator,
+    data_access: DataAccessPolicy | None = None,
+) -> APIRouter:
+    """Create the ``/api/appliance/cinema`` FastAPI router."""
+    router = APIRouter(prefix="/api/appliance/cinema", tags=["appliance-cinema"])
+    require_auth = authenticator.dependency()
+    require_operator = authenticator.operator_dependency()
+
+    async def access_scope(actor: str = Depends(require_auth)) -> DataAccessScope:
+        if data_access is None:
+            return DataAccessScope.unrestricted(actor)
+        try:
+            return await run_in_threadpool(data_access.scope_for_actor, actor)
+        except DataAccessDenied as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        except DataAccessUnavailable as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    def _require_local_path(scope: DataAccessScope, rel_path: str) -> Path:
+        cleaned = (rel_path or "").replace("\\", "/").lstrip("/")
+        try:
+            scope.require_read(cleaned)
+        except DataAccessDenied as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        try:
+            return service.resolve_local_path(cleaned)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    async def _run_source_test(payload: dict[str, Any]) -> dict[str, Any]:
+        url = validate_remote_url(str(payload.get("url") or ""))
+        source_stub = {**payload, "url": url}
+        client = service._create_client(timeout=10.0)
+        try:
+            if source_stub["kind"] in {"emby", "jellyfin"}:
+                token, user_id, info = await emby_authenticate(source_stub, client)
+                return {
+                    "ok": True,
+                    "kind": source_stub["kind"],
+                    "server_name": info.get("ServerName") or source_stub["name"],
+                    "version": info.get("Version") or "",
+                    "user_id": user_id,
+                    "has_token": bool(token),
+                }
+            res = await webdav_test_connection(source_stub, client)
+            return {
+                "ok": True,
+                "kind": "webdav",
+                "server_name": source_stub["name"],
+                "status_code": res["status_code"],
+            }
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+    @router.get("/catalog")
+    async def get_catalog(
+        actor: str = Depends(require_auth),
+        scope: DataAccessScope = Depends(access_scope),
+        refresh: bool = Query(True),
+    ) -> dict[str, Any]:
+        return await service.build_catalog(
+            actor_id=actor,
+            can_read=scope.can_read,
+            refresh_remote=refresh,
+        )
+
+    @router.get("/sources")
+    async def list_sources(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        return {"sources": service.store.list_sources(redacted=True)}
+
+    @router.post("/sources/test")
+    async def test_source(
+        body: CinemaSourcePayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        try:
+            payload = body.model_dump()
+            if body.id and (not body.password or not body.api_key):
+                existing = service.store.get_source(body.id)
+                if existing:
+                    if not body.password:
+                        payload["password"] = existing.get("password") or ""
+                    if not body.api_key:
+                        payload["api_key"] = existing.get("api_key") or ""
+            return await _run_source_test(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"连接媒体服务器失败: {exc}",
+            ) from exc
+
+    @router.post("/sources")
+    async def save_source(
+        body: CinemaSourcePayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        try:
+            payload = body.model_dump()
+            if body.id and (not body.password or not body.api_key):
+                existing = service.store.get_source(body.id)
+                if existing:
+                    if not body.password:
+                        payload["password"] = existing.get("password") or ""
+                    if not body.api_key:
+                        payload["api_key"] = existing.get("api_key") or ""
+            test_info: dict[str, Any] | None = None
+            if body.verify:
+                test_info = await _run_source_test(payload)
+                if test_info.get("user_id") and not payload.get("user_id"):
+                    payload["user_id"] = test_info["user_id"]
+            saved = service.store.upsert_source(payload)
+            return {"ok": True, "source": saved, "test": test_info}
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"媒体服务器校验失败: {exc}",
+            ) from exc
+
+    @router.delete("/sources/{source_id}")
+    async def delete_source(
+        source_id: str,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        if not service.store.delete_source(source_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="媒体来源不存在")
+        return {"ok": True, "deleted": source_id}
+
+    @router.get("/scraper")
+    async def get_scraper(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        return {
+            "scraper": service.store.get_scraper(redacted=True),
+            "ffmpeg_available": service.ffmpeg_available(),
+        }
+
+    @router.post("/scraper")
+    async def update_scraper(
+        body: CinemaScraperPayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        try:
+            updated = service.store.update_scraper(body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "scraper": updated,
+            "ffmpeg_available": service.ffmpeg_available(),
+        }
+
+    @router.post("/scrape")
+    async def trigger_scrape(
+        body: CinemaScrapeTriggerPayload,
+        actor: str = Depends(require_operator),
+        scope: DataAccessScope = Depends(access_scope),
+    ) -> dict[str, Any]:
+        return await service.scrape_metadata(
+            actor_id=actor,
+            can_read=scope.can_read,
+            item_id=body.item_id,
+            force=body.force,
+        )
+
+    @router.get("/episodes/{source_id}/{series_id}")
+    async def get_remote_episodes(
+        source_id: str,
+        series_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") not in {"emby", "jellyfin"}:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Emby/Jellyfin 来源")
+        client = service._create_client(timeout=12.0)
+        try:
+            episodes = await emby_fetch_series_episodes(source, series_id, client)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"拉取剧集列表失败: {exc}") from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+        progress_map = service.store.get_actor_progress(actor)
+        for ep in episodes:
+            p = progress_map.get(ep["id"])
+            if p:
+                ep["resume_seconds"] = p["position"]
+                if p.get("duration", 0) > 0:
+                    ep["duration_seconds"] = p["duration"]
+        return {"episodes": episodes}
+
+    @router.get("/local-art")
+    async def get_local_art(
+        path: str = Query(..., min_length=1),
+        scope: DataAccessScope = Depends(access_scope),
+    ) -> FileResponse:
+        target = _require_local_path(scope, path)
+        if target.suffix.lower() not in IMAGE_EXTENSIONS:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="仅支持本地海报与剧照图片文件")
+        return FileResponse(
+            path=target,
+            media_type=_media_type_for_image(target.name),
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+    @router.get("/subtitles")
+    async def get_subtitle_vtt(
+        path: str = Query(..., min_length=1),
+        source_id: str | None = Query(None),
+        scope: DataAccessScope = Depends(access_scope),
+    ) -> Response:
+        ext = PurePosixPath(path).suffix.lower()
+        if ext not in SUBTITLE_EXTENSIONS:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的字幕文件格式")
+
+        if source_id and source_id != "local":
+            source = service.store.get_source(source_id)
+            if not source or source.get("kind") != "webdav":
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="WebDAV 字幕来源不存在")
+            if ".." in PurePosixPath(path).parts:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效字幕路径")
+            base_url = validate_remote_url(source["url"])
+            url = _join_webdav_url(base_url, path)
+            client = service._create_client(timeout=10.0)
+            try:
+                resp = await client.get(url, auth=_webdav_auth(source))
+                resp.raise_for_status()
+                raw_bytes = resp.content
+            except httpx.HTTPError as exc:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"读取远程字幕失败: {exc}") from exc
+            finally:
+                if service.owns_client:
+                    await client.aclose()
+        else:
+            target = _require_local_path(scope, path)
+            raw_bytes = await run_in_threadpool(target.read_bytes)
+
+        vtt = convert_subtitle_to_webvtt(raw_bytes, ext)
+        return Response(
+            content=vtt.encode("utf-8"),
+            media_type="text/vtt; charset=utf-8",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
+    @router.get("/proxy/subtitle/{source_id}")
+    async def proxy_emby_subtitle(
+        source_id: str,
+        item_id: str = Query(...),
+        media_source_id: str = Query(...),
+        index: int = Query(...),
+        actor: str = Depends(require_auth),
+    ) -> Response:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") not in {"emby", "jellyfin"}:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="媒体来源不存在")
+        base_url = validate_remote_url(source["url"])
+        client = service._create_client(timeout=12.0)
+        try:
+            token, _, _ = await emby_authenticate(source, client)
+            headers = _emby_headers(token)
+            vtt_url = f"{base_url}/Videos/{quote(item_id)}/{quote(media_source_id)}/Subtitles/{index}/0/Stream.vtt"
+            resp = await client.get(vtt_url, headers=headers)
+            if resp.is_success:
+                vtt_text = convert_subtitle_to_webvtt(resp.content, "vtt")
+            else:
+                srt_url = f"{base_url}/Videos/{quote(item_id)}/{quote(media_source_id)}/Subtitles/{index}/0/Stream.srt"
+                srt_resp = await client.get(srt_url, headers=headers)
+                srt_resp.raise_for_status()
+                vtt_text = convert_subtitle_to_webvtt(srt_resp.content, "srt")
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"加载服务器字幕失败: {exc}") from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+        return Response(content=vtt_text.encode("utf-8"), media_type="text/vtt; charset=utf-8")
+
+    @router.get("/proxy/image/{source_id}")
+    async def proxy_remote_image(
+        source_id: str,
+        item_id: str | None = Query(None),
+        type: str = Query("Primary"),  # noqa: A002
+        path: str | None = Query(None),
+        actor: str = Depends(require_auth),
+    ) -> Response:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="媒体来源不存在")
+        base_url = validate_remote_url(source["url"])
+        client = service._create_client(timeout=12.0)
+        try:
+            if source["kind"] in {"emby", "jellyfin"}:
+                if not item_id:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="缺少 item_id")
+                token, _, _ = await emby_authenticate(source, client)
+                img_type = "Backdrop" if type.lower() == "backdrop" else "Primary"
+                max_w = 1280 if img_type == "Backdrop" else 560
+                img_url = f"{base_url}/Items/{quote(item_id)}/Images/{img_type}"
+                resp = await client.get(img_url, headers=_emby_headers(token), params={"maxWidth": max_w})
+            else:
+                if not path or ".." in PurePosixPath(path).parts:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效远程图片路径")
+                resp = await client.get(_join_webdav_url(base_url, path), auth=_webdav_auth(source))
+            resp.raise_for_status()
+            content_type = resp.headers.get("content-type") or "image/jpeg"
+            content = resp.content
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"代理封面失败: {exc}") from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+        return Response(
+            content=content,
+            media_type=content_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+    @router.get("/proxy/stream/{source_id}")
+    async def proxy_remote_stream(
+        source_id: str,
+        request: Request,
+        item_id: str | None = Query(None),
+        path: str | None = Query(None),
+        actor: str = Depends(require_auth),
+    ) -> StreamingResponse:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="媒体来源不存在")
+        base_url = validate_remote_url(source["url"])
+        req_headers: dict[str, str] = {}
+        range_header = request.headers.get("range")
+        if range_header:
+            req_headers["Range"] = range_header
+
+        client = service._create_client(timeout=None)  # noqa: S113
+        try:
+            if source["kind"] in {"emby", "jellyfin"}:
+                if not item_id:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="缺少 item_id")
+                token, _, _ = await emby_authenticate(source, client)
+                req_headers.update(_emby_headers(token))
+                upstream_url = f"{base_url}/Videos/{quote(item_id)}/stream"
+                stream_ctx = client.stream("GET", upstream_url, headers=req_headers, params={"Static": "true"})
+            else:
+                if not path or ".." in PurePosixPath(path).parts:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效远程媒体路径")
+                upstream_url = _join_webdav_url(base_url, path)
+                stream_ctx = client.stream("GET", upstream_url, headers=req_headers, auth=_webdav_auth(source))
+
+            upstream_resp = await stream_ctx.__aenter__()
+        except HTTPException:
+            if service.owns_client:
+                await client.aclose()
+            raise
+        except httpx.HTTPError as exc:
+            if service.owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"媒体流代理连接失败: {exc}") from exc
+
+        if upstream_resp.status_code >= 400:
+            code = upstream_resp.status_code
+            await stream_ctx.__aexit__(None, None, None)
+            if service.owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"上游媒体服务返回 HTTP {code}")
+
+        forward_headers: dict[str, str] = {}
+        for key in ("content-length", "content-range", "accept-ranges"):
+            val = upstream_resp.headers.get(key)
+            if val:
+                forward_headers[key.title()] = val
+        forward_headers.setdefault("Accept-Ranges", "bytes")
+        media_type = upstream_resp.headers.get("content-type") or "video/mp4"
+
+        async def _cleanup() -> None:
+            await stream_ctx.__aexit__(None, None, None)
+            if service.owns_client:
+                await client.aclose()
+
+        async def _iter_chunks() -> AsyncIterator[bytes]:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=128 * 1024):
+                yield chunk
+
+        return StreamingResponse(
+            _iter_chunks(),
+            status_code=upstream_resp.status_code,
+            media_type=media_type,
+            headers=forward_headers,
+            background=BackgroundTask(_cleanup),
+        )
+
+    @router.get("/local-transcode")
+    async def transcode_local_video(
+        path: str = Query(..., min_length=1),
+        start: float = Query(0.0, ge=0.0),
+        scope: DataAccessScope = Depends(access_scope),
+    ) -> StreamingResponse:
+        target = _require_local_path(scope, path)
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="本机未检测到 ffmpeg，无法开启兼容转码")
+
+        cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+        if start > 0:
+            cmd.extend(["-ss", f"{start:.2f}"])
+        cmd.extend(
+            [
+                "-i",
+                str(target),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ac",
+                "2",
+                "-movflags",
+                "frag_keyframe+empty_moov+default_base_moof",
+                "-f",
+                "mp4",
+                "pipe:1",
+            ]
+        )
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+
+        async def _stop_proc() -> None:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    proc.kill()
+
+        async def _stream_stdout() -> AsyncIterator[bytes]:
+            assert proc.stdout is not None
+            while True:
+                chunk = await proc.stdout.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+        return StreamingResponse(
+            _stream_stdout(),
+            media_type="video/mp4",
+            background=BackgroundTask(_stop_proc),
+        )
+
+    @router.get("/discover")
+    async def discover_sources(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        return await service.discover_environment()
+
+    @router.get("/plugins")
+    async def list_plugins(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        return {"plugins": service.list_plugins_with_status()}
+
+    @router.post("/plugins/{plugin_id}/toggle")
+    async def toggle_plugin(
+        plugin_id: str,
+        body: CinemaPluginTogglePayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        definition = get_plugin_definition(plugin_id)
+        if not definition:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院来源插件")
+
+        if plugin_id in {"open_cinema", "tvmaze_scraper"}:
+            service.store.set_plugin_enabled(plugin_id, body.enabled)
+            return {"ok": True, "plugins": service.list_plugins_with_status()}
+
+        kind = definition.get("source_kind")
+        if body.enabled and kind in {"emby", "jellyfin", "webdav"}:
+            target_url = (body.url or definition.get("preset_url") or "").strip()
+            if not target_url:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请选择或填写服务器地址")
+            payload: dict[str, Any] = {
+                "name": (body.name or definition["name"]).strip(),
+                "kind": kind,
+                "url": target_url,
+                "username": body.username,
+                "password": body.password,
+                "api_key": body.api_key,
+                "base_path": body.base_path or definition.get("preset_base_path") or "/",
+                "enabled": True,
+            }
+            try:
+                if body.verify:
+                    test_info = await _run_source_test(payload)
+                    if test_info.get("user_id"):
+                        payload["user_id"] = test_info["user_id"]
+                saved = service.store.upsert_source(payload)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"连接插件来源失败: {exc}",
+                ) from exc
+            return {
+                "ok": True,
+                "source": saved,
+                "plugins": service.list_plugins_with_status(),
+            }
+
+        service.store.set_plugin_enabled(plugin_id, body.enabled)
+        return {"ok": True, "plugins": service.list_plugins_with_status()}
+
+    @router.post("/quick-connect/initiate")
+    async def initiate_quick_connect(
+        body: CinemaQuickConnectInitiatePayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        client = service._create_client(timeout=10.0)
+        try:
+            res = await jellyfin_quick_connect_initiate(body.url, client)
+            return {"ok": True, **res}
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"发起 Jellyfin Quick Connect 配对失败: {exc}",
+            ) from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+    @router.post("/quick-connect/poll")
+    async def poll_quick_connect(
+        body: CinemaQuickConnectPollPayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        client = service._create_client(timeout=10.0)
+        try:
+            res = await jellyfin_quick_connect_poll(body.url, body.secret, client)
+            if not res.get("authenticated"):
+                return {"authenticated": False, "source": None}
+            saved = service.store.upsert_source(
+                {
+                    "name": (body.name or res.get("server_name") or "Jellyfin 媒体库").strip(),
+                    "kind": "jellyfin",
+                    "url": body.url,
+                    "api_key": res["access_token"],
+                    "user_id": res["user_id"],
+                    "base_path": "/",
+                    "enabled": True,
+                }
+            )
+            return {
+                "authenticated": True,
+                "source": saved,
+                "plugins": service.list_plugins_with_status(),
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"检查 Jellyfin 配对状态失败: {exc}",
+            ) from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+    @router.get("/open-art/{slug}")
+    async def get_open_cinema_art(
+        slug: str,
+        kind: str = Query("poster"),
+        actor: str = Depends(require_auth),
+    ) -> Response:
+        _ = actor
+        svg = render_open_cinema_artwork_svg(slug, kind)
+        if not svg:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到示范影院封面")
+        return Response(
+            content=svg.encode("utf-8"),
+            media_type="image/svg+xml; charset=utf-8",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    @router.get("/open-stream/{slug}")
+    async def proxy_open_cinema_stream(
+        slug: str,
+        request: Request,
+        actor: str = Depends(require_auth),
+    ) -> StreamingResponse:
+        _ = actor
+        target_url = get_open_stream_url(slug)
+        if not target_url:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到示范片源")
+        req_headers: dict[str, str] = {}
+        range_header = request.headers.get("range")
+        if range_header:
+            req_headers["Range"] = range_header
+        client = service._create_client(timeout=None)  # noqa: S113
+        try:
+            stream_ctx = client.stream("GET", target_url, headers=req_headers)
+            upstream_resp = await stream_ctx.__aenter__()
+        except httpx.HTTPError as exc:
+            if service.owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"开源片源暂时不可达: {exc}") from exc
+
+        if upstream_resp.status_code >= 400:
+            code = upstream_resp.status_code
+            await stream_ctx.__aexit__(None, None, None)
+            if service.owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"开源片源返回 HTTP {code}")
+
+        forward_headers: dict[str, str] = {}
+        for key in ("content-length", "content-range", "accept-ranges"):
+            val = upstream_resp.headers.get(key)
+            if val:
+                forward_headers[key.title()] = val
+        forward_headers.setdefault("Accept-Ranges", "bytes")
+        media_type = upstream_resp.headers.get("content-type") or "video/mp4"
+
+        async def _cleanup() -> None:
+            await stream_ctx.__aexit__(None, None, None)
+            if service.owns_client:
+                await client.aclose()
+
+        async def _iter_chunks() -> AsyncIterator[bytes]:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=128 * 1024):
+                yield chunk
+
+        return StreamingResponse(
+            _iter_chunks(),
+            status_code=upstream_resp.status_code,
+            media_type=media_type,
+            headers=forward_headers,
+            background=BackgroundTask(_cleanup),
+        )
+
+    @router.post("/progress")
+    async def save_progress(
+        body: CinemaProgressPayload,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        saved = service.store.save_actor_progress(
+            actor,
+            body.media_id,
+            body.position,
+            body.duration,
+            body.completed,
+        )
+        if body.source_id and body.remote_item_id:
+            await service.sync_remote_progress(
+                source_id=body.source_id,
+                remote_item_id=body.remote_item_id,
+                position=body.position,
+                completed=saved["completed"],
+            )
+        return {"ok": True, "progress": saved}
+
+    return router

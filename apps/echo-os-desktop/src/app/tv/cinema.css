@@ -1,0 +1,616 @@
+/* Infuse-inspired TV Cinema Poster Wall & Detail Sheet */
+
+.tv-cinema-hero {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) auto;
+  align-items: end;
+  gap: 2.2em;
+  min-height: 22em;
+  margin-bottom: 1.6em;
+  padding: 2.2em 2.4em;
+  border-radius: 1.5em;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background:
+    radial-gradient(circle at 82% 24%, rgb(90 155 255 / 0.24), transparent 52%),
+    radial-gradient(circle at 15% 80%, rgb(168 95 255 / 0.16), transparent 45%),
+    linear-gradient(135deg, rgb(22 29 44 / 0.92), rgb(11 15 24 / 0.96));
+  box-shadow: 0 28px 64px rgb(0 0 0 / 0.42);
+}
+
+.tv-cinema-hero-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+  filter: saturate(1.12);
+  pointer-events: none;
+}
+
+.tv-cinema-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgb(10 13 21 / 0.94) 0%,
+    rgb(10 13 21 / 0.78) 54%,
+    rgb(10 13 21 / 0.28) 100%
+  );
+  pointer-events: none;
+}
+
+.tv-cinema-hero-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  max-width: 44em;
+}
+
+.tv-cinema-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #8fd3ff;
+  text-transform: uppercase;
+}
+
+.tv-cinema-hero-content h2 {
+  margin: 0;
+  font-size: clamp(1.55em, 2.5vw, 2.25em);
+  font-weight: 800;
+  line-height: 1.16;
+  color: #fff;
+}
+
+.tv-cinema-hero-meta,
+.tv-cinema-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em 0.75em;
+  font-size: 0.84em;
+  color: rgb(255 255 255 / 0.8);
+}
+
+.tv-cinema-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
+  color: #ffd666;
+  font-weight: 700;
+}
+
+.tv-cinema-overview {
+  margin: 0;
+  font-size: 0.9em;
+  line-height: 1.55;
+  color: rgb(255 255 255 / 0.78);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tv-cinema-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75em;
+  margin-top: 0.35em;
+}
+
+.tv-cinema-actions .tv-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.72em 1.45em;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(135deg, #f7fbff, #cfe6ff);
+  color: #0b111d;
+  font-weight: 700;
+}
+
+.tv-cinema-actions .tv-btn-glass {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.72em 1.25em;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.tv-cinema-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38em;
+}
+
+.tv-cinema-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2em 0.55em;
+  border-radius: 0.42em;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: rgb(15 23 38 / 0.65);
+  color: rgb(236 244 255 / 0.92);
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.tv-cinema-badge-dolby {
+  border-color: rgb(143 211 255 / 0.45);
+  color: #b7e4ff;
+}
+
+.tv-cinema-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0.4em 0 0.9em;
+}
+
+.tv-cinema-section-head h2 {
+  margin: 0;
+  font-size: 1.15em;
+  font-weight: 700;
+  color: #fff;
+}
+
+.tv-cinema-section-sub {
+  font-size: 0.8em;
+  color: var(--tv-muted);
+}
+
+.tv-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1.25em 1.05em;
+}
+
+.tv-poster-card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 1em;
+  background: transparent;
+  color: inherit;
+  transition: transform 180ms ease, border-color 180ms ease;
+}
+
+.tv-poster-card:focus,
+.tv-poster-card:hover {
+  transform: translateY(-4px) scale(1.025);
+  outline: none;
+}
+
+.tv-poster-frame {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 0.95em;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: linear-gradient(155deg, rgb(32 45 72 / 0.92), rgb(14 19 31 / 0.96));
+  box-shadow: 0 14px 32px rgb(0 0 0 / 0.34);
+}
+
+.tv-poster-card:focus .tv-poster-frame {
+  border-color: #fff;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.25), 0 18px 36px rgb(0 0 0 / 0.48);
+}
+
+.tv-poster-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tv-poster-fallback {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 2.6em 1em 1em;
+  background:
+    radial-gradient(circle at 80% 18%, rgb(118 181 255 / 0.24), transparent 54%),
+    linear-gradient(160deg, rgb(34 49 79 / 0.88), rgb(16 21 34 / 0.96));
+}
+
+.tv-poster-fallback-title {
+  font-size: 1.02em;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fff;
+  word-break: break-word;
+}
+
+.tv-poster-top-tags {
+  position: absolute;
+  top: 0.55em;
+  left: 0.55em;
+  right: 0.55em;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4em;
+  pointer-events: none;
+}
+
+.tv-poster-pill {
+  padding: 0.2em 0.55em;
+  border-radius: 999px;
+  background: rgb(8 12 20 / 0.78);
+  border: 1px solid rgb(255 255 255 / 0.24);
+  color: #f4f8ff;
+  font-size: 0.68em;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+}
+
+.tv-poster-caption {
+  padding: 0.65em 0.2em 0.15em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22em;
+}
+
+.tv-poster-title {
+  font-size: 0.92em;
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-poster-sub {
+  font-size: 0.76em;
+  color: var(--tv-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Infuse-style Cinema Detail Sheet */
+.tv-cinema-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3.5vh 4vw;
+  background: rgb(6 9 15 / 0.82);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.tv-cinema-detail-dialog {
+  position: relative;
+  overflow-y: auto;
+  width: min(1160px, 100%);
+  max-height: 92vh;
+  padding: 2em 2.2em;
+  border-radius: 1.5em;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background:
+    radial-gradient(circle at 86% 14%, rgb(88 152 255 / 0.18), transparent 46%),
+    rgb(13 18 29 / 0.95);
+  box-shadow: 0 36px 80px rgb(0 0 0 / 0.6);
+  color: #fff;
+}
+
+.tv-cinema-detail-top {
+  display: grid;
+  grid-template-columns: 12.5em minmax(0, 1fr);
+  gap: 2em;
+  align-items: start;
+}
+
+.tv-cinema-detail-poster {
+  aspect-ratio: 2 / 3;
+  border-radius: 1em;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(20 27 42);
+}
+
+.tv-cinema-detail-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-cinema-detail-info h2 {
+  margin: 0.15em 0 0.25em;
+  font-size: 1.7em;
+  font-weight: 800;
+}
+
+.tv-cinema-detail-orig {
+  margin: 0 0 0.6em;
+  color: var(--tv-muted);
+  font-size: 0.9em;
+}
+
+.tv-cinema-cast {
+  margin-top: 0.8em;
+  font-size: 0.82em;
+  color: rgb(255 255 255 / 0.72);
+  line-height: 1.5;
+}
+
+.tv-cinema-episodes-section {
+  margin-top: 1.8em;
+  padding-top: 1.2em;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.tv-cinema-season-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55em;
+  margin-bottom: 1em;
+}
+
+.tv-cinema-episode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85em;
+}
+
+.tv-cinema-episode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32em;
+  padding: 0.85em 1em;
+  text-align: left;
+  border-radius: 0.9em;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.05);
+  color: #fff;
+}
+
+.tv-cinema-episode-card[data-active="true"] {
+  border-color: rgb(143 211 255 / 0.65);
+  background: rgb(143 211 255 / 0.12);
+}
+
+.tv-cinema-episode-code {
+  font-size: 0.76em;
+  font-weight: 700;
+  color: #9dd7ff;
+}
+
+.tv-cinema-episode-title {
+  font-size: 0.92em;
+  font-weight: 600;
+}
+
+/* Source & Scraper cards in Settings */
+.tv-cinema-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7em;
+  margin: 0.85em 0 1.2em;
+}
+
+.tv-cinema-source-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1em;
+  padding: 0.85em 1em;
+  border-radius: 0.9em;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.04);
+}
+
+.tv-cinema-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8em 1em;
+  margin: 0.8em 0;
+}
+
+.tv-cinema-select {
+  width: 100%;
+  padding: 0.65em 0.9em;
+  border-radius: 0.85em;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(18 24 36 / 0.9);
+  color: #fff;
+  font-size: 0.92em;
+}
+
+/* Player next-episode auto countdown & subtitle pill */
+.tv-player-next-overlay {
+  position: absolute;
+  right: 4vw;
+  bottom: 14vh;
+  z-index: 4;
+  max-width: 24em;
+  padding: 1.05em 1.25em;
+  border-radius: 1.15em;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  background: rgb(12 18 28 / 0.86);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: #fff;
+  box-shadow: 0 20px 44px rgb(0 0 0 / 0.52);
+}
+
+.tv-player-next-overlay h3 {
+  margin: 0.2em 0 0.45em;
+  font-size: 1em;
+}
+
+/* Zero-Typing Cinema Plugin Hub */
+.tv-cinema-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15em;
+}
+
+.tv-discovery-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65em;
+  margin-top: 0.6em;
+}
+
+.tv-discovery-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.85em 1.05em;
+  border-radius: 0.95em;
+  border: 1px solid rgb(143 211 255 / 0.3);
+  background: rgb(143 211 255 / 0.08);
+}
+
+.tv-discovery-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+
+.tv-discovery-meta span {
+  font-size: 0.8em;
+  color: var(--tv-muted);
+}
+
+.tv-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55em;
+}
+
+.tv-quick-connect-panel {
+  border-color: rgb(143 211 255 / 0.42);
+  background: linear-gradient(145deg, rgb(25 38 62 / 0.92), rgb(16 22 36 / 0.96));
+}
+
+.tv-quick-code-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3em 0.85em;
+  border-radius: 0.65em;
+  border: 1px solid rgb(143 211 255 / 0.5);
+  background: rgb(10 15 26 / 0.9);
+  font-size: 1.8em;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: #9dd7ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9em;
+  margin-top: 0.85em;
+}
+
+.tv-plugin-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.65em;
+  padding: 1em;
+  border-radius: 1em;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.04);
+}
+
+.tv-plugin-card[data-enabled="true"] {
+  border-color: rgb(134 239 172 / 0.48);
+  background: rgb(34 197 94 / 0.08);
+}
+
+.tv-plugin-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+}
+
+.tv-plugin-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.35em;
+  height: 2.35em;
+  border-radius: 0.75em;
+  background: rgb(255 255 255 / 0.08);
+  color: #9dd7ff;
+  flex-shrink: 0;
+}
+
+.tv-plugin-summary {
+  margin: 0;
+  font-size: 0.8em;
+  line-height: 1.45;
+  color: var(--tv-muted);
+}
+
+.tv-plugin-card-foot {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.tv-plugin-card-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+
+@media (max-width: 1200px) {
+  .tv-poster-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .tv-cinema-episode-grid,
+  .tv-plugin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .tv-cinema-hero {
+    grid-template-columns: 1fr;
+    padding: 1.5em;
+  }
+  .tv-poster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tv-cinema-detail-top {
+    grid-template-columns: 1fr;
+  }
+  .tv-cinema-episode-grid,
+  .tv-cinema-form-grid,
+  .tv-plugin-grid {
+    grid-template-columns: 1fr;
+  }
+  .tv-discovery-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

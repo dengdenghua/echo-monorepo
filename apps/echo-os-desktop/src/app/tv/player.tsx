@@ -6,9 +6,13 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  SkipForward,
+  Sparkles,
+  Subtitles,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { saveCinemaProgress, type CinemaSubtitle } from "@/core/tv/cinema";
 import {
   createBrowserPlayback,
   loadTrackedVideo,
@@ -17,7 +21,20 @@ import {
 } from "@/core/tv/playback";
 import { useTVDialogFocus } from "./use-tv-focus";
 
-export type TVMedia = { id: string; title: string; url: string };
+export type TVMedia = {
+  id: string;
+  title: string;
+  url: string;
+  fallbackStreamUrl?: string | null;
+  subtitles?: CinemaSubtitle[];
+  nextEpisode?: TVMedia | null;
+  seriesTitle?: string;
+  episodeLabel?: string;
+  sourceId?: string;
+  remoteItemId?: string;
+  resumePosition?: number;
+  agentPrompt?: string;
+};
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 const HUD_HIDE_MS = 3500;
 const TOAST_MS = 1100;
@@ -32,12 +49,14 @@ export function TVPlayer({
   actor,
   onClose,
   onAgent,
+  onSelectMedia,
   covered,
 }: {
   media: TVMedia;
   actor: string;
   onClose: () => void;
-  onAgent: () => void;
+  onAgent: (prompt?: string) => void;
+  onSelectMedia?: (next: TVMedia) => void;
   covered: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null),
@@ -55,6 +74,14 @@ export function TVPlayer({
   const [muted, setMuted] = useState(false);
   const [rate, setRate] = useState<number>(1);
   const [feedback, setFeedback] = useState("");
+  const [useTranscode, setUseTranscode] = useState(false);
+  const subtitles = media.subtitles ?? [];
+  const [subtitleIndex, setSubtitleIndex] = useState<number>(
+    subtitles.length > 0 ? 0 : -1,
+  );
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
+  const activeUrl =
+    useTranscode && media.fallbackStreamUrl ? media.fallbackStreamUrl : media.url;
   const hudOpen = hudVisible || state.status !== "playing" || Boolean(state.error);
   const flash = useCallback((message: string) => {
     window.clearTimeout(toastTimer.current);
@@ -85,6 +112,19 @@ export function TVPlayer({
     video.current.playbackRate = rate;
   }, [rate]);
   useEffect(() => {
+    setUseTranscode(false);
+    setNextCountdown(null);
+    setSubtitleIndex((media.subtitles?.length ?? 0) > 0 ? 0 : -1);
+  }, [media.id, media.url, media.subtitles?.length]);
+  useEffect(() => {
+    const el = video.current;
+    if (!el || !el.textTracks) return;
+    for (let i = 0; i < el.textTracks.length; i += 1) {
+      const track = el.textTracks[i];
+      if (track) track.mode = i === subtitleIndex ? "showing" : "disabled";
+    }
+  }, [subtitleIndex, media.id, activeUrl]);
+  useEffect(() => {
     if (!video.current) return;
     const player = createBrowserPlayback(video.current);
     adapter.current = player;
@@ -92,7 +132,7 @@ export function TVPlayer({
     const stopTracking = loadTrackedVideo(player, actor, {
       id: media.id,
       title: media.title,
-      url: media.url,
+      url: activeUrl,
     });
     void player.play();
     return () => {
@@ -101,7 +141,42 @@ export function TVPlayer({
       player.dispose();
       adapter.current = null;
     };
-  }, [actor, media.id, media.title, media.url]);
+  }, [actor, media.id, media.title, activeUrl]);
+  useEffect(() => {
+    if (
+      state.duration > 0 &&
+      (state.status === "paused" || state.status === "ended")
+    ) {
+      void saveCinemaProgress({
+        media_id: media.id,
+        position: state.status === "ended" ? state.duration : state.position,
+        duration: state.duration,
+        completed: state.status === "ended",
+        source_id: media.sourceId,
+        remote_item_id: media.remoteItemId,
+      });
+    }
+  }, [state.status, state.position, state.duration, media.id, media.sourceId, media.remoteItemId]);
+  useEffect(() => {
+    if (state.status !== "ended" || !media.nextEpisode || !onSelectMedia) {
+      setNextCountdown(null);
+      return;
+    }
+    setNextCountdown(8);
+  }, [state.status, media.nextEpisode, onSelectMedia]);
+  useEffect(() => {
+    if (nextCountdown === null || !media.nextEpisode || !onSelectMedia) return;
+    if (nextCountdown <= 0) {
+      const next = media.nextEpisode;
+      setNextCountdown(null);
+      onSelectMedia(next);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setNextCountdown((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [nextCountdown, media.nextEpisode, onSelectMedia]);
   useEffect(() => {
     if (covered) return;
     const handler = (event: KeyboardEvent) => {
@@ -147,8 +222,17 @@ export function TVPlayer({
   }, [covered, hudVisible, state.position, revealHud, flash]);
   const retry = () => {
     revealHud();
-    adapter.current?.load(media.url, state.position);
+    adapter.current?.load(activeUrl, state.position);
     void adapter.current?.play();
+  };
+  const cycleSubtitle = () => {
+    revealHud();
+    if (subtitles.length === 0) return;
+    setSubtitleIndex((prev) => {
+      const next = prev + 1 >= subtitles.length ? -1 : prev + 1;
+      flash(next === -1 ? "字幕已关闭" : `字幕：${subtitles[next]?.label ?? "外挂"}`);
+      return next;
+    });
   };
   const seekBy = (delta: number) => {
     revealHud();
@@ -202,7 +286,46 @@ export function TVPlayer({
         preload="metadata"
         aria-label={media.title}
         onClick={togglePlay}
-      />
+      >
+        {subtitles.map((sub, idx) => (
+          <track
+            key={sub.id}
+            kind="subtitles"
+            src={sub.url}
+            srcLang={sub.lang}
+            label={sub.label}
+            default={idx === subtitleIndex}
+          />
+        ))}
+      </video>
+      {nextCountdown !== null && media.nextEpisode && onSelectMedia && (
+        <div className="tv-player-next-overlay" role="status">
+          <span className="tv-cinema-episode-code">
+            {nextCountdown} 秒后自动连播
+          </span>
+          <h3>{media.nextEpisode.title}</h3>
+          <div className="tv-cinema-actions">
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => {
+                const next = media.nextEpisode;
+                setNextCountdown(null);
+                if (next) onSelectMedia(next);
+              }}
+            >
+              <SkipForward size={16} /> 立即播放下一集
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => setNextCountdown(null)}
+            >
+              取消连播
+            </button>
+          </div>
+        </div>
+      )}
       {feedback && (
         <div
           className="tv-player-toast"
@@ -218,7 +341,10 @@ export function TVPlayer({
           返回
         </button>
         <h2>{media.title}</h2>
-        <button data-tv-focus onClick={onAgent}>
+        <button
+          data-tv-focus
+          onClick={() => (media.agentPrompt ? onAgent(media.agentPrompt) : onAgent())}
+        >
           <Bot />
           Echo Agent
         </button>
@@ -227,9 +353,22 @@ export function TVPlayer({
         {state.error ? (
           <div role="alert" className="tv-player-error">
             <p>{state.error}</p>
-            <button data-tv-focus onClick={retry}>
-              重新连接
-            </button>
+            <div className="tv-cinema-actions" style={{ justifyContent: "center" }}>
+              <button data-tv-focus onClick={retry}>
+                重新连接
+              </button>
+              {media.fallbackStreamUrl && !useTranscode && (
+                <button
+                  data-tv-focus
+                  onClick={() => {
+                    setUseTranscode(true);
+                    flash("已切换至兼容转码播放");
+                  }}
+                >
+                  <Sparkles size={16} /> 兼容转码
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <p role="status">
@@ -284,6 +423,30 @@ export function TVPlayer({
             </button>
           </div>
           <div className="tv-player-extra-actions">
+            {subtitles.length > 0 && (
+              <button
+                type="button"
+                data-tv-focus
+                aria-label="切换字幕"
+                onClick={cycleSubtitle}
+              >
+                <Subtitles />
+                {subtitleIndex >= 0
+                  ? (subtitles[subtitleIndex]?.label ?? "字幕")
+                  : "字幕关"}
+              </button>
+            )}
+            {media.nextEpisode && onSelectMedia && (
+              <button
+                type="button"
+                data-tv-focus
+                aria-label="下一集"
+                onClick={() => onSelectMedia(media.nextEpisode!)}
+              >
+                <SkipForward />
+                下一集
+              </button>
+            )}
             <button
               type="button"
               data-tv-focus

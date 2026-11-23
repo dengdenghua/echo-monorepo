@@ -11,6 +11,7 @@ import {
   type NASDirectoryEntry,
 } from "@/core/storage/api";
 import { tvRequest } from "@/core/tv/api";
+import { TVCinemaSourcesHub } from "./cinema-sources-hub";
 import { TVTextField } from "./text-field";
 import { TVConfirm, useTVAction } from "./settings-shared";
 
@@ -90,8 +91,13 @@ export function TVLibrarySettings() {
         : false,
     retry: false,
   });
-  const refresh = () =>
-    cache.invalidateQueries({ queryKey: ["tv-settings", actor] });
+  const refresh = () => {
+    void cache.invalidateQueries({ queryKey: ["tv-settings", actor] });
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-sources", actor] });
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-scraper", actor] });
+    void cache.invalidateQueries({ queryKey: ["tv-cinema-catalog"] });
+    void cache.invalidateQueries({ queryKey: ["tv-library"] });
+  };
   const lifecycle = async (name: string) => {
     await tvRequest(
       `/api/plugin-hub/plugins/knowledge_storage/${name === "uninstall" ? "install" : name}`,
@@ -340,6 +346,7 @@ export function TVLibrarySettings() {
           )}
         </>
       )}
+      <TVCinemaSourcesHub onChanged={refresh} />
       {action.feedback}
       {confirm && (
         <TVConfirm

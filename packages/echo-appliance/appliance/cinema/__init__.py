@@ -1,0 +1,35 @@
+"""TV Cinema backend package: parser, sidecars, remote sources, metadata scraper, and FastAPI router."""
+
+from .discovery import discover_cinema_environment
+from .parser import (
+    IMAGE_EXTENSIONS,
+    SUBTITLE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
+    ParsedMediaInfo,
+    convert_subtitle_to_webvtt,
+    discover_local_sidecars,
+    parse_media_filename,
+    parse_nfo_xml,
+)
+from .plugins import CINEMA_SOURCE_PLUGINS, get_open_cinema_items
+from .router import create_cinema_router
+from .service import CinemaLibraryService
+from .sources import CinemaStateStore, validate_remote_url
+
+__all__ = [
+    "CINEMA_SOURCE_PLUGINS",
+    "CinemaLibraryService",
+    "CinemaStateStore",
+    "IMAGE_EXTENSIONS",
+    "ParsedMediaInfo",
+    "SUBTITLE_EXTENSIONS",
+    "VIDEO_EXTENSIONS",
+    "convert_subtitle_to_webvtt",
+    "create_cinema_router",
+    "discover_cinema_environment",
+    "discover_local_sidecars",
+    "get_open_cinema_items",
+    "parse_media_filename",
+    "parse_nfo_xml",
+    "validate_remote_url",
+]
