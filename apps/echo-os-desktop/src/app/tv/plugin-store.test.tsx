@@ -190,6 +190,16 @@ describe("TVPluginStore", () => {
     let caps = buildFixtureCapabilities();
     let locals = buildFixtureLocalPlugins();
     const onOpenWorkbenchHub = vi.fn();
+    const onOpenLibrary = vi.fn();
+    const builtinApps = [
+      {
+        id: "tv-library",
+        title: "影视库",
+        subtitle: "浏览与播放自己的视频",
+        icon: "play" as const,
+        onOpen: onOpenLibrary,
+      },
+    ];
 
     api.listPlugins.mockImplementation(async () => locals);
     api.listCapabilities.mockImplementation(async () => ({
@@ -250,22 +260,39 @@ describe("TVPluginStore", () => {
     });
 
     renderWithProviders(
-      <TVPluginStore onOpenWorkbenchHub={onOpenWorkbenchHub} />,
+      <TVPluginStore
+        builtinApps={builtinApps}
+        onOpenWorkbenchHub={onOpenWorkbenchHub}
+      />,
       { locale: "zh-CN" },
     );
 
-    // Hero Spotlight + Bento Metro tiles + local ECHO OS hint
+    // Hero Spotlight + Bento Metro tiles + built-in apps strip + local ECHO OS hint
     expect(
       await screen.findByRole("heading", { level: 2, name: /OpenCode/ }),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("tv-builtin-app-tv-library")).toBeInTheDocument();
     const metro = screen.getByLabelText("快捷分类入口");
     expect(
       within(metro).getByRole("button", { name: /全部插件/ }),
     ).toHaveTextContent("4 项完整目录");
     expect(
+      within(metro).getByRole("button", { name: /大屏应用/ }),
+    ).toHaveTextContent("1 项");
+    expect(
       within(metro).getByRole("button", { name: /效率办公/ }),
     ).toHaveTextContent("1 项");
     expect(screen.getByText(/随 ECHO OS 提供/)).toBeInTheDocument();
+
+    // Direct jump to Built-in Apps tab via Metro "大屏应用"
+    fireEvent.click(within(metro).getByRole("button", { name: /大屏应用/ }));
+    expect(screen.getByRole("tab", { name: "应用 (1)" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.click(screen.getByTestId("tv-builtin-app-tv-library"));
+    expect(onOpenLibrary).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("tab", { name: "精选" }));
 
     // Direct 1-click install from Hero Spotlight (Codex plugin)
     fireEvent.click(screen.getByRole("button", { name: "立即安装" }));
@@ -298,7 +325,11 @@ describe("TVPluginStore", () => {
     fireEvent.click(within(detail).getByRole("button", { name: "关闭" }));
 
     // Clicking Metro "效率办公" jumps straight to Categories tab + "效率" rail
-    fireEvent.click(within(metro).getByRole("button", { name: /效率办公/ }));
+    fireEvent.click(
+      within(screen.getByLabelText("快捷分类入口")).getByRole("button", {
+        name: /效率办公/,
+      }),
+    );
     expect(
       await screen.findByRole("tab", { name: /^效率/ }),
     ).toHaveAttribute("aria-selected", "true");
@@ -315,8 +346,12 @@ describe("TVPluginStore", () => {
       ),
     );
 
-    // Search tab + hot keyword chip
+    // Search tab: matches built-in TV apps + hot keyword chip
     fireEvent.click(screen.getByRole("tab", { name: "搜索" }));
+    fireEvent.change(screen.getByLabelText("搜索应用与插件"), {
+      target: { value: "影视库" },
+    });
+    expect(screen.getByTestId("tv-builtin-app-tv-library")).toBeInTheDocument();
     fireEvent.click(
       within(screen.getByLabelText("热门搜索")).getByRole("button", {
         name: "飞书",

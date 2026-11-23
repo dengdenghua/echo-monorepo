@@ -400,7 +400,7 @@ export function TVPluginSettings({
             className="tv-primary"
             onClick={onOpenStore}
           >
-            打开全屏插件市场
+            打开全屏应用市场
           </button>
         </div>
       )}

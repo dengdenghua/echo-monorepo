@@ -1054,14 +1054,18 @@ it("shows 10-foot remote quick-intent pills and live background task status in E
   expect(sendButton).toHaveFocus();
 });
 
-it("opens the full-screen TV plugin market from home and header and returns cleanly on Escape", () => {
+it("opens the unified TV app market from Apps and 插件中心 and returns cleanly on Escape", () => {
   renderWithProviders(<TVPage />);
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
 
-  fireEvent.click(screen.getByRole("button", { name: "插件中心", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "应用", exact: true }));
   expect(
-    screen.getByRole("heading", { name: "插件市场", level: 1 }),
+    screen.getByRole("heading", { name: "应用市场", level: 1 }),
   ).toBeVisible();
+  expect(screen.getByRole("tab", { name: "精选" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
 
   fireEvent.keyDown(document.activeElement ?? document.body, {
@@ -1070,12 +1074,16 @@ it("opens the full-screen TV plugin market from home and header and returns clea
   fireEvent.keyUp(document.activeElement ?? document.body, {
     key: "Escape",
   });
-  expect(screen.queryByRole("heading", { name: "插件市场", level: 1 })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "应用市场", level: 1 })).toBeNull();
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
 
-  fireEvent.click(screen.getByRole("button", { name: "插件市场", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "插件中心", exact: true }));
   expect(
-    screen.getByRole("heading", { name: "插件市场", level: 1 }),
+    screen.getByRole("heading", { name: "应用市场", level: 1 }),
   ).toBeVisible();
+  expect(screen.getByRole("tab", { name: "分类" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
 });

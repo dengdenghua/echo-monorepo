@@ -1,6 +1,7 @@
 import {
   useContext,
   useDeferredValue,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -43,7 +44,9 @@ import { ACCOUNT_FREE_TOKEN, currentActorId, getToken } from "@/core/auth/api";
 import { I18nContext } from "@/core/i18n/context";
 import { hubCopy } from "@/core/i18n/locales/hub";
 import { pluginStoreCopy } from "@/core/i18n/locales/plugin-store";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
+import type { EchoGlassIconId } from "@/core/icons/echo-glass-icons";
 import {
   hubChangeLifecycle,
   hubGetPluginConfig,
@@ -69,7 +72,22 @@ import { TVTextField } from "./text-field";
 import { useTVDialogFocus } from "./use-tv-focus";
 import "./plugin-store.css";
 
-type StoreTab = "featured" | "categories" | "local" | "installed" | "search";
+export type StoreTab =
+  | "featured"
+  | "apps"
+  | "categories"
+  | "installed"
+  | "search";
+
+export type TVBuiltinAppItem = {
+  id: string;
+  title: string;
+  subtitle: string;
+  icon: EchoGlassIconId;
+  toneClass?: string;
+  onOpen: () => void;
+};
+
 type StoreCategoryFilter =
   | "all"
   | Exclude<CapabilityCategoryId, "installed">
@@ -561,9 +579,44 @@ function TVPluginDetailDialog({
   );
 }
 
+function TVBuiltinAppsGrid({
+  items,
+}: {
+  items: readonly TVBuiltinAppItem[];
+}) {
+  return (
+    <div className="tv-app-grid tv-apps-page">
+      {items.map((app) => (
+        <button
+          key={app.id}
+          type="button"
+          data-tv-focus
+          data-testid={`tv-builtin-app-${app.id}`}
+          className={`tv-app-card ${app.toneClass ?? ""}`.trim()}
+          onClick={app.onOpen}
+        >
+          <span className="tv-app-card-icon" aria-hidden="true">
+            <EchoAppIcon icon={app.icon} variant="square" />
+          </span>
+          <div>
+            <strong>{app.title}</strong>
+            <small>{app.subtitle}</small>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function TVPluginStore({
+  builtinApps = [],
+  initialTab = "featured",
+  initialTabSeq = 0,
   onOpenWorkbenchHub,
 }: {
+  builtinApps?: readonly TVBuiltinAppItem[];
+  initialTab?: StoreTab;
+  initialTabSeq?: number;
   onOpenWorkbenchHub?: () => void;
 }) {
   const actor = currentActorId(),
@@ -573,7 +626,7 @@ export function TVPluginStore({
     copy = pluginStoreCopy(locale),
     hubPluginsCopy = hubCopy(locale).plugins;
 
-  const [tab, setTab] = useState<StoreTab>("featured"),
+  const [tab, setTab] = useState<StoreTab>(initialTab),
     [category, setCategory] = useState<StoreCategoryFilter>("all"),
     [installedFilter, setInstalledFilter] =
       useState<InstalledSourceFilter>("all"),
@@ -590,6 +643,12 @@ export function TVPluginStore({
     } | null>(null);
 
   const deferredSearch = useDeferredValue(search.trim());
+
+  useEffect(() => {
+    setTab(initialTab);
+    if (initialTab === "categories") setVisibleLimit(PAGE_SIZE);
+  }, [initialTab, initialTabSeq]);
+
   const isAccountFree = getToken() === ACCOUNT_FREE_TOKEN;
   const catalogQueryKey = [
     "tv-plugin-store",
@@ -856,6 +915,13 @@ export function TVPluginStore({
       ),
     [allCapabilities, deferredSearch],
   );
+  const searchedBuiltinApps = useMemo(() => {
+    const q = deferredSearch.toLowerCase();
+    if (!q) return builtinApps;
+    return builtinApps.filter((app) =>
+      `${app.id} ${app.title} ${app.subtitle}`.toLowerCase().includes(q),
+    );
+  }, [builtinApps, deferredSearch]);
   const searchedLocalPlugins = useMemo(
     () =>
       filterStorePlugins(pluginsQuery.data ?? [], {
@@ -875,25 +941,28 @@ export function TVPluginStore({
       ? localPlugins.find((plugin) => plugin.id === selected.id)
       : undefined;
 
-  const totalCatalogCount = allCapabilities.length + localPlugins.length;
+  const totalCatalogCount =
+    allCapabilities.length + localPlugins.length + builtinApps.length;
 
   return (
-    <section className="tv-section tv-library tv-store" aria-label="插件市场">
+    <section className="tv-section tv-library tv-store" aria-label="应用市场">
       <div className="tv-store-head">
         <div>
-          <p className="tv-eyebrow">ECHO OS · 插件市场</p>
-          <h1>插件市场</h1>
+          <p className="tv-eyebrow">ECHO OS · 应用与插件市场</p>
+          <h1>应用市场</h1>
         </div>
         <div className="tv-store-stats" aria-live="polite">
           {isAccountFree ? (
             <span>
+              {builtinApps.length > 0 ? `${builtinApps.length} 项应用 · ` : ""}
               {localPlugins.length} 项本地内置 · {installedLocalPlugins.length}{" "}
               项已安装
             </span>
           ) : (
             <span>
-              共 {totalCatalogCount} 项 · {installedCount} 项已安装 ·{" "}
-              {localPlugins.length} 项本地内置
+              共 {totalCatalogCount} 项 ·{" "}
+              {builtinApps.length > 0 ? `${builtinApps.length} 项应用 · ` : ""}
+              {installedCount} 项已装 · {localPlugins.length} 项本地内置
             </span>
           )}
         </div>
@@ -902,13 +971,13 @@ export function TVPluginStore({
       <div
         className="tv-store-tabs"
         role="tablist"
-        aria-label="插件市场分区"
+        aria-label="应用市场分区"
       >
         {(
           [
             ["featured", "精选"],
+            ["apps", builtinApps.length > 0 ? `应用 (${builtinApps.length})` : "本地内置"],
             ["categories", "分类"],
-            ["local", "本地内置"],
             [
               "installed",
               installedCount > 0 ? `管理 (${installedCount})` : "管理",
@@ -1059,7 +1128,7 @@ export function TVPluginStore({
                       type="button"
                       data-tv-focus
                       className="tv-primary"
-                      onClick={() => setTab("local")}
+                      onClick={() => openCategory("local")}
                     >
                       浏览本地内置插件
                     </button>
@@ -1127,14 +1196,25 @@ export function TVPluginStore({
                 type="button"
                 data-tv-focus
                 className="tv-store-metro-tile tv-store-metro-amber"
-                onClick={() => setTab("local")}
+                onClick={() =>
+                  builtinApps.length > 0 ? setTab("apps") : openCategory("local")
+                }
               >
                 <Puzzle aria-hidden="true" />
                 <span>
-                  <strong>本地内置</strong>
-                  <small>
-                    {localPlugins.length} 项 · 剪辑/ComfyUI/3D
-                  </small>
+                  {builtinApps.length > 0 ? (
+                    <>
+                      <strong>大屏应用</strong>
+                      <small>{builtinApps.length} 项 · 点开即用</small>
+                    </>
+                  ) : (
+                    <>
+                      <strong>本地内置</strong>
+                      <small>
+                        {localPlugins.length} 项 · 剪辑/ComfyUI/3D
+                      </small>
+                    </>
+                  )}
                 </span>
               </button>
               <button
@@ -1151,6 +1231,18 @@ export function TVPluginStore({
               </button>
             </div>
           </div>
+
+          {builtinApps.length > 0 && (
+            <div className="tv-store-section">
+              <div className="tv-store-section-head">
+                <div className="tv-store-section-title">
+                  <h2>大屏常用应用</h2>
+                  <span className="tv-plugin-count">{builtinApps.length}</span>
+                </div>
+              </div>
+              <TVBuiltinAppsGrid items={builtinApps} />
+            </div>
+          )}
 
           {!isAccountFree && featuredCapabilities.length > 0 && (
             <div className="tv-store-section">
@@ -1198,6 +1290,53 @@ export function TVPluginStore({
             </div>
           )}
         </>
+      )}
+
+      {tab === "apps" && (
+        <div className="tv-store-section">
+          {builtinApps.length > 0 && (
+            <div className="tv-store-section">
+              <div className="tv-store-section-head">
+                <div className="tv-store-section-title">
+                  <h2>大屏常用应用</h2>
+                  <span className="tv-plugin-count">{builtinApps.length}</span>
+                </div>
+              </div>
+              <TVBuiltinAppsGrid items={builtinApps} />
+            </div>
+          )}
+          <div className="tv-store-section-head">
+            <div className="tv-store-section-title">
+              <h2>{copy.sectionTitle}</h2>
+              <span className="tv-plugin-count">{localPlugins.length}</span>
+            </div>
+          </div>
+          <p className="tv-muted">{copy.sectionHint}</p>
+          {pluginsQuery.isError && (
+            <p role="alert">
+              {copy.unavailable}
+              <button data-tv-focus onClick={() => void refresh()}>
+                重试
+              </button>
+            </p>
+          )}
+          {localPlugins.length > 0 ? (
+            <div className="tv-store-grid">
+              {localPlugins.map((plugin) => (
+                <TVStoreLocalPluginCard
+                  key={plugin.id}
+                  plugin={plugin}
+                  copy={copy}
+                  onSelect={(id) => setSelected({ kind: "local", id })}
+                />
+              ))}
+            </div>
+          ) : (
+            !pluginsQuery.isLoading && (
+              <p className="tv-muted">暂无本地内置插件。</p>
+            )
+          )}
+        </div>
       )}
 
       {tab === "categories" && (
@@ -1299,42 +1438,6 @@ export function TVPluginStore({
         </div>
       )}
 
-      {tab === "local" && (
-        <div className="tv-store-section">
-          <div className="tv-store-section-head">
-            <div className="tv-store-section-title">
-              <h2>{copy.sectionTitle}</h2>
-              <span className="tv-plugin-count">{localPlugins.length}</span>
-            </div>
-          </div>
-          <p className="tv-muted">{copy.sectionHint}</p>
-          {pluginsQuery.isError && (
-            <p role="alert">
-              {copy.unavailable}
-              <button data-tv-focus onClick={() => void refresh()}>
-                重试
-              </button>
-            </p>
-          )}
-          {localPlugins.length > 0 ? (
-            <div className="tv-store-grid">
-              {localPlugins.map((plugin) => (
-                <TVStoreLocalPluginCard
-                  key={plugin.id}
-                  plugin={plugin}
-                  copy={copy}
-                  onSelect={(id) => setSelected({ kind: "local", id })}
-                />
-              ))}
-            </div>
-          ) : (
-            !pluginsQuery.isLoading && (
-              <p className="tv-muted">暂无本地内置插件。</p>
-            )
-          )}
-        </div>
-      )}
-
       {tab === "installed" && (
         <div className="tv-store-section">
           <div className="tv-store-section-head">
@@ -1410,10 +1513,10 @@ export function TVPluginStore({
         <div className="tv-store-section">
           <div className="tv-plugin-toolbar">
             <TVTextField
-              label="搜索插件"
+              label="搜索应用与插件"
               value={search}
               onChange={setSearch}
-              placeholder="输入插件名、工具或关键词…"
+              placeholder="输入应用名、插件名或关键词…"
             />
             <div className="tv-plugin-toolbar-actions">
               {search && (
@@ -1450,7 +1553,24 @@ export function TVPluginStore({
             ))}
           </div>
 
-          {searchedCapabilities.length + searchedLocalPlugins.length > 0 ? (
+          {searchedBuiltinApps.length > 0 && deferredSearch && (
+            <div className="tv-store-section">
+              <div className="tv-store-section-head">
+                <div className="tv-store-section-title">
+                  <h2>匹配的大屏应用</h2>
+                  <span className="tv-plugin-count">
+                    {searchedBuiltinApps.length}
+                  </span>
+                </div>
+              </div>
+              <TVBuiltinAppsGrid items={searchedBuiltinApps} />
+            </div>
+          )}
+
+          {searchedCapabilities.length +
+            searchedLocalPlugins.length +
+            (deferredSearch ? searchedBuiltinApps.length : 0) >
+          0 ? (
             <div className="tv-store-grid">
               {searchedCapabilities.slice(0, 36).map((cap) => (
                 <TVStoreCapabilityCard
@@ -1472,7 +1592,7 @@ export function TVPluginStore({
           ) : (
             <p className="tv-muted">
               {deferredSearch
-                ? `没有与“${deferredSearch}”匹配的插件。`
+                ? `没有与“${deferredSearch}”匹配的应用或插件。`
                 : "输入关键词或点选上方热门词开始搜索。"}
             </p>
           )}

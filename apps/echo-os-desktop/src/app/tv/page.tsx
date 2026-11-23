@@ -17,12 +17,10 @@ import {
   Library,
   Monitor,
   Play,
-  Puzzle,
   RefreshCw,
   Search,
   Settings,
 } from "lucide-react";
-import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { useAuth } from "@/providers/AuthProvider";
 import { listNASFiles } from "@/core/storage/api";
 import { chooseShellMode } from "@/core/router/shell-mode";
@@ -45,7 +43,11 @@ import {
 import { TVComputer } from "./computer";
 import { TVAgentPanel } from "./agent-panel";
 import { TVPlayer, timeLabel, type TVMedia } from "./player";
-import { TVPluginStore } from "./plugin-store";
+import {
+  TVPluginStore,
+  type StoreTab,
+  type TVBuiltinAppItem,
+} from "./plugin-store";
 import { bindRemoteInput } from "./remote-input";
 import { useTVFocus } from "./use-tv-focus";
 import { useTVCompanion } from "./use-tv-companion";
@@ -66,12 +68,11 @@ import "./atv.css";
 import "./glass.css";
 import "./home.css";
 
-type TVSection = "home" | "library" | "apps" | "plugins" | "search";
+type TVSection = "home" | "library" | "apps" | "search";
 const navigation = [
   { id: "home", title: "首页", icon: Home },
   { id: "library", title: "影视库", icon: Film },
   { id: "apps", title: "应用", icon: Grid2X2 },
-  { id: "plugins", title: "插件市场", icon: Puzzle },
   { id: "search", title: "搜索", icon: Search },
 ] as const;
 
@@ -132,6 +133,8 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [settingsSection, setSettingsSection] =
     useState<TVSettingsSection>("general");
   const [directSettings, setDirectSettings] = useState(false);
+  const [appsInitialTab, setAppsInitialTab] = useState<StoreTab>("featured");
+  const [appsTabSeq, setAppsTabSeq] = useState(0);
   const [preferences, setPreferences] = useState(readTVPreferences);
   const [agentPrompt, setAgentPrompt] = useState("");
   const [assets, setAssets] = useState<TVLibraryAsset[]>([]),
@@ -443,14 +446,16 @@ function TVWorkspace({ actor }: { actor: string }) {
     setControls(true);
   };
   const manageSources = () => openSettings("sources");
-  const openPluginStore = () => {
+  const openAppsMarket = (tab: StoreTab = "featured") => {
     closeAgent();
     setControls(false);
     setLibraryFilter("all");
     setQuery("");
     setResumeMessage("");
     setReturnToDesktop(false);
-    setSection("plugins");
+    setAppsInitialTab(tab);
+    setAppsTabSeq((n) => n + 1);
+    setSection("apps");
   };
   const openDesktopPlugins = () => {
     if (!osProfile.isInstalled("desktop-env")) {
@@ -487,6 +492,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     else if (app === "computer") openComputerSession();
     else if (app === "knowledge") openAgent("请在我的知识库中查找：");
     else if (app === "settings") openSettings();
+    else if (app === "apps") openAppsMarket("featured");
     else {
       setSection(app);
       setLibraryFilter("all");
@@ -503,7 +509,7 @@ function TVWorkspace({ actor }: { actor: string }) {
       setReturnToDesktop(false);
       setSection("search");
     } else if (shortcut === "file") fileInput.current?.click();
-    else if (shortcut === "plugins") openPluginStore();
+    else if (shortcut === "plugins") openAppsMarket("categories");
     else openSettings(shortcut === "wallpaper" ? "general" : shortcut, true);
   };
   const history = useMemo<TVShelfItem[]>(
@@ -611,6 +617,59 @@ function TVWorkspace({ actor }: { actor: string }) {
       </button>
     );
   };
+  const builtinApps: TVBuiltinAppItem[] = [
+    {
+      id: "echo-agent",
+      title: "Echo Agent",
+      subtitle: "在大屏发起任务",
+      icon: "echo-brand",
+      toneClass: "tv-app-agent",
+      onOpen: () => openAgent(),
+    },
+    {
+      id: "tv-library",
+      title: "影视库",
+      subtitle: "浏览与播放自己的视频",
+      icon: "play",
+      toneClass: "tv-app-media",
+      onOpen: () => setSection("library"),
+    },
+    {
+      id: "tv-knowledge",
+      title: "知识库",
+      subtitle: "管理资料目录与索引",
+      icon: "book",
+      onOpen: manageSources,
+    },
+    {
+      id: "tv-computer",
+      title: "Echo 的电脑",
+      subtitle: "预览 Echo 工作模式桌面状态",
+      icon: "monitor",
+      onOpen: openComputerSession,
+    },
+    {
+      id: "tv-desktop",
+      title: "工作模式桌面",
+      subtitle: "切换到完整桌面环境工作",
+      icon: "grid",
+      onOpen: openDesktopMode,
+    },
+    {
+      id: "tv-device",
+      title: "设备设置",
+      subtitle: "声音、显示与连接",
+      icon: "gear",
+      onOpen: () => openSettings("device"),
+    },
+    {
+      id: "tv-local-file",
+      title: "本地播放",
+      subtitle: "直接打开本机视频文件",
+      icon: "play-file",
+      onOpen: () => fileInput.current?.click(),
+    },
+  ];
   return (
     <div
       ref={root}
@@ -647,6 +706,10 @@ function TVWorkspace({ actor }: { actor: string }) {
                   data-tv-home={id === "home" || undefined}
                   aria-current={section === id ? "page" : undefined}
                   onClick={() => {
+                    if (id === "apps") {
+                      openAppsMarket("featured");
+                      return;
+                    }
                     setSection(id);
                     setLibraryFilter("all");
                     setQuery("");
@@ -667,18 +730,6 @@ function TVWorkspace({ actor }: { actor: string }) {
                 minute: "2-digit",
               })}
             </time>
-            {section === "home" && (
-              <button
-                data-tv-focus
-                className="tv-switch-mode"
-                aria-label="插件市场"
-                title="插件市场"
-                onClick={openPluginStore}
-              >
-                <Puzzle />
-                <span className="tv-mode-label">插件市场</span>
-              </button>
-            )}
             <button
               data-tv-focus
               className="tv-switch-mode"
@@ -835,106 +886,12 @@ function TVWorkspace({ actor }: { actor: string }) {
             </section>
           )}
           {section === "apps" && (
-            <section className="tv-section tv-library">
-              <p className="tv-eyebrow">ECHO OS</p>
-              <h1>你的应用，大屏相伴。</h1>
-              <div className="tv-app-grid tv-apps-page">
-                <button
-                  data-tv-focus
-                  className="tv-app-card tv-app-agent"
-                  onClick={() => openAgent()}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="echo-brand" variant="square" />
-                  </span>
-                  <div>
-                    <strong>Echo Agent</strong>
-                    <small>在大屏发起任务</small>
-                  </div>
-                </button>
-                <button
-                  data-tv-focus
-                  className="tv-app-card tv-app-media"
-                  onClick={() => setSection("library")}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="play" variant="square" />
-                  </span>
-                  <div>
-                    <strong>影视库</strong>
-                    <small>浏览与播放自己的视频</small>
-                  </div>
-                </button>
-                <button
-                  data-tv-focus
-                  className="tv-app-card"
-                  onClick={manageSources}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="book" variant="square" />
-                  </span>
-                  <div>
-                    <strong>知识库</strong>
-                    <small>管理资料目录与索引</small>
-                  </div>
-                </button>
-                <button
-                  data-tv-focus
-                  className="tv-app-card"
-                  onClick={openPluginStore}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="puzzle" variant="square" />
-                  </span>
-                  <div>
-                    <strong>插件中心</strong>
-                    <small>浏览 174+ 插件市场，一键安装与管理</small>
-                  </div>
-                </button>
-                <button
-                  data-tv-focus
-                  className="tv-app-card"
-                  onClick={openComputerSession}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="monitor" variant="square" />
-                  </span>
-                  <div>
-                    <strong>Echo 的电脑</strong>
-                    <small>预览 Echo 工作模式桌面状态</small>
-                  </div>
-                </button>
-                <button
-                  data-tv-focus
-                  className="tv-app-card"
-                  onClick={openDesktopMode}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="grid" variant="square" />
-                  </span>
-                  <div>
-                    <strong>工作模式桌面</strong>
-                    <small>切换到完整桌面环境工作</small>
-                  </div>
-                </button>
-                <button
-                  data-tv-focus
-                  className="tv-app-card"
-                  onClick={() => openSettings("device")}
-                >
-                  <span className="tv-app-card-icon" aria-hidden="true">
-                    <EchoAppIcon icon="gear" variant="square" />
-                  </span>
-                  <div>
-                    <strong>设备设置</strong>
-                    <small>声音、显示与连接</small>
-                  </div>
-                </button>
-              </div>
-            </section>
-          )}
-          {section === "plugins" && (
-            <TVPluginStore onOpenWorkbenchHub={openDesktopPlugins} />
+            <TVPluginStore
+              builtinApps={builtinApps}
+              initialTab={appsInitialTab}
+              initialTabSeq={appsTabSeq}
+              onOpenWorkbenchHub={openDesktopPlugins}
+            />
           )}
         </main>
         <input
@@ -1018,7 +975,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           initialSection={settingsSection}
           direct={directSettings}
           onClose={() => setControls(false)}
-          onOpenPluginStore={openPluginStore}
+          onOpenPluginStore={() => openAppsMarket("categories")}
         />
       )}
       {agent && (
