@@ -262,6 +262,7 @@ function ensureDesktopConfig() {
         __dirname,
         "..",
         "..",
+        "..",
         "packaging",
         "desktop",
         "config.desktop.yaml",
@@ -272,7 +273,7 @@ function ensureDesktopConfig() {
 function ensurePackagedResources() {
   const bundledRoot = app.isPackaged
     ? process.resourcesPath
-    : path.join(__dirname, "..", "..");
+    : path.join(__dirname, "..", "..", "..");
   return ensureDesktopResources({
     bundledRoot,
     targetRoot: path.join(app.getPath("userData"), "resources"),
@@ -2413,7 +2414,7 @@ if (!app.requestSingleInstanceLock()) {
         process.env.ECHO_DATA_DIR ||
         (app.isPackaged || SMOKE_TEST_BACKEND
           ? path.join(app.getPath("userData"), "data")
-          : path.resolve(__dirname, "../../data"));
+          : path.resolve(__dirname, "../../../data"));
       browserControlBridge = await startBrowserControlBridge({
         statePath: path.join(bridgeDataDir, "bridge.json"),
         ...createVisibleAutomationBrowser({

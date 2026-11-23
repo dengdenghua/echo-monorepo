@@ -26,17 +26,17 @@
     "dev:status": "node scripts/dev-with-agent.mjs --status",
     "dev:check": "node scripts/dev-preflight.mjs --check",
     "dev:full": "pnpm dev:with-agent",
-    "dev:full:example": "cross-env ECHO_AGENT_CONFIG=../config.example.yaml pnpm dev:full",
+    "dev:full:example": "cross-env ECHO_AGENT_CONFIG=../../config.example.yaml pnpm dev:full",
     "electron": "electron electron/main.cjs",
     "electron:dev": "pnpm build:workbenches && node scripts/dev-with-agent.mjs --electron",
-    "codex:prepare:win": "node ../extras/desktop/prepare-codex-win.cjs",
-    "codex:prepare:mac": "node ../extras/desktop/prepare-codex-mac.cjs",
-    "codex:prepare:linux": "node ../extras/desktop/prepare-codex-linux.cjs",
-    "electron:build:win": "pnpm build && pnpm codex:prepare:win && electron-builder --config ../packaging/desktop/build.yml --win --x64 --publish never",
-    "electron:build:mac": "pnpm build && pnpm codex:prepare:mac && electron-builder --config ../packaging/desktop/build.yml --mac --arm64 --publish never",
-    "electron:build:mac:x64": "pnpm build && ECHO_MAC_ARCH=x64 pnpm codex:prepare:mac && electron-builder --config ../packaging/desktop/build.yml --mac --x64 --publish never",
-    "electron:build:linux": "pnpm build && pnpm codex:prepare:linux && electron-builder --config ../packaging/desktop/build.yml --linux --x64 --publish never",
-    "electron:build:linux:arm64": "pnpm build && ECHO_LINUX_ARCH=arm64 pnpm codex:prepare:linux && electron-builder --config ../packaging/desktop/build.yml --linux --arm64 --publish never",
+    "codex:prepare:win": "node ../../extras/desktop/prepare-codex-win.cjs",
+    "codex:prepare:mac": "node ../../extras/desktop/prepare-codex-mac.cjs",
+    "codex:prepare:linux": "node ../../extras/desktop/prepare-codex-linux.cjs",
+    "electron:build:win": "pnpm build && pnpm codex:prepare:win && electron-builder --config ../../packaging/desktop/build.yml --win --x64 --publish never",
+    "electron:build:mac": "pnpm build && pnpm codex:prepare:mac && electron-builder --config ../../packaging/desktop/build.yml --mac --arm64 --publish never",
+    "electron:build:mac:x64": "pnpm build && ECHO_MAC_ARCH=x64 pnpm codex:prepare:mac && electron-builder --config ../../packaging/desktop/build.yml --mac --x64 --publish never",
+    "electron:build:linux": "pnpm build && pnpm codex:prepare:linux && electron-builder --config ../../packaging/desktop/build.yml --linux --x64 --publish never",
+    "electron:build:linux:arm64": "pnpm build && ECHO_LINUX_ARCH=arm64 pnpm codex:prepare:linux && electron-builder --config ../../packaging/desktop/build.yml --linux --arm64 --publish never",
     "electron:pack:dir": "pnpm native:glass:build && pnpm build && electron-builder --dir",
     "electron:pack:mac": "pnpm native:glass:build && pnpm build && electron-builder --mac dmg",
     "electron:pack:linux": "pnpm build && electron-builder --linux AppImage",
@@ -60,7 +60,7 @@
     "e2e:full:mobile": "cross-env ECHO_E2E_TEST_MATCH=mobile-smoke.spec.ts playwright test --config playwright.full.config.ts --project chromium",
     "e2e:headed": "playwright test --headed",
     "e2e:ui": "playwright test --ui",
-    "generate-types": "openapi-typescript ../docs/openapi-snapshot.json -o src/core/api/openapi-types.ts"
+    "generate-types": "openapi-typescript ../../docs/openapi-snapshot.json -o src/core/api/openapi-types.ts"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -195,6 +195,16 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      {
+        "from": "../../packages/electron-shared",
+        "to": "node_modules/@echo/electron-shared",
+        "filter": [
+          "**/*",
+          "!**/*.test.cjs",
+          "!**/*.node-test.cjs",
+          "!**/*.test.mjs"
+        ]
+      },
       "!electron/**/*.test.cjs",
       "!electron/**/*.node-test.cjs",
       "!electron/**/*.test.mjs",
@@ -202,7 +212,7 @@
     ],
     "extraResources": [
       {
-        "from": "../packaging/image/native-shell-profile.json",
+        "from": "../../packaging/image/native-shell-profile.json",
         "to": "native-shell-profile.json"
       },
       {
@@ -224,7 +234,7 @@
       "category": "System",
       "executableName": "echo-os-desktop",
       "syncDesktopName": true,
-      "icon": "../packaging/desktop/icon.png",
+      "icon": "../../packaging/desktop/icon.png",
       "artifactName": "Echo-OS-Desktop-${version}-${arch}.${ext}"
     }
   },

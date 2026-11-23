@@ -8,19 +8,19 @@
 # starts (frontend/electron/backend-runtime.cjs) and refuses to run a
 # tampered one.
 #
-# `extends` resolves from frontend/, like every path here, and
+# `extends` resolves from apps/<app>/, like every path here, and
 # electron-builder appends these extraResources to build.yml's.
 
-extends: ../packaging/desktop/build.yml
+extends: ../../packaging/desktop/build.yml
 
 mac:
   artifactName: "${productName}-Offline-${version}-${arch}.${ext}"
   extraResources:
-    - from: ../extras/desktop/build/codex
+    - from: ../../extras/desktop/build/codex
       to: codex
       filter:
         - "**/*"
-    - from: ../extras/desktop/build/opencode
+    - from: ../../extras/desktop/build/opencode
       to: opencode
       filter:
         - "**/*"
@@ -28,11 +28,11 @@ mac:
 win:
   artifactName: "${productName}-Setup-Offline-${version}-${env.GITHUB_SHA}.${ext}"
   extraResources:
-    - from: ../extras/desktop/build/codex
+    - from: ../../extras/desktop/build/codex
       to: codex
       filter:
         - "**/*"
-    - from: ../extras/desktop/build/opencode
+    - from: ../../extras/desktop/build/opencode
       to: opencode
       filter:
         - "**/*"
@@ -40,11 +40,11 @@ win:
 linux:
   artifactName: "${productName}-Setup-Linux-Offline-${version}-${env.GITHUB_SHA}.${ext}"
   extraResources:
-    - from: ../extras/desktop/build/codex
+    - from: ../../extras/desktop/build/codex
       to: codex
       filter:
         - "**/*"
-    - from: ../extras/desktop/build/opencode
+    - from: ../../extras/desktop/build/opencode
       to: opencode
       filter:
         - "**/*"

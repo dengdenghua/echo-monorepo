@@ -654,17 +654,22 @@ let backendChild = null;
 const DESKTOP_OWNER_TOKEN = crypto.randomBytes(32).toString("base64url");
 let desktopOwnerTokenIssued = false;
 
-async function loginDesktopOwner(backendBaseURL) {
+async function loginDesktopOwner(backendBaseURL, { displayName } = {}) {
   if (!desktopOwnerTokenIssued)
     return { ok: false, reason: "backend-not-owned" };
+  const body = {
+    username: "owner",
+    password: DESKTOP_OWNER_TOKEN,
+  };
+  const name = String(displayName || "")
+    .trim()
+    .slice(0, 128);
+  if (name) body.display_name = name;
   try {
     const response = await fetch(`${backendBaseURL}/api/auth/local/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: "owner",
-        password: DESKTOP_OWNER_TOKEN,
-      }),
+      body: JSON.stringify(body),
     });
     const payload = await response.json();
     if (!response.ok || !payload.access_token)

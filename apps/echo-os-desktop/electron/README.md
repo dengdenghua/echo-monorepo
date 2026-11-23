@@ -19,25 +19,25 @@ pnpm electron        # 仅拉起 Electron(假定 dev server 已在运行)
 
 | 命名空间                                                                                       | 状态                                                                         |
 | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `app` / `dialog` / `window` / `backend.getBaseURL`                                             | ✅ 完整                                                                      |
-| `desktop`(桌面助手:列举/打开/分类移动/批量/撤销/系统信息 + items-changed 监听)                 | ✅ 完整                                                                      |
-| `browser`(导航/JS/截图/取文/click/type/hover/scroll/waitFor/pressKey/ariaTree/清站点数据/下载) | ✅ 完整(ariaTree 走 CDP)                                                     |
-| `extensions`(list/installFromFolder/setEnabled/remove)                                         | ✅ 基本(Electron loadExtension 的 API 子集限制)                              |
-| `on` 八个事件通道                                                                              | ✅ 已接线；独立安装包下载更新后触发 `app:update-downloaded`                  |
-| `desktop.installContextMenu`(Windows 右键菜单)                                                 | ⛔ 诚实降级:返回 `{ok:false}`,前端按钮会提示失败                             |
-| `backend.restart`（重启镜像内固定的 `echo-agent.service`）                                     | ✅ 仅原生 Linux 会话；systemd/Polkit 授权且不接受 renderer 命令文本          |
-| `apps`(枚举/启动 freedesktop 应用) / `windows`(真实 WM 窗口)                                   | ✅ X11/EWMH + KWin UUID/output bridge；Wayland 生产候选已组装、CI/raw 待实跑 |
-| `notifications`（标准 Linux 通知历史的 list/close/clear）                                      | ✅ 原生会话私有 socket；浏览器/非 Linux 会话诚实返回无能力                   |
-| `nativeGlass`（平台 compositor 玻璃）                                                          | ✅ macOS 26 AppKit；KWin X11 blur region；KWin Wayland 原生 Effect           |
+| `app` / `dialog` / `window` / `clipboard` / `backend` (`getBaseURL`/`getStatus`/`ensureOptionalDeps`) | ✅ 完整（`getStatus` 与 `ensureOptionalDeps` 已与 Echo AI 对齐，原生会话诚实降级） |
+| `desktop`(桌面助手:列举/打开/移入回收站/分类移动/批量/撤销/系统信息/自动化预览抓帧 + items-changed) | ✅ 完整 |
+| `browser`(导航/JS/隔离世界执行/截图/取文/click/type/hover/scroll/waitFor/pressKey/ariaTree/清站点数据/下载/密码提示与保存/书签导入/打印/历史恢复) | ✅ 完整(ariaTree 走 CDP) |
+| `extensions`(list/installFromFolder/installFromStore/setEnabled/remove/actions/sidePanel) | ✅ 基本(Electron loadExtension 的 API 子集限制) |
+| `on` 事件通道（更新/深链/浏览器标签与右键选区/密码提示/扩展状态/通知点击） | ✅ 已接线；独立安装包下载更新后向渲染层通知 `app:update-downloaded` |
+| `desktop.installContextMenu` / `removeContextMenu`(Windows 右键菜单) | ✅ Windows 注册 "Open with Echo" 壳菜单；非 Windows 诚实降级返回 `{ok:false}` |
+| `backend.restart`（重启镜像内固定的 `echo-agent.service` 或独立包后端） | ✅ 原生 Linux 会话走 systemd/Polkit，独立包先等待后端退出再重启 |
+| `apps`(枚举/启动 freedesktop 应用) / `windows`(真实 WM 窗口) | ✅ X11/EWMH + KWin UUID/output bridge；Wayland 生产候选已组装、CI/raw 待实跑 |
+| `notifications`（标准 Linux 通知历史 list/close/clear + `isSupported`/`show` 桌面通知） | ✅ 原生会话走私有 socket；桌面通知在所有受支持平台可用并支持点击聚焦 |
+| `nativeGlass`（平台 compositor 玻璃） | ✅ macOS 26 AppKit；KWin X11 blur region；KWin Wayland 原生 Effect |
 
 ## 已知边界
 
 - 同一套前端有两种交付，不是两个产品分叉：
   - Windows/macOS/Linux 独立安装包使用 `packaging/desktop/build.yml`，随包携带固定版本的
     Agent 后端、Codex、首启配置和只读资源，并通过 Electron 更新通道独立升级。
-  - Echo OS 镜像内的 Linux 目录包使用 `frontend/package.json` 的最小构建配置，只携带
-    `app.asar` 与 Liquid Glass 视觉资源；它连接系统唯一的 `echo-agent.service`，不携带、
-    不启动第二份 Agent/Codex，也不启用 Electron 更新通道。系统升级由 OS 的 A/B 更新链负责。
+  - Echo OS 镜像内的 Linux 目录包使用 `apps/echo-os-desktop/package.json` 的最小构建配置，只携带
+    `app.asar`（含物化的 `@echo/electron-shared`）与 Liquid Glass 视觉资源；它连接系统唯一的 `echo-agent.service`，
+    不携带、不启动第二份 Agent/Codex，也不启用 Electron 更新通道。系统升级由 OS 的 A/B 更新链负责。
 - Echo OS 目录包独占一个进入只读系统镜像的 `native-shell-profile.json` 身份标记；独立
   安装包明确不携带它。打包后的主进程据此自动进入 native-shell 模式，固定可执行文件名
   `echo-os-desktop` 只用于在标记意外缺失时失败关闭。`ECHO_NATIVE_SHELL`/`ECHO_SHELL_MODE`

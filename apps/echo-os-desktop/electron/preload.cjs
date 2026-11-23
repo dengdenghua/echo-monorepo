@@ -20,8 +20,8 @@ const EVENT_CHANNELS = [
   "browser:tab-crashed",
   "browser:keyboard-shortcut",
   "browser:download-event",
-  // The AI browser shared with ECHO AI listens for these. This shell does not
-  // send them yet, so subscribing is harmless and their features stay idle.
+  // Browser, password-offer, and extension events shared with Echo AI and
+  // emitted by main.cjs for embedded webviews and toolbar extensions.
   "browser:ask-selection",
   "browser:webview-pointer",
   "browser:password-offer",

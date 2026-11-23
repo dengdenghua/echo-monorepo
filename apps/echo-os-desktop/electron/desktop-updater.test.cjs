@@ -38,6 +38,7 @@ function controllerFixture(responses = []) {
   const updater = new FakeUpdater();
   const prompts = [];
   const warnings = [];
+  const downloadedNotifications = [];
   let gracefulInstalls = 0;
   let initialCallback = null;
   let intervalCallback = null;
@@ -60,6 +61,9 @@ function controllerFixture(responses = []) {
     requestQuitAndInstall() {
       gracefulInstalls += 1;
     },
+    onUpdateDownloaded(payload) {
+      downloadedNotifications.push(payload);
+    },
     setTimeoutImpl(callback) {
       initialCallback = callback;
       return { unref() {} };
@@ -78,6 +82,7 @@ function controllerFixture(responses = []) {
     prompts,
     updater,
     warnings,
+    downloadedNotifications,
     get gracefulInstalls() {
       return gracefulInstalls;
     },
@@ -136,6 +141,9 @@ async function run() {
   await flush();
   assert.equal(fixture.gracefulInstalls, 1);
   assert.equal(fixture.updater.installs, 0);
+  assert.deepEqual(fixture.downloadedNotifications, [
+    { version: "0.3.0", releaseNotes: undefined },
+  ]);
   assert.match(fixture.prompts[1].detail, /Agent/);
 
   fixture.controller.dispose();

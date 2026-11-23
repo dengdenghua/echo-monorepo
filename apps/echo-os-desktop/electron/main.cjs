@@ -163,6 +163,22 @@ let extensionHost = null;
 let browserControlBridge = null;
 let activeBrowserTabId = null;
 let autoUpdaterRef = null;
+let backendShutdownStarted = false;
+let backendShutdownComplete = false;
+let updaterController = null;
+const finishAfterBackendShutdown = (completion) => {
+  if (backendShutdownComplete) {
+    completion();
+    return;
+  }
+  if (backendShutdownStarted) return;
+  backendShutdownStarted = true;
+  updaterController?.dispose();
+  void killBackend().finally(() => {
+    backendShutdownComplete = true;
+    completion();
+  });
+};
 const auxiliaryWindows = new Map();
 let abortDesktopRequests = () => {};
 // URL the main window's renderer is served from (packaged entry or dev server).
@@ -309,6 +325,7 @@ function ensureDesktopConfig() {
         __dirname,
         "..",
         "..",
+        "..",
         "packaging",
         "desktop",
         "config.desktop.yaml",
@@ -323,7 +340,7 @@ function ensurePackagedResources() {
   return ensureDesktopResources({
     bundledRoot: app.isPackaged
       ? process.resourcesPath
-      : path.join(__dirname, "..", ".."),
+      : path.join(__dirname, "..", "..", ".."),
     targetRoot: path.join(app.getPath("userData"), "resources"),
   });
 }
@@ -1322,7 +1339,13 @@ function registerIpc() {
     ) {
       return { ok: false, reason: "forbidden" };
     }
-    return loginDesktopOwner(resolveBackendBaseURL());
+    let displayName = "";
+    try {
+      displayName = os.userInfo().username;
+    } catch {
+      // No account entry for this uid; the owner keeps the default name.
+    }
+    return loginDesktopOwner(resolveBackendBaseURL(), { displayName });
   });
   handle("app:getVersion", () => app.getVersion());
   handle("app:openExternal", (url) => safeOpenExternal(shell, url));
@@ -1345,7 +1368,9 @@ function registerIpc() {
       !isSameAppLocation(event.senderFrame?.url, appRendererUrl)
     )
       return;
-    autoUpdaterRef.quitAndInstall();
+    finishAfterBackendShutdown(() =>
+      autoUpdaterRef.quitAndInstall(false, true),
+    );
   });
 
   registerClipboardWrite({
@@ -1745,12 +1770,70 @@ function registerIpc() {
   handle("desktop:captureAutomationPreview", (request) =>
     captureAutomationPreview(request),
   );
-  handle("desktop:installContextMenu", () => ({
-    ok: false,
-    error:
-      "right-click menu integration was lost with the original shell; not reimplemented yet (Windows-only feature)",
-  }));
-  handle("desktop:removeContextMenu", () => ({ ok: true }));
+  const CONTEXT_MENU_KEYS = [
+    ["HKCU\\Software\\Classes\\*\\shell\\Echo", "Open with Echo"],
+    ["HKCU\\Software\\Classes\\Directory\\shell\\Echo", "Open with Echo"],
+  ];
+  const runRegCommand = (args) => {
+    const { spawnSync } = require("child_process");
+    const result = spawnSync("reg", args, {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    if (result.error) {
+      return { ok: false, error: result.error.message };
+    }
+    if (result.status !== 0) {
+      const detail = result.stderr?.toString("utf8").trim();
+      return {
+        ok: false,
+        error: detail || `reg exited with status ${result.status}`,
+      };
+    }
+    return { ok: true };
+  };
+  handle("desktop:installContextMenu", () => {
+    // Windows-only shell integration: register "Open with Echo" in the
+    // Explorer right-click menu (files + folders) via the current-user registry.
+    if (process.platform !== "win32") {
+      return {
+        ok: false,
+        error:
+          "Windows-only feature: right-click shell menu integration is not supported on this platform",
+      };
+    }
+    try {
+      const exe = process.execPath;
+      for (const [key, label] of CONTEXT_MENU_KEYS) {
+        const labelResult = runRegCommand(["add", key, "/d", label, "/f"]);
+        if (!labelResult.ok) return labelResult;
+        const commandResult = runRegCommand([
+          "add",
+          `${key}\\command`,
+          "/d",
+          `"${exe}" "%1"`,
+          "/f",
+        ]);
+        if (!commandResult.ok) return commandResult;
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
+  handle("desktop:removeContextMenu", () => {
+    if (process.platform !== "win32") return { ok: true };
+    try {
+      for (const [key] of CONTEXT_MENU_KEYS) {
+        // Ignore non-zero status when removing already-absent keys.
+        require("child_process").spawnSync("reg", ["delete", key, "/f"], {
+          stdio: "ignore",
+        });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
 
   // embedded browser
   handle("browser:setDevice", async (id, mode) => {
@@ -2442,22 +2525,6 @@ function watchDesktop() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  let backendShutdownStarted = false;
-  let backendShutdownComplete = false;
-  let updaterController = null;
-  const finishAfterBackendShutdown = (completion) => {
-    if (backendShutdownComplete) {
-      completion();
-      return;
-    }
-    if (backendShutdownStarted) return;
-    backendShutdownStarted = true;
-    updaterController?.dispose();
-    void killBackend().finally(() => {
-      backendShutdownComplete = true;
-      completion();
-    });
-  };
   app.on("before-quit", (event) => {
     desktopCompanion?.shutdown();
     petSidecar.shutdown();
@@ -2573,7 +2640,7 @@ if (!app.requestSingleInstanceLock()) {
         process.env.ECHO_DATA_DIR ||
         (app.isPackaged || NATIVE_SHELL || SMOKE_TEST_BACKEND
           ? path.join(app.getPath("userData"), "data")
-          : path.resolve(__dirname, "../../data"));
+          : path.resolve(__dirname, "../../../data"));
       browserControlBridge = await startBrowserControlBridge({
         statePath: path.join(bridgeDataDir, "bridge.json"),
         ...createVisibleAutomationBrowser({
@@ -2641,6 +2708,15 @@ if (!app.requestSingleInstanceLock()) {
         updaterController = desktopUpdater.configureDesktopUpdater({
           autoUpdater,
           dialog,
+          onUpdateDownloaded: (payload) => {
+            if (
+              mainWindow &&
+              !mainWindow.isDestroyed() &&
+              !mainWindow.webContents.isDestroyed()
+            ) {
+              mainWindow.webContents.send("app:update-downloaded", payload);
+            }
+          },
           requestQuitAndInstall: () =>
             finishAfterBackendShutdown(() =>
               autoUpdater.quitAndInstall(false, true),

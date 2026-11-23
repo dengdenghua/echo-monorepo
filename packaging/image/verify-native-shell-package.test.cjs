@@ -31,9 +31,12 @@ function fakeElf(machine = 62) {
 async function fixture({
   staleMain = false,
   testFile = false,
+  sharedTestFile = false,
   nativeAddon = false,
   missingResource = null,
   staleResource = null,
+  missingSharedResource = null,
+  staleSharedResource = null,
 } = {}) {
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "echo-native-shell-test-"),
@@ -67,6 +70,20 @@ async function fixture({
         !/(?:\.test\.cjs|\.node-test\.cjs|\.test\.mjs)$/.test(source),
     },
   );
+  const electronSharedDir = path.join(REPO_ROOT, "packages", "electron-shared");
+  const stagedSharedDir = path.join(
+    asarSource,
+    "node_modules",
+    "@echo",
+    "electron-shared",
+  );
+  if (fs.existsSync(electronSharedDir)) {
+    fs.cpSync(electronSharedDir, stagedSharedDir, {
+      recursive: true,
+      filter: (source) =>
+        !/(?:\.test\.cjs|\.node-test\.cjs|\.test\.mjs)$/.test(source),
+    });
+  }
   if (staleMain)
     fs.writeFileSync(path.join(asarSource, "electron", "main.cjs"), "stale\n");
   if (missingResource)
@@ -77,8 +94,17 @@ async function fixture({
       "stale\n",
     );
   }
+  if (missingSharedResource) {
+    fs.unlinkSync(path.join(stagedSharedDir, missingSharedResource));
+  }
+  if (staleSharedResource) {
+    fs.writeFileSync(path.join(stagedSharedDir, staleSharedResource), "stale\n");
+  }
   if (testFile) {
     fs.writeFileSync(path.join(asarSource, "electron", "leak.test.cjs"), "\n");
+  }
+  if (sharedTestFile) {
+    fs.writeFileSync(path.join(stagedSharedDir, "leak.test.mjs"), "\n");
   }
   if (nativeAddon) {
     fs.mkdirSync(path.join(asarSource, "native"), { recursive: true });
@@ -130,6 +156,7 @@ async function run() {
   );
   await rejectsMutation({ staleMain: true });
   await rejectsMutation({ testFile: true });
+  await rejectsMutation({ sharedTestFile: true });
   await rejectsMutation({ nativeAddon: true });
   for (const missingResource of [
     "work-desktop.html",
@@ -140,6 +167,8 @@ async function run() {
   ])
     await rejectsMutation({ missingResource });
   await rejectsMutation({ staleResource: "work-openbox.theme" });
+  await rejectsMutation({ missingSharedResource: "backend-process-state.cjs" });
+  await rejectsMutation({ staleSharedResource: "desktop-companion.cjs" });
   await rejectsMutation({}, (packageRoot) =>
     fs.writeFileSync(path.join(packageRoot, "echo-os-desktop"), fakeElf(183)),
   );

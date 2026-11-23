@@ -32,10 +32,12 @@ function manageBackend({ spawnBackend, killBackend }) {
   }
   return {
     start,
-    restart(...args) {
+    async restart(...args) {
+      const current = ++generation;
       observed = null;
       state = { state: "starting" };
-      killBackend();
+      await killBackend();
+      if (current !== generation) return null;
       return start(...args);
     },
     getStatus: () => ({ ...state }),

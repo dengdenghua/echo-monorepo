@@ -136,7 +136,9 @@ function verifyAsar(archive, sourceRoot) {
       fail(`ASAR contains an unsafe path: ${entry}`);
     }
     if (
-      /electron\/.*(?:\.test\.cjs|\.node-test\.cjs|\.test\.mjs)$/.test(entry)
+      /(?:^|\/)(?:electron|node_modules\/@echo\/electron-shared)\/.*(?:\.test\.cjs|\.node-test\.cjs|\.test\.mjs)$/.test(
+        entry,
+      )
     ) {
       fail(`ASAR contains a test file: ${entry}`);
     }
@@ -149,27 +151,31 @@ function verifyAsar(archive, sourceRoot) {
   const runtimeFiles = [];
   function visit(directory, relative) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const child = `${relative}/${entry.name}`;
+      const entryPath = `${relative}/${entry.name}`;
       const absolute = path.join(directory, entry.name);
-      if (entry.isSymbolicLink()) fail(`shell source is a symlink: ${child}`);
-      if (entry.isDirectory()) visit(absolute, child);
+      if (entry.isSymbolicLink()) fail(`shell source is a symlink: ${entryPath}`);
+      if (entry.isDirectory()) visit(absolute, entryPath);
       else if (
         entry.isFile() &&
-        !/(?:\.test\.cjs|\.node-test\.cjs|\.test\.mjs)$/.test(child)
+        !/(?:\.test\.cjs|\.node-test\.cjs|\.test\.mjs)$/.test(entryPath)
       ) {
-        runtimeFiles.push(child);
+        runtimeFiles.push({ entryPath, sourcePath: absolute });
       }
     }
   }
   const shellAppDir = resolveShellAppDir(sourceRoot);
   visit(path.join(shellAppDir, "electron"), "electron");
-  for (const relative of runtimeFiles) {
-    if (!entries.includes(relative))
-      fail(`ASAR runtime resource is missing: ${relative}`);
-    const packaged = asar.extractFile(archive, path.normalize(relative));
-    const source = fs.readFileSync(path.join(shellAppDir, relative));
+  const electronSharedDir = path.join(sourceRoot, "packages", "electron-shared");
+  if (fs.existsSync(electronSharedDir)) {
+    visit(electronSharedDir, "node_modules/@echo/electron-shared");
+  }
+  for (const { entryPath, sourcePath } of runtimeFiles) {
+    if (!entries.includes(entryPath))
+      fail(`ASAR runtime resource is missing: ${entryPath}`);
+    const packaged = asar.extractFile(archive, path.normalize(entryPath));
+    const source = fs.readFileSync(sourcePath);
     if (!packaged.equals(source))
-      fail(`ASAR source differs from checkout: ${relative}`);
+      fail(`ASAR source differs from checkout: ${entryPath}`);
   }
   const packagedManifest = JSON.parse(
     asar.extractFile(archive, "package.json").toString("utf8"),

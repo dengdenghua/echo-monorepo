@@ -90,11 +90,16 @@ export function isEmbeddedCompanionFrame(search?: string, hash?: string): boolea
   return hasEmbeddedParam(effectiveSearch) || hasEmbeddedParam(effectiveHash);
 }
 
-export function isTrustedPortalOrigin(eventOrigin: string): boolean {
-  if (typeof window === "undefined") return false;
-  const ownOrigin = window.location?.origin ?? "";
-  if (!eventOrigin || eventOrigin === "null" || !ownOrigin || ownOrigin === "null") {
-    return true;
+export function isTrustedPortalOrigin(
+  eventOrigin: string,
+  ownOriginOverride?: string,
+): boolean {
+  if (typeof window === "undefined" && ownOriginOverride === undefined) {
+    return false;
+  }
+  const ownOrigin = ownOriginOverride ?? window.location?.origin ?? "";
+  if (!ownOrigin || ownOrigin === "null") {
+    return !eventOrigin || eventOrigin === "null";
   }
   return eventOrigin === ownOrigin;
 }

@@ -9,6 +9,7 @@ import {
   PORTAL_FRAME_ATTR,
   PORTAL_LABEL_ATTR,
   PORTAL_TARGET_ATTR,
+  isTrustedPortalOrigin,
 } from "./companion-portal";
 import { WebCompanionPet } from "./web-companion-pet";
 
@@ -384,5 +385,15 @@ describe("WebCompanionPet", () => {
       }),
       expect.any(String),
     );
+  });
+
+  it("enforces strict portal origin matching when running on a real origin", () => {
+    expect(isTrustedPortalOrigin("http://localhost:13000", "http://localhost:13000")).toBe(true);
+    expect(isTrustedPortalOrigin("null", "http://localhost:13000")).toBe(false);
+    expect(isTrustedPortalOrigin("", "http://localhost:13000")).toBe(false);
+    expect(isTrustedPortalOrigin("https://evil.example", "http://localhost:13000")).toBe(false);
+    expect(isTrustedPortalOrigin("https://evil.example", "null")).toBe(false);
+    expect(isTrustedPortalOrigin("null", "null")).toBe(true);
+    expect(isTrustedPortalOrigin("", "")).toBe(true);
   });
 });

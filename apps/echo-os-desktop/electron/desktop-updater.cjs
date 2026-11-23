@@ -36,6 +36,7 @@ function configureDesktopUpdater({
   dialog,
   logger = console,
   requestQuitAndInstall = () => autoUpdater.quitAndInstall(false, true),
+  onUpdateDownloaded: onUpdateDownloadedCallback = null,
   initialDelayMilliseconds = DEFAULT_INITIAL_DELAY_MS,
   checkIntervalMilliseconds = DEFAULT_CHECK_INTERVAL_MS,
   setTimeoutImpl = setTimeout,
@@ -89,6 +90,14 @@ function configureDesktopUpdater({
   const onUpdateDownloaded = (info) => {
     if (disposed || promptingForInstall) return;
     promptingForInstall = true;
+    try {
+      onUpdateDownloadedCallback?.({
+        version: boundedVersionLabel(info?.version),
+        releaseNotes: info?.releaseNotes,
+      });
+    } catch (error) {
+      reportError(error);
+    }
     void dialog
       .showMessageBox({
         type: "info",

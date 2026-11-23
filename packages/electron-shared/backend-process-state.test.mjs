@@ -88,3 +88,61 @@ test("a stale asynchronous spawn cannot overwrite the replacement state", async 
   await old;
   assert.deepEqual(backend.getStatus(), { state: "running" });
 });
+
+test("restart awaits an asynchronous killBackend before spawning replacement", async () => {
+  const events = [];
+  let finishKill;
+  let calls = 0;
+  const backend = stateModule.manageBackend({
+    spawnBackend: async () => {
+      const idx = ++calls;
+      events.push(`spawn:${idx}`);
+      return child();
+    },
+    killBackend: () =>
+      new Promise((resolve) => {
+        events.push("kill:start");
+        finishKill = () => {
+          events.push("kill:end");
+          resolve();
+        };
+      }),
+  });
+  await backend.start();
+  const restarting = backend.restart();
+  await Promise.resolve();
+  assert.deepEqual(events, ["spawn:1", "kill:start"]);
+  finishKill();
+  await restarting;
+  assert.deepEqual(events, ["spawn:1", "kill:start", "kill:end", "spawn:2"]);
+  assert.deepEqual(backend.getStatus(), { state: "running" });
+});
+
+test("a superseded restart skips spawning after its kill resolves", async () => {
+  let kills = 0;
+  const resolvers = [];
+  let spawns = 0;
+  const backend = stateModule.manageBackend({
+    spawnBackend: async () => {
+      spawns += 1;
+      return child();
+    },
+    killBackend: () =>
+      new Promise((resolve) => {
+        kills += 1;
+        resolvers.push(resolve);
+      }),
+  });
+  await backend.start();
+  assert.equal(spawns, 1);
+  const first = backend.restart();
+  const second = backend.restart();
+  assert.equal(kills, 2);
+  resolvers[0]();
+  await first;
+  assert.equal(spawns, 1);
+  resolvers[1]();
+  await second;
+  assert.equal(spawns, 2);
+  assert.deepEqual(backend.getStatus(), { state: "running" });
+});
