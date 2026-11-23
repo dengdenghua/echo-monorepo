@@ -706,10 +706,10 @@ export function WebCompanionPet({
         data-testid="web-companion-wake"
         onClick={() => handleToggleCollapse(false)}
         className="fixed bottom-4 right-4 z-[90] flex items-center gap-1.5 rounded-full border border-white/60 bg-white/85 px-3 py-1.5 text-xs font-medium text-[#273942] shadow-lg backdrop-blur-md transition hover:scale-105 dark:border-white/15 dark:bg-slate-900/85 dark:text-slate-100"
-        title={`唤醒 ${brand} 回芽玩伴`}
+        title={`唤醒 ${brand} 小怪兽`}
       >
         <img src="./companion-assets/droplet.png" alt="" className="h-4 w-4 object-contain" />
-        <span>唤醒回芽</span>
+        <span>唤醒小怪兽</span>
       </button>
     );
   }
@@ -820,7 +820,7 @@ export function WebCompanionPet({
       >
         <img
           src="./companion-assets/droplet.png"
-          alt={`${brand} 回芽玩伴`}
+          alt={`${brand} 小怪兽`}
           draggable={false}
           hidden={canvasReady}
           className="h-full w-full object-contain drop-shadow-[0_6px_14px_rgba(24,62,74,0.2)]"

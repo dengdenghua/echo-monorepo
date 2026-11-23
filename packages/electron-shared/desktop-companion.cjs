@@ -67,7 +67,7 @@ function createDesktopCompanion({app,BrowserWindow,ipcMain,screen,Menu,getMainWi
   if(process.env.ECHO_PET_DISABLED==="1")return {ok:false,reason:"disabled"};
   saved.visible=true;persist();stopped=false;
   if(win&&!win.isDestroyed()){applyVisibilityAndPosition();return {ok:true};}
-  win=new BrowserWindow({...position(),parent:process.platform==="linux"?getMainWindow():undefined,title:brand+" 回芽玩伴",transparent:true,backgroundColor:"#00000000",frame:false,resizable:false,hasShadow:false,skipTaskbar:true,alwaysOnTop:true,show:false,fullscreenable:false,webPreferences:{preload:path.join(__dirname,"companion-preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
+  win=new BrowserWindow({...position(),parent:process.platform==="linux"?getMainWindow():undefined,title:brand+" 小怪兽",transparent:true,backgroundColor:"#00000000",frame:false,resizable:false,hasShadow:false,skipTaskbar:true,alwaysOnTop:true,show:false,fullscreenable:false,webPreferences:{preload:path.join(__dirname,"companion-preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
   win.setAlwaysOnTop(true,"screen-saver");
   // Native input regions avoid click-through races on Windows: the sprite
   // remains immediately draggable even before a forwarded mousemove arrives.
