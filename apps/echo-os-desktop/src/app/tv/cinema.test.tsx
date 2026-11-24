@@ -1250,8 +1250,28 @@ describe("Echo TV Cinema", () => {
       />,
     );
 
-    // Live IPTV separated into 16:9 rail & deduplicated badge visible on Poster Wall
-    expect(screen.getByLabelText("电视直播与 IPTV 频道")).toBeInTheDocument();
+    // Left Liquid-Glass Sidebar navigation holds search, filters, genres & tools
+    const sidebar = screen.getByRole("complementary", { name: "影视库导航" });
+    expect(within(sidebar).getByRole("textbox", { name: "搜索影视库" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("group", { name: "影视库筛选" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("group", { name: "类型筛选" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "添加插件来源" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "自动刮削海报" })).toBeInTheDocument();
+
+    // Collapsing & reopening sidebar cleanly toggles stage layout
+    fireEvent.click(within(sidebar).getByRole("button", { name: "收起侧边栏" }));
+    expect(screen.queryByRole("complementary", { name: "影视库导航" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开侧边栏" }));
+    expect(screen.getByRole("complementary", { name: "影视库导航" })).toBeInTheDocument();
+
+    // Poster wall renders ABOVE live IPTV rail and holds sort pills cleanly
+    const liveSection = screen.getByLabelText("电视直播与 IPTV 频道");
+    const posterSection = screen
+      .getByRole("heading", { name: "全部影片海报墙" })
+      .closest("section") as HTMLElement;
+    expect(
+      posterSection.compareDocumentPosition(liveSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getByText("多源 2")).toBeInTheDocument();
 
     // Hero carousel rotates to next recommendation
@@ -1259,8 +1279,8 @@ describe("Echo TV Cinema", () => {
     fireEvent.click(nextHeroBtn);
     expect(screen.getByLabelText("影院推荐焦聚")).toBeInTheDocument();
 
-    // Sort pill changes sort state cleanly
-    const highScoreBtn = screen.getByRole("button", { name: "高分" });
+    // Sort pill inside Poster Wall header changes sort state cleanly
+    const highScoreBtn = within(posterSection).getByRole("button", { name: "高分" });
     fireEvent.click(highScoreBtn);
     expect(highScoreBtn).toHaveAttribute("aria-pressed", "true");
 

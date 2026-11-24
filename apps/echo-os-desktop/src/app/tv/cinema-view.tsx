@@ -15,6 +15,8 @@ import {
   Info,
   Layers,
   Library,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Radio,
   RefreshCw,
@@ -1018,6 +1020,7 @@ export function TVCinemaView({
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [hoveredBackdrop, setHoveredBackdrop] = useState<string | null>(null);
   const [itemOverrides, setItemOverrides] = useState<
     Record<string, { is_favorite?: boolean; completed?: boolean }>
@@ -1035,6 +1038,12 @@ export function TVCinemaView({
   useEffect(() => {
     setItemOverrides({});
   }, [catalog.items]);
+
+  useEffect(() => {
+    if (section === "search") {
+      setSidebarOpen(true);
+    }
+  }, [section]);
 
   useEffect(() => {
     if (!scrapeStatus?.running || !onCatalogRefresh) return;
@@ -1128,7 +1137,7 @@ export function TVCinemaView({
     return effectiveItems.filter((item) => {
       if (filter === "continue" && !(item.resume_seconds > 0 && !item.completed)) return false;
       if (filter === "favorites" && !item.is_favorite) return false;
-      if (filter === "movie" && item.media_type !== "movie") return false;
+      if (filter === "movie" && (item.media_type !== "movie" || item.is_live)) return false;
       if (filter === "series" && item.media_type !== "series") return false;
       if (filter === "emby" && item.source_kind !== "emby" && item.source_kind !== "jellyfin") {
         return false;
@@ -1157,7 +1166,30 @@ export function TVCinemaView({
   const aggregatedAll = useMemo(() => aggregateCinemaItems(visibleItems), [visibleItems]);
 
   const separateLiveRail =
-    section === "library" && !query.trim() && filter === "all" && !selectedGenre;
+    section === "library" &&
+    !query.trim() &&
+    (filter === "all" || filter === "iptv") &&
+    !selectedGenre;
+
+  const sidebarCounts = useMemo(
+    () => ({
+      all: aggregateCinemaItems(effectiveItems.filter((it) => !it.is_live)).length,
+      continue: effectiveContinue.length,
+      favorites: aggregateCinemaItems(effectiveItems.filter((it) => it.is_favorite)).length,
+      movie: aggregateCinemaItems(
+        effectiveItems.filter((it) => it.media_type === "movie" && !it.is_live),
+      ).length,
+      series: aggregateCinemaItems(effectiveItems.filter((it) => it.media_type === "series")).length,
+      emby: aggregateCinemaItems(
+        effectiveItems.filter((it) => it.source_kind === "emby" || it.source_kind === "jellyfin"),
+      ).length,
+      webdav: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "webdav")).length,
+      plugin: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "plugin")).length,
+      iptv: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "iptv")).length,
+      stremio: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "stremio")).length,
+    }),
+    [effectiveItems, effectiveContinue],
+  );
 
   const liveEntries = useMemo(
     () => (separateLiveRail ? aggregatedAll.filter((e) => e.primary.is_live) : []),
@@ -1273,6 +1305,29 @@ export function TVCinemaView({
     onQueryChange(tag);
   };
 
+  const wallHeading = selectedGenre
+    ? `${selectedGenre}片单海报墙`
+    : filter === "continue"
+      ? "继续观看"
+      : filter === "favorites"
+        ? "我的收藏"
+        : filter === "movie"
+          ? "电影片库"
+          : filter === "series"
+            ? "剧集片库"
+            : filter === "emby"
+              ? "Emby / Jellyfin 片库"
+              : filter === "webdav"
+                ? "WebDAV / 网盘片库"
+                : filter === "plugin"
+                  ? "开源影院"
+                  : filter === "stremio"
+                    ? "Stremio 插件片库"
+                    : "全部影片海报墙";
+
+  const hasSourceFilters =
+    hasRemoteEmby || hasRemoteWebdav || hasPluginShowcase || hasIptv || hasStremio;
+
   return (
     <section className="tv-section tv-library">
       {ambientBackdropUrl && (
@@ -1283,213 +1338,294 @@ export function TVCinemaView({
         />
       )}
 
-      <div className="tv-library-topbar">
-        <div className="tv-library-title-wrap">
-          <h1>{section === "search" ? "找到想看的" : "我的影视库"}</h1>
-          {effectiveItems.length > 0 && (
-            <span className="tv-cinema-badge">{wallEntries.length} 部影片</span>
-          )}
-        </div>
-        <div className="tv-library-search-inline">
-          <TVTextField
-            label="搜索影视库"
-            value={query}
-            onChange={onQueryChange}
-            placeholder="搜索片名、导演或类型"
-          />
-        </div>
-        <div className="tv-actions">
-          <button
-            type="button"
-            data-tv-focus
-            disabled={scrapingAll}
-            onClick={handleQuickScrape}
-          >
-            <Wand2 />
-            {scrapingAll ? "刮削中..." : "自动刮削海报"}
-          </button>
-          <button
-            data-tv-focus
-            onClick={() => {
-              setSourcesHubFocusTmdb(false);
-              setSourcesHubOpen(true);
-            }}
-          >
-            <Sparkles />
-            添加插件来源
-          </button>
-          <button data-tv-focus onClick={onOpenSettings}>
-            <Settings />
-            管理来源
-          </button>
-          {onRefresh && (
-            <button data-tv-focus onClick={onRefresh}>
-              <RefreshCw />
-              刷新
-            </button>
-          )}
-          {onOpenFile && (
-            <button data-tv-focus onClick={onOpenFile}>
-              <FolderOpen />
-              打开文件
-            </button>
-          )}
-        </div>
-      </div>
+      <div
+        className="tv-cinema-shell"
+        data-sidebar={sidebarOpen ? "open" : "collapsed"}
+      >
+        {sidebarOpen && (
+          <aside className="tv-cinema-sidebar" aria-label="影视库导航">
+            <div className="tv-sidebar-header">
+              <div className="tv-sidebar-title-row">
+                <h1>{section === "search" ? "找到想看的" : "我的影视库"}</h1>
+                {effectiveItems.length > 0 && (
+                  <span className="tv-cinema-badge">{wallEntries.length} 部</span>
+                )}
+              </div>
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-sidebar-toggle"
+                aria-label="收起侧边栏"
+                title="收起侧边栏"
+                onClick={() => setSidebarOpen(false)}
+              >
+                <PanelLeftClose size={15} />
+              </button>
+            </div>
 
-      {section === "library" && effectiveItems.length > 0 && (
-        <div className="tv-library-filter-bar">
-          <div className="tv-library-filters" role="group" aria-label="影视库筛选">
-            <button
-              type="button"
-              data-tv-focus
-              aria-pressed={filter === "all" && !selectedGenre}
-              onClick={() => selectFilter("all")}
-            >
-              全部影片
-            </button>
-            {effectiveContinue.length > 0 && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "continue"}
-                onClick={() => selectFilter(filter === "continue" ? "all" : "continue")}
-              >
-                继续观看
-              </button>
-            )}
-            {(hasFavorites || filter === "favorites") && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "favorites"}
-                onClick={() => selectFilter(filter === "favorites" ? "all" : "favorites")}
-              >
-                <Heart size={14} /> 我的收藏
-              </button>
-            )}
-            <button
-              type="button"
-              data-tv-focus
-              aria-pressed={filter === "movie"}
-              onClick={() => selectFilter(filter === "movie" ? "all" : "movie")}
-            >
-              <Film size={14} /> 电影
-            </button>
-            {(hasSeries || filter === "series") && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "series"}
-                onClick={() => selectFilter(filter === "series" ? "all" : "series")}
-              >
-                <Tv size={14} /> 剧集
-              </button>
-            )}
-            {hasRemoteEmby && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "emby"}
-                onClick={() => selectFilter(filter === "emby" ? "all" : "emby")}
-              >
-                <Layers size={14} /> Emby / Jellyfin
-              </button>
-            )}
-            {hasRemoteWebdav && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "webdav"}
-                onClick={() => selectFilter(filter === "webdav" ? "all" : "webdav")}
-              >
-                WebDAV / 网盘
-              </button>
-            )}
-            {hasPluginShowcase && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "plugin"}
-                onClick={() => selectFilter(filter === "plugin" ? "all" : "plugin")}
-              >
-                <Sparkles size={14} /> 开源影院
-              </button>
-            )}
-            {hasIptv && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "iptv"}
-                onClick={() => selectFilter(filter === "iptv" ? "all" : "iptv")}
-              >
-                <Radio size={14} /> 直播 / IPTV
-              </button>
-            )}
-            {hasStremio && (
-              <button
-                type="button"
-                data-tv-focus
-                aria-pressed={filter === "stremio"}
-                onClick={() => selectFilter(filter === "stremio" ? "all" : "stremio")}
-              >
-                <Globe size={14} /> Stremio 插件
-              </button>
-            )}
-          </div>
+            <div className="tv-sidebar-search">
+              <TVTextField
+                label="搜索影视库"
+                value={query}
+                onChange={onQueryChange}
+                placeholder="搜索片名、导演或类型"
+              />
+            </div>
 
-          <div className="tv-sort-pills" role="group" aria-label="排序方式">
-            <ArrowUpDown size={13} className="tv-muted" aria-hidden="true" />
-            {(
-              [
-                { id: "default", label: "推荐" },
-                { id: "rating", label: "高分" },
-                { id: "year", label: "最新" },
-                { id: "title", label: "片名" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-tv-focus
-                aria-pressed={sortBy === opt.id}
-                onClick={() => setSortBy(opt.id)}
+            {section === "library" && effectiveItems.length > 0 && (
+              <div
+                className="tv-sidebar-nav"
+                role="group"
+                aria-label="影视库筛选"
               >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+                <span className="tv-sidebar-group-title">片库</span>
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-pressed={filter === "all" && !selectedGenre}
+                  onClick={() => selectFilter("all")}
+                >
+                  <span className="tv-sidebar-item-label">
+                    <Library size={14} /> 全部影片
+                  </span>
+                  <span className="tv-sidebar-count" aria-hidden="true">
+                    {sidebarCounts.all}
+                  </span>
+                </button>
+                {effectiveContinue.length > 0 && (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={filter === "continue"}
+                    onClick={() => selectFilter(filter === "continue" ? "all" : "continue")}
+                  >
+                    <span className="tv-sidebar-item-label">
+                      <Play size={14} /> 继续观看
+                    </span>
+                    <span className="tv-sidebar-count" aria-hidden="true">
+                      {sidebarCounts.continue}
+                    </span>
+                  </button>
+                )}
+                {(hasFavorites || filter === "favorites") && (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={filter === "favorites"}
+                    onClick={() => selectFilter(filter === "favorites" ? "all" : "favorites")}
+                  >
+                    <span className="tv-sidebar-item-label">
+                      <Heart size={14} /> 我的收藏
+                    </span>
+                    <span className="tv-sidebar-count" aria-hidden="true">
+                      {sidebarCounts.favorites}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-pressed={filter === "movie"}
+                  onClick={() => selectFilter(filter === "movie" ? "all" : "movie")}
+                >
+                  <span className="tv-sidebar-item-label">
+                    <Film size={14} /> 电影
+                  </span>
+                  <span className="tv-sidebar-count" aria-hidden="true">
+                    {sidebarCounts.movie}
+                  </span>
+                </button>
+                {(hasSeries || filter === "series") && (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={filter === "series"}
+                    onClick={() => selectFilter(filter === "series" ? "all" : "series")}
+                  >
+                    <span className="tv-sidebar-item-label">
+                      <Tv size={14} /> 剧集
+                    </span>
+                    <span className="tv-sidebar-count" aria-hidden="true">
+                      {sidebarCounts.series}
+                    </span>
+                  </button>
+                )}
 
-      {section === "library" &&
-        filter === "all" &&
-        !query.trim() &&
-        genreOptions.length > 1 && (
-          <div className="tv-genre-rail" role="group" aria-label="类型筛选">
-            <button
-              type="button"
-              data-tv-focus
-              className="tv-tag-chip"
-              aria-pressed={!selectedGenre}
-              onClick={() => setSelectedGenre(null)}
-            >
-              全部类型
-            </button>
-            {genreOptions.map((g) => (
+                {hasSourceFilters && (
+                  <>
+                    <span className="tv-sidebar-group-title">片源</span>
+                    {hasRemoteEmby && (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        aria-pressed={filter === "emby"}
+                        onClick={() => selectFilter(filter === "emby" ? "all" : "emby")}
+                      >
+                        <span className="tv-sidebar-item-label">
+                          <Layers size={14} /> Emby / Jellyfin
+                        </span>
+                        <span className="tv-sidebar-count" aria-hidden="true">
+                          {sidebarCounts.emby}
+                        </span>
+                      </button>
+                    )}
+                    {hasRemoteWebdav && (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        aria-pressed={filter === "webdav"}
+                        onClick={() => selectFilter(filter === "webdav" ? "all" : "webdav")}
+                      >
+                        <span className="tv-sidebar-item-label">
+                          <FolderOpen size={14} /> WebDAV / 网盘
+                        </span>
+                        <span className="tv-sidebar-count" aria-hidden="true">
+                          {sidebarCounts.webdav}
+                        </span>
+                      </button>
+                    )}
+                    {hasPluginShowcase && (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        aria-pressed={filter === "plugin"}
+                        onClick={() => selectFilter(filter === "plugin" ? "all" : "plugin")}
+                      >
+                        <span className="tv-sidebar-item-label">
+                          <Sparkles size={14} /> 开源影院
+                        </span>
+                        <span className="tv-sidebar-count" aria-hidden="true">
+                          {sidebarCounts.plugin}
+                        </span>
+                      </button>
+                    )}
+                    {hasIptv && (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        aria-pressed={filter === "iptv"}
+                        onClick={() => selectFilter(filter === "iptv" ? "all" : "iptv")}
+                      >
+                        <span className="tv-sidebar-item-label">
+                          <Radio size={14} /> 直播 / IPTV
+                        </span>
+                        <span className="tv-sidebar-count" aria-hidden="true">
+                          {sidebarCounts.iptv}
+                        </span>
+                      </button>
+                    )}
+                    {hasStremio && (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        aria-pressed={filter === "stremio"}
+                        onClick={() => selectFilter(filter === "stremio" ? "all" : "stremio")}
+                      >
+                        <span className="tv-sidebar-item-label">
+                          <Globe size={14} /> Stremio 插件
+                        </span>
+                        <span className="tv-sidebar-count" aria-hidden="true">
+                          {sidebarCounts.stremio}
+                        </span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {section === "library" &&
+              filter === "all" &&
+              !query.trim() &&
+              genreOptions.length > 1 && (
+                <div
+                  className="tv-sidebar-genres"
+                  role="group"
+                  aria-label="类型筛选"
+                >
+                  <span className="tv-sidebar-group-title">题材</span>
+                  <div className="tv-genre-rail">
+                    <button
+                      type="button"
+                      data-tv-focus
+                      className="tv-tag-chip"
+                      aria-pressed={!selectedGenre}
+                      onClick={() => setSelectedGenre(null)}
+                    >
+                      全部类型
+                    </button>
+                    {genreOptions.map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        data-tv-focus
+                        className="tv-tag-chip"
+                        aria-pressed={selectedGenre === g}
+                        onClick={() => setSelectedGenre((prev) => (prev === g ? null : g))}
+                      >
+                        {g}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            <div className="tv-sidebar-footer">
+              <span className="tv-sidebar-group-title">片库管理</span>
               <button
-                key={g}
                 type="button"
                 data-tv-focus
-                className="tv-tag-chip"
-                aria-pressed={selectedGenre === g}
-                onClick={() => setSelectedGenre((prev) => (prev === g ? null : g))}
+                className="tv-sidebar-cta tv-sidebar-cta-primary"
+                onClick={() => {
+                  setSourcesHubFocusTmdb(false);
+                  setSourcesHubOpen(true);
+                }}
               >
-                {g}
+                <Sparkles size={14} /> 添加插件来源
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-sidebar-cta"
+                disabled={scrapingAll}
+                onClick={handleQuickScrape}
+              >
+                <Wand2 size={14} /> {scrapingAll ? "刮削中..." : "自动刮削海报"}
+              </button>
+              <div className="tv-sidebar-utils">
+                <button type="button" data-tv-focus onClick={onOpenSettings}>
+                  <Settings size={13} /> 管理来源
+                </button>
+                {onRefresh && (
+                  <button type="button" data-tv-focus onClick={onRefresh}>
+                    <RefreshCw size={13} /> 刷新
+                  </button>
+                )}
+                {onOpenFile && (
+                  <button type="button" data-tv-focus onClick={onOpenFile}>
+                    <FolderOpen size={13} /> 打开文件
+                  </button>
+                )}
+              </div>
+            </div>
+          </aside>
         )}
+
+        <div className="tv-cinema-stage">
+          {!sidebarOpen && (
+            <div className="tv-sidebar-reopen-bar">
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-sidebar-reopen-btn"
+                aria-label="展开侧边栏"
+                onClick={() => setSidebarOpen(true)}
+              >
+                <PanelLeftOpen size={15} />
+                展开侧边栏 · {section === "search" ? "找到想看的" : "我的影视库"}
+              </button>
+            </div>
+          )}
 
       {(scrapeStatus?.running || scrapeNotice) && (
         <div className="tv-scrape-live-bar" role="status">
@@ -1501,6 +1637,16 @@ export function TVCinemaView({
                 }…`
               : scrapeNotice}
           </span>
+          {!scrapeStatus?.running && scrapeNotice && (
+            <button
+              type="button"
+              data-tv-focus
+              aria-label="关闭刮削提示"
+              onClick={() => setScrapeNotice(null)}
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
       )}
 
@@ -1894,13 +2040,137 @@ export function TVCinemaView({
             </div>
           ) : (
             <>
+              {wallEntries.length > 0 && (
+                <section style={{ marginBottom: liveEntries.length > 0 ? "1.6em" : 0 }}>
+                  <div className="tv-cinema-section-head">
+                    <div className="tv-cinema-section-title-group">
+                      <h2>{wallHeading}</h2>
+                      <span className="tv-cinema-section-sub">
+                        共 {wallEntries.length} 部作品
+                        {wallEntries.length < visibleItems.length && !separateLiveRail
+                          ? `（已智能聚合跨源重复）`
+                          : ""}
+                      </span>
+                    </div>
+                    {section === "library" && wallEntries.length > 1 && (
+                      <div className="tv-sort-pills" role="group" aria-label="排序方式">
+                        <ArrowUpDown size={13} className="tv-muted" aria-hidden="true" />
+                        {(
+                          [
+                            { id: "default", label: "推荐" },
+                            { id: "rating", label: "高分" },
+                            { id: "year", label: "最新" },
+                            { id: "title", label: "片名" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-tv-focus
+                            aria-pressed={sortBy === opt.id}
+                            onClick={() => setSortBy(opt.id)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="tv-poster-grid">
+                    {wallEntries.map((entry) => {
+                      const item = entry.primary;
+                      const posterUrl =
+                        resolveCinemaUrl(item.poster_url) ?? resolveStillFallback(item, frames);
+                      const backdropUrl =
+                        resolveCinemaUrl(item.backdrop_url ?? item.poster_url) ??
+                        resolveStillFallback(item, frames);
+                      const hasResume = item.resume_seconds > 0 && item.duration_seconds > 0;
+                      const pct = hasResume
+                        ? Math.min(100, Math.round((item.resume_seconds / item.duration_seconds) * 100))
+                        : 0;
+                      const subText =
+                        !showContinueRail && hasResume
+                          ? `继续播放 · ${formatCinemaTime(item.resume_seconds)} / ${formatCinemaTime(item.duration_seconds)}`
+                          : [
+                              item.year,
+                              item.media_type === "series" ? `共 ${item.episode_count} 集` : null,
+                              entry.versions.length > 1
+                                ? `${entry.versions.length} 个来源`
+                                : hasResume
+                                  ? `${pct}%`
+                                  : SourceBadgeLabel(item.source_kind),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-tv-focus
+                          className="tv-poster-card"
+                          onClick={() => handleCardSelect(entry)}
+                          onMouseEnter={() => {
+                            if (backdropUrl) setHoveredBackdrop(backdropUrl);
+                          }}
+                          onFocus={() => {
+                            if (backdropUrl) setHoveredBackdrop(backdropUrl);
+                          }}
+                          onMouseLeave={() => setHoveredBackdrop(null)}
+                        >
+                          <div className="tv-poster-frame">
+                            <PosterArtwork item={item} posterUrl={posterUrl} />
+                            <div className="tv-poster-top-tags">
+                              <span style={{ display: "inline-flex", gap: "0.3em" }}>
+                                {item.rating && (
+                                  <span className="tv-poster-pill">★ {item.rating.toFixed(1)}</span>
+                                )}
+                                {item.completed && (
+                                  <span className="tv-poster-pill tv-pill-watched" aria-label="已看">
+                                    <Check size={10} />
+                                  </span>
+                                )}
+                              </span>
+                              <span style={{ display: "inline-flex", gap: "0.3em" }}>
+                                {item.is_favorite && (
+                                  <span className="tv-poster-pill tv-pill-fav" aria-label="已收藏">
+                                    <Heart size={10} fill="currentColor" />
+                                  </span>
+                                )}
+                                {entry.versions.length > 1 ? (
+                                  <span className="tv-poster-pill">多源 {entry.versions.length}</span>
+                                ) : (
+                                  item.badges[0] && (
+                                    <span className="tv-poster-pill">{item.badges[0]}</span>
+                                  )
+                                )}
+                              </span>
+                            </div>
+                            {hasResume && (
+                              <span className="tv-media-progress" aria-hidden="true">
+                                <i style={{ width: `${pct}%` }} />
+                              </span>
+                            )}
+                          </div>
+                          <div className="tv-poster-caption">
+                            <span className="tv-poster-title">{item.title}</span>
+                            <span className="tv-poster-sub">{subText}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {liveEntries.length > 0 && (
                 <section style={{ marginBottom: "1.4em" }} aria-label="电视直播与 IPTV 频道">
                   <div className="tv-cinema-section-head">
-                    <h2>电视直播 · IPTV</h2>
-                    <span className="tv-cinema-section-sub">
-                      16:9 横版实时流（共 {liveEntries.length} 个频道）
-                    </span>
+                    <div className="tv-cinema-section-title-group">
+                      <h2>电视直播 · IPTV</h2>
+                      <span className="tv-cinema-section-sub">
+                        16:9 横版实时流（共 {liveEntries.length} 个频道）
+                      </span>
+                    </div>
                   </div>
                   <div className="tv-live-rail">
                     {liveEntries.map((entry) => {
@@ -1934,105 +2204,12 @@ export function TVCinemaView({
                   </div>
                 </section>
               )}
-
-              <div>
-                <div className="tv-cinema-section-head">
-                  <h2>{selectedGenre ? `${selectedGenre}片单海报墙` : "全部影片海报墙"}</h2>
-                  <span className="tv-cinema-section-sub">
-                    共 {wallEntries.length} 部作品
-                    {wallEntries.length < visibleItems.length && !separateLiveRail
-                      ? `（已智能聚合跨源重复）`
-                      : ""}
-                  </span>
-                </div>
-                <div className="tv-poster-grid">
-                  {wallEntries.map((entry) => {
-                    const item = entry.primary;
-                    const posterUrl =
-                      resolveCinemaUrl(item.poster_url) ?? resolveStillFallback(item, frames);
-                    const backdropUrl =
-                      resolveCinemaUrl(item.backdrop_url ?? item.poster_url) ??
-                      resolveStillFallback(item, frames);
-                    const hasResume = item.resume_seconds > 0 && item.duration_seconds > 0;
-                    const pct = hasResume
-                      ? Math.min(100, Math.round((item.resume_seconds / item.duration_seconds) * 100))
-                      : 0;
-                    const subText =
-                      !showContinueRail && hasResume
-                        ? `继续播放 · ${formatCinemaTime(item.resume_seconds)} / ${formatCinemaTime(item.duration_seconds)}`
-                        : [
-                            item.year,
-                            item.media_type === "series" ? `共 ${item.episode_count} 集` : null,
-                            entry.versions.length > 1
-                              ? `${entry.versions.length} 个来源`
-                              : hasResume
-                                ? `${pct}%`
-                                : SourceBadgeLabel(item.source_kind),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ");
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-tv-focus
-                        className="tv-poster-card"
-                        onClick={() => handleCardSelect(entry)}
-                        onMouseEnter={() => {
-                          if (backdropUrl) setHoveredBackdrop(backdropUrl);
-                        }}
-                        onFocus={() => {
-                          if (backdropUrl) setHoveredBackdrop(backdropUrl);
-                        }}
-                        onMouseLeave={() => setHoveredBackdrop(null)}
-                      >
-                        <div className="tv-poster-frame">
-                          <PosterArtwork item={item} posterUrl={posterUrl} />
-                          <div className="tv-poster-top-tags">
-                            <span style={{ display: "inline-flex", gap: "0.3em" }}>
-                              {item.rating && (
-                                <span className="tv-poster-pill">★ {item.rating.toFixed(1)}</span>
-                              )}
-                              {item.completed && (
-                                <span className="tv-poster-pill tv-pill-watched" aria-label="已看">
-                                  <Check size={10} />
-                                </span>
-                              )}
-                            </span>
-                            <span style={{ display: "inline-flex", gap: "0.3em" }}>
-                              {item.is_favorite && (
-                                <span className="tv-poster-pill tv-pill-fav" aria-label="已收藏">
-                                  <Heart size={10} fill="currentColor" />
-                                </span>
-                              )}
-                              {entry.versions.length > 1 ? (
-                                <span className="tv-poster-pill">多源 {entry.versions.length}</span>
-                              ) : (
-                                item.badges[0] && (
-                                  <span className="tv-poster-pill">{item.badges[0]}</span>
-                                )
-                              )}
-                            </span>
-                          </div>
-                          {hasResume && (
-                            <span className="tv-media-progress" aria-hidden="true">
-                              <i style={{ width: `${pct}%` }} />
-                            </span>
-                          )}
-                        </div>
-                        <div className="tv-poster-caption">
-                          <span className="tv-poster-title">{item.title}</span>
-                          <span className="tv-poster-sub">{subText}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             </>
           )}
         </>
       )}
+        </div>
+      </div>
 
       {detailEntry && (
         <TVCinemaDetailDialog
