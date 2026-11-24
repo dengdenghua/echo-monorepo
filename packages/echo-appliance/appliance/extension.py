@@ -588,6 +588,22 @@ def register_app(app: Any, context: Any) -> None:
     except OSError as cinema_exc:
         _alog.warning("Cinema engine not mounted: %s", cinema_exc)
 
+    tv_os_mounted = False
+    try:
+        from appliance.tv_os import TVOSService, create_tv_os_router
+
+        tv_os_service = TVOSService(data_dir)
+        app.state.echo_tv_os_service = tv_os_service
+        app.include_router(
+            create_tv_os_router(
+                service=tv_os_service,
+                authenticator=authenticator,
+            )
+        )
+        tv_os_mounted = True
+    except OSError as tv_exc:
+        _alog.warning("TV OS engine not mounted: %s", tv_exc)
+
     # One contract spans the current OMV provider and future native Echo
     # storage provider. Only advertise file capabilities when their concrete
     # router mounted successfully; application and storage-health providers
@@ -595,6 +611,7 @@ def register_app(app: Any, context: Any) -> None:
     capability_registry = build_builtin_registry(
         include_files=files_mounted,
         include_photos=photos_mounted,
+        include_tv=tv_os_mounted,
     )
     app.state.echo_appliance_capabilities = capability_registry
     app.include_router(

@@ -535,6 +535,222 @@ def _convert_ass_to_vtt(text: str) -> str:
 
 
 _MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
+_MAX_ASS_EVENTS = 5000
+
+
+def _ass_time_to_seconds(ts: str) -> float:
+    match = re.match(r"^\s*(\d+):(\d{1,2}):(\d{1,2})[.,](\d{1,3})\s*$", ts)
+    if not match:
+        return 0.0
+    hours = int(match.group(1))
+    minutes = int(match.group(2))
+    seconds = int(match.group(3))
+    frac = match.group(4)
+    if len(frac) == 2:
+        millis = int(frac) * 10
+    elif len(frac) == 1:
+        millis = int(frac) * 100
+    else:
+        millis = int(frac[:3])
+    return round(hours * 3600 + minutes * 60 + seconds + millis / 1000.0, 3)
+
+
+def _ass_color_to_css(raw: str) -> str | None:
+    cleaned = (raw or "").strip()
+    if cleaned.lower().startswith(("&h", "0x")):
+        cleaned = cleaned[2:]
+    elif cleaned.startswith("&"):
+        cleaned = cleaned[1:]
+    cleaned = cleaned.rstrip("&").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{6,8}", cleaned):
+        return None
+    if len(cleaned) == 6:
+        bb, gg, rr = int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16)
+        return f"#{rr:02x}{gg:02x}{bb:02x}"
+    aa = int(cleaned[0:2], 16)
+    bb = int(cleaned[2:4], 16)
+    gg = int(cleaned[4:6], 16)
+    rr = int(cleaned[6:8], 16)
+    if aa == 0:
+        return f"#{rr:02x}{gg:02x}{bb:02x}"
+    opacity = max(0.0, min(1.0, round(1.0 - aa / 255.0, 2)))
+    return f"rgba({rr}, {gg}, {bb}, {opacity})"
+
+
+def _parse_ass_int(raw: str, default: int, *, minimum: int, maximum: int) -> int:
+    try:
+        value = int(float(raw.strip()))
+    except (ValueError, TypeError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
+    """Parse ``.ass`` / ``.ssa`` subtitles into positioned styled cue JSON."""
+    if len(raw_bytes) > _MAX_SUBTITLE_BYTES:
+        raise ValueError("字幕文件过大，超出 4MB 上限")
+    text = _decode_subtitle_bytes(raw_bytes).replace("\r\n", "\n").replace("\r", "\n")
+
+    play_res_x = 1920
+    play_res_y = 1080
+    styles: dict[str, dict[str, Any]] = {}
+    events: list[dict[str, Any]] = []
+
+    section = ""
+    style_cols: list[str] = []
+    event_cols: list[str] = []
+    start_idx = 1
+    end_idx = 2
+    style_idx = 3
+    text_idx = 9
+
+    for raw_line in text.split("\n"):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith(";"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip().lower()
+            continue
+
+        if section == "script info":
+            if ":" in stripped:
+                key, val = stripped.split(":", 1)
+                k = key.strip().lower()
+                if k == "playresx":
+                    play_res_x = _parse_ass_int(val, 1920, minimum=1, maximum=7680)
+                elif k == "playresy":
+                    play_res_y = _parse_ass_int(val, 1080, minimum=1, maximum=4320)
+            continue
+
+        if section in {"v4+ styles", "v4 styles"}:
+            lower = stripped.lower()
+            if lower.startswith("format:"):
+                style_cols = [c.strip().lower() for c in stripped.split(":", 1)[1].split(",")]
+                continue
+            if lower.startswith("style:"):
+                payload = stripped.split(":", 1)[1].lstrip()
+                parts = [p.strip() for p in payload.split(",")]
+                col_map = {
+                    style_cols[i]: parts[i]
+                    for i in range(min(len(style_cols), len(parts)))
+                }
+                name = col_map.get("name") or (parts[0] if parts else "Default")
+                primary_color = _ass_color_to_css(
+                    col_map.get("primarycolour", "&H00FFFFFF")
+                ) or "#ffffff"
+                outline_color = _ass_color_to_css(
+                    col_map.get("outlinecolour", "&H00000000")
+                ) or "#000000"
+                fontsize = _parse_ass_int(col_map.get("fontsize", "54"), 54, minimum=10, maximum=240)
+                alignment = _parse_ass_int(col_map.get("alignment", "2"), 2, minimum=1, maximum=9)
+                margin_v = _parse_ass_int(col_map.get("marginv", "36"), 36, minimum=0, maximum=1000)
+                bold = col_map.get("bold", "0") not in {"", "0", "false"}
+                italic = col_map.get("italic", "0") not in {"", "0", "false"}
+                styles[name] = {
+                    "fontname": col_map.get("fontname") or "sans-serif",
+                    "fontsize": fontsize,
+                    "primary_color": primary_color,
+                    "outline_color": outline_color,
+                    "bold": bold,
+                    "italic": italic,
+                    "alignment": alignment,
+                    "margin_v": margin_v,
+                }
+            continue
+
+        if section == "events":
+            lower = stripped.lower()
+            if lower.startswith("format:"):
+                cols = [c.strip().lower() for c in stripped.split(":", 1)[1].split(",")]
+                event_cols = cols
+                if "start" in cols:
+                    start_idx = cols.index("start")
+                if "end" in cols:
+                    end_idx = cols.index("end")
+                if "style" in cols:
+                    style_idx = cols.index("style")
+                if "text" in cols:
+                    text_idx = cols.index("text")
+                continue
+            if lower.startswith("dialogue:"):
+                payload = stripped.split(":", 1)[1].lstrip()
+                max_split = max(text_idx, len(event_cols) - 1 if event_cols else 9)
+                parts = payload.split(",", max_split)
+                if len(parts) <= max(start_idx, end_idx, text_idx):
+                    continue
+                start_sec = _ass_time_to_seconds(parts[start_idx])
+                end_sec = _ass_time_to_seconds(parts[end_idx])
+                if end_sec <= start_sec:
+                    continue
+                style_name = parts[style_idx].strip() if style_idx < len(parts) else "Default"
+                style_def = styles.get(style_name) or styles.get("Default") or {}
+
+                alignment = int(style_def.get("alignment", 2))
+                color: str = str(style_def.get("primary_color") or "#ffffff")
+                bold = bool(style_def.get("bold", False))
+                italic = bool(style_def.get("italic", False))
+                fontsize = int(style_def.get("fontsize", 54))
+                pos: list[float] | None = None
+
+                raw_body = parts[text_idx]
+                for block in re.findall(r"\{([^}]*)\}", raw_body):
+                    an_match = re.search(r"\\an([1-9])", block)
+                    if an_match:
+                        alignment = int(an_match.group(1))
+                    pos_match = re.search(
+                        r"\\pos\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)",
+                        block,
+                    )
+                    if pos_match:
+                        pos = [
+                            round(float(pos_match.group(1)), 2),
+                            round(float(pos_match.group(2)), 2),
+                        ]
+                    color_match = re.search(r"\\1?c&[hH]([0-9a-fA-F]{6,8})&?", block)
+                    if color_match:
+                        parsed_color = _ass_color_to_css(color_match.group(1))
+                        if parsed_color:
+                            color = parsed_color
+                    bold_match = re.search(r"\\b(-?\d+)", block)
+                    if bold_match:
+                        bold = bold_match.group(1) != "0"
+                    italic_match = re.search(r"\\i(-?\d+)", block)
+                    if italic_match:
+                        italic = italic_match.group(1) != "0"
+                    fs_match = re.search(r"\\fs(\d+(?:\.\d+)?)", block)
+                    if fs_match:
+                        fontsize = _parse_ass_int(fs_match.group(1), fontsize, minimum=10, maximum=240)
+
+                clean_text = re.sub(r"\{[^}]*\}", "", raw_body)
+                clean_text = (
+                    clean_text.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+                )
+                if not clean_text:
+                    continue
+                events.append(
+                    {
+                        "start": start_sec,
+                        "end": end_sec,
+                        "style": style_name,
+                        "text": clean_text,
+                        "alignment": alignment,
+                        "pos": pos,
+                        "color": color,
+                        "bold": bold,
+                        "italic": italic,
+                        "fontsize": fontsize,
+                    }
+                )
+                if len(events) >= _MAX_ASS_EVENTS:
+                    break
+
+    events.sort(key=lambda item: (item["start"], item["end"]))
+    return {
+        "play_res_x": play_res_x,
+        "play_res_y": play_res_y,
+        "styles": styles,
+        "events": events,
+    }
 
 
 def convert_subtitle_to_webvtt(raw_bytes: bytes, ext: str) -> str:

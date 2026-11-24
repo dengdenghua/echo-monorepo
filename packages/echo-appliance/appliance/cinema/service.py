@@ -246,15 +246,18 @@ class CinemaLibraryService:
                 for sub in sidecars.get("subtitles") or []:
                     sub_rel = self._to_rel_posix(Path(sub["path"]))
                     if sub_rel:
-                        subtitles.append(
-                            {
-                                "id": f"local:sub:{sub_rel}",
-                                "lang": sub["lang"],
-                                "label": sub["label"],
-                                "format": "vtt",
-                                "url": f"/api/appliance/cinema/subtitles?path={quote(sub_rel)}",
-                            }
-                        )
+                        sub_url = f"/api/appliance/cinema/subtitles?path={quote(sub_rel)}"
+                        sub_fmt = str(sub.get("format") or "").lower()
+                        sub_entry: dict[str, Any] = {
+                            "id": f"local:sub:{sub_rel}",
+                            "lang": sub["lang"],
+                            "label": sub["label"],
+                            "format": sub_fmt or "vtt",
+                            "url": sub_url,
+                        }
+                        if sub_fmt in {"ass", "ssa"}:
+                            sub_entry["styled_url"] = f"{sub_url}&format=ass-json"
+                        subtitles.append(sub_entry)
 
                 fallback_stream = (
                     f"/api/appliance/cinema/local-transcode?path={quote(rel_posix)}"

@@ -1241,15 +1241,18 @@ async def webdav_crawl_items(
                 sub_stem = PurePosixPath(sub["name"]).stem.lower()
                 if sub_stem == stem_lower or sub_stem.startswith(stem_lower + "."):
                     sub_lang, _ = subtitle_lang_from_filename(sub["name"], PurePosixPath(f["name"]).stem)
-                    subtitles.append(
-                        {
-                            "id": f"webdav:{source_id}:sub:{sub['rel_path']}",
-                            "lang": sub_lang,
-                            "label": sub["name"],
-                            "format": "vtt",
-                            "url": f"/api/appliance/cinema/subtitles?source_id={quote(source_id)}&path={quote(sub['rel_path'])}",
-                        }
-                    )
+                    sub_url = f"/api/appliance/cinema/subtitles?source_id={quote(source_id)}&path={quote(sub['rel_path'])}"
+                    sub_fmt = sub_ext.lstrip(".")
+                    sub_entry: dict[str, Any] = {
+                        "id": f"webdav:{source_id}:sub:{sub['rel_path']}",
+                        "lang": sub_lang,
+                        "label": sub["name"],
+                        "format": sub_fmt or "vtt",
+                        "url": sub_url,
+                    }
+                    if sub_fmt in {"ass", "ssa"}:
+                        sub_entry["styled_url"] = f"{sub_url}&format=ass-json"
+                    subtitles.append(sub_entry)
 
             items.append(
                 {

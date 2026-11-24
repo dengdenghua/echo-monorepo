@@ -32,7 +32,12 @@ from .open_protocols import (
     stremio_fetch_streams,
     stremio_test_connection,
 )
-from .parser import IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, convert_subtitle_to_webvtt
+from .parser import (
+    IMAGE_EXTENSIONS,
+    SUBTITLE_EXTENSIONS,
+    convert_subtitle_to_webvtt,
+    parse_ass_styled_events,
+)
 from .plugins import (
     decode_cinema_plugin_package,
     encode_cinema_plugin_share_code,
@@ -550,12 +555,13 @@ def create_cinema_router(
             headers={"Cache-Control": "private, max-age=3600"},
         )
 
-    @router.get("/subtitles")
+    @router.get("/subtitles", response_model=None)
     async def get_subtitle_vtt(
         path: str = Query(..., min_length=1),
         source_id: str | None = Query(None),
+        format: str = Query("vtt", pattern="^(vtt|ass-json)$"),  # noqa: A002
         scope: DataAccessScope = Depends(access_scope),
-    ) -> Response:
+    ) -> Response | dict[str, Any]:
         ext = PurePosixPath(path).suffix.lower()
         if ext not in SUBTITLE_EXTENSIONS:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的字幕文件格式")
@@ -581,6 +587,18 @@ def create_cinema_router(
         else:
             target = _require_local_path(scope, path)
             raw_bytes = await run_in_threadpool(target.read_bytes)
+
+        if format == "ass-json":
+            if ext not in {".ass", ".ssa"}:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="仅 ASS/SSA 字幕支持特效样式 JSON 输出",
+                )
+            try:
+                styled = parse_ass_styled_events(raw_bytes)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            return {"format": "ass-json", **styled}
 
         try:
             vtt = convert_subtitle_to_webvtt(raw_bytes, ext)

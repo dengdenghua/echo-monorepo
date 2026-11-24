@@ -640,10 +640,100 @@ def _photo_capabilities() -> tuple[CapabilityDefinition, ...]:
     )
 
 
+def _tv_os_capabilities() -> tuple[CapabilityDefinition, ...]:
+    fixed_tv_scope = CapabilityScope(
+        resource_kind="tv-os",
+        validation="fixed",
+        target_required=False,
+        fixed_target="tv-os",
+    )
+    return (
+        _definition(
+            "tv.state.read",
+            "读取客厅 TV 状态",
+            "获取当前家庭成员模式、智能家居场景及本地解码器（MPV/FFmpeg/CEC）状态。",
+            provider=_provider("echo-os.tv", "GET", "/api/appliance/tv-os/state"),
+            request_schema=_EMPTY_OBJECT,
+            effect_type="read",
+            risk=CapabilityRisk.LOW,
+            reversible=True,
+            scope=fixed_tv_scope,
+            authorization=_none(),
+            audit_action="tv.state.read",
+            audit_required=False,
+        ),
+        _definition(
+            "tv.command.dispatch",
+            "执行客厅 TV 操控指令",
+            "向当前客厅大屏派发播放控制、字幕切换、搜片开播等结构化指令。",
+            provider=_provider("echo-os.tv", "POST", "/api/appliance/tv-os/command"),
+            request_schema={
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                    "type": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"},
+                    "payload": {"type": "object"},
+                },
+                "additionalProperties": False,
+            },
+            effect_type="tv-control",
+            risk=CapabilityRisk.LOW,
+            reversible=True,
+            scope=fixed_tv_scope,
+            authorization=_none(),
+            audit_action="tv.command.dispatch",
+            audit_required=False,
+        ),
+        _definition(
+            "tv.scene.trigger",
+            "触发客厅观影智能场景",
+            "切换观影/明亮/深夜护眼氛围并触发已绑定的智能家居场景 Webhook。",
+            provider=_provider("echo-os.tv", "POST", "/api/appliance/tv-os/scenes/{sceneId}/trigger"),
+            request_schema={
+                "type": "object",
+                "required": ["sceneId"],
+                "properties": {
+                    "sceneId": {"type": "string", "pattern": "^(cinema|bright|night)$"},
+                },
+                "additionalProperties": False,
+            },
+            effect_type="tv-control",
+            risk=CapabilityRisk.LOW,
+            reversible=True,
+            scope=fixed_tv_scope,
+            authorization=_none(),
+            audit_action="tv.scene.trigger",
+            audit_required=False,
+        ),
+        _definition(
+            "tv.profile.switch",
+            "切换客厅家庭成员模式",
+            "在标准模式、长辈关怀或儿童守护模式之间切换。",
+            provider=_provider("echo-os.tv", "PUT", "/api/appliance/tv-os/profile"),
+            request_schema={
+                "type": "object",
+                "required": ["profile_id"],
+                "properties": {
+                    "profile_id": {"type": "string", "pattern": "^(owner|elder|kids)$"},
+                },
+                "additionalProperties": False,
+            },
+            effect_type="tv-control",
+            risk=CapabilityRisk.LOW,
+            reversible=True,
+            scope=fixed_tv_scope,
+            authorization=_none(),
+            audit_action="tv.profile.switch",
+            audit_required=False,
+        ),
+    )
+
+
 def build_builtin_registry(
     *,
     include_files: bool = True,
     include_photos: bool | None = None,
+    include_tv: bool = False,
 ) -> CapabilityRegistry:
     if include_photos is None:
         include_photos = include_files
@@ -652,6 +742,8 @@ def build_builtin_registry(
         capabilities.extend(_file_capabilities())
     if include_photos:
         capabilities.extend(_photo_capabilities())
+    if include_tv:
+        capabilities.extend(_tv_os_capabilities())
     return CapabilityRegistry(capabilities)
 
 
