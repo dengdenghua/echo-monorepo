@@ -568,7 +568,7 @@ class CinemaStateStore:
                 "preset_base_path": base_path,
                 "default_ports": [],
                 "preset_urls": validated_presets[:6],
-                "art_url": f"/api/appliance/cinema/channel-art/{plugin_id}",
+                "art_url": f"/api/appliance/cinema/channel-art/{plugin_id}?v=2",
                 "native_app_hints": [name.lower()],
                 "quick_links": [],
                 "created_at": prev.get("created_at") or now,

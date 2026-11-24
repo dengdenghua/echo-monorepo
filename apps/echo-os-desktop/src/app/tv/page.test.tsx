@@ -1087,3 +1087,15 @@ it("opens the unified TV app market from Apps and 插件中心 and returns clean
   );
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
 });
+
+it("marks 影视库 (not 首页) with initial focus when entering cinema library", () => {
+  renderWithProviders(<TVPage />);
+  fireEvent.click(screen.getByRole("button", { name: "影视库", exact: true }));
+  const nav = screen.getByRole("navigation", { name: "娱乐模式导航" });
+  const homeNavBtn = within(nav).getByRole("button", { name: "首页" });
+  const libNavBtn = within(nav).getByRole("button", { name: "影视库" });
+  expect(libNavBtn).toHaveAttribute("aria-current", "page");
+  expect(libNavBtn).toHaveAttribute("data-tv-initial", "true");
+  expect(homeNavBtn).not.toHaveAttribute("aria-current");
+  expect(homeNavBtn).not.toHaveAttribute("data-tv-initial");
+});

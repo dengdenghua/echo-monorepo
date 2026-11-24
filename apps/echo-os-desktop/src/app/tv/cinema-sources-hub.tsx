@@ -600,21 +600,19 @@ function getPluginAccent(plugin: Partial<CinemaSourcePlugin>): string {
   return "#14b8a6";
 }
 
-function originBadgeText(plugin: Partial<CinemaSourcePlugin>): string {
+function originBadgeText(plugin: Partial<CinemaSourcePlugin>): string | null {
   if (plugin.is_custom && plugin.community_origin === "custom") return "我的创作";
-  if (plugin.community_origin === "community" || plugin.is_custom) return "社区插件";
-  return "官方认证";
+  if (plugin.community_origin === "community" || plugin.is_custom) return "社区";
+  return null;
 }
 
 function PluginShelfRow({
   title,
-  subtitle,
   count,
   onSeeAll,
   children,
 }: {
   title: string;
-  subtitle: string;
   count: number;
   onSeeAll: () => void;
   children: ReactNode;
@@ -634,14 +632,11 @@ function PluginShelfRow({
   return (
     <section className="tv-plugin-shelf" aria-label={title}>
       <div className="tv-plugin-shelf-head">
-        <div className="tv-plugin-shelf-title-wrap">
-          <div className="tv-plugin-shelf-title-row">
-            <h4 className="tv-plugin-shelf-title">{title}</h4>
-            <span className="tv-cinema-badge tv-shelf-count-badge" aria-hidden="true">
-              {count}
-            </span>
-          </div>
-          <p className="tv-plugin-shelf-sub">{subtitle}</p>
+        <div className="tv-plugin-shelf-title-row">
+          <h4 className="tv-plugin-shelf-title">{title}</h4>
+          <span className="tv-cinema-badge tv-shelf-count-badge" aria-hidden="true">
+            {count}
+          </span>
         </div>
         <div className="tv-plugin-shelf-controls">
           <button
@@ -947,35 +942,30 @@ export function TVCinemaSourcesHub({
       {
         id: "featured",
         title: "社区创作 & 即点即看",
-        subtitle: "零配置 4K 开源影院、开放协议片单与用户自制社区插件",
         targetCategory: (communityPlugins.length > 0 ? "community" : "instant") as PluginFilterCategory,
         items: featuredItems,
       },
       {
         id: "streaming",
         title: "国内 & 海外正版流媒体",
-        subtitle: "爱优腾芒 B站 · Netflix / YouTube / Disney+ / Prime Video",
         targetCategory: "streaming" as PluginFilterCategory,
         items: streaming,
       },
       {
         id: "server",
         title: "NAS & 媒体服务器",
-        subtitle: "群晖 · 飞牛 fnOS · 极空间 · 威联通 · Jellyfin / Emby / Plex",
         targetCategory: "server" as PluginFilterCategory,
         items: server,
       },
       {
         id: "cloud",
         title: "网盘 & 海外云盘",
-        subtitle: "阿里云盘 · 夸克 · 115 · PikPak · Google Drive · OneDrive",
         targetCategory: "cloud" as PluginFilterCategory,
         items: cloud,
       },
       {
         id: "scraper",
         title: "海报刮削 & 元数据",
-        subtitle: "免 Key 自动匹配高清真海报与 TMDB 4K 剧照元数据",
         targetCategory: "scraper" as PluginFilterCategory,
         items: scraper,
       },
@@ -1157,8 +1147,11 @@ export function TVCinemaSourcesHub({
 
   const renderPluginCard = (plugin: CinemaSourcePlugin) => {
     const accent = getPluginAccent(plugin);
+    const rawArt = plugin.art_url || `/api/appliance/cinema/channel-art/${plugin.id}`;
     const coverUrl = resolveCinemaUrl(
-      plugin.art_url || `/api/appliance/cinema/channel-art/${plugin.id}`,
+      rawArt.includes("/api/appliance/cinema/channel-art/") && !rawArt.includes("?")
+        ? `${rawArt}?v=2`
+        : rawArt,
     );
     const starState = starOverrides[plugin.id] ?? {
       starred: Boolean(plugin.starred),
@@ -1189,8 +1182,10 @@ export function TVCinemaSourcesHub({
           <div className="tv-plugin-cover-scrim" aria-hidden="true" />
           <div className="tv-plugin-cover-top">
             <div className="tv-plugin-cover-badges">
-              <span className="tv-plugin-origin-pill">{originBadgeText(plugin)}</span>
               {plugin.enabled && <span className="tv-plugin-live-pill">已启用</span>}
+              {originBadgeText(plugin) && (
+                <span className="tv-plugin-origin-pill">{originBadgeText(plugin)}</span>
+              )}
             </div>
             <div className="tv-plugin-cover-actions">
               <button
@@ -1224,33 +1219,9 @@ export function TVCinemaSourcesHub({
         </div>
 
         <div className="tv-plugin-card-body">
-          <div>
-            <strong className="tv-plugin-card-title">{plugin.name}</strong>
-            <div className="tv-plugin-card-meta">
-              <span>v{plugin.version ?? "1.0.0"} · @{plugin.author ?? "ECHO 官方"}</span>
-              <span>
-                {plugin.zero_config
-                  ? "零配置"
-                  : plugin.preset_base_path && plugin.preset_base_path !== "/"
-                    ? plugin.preset_base_path
-                    : plugin.supports_quick_connect
-                      ? "6 位码配对"
-                      : "预设直连"}
-              </span>
-            </div>
-          </div>
-
-          <p className="tv-plugin-summary">{plugin.summary}</p>
-
-          {plugin.tags && plugin.tags.length > 0 && (
-            <div className="tv-plugin-tags" aria-hidden="true">
-              {plugin.tags.slice(0, 3).map((tag) => (
-                <span key={tag} className="tv-plugin-tag">
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
+          <strong className="tv-plugin-card-title" title={plugin.summary}>
+            {plugin.name}
+          </strong>
 
           <div className="tv-plugin-card-foot">
             {plugin.id === "tmdb_scraper" ? (
@@ -1278,11 +1249,12 @@ export function TVCinemaSourcesHub({
                 data-tv-focus
                 className={plugin.enabled ? undefined : "tv-primary"}
                 disabled={action.busy}
+                title={plugin.enabled ? "点击关闭" : "一键启用"}
                 onClick={() => handleOneClickZeroConfig(plugin)}
               >
                 {plugin.enabled ? (
                   <>
-                    <CheckCircle2 size={14} /> 已启用（点击关闭）
+                    <CheckCircle2 size={14} /> 已启用
                   </>
                 ) : (
                   "一键启用"
@@ -1295,7 +1267,7 @@ export function TVCinemaSourcesHub({
                 onClick={() => openPluginConnectPanel(plugin)}
               >
                 {plugin.connected_count > 0
-                  ? `已接入 (${plugin.connected_count}) · 添加`
+                  ? `已接入 (${plugin.connected_count})`
                   : "选择接入"}
               </button>
             )}
@@ -1357,115 +1329,49 @@ export function TVCinemaSourcesHub({
       </div>
 
       {hubTab === "all" && (
-        <div className="tv-hub-bento">
-          <div className="tv-hub-hero">
-            <div>
-              <span className="tv-hub-eyebrow">ECHO CINEMA COMMUNITY</span>
-              <h3>发现、创作并分享你的影院片源插件</h3>
-              <p className="tv-setting-hint">
-                汇聚海内外正版剧场、开源 4K 影院、NAS / 网盘与社区自制片单；支持一键生成加密安全分享码，免输密码分享给好友或直接导入安装。
-              </p>
-              <div className="tv-hub-stat-pills">
-                <span className="tv-cinema-badge">已启用 {enabledPluginsCount} 个</span>
-                <span className="tv-cinema-badge">已连片源 {savedSources.length} 个</span>
-                <span className="tv-cinema-badge">社区精选 {communityPlugins.length} 个</span>
-              </div>
-            </div>
-            <div className="tv-cinema-actions">
-              <button
-                type="button"
-                data-tv-focus
-                className="tv-primary"
-                onClick={() => setHubTab("studio")}
-              >
-                <PlusCircle size={15} /> 创作我的插件
-              </button>
-              <button
-                type="button"
-                data-tv-focus
-                onClick={() => setHubTab("share")}
-              >
-                <Share2 size={15} /> 导入分享码 / JSON
-              </button>
-            </div>
+        <div className="tv-hub-banner">
+          <div className="tv-hub-banner-left">
+            <Sparkles size={15} />
+            <span>发现、创作并分享你的影院片源插件</span>
+            <span className="tv-cinema-badge">已启用 {enabledPluginsCount}</span>
           </div>
-
-          <div className="tv-hub-metro">
+          <div className="tv-chip-row">
             <button
               type="button"
               data-tv-focus
-              className="tv-hub-metro-tile tv-hub-tile-blue"
-              onClick={() => setHubTab("discover")}
+              className="tv-primary"
+              onClick={() => setHubTab("studio")}
             >
-              <Radar size={20} />
-              <span>
-                <strong>局域网雷达</strong>
-                <small>自动扫描 Jellyfin / Emby / Alist</small>
-              </span>
+              <PlusCircle size={14} /> 创作插件
             </button>
             <button
               type="button"
               data-tv-focus
-              className="tv-hub-metro-tile tv-hub-tile-purple"
-              onClick={() => {
-                setCategory("cloud");
-                setHubTab("plugins");
-              }}
+              onClick={() => setHubTab("share")}
             >
-              <Cloud size={20} />
-              <span>
-                <strong>网盘 & 海外云盘</strong>
-                <small>阿里 / 夸克 / PikPak / Google Drive</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              data-tv-focus
-              className="tv-hub-metro-tile tv-hub-tile-amber"
-              onClick={() => {
-                setCategory("streaming");
-                setHubTab("plugins");
-              }}
-            >
-              <Tv size={20} />
-              <span>
-                <strong>海内外正版流媒体</strong>
-                <small>爱优腾芒 B站 · Netflix / Disney+</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              data-tv-focus
-              className="tv-hub-metro-tile tv-hub-tile-teal"
-              onClick={() => setHubTab("scraper")}
-            >
-              <Wand2 size={20} />
-              <span>
-                <strong>海报刮削 & TMDB</strong>
-                <small>免 Key 自动补全高清真海报</small>
-              </span>
+              <Share2 size={14} /> 导入分享
             </button>
           </div>
         </div>
       )}
 
       {/* 1. LAN & Host Auto Discovery */}
-      {(hubTab === "all" || hubTab === "discover") && (
-      <div
-        className={
-          hubTab === "all" && discoveredServers.length === 0
-            ? "tv-setting-card tv-discovery-card-compact"
-            : "tv-setting-card"
-        }
-      >
-        <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
-          <div>
-            <h3>局域网与本机发现</h3>
-            {!(hubTab === "all" && discoveredServers.length === 0 && !discoveryQuery.isFetching) && (
-              <p className="tv-setting-hint">
-                自动探测本机与局域网内的 Jellyfin、Emby、Alist 网盘、Plex 与本地影片文件夹，免手动输 IP。
-              </p>
-            )}
+      {hubTab === "all" && discoveredServers.length === 0 ? (
+        <div className="tv-lan-mini-bar">
+          <div className="tv-lan-mini-left">
+            <Radar size={14} />
+            <strong>局域网与本机发现</strong>
+            <span className="tv-lan-mini-status">
+              {discoveryQuery.isFetching ? "扫描中…" : "未发现服务"}
+            </span>
+            {discoveredFolders
+              .filter((folder) => folder.video_count > 0)
+              .map((folder) => (
+                <span key={folder.path} className="tv-cinema-badge">
+                  <HardDrive size={11} style={{ marginRight: "0.25em" }} />
+                  {folder.label}（{folder.video_count}）
+                </span>
+              ))}
           </div>
           <button
             type="button"
@@ -1473,67 +1379,88 @@ export function TVCinemaSourcesHub({
             disabled={discoveryQuery.isFetching}
             onClick={() => void discoveryQuery.refetch()}
           >
-            <Radar size={15} />
+            <Radar size={13} />
             {discoveryQuery.isFetching ? "扫描中..." : "重新扫描"}
           </button>
         </div>
-
-        {discoveredServers.length > 0 ? (
-          <div className="tv-discovery-strip">
-            {discoveredServers.map((srv) => (
-              <div key={srv.id} className="tv-discovery-card">
-                <div className="tv-discovery-meta">
-                  <strong>{srv.name}</strong>
-                  <span>
-                    {srv.kind.toUpperCase()} · {srv.url} · {srv.via}
-                  </span>
-                </div>
-                <div className="tv-cinema-actions" style={{ marginTop: 0 }}>
-                  {srv.supports_quick_connect && (
-                    <button
-                      type="button"
-                      data-tv-focus
-                      disabled={action.busy}
-                      onClick={() => handleStartQuickConnect(srv.url, srv.name)}
-                    >
-                      <QrCode size={14} /> 6 位码配对
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-tv-focus
-                    className="tv-primary"
-                    disabled={action.busy}
-                    onClick={() => handleConnectDiscovered(srv)}
-                  >
-                    一键接入
-                  </button>
-                </div>
+      ) : (
+        (hubTab === "all" || hubTab === "discover") && (
+          <div className="tv-setting-card">
+            <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+              <div>
+                <h3>局域网与本机发现</h3>
+                <p className="tv-setting-hint">
+                  自动探测本机与局域网内的 Jellyfin、Emby、Alist 网盘、Plex 与本地影片文件夹，免手动输 IP。
+                </p>
               </div>
-            ))}
-          </div>
-        ) : (
-          <p className="tv-setting-hint tv-discovery-empty-hint">
-            {discoveryQuery.isFetching
-              ? "正在探测局域网 Jellyfin / Emby / Alist 服务…"
-              : "暂未探测到运行中的局域网媒体服务；你可以直接从下方「一键启用插件来源」选择预设网盘或开源影院。"}
-          </p>
-        )}
+              <button
+                type="button"
+                data-tv-focus
+                disabled={discoveryQuery.isFetching}
+                onClick={() => void discoveryQuery.refetch()}
+              >
+                <Radar size={15} />
+                {discoveryQuery.isFetching ? "扫描中..." : "重新扫描"}
+              </button>
+            </div>
 
-        {discoveredFolders.length > 0 && (
-          <div className="tv-chip-row tv-discovery-folders-row">
-            <span className="tv-setting-hint" style={{ display: "inline-flex", alignItems: "center", gap: "0.35em" }}>
-              <FolderSearch size={14} /> 已识别视频目录：
-            </span>
-            {discoveredFolders.map((folder) => (
-              <span key={folder.path} className="tv-cinema-badge">
-                <HardDrive size={12} style={{ marginRight: "0.3em" }} />
-                {folder.label}（{folder.video_count} 部）
-              </span>
-            ))}
+            {discoveredServers.length > 0 ? (
+              <div className="tv-discovery-strip">
+                {discoveredServers.map((srv) => (
+                  <div key={srv.id} className="tv-discovery-card">
+                    <div className="tv-discovery-meta">
+                      <strong>{srv.name}</strong>
+                      <span>
+                        {srv.kind.toUpperCase()} · {srv.url} · {srv.via}
+                      </span>
+                    </div>
+                    <div className="tv-cinema-actions" style={{ marginTop: 0 }}>
+                      {srv.supports_quick_connect && (
+                        <button
+                          type="button"
+                          data-tv-focus
+                          disabled={action.busy}
+                          onClick={() => handleStartQuickConnect(srv.url, srv.name)}
+                        >
+                          <QrCode size={14} /> 6 位码配对
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-tv-focus
+                        className="tv-primary"
+                        disabled={action.busy}
+                        onClick={() => handleConnectDiscovered(srv)}
+                      >
+                        一键接入
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="tv-setting-hint tv-discovery-empty-hint">
+                {discoveryQuery.isFetching
+                  ? "正在探测局域网 Jellyfin / Emby / Alist 服务…"
+                  : "暂未探测到运行中的局域网媒体服务；可直接从分类插件一键接入。"}
+              </p>
+            )}
+
+            {discoveredFolders.length > 0 && (
+              <div className="tv-chip-row tv-discovery-folders-row">
+                <span className="tv-setting-hint" style={{ display: "inline-flex", alignItems: "center", gap: "0.35em" }}>
+                  <FolderSearch size={14} /> 已识别视频目录：
+                </span>
+                {discoveredFolders.map((folder) => (
+                  <span key={folder.path} className="tv-cinema-badge">
+                    <HardDrive size={12} style={{ marginRight: "0.3em" }} />
+                    {folder.label}（{folder.video_count} 部）
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        )
       )}
 
       {/* 2. Quick Connect Pairing Banner if active */}
@@ -1784,13 +1711,23 @@ export function TVCinemaSourcesHub({
 
       {/* 4. Selectable Plugin Source Catalog */}
       {(hubTab === "all" || hubTab === "plugins") && (
-      <div className="tv-setting-card">
-        <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
-          <div>
-            <h3>一键启用插件来源</h3>
-            <p className="tv-setting-hint">
-              按分类横向滑动浏览海内外流媒体、NAS、网盘与社区插件；点「展开全部」可平铺查看该分类。
-            </p>
+      <div className="tv-setting-card tv-catalog-card">
+        <div className="tv-catalog-filter-bar">
+          <div className="tv-library-filters" role="group" aria-label="插件分类">
+            {CATEGORY_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-tv-focus
+                aria-pressed={category === tab.id}
+                onClick={() => setCategory(tab.id)}
+              >
+                {tab.label}
+                <span className="tv-cat-count" aria-hidden="true">
+                  {categoryCounts[tab.id]}
+                </span>
+              </button>
+            ))}
           </div>
           {hubTab === "plugins" && (
             <div className="tv-chip-row">
@@ -1810,23 +1747,6 @@ export function TVCinemaSourcesHub({
               </button>
             </div>
           )}
-        </div>
-
-        <div className="tv-library-filters" role="group" aria-label="插件分类">
-          {CATEGORY_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              data-tv-focus
-              aria-pressed={category === tab.id}
-              onClick={() => setCategory(tab.id)}
-            >
-              {tab.label}
-              <span className="tv-cat-count" aria-hidden="true">
-                {categoryCounts[tab.id]}
-              </span>
-            </button>
-          ))}
         </div>
 
         {sharePlugin && (
@@ -1905,7 +1825,6 @@ export function TVCinemaSourcesHub({
               <PluginShelfRow
                 key={shelf.id}
                 title={shelf.title}
-                subtitle={shelf.subtitle}
                 count={shelf.items.length}
                 onSeeAll={() => setCategory(shelf.targetCategory)}
               >
@@ -2570,15 +2489,10 @@ export function TVCinemaSourcesDialog({
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            marginBottom: "1em",
+            marginBottom: "0.55em",
           }}
         >
-          <div>
-            <h2 style={{ margin: 0 }}>影视来源插件中心</h2>
-            <p className="tv-setting-hint" style={{ margin: "0.25em 0 0" }}>
-              一键发现与接入海内外流媒体、NAS/网盘聚合与开源 4K 影院片源，免手动繁琐输入。
-            </p>
-          </div>
+          <h2 style={{ margin: 0 }}>影视来源插件中心</h2>
           <button
             type="button"
             data-tv-focus

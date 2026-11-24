@@ -1691,6 +1691,9 @@ describe("Echo TV Cinema", () => {
 
     expect(container.querySelector(".tv-plugin-shelves")).not.toBeNull();
     expect(container.querySelector(".tv-plugin-grid")).toBeNull();
+    expect(container.querySelector(".tv-hub-bento")).toBeNull();
+    expect(container.querySelector(".tv-plugin-shelves .tv-plugin-summary")).toBeNull();
+    expect(container.querySelector(".tv-plugin-shelves .tv-plugin-tags")).toBeNull();
     expect(
       within(cloudShelf).getByRole("button", { name: "网盘 & 海外云盘 向右滚动" }),
     ).toBeInTheDocument();

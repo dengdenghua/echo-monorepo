@@ -1133,7 +1133,7 @@ def get_streaming_channels(
                 "search_url_template": entry.get("search_url_template") or entry.get("home_url") or "",
                 "accent": entry.get("accent") or "#38bdf8",
                 "badge": entry.get("badge") or "社区插件",
-                "art_url": f"/api/appliance/cinema/channel-art/{cid}",
+                "art_url": f"/api/appliance/cinema/channel-art/{cid}?v=2",
                 "native_app_hints": list(entry.get("native_app_hints") or []),
                 "quick_links": list(entry.get("quick_links") or []),
             }
@@ -1490,7 +1490,7 @@ for _plugin_item in CINEMA_SOURCE_PLUGINS:
     _plugin_item.setdefault("verified", True)
     _plugin_item.setdefault("community_origin", _meta.get("community_origin") or "official")
     _plugin_item.setdefault("is_custom", False)
-    _plugin_item.setdefault("art_url", f"/api/appliance/cinema/channel-art/{_pid}")
+    _plugin_item.setdefault("art_url", f"/api/appliance/cinema/channel-art/{_pid}?v=2")
     if _pid in _CHANNEL_ART_THEMES:
         _plugin_item.setdefault("accent", _CHANNEL_ART_THEMES[_pid]["accent"])
     else:
@@ -1504,11 +1504,157 @@ for _plugin_item in CINEMA_SOURCE_PLUGINS:
             _plugin_item["tags"] = _default_tags
 
 
+_STREAMING_BADGE_MARKS: dict[str, str] = {
+    "iqiyi": "iQ",
+    "tencent_video": "▶",
+    "youku": "YK",
+    "mgtv": "M",
+    "bilibili": "B",
+    "cctv": "CCTV",
+    "netflix": "N",
+    "disney_plus": "D+",
+    "apple_tv_plus": "tv+",
+    "prime_video": "prime",
+    "crunchyroll": "CR",
+    "max_hbo": "MAX",
+    "tubi": "tubi",
+}
+
+
+def _artwork_emblem_svg(channel_id: str, kind: str, acc: str, acc2: str) -> str:
+    """Return a clean vector graphic emblem or brand monogram centered at (320, 180)."""
+    if channel_id == "youtube":
+        return (
+            f'<rect x="266" y="144" width="108" height="72" rx="20" fill="{acc}" fill-opacity="0.92"/>'
+            '<polygon points="308,162 346,180 308,198" fill="#ffffff"/>'
+        )
+    if channel_id in _STREAMING_BADGE_MARKS:
+        mark = html.escape(_STREAMING_BADGE_MARKS[channel_id])
+        font_size = 34 if len(mark) >= 4 else 42 if len(mark) == 3 else 52
+        return (
+            f'<text x="320" y="182" text-anchor="middle" dominant-baseline="central" '
+            f'fill="#ffffff" font-family="system-ui,-apple-system,Segoe UI,sans-serif" '
+            f'font-size="{font_size}" font-weight="800" letter-spacing="-0.5">{mark}</text>'
+        )
+    if channel_id in {"iptv_m3u", "iptv_default"} or kind == "iptv":
+        return (
+            f'<path d="M276 144a62 62 0 0 0 0 72M364 144a62 62 0 0 1 0 72" '
+            f'stroke="{acc2}" stroke-width="6" stroke-linecap="round" fill="none" opacity="0.72"/>'
+            '<path d="M292 158a40 40 0 0 0 0 44M348 158a40 40 0 0 1 0 44" '
+            'stroke="#ffffff" stroke-width="6" stroke-linecap="round" fill="none" opacity="0.9"/>'
+            f'<circle cx="320" cy="180" r="12" fill="{acc}"/>'
+            '<circle cx="320" cy="180" r="5" fill="#ffffff"/>'
+        )
+    if channel_id in {"stremio_addon", "stremio_default"} or kind == "stremio":
+        return (
+            '<polygon points="320,130 364,155 364,205 320,230 276,205 276,155" '
+            f'fill="{acc}" fill-opacity="0.34" stroke="rgba(255,255,255,0.88)" stroke-width="4.5" stroke-linejoin="round"/>'
+            '<polygon points="309,162 344,180 309,198" fill="#ffffff"/>'
+        )
+    if channel_id in {"jellyfin", "emby", "plex", "nas_media"} or kind in {"jellyfin", "emby"}:
+        return (
+            '<rect x="274" y="140" width="92" height="32" rx="10" fill="rgba(255,255,255,0.16)" '
+            'stroke="rgba(255,255,255,0.86)" stroke-width="4"/>'
+            '<rect x="274" y="186" width="92" height="32" rx="10" fill="rgba(255,255,255,0.12)" '
+            'stroke="rgba(255,255,255,0.72)" stroke-width="4"/>'
+            f'<circle cx="294" cy="156" r="5" fill="{acc2}"/>'
+            '<circle cx="348" cy="156" r="4" fill="rgba(255,255,255,0.75)"/>'
+            f'<circle cx="294" cy="202" r="5" fill="{acc}"/>'
+            '<circle cx="348" cy="202" r="4" fill="rgba(255,255,255,0.75)"/>'
+        )
+    if channel_id in {"tvmaze_scraper", "tmdb_scraper"}:
+        return (
+            '<rect x="282" y="138" width="54" height="76" rx="10" fill="rgba(255,255,255,0.14)" '
+            'stroke="rgba(255,255,255,0.85)" stroke-width="4"/>'
+            f'<path d="M352 132l6 15 15 6-15 6-6 15-6-15-15-6 15-6z" fill="{acc2}"/>'
+            f'<circle cx="309" cy="168" r="10" fill="{acc}"/>'
+            '<path d="M292 200l13-14 10 9 10-7v12z" fill="rgba(255,255,255,0.86)"/>'
+        )
+    if channel_id == "open_cinema" or kind == "channel":
+        return (
+            f'<circle cx="320" cy="180" r="44" fill="{acc}" fill-opacity="0.28" '
+            'stroke="rgba(255,255,255,0.9)" stroke-width="4.5"/>'
+            '<polygon points="308,160 344,180 308,200" fill="#ffffff"/>'
+        )
+    if channel_id in {"pan_115", "pan_123"}:
+        num = "115" if channel_id == "pan_115" else "123"
+        return (
+            '<path d="M276 210h88a20 20 0 0 0 3.5-39.6 32 32 0 0 0-62-8 24 24 0 0 0-29.5 47.6z" '
+            'fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.75)" stroke-width="3.5" stroke-linejoin="round"/>'
+            '<text x="320" y="187" text-anchor="middle" dominant-baseline="central" '
+            'fill="#ffffff" font-family="system-ui,-apple-system,Segoe UI,sans-serif" '
+            f'font-size="30" font-weight="800">{num}</text>'
+        )
+    if channel_id == "alist":
+        return (
+            '<line x1="320" y1="150" x2="290" y2="202" stroke="rgba(255,255,255,0.78)" stroke-width="4"/>'
+            '<line x1="320" y1="150" x2="350" y2="202" stroke="rgba(255,255,255,0.78)" stroke-width="4"/>'
+            '<line x1="290" y1="202" x2="350" y2="202" stroke="rgba(255,255,255,0.78)" stroke-width="4"/>'
+            f'<circle cx="320" cy="150" r="12" fill="{acc2}" stroke="#ffffff" stroke-width="3"/>'
+            f'<circle cx="290" cy="202" r="11" fill="{acc}" stroke="#ffffff" stroke-width="3"/>'
+            '<circle cx="350" cy="202" r="11" fill="#ffffff" fill-opacity="0.9"/>'
+        )
+    if channel_id == "pikpak":
+        return (
+            '<path d="M276 206h84a22 22 0 0 0 4-43.5 34 34 0 0 0-66.5-8.5A26 26 0 0 0 276 206z" '
+            'fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.9)" stroke-width="4.2" stroke-linejoin="round"/>'
+            f'<polygon points="325,156 306,184 320,184 313,206 336,176 321,176" fill="{acc2}"/>'
+        )
+    if channel_id == "google_drive":
+        return (
+            '<polygon points="310,144 330,144 358,194 338,194" fill="rgba(255,255,255,0.88)"/>'
+            f'<polygon points="282,194 302,158 320,190 300,214" fill="{acc2}"/>'
+            f'<polygon points="300,214 320,190 358,194 346,214" fill="{acc}"/>'
+        )
+    if channel_id == "onedrive":
+        return (
+            '<path d="M294 196h64a17 17 0 0 0 3-33.5 26 26 0 0 0-50-7 20 20 0 0 0-17 40.5z" '
+            f'fill="{acc2}" fill-opacity="0.45" stroke="rgba(255,255,255,0.72)" stroke-width="3.5"/>'
+            '<path d="M272 206h74a19 19 0 0 0 3-37.5 29 29 0 0 0-56-7.5 22 22 0 0 0-21 45z" '
+            'fill="rgba(255,255,255,0.22)" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>'
+        )
+    if channel_id == "quark_pan":
+        return (
+            '<ellipse cx="320" cy="180" rx="46" ry="20" transform="rotate(-24 320 180)" '
+            'fill="none" stroke="rgba(255,255,255,0.86)" stroke-width="4"/>'
+            '<ellipse cx="320" cy="180" rx="46" ry="20" transform="rotate(24 320 180)" '
+            f'fill="none" stroke="{acc2}" stroke-width="4" opacity="0.85"/>'
+            '<circle cx="320" cy="180" r="12" fill="#ffffff"/>'
+        )
+    if channel_id == "aliyun_pan":
+        return (
+            '<path d="M276 206h84a22 22 0 0 0 4-43.5 34 34 0 0 0-66.5-8.5A26 26 0 0 0 276 206z" '
+            'fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.9)" stroke-width="4.2" stroke-linejoin="round"/>'
+            f'<polygon points="320,164 336,180 320,196 304,180" fill="{acc2}"/>'
+        )
+    if channel_id == "baidu_pan":
+        return (
+            '<path d="M276 206h84a22 22 0 0 0 4-43.5 34 34 0 0 0-66.5-8.5A26 26 0 0 0 276 206z" '
+            'fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.9)" stroke-width="4.2" stroke-linejoin="round"/>'
+            f'<circle cx="305" cy="182" r="5.5" fill="{acc2}"/>'
+            '<circle cx="320" cy="172" r="6" fill="#ffffff"/>'
+            f'<circle cx="335" cy="182" r="5.5" fill="{acc2}"/>'
+        )
+    if channel_id == "webdav_nas":
+        return (
+            '<path d="M276 206h84a22 22 0 0 0 4-43.5 34 34 0 0 0-66.5-8.5A26 26 0 0 0 276 206z" '
+            'fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.9)" stroke-width="4.2" stroke-linejoin="round"/>'
+            f'<path d="M306 177h28l-6-6M334 189h-28l6 6" stroke="{acc2}" stroke-width="3.6" '
+            'stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+        )
+    # Default: Cloud / WebDAV clean vector cloud + luminous play core
+    return (
+        '<path d="M276 206h84a22 22 0 0 0 4-43.5 34 34 0 0 0-66.5-8.5A26 26 0 0 0 276 206z" '
+        'fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.92)" stroke-width="4.5" stroke-linejoin="round"/>'
+        f'<polygon points="312,170 338,184 312,198" fill="{acc2}"/>'
+    )
+
+
 def _render_artwork_svg(
     *,
+    channel_id: str = "",
+    kind: str = "",
     name: str,
-    en: str,
-    tag: str,
     bg0: str,
     bg1: str,
     acc: str,
@@ -1516,29 +1662,33 @@ def _render_artwork_svg(
 ) -> str:
     w, h = 640, 360
     safe_name = html.escape(name)
-    safe_en = html.escape(en)
-    safe_tag = html.escape(tag)
+    emblem = _artwork_emblem_svg(channel_id, kind, acc, acc2)
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
-        f"<defs>"
-        f'<linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img">'
+        f"<title>{safe_name}</title>"
+        "<defs>"
+        '<linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">'
         f'<stop offset="0%" stop-color="{bg1}"/><stop offset="100%" stop-color="{bg0}"/></linearGradient>'
-        f'<radialGradient id="cglow" cx="0.82" cy="0.28" r="0.62">'
-        f'<stop offset="0%" stop-color="{acc}" stop-opacity="0.45"/>'
+        '<radialGradient id="cglow1" cx="0.78" cy="0.24" r="0.62">'
+        f'<stop offset="0%" stop-color="{acc}" stop-opacity="0.56"/>'
         f'<stop offset="100%" stop-color="{bg0}" stop-opacity="0"/></radialGradient>'
-        f"</defs>"
+        '<radialGradient id="cglow2" cx="0.22" cy="0.82" r="0.55">'
+        f'<stop offset="0%" stop-color="{acc2}" stop-opacity="0.34"/>'
+        f'<stop offset="100%" stop-color="{bg0}" stop-opacity="0"/></radialGradient>'
+        '<linearGradient id="ctile" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="{acc2}" stop-opacity="0.42"/>'
+        '<stop offset="50%" stop-color="#ffffff" stop-opacity="0.14"/>'
+        f'<stop offset="100%" stop-color="{acc}" stop-opacity="0.32"/></linearGradient>'
+        "</defs>"
         f'<rect width="{w}" height="{h}" fill="url(#cbg)"/>'
-        f'<rect width="{w}" height="{h}" fill="url(#cglow)"/>'
-        f'<circle cx="525" cy="112" r="88" stroke="{acc2}" stroke-opacity="0.28" stroke-width="2" fill="none"/>'
-        f'<circle cx="525" cy="112" r="54" fill="{acc}" fill-opacity="0.16"/>'
-        f'<polygon points="512,92 548,112 512,132" fill="{acc2}" fill-opacity="0.82"/>'
-        f'<text x="44" y="132" fill="{acc2}" font-family="system-ui,Segoe UI,sans-serif" '
-        f'font-size="18" font-weight="700" letter-spacing="4">{safe_en}</text>'
-        f'<text x="44" y="198" fill="#ffffff" font-family="system-ui,Microsoft YaHei,sans-serif" '
-        f'font-size="48" font-weight="800">{safe_name}</text>'
-        f'<text x="44" y="252" fill="rgba(255,255,255,0.76)" font-family="system-ui,Microsoft YaHei,sans-serif" '
-        f'font-size="22" font-weight="600">{safe_tag}</text>'
-        f"</svg>"
+        f'<rect width="{w}" height="{h}" fill="url(#cglow1)"/>'
+        f'<rect width="{w}" height="{h}" fill="url(#cglow2)"/>'
+        f'<circle cx="320" cy="180" r="142" stroke="{acc2}" stroke-opacity="0.14" stroke-width="1.5" fill="none"/>'
+        f'<circle cx="320" cy="180" r="108" stroke="{acc}" stroke-opacity="0.22" stroke-width="1.5" fill="none"/>'
+        '<rect x="244" y="104" width="152" height="152" rx="38" fill="url(#ctile)" '
+        'stroke="rgba(255,255,255,0.34)" stroke-width="2"/>'
+        f"{emblem}"
+        "</svg>"
     )
 
 
@@ -1547,10 +1697,15 @@ def render_channel_artwork_svg(channel_id: str) -> str | None:
     theme = _CHANNEL_ART_THEMES.get(channel_id)
     if not theme:
         return None
+    kind = ""
+    for entry in CINEMA_SOURCE_PLUGINS:
+        if entry["id"] == channel_id:
+            kind = str(entry.get("source_kind") or "")
+            break
     return _render_artwork_svg(
+        channel_id=channel_id,
+        kind=kind,
         name=theme["name"],
-        en=theme["en"],
-        tag=theme["tag"],
         bg0=theme["bg0"],
         bg1=theme["bg1"],
         acc=theme["accent"],
@@ -1562,13 +1717,11 @@ def render_custom_plugin_artwork_svg(plugin: dict[str, Any]) -> str:
     """Render a matching dark-glass SVG cover for a custom or community-imported plugin."""
     raw_accent = str(plugin.get("accent") or "#38bdf8").strip()
     accent = raw_accent if re.match(r"^#[0-9a-fA-F]{6}$", raw_accent) else "#38bdf8"
-    kind = str(plugin.get("source_kind") or "channel").upper()
-    author = str(plugin.get("author") or "社区创作者").strip()
-    badge = str(plugin.get("badge") or plugin.get("category") or "自制插件").strip()
+    kind = str(plugin.get("source_kind") or "channel").lower()
     return _render_artwork_svg(
+        channel_id="",
+        kind=kind,
         name=str(plugin.get("name") or "社区影视插件")[:22],
-        en=f"{kind} · COMMUNITY PLUGIN",
-        tag=f"@{author} · {badge}"[:34],
         bg0="#090f1d",
         bg1="#16223c",
         acc=accent,

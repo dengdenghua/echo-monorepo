@@ -690,7 +690,7 @@ class CinemaLibraryService:
             result.append(
                 {
                     **entry,
-                    "art_url": entry.get("art_url") or f"/api/appliance/cinema/channel-art/{pid}",
+                    "art_url": entry.get("art_url") or f"/api/appliance/cinema/channel-art/{pid}?v=2",
                     "share_code": encode_cinema_plugin_share_code(entry),
                     "starred": pid in starred_ids,
                     "star_count": star_counts.get(pid, 0),

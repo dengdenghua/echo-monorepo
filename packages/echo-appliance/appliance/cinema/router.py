@@ -1030,7 +1030,7 @@ def create_cinema_router(
         return Response(
             content=svg.encode("utf-8"),
             media_type="image/svg+xml; charset=utf-8",
-            headers={"Cache-Control": "private, max-age=86400"},
+            headers={"Cache-Control": "private, max-age=300, must-revalidate"},
         )
 
     @router.get("/open-stream/{slug}")
@@ -1104,7 +1104,7 @@ def create_cinema_router(
         return Response(
             content=svg.encode("utf-8"),
             media_type="image/svg+xml; charset=utf-8",
-            headers={"Cache-Control": "private, max-age=86400"},
+            headers={"Cache-Control": "private, max-age=300, must-revalidate"},
         )
 
     @router.get("/watchlist")

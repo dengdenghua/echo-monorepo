@@ -97,10 +97,18 @@ body:has(.echo-tv) {
 .tv-header nav button {
   background: transparent;
   color: var(--tv-muted);
+  border: 1px solid transparent;
 }
 .tv-header nav button[aria-current] {
-  background: #f3f6ff;
-  color: #151921;
+  background: rgb(255 255 255 / 0.16);
+  color: #ffffff;
+  border-color: rgb(255 255 255 / 0.28);
+  font-weight: 600;
+}
+.echo-tv .tv-header nav button[data-tv-focus]:focus {
+  background: #f3f3f6;
+  color: #1c1c21;
+  border-color: #ffffff;
 }
 .tv-header-end {
   display: flex;

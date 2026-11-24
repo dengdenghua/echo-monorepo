@@ -673,6 +673,7 @@ function TVWorkspace({ actor }: { actor: string }) {
                 <button
                   key={id}
                   data-tv-focus
+                  data-tv-initial={section === "library" && id === "library" ? true : undefined}
                   data-tv-home={id === "home" || undefined}
                   aria-current={section === id ? "page" : undefined}
                   onClick={() => {
