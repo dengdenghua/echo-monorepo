@@ -51,7 +51,7 @@ Style: Default,Noto Sans CJK SC,48,&H0000FF00,&H000000FF,&H00000000,&H00000000,-
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:04.50,Default,,0,0,0,,{\\an8\\pos(640,120)\\c&H000000FF&\\fs56}第一行\\N{\\i1}斜体特写{\\i0}
+Dialogue: 0,0:00:01.00,0:00:04.50,Default,,0,0,0,,{\\an8\\pos(640,120)\\c&H000000FF&\\3c&H00FFFFFF&\\bord3\\shad2\\frz-12\\fad(200,300)\\fs56}第一行\\N{\\i1}斜体特写{\\i0}
 """
     parsed = parse_ass_styled_events(sample_ass.encode("utf-8"))
     assert parsed["play_res_x"] == 1280
@@ -65,6 +65,12 @@ Dialogue: 0,0:00:01.00,0:00:04.50,Default,,0,0,0,,{\\an8\\pos(640,120)\\c&H00000
     assert ev["pos"] == [640.0, 120.0]
     # BGR &H000000FF& -> RGB #ff0000
     assert ev["color"] == "#ff0000"
+    assert ev["outline_color"] == "#ffffff"
+    assert ev["outline"] == 3.0
+    assert ev["shadow"] == 2.0
+    assert ev["rotate_z"] == -12.0
+    assert ev["fade_in_ms"] == 200
+    assert ev["fade_out_ms"] == 300
     assert ev["fontsize"] == 56
     assert "{" not in ev["text"]
     assert "第一行\n斜体特写" == ev["text"]
@@ -238,3 +244,152 @@ def test_tv_os_profiles_scenes_ssrf_commands_and_frame_snapshots(tmp_path: Path)
     with_tv = build_builtin_registry(include_tv=True)
     tv_ids = {cap.id for cap in with_tv.list() if cap.id.startswith("tv.")}
     assert tv_ids == {"tv.state.read", "tv.command.dispatch", "tv.scene.trigger", "tv.profile.switch"}
+
+
+def test_tv_os_pin_automations_ha_remote_voice_and_sse(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = TVOSService(tmp_path)
+    app = FastAPI()
+    app.include_router(
+        create_tv_os_router(service=service, authenticator=_StubAuth())  # type: ignore[arg-type]
+    )
+    client = TestClient(app)
+
+    # 1. Parental PIN hash/verify/clear & state redaction
+    bad_pin = client.put("/api/appliance/tv-os/profile/pin", json={"pin": "abc"})
+    assert bad_pin.status_code == 400
+
+    set_pin = client.put("/api/appliance/tv-os/profile/pin", json={"pin": "2580"})
+    assert set_pin.status_code == 200
+    assert set_pin.json()["has_parent_pin"] is True
+    assert "parent_pin_hash" not in set_pin.json()
+
+    ok_verify = client.post("/api/appliance/tv-os/profile/verify-parent", json={"pin": "2580"})
+    assert ok_verify.json() == {"ok": True, "verified": True}
+    bad_verify = client.post("/api/appliance/tv-os/profile/verify-parent", json={"pin": "0000"})
+    assert bad_verify.json() == {"ok": False, "verified": False}
+
+    cleared_pin = client.put("/api/appliance/tv-os/profile/pin", json={"pin": None})
+    assert cleared_pin.json()["has_parent_pin"] is False
+
+    # 2. Proactive living-room automations
+    auto_res = client.put(
+        "/api/appliance/tv-os/automations",
+        json={
+            "night_guard_enabled": True,
+            "night_guard_hour": 22,
+            "kids_watch_limit_minutes": 30,
+            "screensaver_minutes": 3,
+        },
+    )
+    assert auto_res.status_code == 200
+    assert TVOSService(tmp_path).get_state()["automations"]["kids_watch_limit_minutes"] == 30
+
+    # 3. LAN Companion Remote session, self-contained HTML, whitelisted dispatch & revocation
+    sess_res = client.post("/api/appliance/tv-os/remote/session", json={"port": 13000})
+    assert sess_res.status_code == 200
+    session = sess_res.json()["session"]
+    token = session["token"]
+
+    bad_html = client.get("/api/appliance/tv-os/remote/app", params={"token": "invalid-token-value-xx"})
+    assert bad_html.status_code == 401
+
+    ok_html = client.get(session["remote_path"])
+    assert ok_html.status_code == 200
+    assert ok_html.headers.get("x-frame-options") == "DENY"
+    assert "ECHO TV 伴侣遥控" in ok_html.text
+
+    dispatched = client.post(
+        "/api/appliance/tv-os/remote/dispatch",
+        headers={"X-TV-Remote-Token": token},
+        json={"type": "remote.text", "payload": {"text": "沙丘"}},
+    )
+    assert dispatched.status_code == 200
+    assert dispatched.json()["command"]["type"] == "remote.text"
+
+    forbidden_cmd = client.post(
+        "/api/appliance/tv-os/remote/dispatch",
+        headers={"X-TV-Remote-Token": token},
+        json={"type": "profile.switch", "payload": {"profileId": "owner"}},
+    )
+    assert forbidden_cmd.status_code == 400
+
+    revoked = client.delete("/api/appliance/tv-os/remote/session")
+    assert revoked.json()["revoked"] == 1
+    after_revoke = client.post(
+        "/api/appliance/tv-os/remote/dispatch",
+        headers={"X-TV-Remote-Token": token},
+        json={"type": "player.pause", "payload": {}},
+    )
+    assert after_revoke.status_code == 401
+
+    # 4. Home Assistant discovery, entity listing, scene binding & execution
+    service.update_ha_config(ha_url="http://192.168.1.50:8123", ha_token="ha-secret")
+    assert service.get_state()["smart_home"] == {
+        "ha_url": "http://192.168.1.50:8123",
+        "has_ha_token": True,
+    }
+    service.update_scene(
+        "cinema",
+        ha_actions=[{"domain": "light", "service": "turn_off", "entity_id": "light.living_room"}],
+    )
+
+    ha_calls: list[tuple[str, str]] = []
+
+    def _ha_handler(req: httpx.Request) -> httpx.Response:
+        ha_calls.append((req.method, str(req.url)))
+        if req.url.path == "/api/":
+            return httpx.Response(200, json={"message": "API running."})
+        if req.url.path == "/api/states":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "entity_id": "light.living_room",
+                        "state": "on",
+                        "attributes": {"friendly_name": "客厅主灯"},
+                    },
+                    {"entity_id": "sun.sun", "state": "below_horizon", "attributes": {}},
+                ],
+            )
+        if req.url.path == "/api/services/light/turn_off":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    ha_client = httpx.AsyncClient(transport=httpx.MockTransport(_ha_handler))
+    try:
+        discovered = asyncio.run(
+            service.discover_home_assistant(candidates=["http://192.168.1.50:8123"], client=ha_client)
+        )
+        assert any(hub["url"] == "http://192.168.1.50:8123" for hub in discovered)
+
+        entities = asyncio.run(service.list_home_assistant_entities(client=ha_client))
+        assert entities == [
+            {"entity_id": "light.living_room", "domain": "light", "name": "客厅主灯", "state": "on"}
+        ]
+
+        trig = asyncio.run(service.trigger_scene("cinema", client=ha_client))
+        assert trig["home_assistant"]["executed"] == 1
+        assert ("POST", "http://192.168.1.50:8123/api/services/light/turn_off") in ha_calls
+    finally:
+        asyncio.run(ha_client.aclose())
+
+    # 5. Voice runtime status, SSE one-shot event stream & ffmpeg extract fallback
+    voice_res = client.get("/api/appliance/tv-os/voice/status")
+    assert voice_res.status_code == 200
+    assert "asr_backend" in voice_res.json()
+
+    sse_res = client.get("/api/appliance/tv-os/events", params={"once": "true"})
+    assert sse_res.status_code == 200
+    assert "event: ready" in sse_res.text
+
+    monkeypatch.setattr("appliance.tv_os.service.shutil.which", lambda _name: None)
+    extract_res = client.post(
+        "/api/appliance/tv-os/frame-snapshot/extract",
+        json={"media_url": "http://127.0.0.1:8000/demo.mp4", "position_seconds": 12.0},
+    )
+    assert extract_res.status_code == 200
+    assert extract_res.json()["ok"] is False
+    assert extract_res.json()["available"] is False

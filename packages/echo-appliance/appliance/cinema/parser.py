@@ -585,6 +585,14 @@ def _parse_ass_int(raw: str, default: int, *, minimum: int, maximum: int) -> int
     return max(minimum, min(maximum, value))
 
 
+def _parse_ass_float(raw: str, default: float, *, minimum: float, maximum: float) -> float:
+    try:
+        value = float(raw.strip())
+    except (ValueError, TypeError):
+        return default
+    return round(max(minimum, min(maximum, value)), 2)
+
+
 def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
     """Parse ``.ass`` / ``.ssa`` subtitles into positioned styled cue JSON."""
     if len(raw_bytes) > _MAX_SUBTITLE_BYTES:
@@ -641,9 +649,14 @@ def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
                 outline_color = _ass_color_to_css(
                     col_map.get("outlinecolour", "&H00000000")
                 ) or "#000000"
+                back_color = _ass_color_to_css(
+                    col_map.get("backcolour", "&H00000000")
+                ) or "#000000"
                 fontsize = _parse_ass_int(col_map.get("fontsize", "54"), 54, minimum=10, maximum=240)
                 alignment = _parse_ass_int(col_map.get("alignment", "2"), 2, minimum=1, maximum=9)
                 margin_v = _parse_ass_int(col_map.get("marginv", "36"), 36, minimum=0, maximum=1000)
+                outline = _parse_ass_float(col_map.get("outline", "2"), 2.0, minimum=0.0, maximum=12.0)
+                shadow = _parse_ass_float(col_map.get("shadow", "1"), 1.0, minimum=0.0, maximum=12.0)
                 bold = col_map.get("bold", "0") not in {"", "0", "false"}
                 italic = col_map.get("italic", "0") not in {"", "0", "false"}
                 styles[name] = {
@@ -651,6 +664,9 @@ def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
                     "fontsize": fontsize,
                     "primary_color": primary_color,
                     "outline_color": outline_color,
+                    "back_color": back_color,
+                    "outline": outline,
+                    "shadow": shadow,
                     "bold": bold,
                     "italic": italic,
                     "alignment": alignment,
@@ -687,10 +703,18 @@ def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
 
                 alignment = int(style_def.get("alignment", 2))
                 color: str = str(style_def.get("primary_color") or "#ffffff")
+                outline_color: str = str(style_def.get("outline_color") or "#000000")
+                outline = float(style_def.get("outline", 2.0))
+                shadow = float(style_def.get("shadow", 1.0))
+                margin_v = int(style_def.get("margin_v", 36))
                 bold = bool(style_def.get("bold", False))
                 italic = bool(style_def.get("italic", False))
                 fontsize = int(style_def.get("fontsize", 54))
                 pos: list[float] | None = None
+                opacity = 1.0
+                rotate_z = 0.0
+                fade_in_ms = 0
+                fade_out_ms = 0
 
                 raw_body = parts[text_idx]
                 for block in re.findall(r"\{([^}]*)\}", raw_body):
@@ -711,6 +735,28 @@ def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
                         parsed_color = _ass_color_to_css(color_match.group(1))
                         if parsed_color:
                             color = parsed_color
+                    outline_match = re.search(r"\\3c&[hH]([0-9a-fA-F]{6,8})&?", block)
+                    if outline_match:
+                        parsed_outline = _ass_color_to_css(outline_match.group(1))
+                        if parsed_outline:
+                            outline_color = parsed_outline
+                    bord_match = re.search(r"\\bord(-?\d+(?:\.\d+)?)", block)
+                    if bord_match:
+                        outline = _parse_ass_float(bord_match.group(1), outline, minimum=0.0, maximum=12.0)
+                    shad_match = re.search(r"\\shad(-?\d+(?:\.\d+)?)", block)
+                    if shad_match:
+                        shadow = _parse_ass_float(shad_match.group(1), shadow, minimum=0.0, maximum=12.0)
+                    alpha_match = re.search(r"\\(?:alpha|1a)&[hH]([0-9a-fA-F]{2})&?", block)
+                    if alpha_match:
+                        alpha_val = int(alpha_match.group(1), 16)
+                        opacity = round(max(0.0, min(1.0, 1.0 - alpha_val / 255.0)), 2)
+                    frz_match = re.search(r"\\frz(-?\d+(?:\.\d+)?)", block)
+                    if frz_match:
+                        rotate_z = round(max(-360.0, min(360.0, float(frz_match.group(1)))), 2)
+                    fad_match = re.search(r"\\fad\(\s*(\d+)\s*,\s*(\d+)\s*\)", block)
+                    if fad_match:
+                        fade_in_ms = min(10_000, int(fad_match.group(1)))
+                        fade_out_ms = min(10_000, int(fad_match.group(2)))
                     bold_match = re.search(r"\\b(-?\d+)", block)
                     if bold_match:
                         bold = bold_match.group(1) != "0"
@@ -736,6 +782,14 @@ def parse_ass_styled_events(raw_bytes: bytes) -> dict[str, Any]:
                         "alignment": alignment,
                         "pos": pos,
                         "color": color,
+                        "outline_color": outline_color,
+                        "outline": outline,
+                        "shadow": shadow,
+                        "margin_v": margin_v,
+                        "opacity": opacity,
+                        "rotate_z": rotate_z,
+                        "fade_in_ms": fade_in_ms,
+                        "fade_out_ms": fade_out_ms,
                         "bold": bold,
                         "italic": italic,
                         "fontsize": fontsize,
