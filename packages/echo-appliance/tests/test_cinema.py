@@ -452,9 +452,34 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
     plugins_resp = client.get("/api/appliance/cinema/plugins")
     assert plugins_resp.status_code == 200
     pids = {p["id"]: p for p in plugins_resp.json()["plugins"]}
-    for expected in ("open_cinema", "jellyfin", "emby", "alist", "aliyun_pan", "quark_pan", "pan_115", "baidu_pan", "tvmaze_scraper"):
+    for expected in (
+        "open_cinema",
+        "jellyfin",
+        "emby",
+        "nas_media",
+        "alist",
+        "aliyun_pan",
+        "quark_pan",
+        "pan_115",
+        "baidu_pan",
+        "pan_123",
+        "pikpak",
+        "google_drive",
+        "onedrive",
+        "netflix",
+        "youtube",
+        "disney_plus",
+        "apple_tv_plus",
+        "prime_video",
+        "crunchyroll",
+        "tvmaze_scraper",
+    ):
         assert expected in pids
     assert pids["tvmaze_scraper"]["enabled"] is True
+    assert any(
+        p["url"] == "https://iptv-org.github.io/iptv/languages/eng.m3u"
+        for p in pids["iptv_m3u"]["preset_urls"]
+    )
 
     # 2. Zero-config Open Cinema plugin toggle + same-origin SVG artwork
     assert client.post("/api/appliance/cinema/plugins/open_cinema/toggle", json={"enabled": True}).status_code == 200
@@ -630,15 +655,32 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
     app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:bob")))
     client = TestClient(app)
 
-    # 1. Six official streaming channel plugins enabled by default + channel SVG art
+    # 1. Twelve official streaming channel plugins enabled by default (6 CN + 6 Global) + channel SVG art
     plugins = {p["id"]: p for p in client.get("/api/appliance/cinema/plugins").json()["plugins"]}
-    for cid in ("iqiyi", "tencent_video", "youku", "mgtv", "bilibili", "cctv"):
+    for cid in (
+        "iqiyi",
+        "tencent_video",
+        "youku",
+        "mgtv",
+        "bilibili",
+        "cctv",
+        "netflix",
+        "youtube",
+        "disney_plus",
+        "apple_tv_plus",
+        "prime_video",
+        "crunchyroll",
+    ):
         assert plugins[cid]["enabled"] is True
         assert plugins[cid]["category"] == "streaming"
+    assert plugins["max_hbo"]["enabled"] is False
+    assert plugins["tubi"]["enabled"] is False
     assert "iptv_m3u" in plugins and "stremio_addon" in plugins
 
     art = client.get("/api/appliance/cinema/channel-art/iqiyi")
     assert art.status_code == 200 and "爱奇艺" in art.text
+    netflix_art = client.get("/api/appliance/cinema/channel-art/netflix")
+    assert netflix_art.status_code == 200 and "Netflix" in netflix_art.text
 
     # Toggling a streaming channel hides it from active channels
     toggle_off = client.post("/api/appliance/cinema/plugins/mgtv/toggle", json={"enabled": False})
@@ -689,7 +731,9 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
 
     # 4. Unified catalog merges IPTV live channels + Stremio metas + channels + watchlist
     catalog = client.get("/api/appliance/cinema/catalog").json()
-    assert len(catalog["channels"]) == 6
+    assert len(catalog["channels"]) == 12
+    assert sum(1 for c in catalog["channels"] if c["region"] == "cn") == 6
+    assert sum(1 for c in catalog["channels"] if c["region"] == "global") == 6
     assert any(w["id"] == wl_id for w in catalog["watchlist"])
     assert any(it["source_kind"] == "iptv" and it["title"] == "测试卫视 1080P" for it in catalog["items"])
     assert any(it["source_kind"] == "stremio" and it["title"] == "绝命毒师" for it in catalog["items"])

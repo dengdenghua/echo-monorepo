@@ -1146,8 +1146,8 @@
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
-  gap: 0.62em;
-  padding: 0.8em 0.72em;
+  gap: 0.5em;
+  padding: 0.72em 0.68em;
   border-radius: 1.1em;
   border: 1px solid rgb(255 255 255 / 0.12);
   background: linear-gradient(180deg, rgb(20 27 42 / 0.78), rgb(13 18 29 / 0.84));
@@ -1315,6 +1315,22 @@
   color: rgb(255 255 255 / 0.48);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+.tv-sidebar-action-tag {
+  font-size: 0.78em;
+  padding: 0.1em 0.44em;
+  border-radius: 999px;
+  border: 1px solid rgb(143 211 255 / 0.34);
+  background: rgb(143 211 255 / 0.12);
+  color: #9dd7ff;
+  flex-shrink: 0;
+}
+
+.echo-tv .tv-sidebar-nav button[data-tv-focus]:focus .tv-sidebar-action-tag {
+  border-color: rgb(255 255 255 / 0.65);
+  background: rgb(255 255 255 / 0.2);
+  color: #fff;
 }
 
 .tv-sidebar-genres {

@@ -56,6 +56,7 @@ export type CinemaPluginCategory =
 export type CinemaStreamingChannel = {
   id: string;
   name: string;
+  region?: "cn" | "global";
   summary: string;
   home_url: string;
   search_url_template: string;

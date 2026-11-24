@@ -1371,4 +1371,119 @@ describe("Echo TV Cinema", () => {
       expect.objectContaining({ id: "ep-s2e1" }),
     );
   });
+
+  it("supports overseas streaming region switch and 1-click NAS/cloud sidebar shortcuts", async () => {
+    mocks.tvRequest.mockImplementation(async (path: string) => {
+      if (path === "/api/appliance/cinema/plugins") return { plugins: [] };
+      if (path === "/api/appliance/cinema/discover") {
+        return { servers: [], folders: [], scanned_at: "" };
+      }
+      if (path === "/api/appliance/cinema/sources") return { sources: [] };
+      if (path === "/api/appliance/cinema/scraper") {
+        return {
+          scraper: {
+            enabled: true,
+            auto_scrape: true,
+            language: "zh-CN",
+            image_base: "https://image.tmdb.org/t/p",
+            has_tmdb_api_key: false,
+            tmdb_api_key_masked: "",
+          },
+          ffmpeg_available: false,
+        };
+      }
+      return {};
+    });
+
+    const base = makeCatalog();
+    // Keep only local & open-cinema items so sidebar shows 1-click NAS / 云盘 connect buttons
+    const catalogNoNasCloud: CinemaCatalog = {
+      ...base,
+      items: [base.items[0]!],
+      continue_watching: [],
+      channels: [
+        {
+          id: "iqiyi",
+          name: "爱奇艺",
+          region: "cn",
+          summary: "正版 4K 剧场",
+          home_url: "https://www.iqiyi.com/",
+          search_url_template: "https://so.iqiyi.com/so/q_{query}",
+          accent: "#00be06",
+          badge: "正版 4K",
+          art_url: "/api/appliance/cinema/channel-art/iqiyi",
+          native_app_hints: ["iqiyi"],
+          quick_links: [],
+        },
+        {
+          id: "netflix",
+          name: "Netflix",
+          region: "global",
+          summary: "海外 4K HDR",
+          home_url: "https://www.netflix.com/",
+          search_url_template: "https://www.netflix.com/search?q={query}",
+          accent: "#e50914",
+          badge: "海外 4K",
+          art_url: "/api/appliance/cinema/channel-art/netflix",
+          native_app_hints: ["netflix"],
+          quick_links: [],
+        },
+        {
+          id: "disney_plus",
+          name: "Disney+",
+          region: "global",
+          summary: "IMAX 增强",
+          home_url: "https://www.disneyplus.com/",
+          search_url_template: "https://www.disneyplus.com/search?q={query}",
+          accent: "#113ccf",
+          badge: "IMAX 增强",
+          art_url: "/api/appliance/cinema/channel-art/disney_plus",
+          native_app_hints: ["disney"],
+          quick_links: [],
+        },
+      ],
+    };
+
+    renderWithProviders(
+      <TVCinemaView
+        catalog={catalogNoNasCloud}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+      />,
+    );
+
+    const sidebar = screen.getByRole("complementary", { name: "影视库导航" });
+    expect(within(sidebar).getByRole("button", { name: "NAS / 媒体库" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "云盘 / WebDAV" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "海外流媒体" })).toBeInTheDocument();
+
+    // Default shows CN channel (爱奇艺), switching to 海外平台 reveals Netflix / Disney+
+    const channelSection = screen.getByRole("region", { name: "正版流媒体频道" });
+    expect(within(channelSection).getByText("爱奇艺")).toBeInTheDocument();
+    expect(within(channelSection).queryByText("Netflix")).not.toBeInTheDocument();
+
+    fireEvent.click(within(channelSection).getByRole("button", { name: "海外平台" }));
+    expect(within(channelSection).getByText("Netflix")).toBeInTheDocument();
+    expect(within(channelSection).getByText("Disney+")).toBeInTheDocument();
+
+    // Clicking sidebar NAS / 媒体库 jumps straight into Hub filtered to NAS / 媒体库 category
+    fireEvent.click(within(sidebar).getByRole("button", { name: "NAS / 媒体库" }));
+    const nasDialog = await screen.findByRole("dialog", { name: "影视来源插件中心" });
+    expect(await within(nasDialog).findByText(/飞牛 \/ 群晖 \/ 极空间/)).toBeInTheDocument();
+    fireEvent.click(within(nasDialog).getByRole("button", { name: "关闭插件来源中心" }));
+
+    // Clicking sidebar 云盘 / WebDAV opens Hub directly on 网盘 / 海外云盘 with overseas cloud presets
+    fireEvent.click(within(sidebar).getByRole("button", { name: "云盘 / WebDAV" }));
+    const cloudDialog = await screen.findByRole("dialog", { name: "影视来源插件中心" });
+    expect(await within(cloudDialog).findByText("PikPak 海外云盘（Alist WebDAV）")).toBeInTheDocument();
+    expect(within(cloudDialog).getByText("Google Drive 海外云盘（Alist WebDAV）")).toBeInTheDocument();
+    expect(within(cloudDialog).getByText("阿里云盘（Alist WebDAV）")).toBeInTheDocument();
+  });
 });

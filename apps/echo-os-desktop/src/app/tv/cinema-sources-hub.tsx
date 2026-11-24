@@ -49,8 +49,8 @@ const CATEGORY_TABS: Array<{ id: "all" | CinemaPluginCategory; label: string }> 
   { id: "all", label: "全部插件" },
   { id: "streaming", label: "正版流媒体" },
   { id: "instant", label: "即点即看" },
-  { id: "server", label: "流媒体服务器" },
-  { id: "cloud", label: "网盘聚合" },
+  { id: "server", label: "NAS / 媒体库" },
+  { id: "cloud", label: "网盘 / 海外云盘" },
   { id: "open", label: "开放协议源" },
   { id: "scraper", label: "海报刮削" },
 ];
@@ -169,6 +169,102 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
     connected_count: 0,
   },
   {
+    id: "netflix",
+    name: "Netflix",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "海外正版剧场 · 4K HDR 全球热剧与电影持久登录大屏直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "youtube",
+    name: "YouTube",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "海外 4K 频道 · 纪录片、科技节目与公开高清片源直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "disney_plus",
+    name: "Disney+",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "海外正版剧场 · 迪士尼、皮克斯、漫威与星战 IMAX 增强片库直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "apple_tv_plus",
+    name: "Apple TV+",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "海外正版剧场 · Apple Originals 科幻悬疑剧集与杜比全景声大屏直看。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "prime_video",
+    name: "Prime Video",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "海外正版剧场 · Amazon MGM 原创剧集与 HDR10+ 院线大片直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "crunchyroll",
+    name: "Crunchyroll",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "海外正版番剧 · 全球同步热门动画与剧场版大屏直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
     id: "iptv_m3u",
     name: "IPTV / M3U8 直播与点播源",
     category: "open",
@@ -239,6 +335,26 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
     connected_count: 0,
   },
   {
+    id: "nas_media",
+    name: "飞牛 / 群晖 / 极空间 / 威联通 NAS",
+    category: "server",
+    source_kind: "webdav",
+    summary: "针对主流国产与家用 NAS 的 WebDAV 快捷模板（5005 / 5244 / 5050 一键选地址）。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5005",
+    preset_base_path: "/video",
+    default_ports: [5005, 5006, 5244, 5050],
+    preset_urls: [
+      { label: "群晖 / 通用 WebDAV :5005", url: "http://127.0.0.1:5005" },
+      { label: "飞牛 fnOS Alist :5244", url: "http://127.0.0.1:5244" },
+      { label: "极空间 / 绿联 WebDAV :5050", url: "http://127.0.0.1:5050" },
+    ],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
     id: "alist",
     name: "Alist / OpenList 全网盘聚合",
     category: "cloud",
@@ -299,6 +415,70 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
     preset_base_path: "/dav/115",
     default_ports: [5244],
     preset_urls: [{ label: "Alist 115 默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "pan_123",
+    name: "123 云盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "预填 /dav/123云盘 挂载目录，直连 4K 高码率影音原盘。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/123云盘",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist 123云盘默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "pikpak",
+    name: "PikPak 海外云盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "海外热门云盘聚合 · 预填 /dav/PikPak 挂载目录，海外影片原画串流。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/PikPak",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist PikPak 默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "google_drive",
+    name: "Google Drive 海外云盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "海外云盘挂载 · 预填 /dav/GoogleDrive 挂载目录，直连海外个人片库。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/GoogleDrive",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist GoogleDrive 默认", url: "http://127.0.0.1:5244" }],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "onedrive",
+    name: "OneDrive 海外云盘（Alist WebDAV）",
+    category: "cloud",
+    source_kind: "webdav",
+    summary: "海外云盘挂载 · 预填 /dav/OneDrive 挂载目录，兼容微软个人/世纪互联云盘。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "http://127.0.0.1:5244",
+    preset_base_path: "/dav/OneDrive",
+    default_ports: [5244],
+    preset_urls: [{ label: "Alist OneDrive 默认", url: "http://127.0.0.1:5244" }],
     enabled: false,
     connected_count: 0,
   },
@@ -364,22 +544,30 @@ function resolveManualSourceKind(kind: CinemaSourcePlugin["source_kind"]): Cinem
   return "webdav";
 }
 
-type HubTab = "all" | "discover" | "plugins" | "sources" | "scraper";
+export type CinemaHubTab = "all" | "discover" | "plugins" | "sources" | "scraper";
 
 export function TVCinemaSourcesHub({
   onChanged,
   initialFocusTmdb = false,
+  initialTab,
+  initialCategory,
 }: {
   onChanged?: () => void;
   initialFocusTmdb?: boolean;
+  initialTab?: CinemaHubTab;
+  initialCategory?: "all" | CinemaPluginCategory;
 }) {
   const actor = currentActorId();
   const cache = useQueryClient();
   const action = useTVAction();
   const tmdbSectionRef = useRef<HTMLDivElement>(null);
 
-  const [hubTab, setHubTab] = useState<HubTab>(initialFocusTmdb ? "scraper" : "all");
-  const [category, setCategory] = useState<"all" | CinemaPluginCategory>("all");
+  const [hubTab, setHubTab] = useState<CinemaHubTab>(
+    initialFocusTmdb ? "scraper" : (initialTab ?? "all"),
+  );
+  const [category, setCategory] = useState<"all" | CinemaPluginCategory>(
+    initialCategory ?? "all",
+  );
   const [activePlugin, setActivePlugin] = useState<CinemaSourcePlugin | null>(null);
   const [selectedUrl, setSelectedUrl] = useState("");
   const [selectedPath, setSelectedPath] = useState("/");
@@ -400,6 +588,12 @@ export function TVCinemaSourcesHub({
     setShowTmdbConfig(true);
     tmdbSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   }, [initialFocusTmdb]);
+
+  useEffect(() => {
+    if (initialFocusTmdb) return;
+    if (initialTab) setHubTab(initialTab);
+    if (initialCategory) setCategory(initialCategory);
+  }, [initialTab, initialCategory, initialFocusTmdb]);
 
   const [manualName, setManualName] = useState("");
   const [manualUser, setManualUser] = useState("");
@@ -1311,10 +1505,14 @@ export function TVCinemaSourcesDialog({
   onClose,
   onChanged,
   initialFocusTmdb = false,
+  initialTab,
+  initialCategory,
 }: {
   onClose: () => void;
   onChanged?: () => void;
   initialFocusTmdb?: boolean;
+  initialTab?: CinemaHubTab;
+  initialCategory?: "all" | CinemaPluginCategory;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useTVDialogFocus(root);
@@ -1338,7 +1536,7 @@ export function TVCinemaSourcesDialog({
           <div>
             <h2 style={{ margin: 0 }}>影视来源插件中心</h2>
             <p className="tv-setting-hint" style={{ margin: "0.25em 0 0" }}>
-              一键发现与接入流媒体、网盘聚合与开源 4K 影院片源，免手动繁琐输入。
+              一键发现与接入海内外流媒体、NAS/网盘聚合与开源 4K 影院片源，免手动繁琐输入。
             </p>
           </div>
           <button
@@ -1352,7 +1550,12 @@ export function TVCinemaSourcesDialog({
             <X /> 完成
           </button>
         </div>
-        <TVCinemaSourcesHub onChanged={onChanged} initialFocusTmdb={initialFocusTmdb} />
+        <TVCinemaSourcesHub
+          onChanged={onChanged}
+          initialFocusTmdb={initialFocusTmdb}
+          initialTab={initialTab}
+          initialCategory={initialCategory}
+        />
       </div>
     </div>
   );
