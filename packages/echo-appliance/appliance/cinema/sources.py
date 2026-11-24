@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import socket
 import threading
 import time
-from typing import Any
-from urllib.parse import quote, unquote, urlparse, urlsplit
+from typing import Any, Callable, Iterator
+from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -22,6 +26,7 @@ from .parser import (
     SUBTITLE_EXTENSIONS,
     VIDEO_EXTENSIONS,
     parse_media_filename,
+    subtitle_lang_from_filename,
 )
 
 DEFAULT_TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
@@ -32,8 +37,26 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def validate_remote_url(raw_url: str) -> str:
-    """Validate HTTP/HTTPS remote media URL while blocking cloud metadata endpoints."""
+_BLOCKED_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata.goog", "169.254.169.254"})
+_TUN_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
+
+def _assert_ip_allowed(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    require_public: bool,
+    allow_tun_fake_ip: bool = False,
+) -> None:
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        raise ValueError("不支持链路本地或保留网段地址")
+    if require_public and (ip.is_private or ip.is_loopback or ip.is_reserved):
+        if allow_tun_fake_ip and isinstance(ip, ipaddress.IPv4Address) and ip in _TUN_FAKE_IP_NET:
+            return
+        raise ValueError("禁止访问内网或本地保留地址")
+
+
+def validate_remote_url(raw_url: str, *, require_public: bool = False) -> str:
+    """Validate HTTP/HTTPS remote media URL while blocking SSRF targets."""
     cleaned = (raw_url or "").strip()
     if not cleaned:
         raise ValueError("服务器地址不能为空")
@@ -44,18 +67,81 @@ def validate_remote_url(raw_url: str) -> str:
     if not host:
         raise ValueError("服务器地址缺少有效主机名")
 
-    if host in {"metadata.google.internal", "metadata.goog", "169.254.169.254"}:
+    if host in _BLOCKED_METADATA_HOSTS:
         raise ValueError("禁止访问云元数据服务地址")
+    if require_public and (host == "localhost" or host.endswith(".localhost")):
+        raise ValueError("禁止访问本地回环地址")
+
+    literal_ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
     try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
-            raise ValueError("不支持链路本地或保留网段地址")
-    except ValueError as exc:
-        # Hostnames fail ip_address parsing (expected); re-raise explicit policy errors.
-        if "不支持" in str(exc):
-            raise
+        literal_ip = ipaddress.ip_address(host)
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        _assert_ip_allowed(literal_ip, require_public=require_public)
+    else:
+        try:
+            addr_infos = socket.getaddrinfo(host, None)
+        except OSError:
+            addr_infos = []
+        for info in addr_infos:
+            sockaddr = info[4]
+            if not sockaddr:
+                continue
+            raw_ip = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(raw_ip)
+            except ValueError:
+                continue
+            _assert_ip_allowed(
+                resolved_ip,
+                require_public=require_public,
+                allow_tun_fake_ip=True,
+            )
 
     return cleaned.rstrip("/")
+
+
+def validate_httpx_redirect_response(resp: httpx.Response, *, require_public: bool = False) -> None:
+    """Reject HTTP 3xx redirects pointing to disallowed SSRF destinations."""
+    if 300 <= resp.status_code < 400:
+        loc = resp.headers.get("location")
+        if loc:
+            validate_remote_url(urljoin(str(resp.url), loc), require_public=require_public)
+
+
+def validate_response_history(resp: httpx.Response, *, require_public: bool = False) -> None:
+    """Validate every redirect hop and the final response URL against SSRF policy."""
+    for hist in getattr(resp, "history", []) or []:
+        validate_httpx_redirect_response(hist, require_public=require_public)
+    if getattr(resp, "url", None) is not None:
+        validate_remote_url(str(resp.url), require_public=require_public)
+
+
+def _parse_retry_after_seconds(header_val: str | None, *, cap: float = 3.0) -> float:
+    if not header_val:
+        return 0.5
+    try:
+        return max(0.05, min(cap, float(header_val.strip())))
+    except ValueError:
+        return 0.5
+
+
+async def http_get_respecting_429(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    max_retry_wait: float = 3.0,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Issue GET and perform a single bounded sleep + retry when upstream responds with HTTP 429."""
+    resp = await client.get(url, **kwargs)
+    if resp.status_code == 429:
+        delay = _parse_retry_after_seconds(resp.headers.get("Retry-After"), cap=max_retry_wait)
+        await asyncio.sleep(delay)
+        resp = await client.get(url, **kwargs)
+    return resp
 
 
 def normalize_cache_key(media_type: str, title: str, year: int | None = None, tmdb_id: str | None = None) -> str:
@@ -74,6 +160,9 @@ class CinemaStateStore:
     def __init__(self, state_path: Path) -> None:
         self.path = state_path
         self._lock = threading.RLock()
+        self._batch_depth = 0
+        self._batch_dirty = False
+        self._on_change_callbacks: list[Callable[[], None]] = []
         self._state: dict[str, Any] = {
             "sources": [],
             "scraper": {
@@ -142,11 +231,41 @@ class CinemaStateStore:
             except (OSError, json.JSONDecodeError):
                 pass
 
-    def _save(self) -> None:
+    def register_on_change(self, callback: Callable[[], None]) -> None:
+        """Register a listener notified synchronously on store state mutations."""
+        self._on_change_callbacks.append(callback)
+
+    def _notify_change(self) -> None:
+        for cb in list(self._on_change_callbacks):
+            cb()
+
+    @contextmanager
+    def batch_writes(self) -> Iterator[None]:
+        """Coalesce consecutive store writes inside the block into a single atomic disk flush."""
+        with self._lock:
+            self._batch_depth += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._batch_depth = max(0, self._batch_depth - 1)
+                if self._batch_depth == 0 and self._batch_dirty:
+                    self._flush_to_disk()
+
+    def _flush_to_disk(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self._state, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
+        self._batch_dirty = False
+
+    def _save(self, *, notify: bool = True) -> None:
+        if notify:
+            self._notify_change()
+        if self._batch_depth > 0:
+            self._batch_dirty = True
+            return
+        self._flush_to_disk()
 
     @staticmethod
     def redact_source(source: dict[str, Any]) -> dict[str, Any]:
@@ -229,16 +348,23 @@ class CinemaStateStore:
                         item["last_sync_at"] = last_sync_at
                     item["last_error"] = last_error
                     item["updated_at"] = _utc_now_iso()
-                    self._save()
+                    self._save(notify=False)
                     return
 
     def delete_source(self, source_id: str) -> bool:
         with self._lock:
             before = len(self._state["sources"])
+            removed_urls = [
+                str(item.get("url") or "").rstrip("/")
+                for item in self._state["sources"]
+                if item.get("id") == source_id and item.get("url")
+            ]
             self._state["sources"] = [item for item in self._state["sources"] if item.get("id") != source_id]
             if len(self._state["sources"]) == before:
                 return False
             self._save()
+            for rem_url in removed_urls:
+                invalidate_emby_auth_cache(base_url=rem_url)
             return True
 
     def get_scraper(self, *, redacted: bool = True) -> dict[str, Any]:
@@ -259,7 +385,7 @@ class CinemaStateStore:
             "last_error": cfg.get("last_error"),
         }
 
-    def update_scraper(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def update_scraper(self, payload: dict[str, Any], *, notify: bool = True) -> dict[str, Any]:
         with self._lock:
             cfg = self._state["scraper"]
             if "enabled" in payload:
@@ -281,7 +407,7 @@ class CinemaStateStore:
                 cfg["last_scrape_at"] = payload["last_scrape_at"]
             if "last_error" in payload:
                 cfg["last_error"] = payload["last_error"]
-            self._save()
+            self._save(notify=notify)
         return self.get_scraper(redacted=True)
 
     def get_cached_metadata(self, keys: list[str]) -> dict[str, Any] | None:
@@ -631,6 +757,29 @@ class CinemaStateStore:
 # ---------------------------------------------------------------------------
 
 
+_EMBY_AUTH_CACHE_TTL_SECONDS = 900.0
+_EMBY_AUTH_LOCK = threading.RLock()
+_EMBY_AUTH_CACHE: dict[tuple[str, str, str], tuple[str, str, dict[str, Any], float]] = {}
+
+
+def invalidate_emby_auth_cache(base_url: str | None = None) -> None:
+    """Clear cached Emby/Jellyfin tokens globally or for one ``base_url``."""
+    with _EMBY_AUTH_LOCK:
+        if base_url is None:
+            _EMBY_AUTH_CACHE.clear()
+            return
+        norm = base_url.rstrip("/")
+        for k in [key for key in _EMBY_AUTH_CACHE if key[0] == norm]:
+            _EMBY_AUTH_CACHE.pop(k, None)
+
+
+def _emby_auth_cache_key(source: dict[str, Any], base_url: str) -> tuple[str, str, str]:
+    user = str(source.get("username") or "").strip()
+    secret = str(source.get("api_key") or source.get("password") or "")
+    digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
+    return (base_url.rstrip("/"), user, digest)
+
+
 def _emby_headers(token: str = "") -> dict[str, str]:
     auth = 'MediaBrowser Client="EchoOS", Device="EchoTV", DeviceId="echo-tv-appliance", Version="1.0.0"'
     if token:
@@ -644,9 +793,19 @@ def _emby_headers(token: str = "") -> dict[str, str]:
 async def emby_authenticate(
     source: dict[str, Any],
     client: httpx.AsyncClient,
+    *,
+    force_refresh: bool = False,
 ) -> tuple[str, str, dict[str, Any]]:
-    """Authenticate against Emby/Jellyfin using API key or username/password."""
+    """Authenticate against Emby/Jellyfin using API key or username/password with 15-min TTL cache."""
     base_url = validate_remote_url(source["url"])
+    cache_key = _emby_auth_cache_key(source, base_url)
+    now = time.monotonic()
+    if not force_refresh:
+        with _EMBY_AUTH_LOCK:
+            cached = _EMBY_AUTH_CACHE.get(cache_key)
+            if cached and (now - cached[3]) < _EMBY_AUTH_CACHE_TTL_SECONDS:
+                return cached[0], cached[1], dict(cached[2])
+
     token = str(source.get("api_key") or "").strip()
     user_id = str(source.get("user_id") or "").strip()
     username = str(source.get("username") or "").strip()
@@ -674,7 +833,28 @@ async def emby_authenticate(
             if isinstance(users, list) and users:
                 user_id = str(users[0].get("Id") or "")
 
+    with _EMBY_AUTH_LOCK:
+        _EMBY_AUTH_CACHE[cache_key] = (token, user_id, dict(sys_info), time.monotonic())
     return token, user_id, sys_info
+
+
+async def emby_request_with_auth(
+    source: dict[str, Any],
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    json: dict[str, Any] | None = None,
+) -> tuple[httpx.Response, str]:
+    """Send an authenticated Emby/Jellyfin request, refreshing cached token once on HTTP 401."""
+    token, user_id, _ = await emby_authenticate(source, client)
+    resp = await client.request(method, url, headers=_emby_headers(token), params=params, json=json)
+    if resp.status_code == 401:
+        invalidate_emby_auth_cache(validate_remote_url(source["url"]))
+        token, user_id, _ = await emby_authenticate(source, client, force_refresh=True)
+        resp = await client.request(method, url, headers=_emby_headers(token), params=params, json=json)
+    return resp, user_id
 
 
 def _ticks_to_seconds(ticks: Any) -> int:
@@ -747,13 +927,15 @@ async def emby_fetch_catalog_items(
     """Fetch movies and series from Emby/Jellyfin into unified Cinema schema."""
     source_id = source["id"]
     base_url = validate_remote_url(source["url"])
-    token, user_id, _ = await emby_authenticate(source, client)
+    _, user_id, _ = await emby_authenticate(source, client)
     if not user_id:
         raise ValueError("未能从 Emby/Jellyfin 获取有效用户 ID")
 
-    resp = await client.get(
+    resp, user_id = await emby_request_with_auth(
+        source,
+        client,
+        "GET",
         f"{base_url}/Users/{quote(user_id)}/Items",
-        headers=_emby_headers(token),
         params={
             "IncludeItemTypes": "Movie,Series",
             "Recursive": "true",
@@ -842,10 +1024,12 @@ async def emby_fetch_series_episodes(
     """Fetch episodes for a remote Emby/Jellyfin series."""
     source_id = source["id"]
     base_url = validate_remote_url(source["url"])
-    token, user_id, _ = await emby_authenticate(source, client)
-    resp = await client.get(
+    _, user_id, _ = await emby_authenticate(source, client)
+    resp, _ = await emby_request_with_auth(
+        source,
+        client,
+        "GET",
         f"{base_url}/Shows/{quote(series_id)}/Episodes",
-        headers=_emby_headers(token),
         params={
             "UserId": user_id,
             "Fields": "Overview,RunTimeTicks,Path,MediaStreams,MediaSources,UserData,ImageTags",
@@ -898,15 +1082,21 @@ async def emby_report_progress(
 ) -> None:
     """Sync playback progress back to Emby/Jellyfin (best-effort)."""
     base_url = validate_remote_url(source["url"])
-    token, user_id, _ = await emby_authenticate(source, client)
-    headers = _emby_headers(token)
+    _, user_id, _ = await emby_authenticate(source, client)
     ticks = max(0, int(position_seconds * 10_000_000))
     if completed and user_id:
-        await client.post(f"{base_url}/Users/{quote(user_id)}/PlayedItems/{quote(item_id)}", headers=headers)
+        await emby_request_with_auth(
+            source,
+            client,
+            "POST",
+            f"{base_url}/Users/{quote(user_id)}/PlayedItems/{quote(item_id)}",
+        )
     else:
-        await client.post(
+        await emby_request_with_auth(
+            source,
+            client,
+            "POST",
             f"{base_url}/Sessions/Playing/Progress",
-            headers=headers,
             json={"ItemId": item_id, "PositionTicks": ticks},
         )
 
@@ -931,6 +1121,9 @@ def _join_webdav_url(base_url: str, rel_path: str) -> str:
 
 
 def _parse_propfind_xml(xml_text: str, request_url: str) -> list[dict[str, Any]]:
+    lower_xml = (xml_text or "").lower()
+    if "<!doctype" in lower_xml or "<!entity" in lower_xml:
+        raise ValueError("不安全的 WebDAV XML（禁止 DOCTYPE / ENTITY 声明）")
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
@@ -977,6 +1170,7 @@ async def webdav_crawl_items(
     max_depth: int = 3,
     max_dirs: int = 60,
     max_items: int = 300,
+    ffmpeg_available: bool = False,
 ) -> list[dict[str, Any]]:
     """Breadth-first scan of a WebDAV/Alist root discovering videos and adjacent sidecars."""
     source_id = source["id"]
@@ -1046,10 +1240,11 @@ async def webdav_crawl_items(
                     continue
                 sub_stem = PurePosixPath(sub["name"]).stem.lower()
                 if sub_stem == stem_lower or sub_stem.startswith(stem_lower + "."):
+                    sub_lang, _ = subtitle_lang_from_filename(sub["name"], PurePosixPath(f["name"]).stem)
                     subtitles.append(
                         {
                             "id": f"webdav:{source_id}:sub:{sub['rel_path']}",
-                            "lang": "zh",
+                            "lang": sub_lang,
                             "label": sub["name"],
                             "format": "vtt",
                             "url": f"/api/appliance/cinema/subtitles?source_id={quote(source_id)}&path={quote(sub['rel_path'])}",
@@ -1076,6 +1271,11 @@ async def webdav_crawl_items(
                         else None
                     ),
                     "stream_url": f"/api/appliance/cinema/proxy/stream/{quote(source_id)}?path={quote(rel_path)}",
+                    "fallback_stream_url": (
+                        f"/api/appliance/cinema/proxy/remux/{quote(source_id)}?path={quote(rel_path)}"
+                        if ffmpeg_available
+                        else None
+                    ),
                     "subtitles": subtitles,
                 }
             )
@@ -1152,7 +1352,8 @@ async def scrape_tmdb_metadata(
         params: dict[str, Any] = {**auth_params, "query": title, "language": language}
         if year:
             params["first_air_date_year" if kind == "tv" else "year"] = str(year)
-        search_resp = await client.get(
+        search_resp = await http_get_respecting_429(
+            client,
             f"{DEFAULT_TMDB_API_BASE}/search/{kind}",
             params=params,
             headers=auth_headers,
@@ -1162,7 +1363,8 @@ async def scrape_tmdb_metadata(
         if not candidates and year:
             params.pop("year", None)
             params.pop("first_air_date_year", None)
-            search_resp = await client.get(
+            search_resp = await http_get_respecting_429(
+                client,
                 f"{DEFAULT_TMDB_API_BASE}/search/{kind}",
                 params=params,
                 headers=auth_headers,
@@ -1175,7 +1377,8 @@ async def scrape_tmdb_metadata(
         if not resolved_id:
             return None
 
-    detail_resp = await client.get(
+    detail_resp = await http_get_respecting_429(
+        client,
         f"{DEFAULT_TMDB_API_BASE}/{kind}/{quote(resolved_id)}",
         params={**auth_params, "language": language, "append_to_response": "credits"},
         headers=auth_headers,

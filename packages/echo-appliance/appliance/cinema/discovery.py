@@ -167,7 +167,7 @@ async def _probe_plex(host: str, port: int, client: httpx.AsyncClient) -> dict[s
     return {
         "id": f"disc:plex:{base}",
         "plugin_id": "plex",
-        "kind": "webdav",
+        "kind": "plex",
         "name": f"Plex Media Server ({host})",
         "url": base,
         "base_path": "/",

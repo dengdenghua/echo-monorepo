@@ -228,6 +228,27 @@ def rewrite_m3u8_playlist(content: str, *, base_url: str, source_id: str) -> str
     return "\n".join(rewritten)
 
 
+def extract_m3u8_target_urls(content: str, *, base_url: str) -> list[str]:
+    """Extract resolved HTTP(S) segment, variant, and key URIs referenced by an M3U8 playlist."""
+    urls: list[str] = []
+    for raw_line in (content or "").splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            upper = stripped.upper()
+            if any(upper.startswith(prefix) for prefix in _HLS_REWRITE_PREFIXES) and 'URI="' in stripped:
+                for m in _EXT_TAG_URI_RE.finditer(raw_line):
+                    safe_uri = _safe_http_url(urljoin(base_url, m.group(1).strip()))
+                    if safe_uri:
+                        urls.append(safe_uri)
+            continue
+        safe_uri = _safe_http_url(urljoin(base_url, stripped))
+        if safe_uri:
+            urls.append(safe_uri)
+    return urls
+
+
 async def iptv_test_connection(
     source: dict[str, Any],
     client: httpx.AsyncClient,
@@ -477,7 +498,8 @@ async def stremio_fetch_catalog_items(
                         for c in (meta.get("cast") or [])[:8]
                         if c
                     ],
-                    "tmdb_id": meta_id if meta_id.startswith("tt") else None,
+                    "imdb_id": str(meta.get("imdb_id") or (meta_id if meta_id.startswith("tt") else "") or "").strip() or None,
+                    "tmdb_id": str(meta.get("tmdb_id") or "").strip() or None,
                     "badges": ["Stremio 插件"],
                     "poster_url": poster,
                     "backdrop_url": backdrop,
@@ -544,6 +566,7 @@ async def stremio_fetch_meta(
         "backdrop_url": _safe_http_url(meta.get("background")),
         "year": _parse_year(meta.get("releaseInfo") or meta.get("year")),
         "rating": _parse_rating(meta.get("imdbRating")),
+        "imdb_id": str(meta.get("imdb_id") or (item_id if item_id.startswith("tt") else "") or "").strip() or None,
         "genres": [str(g) for g in (meta.get("genres") or []) if g],
         "episodes": episodes,
     }

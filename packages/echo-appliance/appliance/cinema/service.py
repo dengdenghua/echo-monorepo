@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import datetime, timezone
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import threading
 import time
 from typing import Any, Iterable
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 
@@ -41,6 +43,8 @@ from .sources import (
     emby_fetch_series_episodes,
     emby_report_progress,
     normalize_cache_key,
+    validate_httpx_redirect_response,
+    validate_remote_url,
     webdav_crawl_items,
 )
 
@@ -48,6 +52,7 @@ _IGNORED_DIR_NAMES = frozenset({"@eadir", "#recycle", ".trashes", ".git", "__pyc
 _MAX_LOCAL_SCAN_ITEMS = 600
 _NEGATIVE_SCRAPE_TTL_SECONDS = 600.0
 _MAX_AUTO_SCRAPE_ITEMS = 30
+_CATALOG_CACHE_TTL_SECONDS = 30.0
 
 
 def _tmdb_image_url(image_base: str, path: str | None, size: str) -> str | None:
@@ -84,6 +89,11 @@ class CinemaLibraryService:
         self._external_client = http_client
         self.art_cache = CinemaArtCache(store.path.parent / "art_cache")
         self._negative_cache: dict[str, float] = {}
+        self._cache_lock = threading.RLock()
+        self._catalog_cache: dict[tuple[str, bool], tuple[float, dict[str, Any]]] = {}
+        self._iptv_allowed_urls: dict[str, set[str]] = {}
+        self._iptv_allowed_hosts: dict[str, set[str]] = {}
+        self.store.register_on_change(self._invalidate_catalog_cache)
         self._auto_scrape_task: asyncio.Task[Any] | None = None
         self._scrape_status: dict[str, Any] = {
             "running": False,
@@ -96,14 +106,60 @@ class CinemaLibraryService:
             "last_error": None,
         }
 
+    def _invalidate_catalog_cache(self) -> None:
+        with self._cache_lock:
+            self._catalog_cache.clear()
+
+    def register_iptv_allowed_targets(self, source_id: str, target_urls: Iterable[str]) -> None:
+        """Record upstream stream/playlist hosts & URLs discovered from a trusted IPTV source."""
+        with self._cache_lock:
+            urls_set = self._iptv_allowed_urls.setdefault(source_id, set())
+            hosts_set = self._iptv_allowed_hosts.setdefault(source_id, set())
+            for raw in target_urls:
+                cleaned = (raw or "").strip()
+                if not cleaned:
+                    continue
+                urls_set.add(cleaned)
+                host = (urlparse(cleaned).hostname or "").strip().lower()
+                if host:
+                    hosts_set.add(host)
+
+    def is_iptv_url_allowed(self, source: dict[str, Any], target_url: str) -> bool:
+        """Verify ``target_url`` matches the configured IPTV source host or a discovered playlist/HLS host."""
+        source_id = str(source.get("id") or "")
+        cleaned = validate_remote_url(target_url)
+        target_host = (urlparse(cleaned).hostname or "").strip().lower()
+        src_host = (urlparse(str(source.get("url") or "")).hostname or "").strip().lower()
+        if src_host and target_host == src_host:
+            return True
+        with self._cache_lock:
+            if cleaned in self._iptv_allowed_urls.get(source_id, ()):
+                return True
+            if target_host and target_host in self._iptv_allowed_hosts.get(source_id, ()):
+                return True
+        return False
+
     def get_scrape_status(self) -> dict[str, Any]:
         """Return current background/manual scrape progress snapshot."""
         return dict(self._scrape_status)
 
-    def _create_client(self, *, timeout: float = 12.0) -> httpx.AsyncClient:
+    def _create_client(
+        self,
+        *,
+        timeout: float | None = 12.0,
+        require_public_redirects: bool = False,
+    ) -> httpx.AsyncClient:
         if self._external_client is not None:
             return self._external_client
-        return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+
+        async def _check_redirect(resp: httpx.Response) -> None:
+            validate_httpx_redirect_response(resp, require_public=require_public_redirects)
+
+        return httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+            event_hooks={"response": [_check_redirect]},
+        )
 
     @property
     def owns_client(self) -> bool:
@@ -446,6 +502,15 @@ class CinemaLibraryService:
         auto_scrape: bool = True,
     ) -> dict[str, Any]:
         """Build unified Cinema catalog across local NAS and enabled remote sources."""
+        cache_key = (actor_id or "default", bool(refresh_remote))
+        now_mono = time.monotonic()
+        with self._cache_lock:
+            cached = self._catalog_cache.get(cache_key)
+            if cached and (now_mono - cached[0]) < _CATALOG_CACHE_TTL_SECONDS:
+                snapshot = copy.deepcopy(cached[1])
+                snapshot["scrape_status"] = self.get_scrape_status()
+                return snapshot
+
         scraper_cfg = self.store.get_scraper(redacted=False)
         scraper_public = self.store.get_scraper(redacted=True)
         local_raw = await asyncio.to_thread(self.scan_local_items, can_read)
@@ -459,56 +524,65 @@ class CinemaLibraryService:
         ffmpeg_ok = self.ffmpeg_available()
 
         if refresh_remote:
-            client = self._create_client()
-            try:
-                for src in sources_raw:
-                    if not src.get("enabled", True):
-                        continue
-                    try:
-                        if src["kind"] in {"emby", "jellyfin"}:
-                            fetched, uid = await emby_fetch_catalog_items(src, client)
-                            emby_items.extend(fetched)
+            enabled_sources = [src for src in sources_raw if src.get("enabled", True)]
+            if enabled_sources:
+                client = self._create_client()
+                try:
+                    async def _fetch_source(src: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]], str | None, str | None]:
+                        kind = src["kind"]
+                        sid = src["id"]
+                        try:
+                            if kind in {"emby", "jellyfin"}:
+                                fetched, uid = await emby_fetch_catalog_items(src, client)
+                                return sid, kind, fetched, uid, None
+                            if kind == "webdav":
+                                fetched_wd = await webdav_crawl_items(src, client, ffmpeg_available=ffmpeg_ok)
+                                return sid, kind, fetched_wd, None, None
+                            if kind == "iptv":
+                                fetched_iptv = await iptv_fetch_catalog_items(src, client, ffmpeg_available=ffmpeg_ok)
+                                allowed_targets: list[str] = []
+                                for row in fetched_iptv:
+                                    surl = str(row.get("stream_url") or "")
+                                    qs = parse_qs(urlparse(surl).query)
+                                    allowed_targets.extend(qs.get("url") or [])
+                                self.register_iptv_allowed_targets(sid, allowed_targets)
+                                return sid, kind, fetched_iptv, None, None
+                            if kind == "stremio":
+                                fetched_stremio = await stremio_fetch_catalog_items(src, client)
+                                return sid, kind, fetched_stremio, None, None
+                            return sid, kind, [], None, None
+                        except Exception as exc:  # noqa: BLE001
+                            return sid, kind, [], None, str(exc)
+
+                    fetched_batches = await asyncio.gather(
+                        *(_fetch_source(src) for src in enabled_sources),
+                        return_exceptions=True,
+                    )
+                    sync_now = datetime.now(timezone.utc).isoformat()
+                    with self.store.batch_writes():
+                        for entry in fetched_batches:
+                            if isinstance(entry, Exception):
+                                continue
+                            sid, kind, items_batch, uid, err_msg = entry
+                            if err_msg is not None:
+                                self.store.update_source_status(sid, last_error=err_msg)
+                                continue
                             sources_connected += 1
-                            self.store.update_source_status(
-                                src["id"],
-                                user_id=uid,
-                                last_sync_at=datetime.now(timezone.utc).isoformat(),
-                                last_error=None,
-                            )
-                        elif src["kind"] == "webdav":
-                            fetched_wd = await webdav_crawl_items(src, client)
-                            webdav_raw.extend(fetched_wd)
-                            sources_connected += 1
-                            self.store.update_source_status(
-                                src["id"],
-                                last_sync_at=datetime.now(timezone.utc).isoformat(),
-                                last_error=None,
-                            )
-                        elif src["kind"] == "iptv":
-                            fetched_iptv = await iptv_fetch_catalog_items(
-                                src, client, ffmpeg_available=ffmpeg_ok
-                            )
-                            iptv_items.extend(fetched_iptv)
-                            sources_connected += 1
-                            self.store.update_source_status(
-                                src["id"],
-                                last_sync_at=datetime.now(timezone.utc).isoformat(),
-                                last_error=None,
-                            )
-                        elif src["kind"] == "stremio":
-                            fetched_stremio = await stremio_fetch_catalog_items(src, client)
-                            stremio_items.extend(fetched_stremio)
-                            sources_connected += 1
-                            self.store.update_source_status(
-                                src["id"],
-                                last_sync_at=datetime.now(timezone.utc).isoformat(),
-                                last_error=None,
-                            )
-                    except Exception as exc:  # noqa: BLE001
-                        self.store.update_source_status(src["id"], last_error=str(exc))
-            finally:
-                if self.owns_client:
-                    await client.aclose()
+                            if kind in {"emby", "jellyfin"}:
+                                emby_items.extend(items_batch)
+                                self.store.update_source_status(sid, user_id=uid, last_sync_at=sync_now, last_error=None)
+                            elif kind == "webdav":
+                                webdav_raw.extend(items_batch)
+                                self.store.update_source_status(sid, last_sync_at=sync_now, last_error=None)
+                            elif kind == "iptv":
+                                iptv_items.extend(items_batch)
+                                self.store.update_source_status(sid, last_sync_at=sync_now, last_error=None)
+                            elif kind == "stremio":
+                                stremio_items.extend(items_batch)
+                                self.store.update_source_status(sid, last_sync_at=sync_now, last_error=None)
+                finally:
+                    if self.owns_client:
+                        await client.aclose()
 
         combined = (
             self._assemble_file_entries(local_raw + webdav_raw, scraper_cfg)
@@ -613,7 +687,7 @@ class CinemaLibraryService:
         if auto_scrape and refresh_remote:
             self.schedule_auto_scrape(combined)
 
-        return {
+        result = {
             "items": combined,
             "continue_watching": continue_watching[:12],
             "stats": {
@@ -634,6 +708,9 @@ class CinemaLibraryService:
             "watchlist": self.store.list_watchlist(),
             "scrape_status": self.get_scrape_status(),
         }
+        with self._cache_lock:
+            self._catalog_cache[cache_key] = (time.monotonic(), copy.deepcopy(result))
+        return result
 
     def list_enabled_channels(self) -> list[dict[str, Any]]:
         """Return currently enabled built-in and custom streaming channel plugins."""
@@ -783,7 +860,7 @@ class CinemaLibraryService:
                     "last_error": None,
                 }
             )
-            sem = asyncio.Semaphore(3)
+            sem = asyncio.Semaphore(4)
             client = self._create_client(timeout=12.0)
             try:
                 async def _process(item: dict[str, Any]) -> None:
@@ -808,17 +885,18 @@ class CinemaLibraryService:
                                 client=client,
                             )
                             if res:
-                                self.store.put_cached_metadata(key, res)
-                                if res.get("tmdb_id"):
-                                    self.store.put_cached_metadata(
-                                        normalize_cache_key(
-                                            item["media_type"],
-                                            item["title"],
-                                            item.get("year"),
-                                            res["tmdb_id"],
-                                        ),
-                                        res,
-                                    )
+                                with self.store.batch_writes():
+                                    self.store.put_cached_metadata(key, res)
+                                    if res.get("tmdb_id"):
+                                        self.store.put_cached_metadata(
+                                            normalize_cache_key(
+                                                item["media_type"],
+                                                item["title"],
+                                                item.get("year"),
+                                                res["tmdb_id"],
+                                            ),
+                                            res,
+                                        )
                                 await self._prewarm_poster(res, client)
                                 self._scrape_status["scraped"] += 1
                             else:
@@ -830,7 +908,8 @@ class CinemaLibraryService:
                         finally:
                             self._scrape_status["processed"] += 1
 
-                await asyncio.gather(*(_process(it) for it in targets), return_exceptions=True)
+                with self.store.batch_writes():
+                    await asyncio.gather(*(_process(it) for it in targets), return_exceptions=True)
             except asyncio.CancelledError:
                 pass
             finally:
@@ -845,7 +924,8 @@ class CinemaLibraryService:
                         {
                             "last_scrape_at": now_iso,
                             "last_error": self._scrape_status.get("last_error"),
-                        }
+                        },
+                        notify=False,
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -904,66 +984,77 @@ class CinemaLibraryService:
             }
         )
 
+        sem = asyncio.Semaphore(4)
+        scrape_jobs: list[tuple[dict[str, Any], str]] = []
+        for item in items:
+            if item.get("source_kind") in {"plugin", "iptv", "stremio"} and not item_id:
+                skipped += 1
+                self._scrape_status["processed"] += 1
+                continue
+            if not item.get("structured") and not item_id:
+                skipped += 1
+                self._scrape_status["processed"] += 1
+                continue
+            key = normalize_cache_key(
+                item["media_type"],
+                item["title"],
+                item.get("year"),
+                item.get("tmdb_id"),
+            )
+            if key in seen_keys:
+                skipped += 1
+                self._scrape_status["processed"] += 1
+                continue
+            seen_keys.add(key)
+            if not force and self.store.get_cached_metadata([key]) is not None:
+                skipped += 1
+                self._scrape_status["processed"] += 1
+                continue
+            scrape_jobs.append((item, key))
+
         client = self._create_client()
         try:
-            for item in items:
-                if item.get("source_kind") in {"plugin", "iptv", "stremio"} and not item_id:
-                    skipped += 1
-                    self._scrape_status["processed"] += 1
-                    continue
-                if not item.get("structured") and not item_id:
-                    skipped += 1
-                    self._scrape_status["processed"] += 1
-                    continue
-                key = normalize_cache_key(
-                    item["media_type"],
-                    item["title"],
-                    item.get("year"),
-                    item.get("tmdb_id"),
-                )
-                if key in seen_keys:
-                    skipped += 1
-                    self._scrape_status["processed"] += 1
-                    continue
-                seen_keys.add(key)
-                if not force and self.store.get_cached_metadata([key]) is not None:
-                    skipped += 1
-                    self._scrape_status["processed"] += 1
-                    continue
-                self._scrape_status["current_title"] = item["title"]
-                try:
-                    result = await scrape_unified_metadata(
-                        item["title"],
-                        item.get("year"),
-                        item["media_type"],
-                        original_title=item.get("original_title"),
-                        tmdb_id=item.get("tmdb_id"),
-                        imdb_id=item.get("imdb_id"),
-                        scraper_cfg=scraper_cfg,
-                        plugin_states=plugin_states,
-                        client=client,
-                    )
-                    if result:
-                        self.store.put_cached_metadata(key, result)
-                        if item_id:
-                            self.store.put_cached_metadata(f"item:{item_id}", result)
-                        if result.get("tmdb_id"):
-                            id_key = normalize_cache_key(
-                                item["media_type"], item["title"], item.get("year"), result["tmdb_id"]
-                            )
-                            self.store.put_cached_metadata(id_key, result)
-                        await self._prewarm_poster(result, client)
-                        scraped += 1
-                        self._scrape_status["scraped"] = scraped
-                    else:
-                        skipped += 1
-                except Exception as exc:  # noqa: BLE001
-                    failed += 1
-                    last_error = str(exc)
-                    self._scrape_status["failed"] = failed
-                    self._scrape_status["last_error"] = last_error
-                finally:
-                    self._scrape_status["processed"] += 1
+            async def _run_job(item: dict[str, Any], key: str) -> None:
+                nonlocal scraped, skipped, failed, last_error
+                async with sem:
+                    self._scrape_status["current_title"] = item["title"]
+                    try:
+                        result = await scrape_unified_metadata(
+                            item["title"],
+                            item.get("year"),
+                            item["media_type"],
+                            original_title=item.get("original_title"),
+                            tmdb_id=item.get("tmdb_id"),
+                            imdb_id=item.get("imdb_id"),
+                            scraper_cfg=scraper_cfg,
+                            plugin_states=plugin_states,
+                            client=client,
+                        )
+                        if result:
+                            with self.store.batch_writes():
+                                self.store.put_cached_metadata(key, result)
+                                if item_id:
+                                    self.store.put_cached_metadata(f"item:{item_id}", result)
+                                if result.get("tmdb_id"):
+                                    id_key = normalize_cache_key(
+                                        item["media_type"], item["title"], item.get("year"), result["tmdb_id"]
+                                    )
+                                    self.store.put_cached_metadata(id_key, result)
+                            await self._prewarm_poster(result, client)
+                            scraped += 1
+                            self._scrape_status["scraped"] = scraped
+                        else:
+                            skipped += 1
+                    except Exception as exc:  # noqa: BLE001
+                        failed += 1
+                        last_error = str(exc)
+                        self._scrape_status["failed"] = failed
+                        self._scrape_status["last_error"] = last_error
+                    finally:
+                        self._scrape_status["processed"] += 1
+
+            with self.store.batch_writes():
+                await asyncio.gather(*(_run_job(it, key) for it, key in scrape_jobs), return_exceptions=True)
         finally:
             if self.owns_client:
                 await client.aclose()

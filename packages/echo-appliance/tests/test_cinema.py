@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import os
 from pathlib import Path
+import socket
+import time
 from types import SimpleNamespace
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 
 from appliance.cinema import (
     CinemaLibraryService,
@@ -1238,3 +1243,201 @@ def test_community_custom_plugin_studio_share_import_stars_and_artwork(tmp_path:
     assert deleted.status_code == 200
     assert all(ch["id"] != custom_id for ch in deleted.json()["channels"])
     assert all(p["id"] != custom_id for p in deleted.json()["plugins"])
+
+
+def test_ssrf_dns_redirect_and_iptv_allowlist_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for blocked in (
+        "http://127.0.0.1/secret",
+        "http://localhost/admin",
+        "http://192.168.1.10/nas",
+        "http://10.0.0.5/internal",
+        "http://169.254.169.254/latest",
+    ):
+        with pytest.raises(ValueError):
+            validate_remote_url(blocked, require_public=True)
+
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host: str, port: object, *args: object, **kwargs: object):
+        if host == "rebind.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+        return orig_getaddrinfo(host, port, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(ValueError):
+        validate_remote_url("https://rebind.example.test/poster.jpg", require_public=True)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = (request.url.host or "").lower()
+        if host == "redir.example.test":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
+        if host == "iptv.example.test":
+            if request.url.path == "/list.m3u":
+                return httpx.Response(200, text="#EXTM3U\n#EXTINF:-1,CH1\nhttps://iptv.example.test/live/ch1.m3u8\n")
+            if request.url.path == "/live/ch1.m3u8":
+                return httpx.Response(200, text="#EXTM3U\n#EXTINF:5,\nseg0.ts\n", headers={"Content-Type": "application/vnd.apple.mpegurl"})
+        return httpx.Response(404)
+
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(
+        store=store,
+        nas_root=None,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    app = FastAPI()
+    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    client = TestClient(app)
+
+    redir_resp = client.get("/api/appliance/cinema/art-proxy", params={"url": "https://redir.example.test/img.jpg"})
+    assert redir_resp.status_code == 400
+
+    src_resp = client.post(
+        "/api/appliance/cinema/sources",
+        json={"name": "IPTV", "kind": "iptv", "url": "https://iptv.example.test/list.m3u", "verify": False},
+    )
+    assert src_resp.status_code == 200
+    sid = src_resp.json()["source"]["id"]
+
+    ok_proxy = client.get(f"/api/appliance/cinema/proxy/iptv/{sid}", params={"url": "https://iptv.example.test/live/ch1.m3u8"})
+    assert ok_proxy.status_code == 200
+    bad_proxy = client.get(f"/api/appliance/cinema/proxy/iptv/{sid}", params={"url": "http://10.0.0.1/secret"})
+    assert bad_proxy.status_code == 400
+
+
+def test_art_cache_lru_eviction_and_subtitle_hardening(tmp_path: Path) -> None:
+    from appliance.cinema.scraper import CinemaArtCache
+
+    cache = CinemaArtCache(tmp_path / "art", max_entries=2, max_total_bytes=20)
+    u1, u2, u3 = "https://img.example.test/1.jpg", "https://img.example.test/2.jpg", "https://img.example.test/3.jpg"
+    cache.put_cached(u1, b"12345678", "image/jpeg")
+    cache.put_cached(u2, b"abcdefgh", "image/jpeg")
+    os.utime(cache._entry_paths(u1)[0], (100.0, 100.0))
+    os.utime(cache._entry_paths(u2)[0], (200.0, 200.0))
+    assert cache.get_cached(u1) is not None  # refreshes u1 mtime to current time
+    cache.put_cached(u3, b"zzzzzzzz", "image/jpeg")
+    assert cache.get_cached(u1) is not None
+    assert cache.get_cached(u2) is None
+    assert cache.get_cached(u3) is not None
+
+    srt = "1\n0:01:02,50 --> 0:01:05,5\n{\\an8}Alpha --> Beta\n".encode("utf-8")
+    vtt = convert_subtitle_to_webvtt(srt, ".srt")
+    assert "00:01:02.500 --> 00:01:05.500" in vtt
+    assert "Alpha --> Beta" in vtt
+    assert "\\an8" not in vtt
+
+    with pytest.raises(ValueError):
+        convert_subtitle_to_webvtt(b"x" * (4 * 1024 * 1024 + 1), ".srt")
+
+
+def test_webdav_xxe_lang_stremio_imdb_and_plex_discovery(tmp_path: Path) -> None:
+    from appliance.cinema.discovery import _probe_plex
+    from appliance.cinema.open_protocols import stremio_fetch_catalog_items
+    from appliance.cinema.sources import _parse_propfind_xml, webdav_crawl_items
+
+    with pytest.raises(ValueError):
+        _parse_propfind_xml('<?xml version="1.0"?><!DOCTYPE foo><D:multistatus xmlns:D="DAV:"/>', "http://wd.local/")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = (request.url.host or "").lower()
+        if host == "wd.local":
+            xml = """<?xml version="1.0" encoding="utf-8"?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response><D:href>/Movies/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>
+              <D:response><D:href>/Movies/Arrival.2016.4K.mkv</D:href><D:propstat><D:prop><D:displayname>Arrival.2016.4K.mkv</D:displayname></D:prop></D:propstat></D:response>
+              <D:response><D:href>/Movies/Arrival.2016.4K.en.srt</D:href><D:propstat><D:prop><D:displayname>Arrival.2016.4K.en.srt</D:displayname></D:prop></D:propstat></D:response>
+            </D:multistatus>"""
+            return httpx.Response(207, text=xml)
+        if host == "stremio.local":
+            if request.url.path == "/manifest.json":
+                return httpx.Response(200, json={"id": "demo", "name": "Demo", "catalogs": [{"type": "movie", "id": "top"}]})
+            if request.url.path == "/catalog/movie/top.json":
+                return httpx.Response(200, json={"metas": [{"id": "tt2543164", "type": "movie", "name": "Arrival"}]})
+        if host == "plex.local":
+            return httpx.Response(200, text='<MediaContainer machineIdentifier="plex-1" />')
+        return httpx.Response(404)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            wd_items = await webdav_crawl_items(
+                {"id": "wd1", "name": "WD", "kind": "webdav", "url": "http://wd.local", "base_path": "/Movies"},
+                client,
+                ffmpeg_available=True,
+            )
+            assert len(wd_items) == 1
+            assert wd_items[0]["subtitles"][0]["lang"] == "en"
+            assert wd_items[0]["fallback_stream_url"].startswith("/api/appliance/cinema/proxy/remux/wd1?")
+
+            st_items = await stremio_fetch_catalog_items(
+                {"id": "st1", "name": "ST", "kind": "stremio", "url": "http://stremio.local/manifest.json"},
+                client,
+            )
+            assert st_items[0]["imdb_id"] == "tt2543164"
+            assert st_items[0]["tmdb_id"] is None
+
+            plex_info = await _probe_plex("plex.local", 32400, client)
+            assert plex_info is not None and plex_info["kind"] == "plex"
+
+    asyncio.run(_run())
+
+
+def test_catalog_cache_invalidation_and_emby_auth_cache_401_retry(tmp_path: Path) -> None:
+    from appliance.cinema.sources import emby_fetch_catalog_items, invalidate_emby_auth_cache
+
+    invalidate_emby_auth_cache()
+    auth_calls = 0
+    items_calls = 0
+    current_token = "tok-v1"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal auth_calls, items_calls, current_token
+        path = request.url.path
+        if path == "/Users/AuthenticateByName":
+            auth_calls += 1
+            return httpx.Response(200, json={"AccessToken": current_token, "User": {"Id": "u1"}})
+        if path == "/System/Info":
+            return httpx.Response(200, json={"ServerName": "MockEmby"})
+        if path == "/Users/u1/Items":
+            if request.headers.get("X-Emby-Token") != current_token:
+                return httpx.Response(401)
+            items_calls += 1
+            return httpx.Response(200, json={"Items": [{"Id": "m1", "Name": "TestFilm", "Type": "Movie", "ProductionYear": 2024}]})
+        return httpx.Response(404)
+
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(
+        store=store,
+        nas_root=None,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    app = FastAPI()
+    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    client = TestClient(app)
+
+    src_resp = client.post(
+        "/api/appliance/cinema/sources",
+        json={"name": "Emby", "kind": "emby", "url": "http://emby-cache.local:8096", "username": "u", "password": "p", "verify": True},
+    )
+    assert src_resp.status_code == 200
+    auth_after_add = auth_calls
+    items_before = items_calls
+
+    assert client.get("/api/appliance/cinema/catalog").status_code == 200
+    assert client.get("/api/appliance/cinema/catalog").status_code == 200
+    assert items_calls == items_before + 1  # second call served from 30s catalog cache
+    assert auth_calls == auth_after_add   # reused cached Emby auth token
+
+    # Mutation invalidates catalog cache immediately
+    client.post("/api/appliance/cinema/item-state", json={"item_id": f"remote:{src_resp.json()['source']['id']}:m1", "favorite": True})
+    assert client.get("/api/appliance/cinema/catalog").status_code == 200
+    assert items_calls == items_before + 2
+
+    # Simulate upstream token rotation returning 401 -> emby_fetch_catalog_items invalidates cache & retries once
+    current_token = "tok-v2"
+    raw_src = store.get_source(src_resp.json()["source"]["id"])
+    assert raw_src is not None
+    fetched, _ = asyncio.run(emby_fetch_catalog_items(raw_src, service._create_client()))
+    assert len(fetched) == 1
+    assert auth_calls == auth_after_add + 1

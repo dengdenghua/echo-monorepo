@@ -24,6 +24,7 @@ from .open_protocols import (
     build_demo_stremio_manifest,
     build_demo_stremio_meta,
     build_demo_stremio_streams,
+    extract_m3u8_target_urls,
     iptv_test_connection,
     render_demo_iptv_m3u,
     rewrite_m3u8_playlist,
@@ -48,6 +49,7 @@ from .sources import (
     _webdav_auth,
     emby_authenticate,
     emby_fetch_series_episodes,
+    invalidate_emby_auth_cache,
     jellyfin_quick_connect_initiate,
     jellyfin_quick_connect_poll,
     test_tmdb_api_key,
@@ -216,6 +218,7 @@ def create_cinema_router(
     router = APIRouter(prefix="/api/appliance/cinema", tags=["appliance-cinema"])
     require_auth = authenticator.dependency()
     require_operator = authenticator.operator_dependency()
+    ffmpeg_semaphore = asyncio.Semaphore(3)
 
     async def access_scope(actor: str = Depends(require_auth)) -> DataAccessScope:
         if data_access is None:
@@ -461,11 +464,11 @@ def create_cinema_router(
     ) -> Response:
         _ = actor
         try:
-            validated = validate_remote_url(url)
+            validated = validate_remote_url(url, require_public=True)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-        client = service._create_client(timeout=10.0)
+        client = service._create_client(timeout=10.0, require_public_redirects=True)
         try:
             data, mime = await service.art_cache.fetch_or_get(validated, client=client)
             return Response(
@@ -473,7 +476,23 @@ def create_cinema_router(
                 media_type=mime,
                 headers={"Cache-Control": "private, max-age=604800"},
             )
-        except (ValueError, httpx.HTTPError) as exc:
+        except ValueError as exc:
+            msg = str(exc)
+            if "禁止" in msg or "不支持" in msg:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg) from exc
+            if fallback_slug:
+                svg = render_open_cinema_artwork_svg(fallback_slug, kind)
+                if svg:
+                    return Response(
+                        content=svg.encode("utf-8"),
+                        media_type="image/svg+xml; charset=utf-8",
+                        headers={"Cache-Control": "private, max-age=300"},
+                    )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"拉取远程海报失败: {exc}",
+            ) from exc
+        except httpx.HTTPError as exc:
             if fallback_slug:
                 svg = render_open_cinema_artwork_svg(fallback_slug, kind)
                 if svg:
@@ -563,7 +582,10 @@ def create_cinema_router(
             target = _require_local_path(scope, path)
             raw_bytes = await run_in_threadpool(target.read_bytes)
 
-        vtt = convert_subtitle_to_webvtt(raw_bytes, ext)
+        try:
+            vtt = convert_subtitle_to_webvtt(raw_bytes, ext)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return Response(
             content=vtt.encode("utf-8"),
             media_type="text/vtt; charset=utf-8",
@@ -589,6 +611,11 @@ def create_cinema_router(
             headers = _emby_headers(token)
             vtt_url = f"{base_url}/Videos/{quote(item_id)}/{quote(media_source_id)}/Subtitles/{index}/0/Stream.vtt"
             resp = await client.get(vtt_url, headers=headers)
+            if resp.status_code == 401:
+                invalidate_emby_auth_cache(base_url)
+                token, _, _ = await emby_authenticate(source, client, force_refresh=True)
+                headers = _emby_headers(token)
+                resp = await client.get(vtt_url, headers=headers)
             if resp.is_success:
                 vtt_text = convert_subtitle_to_webvtt(resp.content, "vtt")
             else:
@@ -596,6 +623,8 @@ def create_cinema_router(
                 srt_resp = await client.get(srt_url, headers=headers)
                 srt_resp.raise_for_status()
                 vtt_text = convert_subtitle_to_webvtt(srt_resp.content, "srt")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"加载服务器字幕失败: {exc}") from exc
         finally:
@@ -626,6 +655,10 @@ def create_cinema_router(
                 max_w = 1280 if img_type == "Backdrop" else 560
                 img_url = f"{base_url}/Items/{quote(item_id)}/Images/{img_type}"
                 resp = await client.get(img_url, headers=_emby_headers(token), params={"maxWidth": max_w})
+                if resp.status_code == 401:
+                    invalidate_emby_auth_cache(base_url)
+                    token, _, _ = await emby_authenticate(source, client, force_refresh=True)
+                    resp = await client.get(img_url, headers=_emby_headers(token), params={"maxWidth": max_w})
             else:
                 if not path or ".." in PurePosixPath(path).parts:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效远程图片路径")
@@ -672,13 +705,20 @@ def create_cinema_router(
                 req_headers.update(_emby_headers(token))
                 upstream_url = f"{base_url}/Videos/{quote(item_id)}/stream"
                 stream_ctx = client.stream("GET", upstream_url, headers=req_headers, params={"Static": "true"})
+                upstream_resp = await stream_ctx.__aenter__()
+                if upstream_resp.status_code == 401:
+                    await stream_ctx.__aexit__(None, None, None)
+                    invalidate_emby_auth_cache(base_url)
+                    token, _, _ = await emby_authenticate(source, client, force_refresh=True)
+                    req_headers.update(_emby_headers(token))
+                    stream_ctx = client.stream("GET", upstream_url, headers=req_headers, params={"Static": "true"})
+                    upstream_resp = await stream_ctx.__aenter__()
             else:
                 if not path or ".." in PurePosixPath(path).parts:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效远程媒体路径")
                 upstream_url = _join_webdav_url(base_url, path)
                 stream_ctx = client.stream("GET", upstream_url, headers=req_headers, auth=_webdav_auth(source))
-
-            upstream_resp = await stream_ctx.__aenter__()
+                upstream_resp = await stream_ctx.__aenter__()
         except HTTPException:
             if service.owns_client:
                 await client.aclose()
@@ -720,18 +760,32 @@ def create_cinema_router(
             background=BackgroundTask(_cleanup),
         )
 
-    async def _spawn_ffmpeg_mp4_stream(input_target: str, start: float = 0.0) -> StreamingResponse:
+    async def _spawn_ffmpeg_mp4_stream(
+        input_target: str,
+        start: float = 0.0,
+        *,
+        stdin_source: tuple[str, tuple[str, str] | None] | None = None,
+    ) -> StreamingResponse:
         ffmpeg_bin = shutil.which("ffmpeg")
         if not ffmpeg_bin:
             raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="本机未检测到 ffmpeg，无法开启兼容转码")
 
+        await ffmpeg_semaphore.acquire()
+        released = False
+
+        def _release_sem() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                ffmpeg_semaphore.release()
+
         cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
-        if start > 0:
+        if start > 0 and stdin_source is None:
             cmd.extend(["-ss", f"{start:.2f}"])
         cmd.extend(
             [
                 "-i",
-                input_target,
+                "pipe:0" if stdin_source is not None else input_target,
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -751,19 +805,59 @@ def create_cinema_router(
                 "pipe:1",
             ]
         )
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE if stdin_source is not None else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except Exception:
+            _release_sem()
+            raise
+
+        feed_task: asyncio.Task[None] | None = None
+        if stdin_source is not None and proc.stdin is not None:
+            upstream_url, upstream_auth = stdin_source
+
+            async def _feed_stdin() -> None:
+                client = service._create_client(timeout=None)  # noqa: S113
+                try:
+                    async with client.stream("GET", upstream_url, auth=upstream_auth) as resp:
+                        if resp.status_code < 400:
+                            async for chunk in resp.aiter_bytes(chunk_size=64 * 1024):
+                                if proc.returncode is not None:
+                                    break
+                                proc.stdin.write(chunk)
+                                await proc.stdin.drain()
+                except Exception:  # noqa: BLE001
+                    pass
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if service.owns_client:
+                        await client.aclose()
+
+            feed_task = asyncio.create_task(_feed_stdin())
 
         async def _stop_proc() -> None:
-            if proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=2.0)
-                except asyncio.TimeoutError:
-                    proc.kill()
+            try:
+                if feed_task is not None and not feed_task.done():
+                    feed_task.cancel()
+                    try:
+                        await feed_task
+                    except BaseException:
+                        pass
+                if proc.returncode is None:
+                    proc.terminate()
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+            finally:
+                _release_sem()
 
         async def _stream_stdout() -> AsyncIterator[bytes]:
             assert proc.stdout is not None
@@ -787,6 +881,26 @@ def create_cinema_router(
     ) -> StreamingResponse:
         target = _require_local_path(scope, path)
         return await _spawn_ffmpeg_mp4_stream(str(target), start)
+
+    @router.get("/proxy/remux/{source_id}")
+    async def remux_webdav_video(
+        source_id: str,
+        path: str = Query(..., min_length=1),
+        start: float = Query(0.0, ge=0.0),
+        actor: str = Depends(require_auth),
+    ) -> StreamingResponse:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") != "webdav":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="WebDAV 来源不存在")
+        if ".." in PurePosixPath(path).parts:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效远程媒体路径")
+        base_url = validate_remote_url(source["url"])
+        upstream_url = _join_webdav_url(base_url, path)
+        auth = _webdav_auth(source)
+        if auth is not None:
+            return await _spawn_ffmpeg_mp4_stream(upstream_url, start, stdin_source=(upstream_url, auth))
+        return await _spawn_ffmpeg_mp4_stream(upstream_url, start)
 
     @router.get("/discover")
     async def discover_sources(actor: str = Depends(require_auth)) -> dict[str, Any]:
@@ -1004,7 +1118,7 @@ def create_cinema_router(
             return {
                 "authenticated": True,
                 "source": saved,
-                "plugins": service.list_plugins_with_status(),
+                "plugins": service.list_plugins_with_status(actor_id=actor),
             }
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -1134,14 +1248,16 @@ def create_cinema_router(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="追剧书签不存在")
         return {"ok": True, "deleted": item_id, "watchlist": service.store.list_watchlist()}
 
-    def _resolve_iptv_upstream_url(raw_url: str) -> str:
+    def _resolve_iptv_upstream_url(source: dict[str, Any], raw_url: str) -> str:
         validated = validate_remote_url(raw_url)
         parsed_target = urlparse(validated)
         if parsed_target.path.startswith("/api/appliance/cinema/open-stream/"):
             slug = parsed_target.path.rsplit("/", 1)[-1]
             mapped = get_open_stream_url(slug)
             if mapped:
-                return mapped
+                return validate_remote_url(mapped)
+        if not service.is_iptv_url_allowed(source, validated):
+            raise ValueError("该视频流地址未在当前 IPTV 来源允许列表中")
         return validated
 
     @router.get("/proxy/iptv/{source_id}")
@@ -1156,7 +1272,7 @@ def create_cinema_router(
         if not source or source.get("kind") != "iptv":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="IPTV 来源不存在")
         try:
-            target_url = _resolve_iptv_upstream_url(url)
+            target_url = _resolve_iptv_upstream_url(source, url)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -1194,9 +1310,15 @@ def create_cinema_router(
                 await stream_ctx.__aexit__(None, None, None)
                 if service.owns_client:
                     await client.aclose()
+            base_m3u8_url = str(upstream_resp.url or target_url)
+            decoded_m3u8 = raw_bytes.decode("utf-8", errors="replace")
+            service.register_iptv_allowed_targets(
+                source_id,
+                extract_m3u8_target_urls(decoded_m3u8, base_url=base_m3u8_url),
+            )
             rewritten = rewrite_m3u8_playlist(
-                raw_bytes.decode("utf-8", errors="replace"),
-                base_url=str(upstream_resp.url or target_url),
+                decoded_m3u8,
+                base_url=base_m3u8_url,
                 source_id=source_id,
             )
             return Response(
@@ -1241,7 +1363,7 @@ def create_cinema_router(
         if not source or source.get("kind") != "iptv":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="IPTV 来源不存在")
         try:
-            target_url = _resolve_iptv_upstream_url(url)
+            target_url = _resolve_iptv_upstream_url(source, url)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return await _spawn_ffmpeg_mp4_stream(target_url, 0.0)

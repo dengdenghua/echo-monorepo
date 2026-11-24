@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -19,8 +20,11 @@ from .sources import (
     DEFAULT_TMDB_API_BASE,
     DEFAULT_TMDB_IMAGE_BASE,
     build_tmdb_auth,
+    http_get_respecting_429,
     scrape_tmdb_metadata,
+    validate_httpx_redirect_response,
     validate_remote_url,
+    validate_response_history,
 )
 
 _CINEMETA_BASE = "https://v3-cinemeta.strem.io"
@@ -89,10 +93,18 @@ def build_proxied_art_url(
 
 
 class CinemaArtCache:
-    """Thread-safe disk-backed remote artwork fetcher & cache under the state directory."""
+    """Thread-safe disk-backed remote artwork fetcher & bounded LRU cache under the state directory."""
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        max_entries: int = 500,
+        max_total_bytes: int = 128 * 1024 * 1024,
+    ) -> None:
         self.cache_dir = cache_dir
+        self.max_entries = max(1, int(max_entries))
+        self.max_total_bytes = max(1, int(max_total_bytes))
         self._lock = threading.RLock()
 
     def _entry_paths(self, url: str) -> tuple[Path, Path]:
@@ -101,6 +113,34 @@ class CinemaArtCache:
             self.cache_dir / f"{digest}.bin",
             self.cache_dir / f"{digest}.mime",
         )
+
+    def _evict_if_needed(self) -> None:
+        if not self.cache_dir.exists():
+            return
+        entries: list[tuple[float, int, Path]] = []
+        total_bytes = 0
+        for bin_path in self.cache_dir.glob("*.bin"):
+            try:
+                st = bin_path.stat()
+            except OSError:
+                continue
+            entries.append((st.st_mtime, st.st_size, bin_path))
+            total_bytes += st.st_size
+        if len(entries) <= self.max_entries and total_bytes <= self.max_total_bytes:
+            return
+        entries.sort(key=lambda row: row[0])
+        remaining = len(entries)
+        for _, size, bin_path in entries:
+            if remaining <= self.max_entries and total_bytes <= self.max_total_bytes:
+                break
+            mime_path = bin_path.with_suffix(".mime")
+            for p in (bin_path, mime_path):
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            remaining -= 1
+            total_bytes -= size
 
     def get_cached(self, url: str) -> tuple[bytes, str] | None:
         bin_path, mime_path = self._entry_paths(url)
@@ -111,6 +151,10 @@ class CinemaArtCache:
                 data = bin_path.read_bytes()
                 if not data:
                     return None
+                try:
+                    os.utime(bin_path, None)
+                except OSError:
+                    pass
                 mime = (
                     mime_path.read_text(encoding="utf-8").strip()
                     if mime_path.exists()
@@ -121,7 +165,7 @@ class CinemaArtCache:
                 return None
 
     def put_cached(self, url: str, data: bytes, mime: str) -> None:
-        if not data:
+        if not data or len(data) > self.max_total_bytes:
             return
         bin_path, mime_path = self._entry_paths(url)
         with self._lock:
@@ -132,6 +176,7 @@ class CinemaArtCache:
             mime_tmp.write_text(mime, encoding="utf-8")
             os.replace(bin_tmp, bin_path)
             os.replace(mime_tmp, mime_path)
+            self._evict_if_needed()
 
     async def fetch_or_get(
         self,
@@ -141,7 +186,7 @@ class CinemaArtCache:
         max_bytes: int = 8 * 1024 * 1024,
     ) -> tuple[bytes, str]:
         """Validate ``url``, serve from disk cache when warm, otherwise fetch and persist."""
-        cleaned = validate_remote_url(url)
+        cleaned = validate_remote_url(url, require_public=True)
         cached = self.get_cached(cleaned)
         if cached is not None:
             return cached
@@ -150,6 +195,8 @@ class CinemaArtCache:
             cleaned,
             headers={"User-Agent": _USER_AGENT, "Accept": "image/avif,image/webp,image/*,*/*;q=0.8"},
         )
+        validate_httpx_redirect_response(resp, require_public=True)
+        validate_response_history(resp, require_public=True)
         resp.raise_for_status()
         raw_mime = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
         if not raw_mime.startswith("image/"):
@@ -274,7 +321,7 @@ async def scrape_cinemeta_metadata(
     kind = "series" if media_type in {"series", "episode", "tv"} else "movie"
     cleaned_imdb = (imdb_id or "").strip()
     if cleaned_imdb.startswith("tt"):
-        resp = await client.get(f"{_CINEMETA_BASE}/meta/{kind}/{quote(cleaned_imdb, safe='')}.json")
+        resp = await http_get_respecting_429(client, f"{_CINEMETA_BASE}/meta/{kind}/{quote(cleaned_imdb, safe='')}.json")
         if resp.is_success:
             meta = (resp.json() or {}).get("meta")
             if isinstance(meta, dict) and meta.get("name"):
@@ -287,8 +334,9 @@ async def scrape_cinemeta_metadata(
     cleaned_title = (title or "").strip()
     if not cleaned_title:
         return None
-    search_resp = await client.get(
-        f"{_CINEMETA_BASE}/catalog/{kind}/top/search={quote(cleaned_title, safe='')}.json"
+    search_resp = await http_get_respecting_429(
+        client,
+        f"{_CINEMETA_BASE}/catalog/{kind}/top/search={quote(cleaned_title, safe='')}.json",
     )
     search_resp.raise_for_status()
     metas = (search_resp.json() or {}).get("metas") or []
@@ -568,7 +616,8 @@ async def search_scrape_candidates(
         if auth_mode == "none":
             return []
         tmdb_kind = "tv" if kind == "series" else "movie"
-        resp = await client.get(
+        resp = await http_get_respecting_429(
+            client,
             f"{DEFAULT_TMDB_API_BASE}/search/{tmdb_kind}",
             params={
                 **auth_params,
@@ -605,24 +654,34 @@ async def search_scrape_candidates(
 
     async def _search_cinemeta() -> list[dict[str, Any]]:
         types_order = ["series", "movie"] if kind == "series" else ["movie", "series"]
-        out: list[dict[str, Any]] = []
-        for ctype in types_order:
-            resp = await client.get(
-                f"{_CINEMETA_BASE}/catalog/{ctype}/top/search={quote(cleaned, safe='')}.json"
+
+        async def _fetch_ctype(ctype: str) -> list[dict[str, Any]]:
+            resp = await http_get_respecting_429(
+                client,
+                f"{_CINEMETA_BASE}/catalog/{ctype}/top/search={quote(cleaned, safe='')}.json",
             )
             if not resp.is_success:
-                continue
+                return []
+            items_out: list[dict[str, Any]] = []
             for entry in ((resp.json() or {}).get("metas") or [])[:4]:
                 meta = _cinemeta_entry_to_meta(
                     entry,
                     fallback_title=cleaned,
                     fallback_year=None,
                 )
-                out.append(_candidate_from_meta(meta, image_base=image_base))
+                items_out.append(_candidate_from_meta(meta, image_base=image_base))
+            return items_out
+
+        batches = await asyncio.gather(*(_fetch_ctype(ct) for ct in types_order), return_exceptions=True)
+        out: list[dict[str, Any]] = []
+        for batch in batches:
+            if isinstance(batch, list):
+                out.extend(batch)
         return out
 
     async def _search_bgm() -> list[dict[str, Any]]:
-        resp = await client.get(
+        resp = await http_get_respecting_429(
+            client,
             f"{_BGM_BASE}/search/subject/{quote(cleaned, safe='')}?responseGroup=medium&max_results=5",
             headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
         )

@@ -387,6 +387,9 @@ def _subtitle_lang_from_filename(sub_name: str, video_stem: str) -> tuple[str, s
     return ("zh", "外挂字幕")
 
 
+subtitle_lang_from_filename = _subtitle_lang_from_filename
+
+
 def discover_local_sidecars(
     file_path: Path,
     folder_files: list[Path] | None = None,
@@ -531,8 +534,13 @@ def _convert_ass_to_vtt(text: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+_MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
+
+
 def convert_subtitle_to_webvtt(raw_bytes: bytes, ext: str) -> str:
     """Convert ``.srt``, ``.ass``, ``.ssa``, or ``.vtt`` subtitle bytes to UTF-8 WebVTT."""
+    if len(raw_bytes) > _MAX_SUBTITLE_BYTES:
+        raise ValueError("字幕文件过大，超出 4MB 上限")
     text = _decode_subtitle_bytes(raw_bytes).replace("\r\n", "\n").replace("\r", "\n")
     norm_ext = ext.lower().lstrip(".")
     if norm_ext == "vtt":
@@ -543,18 +551,22 @@ def convert_subtitle_to_webvtt(raw_bytes: bytes, ext: str) -> str:
     if norm_ext in {"ass", "ssa"}:
         return _convert_ass_to_vtt(text)
 
-    # SRT -> WebVTT: replace decimal comma in cue timestamps and strip simple ASS braces if present.
+    # SRT -> WebVTT: normalize timestamps (including 1/2-digit ms) and strip ASS override tags.
     ts_re = re.compile(
-        r"(\d{1,2}:\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}),(\d{3})(.*)$"
+        r"^\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})(.*)$"
     )
     out_lines: list[str] = ["WEBVTT", ""]
     for line in text.split("\n"):
         ts_match = ts_re.match(line.strip())
         if ts_match:
-            tail = ts_match.group(5) or ""
+            s_h = int(ts_match.group(1))
+            s_m, s_s, s_ms = ts_match.group(2), ts_match.group(3), ts_match.group(4)
+            e_h = int(ts_match.group(5))
+            e_m, e_s, e_ms = ts_match.group(6), ts_match.group(7), ts_match.group(8)
+            tail = ts_match.group(9) or ""
             out_lines.append(
-                f"{ts_match.group(1)}.{ts_match.group(2)} --> {ts_match.group(3)}.{ts_match.group(4)}{tail}"
+                f"{s_h:02d}:{s_m}:{s_s}.{s_ms.ljust(3, '0')} --> {e_h:02d}:{e_m}:{e_s}.{e_ms.ljust(3, '0')}{tail}"
             )
         else:
-            out_lines.append(line)
+            out_lines.append(re.sub(r"\{[^}]*\}", "", line))
     return "\n".join(out_lines).rstrip() + "\n"
