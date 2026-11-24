@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardPaste,
   Cloud,
   Copy,
@@ -604,6 +606,80 @@ function originBadgeText(plugin: Partial<CinemaSourcePlugin>): string {
   return "官方认证";
 }
 
+function PluginShelfRow({
+  title,
+  subtitle,
+  count,
+  onSeeAll,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  count: number;
+  onSeeAll: () => void;
+  children: ReactNode;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const scrollByDirection = (direction: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    if (typeof el.scrollBy === "function") {
+      el.scrollBy({ left: direction * 640, behavior: "smooth" });
+    } else {
+      el.scrollLeft += direction * 640;
+    }
+  };
+
+  return (
+    <section className="tv-plugin-shelf" aria-label={title}>
+      <div className="tv-plugin-shelf-head">
+        <div className="tv-plugin-shelf-title-wrap">
+          <div className="tv-plugin-shelf-title-row">
+            <h4 className="tv-plugin-shelf-title">{title}</h4>
+            <span className="tv-cinema-badge tv-shelf-count-badge" aria-hidden="true">
+              {count}
+            </span>
+          </div>
+          <p className="tv-plugin-shelf-sub">{subtitle}</p>
+        </div>
+        <div className="tv-plugin-shelf-controls">
+          <button
+            type="button"
+            data-tv-focus
+            className="tv-shelf-arrow-btn"
+            aria-label={`${title} 向左滚动`}
+            onClick={() => scrollByDirection(-1)}
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <button
+            type="button"
+            data-tv-focus
+            className="tv-shelf-arrow-btn"
+            aria-label={`${title} 向右滚动`}
+            onClick={() => scrollByDirection(1)}
+          >
+            <ChevronRight size={15} />
+          </button>
+          <button
+            type="button"
+            data-tv-focus
+            className="tv-shelf-more-btn"
+            aria-label={`展开全部 ${title}`}
+            onClick={onSeeAll}
+          >
+            展开全部
+          </button>
+        </div>
+      </div>
+      <div ref={trackRef} className="tv-plugin-shelf-track">
+        {children}
+      </div>
+    </section>
+  );
+}
+
 function downloadPluginJsonFile(plugin: Partial<CinemaSourcePlugin>) {
   const manifest = buildPluginShareManifest(plugin);
   const blob = new Blob([JSON.stringify(manifest, null, 2)], {
@@ -825,6 +901,86 @@ export function TVCinemaSourcesHub({
       ),
     [plugins],
   );
+  const categoryCounts = useMemo<Record<PluginFilterCategory, number>>(() => {
+    const counts: Record<PluginFilterCategory, number> = {
+      all: plugins.length,
+      streaming: 0,
+      instant: 0,
+      server: 0,
+      cloud: 0,
+      open: 0,
+      scraper: 0,
+      community: communityPlugins.length,
+    };
+    for (const p of plugins) {
+      if (p.category in counts) {
+        counts[p.category] += 1;
+      }
+    }
+    return counts;
+  }, [plugins, communityPlugins.length]);
+  const pluginShelves = useMemo(() => {
+    const placed = new Set<string>();
+    const take = (predicate: (p: CinemaSourcePlugin) => boolean) =>
+      plugins.filter((p) => {
+        if (placed.has(p.id) || !predicate(p)) return false;
+        placed.add(p.id);
+        return true;
+      });
+
+    const featured = take(
+      (p) =>
+        Boolean(p.is_custom) ||
+        p.community_origin === "custom" ||
+        p.community_origin === "community" ||
+        p.category === "instant" ||
+        p.category === "open",
+    );
+    const streaming = take((p) => p.category === "streaming");
+    const server = take((p) => p.category === "server");
+    const cloud = take((p) => p.category === "cloud");
+    const scraper = take((p) => p.category === "scraper");
+    const leftovers = take(() => true);
+    const featuredItems = leftovers.length > 0 ? [...featured, ...leftovers] : featured;
+
+    return [
+      {
+        id: "featured",
+        title: "社区创作 & 即点即看",
+        subtitle: "零配置 4K 开源影院、开放协议片单与用户自制社区插件",
+        targetCategory: (communityPlugins.length > 0 ? "community" : "instant") as PluginFilterCategory,
+        items: featuredItems,
+      },
+      {
+        id: "streaming",
+        title: "国内 & 海外正版流媒体",
+        subtitle: "爱优腾芒 B站 · Netflix / YouTube / Disney+ / Prime Video",
+        targetCategory: "streaming" as PluginFilterCategory,
+        items: streaming,
+      },
+      {
+        id: "server",
+        title: "NAS & 媒体服务器",
+        subtitle: "群晖 · 飞牛 fnOS · 极空间 · 威联通 · Jellyfin / Emby / Plex",
+        targetCategory: "server" as PluginFilterCategory,
+        items: server,
+      },
+      {
+        id: "cloud",
+        title: "网盘 & 海外云盘",
+        subtitle: "阿里云盘 · 夸克 · 115 · PikPak · Google Drive · OneDrive",
+        targetCategory: "cloud" as PluginFilterCategory,
+        items: cloud,
+      },
+      {
+        id: "scraper",
+        title: "海报刮削 & 元数据",
+        subtitle: "免 Key 自动匹配高清真海报与 TMDB 4K 剧照元数据",
+        targetCategory: "scraper" as PluginFilterCategory,
+        items: scraper,
+      },
+    ].filter((shelf) => shelf.items.length > 0);
+  }, [plugins, communityPlugins.length]);
   const parsedImportPreview = useMemo(
     () => decodeCinemaPluginShareCode(importText),
     [importText],
@@ -999,6 +1155,177 @@ export function TVCinemaSourcesHub({
     }
   };
 
+  const renderPluginCard = (plugin: CinemaSourcePlugin) => {
+    const accent = getPluginAccent(plugin);
+    const coverUrl = resolveCinemaUrl(
+      plugin.art_url || `/api/appliance/cinema/channel-art/${plugin.id}`,
+    );
+    const starState = starOverrides[plugin.id] ?? {
+      starred: Boolean(plugin.starred),
+      count: plugin.star_count ?? 0,
+    };
+    return (
+      <div
+        key={plugin.id}
+        className="tv-plugin-card"
+        data-enabled={plugin.enabled ? "true" : undefined}
+        style={{ "--plugin-accent": accent } as CSSProperties}
+      >
+        <div className="tv-plugin-card-cover">
+          <div className="tv-plugin-cover-fallback" aria-hidden="true">
+            <PluginIcon category={plugin.category} />
+          </div>
+          {coverUrl && (
+            <img
+              src={coverUrl}
+              alt=""
+              className="tv-plugin-cover-img"
+              loading="lazy"
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+          )}
+          <div className="tv-plugin-cover-scrim" aria-hidden="true" />
+          <div className="tv-plugin-cover-top">
+            <div className="tv-plugin-cover-badges">
+              <span className="tv-plugin-origin-pill">{originBadgeText(plugin)}</span>
+              {plugin.enabled && <span className="tv-plugin-live-pill">已启用</span>}
+            </div>
+            <div className="tv-plugin-cover-actions">
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-plugin-icon-btn"
+                aria-label={`收藏插件 ${plugin.name}`}
+                aria-pressed={starState.starred}
+                onClick={() => void handleToggleStar(plugin)}
+              >
+                <Heart
+                  size={13}
+                  fill={starState.starred ? "currentColor" : "none"}
+                />
+                {starState.count > 0 && <span>{starState.count}</span>}
+              </button>
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-plugin-icon-btn"
+                aria-label={`分享插件 ${plugin.name}`}
+                onClick={() => {
+                  setShareNote(null);
+                  setSharePlugin(plugin);
+                }}
+              >
+                <Share2 size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="tv-plugin-card-body">
+          <div>
+            <strong className="tv-plugin-card-title">{plugin.name}</strong>
+            <div className="tv-plugin-card-meta">
+              <span>v{plugin.version ?? "1.0.0"} · @{plugin.author ?? "ECHO 官方"}</span>
+              <span>
+                {plugin.zero_config
+                  ? "零配置"
+                  : plugin.preset_base_path && plugin.preset_base_path !== "/"
+                    ? plugin.preset_base_path
+                    : plugin.supports_quick_connect
+                      ? "6 位码配对"
+                      : "预设直连"}
+              </span>
+            </div>
+          </div>
+
+          <p className="tv-plugin-summary">{plugin.summary}</p>
+
+          {plugin.tags && plugin.tags.length > 0 && (
+            <div className="tv-plugin-tags" aria-hidden="true">
+              {plugin.tags.slice(0, 3).map((tag) => (
+                <span key={tag} className="tv-plugin-tag">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="tv-plugin-card-foot">
+            {plugin.id === "tmdb_scraper" ? (
+              <>
+                <button
+                  type="button"
+                  data-tv-focus
+                  onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
+                >
+                  <ExternalLink size={14} /> 申请个人 Key
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  className={scraperQuery.data?.scraper?.has_tmdb_api_key ? undefined : "tv-primary"}
+                  onClick={openTmdbConfigPanel}
+                >
+                  <KeyRound size={14} />
+                  {scraperQuery.data?.scraper?.has_tmdb_api_key ? "管理 TMDB Key" : "填写 Key"}
+                </button>
+              </>
+            ) : plugin.zero_config ? (
+              <button
+                type="button"
+                data-tv-focus
+                className={plugin.enabled ? undefined : "tv-primary"}
+                disabled={action.busy}
+                onClick={() => handleOneClickZeroConfig(plugin)}
+              >
+                {plugin.enabled ? (
+                  <>
+                    <CheckCircle2 size={14} /> 已启用（点击关闭）
+                  </>
+                ) : (
+                  "一键启用"
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() => openPluginConnectPanel(plugin)}
+              >
+                {plugin.connected_count > 0
+                  ? `已接入 (${plugin.connected_count}) · 添加`
+                  : "选择接入"}
+              </button>
+            )}
+            {plugin.is_custom && (
+              <button
+                type="button"
+                data-tv-focus
+                aria-label={`删除插件 ${plugin.name}`}
+                disabled={action.busy}
+                onClick={() =>
+                  setConfirm({
+                    title: `删除“${plugin.name}”`,
+                    text: "将从本地影院插件列表中移除此自制或导入插件。",
+                    run: async () => {
+                      await deleteCustomCinemaPlugin(plugin.id);
+                      if (sharePlugin?.id === plugin.id) setSharePlugin(null);
+                      refreshAll();
+                    },
+                  })
+                }
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="tv-cinema-hub">
       <div className="tv-hub-tabs" role="tablist" aria-label="来源中心视图">
@@ -1124,13 +1451,21 @@ export function TVCinemaSourcesHub({
 
       {/* 1. LAN & Host Auto Discovery */}
       {(hubTab === "all" || hubTab === "discover") && (
-      <div className="tv-setting-card">
+      <div
+        className={
+          hubTab === "all" && discoveredServers.length === 0
+            ? "tv-setting-card tv-discovery-card-compact"
+            : "tv-setting-card"
+        }
+      >
         <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
           <div>
             <h3>局域网与本机发现</h3>
-            <p className="tv-setting-hint">
-              自动探测本机与局域网内的 Jellyfin、Emby、Alist 网盘、Plex 与本地影片文件夹，免手动输 IP。
-            </p>
+            {!(hubTab === "all" && discoveredServers.length === 0 && !discoveryQuery.isFetching) && (
+              <p className="tv-setting-hint">
+                自动探测本机与局域网内的 Jellyfin、Emby、Alist 网盘、Plex 与本地影片文件夹，免手动输 IP。
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -1178,7 +1513,7 @@ export function TVCinemaSourcesHub({
             ))}
           </div>
         ) : (
-          <p className="tv-setting-hint" style={{ margin: "0.4em 0" }}>
+          <p className="tv-setting-hint tv-discovery-empty-hint">
             {discoveryQuery.isFetching
               ? "正在探测局域网 Jellyfin / Emby / Alist 服务…"
               : "暂未探测到运行中的局域网媒体服务；你可以直接从下方「一键启用插件来源」选择预设网盘或开源影院。"}
@@ -1186,7 +1521,7 @@ export function TVCinemaSourcesHub({
         )}
 
         {discoveredFolders.length > 0 && (
-          <div className="tv-chip-row" style={{ marginTop: "0.75em" }}>
+          <div className="tv-chip-row tv-discovery-folders-row">
             <span className="tv-setting-hint" style={{ display: "inline-flex", alignItems: "center", gap: "0.35em" }}>
               <FolderSearch size={14} /> 已识别视频目录：
             </span>
@@ -1454,25 +1789,27 @@ export function TVCinemaSourcesHub({
           <div>
             <h3>一键启用插件来源</h3>
             <p className="tv-setting-hint">
-              挑选海内外流媒体、开源影院、NAS / 网盘与社区分享插件；点击卡片右上角即可点赞收藏或生成分享码。
+              按分类横向滑动浏览海内外流媒体、NAS、网盘与社区插件；点「展开全部」可平铺查看该分类。
             </p>
           </div>
-          <div className="tv-chip-row">
-            <button
-              type="button"
-              data-tv-focus
-              onClick={() => setHubTab("studio")}
-            >
-              <PlusCircle size={14} /> 制作插件
-            </button>
-            <button
-              type="button"
-              data-tv-focus
-              onClick={() => setHubTab("share")}
-            >
-              <Share2 size={14} /> 导入与分享
-            </button>
-          </div>
+          {hubTab === "plugins" && (
+            <div className="tv-chip-row">
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() => setHubTab("studio")}
+              >
+                <PlusCircle size={14} /> 制作插件
+              </button>
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() => setHubTab("share")}
+              >
+                <Share2 size={14} /> 导入与分享
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="tv-library-filters" role="group" aria-label="插件分类">
@@ -1485,6 +1822,9 @@ export function TVCinemaSourcesHub({
               onClick={() => setCategory(tab.id)}
             >
               {tab.label}
+              <span className="tv-cat-count" aria-hidden="true">
+                {categoryCounts[tab.id]}
+              </span>
             </button>
           ))}
         </div>
@@ -1559,186 +1899,31 @@ export function TVCinemaSourcesHub({
           </div>
         )}
 
-        <div className="tv-plugin-grid">
-          {filteredPlugins.length === 0 ? (
-            <p className="tv-setting-hint" style={{ gridColumn: "1 / -1", margin: "0.8em 0" }}>
-              当前暂无自制或导入的社区插件；点击右上角「制作插件」或「导入与分享」即可创建并分享第一款插件。
-            </p>
-          ) : (
-            filteredPlugins.map((plugin) => {
-              const accent = getPluginAccent(plugin);
-              const coverUrl = resolveCinemaUrl(
-                plugin.art_url || `/api/appliance/cinema/channel-art/${plugin.id}`,
-              );
-              const starState = starOverrides[plugin.id] ?? {
-                starred: Boolean(plugin.starred),
-                count: plugin.star_count ?? 0,
-              };
-              return (
-                <div
-                  key={plugin.id}
-                  className="tv-plugin-card"
-                  data-enabled={plugin.enabled ? "true" : undefined}
-                  style={{ "--plugin-accent": accent } as CSSProperties}
-                >
-                  <div className="tv-plugin-card-cover">
-                    <div className="tv-plugin-cover-fallback" aria-hidden="true">
-                      <PluginIcon category={plugin.category} />
-                    </div>
-                    {coverUrl && (
-                      <img
-                        src={coverUrl}
-                        alt=""
-                        className="tv-plugin-cover-img"
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.style.display = "none";
-                        }}
-                      />
-                    )}
-                    <div className="tv-plugin-cover-scrim" aria-hidden="true" />
-                    <div className="tv-plugin-cover-top">
-                      <div className="tv-plugin-cover-badges">
-                        <span className="tv-plugin-origin-pill">{originBadgeText(plugin)}</span>
-                        {plugin.enabled && (
-                          <span className="tv-plugin-live-pill">已启用</span>
-                        )}
-                      </div>
-                      <div className="tv-plugin-cover-actions">
-                        <button
-                          type="button"
-                          data-tv-focus
-                          className="tv-plugin-icon-btn"
-                          aria-label={`收藏插件 ${plugin.name}`}
-                          aria-pressed={starState.starred}
-                          onClick={() => void handleToggleStar(plugin)}
-                        >
-                          <Heart
-                            size={13}
-                            fill={starState.starred ? "currentColor" : "none"}
-                          />
-                          {starState.count > 0 && <span>{starState.count}</span>}
-                        </button>
-                        <button
-                          type="button"
-                          data-tv-focus
-                          className="tv-plugin-icon-btn"
-                          aria-label={`分享插件 ${plugin.name}`}
-                          onClick={() => {
-                            setShareNote(null);
-                            setSharePlugin(plugin);
-                          }}
-                        >
-                          <Share2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="tv-plugin-card-body">
-                    <div>
-                      <strong className="tv-plugin-card-title">{plugin.name}</strong>
-                      <div className="tv-plugin-card-meta">
-                        <span>v{plugin.version ?? "1.0.0"} · @{plugin.author ?? "ECHO 官方"}</span>
-                        <span>
-                          {plugin.zero_config
-                            ? "零配置"
-                            : plugin.preset_base_path && plugin.preset_base_path !== "/"
-                              ? plugin.preset_base_path
-                              : plugin.supports_quick_connect
-                                ? "6 位码配对"
-                                : "预设直连"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <p className="tv-plugin-summary">{plugin.summary}</p>
-
-                    {plugin.tags && plugin.tags.length > 0 && (
-                      <div className="tv-plugin-tags" aria-hidden="true">
-                        {plugin.tags.slice(0, 3).map((tag) => (
-                          <span key={tag} className="tv-plugin-tag">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="tv-plugin-card-foot">
-                      {plugin.id === "tmdb_scraper" ? (
-                        <>
-                          <button
-                            type="button"
-                            data-tv-focus
-                            onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
-                          >
-                            <ExternalLink size={14} /> 申请个人 Key
-                          </button>
-                          <button
-                            type="button"
-                            data-tv-focus
-                            className={scraperQuery.data?.scraper?.has_tmdb_api_key ? undefined : "tv-primary"}
-                            onClick={openTmdbConfigPanel}
-                          >
-                            <KeyRound size={14} />
-                            {scraperQuery.data?.scraper?.has_tmdb_api_key ? "管理 TMDB Key" : "填写 Key"}
-                          </button>
-                        </>
-                      ) : plugin.zero_config ? (
-                        <button
-                          type="button"
-                          data-tv-focus
-                          className={plugin.enabled ? undefined : "tv-primary"}
-                          disabled={action.busy}
-                          onClick={() => handleOneClickZeroConfig(plugin)}
-                        >
-                          {plugin.enabled ? (
-                            <>
-                              <CheckCircle2 size={14} /> 已启用（点击关闭）
-                            </>
-                          ) : (
-                            "一键启用"
-                          )}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          data-tv-focus
-                          onClick={() => openPluginConnectPanel(plugin)}
-                        >
-                          {plugin.connected_count > 0
-                            ? `已接入 (${plugin.connected_count}) · 添加`
-                            : "选择接入"}
-                        </button>
-                      )}
-                      {plugin.is_custom && (
-                        <button
-                          type="button"
-                          data-tv-focus
-                          aria-label={`删除插件 ${plugin.name}`}
-                          disabled={action.busy}
-                          onClick={() =>
-                            setConfirm({
-                              title: `删除“${plugin.name}”`,
-                              text: "将从本地影院插件列表中移除此自制或导入插件。",
-                              run: async () => {
-                                await deleteCustomCinemaPlugin(plugin.id);
-                                if (sharePlugin?.id === plugin.id) setSharePlugin(null);
-                                refreshAll();
-                              },
-                            })
-                          }
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+        {category === "all" ? (
+          <div className="tv-plugin-shelves">
+            {pluginShelves.map((shelf) => (
+              <PluginShelfRow
+                key={shelf.id}
+                title={shelf.title}
+                subtitle={shelf.subtitle}
+                count={shelf.items.length}
+                onSeeAll={() => setCategory(shelf.targetCategory)}
+              >
+                {shelf.items.map(renderPluginCard)}
+              </PluginShelfRow>
+            ))}
+          </div>
+        ) : (
+          <div className="tv-plugin-grid">
+            {filteredPlugins.length === 0 ? (
+              <p className="tv-setting-hint" style={{ gridColumn: "1 / -1", margin: "0.8em 0" }}>
+                当前暂无自制或导入的社区插件；点击右上角「制作插件」或「导入与分享」即可创建并分享第一款插件。
+              </p>
+            ) : (
+              filteredPlugins.map(renderPluginCard)
+            )}
+          </div>
+        )}
       </div>
       )}
 

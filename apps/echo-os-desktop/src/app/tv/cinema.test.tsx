@@ -1651,4 +1651,64 @@ describe("Echo TV Cinema", () => {
       );
     });
   });
+
+  it("groups plugins into horizontal shelves by default and expands to a category grid when clicking 展开全部", async () => {
+    mocks.tvRequest.mockImplementation(async (path: string) => {
+      if (path === "/api/appliance/cinema/plugins") {
+        return { plugins: [] };
+      }
+      if (path === "/api/appliance/cinema/discover") {
+        return { servers: [], folders: [], scanned_at: "" };
+      }
+      if (path === "/api/appliance/cinema/sources") {
+        return { sources: [] };
+      }
+      if (path === "/api/appliance/cinema/scraper") {
+        return {
+          scraper: {
+            enabled: true,
+            auto_scrape: true,
+            language: "zh-CN",
+            image_base: "https://image.tmdb.org/t/p",
+            has_tmdb_api_key: false,
+            tmdb_api_key_masked: "",
+          },
+          ffmpeg_available: false,
+        };
+      }
+      return {};
+    });
+
+    const { container } = renderWithProviders(<TVCinemaSourcesHub />);
+    const streamingShelf = await screen.findByRole("region", { name: "国内 & 海外正版流媒体" });
+    const cloudShelf = screen.getByRole("region", { name: "网盘 & 海外云盘" });
+    const serverShelf = screen.getByRole("region", { name: "NAS & 媒体服务器" });
+    expect(streamingShelf).toBeInTheDocument();
+    expect(cloudShelf).toBeInTheDocument();
+    expect(serverShelf).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "社区创作 & 即点即看" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "海报刮削 & 元数据" })).toBeInTheDocument();
+
+    expect(container.querySelector(".tv-plugin-shelves")).not.toBeNull();
+    expect(container.querySelector(".tv-plugin-grid")).toBeNull();
+    expect(
+      within(cloudShelf).getByRole("button", { name: "网盘 & 海外云盘 向右滚动" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(cloudShelf).getByRole("button", { name: /展开全部/ }));
+
+    expect(screen.getByRole("button", { name: "网盘 / 海外云盘" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(container.querySelector(".tv-plugin-shelves")).toBeNull();
+    const grid = container.querySelector(".tv-plugin-grid");
+    expect(grid).not.toBeNull();
+    expect(within(grid as HTMLElement).getByText("阿里云盘（Alist WebDAV）")).toBeInTheDocument();
+    expect(within(grid as HTMLElement).getByText("PikPak 海外云盘（Alist WebDAV）")).toBeInTheDocument();
+    expect(within(grid as HTMLElement).queryByText("爱奇艺")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部插件" }));
+    expect(await screen.findByRole("region", { name: "国内 & 海外正版流媒体" })).toBeInTheDocument();
+  });
 });
