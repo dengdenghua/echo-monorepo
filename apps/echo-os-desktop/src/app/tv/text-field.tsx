@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { Keyboard, X } from "lucide-react";
 import dictionary from "@/core/tv/pinyin-dictionary.json";
 import { useTVDialogFocus } from "./use-tv-focus";
 
@@ -163,22 +164,34 @@ export function TVTextField({
   label,
   value,
   onChange,
+  onSubmit,
   secret = false,
   multiline = false,
   maxLength = 4000,
   placeholder = "",
   disabled = false,
   initialFocus = false,
+  hideLabel = false,
+  pod = false,
+  podActions,
+  podHint,
+  clearable = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onSubmit?: () => void;
   secret?: boolean;
   multiline?: boolean;
   maxLength?: number;
   placeholder?: string;
   disabled?: boolean;
   initialFocus?: boolean;
+  hideLabel?: boolean;
+  pod?: boolean;
+  podActions?: ReactNode;
+  podHint?: string;
+  clearable?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const props = {
@@ -193,38 +206,87 @@ export function TVTextField({
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
     ) => onChange(event.target.value),
     onKeyDown: (event: React.KeyboardEvent) => {
-      if (
-        event.key === "Enter" &&
-        !event.nativeEvent.isComposing &&
-        !event.shiftKey
-      ) {
+      if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+      if (onSubmit) {
+        if (!event.shiftKey || event.ctrlKey || event.metaKey) {
+          event.preventDefault();
+          if (value.trim().length > 0) {
+            onSubmit();
+          } else {
+            setEditing(true);
+          }
+        }
+        return;
+      }
+      if (!event.shiftKey) {
         event.preventDefault();
         setEditing(true);
       }
     },
   };
+  const inputElement = multiline ? (
+    <textarea {...props} />
+  ) : (
+    <input
+      {...props}
+      type={secret ? "password" : "text"}
+      autoComplete="off"
+    />
+  );
   return (
-    <div className="tv-field">
-      <label>{label}</label>
-      <div className="tv-field-row">
-        {multiline ? (
-          <textarea {...props} />
-        ) : (
-          <input
-            {...props}
-            type={secret ? "password" : "text"}
-            autoComplete="off"
-          />
-        )}
-        <button
-          data-tv-focus
-          disabled={disabled}
-          aria-label={`输入${label}`}
-          onClick={() => setEditing(true)}
-        >
-          键盘
-        </button>
-      </div>
+    <div className={pod ? "tv-field tv-field-pod" : "tv-field"}>
+      <label className={hideLabel ? "tv-sr-only" : undefined}>{label}</label>
+      {pod ? (
+        <div className="tv-pod-shell">
+          {inputElement}
+          <div className="tv-pod-footer">
+            {podHint ? (
+              <span className="tv-pod-hint">{podHint}</span>
+            ) : (
+              <span aria-hidden="true" />
+            )}
+            <div className="tv-pod-tools">
+              {clearable && value.trim().length > 0 && (
+                <button
+                  type="button"
+                  data-tv-focus
+                  className="tv-pod-tool-btn"
+                  disabled={disabled}
+                  aria-label="清空输入"
+                  onClick={() => onChange("")}
+                >
+                  <X aria-hidden="true" />
+                  <span>清空</span>
+                </button>
+              )}
+              {podActions}
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-pod-tool-btn"
+                disabled={disabled}
+                aria-label={`输入${label}`}
+                onClick={() => setEditing(true)}
+              >
+                <Keyboard aria-hidden="true" />
+                <span>键盘</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="tv-field-row">
+          {inputElement}
+          <button
+            data-tv-focus
+            disabled={disabled}
+            aria-label={`输入${label}`}
+            onClick={() => setEditing(true)}
+          >
+            键盘
+          </button>
+        </div>
+      )}
       {editing && (
         <TVKeyboard
           label={label}

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Mic, MicOff, SendHorizontal } from "lucide-react";
 import type {
   useEchoTaskProjection,
   EchoTaskProjection,
@@ -401,28 +402,51 @@ export function TVThread({
       <div className="tv-conversation-compose">
         <TVTextField
           label="继续对话"
+          hideLabel
+          pod
+          clearable
+          multiline
           value={draft}
           onChange={setDraft}
-          multiline
+          onSubmit={() => {
+            if (
+              draft.trim() &&
+              !busy &&
+              !active &&
+              live.connected &&
+              live.state.resumeState === "resumed"
+            ) {
+              send();
+            }
+          }}
           placeholder="继续提问…"
+          podHint="Enter 发送 · Shift+Enter 换行"
+          podActions={
+            <button
+              type="button"
+              data-tv-focus
+              data-testid="tv-thread-voice-button"
+              className="tv-voice-pill tv-pod-tool-btn"
+              aria-pressed={voice.listening}
+              onClick={() => {
+                voice.toggle();
+              }}
+            >
+              {voice.listening ? (
+                <MicOff aria-hidden="true" />
+              ) : (
+                <Mic aria-hidden="true" />
+              )}
+              <span>{voice.listening ? "停止聆听" : "语音追问"}</span>
+            </button>
+          }
         />
         <div className="tv-actions">
           <button
+            ref={sendButton}
             type="button"
             data-tv-focus
-            data-testid="tv-thread-voice-button"
-            className="tv-voice-pill"
-            aria-pressed={voice.listening}
-            onClick={() => {
-              voice.toggle();
-            }}
-          >
-            {voice.listening ? "停止聆听" : "语音追问"}
-          </button>
-          <button
-            ref={sendButton}
-            data-tv-focus
-            className="tv-primary"
+            className="tv-primary tv-echo-send-btn"
             disabled={
               !draft.trim() ||
               busy ||
@@ -432,10 +456,12 @@ export function TVThread({
             }
             onClick={send}
           >
-            发送消息
+            <SendHorizontal aria-hidden="true" />
+            <span>发送消息</span>
           </button>
           {active && (
             <button
+              type="button"
               data-tv-focus
               onClick={() =>
                 void live.interrupt().catch((e) => setError(String(e)))

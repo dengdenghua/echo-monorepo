@@ -198,3 +198,166 @@ it("syncs engines and roles from /api/engines/catalog and /api/roles/catalog", a
     "deepseek-reasoner",
   );
 });
+
+it("auto-selects the first available engine and collapses unconfigured engines", async () => {
+  api.profile.mockResolvedValue({ execution_available: false });
+  api.start.mockResolvedValue({ thread_id: "auto-dsh" });
+  api.tv.mockImplementation(async (url: string) => {
+    if (url.startsWith("/api/engines/catalog")) {
+      return {
+        schema: "echo.ecosystem_catalog.v1",
+        revision: "rev2",
+        engines: [
+          {
+            id: "opencode",
+            display_name: "OpenCode",
+            available: false,
+            models: [],
+          },
+          {
+            id: "codex",
+            display_name: "Codex",
+            available: false,
+            models: [],
+          },
+          {
+            id: "dsh",
+            display_name: "DeepSeek DSH",
+            available: true,
+            models: ["deepseek-chat"],
+          },
+        ],
+      };
+    }
+    return { available: false };
+  });
+
+  renderWithProviders(<TVAgentPanel initialPrompt="你好" onClose={() => {}} />);
+
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "DeepSeek DSH" }),
+    ).toHaveAttribute("aria-pressed", "true"),
+  );
+  expect(screen.queryByText(/接入可用模型/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "OpenCode" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Codex" })).toBeNull();
+
+  const toggle = screen.getByRole("button", { name: "更多引擎 (2)" });
+  fireEvent.click(toggle);
+  expect(screen.getByRole("button", { name: "OpenCode" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Codex" })).toBeVisible();
+
+  const sendButton = screen.getByRole("button", { name: "发送任务" });
+  expect(sendButton).toBeEnabled();
+  fireEvent.click(sendButton);
+  expect(await screen.findByText("电视对话 auto-dsh")).toBeInTheDocument();
+  expect(api.start).toHaveBeenCalledWith(
+    "你好",
+    undefined,
+    false,
+    "dsh",
+    undefined,
+  );
+});
+
+it("refreshes engine catalog on recheck and recovers readiness", async () => {
+  api.profile.mockResolvedValue({ execution_available: false });
+  let catalogReady = false;
+  api.tv.mockImplementation(async (url: string) => {
+    if (url.startsWith("/api/engines/catalog")) {
+      return {
+        schema: "echo.ecosystem_catalog.v1",
+        revision: catalogReady ? "rev-ready" : "rev-empty",
+        engines: [
+          {
+            id: "codex",
+            display_name: "Codex",
+            available: false,
+            models: [],
+          },
+          {
+            id: "dsh",
+            display_name: "DeepSeek DSH",
+            available: catalogReady,
+            models: ["deepseek-chat"],
+          },
+        ],
+      };
+    }
+    return { available: false };
+  });
+
+  renderWithProviders(<TVAgentPanel initialPrompt="测试检查" onClose={() => {}} />);
+  expect(
+    await screen.findByText(/请先在娱乐模式的模型设置中接入可用模型/),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "发送任务" })).toBeDisabled();
+
+  catalogReady = true;
+  fireEvent.click(screen.getByRole("button", { name: "重新检查" }));
+
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "发送任务" })).toBeEnabled(),
+  );
+  expect(
+    screen.getByRole("button", { name: "DeepSeek DSH" }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
+it("submits non-empty prompt on Enter, keeps Shift+Enter newline, and opens screen keyboard when empty", async () => {
+  api.profile.mockResolvedValue({ execution_available: true });
+  api.start.mockResolvedValue({ thread_id: "enter-task" });
+
+  renderWithProviders(<TVAgentPanel onClose={() => {}} />);
+  const textbox = screen.getByRole("textbox", { name: "给 Agent 的任务" });
+
+  // Empty prompt + Enter -> opens TVKeyboard instead of failing silently.
+  fireEvent.keyDown(textbox, { key: "Enter" });
+  expect(
+    await screen.findByRole("dialog", { name: "给 Agent 的任务屏幕键盘" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "取消输入" }));
+  expect(
+    screen.queryByRole("dialog", { name: "给 Agent 的任务屏幕键盘" }),
+  ).toBeNull();
+
+  // Wait for readiness before testing direct Enter submit vs Shift+Enter.
+  fireEvent.change(textbox, { target: { value: "帮我总结新闻" } });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "发送任务" })).toBeEnabled(),
+  );
+
+  fireEvent.keyDown(textbox, { key: "Enter", shiftKey: true });
+  expect(api.start).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(textbox, { key: "Enter" });
+  expect(await screen.findByText("电视对话 enter-task")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("dialog", { name: "给 Agent 的任务屏幕键盘" }),
+  ).toBeNull();
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it("hides generic quick intents for contextual prefill and restores them on clear", async () => {
+  api.profile.mockResolvedValue({ execution_available: true });
+
+  renderWithProviders(
+    <TVAgentPanel
+      initialPrompt="介绍一下《辛特尔·寻龙记》"
+      onClose={() => {}}
+    />,
+  );
+  await screen.findByRole("button", { name: "发送任务" });
+
+  expect(screen.queryByRole("group", { name: "快捷指令" })).toBeNull();
+  expect(
+    screen.getByText(/已带入当前场景提问，按 Enter 可直接发送或继续补充/),
+  ).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "清空输入" }));
+  expect(
+    screen.getByRole("textbox", { name: "给 Agent 的任务" }),
+  ).toHaveValue("");
+  expect(screen.getByRole("group", { name: "快捷指令" })).toBeVisible();
+});

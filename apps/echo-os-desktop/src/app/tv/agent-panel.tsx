@@ -1,5 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  Film,
+  HardDrive,
+  History,
+  Image,
+  Mic,
+  MicOff,
+  SendHorizontal,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
 import { startEchoTask, useEchoTaskProjection } from "@/appliance/task-space";
 import {
   cleanFactDisplayContent,
@@ -26,9 +40,9 @@ import { TVTextField } from "./text-field";
 import { TVThread, tvStatus } from "./thread";
 
 const QUICK_INTENTS = [
-  "总结最近新增的家庭照片",
-  "检查存储空间与设备健康",
-  "帮我找一部适合今晚看的影片",
+  { text: "总结最近新增的家庭照片", icon: Image },
+  { text: "检查存储空间与设备健康", icon: HardDrive },
+  { text: "帮我找一部适合今晚看的影片", icon: Film },
 ] as const;
 
 const ACTIVE_TASK_STATUS_SET = new Set([
@@ -53,7 +67,9 @@ export function TVAgentPanel({
 }) {
   const root = useRef<HTMLDivElement>(null),
     submitButton = useRef<HTMLButtonElement>(null),
+    settingsButtonRef = useRef<HTMLButtonElement>(null),
     focusSubmitNext = useRef(false),
+    userPickedEngine = useRef(false),
     submitting = useRef(false),
     alive = useRef(true);
   const [prompt, setPrompt] = useState(initialPrompt),
@@ -61,7 +77,8 @@ export function TVAgentPanel({
     [error, setError] = useState("");
   const [thread, setThread] = useState<string | null>(initialThread),
     [history, setHistory] = useState(false),
-    [privacyShield, setPrivacyShield] = useState(true);
+    [privacyShield, setPrivacyShield] = useState(true),
+    [showAllEngines, setShowAllEngines] = useState(false);
   useEffect(() => {
     if (initialThread) setThread(initialThread);
   }, [initialThread]);
@@ -164,11 +181,31 @@ export function TVAgentPanel({
       : engine === "codebuddy"
         ? (models.data?.models ?? [])
         : [];
+  const isCatalogEngineReady = (item: { id: string; available: boolean }) =>
+    item.id === "codex"
+      ? item.available && readiness.data?.execution_available !== false
+      : item.available;
+  const readyCatalogEngines = catalogEngines
+    ? catalogEngines.filter(isCatalogEngineReady)
+    : [];
+  const unconfiguredCatalogEngines = catalogEngines
+    ? catalogEngines.filter((item) => !isCatalogEngineReady(item))
+    : [];
+  const visibleCatalogEngines = catalogEngines
+    ? showAllEngines
+      ? catalogEngines
+      : [
+          ...readyCatalogEngines,
+          ...(activeCatalogEngine && !isCatalogEngineReady(activeCatalogEngine)
+            ? [activeCatalogEngine]
+            : []),
+        ]
+    : null;
+  const hiddenEngineCount = catalogEngines
+    ? Math.max(0, catalogEngines.length - (visibleCatalogEngines?.length ?? 0))
+    : 0;
   const ready = activeCatalogEngine
-    ? engine === "codex"
-      ? activeCatalogEngine.available &&
-        readiness.data?.execution_available !== false
-      : activeCatalogEngine.available
+    ? isCatalogEngineReady(activeCatalogEngine)
     : engine === "codex"
       ? readiness.data?.execution_available === true
       : buddy.data?.available === true;
@@ -198,6 +235,25 @@ export function TVAgentPanel({
   );
   const bannerTask = approvalTasks[0] ?? activeTasks[0];
   useTVDialogFocus(root);
+  useEffect(() => {
+    if (!catalogEngines || catalogEngines.length === 0) return;
+    if (userPickedEngine.current) return;
+    const current = catalogEngines.find((item) => item.id === engine);
+    if (current?.id === "codex" && current.available && readiness.isPending) {
+      return;
+    }
+    if (current && isCatalogEngineReady(current)) return;
+    const fallback = readyCatalogEngines[0];
+    if (fallback && fallback.id !== engine) {
+      setEngine(fallback.id as ExecutionEngine);
+      setModel("auto");
+    }
+  }, [
+    catalogEngines,
+    engine,
+    readiness.isPending,
+    readiness.data?.execution_available,
+  ]);
   useLayoutEffect(() => {
     if (!focusSubmitNext.current) return;
     focusSubmitNext.current = false;
@@ -211,6 +267,14 @@ export function TVAgentPanel({
       alive.current = false;
     };
   }, []);
+  const recheckReadiness = () => {
+    void Promise.all([
+      readiness.refetch(),
+      engineCatalogQuery.refetch(),
+      buddy.refetch(),
+      engine === "codebuddy" ? models.refetch() : Promise.resolve(),
+    ]);
+  };
   const submit = async () => {
     if (!prompt.trim() || submitting.current || !ready) return;
     submitting.current = true;
@@ -247,6 +311,15 @@ export function TVAgentPanel({
       if (alive.current) setBusy(false);
     }
   };
+  const handlePromptSubmit = () => {
+    if (ready) {
+      void submit();
+      return;
+    }
+    settingsButtonRef.current?.focus();
+  };
+  const hasContextualPrefill =
+    initialPrompt.trim().length > 0 && prompt.trim().length > 0;
   return (
     <div className="tv-dialog-backdrop">
       <section
@@ -366,7 +439,12 @@ export function TVAgentPanel({
           ) : (
             <>
               <header className="tv-panel-header">
-                <button data-tv-focus data-tv-back onClick={onClose}>
+                <button
+                  type="button"
+                  data-tv-focus
+                  data-tv-back
+                  onClick={onClose}
+                >
                   返回娱乐模式
                 </button>
                 <div className="tv-echo-sheet-brand">
@@ -380,25 +458,37 @@ export function TVAgentPanel({
                     </p>
                   </div>
                 </div>
-                <button data-tv-focus onClick={() => setHistory(true)}>
-                  对话记录
-                </button>
-              </header>
-              {!history && (
-                <div className="tv-ambient-toolbar">
+                <div className="tv-echo-header-actions">
+                  {!history && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      data-testid="tv-privacy-shield"
+                      className="tv-privacy-shield-pill"
+                      data-active={privacyShield ? "true" : "false"}
+                      aria-pressed={privacyShield}
+                      title={privacyShieldLabel}
+                      onClick={() => setPrivacyShield((v) => !v)}
+                    >
+                      {privacyShield ? (
+                        <ShieldCheck aria-hidden="true" />
+                      ) : (
+                        <ShieldAlert aria-hidden="true" />
+                      )}
+                      <span>{privacyShieldLabel}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-tv-focus
-                    data-testid="tv-privacy-shield"
-                    className="tv-privacy-shield-pill"
-                    data-active={privacyShield ? "true" : "false"}
-                    aria-pressed={privacyShield}
-                    onClick={() => setPrivacyShield((v) => !v)}
+                    className="tv-echo-history-btn"
+                    onClick={() => setHistory(true)}
                   >
-                    {privacyShieldLabel}
+                    <History aria-hidden="true" />
+                    <span>对话记录</span>
                   </button>
                 </div>
-              )}
+              </header>
               {!history && incomingHandoff && (
                 <section
                   className="tv-handoff-banner"
@@ -475,47 +565,85 @@ export function TVAgentPanel({
               )}
               {!ready && (
                 <section role="status" className="tv-echo-readiness">
-                  <p>
-                    {readiness.isPending
-                      ? "正在检查助手…"
-                      : readiness.isError
-                        ? "暂时无法检查助手状态，请重试。"
-                        : "请先在娱乐模式的模型设置中接入可用模型。"}
-                  </p>
+                  <div className="tv-echo-readiness-copy">
+                    <AlertCircle
+                      aria-hidden="true"
+                      className="tv-echo-readiness-icon"
+                    />
+                    <p>
+                      {readiness.isPending && !activeCatalogEngine
+                        ? "正在检查助手…"
+                        : readiness.isError && !activeCatalogEngine
+                          ? "暂时无法检查助手状态，请重试。"
+                          : activeCatalogEngine && readyCatalogEngines.length > 0
+                            ? `${activeCatalogEngine.display_name} 尚未配置模型，可切换可用引擎或前往设置接入。`
+                            : "请先在娱乐模式的模型设置中接入可用模型。"}
+                    </p>
+                  </div>
                   <div className="tv-actions">
+                    {readyCatalogEngines[0] ? (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        className="tv-primary"
+                        onClick={() => {
+                          const next = readyCatalogEngines[0];
+                          if (!next) return;
+                          userPickedEngine.current = false;
+                          setEngine(next.id as ExecutionEngine);
+                          setModel("auto");
+                        }}
+                      >
+                        切回可用引擎
+                      </button>
+                    ) : null}
                     <button
+                      type="button"
                       data-tv-focus
-                      onClick={() => void readiness.refetch()}
+                      onClick={recheckReadiness}
                     >
                       重新检查
                     </button>
-                    <button data-tv-focus onClick={onSettings}>
+                    <button
+                      ref={settingsButtonRef}
+                      type="button"
+                      data-tv-focus
+                      onClick={onSettings}
+                    >
                       打开模型设置
                     </button>
                   </div>
                 </section>
               )}
-              <div
-                className="tv-quick-intents"
-                role="group"
-                aria-label="快捷指令"
-              >
-                {QUICK_INTENTS.map((intent) => (
-                  <button
-                    key={intent}
-                    type="button"
-                    data-tv-focus
-                    className="tv-quick-intent-pill"
-                    aria-pressed={prompt === intent}
-                    onClick={() => {
-                      focusSubmitNext.current = true;
-                      setPrompt(intent);
-                    }}
-                  >
-                    {intent}
-                  </button>
-                ))}
-              </div>
+              {!hasContextualPrefill ? (
+                <div
+                  className="tv-quick-intents"
+                  role="group"
+                  aria-label="快捷指令"
+                >
+                  {QUICK_INTENTS.map(({ text, icon: Icon }) => (
+                    <button
+                      key={text}
+                      type="button"
+                      data-tv-focus
+                      className="tv-quick-intent-pill"
+                      aria-pressed={prompt === text}
+                      onClick={() => {
+                        focusSubmitNext.current = true;
+                        setPrompt(text);
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span>{text}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="tv-echo-context-tag">
+                  <Sparkles aria-hidden="true" />
+                  <span>已带入当前场景提问，按 Enter 可直接发送或继续补充</span>
+                </p>
+              )}
               {!history && familyFacts.length > 0 && (
                 <div
                   className="tv-family-memories"
@@ -548,49 +676,117 @@ export function TVAgentPanel({
               )}
               <TVTextField
                 label="给 Agent 的任务"
+                hideLabel
+                pod
+                clearable
                 multiline
                 initialFocus
                 value={prompt}
                 onChange={setPrompt}
-                placeholder="说说你的想法…"
+                onSubmit={handlePromptSubmit}
+                placeholder="说说你的想法，或直接语音提问…"
+                podHint={
+                  ready
+                    ? "Enter 发送 · Shift+Enter 换行"
+                    : "接入模型后按 Enter 即可发送"
+                }
+                podActions={
+                  <button
+                    type="button"
+                    data-tv-focus
+                    data-testid="tv-voice-button"
+                    className="tv-voice-pill tv-pod-tool-btn"
+                    aria-pressed={voice.listening}
+                    onClick={() => {
+                      voice.toggle();
+                    }}
+                  >
+                    {voice.listening ? (
+                      <MicOff aria-hidden="true" />
+                    ) : (
+                      <Mic aria-hidden="true" />
+                    )}
+                    <span>{voice.listening ? "停止聆听" : "语音输入"}</span>
+                  </button>
+                }
               />
               <div className="tv-echo-compose-bar">
                 <div className="tv-echo-engine-group">
                   <div className="tv-engine-pills" aria-label="执行引擎">
-                    {catalogEngines ? (
-                      catalogEngines.map((item) => (
+                    {visibleCatalogEngines ? (
+                      visibleCatalogEngines.map((item) => (
                         <button
                           key={item.id}
                           type="button"
                           data-tv-focus
+                          data-available={
+                            isCatalogEngineReady(item) ? "true" : "false"
+                          }
                           aria-pressed={engine === item.id}
                           onClick={() => {
+                            userPickedEngine.current = true;
                             setEngine(item.id as ExecutionEngine);
                             setModel("auto");
                           }}
                         >
-                          {item.display_name}
+                          <span className="tv-engine-dot" aria-hidden="true" />
+                          <span>{item.display_name}</span>
                         </button>
                       ))
                     ) : (
                       <>
                         <button
+                          type="button"
                           data-tv-focus
+                          data-available={
+                            readiness.data?.execution_available === true
+                              ? "true"
+                              : "false"
+                          }
                           aria-pressed={engine === "codex"}
-                          onClick={() => setEngine("codex")}
+                          onClick={() => {
+                            userPickedEngine.current = true;
+                            setEngine("codex");
+                          }}
                         >
-                          Codex
+                          <span className="tv-engine-dot" aria-hidden="true" />
+                          <span>Codex</span>
                         </button>
                         <button
+                          type="button"
                           data-tv-focus
+                          data-available={
+                            buddy.data?.available === true ? "true" : "false"
+                          }
                           aria-pressed={engine === "codebuddy"}
-                          onClick={() => setEngine("codebuddy")}
+                          onClick={() => {
+                            userPickedEngine.current = true;
+                            setEngine("codebuddy");
+                          }}
                         >
-                          CodeBuddy
+                          <span className="tv-engine-dot" aria-hidden="true" />
+                          <span>CodeBuddy</span>
                         </button>
                       </>
                     )}
                   </div>
+                  {(hiddenEngineCount > 0 ||
+                    (showAllEngines && unconfiguredCatalogEngines.length > 0)) && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      className="tv-engine-more-btn"
+                      aria-expanded={showAllEngines}
+                      onClick={() => setShowAllEngines((v) => !v)}
+                    >
+                      <SlidersHorizontal aria-hidden="true" />
+                      <span>
+                        {showAllEngines
+                          ? "收起未配置"
+                          : `更多引擎 (${hiddenEngineCount})`}
+                      </span>
+                    </button>
+                  )}
                   {syncedRoles.length > 0 ? (
                     <select
                       data-tv-focus
@@ -599,13 +795,18 @@ export function TVAgentPanel({
                       onChange={(e) => {
                         const nextRoleId = e.target.value;
                         setSelectedAgentId(nextRoleId);
-                        const chosen = syncedRoles.find((r) => r.id === nextRoleId);
+                        const chosen = syncedRoles.find(
+                          (r) => r.id === nextRoleId,
+                        );
                         if (
                           chosen &&
                           chosen.default_engine &&
                           chosen.default_engine !== "auto" &&
-                          catalogEngines?.some((item) => item.id === chosen.default_engine)
+                          catalogEngines?.some(
+                            (item) => item.id === chosen.default_engine,
+                          )
                         ) {
+                          userPickedEngine.current = true;
                           setEngine(chosen.default_engine as ExecutionEngine);
                           setModel("auto");
                         }
@@ -638,27 +839,17 @@ export function TVAgentPanel({
                       ))}
                     </select>
                   ) : null}
-                  <button
-                    type="button"
-                    data-tv-focus
-                    data-testid="tv-voice-button"
-                    className="tv-voice-pill"
-                    aria-pressed={voice.listening}
-                    onClick={() => {
-                      voice.toggle();
-                    }}
-                  >
-                    {voice.listening ? "停止聆听" : "语音输入"}
-                  </button>
                 </div>
                 <button
                   ref={submitButton}
+                  type="button"
                   data-tv-focus
-                  className="tv-primary"
+                  className="tv-primary tv-echo-send-btn"
                   disabled={!prompt.trim() || busy || !ready}
                   onClick={() => void submit()}
                 >
-                  {busy ? "正在提交…" : "发送任务"}
+                  <SendHorizontal aria-hidden="true" />
+                  <span>{busy ? "正在提交…" : "发送任务"}</span>
                 </button>
               </div>
               {(voice.interimTranscript || voice.error) && (
