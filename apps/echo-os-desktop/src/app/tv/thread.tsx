@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Mic, MicOff, SendHorizontal } from "lucide-react";
+import { Mic, MicOff, SendHorizontal, Volume2, Wand2 } from "lucide-react";
 import type {
   useEchoTaskProjection,
   EchoTaskProjection,
@@ -12,6 +12,12 @@ import {
 } from "@/core/realtime/execution-policy";
 import { useRealtimeThread } from "@/core/realtime/use-realtime-thread";
 import type { Item } from "@/core/realtime/items";
+import {
+  extractAgentTVActions,
+  formatTVActionLabel,
+  speakTVFeedback,
+  type TVAction,
+} from "@/core/tv/tv-os";
 import { useOptionalAuth } from "@/providers/AuthProvider";
 import { TVTextField } from "./text-field";
 
@@ -65,6 +71,8 @@ export function TVThread({
   decideApproval,
   onBack,
   onHistory,
+  onExecuteTVAction,
+  voiceTtsEnabled = false,
 }: {
   threadId: string;
   actor?: string;
@@ -74,6 +82,8 @@ export function TVThread({
   decideApproval: ReturnType<typeof useEchoTaskProjection>["decideApproval"];
   onBack: () => void;
   onHistory: () => void;
+  onExecuteTVAction?: (action: TVAction) => Promise<string | null>;
+  voiceTtsEnabled?: boolean;
 }) {
   const auth = useOptionalAuth();
   const resolvedActor =
@@ -88,9 +98,34 @@ export function TVThread({
   const sending = useRef(false),
     alive = useRef(true),
     sendButton = useRef<HTMLButtonElement>(null),
-    focusSendNext = useRef(false);
+    focusSendNext = useRef(false),
+    spokenItemsRef = useRef<Set<string> | null>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
+  useEffect(() => {
+    if (!spokenItemsRef.current) {
+      const initial = new Set<string>();
+      for (const t of live.state.turns) {
+        if (t.status === "completed") {
+          for (const it of t.items) {
+            if (it.type === "agentMessage") initial.add(it.id);
+          }
+        }
+      }
+      spokenItemsRef.current = initial;
+      return;
+    }
+    if (!voiceTtsEnabled) return;
+    const latestTurn = live.state.turns.at(-1);
+    if (!latestTurn || latestTurn.status !== "completed") return;
+    const lastAgentMsg = [...latestTurn.items]
+      .reverse()
+      .find((it) => it.type === "agentMessage");
+    if (lastAgentMsg && !spokenItemsRef.current.has(lastAgentMsg.id)) {
+      spokenItemsRef.current.add(lastAgentMsg.id);
+      speakTVFeedback(tvItemText(lastAgentMsg), true);
+    }
+  }, [live.state.turns, voiceTtsEnabled]);
   const voice = useVoiceDictation({
     onTranscript: (finalText) => {
       focusSendNext.current = true;
@@ -276,22 +311,61 @@ export function TVThread({
                       "steeringUserMessage",
                     ].includes(item.type),
                 )
-                .map((item) => (
-                  <article
-                    key={item.id}
-                    className={`tv-message tv-message-${item.type}`}
-                  >
-                    <h3>
-                      {item.type === "agentMessage"
-                        ? "Echo"
-                        : item.type === "userMessage" ||
-                            item.type === "steeringUserMessage"
-                          ? "你"
-                          : `${item.type} · ${tvStatus(item.status)}`}
-                    </h3>
-                    <pre>{tvItemText(item)}</pre>
-                  </article>
-                ))}
+                .map((item) => {
+                  const text = tvItemText(item);
+                  const tvActions =
+                    item.type === "agentMessage" && onExecuteTVAction
+                      ? extractAgentTVActions(text)
+                      : [];
+                  return (
+                    <article
+                      key={item.id}
+                      className={`tv-message tv-message-${item.type}`}
+                    >
+                      <div className="tv-message-head">
+                        <h3>
+                          {item.type === "agentMessage"
+                            ? "Echo"
+                            : item.type === "userMessage" ||
+                                item.type === "steeringUserMessage"
+                              ? "你"
+                              : `${item.type} · ${tvStatus(item.status)}`}
+                        </h3>
+                        {item.type === "agentMessage" && text.trim() && (
+                          <button
+                            type="button"
+                            data-tv-focus
+                            className="tv-message-speak-btn"
+                            aria-label="朗读回复"
+                            onClick={() => speakTVFeedback(text, true)}
+                          >
+                            <Volume2 aria-hidden="true" />
+                            <span>朗读</span>
+                          </button>
+                        )}
+                      </div>
+                      <pre>{text}</pre>
+                      {tvActions.length > 0 && onExecuteTVAction && (
+                        <div className="tv-agent-action-bar">
+                          {tvActions.map((act, idx) => (
+                            <button
+                              key={`${item.id}-act-${idx}`}
+                              type="button"
+                              data-tv-focus
+                              className="tv-agent-action-chip"
+                              onClick={() => {
+                                void onExecuteTVAction(act);
+                              }}
+                            >
+                              <Wand2 aria-hidden="true" />
+                              <span>{`在电视执行：${formatTVActionLabel(act)}`}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               {t.error && (
                 <p className="tv-error">
                   {String(

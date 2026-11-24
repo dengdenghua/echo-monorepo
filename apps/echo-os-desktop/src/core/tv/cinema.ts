@@ -9,6 +9,7 @@ export type CinemaSubtitle = {
   label: string;
   format: string;
   url: string;
+  styled_url?: string;
 };
 
 export type CinemaCastMember = {
@@ -319,6 +320,7 @@ export type CinemaMediaPlayback = {
   remoteItemId?: string;
   resumePosition?: number;
   agentPrompt?: string;
+  badges?: string[];
 };
 
 export type CinemaSourceInput = {
@@ -820,6 +822,9 @@ export function buildCinemaPlayback(
       subtitles: ep.subtitles.map((s) => ({
         ...s,
         url: resolveCinemaUrl(s.url) ?? s.url,
+        ...(s.styled_url
+          ? { styled_url: resolveCinemaUrl(s.styled_url) ?? s.styled_url }
+          : {}),
       })),
       nextEpisode: nextPayload ?? null,
       seriesTitle: item.title,
@@ -828,6 +833,7 @@ export function buildCinemaPlayback(
       remoteItemId: ep.remote_item_id,
       resumePosition: ep.resume_seconds,
       agentPrompt: buildEchoCinemaPrompt(item, ep),
+      badges: ep.badges?.length ? ep.badges : item.badges,
     };
   };
 
@@ -854,6 +860,9 @@ export function buildCinemaPlayback(
   const subtitles = (targetEp?.subtitles ?? item.subtitles).map((s) => ({
     ...s,
     url: resolveCinemaUrl(s.url) ?? s.url,
+    ...(s.styled_url
+      ? { styled_url: resolveCinemaUrl(s.styled_url) ?? s.styled_url }
+      : {}),
   }));
 
   const label = targetEp ? `${targetEp.code} ${targetEp.title}` : undefined;
@@ -872,6 +881,7 @@ export function buildCinemaPlayback(
     remoteItemId: targetEp?.remote_item_id ?? item.remote_item_id,
     resumePosition: targetEp?.resume_seconds ?? item.resume_seconds,
     agentPrompt: buildEchoCinemaPrompt(item, targetEp),
+    badges: targetEp?.badges?.length ? targetEp.badges : item.badges,
   };
 }
 

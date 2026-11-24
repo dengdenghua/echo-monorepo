@@ -13,9 +13,11 @@ import {
   Film,
   Grid2X2,
   Home,
+  Mic,
   Monitor,
   Search,
   Settings,
+  Shield,
 } from "lucide-react";
 import { useAuth } from "@/providers/AuthProvider";
 import { listNASFiles } from "@/core/storage/api";
@@ -34,10 +36,25 @@ import {
   buildCinemaPlayback,
   buildUnifiedCinemaCatalog,
   fetchCinemaCatalog,
+  triggerCinemaScrape,
   type CinemaCatalog,
   type CinemaEpisode,
   type CinemaItem,
 } from "@/core/tv/cinema";
+import {
+  readTVPreferences,
+  saveTVPreferences,
+  DEFAULT_TV_WALLPAPER,
+} from "@/core/tv/preferences";
+import {
+  isKidsAllowedItem,
+  pollPendingTVCommands,
+  triggerTVScene,
+  updateTVProfile,
+  validateTVActionObject,
+  type TVAction,
+  type TVCapturedFrame,
+} from "@/core/tv/tv-os";
 import { continuityActor, useContinueItems } from "@/core/tv/continuity";
 import {
   loadTVLibrary,
@@ -47,7 +64,12 @@ import {
 import { readWatchProgress } from "@/core/tv/playback";
 import { TVComputer } from "./computer";
 import { TVAgentPanel } from "./agent-panel";
-import { TVPlayer, resolveNextPlayerMedia, type TVMedia } from "./player";
+import {
+  TVPlayer,
+  resolveNextPlayerMedia,
+  type TVMedia,
+  type TVPlayerController,
+} from "./player";
 import { TVCinemaView, type CinemaFilter } from "./cinema-view";
 import {
   TVPluginStore,
@@ -66,7 +88,8 @@ import {
 } from "./home";
 import { TVSettings, type TVSettingsSection } from "./settings";
 import { TVRecentPhotos, type RecentPhoto } from "./recent-photos";
-import { readTVPreferences, DEFAULT_TV_WALLPAPER } from "@/core/tv/preferences";
+import { TVVoiceHud } from "./tv-voice-hud";
+import { useTVVoiceAssistant } from "./use-tv-voice";
 import "./interaction.css";
 import "./tv.css";
 import "./atv.css";
@@ -146,6 +169,19 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [appsTabSeq, setAppsTabSeq] = useState(0);
   const [preferences, setPreferences] = useState(readTVPreferences);
   const [agentPrompt, setAgentPrompt] = useState("");
+  const [agentFrame, setAgentFrame] = useState<TVCapturedFrame | null>(null);
+  const playerControllerRef = useRef<TVPlayerController | null>(null);
+  const lastCommandSeqRef = useRef(0);
+  const maybeAutoCinemaScene = useCallback(() => {
+    const current = readTVPreferences();
+    if (!current.autoCinemaSceneOnPlay) return;
+    if (current.ambience !== "cinema") {
+      const next = { ...current, ambience: "cinema" as const };
+      saveTVPreferences(next);
+      setPreferences(next);
+    }
+    void triggerTVScene("cinema").catch(() => {});
+  }, []);
   const [assets, setAssets] = useState<TVLibraryAsset[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState<string | null>(null),
@@ -170,6 +206,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   );
   const closeAgent = useCallback(() => {
     setAgent(false);
+    setAgentFrame(null);
     selectThread(null);
   }, [selectThread]);
   const acceptDesktopHandoff = useCallback(
@@ -270,6 +307,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   }, [returnToDesktop, navigate]);
   const openAsset = useCallback(
     (asset: TVLibraryAsset, desktopOrigin = false) => {
+      maybeAutoCinemaScene();
       setReturnToDesktop(desktopOrigin);
       setResumeMessage("");
       setMedia({
@@ -278,7 +316,7 @@ function TVWorkspace({ actor }: { actor: string }) {
         url: tvAssetContentURL(asset),
       });
     },
-    [],
+    [maybeAutoCinemaScene],
   );
   useEffect(() => {
     if (!actor || !requestedVideo || loading) return;
@@ -440,15 +478,25 @@ function TVWorkspace({ actor }: { actor: string }) {
       ),
     [assets, partial, actor, continued, remoteCatalog],
   );
+  const effectiveCatalog = useMemo(() => {
+    if ((preferences.profile ?? "owner") !== "kids") return cinemaCatalog;
+    return {
+      ...cinemaCatalog,
+      items: cinemaCatalog.items.filter(isKidsAllowedItem),
+      continue_watching: cinemaCatalog.continue_watching.filter(isKidsAllowedItem),
+      channels: [],
+    };
+  }, [cinemaCatalog, preferences.profile]);
   const openCinemaItem = useCallback(
     (item: CinemaItem, episode?: CinemaEpisode | null) => {
       const next = buildCinemaPlayback(item, episode);
       if (!next) return;
+      maybeAutoCinemaScene();
       setReturnToDesktop(false);
       setResumeMessage("");
       setMedia(next);
     },
-    [],
+    [maybeAutoCinemaScene],
   );
   const libraryStillSources = useMemo(() => {
     if (
@@ -510,12 +558,290 @@ function TVWorkspace({ actor }: { actor: string }) {
     }
     navigate("/workspace/agents?tab=applications&view=all");
   };
-  const openAgent = (prompt = "") => {
-    selectThread(null);
-    setAgentPrompt(prompt);
-    setControls(false);
-    setAgent(true);
-  };
+  const openAgent = useCallback(
+    (prompt = "", frame: TVCapturedFrame | null = null) => {
+      selectThread(null);
+      setAgentPrompt(prompt);
+      setAgentFrame(frame);
+      setControls(false);
+      setAgent(true);
+    },
+    [selectThread],
+  );
+
+  const executeTVAction = useCallback(
+    async (action: TVAction): Promise<string | null> => {
+      const ctrl = playerControllerRef.current;
+      switch (action.type) {
+        case "player.pause":
+          ctrl?.pause();
+          return "已暂停播放";
+        case "player.resume":
+          ctrl?.resume();
+          return "已继续播放";
+        case "player.seek_by":
+          ctrl?.seekBy(action.deltaSeconds);
+          return action.deltaSeconds >= 0
+            ? `已快进 ${action.deltaSeconds} 秒`
+            : `已快退 ${Math.abs(action.deltaSeconds)} 秒`;
+        case "player.next_episode":
+          ctrl?.nextEpisode();
+          return "已切换到下一集";
+        case "player.mute":
+          ctrl?.setMuted(action.muted);
+          return action.muted ? "已静音" : "已取消静音";
+        case "player.rate":
+          ctrl?.setRate(action.rate);
+          return `已切换至 ${action.rate}x 倍速`;
+        case "player.cycle_subtitle":
+          ctrl?.cycleSubtitle();
+          return "已切换字幕";
+        case "player.cycle_sub_size":
+          ctrl?.cycleSubSize();
+          return "已调整字幕字号";
+        case "player.cycle_aspect":
+          ctrl?.cycleAspect();
+          return "已切换画面比例";
+        case "player.open_native_mpv":
+          if (!ctrl) return "当前没有正在播放的视频";
+          return (await ctrl.openNativeMpv())
+            ? "已移交原生 MPV 硬件解码"
+            : "当前环境未检测到原生 MPV";
+        case "player.close":
+          closePlayer();
+          return "已退出播放器";
+        case "cinema.play_title": {
+          const target =
+            (action.itemId
+              ? effectiveCatalog.items.find((it) => it.id === action.itemId)
+              : undefined) ??
+            effectiveCatalog.items.find((it) =>
+              it.title.toLowerCase().includes(action.query.toLowerCase()),
+            );
+          if (target) {
+            closeAgent();
+            setSection("library");
+            openCinemaItem(target);
+            return `正在播放《${target.title}》`;
+          }
+          closeAgent();
+          setQuery(action.query);
+          setLibraryFilter("all");
+          setSection("search");
+          return `正在片库中为你查找“${action.query}”`;
+        }
+        case "cinema.resume_latest": {
+          const latest = effectiveCatalog.continue_watching[0];
+          if (latest) {
+            closeAgent();
+            openCinemaItem(latest);
+            return `继续播放《${latest.title}》`;
+          }
+          const firstLocal = assets[0];
+          if (firstLocal) {
+            closeAgent();
+            openAsset(firstLocal);
+            return `开始播放 ${firstLocal.name}`;
+          }
+          closeAgent();
+          setSection("library");
+          return "暂未找到续播记录，已打开影视库";
+        }
+        case "cinema.search":
+          closeAgent();
+          setQuery(action.query);
+          setLibraryFilter("all");
+          setSection("search");
+          return `已搜索“${action.query}”`;
+        case "cinema.scrape_library":
+          void triggerCinemaScrape({ force: false })
+            .then(() => setRevision((value) => value + 1))
+            .catch(() => {});
+          return "已在后台触发片库海报刮削";
+        case "navigate.section":
+          setMedia(null);
+          setControls(false);
+          closeAgent();
+          if (action.section === "apps") {
+            openAppsMarket("featured");
+          } else {
+            setSection(action.section);
+          }
+          return null;
+        case "navigate.settings":
+          openSettings(
+            action.section ?? "general",
+            Boolean(action.section),
+          );
+          return null;
+        case "profile.switch": {
+          const current = readTVPreferences();
+          const next = {
+            ...current,
+            profile: action.profileId,
+            ...(action.profileId === "elder"
+              ? { largeText: true, voiceTtsEnabled: true }
+              : {}),
+          };
+          saveTVPreferences(next);
+          setPreferences(next);
+          void updateTVProfile({ profile_id: action.profileId }).catch(() => {});
+          return action.profileId === "elder"
+            ? "已开启长辈关怀模式"
+            : action.profileId === "kids"
+              ? "已开启儿童守护模式"
+              : "已恢复标准模式";
+        }
+        case "scene.trigger": {
+          const ambience =
+            action.sceneId === "cinema"
+              ? "cinema"
+              : action.sceneId === "night"
+                ? "night"
+                : "normal";
+          const current = readTVPreferences();
+          const next = { ...current, ambience } as const;
+          saveTVPreferences(next);
+          setPreferences(next);
+          void triggerTVScene(action.sceneId)
+            .then((res) => {
+              const targetBrightness = res?.scene?.display_brightness;
+              if (
+                typeof targetBrightness === "number" &&
+                window.echo?.systemControls
+              ) {
+                void window.echo.systemControls
+                  .setDisplayBrightness(targetBrightness)
+                  .catch(() => {});
+              }
+            })
+            .catch(() => {});
+          return action.sceneId === "cinema"
+            ? "已切换至观影灯光氛围"
+            : action.sceneId === "night"
+              ? "已切换至深夜护眼氛围"
+              : "已恢复明亮会客氛围";
+        }
+        case "hardware.volume_delta": {
+          const sys = window.echo?.systemControls;
+          if (!sys) return "当前设备不支持系统音量控制";
+          try {
+            const state = await sys.getState();
+            if (!state.audio.available || state.audio.volume === null) {
+              return "当前音频设备不支持调节音量";
+            }
+            const target = Math.max(
+              0,
+              Math.min(100, state.audio.volume + action.delta),
+            );
+            const res = await sys.setAudioVolume(target);
+            return res.ok ? `系统音量已调至 ${target}%` : res.error || "音量调整失败";
+          } catch {
+            return "音量调整失败";
+          }
+        }
+        case "hardware.brightness_delta": {
+          const sys = window.echo?.systemControls;
+          if (!sys) return "当前设备不支持屏幕亮度控制";
+          try {
+            const state = await sys.getState();
+            if (!state.display.available || state.display.brightness === null) {
+              return "当前显示设备不支持调节亮度";
+            }
+            const target = Math.max(
+              0,
+              Math.min(100, state.display.brightness + action.delta),
+            );
+            const res = await sys.setDisplayBrightness(target);
+            return res.ok ? `屏幕亮度已调至 ${target}%` : res.error || "亮度调整失败";
+          } catch {
+            return "亮度调整失败";
+          }
+        }
+        case "hardware.cec": {
+          const sendCec = window.echo?.systemControls?.sendCecAction;
+          if (!sendCec) return "当前环境不支持 HDMI-CEC 控制";
+          try {
+            const res = await sendCec(action.action);
+            return res.ok ? "已发送电视 HDMI-CEC 控制指令" : res.error || "CEC 指令执行失败";
+          } catch {
+            return "CEC 指令执行失败";
+          }
+        }
+      }
+    },
+    [
+      assets,
+      closeAgent,
+      closePlayer,
+      effectiveCatalog.continue_watching,
+      effectiveCatalog.items,
+      openAppsMarket,
+      openAsset,
+      openCinemaItem,
+      openSettings,
+    ],
+  );
+
+  const executeActionRef = useRef(executeTVAction);
+  executeActionRef.current = executeTVAction;
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void pollPendingTVCommands(lastCommandSeqRef.current)
+        .then((res) => {
+          if (typeof res?.latest_seq === "number") {
+            lastCommandSeqRef.current = Math.max(
+              lastCommandSeqRef.current,
+              res.latest_seq,
+            );
+          }
+          for (const cmd of res?.commands ?? []) {
+            const valid = validateTVActionObject({
+              type: cmd.type,
+              ...cmd.payload,
+            });
+            if (valid) {
+              void executeActionRef.current(valid);
+            }
+          }
+        })
+        .catch(() => {
+          // Command polling fails silently when offline/unauthenticated.
+        });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const voiceAssistant = useTVVoiceAssistant({
+    wakeEnabled: Boolean(preferences.voiceWakeEnabled),
+    ttsEnabled: preferences.voiceTtsEnabled !== false,
+    isPlaying: Boolean(media),
+    pausedByOverlay: agent || controls,
+    catalogItems: effectiveCatalog.items,
+    onExecuteAction: executeTVAction,
+    onFallbackAgent: (utterance) => openAgent(utterance),
+  });
+  useEffect(() => {
+    const onVoiceHotkey = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key !== "v" && event.key !== "V") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (agent || controls) return;
+      event.preventDefault();
+      voiceAssistant.togglePushToTalk();
+    };
+    window.addEventListener("keydown", onVoiceHotkey);
+    return () => window.removeEventListener("keydown", onVoiceHotkey);
+  }, [agent, controls, voiceAssistant]);
   const openDesktopMode = () => {
     if (!osProfile.isInstalled("desktop-env")) {
       setPendingComponentIntent("desktop");
@@ -704,9 +1030,13 @@ function TVWorkspace({ actor }: { actor: string }) {
       }}
       className="echo-tv"
       data-testid="tv-shell"
-      data-large-text={preferences.largeText}
+      data-large-text={Boolean(
+        preferences.largeText || preferences.profile === "elder",
+      )}
       data-reduce-motion={preferences.reduceMotion}
       data-wallpaper={preferences.wallpaper ?? DEFAULT_TV_WALLPAPER}
+      data-profile={preferences.profile ?? "owner"}
+      data-ambience={preferences.ambience ?? "normal"}
       style={
         preferences.wallpaper === "shared"
           ? ({
@@ -715,6 +1045,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           : undefined
       }
     >
+      <div className="tv-ambience-veil" aria-hidden="true" />
       <div className="tv-main" inert={homeCovered || undefined}>
         <header className="tv-header">
           <span className="tv-brand">
@@ -754,6 +1085,40 @@ function TVWorkspace({ actor }: { actor: string }) {
                 minute: "2-digit",
               })}
             </time>
+            {preferences.profile && preferences.profile !== "owner" && (
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-header-profile-pill"
+                aria-label="切换家庭成员模式"
+                onClick={() => openSettings("general", true)}
+              >
+                <Shield />
+                <span>
+                  {preferences.profile === "elder" ? "长辈关怀" : "儿童守护"}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-tv-focus
+              data-testid="tv-header-voice"
+              className="tv-header-voice-btn"
+              aria-label="语音控制"
+              aria-pressed={
+                voiceAssistant.mode === "listening" ||
+                voiceAssistant.mode === "awake"
+              }
+              data-wake={preferences.voiceWakeEnabled ? "true" : "false"}
+              title={
+                preferences.voiceWakeEnabled
+                  ? "免手唤醒已开启（你好回芽）· 点击快速语音指令 (V)"
+                  : "点击发起语音指令 (快捷键 V)"
+              }
+              onClick={voiceAssistant.togglePushToTalk}
+            >
+              <Mic />
+            </button>
             <button
               data-tv-focus
               className="tv-switch-mode"
@@ -793,7 +1158,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           {(section === "library" || section === "search") && (
             <TVCinemaView
               section={section}
-              catalog={cinemaCatalog}
+              catalog={effectiveCatalog}
               loading={loading}
               error={error}
               partial={partial}
@@ -811,6 +1176,7 @@ function TVWorkspace({ actor }: { actor: string }) {
               onAskEcho={(prompt) => openAgent(prompt)}
               onCatalogRefresh={() => setRevision((value) => value + 1)}
               frames={libraryFrames}
+              kidsMode={preferences.profile === "kids"}
             />
           )}
           {section === "apps" && (
@@ -833,6 +1199,7 @@ function TVWorkspace({ actor }: { actor: string }) {
             if (!file) return;
             if (localURL.current) URL.revokeObjectURL(localURL.current);
             localURL.current = URL.createObjectURL(file);
+            maybeAutoCinemaScene();
             setReturnToDesktop(false);
             setMedia({
               id: `file:${file.name}:${file.size}:${file.lastModified}`,
@@ -911,6 +1278,15 @@ function TVWorkspace({ actor }: { actor: string }) {
             setMedia((prev) => resolveNextPlayerMedia(prev, next))
           }
           onAgent={(prompt) => openAgent(prompt ?? "")}
+          onXRayCapture={(frame) => openAgent(media.agentPrompt ?? "", frame)}
+          onTriggerCinemaScene={() => {
+            void executeTVAction({ type: "scene.trigger", sceneId: "cinema" });
+          }}
+          onRegisterController={(ctrl) => {
+            playerControllerRef.current = ctrl;
+          }}
+          ambience={preferences.ambience ?? "normal"}
+          preferNativePlayer={Boolean(preferences.preferNativePlayer)}
           covered={agent || controls}
         />
       )}
@@ -926,12 +1302,19 @@ function TVWorkspace({ actor }: { actor: string }) {
       {agent && (
         <TVAgentPanel
           initialPrompt={agentPrompt}
+          initialFrame={agentFrame}
+          onClearFrame={() => setAgentFrame(null)}
           onClose={closeAgent}
           onSettings={() => openSettings("models")}
           initialThread={requestedThread}
           onThreadChange={selectThread}
+          onExecuteTVAction={executeTVAction}
+          voiceTtsEnabled={preferences.voiceTtsEnabled !== false}
+          catalogItems={effectiveCatalog.items}
+          isPlaying={Boolean(media)}
         />
       )}
+      <TVVoiceHud voice={voiceAssistant} />
     </div>
   );
 }

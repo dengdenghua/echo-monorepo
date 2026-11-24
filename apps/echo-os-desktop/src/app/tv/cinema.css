@@ -2674,3 +2674,57 @@
 .tv-player[data-sub-size="lg"] video::cue {
   font-size: 1.4em;
 }
+
+.tv-kids-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  margin-bottom: 0.85em;
+  padding: 0.55em 0.95em;
+  border-radius: 0.85em;
+  border: 1px solid rgba(110, 231, 183, 0.36);
+  background: rgba(16, 62, 52, 0.42);
+  color: #d1fae5;
+  font-size: 0.82em;
+}
+
+.tv-player-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  min-width: 0;
+  flex: 1;
+}
+
+.tv-player-title-wrap h2 {
+  margin: 0;
+}
+
+.tv-player-tech-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35em;
+}
+
+.tv-ass-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.tv-ass-cue {
+  max-width: 84%;
+  line-height: 1.35;
+  text-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.92),
+    -1px -1px 0 rgba(0, 0, 0, 0.85),
+    1px -1px 0 rgba(0, 0, 0, 0.85),
+    -1px 1px 0 rgba(0, 0, 0, 0.85),
+    1px 1px 0 rgba(0, 0, 0, 0.85);
+}
+
+.tv-ass-line {
+  display: block;
+}

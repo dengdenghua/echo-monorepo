@@ -8,11 +8,14 @@ import {
   Image,
   Mic,
   MicOff,
+  ScanEye,
   SendHorizontal,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Wand2,
+  X,
 } from "lucide-react";
 import { startEchoTask, useEchoTaskProjection } from "@/appliance/task-space";
 import {
@@ -34,7 +37,15 @@ import { loadMemory } from "@/core/memory/api";
 import { memoryQueryKey } from "@/core/memory/hooks";
 import type { ExecutionEngine } from "@/core/realtime/execution-policy";
 import { tvRequest } from "@/core/tv/api";
+import type { CinemaItem } from "@/core/tv/cinema";
+import {
+  formatTVActionLabel,
+  parseTVVoiceCommand,
+  type TVAction,
+  type TVCapturedFrame,
+} from "@/core/tv/tv-os";
 import { useAuth } from "@/providers/AuthProvider";
+import { timeLabel } from "./player";
 import { useTVDialogFocus } from "./use-tv-focus";
 import { TVTextField } from "./text-field";
 import { TVThread, tvStatus } from "./thread";
@@ -52,18 +63,36 @@ const ACTIVE_TASK_STATUS_SET = new Set([
   "repairing",
 ]);
 
+const XRAY_INTENTS = [
+  "识别当前画面人物与场景细节",
+  "结合台词解释这段剧情与伏笔",
+  "推荐同风格的高分影片",
+] as const;
+
 export function TVAgentPanel({
   onClose,
   initialPrompt = "",
+  initialFrame = null,
+  onClearFrame,
   onSettings = () => {},
   initialThread = null,
   onThreadChange = () => {},
+  onExecuteTVAction,
+  voiceTtsEnabled = true,
+  catalogItems = [],
+  isPlaying = false,
 }: {
   onClose: () => void;
   initialPrompt?: string;
+  initialFrame?: TVCapturedFrame | null;
+  onClearFrame?: () => void;
   onSettings?: () => void;
   initialThread?: string | null;
   onThreadChange?: (id: string | null) => void;
+  onExecuteTVAction?: (action: TVAction) => Promise<string | null>;
+  voiceTtsEnabled?: boolean;
+  catalogItems?: CinemaItem[];
+  isPlaying?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null),
     submitButton = useRef<HTMLButtonElement>(null),
@@ -74,7 +103,11 @@ export function TVAgentPanel({
     alive = useRef(true);
   const [prompt, setPrompt] = useState(initialPrompt),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [actionFeedback, setActionFeedback] = useState(""),
+    [capturedFrame, setCapturedFrame] = useState<TVCapturedFrame | null>(
+      initialFrame ?? null,
+    );
   const [thread, setThread] = useState<string | null>(initialThread),
     [history, setHistory] = useState(false),
     [privacyShield, setPrivacyShield] = useState(true),
@@ -82,6 +115,9 @@ export function TVAgentPanel({
   useEffect(() => {
     if (initialThread) setThread(initialThread);
   }, [initialThread]);
+  useEffect(() => {
+    setCapturedFrame(initialFrame ?? null);
+  }, [initialFrame]);
   const { user } = useAuth();
   const actor = user?.actor_id || user?.user_id || currentActorId();
   const tvVisibleThreads = useTVVisibleThreads(actor);
@@ -289,8 +325,23 @@ export function TVAgentPanel({
               ? `gemini/${model}`
               : model
           : undefined;
+      const effectivePrompt = capturedFrame
+        ? [
+            "[客厅画面 X-Ray 上下文]",
+            `影片：${capturedFrame.mediaTitle}`,
+            `播放位置：${timeLabel(capturedFrame.positionSeconds)}`,
+            ...(capturedFrame.subtitleCue
+              ? [`当前台词：${capturedFrame.subtitleCue}`]
+              : []),
+            ...(capturedFrame.path
+              ? [`画面截图文件（可读图分析）：${capturedFrame.path}`]
+              : []),
+            "",
+            `用户提问：${prompt.trim()}`,
+          ].join("\n")
+        : prompt.trim();
       const result = await startEchoTask(
-        prompt.trim(),
+        effectivePrompt,
         selectedAgentId || undefined,
         false,
         engine,
@@ -301,6 +352,10 @@ export function TVAgentPanel({
         setThread(result.thread_id);
         onThreadChange(result.thread_id);
         setPrompt("");
+        if (capturedFrame) {
+          setCapturedFrame(null);
+          onClearFrame?.();
+        }
         projection.refresh();
       }
     } catch (e) {
@@ -319,7 +374,12 @@ export function TVAgentPanel({
     settingsButtonRef.current?.focus();
   };
   const hasContextualPrefill =
-    initialPrompt.trim().length > 0 && prompt.trim().length > 0;
+    (initialPrompt.trim().length > 0 && prompt.trim().length > 0) ||
+    Boolean(capturedFrame);
+  const matchedTVAction =
+    !capturedFrame && onExecuteTVAction
+      ? parseTVVoiceCommand(prompt, { isPlaying, catalogItems })
+      : null;
   return (
     <div className="tv-dialog-backdrop">
       <section
@@ -435,6 +495,8 @@ export function TVAgentPanel({
               decideApproval={projection.decideApproval}
               onBack={onClose}
               onHistory={() => setHistory(true)}
+              onExecuteTVAction={onExecuteTVAction}
+              voiceTtsEnabled={voiceTtsEnabled}
             />
           ) : (
             <>
@@ -641,8 +703,91 @@ export function TVAgentPanel({
               ) : (
                 <p className="tv-echo-context-tag">
                   <Sparkles aria-hidden="true" />
-                  <span>已带入当前场景提问，按 Enter 可直接发送或继续补充</span>
+                  <span>
+                    {capturedFrame
+                      ? "已截取当前播放画面，可以直接问人物、台词或剧情解析"
+                      : "已带入当前场景提问，按 Enter 可直接发送或继续补充"}
+                  </span>
                 </p>
+              )}
+              {capturedFrame && (
+                <div
+                  className="tv-pod-frame-preview"
+                  data-testid="tv-xray-frame-preview"
+                >
+                  {capturedFrame.previewUrl && (
+                    <img
+                      src={capturedFrame.previewUrl}
+                      alt={`${capturedFrame.mediaTitle} 画面截图`}
+                      className="tv-pod-frame-thumb"
+                    />
+                  )}
+                  <div className="tv-pod-frame-body">
+                    <div className="tv-pod-frame-meta">
+                      <strong>
+                        <ScanEye aria-hidden="true" />
+                        {capturedFrame.mediaTitle} ·{" "}
+                        {timeLabel(capturedFrame.positionSeconds)}
+                      </strong>
+                      {capturedFrame.subtitleCue && (
+                        <small>台词：「{capturedFrame.subtitleCue}」</small>
+                      )}
+                    </div>
+                    <div className="tv-xray-chips">
+                      {XRAY_INTENTS.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          data-tv-focus
+                          className="tv-xray-chip"
+                          onClick={() => {
+                            focusSubmitNext.current = true;
+                            setPrompt(chip);
+                          }}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-pod-frame-remove"
+                    aria-label="移除画面"
+                    onClick={() => {
+                      setCapturedFrame(null);
+                      onClearFrame?.();
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                    <span>移除画面</span>
+                  </button>
+                </div>
+              )}
+              {matchedTVAction && onExecuteTVAction && (
+                <div className="tv-agent-action-bar">
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-agent-action-chip"
+                    onClick={() => {
+                      void onExecuteTVAction(matchedTVAction).then((msg) => {
+                        setActionFeedback(
+                          msg || `已执行：${formatTVActionLabel(matchedTVAction)}`,
+                        );
+                      });
+                    }}
+                  >
+                    <Wand2 aria-hidden="true" />
+                    <span>{`在电视立即执行：${formatTVActionLabel(matchedTVAction)}`}</span>
+                  </button>
+                  {actionFeedback && (
+                    <small className="tv-agent-action-status" role="status">
+                      {actionFeedback}
+                    </small>
+                  )}
+                </div>
               )}
               {!history && familyFacts.length > 0 && (
                 <div

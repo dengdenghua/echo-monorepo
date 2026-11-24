@@ -2,10 +2,15 @@ import { useContext, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   ChevronRight,
+  Cpu,
+  Home,
+  Mic,
   Monitor,
   Puzzle,
   Settings,
+  Shield,
   Sparkles,
+  Tv,
   Volume2,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -43,8 +48,73 @@ import {
   saveTVPreferences,
   TV_WALLPAPERS,
   DEFAULT_TV_WALLPAPER,
+  type TVAmbienceMode,
+  type TVPreferences,
+  type TVProfileId,
 } from "@/core/tv/preferences";
+import {
+  fetchTVOSState,
+  triggerTVScene,
+  updateTVProfile,
+  updateTVScene,
+  type TVSceneConfig,
+} from "@/core/tv/tv-os";
 import { useTVAction, TVConfirm } from "./settings-shared";
+
+const DEFAULT_TV_SCENES: TVSceneConfig[] = [
+  {
+    id: "cinema",
+    name: "观影模式",
+    description: "影院暗场氛围并可联动客厅灯光与窗帘 Webhook",
+    ambience: "cinema",
+    display_brightness: 45,
+    auto_on_play: false,
+    webhook_url: "",
+    webhook_method: "POST",
+    has_webhook_token: false,
+    webhook_body: { scene: "cinema", mode: "movie" },
+  },
+  {
+    id: "bright",
+    name: "明亮会客",
+    description: "恢复客厅日常亮度与标准画面色彩",
+    ambience: "normal",
+    display_brightness: 85,
+    auto_on_play: false,
+    webhook_url: "",
+    webhook_method: "POST",
+    has_webhook_token: false,
+    webhook_body: { scene: "bright", mode: "living_room" },
+  },
+  {
+    id: "night",
+    name: "深夜护眼",
+    description: "低蓝光暖色调屏幕氛围，保护夜间观影视力",
+    ambience: "night",
+    display_brightness: 25,
+    auto_on_play: false,
+    webhook_url: "",
+    webhook_method: "POST",
+    has_webhook_token: false,
+    webhook_body: { scene: "night", mode: "sleep" },
+  },
+];
+
+const PROFILE_MODES: Array<{
+  id: TVProfileId;
+  label: string;
+  hint: string;
+}> = [
+  { id: "owner", label: "标准模式", hint: "完整片库与桌面联动" },
+  { id: "elder", label: "长辈关怀", hint: "大字号、高亮焦点与语音播报" },
+  { id: "kids", label: "儿童守护", hint: "过滤成人内容与家长锁定" },
+];
+
+const AMBIENCE_OPTIONS: Array<{ id: TVAmbienceMode; label: string }> = [
+  { id: "normal", label: "标准" },
+  { id: "cinema", label: "影院暗调" },
+  { id: "night", label: "深夜护眼" },
+];
 
 const TV_LANGUAGE_OPTIONS: Array<{ value: Locale; label: string }> = [
   { value: "zh-CN", label: "简体中文" },
@@ -107,12 +177,22 @@ const sections = [
   },
 ] as const;
 
-function TVDeviceSettings() {
+function TVDeviceSettings({
+  preferences,
+  onSavePreferences,
+}: {
+  preferences: TVPreferences;
+  onSavePreferences: (next: TVPreferences) => void;
+}) {
   const action = useTVAction();
   const [confirm, setConfirm] = useState<{
     text: string;
     run: () => Promise<unknown>;
   } | null>(null);
+  const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
+  const [webhookUrlDraft, setWebhookUrlDraft] = useState("");
+  const [webhookTokenDraft, setWebhookTokenDraft] = useState("");
+
   const controls = useQuery({
     queryKey: ["tv-native-controls"],
     queryFn: async () => {
@@ -135,6 +215,42 @@ function TVDeviceSettings() {
     queryFn: async () => window.echo?.app.getVersion() ?? "网页版",
     retry: false,
   });
+  const audioSinksQuery = useQuery({
+    queryKey: ["tv-audio-sinks"],
+    queryFn: async () => {
+      const fn = window.echo?.systemControls?.listAudioSinks;
+      if (!fn) return { ok: false, sinks: [] };
+      return fn();
+    },
+    retry: false,
+  });
+  const nativePlayerCaps = useQuery({
+    queryKey: ["tv-native-player-caps"],
+    queryFn: async () => {
+      const fn = window.echo?.nativePlayer?.getCapabilities;
+      if (!fn) return { available: false, binaryPath: null, backend: null };
+      return fn();
+    },
+    retry: false,
+  });
+  const tvOSQuery = useQuery({
+    queryKey: ["tv-os-state"],
+    queryFn: ({ signal }) => fetchTVOSState(signal),
+    retry: false,
+  });
+
+  const resolvedScenes =
+    Array.isArray(tvOSQuery.data?.scenes) && tvOSQuery.data.scenes.length > 0
+      ? tvOSQuery.data.scenes
+      : DEFAULT_TV_SCENES;
+  const mpvReady = Boolean(
+    nativePlayerCaps.data?.available || tvOSQuery.data?.runtime?.mpv_available,
+  );
+  const ffmpegReady = Boolean(tvOSQuery.data?.runtime?.ffmpeg_available);
+  const cecReady = Boolean(
+    controls.data?.cec?.available || tvOSQuery.data?.runtime?.cec_available,
+  );
+
   const apply = async (
     work: () => Promise<{ ok: boolean; error?: string }>,
   ) => {
@@ -142,6 +258,7 @@ function TVDeviceSettings() {
     if (!r.ok) throw new Error(r.error || "设备操作失败");
     await controls.refetch();
   };
+  const sinks = audioSinksQuery.data?.sinks ?? [];
   return (
     <section>
       <h3>声音与设备</h3>
@@ -280,11 +397,259 @@ function TVDeviceSettings() {
         </button>
         <button
           data-tv-focus
-          onClick={() => void Promise.all([controls.refetch(), info.refetch()])}
+          onClick={() =>
+            void Promise.all([
+              controls.refetch(),
+              info.refetch(),
+              audioSinksQuery.refetch(),
+              nativePlayerCaps.refetch(),
+              tvOSQuery.refetch(),
+            ])
+          }
         >
           刷新设备状态
         </button>
       </div>
+
+      <div className="tv-device-subsection">
+        <h4>
+          <Cpu size={16} aria-hidden="true" /> 原生影院解码内核
+        </h4>
+        <div className="tv-runtime-badges" aria-label="解码内核支持状态">
+          <span className="tv-plugin-status" data-ready={mpvReady ? "true" : "false"}>
+            {`MPV 硬件解码：${mpvReady ? "已就绪" : "未安装"}`}
+          </span>
+          <span className="tv-plugin-status" data-ready={ffmpegReady ? "true" : "false"}>
+            {`FFmpeg 转码：${ffmpegReady ? "已就绪" : "未检测到"}`}
+          </span>
+          <span className="tv-plugin-status" data-ready={cecReady ? "true" : "false"}>
+            {`HDMI-CEC：${cecReady ? "已就绪" : "未连接适配器"}`}
+          </span>
+        </div>
+        <div className="tv-settings-list">
+          <button
+            type="button"
+            data-tv-focus
+            aria-pressed={Boolean(preferences.preferNativePlayer)}
+            onClick={() =>
+              void action.run(async () => {
+                const next = {
+                  ...preferences,
+                  preferNativePlayer: !preferences.preferNativePlayer,
+                };
+                onSavePreferences(next);
+              }, "解码偏好已更新")
+            }
+          >
+            优先使用原生 MPV 硬件解码：{preferences.preferNativePlayer ? "开" : "关"}
+          </button>
+        </div>
+      </div>
+
+      <div className="tv-device-subsection">
+        <h4>
+          <Volume2 size={16} aria-hidden="true" /> 音频输出设备 (PipeWire)
+        </h4>
+        {sinks.length > 0 ? (
+          <div className="tv-actions" aria-label="音频输出设备">
+            {sinks.map((sink) => (
+              <button
+                key={sink.id}
+                type="button"
+                data-tv-focus
+                aria-pressed={sink.isDefault}
+                disabled={action.busy}
+                onClick={() =>
+                  void action.run(async () => {
+                    const fn = window.echo?.systemControls?.setDefaultAudioSink;
+                    if (!fn) throw new Error("不支持切换音频设备");
+                    const res = await fn(sink.id);
+                    if (!res.ok) throw new Error(res.error || "音频设备切换失败");
+                    await audioSinksQuery.refetch();
+                  }, `音频输出已切换至 ${sink.name}`)
+                }
+              >
+                {sink.isDefault ? `${sink.name}（默认）` : sink.name}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="tv-muted">当前环境使用系统默认音频输出通道。</p>
+        )}
+      </div>
+
+      <div className="tv-device-subsection">
+        <h4>
+          <Tv size={16} aria-hidden="true" /> HDMI-CEC 电视硬件联动
+        </h4>
+        <div className="tv-actions" aria-label="HDMI-CEC 控制">
+          {(
+            [
+              ["power_on", "电视开机"],
+              ["standby", "电视待机"],
+              ["active_source", "切至本机信号"],
+            ] as const
+          ).map(([cecAction, label]) => (
+            <button
+              key={cecAction}
+              type="button"
+              data-tv-focus
+              disabled={action.busy || !controls.data?.cec?.available}
+              onClick={() =>
+                void action.run(async () => {
+                  const fn = window.echo?.systemControls?.sendCecAction;
+                  if (!fn) throw new Error("CEC 不可用");
+                  const res = await fn(cecAction);
+                  if (!res.ok) throw new Error(res.error || "CEC 执行失败");
+                }, `已发送 ${label}`)
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="tv-device-subsection">
+        <h4>
+          <Home size={16} aria-hidden="true" /> 智能家居观影场景
+        </h4>
+        <div className="tv-settings-list">
+          <button
+            type="button"
+            data-tv-focus
+            aria-pressed={Boolean(preferences.autoCinemaSceneOnPlay)}
+            onClick={() =>
+              void action.run(async () => {
+                onSavePreferences({
+                  ...preferences,
+                  autoCinemaSceneOnPlay: !preferences.autoCinemaSceneOnPlay,
+                });
+              }, "开播自动场景设置已更新")
+            }
+          >
+            开播自动进入观影场景：{preferences.autoCinemaSceneOnPlay ? "开" : "关"}
+          </button>
+        </div>
+        <div className="tv-scene-grid">
+          {resolvedScenes.map((scene) => {
+            const isEditing = editingSceneId === scene.id;
+            return (
+              <div
+                key={scene.id}
+                className="tv-scene-card"
+                data-active={preferences.ambience === scene.ambience}
+              >
+                <div className="tv-scene-head">
+                  <div>
+                    <strong>{scene.name}</strong>
+                    <small>{scene.description}</small>
+                  </div>
+                  <div className="tv-actions">
+                    <button
+                      type="button"
+                      data-tv-focus
+                      className="tv-primary"
+                      aria-label={`执行${scene.name}`}
+                      onClick={() =>
+                        void action.run(async () => {
+                          onSavePreferences({
+                            ...preferences,
+                            ambience: scene.ambience,
+                          });
+                          const res = await triggerTVScene(scene.id).catch(
+                            () => null,
+                          );
+                          if (
+                            typeof scene.display_brightness === "number" &&
+                            window.echo?.systemControls
+                          ) {
+                            void window.echo.systemControls
+                              .setDisplayBrightness(scene.display_brightness)
+                              .catch(() => {});
+                          }
+                          if (res?.webhook?.configured && !res.webhook.ok) {
+                            throw new Error(
+                              res.webhook.error || "场景 Webhook 调用失败",
+                            );
+                          }
+                        }, `已切换至${scene.name}`)
+                      }
+                    >
+                      立即执行
+                    </button>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      onClick={() => {
+                        if (isEditing) {
+                          setEditingSceneId(null);
+                        } else {
+                          setEditingSceneId(scene.id);
+                          setWebhookUrlDraft(scene.webhook_url || "");
+                          setWebhookTokenDraft("");
+                        }
+                      }}
+                    >
+                      {isEditing ? "收起配置" : "配置 Webhook"}
+                    </button>
+                  </div>
+                </div>
+                {isEditing && (
+                  <div className="tv-scene-editor">
+                    <label>
+                      <span>{`${scene.name} Webhook 地址`}</span>
+                      <input
+                        type="url"
+                        data-tv-focus
+                        aria-label={`${scene.name} Webhook 地址`}
+                        placeholder="例如 http://homeassistant.local:8123/api/webhook/cinema"
+                        value={webhookUrlDraft}
+                        onChange={(e) => setWebhookUrlDraft(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {`${scene.name} Bearer Token${scene.has_webhook_token ? "（已保存）" : ""}`}
+                      </span>
+                      <input
+                        type="password"
+                        data-tv-focus
+                        aria-label={`${scene.name} Bearer Token`}
+                        placeholder="留空则保持不变"
+                        value={webhookTokenDraft}
+                        onChange={(e) => setWebhookTokenDraft(e.target.value)}
+                      />
+                    </label>
+                    <div className="tv-actions">
+                      <button
+                        type="button"
+                        data-tv-focus
+                        className="tv-primary"
+                        onClick={() =>
+                          void action.run(async () => {
+                            await updateTVScene(scene.id, {
+                              webhook_url: webhookUrlDraft,
+                              ...(webhookTokenDraft.trim()
+                                ? { webhook_token: webhookTokenDraft.trim() }
+                                : {}),
+                            });
+                            setEditingSceneId(null);
+                            await tvOSQuery.refetch();
+                          }, `${scene.name} Webhook 已保存`)
+                        }
+                      >
+                        保存场景配置
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {action.feedback}
       {confirm && (
         <TVConfirm
@@ -324,6 +689,26 @@ export function TVSettings({
   const currentLocale = i18n?.locale ?? "zh-CN";
   const [section, setSection] = useState<TVSettingsSection>(initialSection),
     [preferences, setPreferences] = useState(readTVPreferences);
+  const [parentGateTarget, setParentGateTarget] = useState<TVProfileId | null>(
+    null,
+  );
+  const [parentAnswer, setParentAnswer] = useState("");
+  const [parentError, setParentError] = useState("");
+  const applyProfile = async (profileId: TVProfileId) => {
+    const next: TVPreferences = {
+      ...preferences,
+      profile: profileId,
+      ...(profileId === "elder"
+        ? { largeText: true, voiceTtsEnabled: true }
+        : {}),
+    };
+    saveTVPreferences(next);
+    setPreferences(next);
+    await updateTVProfile({
+      profile_id: profileId,
+      ...(profileId === "elder" ? { large_text: true, voice_tts: true } : {}),
+    }).catch(() => {});
+  };
   const [shellMode, setShellMode] = useState<ShellMode>(() =>
     readEffectiveShellMode(readCachedDefaultShellMode()),
   );
@@ -558,6 +943,98 @@ export function TVSettings({
                     重置小怪兽位置
                   </button>
                 </div>
+
+                <h4>
+                  <Shield size={16} aria-hidden="true" /> 家庭成员身份
+                </h4>
+                <div className="tv-profile-grid" role="group" aria-label="家庭成员模式">
+                  {PROFILE_MODES.map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      data-tv-focus
+                      aria-pressed={(preferences.profile ?? "owner") === mode.id}
+                      onClick={() => {
+                        const activeProfile = preferences.profile ?? "owner";
+                        if (activeProfile === "kids" && mode.id !== "kids") {
+                          setParentGateTarget(mode.id);
+                          setParentAnswer("");
+                          setParentError("");
+                          return;
+                        }
+                        void action.run(
+                          () => applyProfile(mode.id),
+                          `已切换至${mode.label}`,
+                        );
+                      }}
+                    >
+                      <strong>{mode.label}</strong>
+                      <small>{mode.hint}</small>
+                    </button>
+                  ))}
+                </div>
+
+                <h4>
+                  <Mic size={16} aria-hidden="true" /> 客厅语音交互与氛围
+                </h4>
+                <div className="tv-settings-list">
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={Boolean(preferences.voiceWakeEnabled)}
+                    onClick={() =>
+                      void action.run(async () => {
+                        const next = {
+                          ...preferences,
+                          voiceWakeEnabled: !preferences.voiceWakeEnabled,
+                        };
+                        saveTVPreferences(next);
+                        setPreferences(next);
+                      }, "免手唤醒设置已更新")
+                    }
+                  >
+                    免手唤醒（你好回芽 / Hey Echo）：
+                    {preferences.voiceWakeEnabled ? "开" : "关"}
+                  </button>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={preferences.voiceTtsEnabled !== false}
+                    onClick={() =>
+                      void action.run(async () => {
+                        const next = {
+                          ...preferences,
+                          voiceTtsEnabled:
+                            preferences.voiceTtsEnabled === false,
+                        };
+                        saveTVPreferences(next);
+                        setPreferences(next);
+                      }, "语音播报设置已更新")
+                    }
+                  >
+                    语音播报反馈 (TTS)：
+                    {preferences.voiceTtsEnabled !== false ? "开" : "关"}
+                  </button>
+                </div>
+                <div className="tv-actions" aria-label="客厅画面氛围">
+                  {AMBIENCE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-tv-focus
+                      aria-pressed={(preferences.ambience ?? "normal") === opt.id}
+                      onClick={() =>
+                        void action.run(async () => {
+                          const next = { ...preferences, ambience: opt.id };
+                          saveTVPreferences(next);
+                          setPreferences(next);
+                        }, `已切换至${opt.label}氛围`)
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
                 {i18n ? (
                   <>
                     <h4>界面语言</h4>
@@ -593,9 +1070,59 @@ export function TVSettings({
             {section === "plugins" && (
               <TVPluginSettings onOpenStore={onOpenPluginStore} />
             )}
-            {section === "device" && <TVDeviceSettings />}
+            {section === "device" && (
+              <TVDeviceSettings
+                preferences={preferences}
+                onSavePreferences={(next) => {
+                  saveTVPreferences(next);
+                  setPreferences(next);
+                }}
+              />
+            )}
           </div>
         </div>
+        {parentGateTarget && (
+          <TVConfirm
+            title="家长验证"
+            busy={action.busy}
+            onCancel={() => {
+              setParentGateTarget(null);
+              setParentError("");
+            }}
+            onConfirm={() => {
+              if (parentAnswer.trim() !== "15") {
+                setParentError("验证答案错误，请重新计算");
+                return;
+              }
+              const target = parentGateTarget;
+              setParentGateTarget(null);
+              setParentError("");
+              void action.run(
+                () => applyProfile(target),
+                "家长验证通过，模式已切换",
+              );
+            }}
+          >
+            <p>请计算结果以退出儿童守护模式：7 + 8 = ？</p>
+            <input
+              type="text"
+              inputMode="numeric"
+              data-tv-focus
+              aria-label="家长验证码"
+              className="tv-parent-gate-input"
+              value={parentAnswer}
+              onChange={(e) => {
+                setParentAnswer(e.target.value);
+                setParentError("");
+              }}
+            />
+            {parentError && (
+              <p role="alert" className="tv-error">
+                {parentError}
+              </p>
+            )}
+          </TVConfirm>
+        )}
       </section>
     </div>
   );

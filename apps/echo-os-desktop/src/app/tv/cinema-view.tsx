@@ -93,6 +93,7 @@ type TVCinemaViewProps = {
   onAskEcho: (prompt: string) => void;
   onCatalogRefresh?: () => void;
   frames?: ReadonlyMap<string, string>;
+  kidsMode?: boolean;
 };
 
 function SourceBadgeLabel(kind: CinemaItem["source_kind"]): string {
@@ -1011,6 +1012,7 @@ export function TVCinemaView({
   onAskEcho,
   onCatalogRefresh,
   frames,
+  kidsMode = false,
 }: TVCinemaViewProps) {
   const [detailEntry, setDetailEntry] = useState<AggregatedCinemaEntry | null>(null);
   const [sourcesHubOpen, setSourcesHubOpen] = useState(false);
@@ -1729,6 +1731,13 @@ export function TVCinemaView({
               </button>
             </div>
           )}
+
+      {kidsMode && (
+        <div className="tv-kids-banner" role="status" data-testid="tv-kids-banner">
+          <Sparkles size={15} />
+          <span>儿童守护模式已开启 · 已自动过滤非适宜内容与外部自由浏览器</span>
+        </div>
+      )}
 
       {(scrapeStatus?.running || scrapeNotice) && (
         <div className="tv-scrape-live-bar" role="status">

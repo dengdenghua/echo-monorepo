@@ -9,12 +9,30 @@ export const TV_WALLPAPERS = [
   { id: "lake", label: "湖畔晴光", image: "/tv/wallpapers/lake-natural.png" },
 ] as const;
 export type TVWallpaper = (typeof TV_WALLPAPERS)[number]["id"];
+export type TVProfileId = "owner" | "elder" | "kids";
+export type TVAmbienceMode = "normal" | "cinema" | "night";
 export const DEFAULT_TV_WALLPAPER: TVWallpaper = "shared";
 export type TVPreferences = {
   largeText: boolean;
   reduceMotion: boolean;
   wallpaper?: TVWallpaper;
+  profile?: TVProfileId;
+  ambience?: TVAmbienceMode;
+  voiceWakeEnabled?: boolean;
+  voiceTtsEnabled?: boolean;
+  preferNativePlayer?: boolean;
+  autoCinemaSceneOnPlay?: boolean;
 };
+const VALID_PROFILES: ReadonlySet<TVProfileId> = new Set([
+  "owner",
+  "elder",
+  "kids",
+]);
+const VALID_AMBIENCE: ReadonlySet<TVAmbienceMode> = new Set([
+  "normal",
+  "cinema",
+  "night",
+]);
 const key = () => `echo.tv.preferences.v1:${currentActorId() || "local"}`;
 export function readTVPreferences(): TVPreferences {
   try {
@@ -25,12 +43,24 @@ export function readTVPreferences(): TVPreferences {
       wallpaper: TV_WALLPAPERS.some((w) => w.id === v.wallpaper)
         ? v.wallpaper
         : DEFAULT_TV_WALLPAPER,
+      profile: VALID_PROFILES.has(v.profile) ? v.profile : "owner",
+      ambience: VALID_AMBIENCE.has(v.ambience) ? v.ambience : "normal",
+      voiceWakeEnabled: v.voiceWakeEnabled === true,
+      voiceTtsEnabled: v.voiceTtsEnabled !== false,
+      preferNativePlayer: v.preferNativePlayer === true,
+      autoCinemaSceneOnPlay: v.autoCinemaSceneOnPlay === true,
     };
   } catch {
     return {
       largeText: false,
       reduceMotion: false,
       wallpaper: DEFAULT_TV_WALLPAPER,
+      profile: "owner",
+      ambience: "normal",
+      voiceWakeEnabled: false,
+      voiceTtsEnabled: true,
+      preferNativePlayer: false,
+      autoCinemaSceneOnPlay: false,
     };
   }
 }
