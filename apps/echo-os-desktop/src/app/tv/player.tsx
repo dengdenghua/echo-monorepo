@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bot,
+  ListVideo,
+  Maximize2,
   Pause,
   Play,
   RotateCcw,
@@ -29,6 +31,7 @@ export type TVMedia = {
   isLive?: boolean;
   subtitles?: CinemaSubtitle[];
   nextEpisode?: TVMedia | null;
+  episodes?: TVMedia[];
   seriesTitle?: string;
   episodeLabel?: string;
   sourceId?: string;
@@ -41,6 +44,16 @@ function isHlsStreamUrl(url: string): boolean {
   return /\.m3u8(?:$|\?)/i.test(url) || url.includes("/api/appliance/cinema/proxy/iptv/");
 }
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
+const ASPECT_MODES = [
+  { id: "contain", label: "适应" },
+  { id: "cover", label: "铺满" },
+  { id: "fill", label: "拉伸" },
+] as const;
+const SUBTITLE_SIZES = [
+  { id: "sm", label: "小" },
+  { id: "md", label: "中" },
+  { id: "lg", label: "大" },
+] as const;
 const HUD_HIDE_MS = 3500;
 const TOAST_MS = 1100;
 
@@ -85,9 +98,16 @@ export function TVPlayer({
     subtitles.length > 0 ? 0 : -1,
   );
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
+  const [aspectIndex, setAspectIndex] = useState(0);
+  const [subSizeIndex, setSubSizeIndex] = useState(1);
+  const [episodesOpen, setEpisodesOpen] = useState(false);
+  const aspectMode = ASPECT_MODES[aspectIndex]!;
+  const subtitleSize = SUBTITLE_SIZES[subSizeIndex]!;
+  const drawerEpisodes = media.episodes ?? [];
   const activeUrl =
     useTranscode && media.fallbackStreamUrl ? media.fallbackStreamUrl : media.url;
-  const hudOpen = hudVisible || state.status !== "playing" || Boolean(state.error);
+  const hudOpen =
+    hudVisible || state.status !== "playing" || Boolean(state.error) || episodesOpen;
   const flash = useCallback((message: string) => {
     window.clearTimeout(toastTimer.current);
     setFeedback(message);
@@ -119,6 +139,7 @@ export function TVPlayer({
   useEffect(() => {
     setUseTranscode(false);
     setNextCountdown(null);
+    setEpisodesOpen(false);
     setSubtitleIndex((media.subtitles?.length ?? 0) > 0 ? 0 : -1);
   }, [media.id, media.url, media.subtitles?.length]);
   useEffect(() => {
@@ -231,6 +252,31 @@ export function TVPlayer({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [nextCountdown, media.nextEpisode, onSelectMedia]);
+  const cycleSubtitle = useCallback(() => {
+    revealHud();
+    if (subtitles.length === 0) return;
+    setSubtitleIndex((prev) => {
+      const next = prev + 1 >= subtitles.length ? -1 : prev + 1;
+      flash(next === -1 ? "字幕已关闭" : `字幕：${subtitles[next]?.label ?? "外挂"}`);
+      return next;
+    });
+  }, [revealHud, subtitles, flash]);
+  const cycleAspect = useCallback(() => {
+    revealHud();
+    setAspectIndex((prev) => {
+      const next = (prev + 1) % ASPECT_MODES.length;
+      flash(`画面比例：${ASPECT_MODES[next]!.label}`);
+      return next;
+    });
+  }, [revealHud, flash]);
+  const cycleSubSize = useCallback(() => {
+    revealHud();
+    setSubSizeIndex((prev) => {
+      const next = (prev + 1) % SUBTITLE_SIZES.length;
+      flash(`字幕字号：${SUBTITLE_SIZES[next]!.label}`);
+      return next;
+    });
+  }, [revealHud, flash]);
   useEffect(() => {
     if (covered) return;
     const handler = (event: KeyboardEvent) => {
@@ -246,6 +292,22 @@ export function TVPlayer({
         const delta = event.key === "ArrowRight" ? 10 : -10;
         adapter.current?.seek(state.position + delta);
         flash(delta > 0 ? "+10 秒" : "-10 秒");
+        return;
+      }
+      if (event.key === "a" || event.key === "A") {
+        event.preventDefault();
+        cycleAspect();
+        return;
+      }
+      if ((event.key === "s" || event.key === "S") && subtitles.length > 0) {
+        event.preventDefault();
+        cycleSubtitle();
+        return;
+      }
+      if (event.key === "Escape" && episodesOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setEpisodesOpen(false);
         return;
       }
       if (event.key === "m" || event.key === "M") {
@@ -273,20 +335,11 @@ export function TVPlayer({
     const element = root.current;
     element?.addEventListener("keydown", handler, true);
     return () => element?.removeEventListener("keydown", handler, true);
-  }, [covered, hudVisible, state.position, revealHud, flash]);
+  }, [covered, hudVisible, state.position, revealHud, flash, cycleAspect, cycleSubtitle, subtitles.length, episodesOpen]);
   const retry = () => {
     revealHud();
     adapter.current?.load(activeUrl, state.position);
     void adapter.current?.play();
-  };
-  const cycleSubtitle = () => {
-    revealHud();
-    if (subtitles.length === 0) return;
-    setSubtitleIndex((prev) => {
-      const next = prev + 1 >= subtitles.length ? -1 : prev + 1;
-      flash(next === -1 ? "字幕已关闭" : `字幕：${subtitles[next]?.label ?? "外挂"}`);
-      return next;
-    });
   };
   const seekBy = (delta: number) => {
     revealHud();
@@ -326,6 +379,7 @@ export function TVPlayer({
       className="tv-player"
       data-tv-dialog
       data-hud={hudOpen ? "visible" : "hidden"}
+      data-sub-size={subtitleSize.id}
       role="dialog"
       aria-modal="true"
       aria-label={`播放：${media.title}`}
@@ -339,6 +393,7 @@ export function TVPlayer({
         playsInline
         preload="metadata"
         aria-label={media.title}
+        style={{ objectFit: aspectMode.id }}
         onClick={togglePlay}
       >
         {subtitles.map((sub, idx) => (
@@ -377,6 +432,39 @@ export function TVPlayer({
             >
               取消连播
             </button>
+          </div>
+        </div>
+      )}
+      {episodesOpen && drawerEpisodes.length > 1 && onSelectMedia && (
+        <div className="tv-player-episode-drawer" role="region" aria-label="播放选集列表">
+          <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+            <strong>{media.seriesTitle ? `${media.seriesTitle} · 选集` : "选集列表"}</strong>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => setEpisodesOpen(false)}
+            >
+              收起
+            </button>
+          </div>
+          <div className="tv-player-episode-list">
+            {drawerEpisodes.map((ep) => {
+              const active = ep.id === media.id;
+              return (
+                <button
+                  key={ep.id}
+                  type="button"
+                  data-tv-focus
+                  aria-pressed={active}
+                  onClick={() => {
+                    setEpisodesOpen(false);
+                    onSelectMedia(ep);
+                  }}
+                >
+                  <span>{ep.episodeLabel ?? ep.title}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -484,16 +572,41 @@ export function TVPlayer({
           </div>
           <div className="tv-player-extra-actions">
             {subtitles.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-label="切换字幕"
+                  onClick={cycleSubtitle}
+                >
+                  <Subtitles />
+                  {subtitleIndex >= 0
+                    ? (subtitles[subtitleIndex]?.label ?? "字幕")
+                    : "字幕关"}
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-label="字幕字号"
+                  onClick={cycleSubSize}
+                >
+                  字号 {subtitleSize.label}
+                </button>
+              </>
+            )}
+            {drawerEpisodes.length > 1 && onSelectMedia && (
               <button
                 type="button"
                 data-tv-focus
-                aria-label="切换字幕"
-                onClick={cycleSubtitle}
+                aria-label="选集"
+                aria-expanded={episodesOpen}
+                onClick={() => {
+                  revealHud();
+                  setEpisodesOpen((prev) => !prev);
+                }}
               >
-                <Subtitles />
-                {subtitleIndex >= 0
-                  ? (subtitles[subtitleIndex]?.label ?? "字幕")
-                  : "字幕关"}
+                <ListVideo />
+                选集 ({drawerEpisodes.length})
               </button>
             )}
             {media.nextEpisode && onSelectMedia && (
@@ -507,6 +620,15 @@ export function TVPlayer({
                 下一集
               </button>
             )}
+            <button
+              type="button"
+              data-tv-focus
+              aria-label="画面比例"
+              onClick={cycleAspect}
+            >
+              <Maximize2 />
+              {aspectMode.label}
+            </button>
             <button
               type="button"
               data-tv-focus

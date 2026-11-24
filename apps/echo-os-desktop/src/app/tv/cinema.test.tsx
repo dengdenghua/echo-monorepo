@@ -1,6 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
+  aggregateCinemaItems,
+  buildCinemaPlayback,
   buildUnifiedCinemaCatalog,
   parseClientMediaName,
   type CinemaCatalog,
@@ -1147,5 +1149,206 @@ describe("Echo TV Cinema", () => {
     } finally {
       openSpy.mockRestore();
     }
+  });
+
+  it("supports cross-source aggregation, Hero carousel, sort/genre filters, favorite/watched state, hub tabs, clipboard paste, and player drawer/aspect/sub-size", async () => {
+    mocks.tvRequest.mockImplementation(async (path: string, method = "GET", body?: unknown) => {
+      if (path === "/api/appliance/cinema/item-state" && method === "POST") {
+        const b = (body ?? {}) as { item_id: string; favorite?: boolean; watched?: boolean };
+        return {
+          ok: true,
+          item_id: b.item_id,
+          is_favorite: b.favorite ?? false,
+          completed: b.watched ?? false,
+        };
+      }
+      if (path === "/api/appliance/cinema/plugins") {
+        return { plugins: [] };
+      }
+      if (path === "/api/appliance/cinema/discover") {
+        return { servers: [], folders: [], scanned_at: "" };
+      }
+      if (path === "/api/appliance/cinema/sources") {
+        return { sources: [] };
+      }
+      if (path === "/api/appliance/cinema/scraper") {
+        return {
+          scraper: {
+            enabled: true,
+            auto_scrape: true,
+            language: "zh-CN",
+            image_base: "https://image.tmdb.org/t/p",
+            has_tmdb_api_key: false,
+            tmdb_api_key_masked: "",
+          },
+          ffmpeg_available: false,
+        };
+      }
+      return {};
+    });
+
+    const base = makeCatalog();
+    const dupA = {
+      ...base.items[0]!,
+      id: "plugin:open_cinema:sintel",
+      imdb_id: "tt1727587",
+      source_id: "open_cinema",
+      source_kind: "plugin" as const,
+      source_name: "开源影院",
+      title: "辛特尔 · 寻龙记",
+      original_title: "Sintel",
+      year: 2010,
+      rating: 8.4,
+      genres: ["奇幻", "动画"],
+      directors: ["Colin Levy"],
+      cast: [{ name: "Halina Reijn", role: "Sintel" }],
+      stream_url: "/api/appliance/cinema/open-stream/sintel",
+    };
+    const dupB = {
+      ...dupA,
+      id: "stremio:demo:movie:tt1727587",
+      remote_item_id: "movie:tt1727587",
+      source_id: "src_stremio",
+      source_kind: "stremio" as const,
+      source_name: "Stremio 官方插件",
+      stream_url: null,
+    };
+    const liveItem = {
+      ...base.items[0]!,
+      id: "iptv:cctv1",
+      source_id: "src_iptv",
+      source_kind: "iptv" as const,
+      source_name: "示例直播",
+      is_live: true,
+      title: "CCTV-1 综合 4K",
+      genres: [],
+    };
+    const multiCatalog: CinemaCatalog = {
+      ...base,
+      items: [dupA, dupB, ...base.items, liveItem],
+    };
+
+    // Unit check: cross-source aggregation collapses Sintel into 1 entry with 2 versions
+    const aggregated = aggregateCinemaItems([dupA, dupB, liveItem]);
+    expect(aggregated.length).toBe(2);
+    expect(aggregated[0]!.versions.length).toBe(2);
+
+    const onQueryChange = vi.fn();
+    const onFilterChange = vi.fn();
+    renderWithProviders(
+      <TVCinemaView
+        catalog={multiCatalog}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={onQueryChange}
+        filter="all"
+        onFilterChange={onFilterChange}
+        onPlay={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+      />,
+    );
+
+    // Live IPTV separated into 16:9 rail & deduplicated badge visible on Poster Wall
+    expect(screen.getByLabelText("电视直播与 IPTV 频道")).toBeInTheDocument();
+    expect(screen.getByText("多源 2")).toBeInTheDocument();
+
+    // Hero carousel rotates to next recommendation
+    const nextHeroBtn = screen.getByRole("button", { name: "下一部推荐" });
+    fireEvent.click(nextHeroBtn);
+    expect(screen.getByLabelText("影院推荐焦聚")).toBeInTheDocument();
+
+    // Sort pill changes sort state cleanly
+    const highScoreBtn = screen.getByRole("button", { name: "高分" });
+    fireEvent.click(highScoreBtn);
+    expect(highScoreBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Open aggregated Sintel modal -> verify version switcher, cast chip & favorite/watched persistence
+    fireEvent.click(screen.getByRole("button", { name: /辛特尔 · 寻龙记/ }));
+    const dialog = screen.getByRole("dialog", { name: "辛特尔 · 寻龙记" });
+    const verGroup = within(dialog).getByRole("group", { name: "切换片源版本" });
+    expect(within(verGroup).getByRole("button", { name: /开源影院/ })).toBeInTheDocument();
+    expect(within(verGroup).getByRole("button", { name: /Stremio/ })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("主演阵容")).toHaveTextContent("Halina Reijn");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "收藏" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/item-state",
+        "POST",
+        { item_id: "plugin:open_cinema:sintel", favorite: true },
+      );
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "标记已看" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/item-state",
+        "POST",
+        { item_id: "plugin:open_cinema:sintel", watched: true },
+      );
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭详情" }));
+
+    // Hub Tabs + Clipboard Paste
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { readText: vi.fn().mockResolvedValue("Bearer eyJpYXQiOjF9.abc.def") },
+    });
+    try {
+      const { unmount: unmountHub } = renderWithProviders(<TVCinemaSourcesHub />);
+      fireEvent.click(screen.getByRole("tab", { name: "刮削与 TMDB" }));
+      fireEvent.click(screen.getByRole("button", { name: "配置 TMDB 高清刮削 Key（可选）" }));
+      fireEvent.click(screen.getByRole("button", { name: "从剪贴板粘贴" }));
+      await waitFor(() => {
+        expect((screen.getByLabelText("TMDB API Key") as HTMLInputElement).value).toBe(
+          "eyJpYXQiOjF9.abc.def",
+        );
+      });
+      unmountHub();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: origClipboard,
+      });
+    }
+
+    // TVPlayer aspect ratio, subtitle size & in-player episode drawer
+    const seriesPlayback = buildCinemaPlayback(base.items[1]!)!;
+    expect(seriesPlayback.episodes?.length).toBeGreaterThan(1);
+    const onSelectMedia = vi.fn();
+    renderWithProviders(
+      <TVPlayer
+        media={{
+          ...seriesPlayback,
+          subtitles: [
+            { id: "sub1", lang: "zh", label: "中文", format: "vtt", url: "/s.vtt" },
+          ],
+        }}
+        actor="user1"
+        onClose={vi.fn()}
+        onSelectMedia={onSelectMedia}
+        onAgent={vi.fn()}
+        covered={false}
+      />,
+    );
+
+    const aspectBtn = screen.getByRole("button", { name: "画面比例" });
+    expect(aspectBtn).toHaveTextContent("适应");
+    fireEvent.click(aspectBtn);
+    expect(aspectBtn).toHaveTextContent("铺满");
+
+    const subSizeBtn = screen.getByRole("button", { name: "字幕字号" });
+    expect(subSizeBtn).toHaveTextContent("字号 中");
+    fireEvent.click(subSizeBtn);
+    expect(subSizeBtn).toHaveTextContent("字号 大");
+
+    fireEvent.click(screen.getByRole("button", { name: "选集" }));
+    const drawer = screen.getByRole("region", { name: "播放选集列表" });
+    fireEvent.click(within(drawer).getByRole("button", { name: /S02E01/ }));
+    expect(onSelectMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ep-s2e1" }),
+    );
   });
 });

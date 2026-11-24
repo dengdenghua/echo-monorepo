@@ -138,6 +138,7 @@ export type QuickConnectSession = {
 export type CinemaItem = {
   id: string;
   remote_item_id?: string;
+  imdb_id?: string | null;
   path?: string;
   source_id: string;
   source_kind: CinemaSourceKind;
@@ -165,6 +166,7 @@ export type CinemaItem = {
   duration_seconds: number;
   resume_seconds: number;
   completed?: boolean;
+  is_favorite?: boolean;
   episode_count: number;
   episodes: CinemaEpisode[];
   active_episode?: CinemaEpisode | null;
@@ -239,6 +241,7 @@ export type CinemaCatalog = {
     tmdb_configured: boolean;
     ffmpeg_available: boolean;
     plugins_enabled?: number;
+    favorites_count?: number;
   };
   sources: CinemaSource[];
   scraper: CinemaScraperConfig;
@@ -256,6 +259,7 @@ export type CinemaMediaPlayback = {
   isLive?: boolean;
   subtitles?: CinemaSubtitle[];
   nextEpisode?: CinemaMediaPlayback | null;
+  episodes?: CinemaMediaPlayback[];
   seriesTitle?: string;
   episodeLabel?: string;
   sourceId?: string;
@@ -636,7 +640,109 @@ export function buildUnifiedCinemaCatalog(
   };
 }
 
-/** Build rich TVPlayer payload with subtitles, next-episode chain, and Echo Agent context. */
+export type AggregatedCinemaEntry = {
+  primary: CinemaItem;
+  versions: CinemaItem[];
+};
+
+const IMDB_RE = /\b(tt\d{5,})\b/i;
+
+function extractImdbKey(item: CinemaItem): string | null {
+  if (item.imdb_id && /^tt\d{5,}$/i.test(item.imdb_id.trim())) {
+    return item.imdb_id.trim().toLowerCase();
+  }
+  for (const raw of [item.remote_item_id, item.id]) {
+    if (!raw) continue;
+    const match = IMDB_RE.exec(raw);
+    if (match?.[1]) return match[1].toLowerCase();
+  }
+  return null;
+}
+
+function normalizeAggregationKey(raw?: string | null): string {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/[\s·•:：\-—_.,，。!?！？'"“”‘’()（）\[\]]+/g, "")
+    .trim();
+}
+
+function scoreCinemaVersion(item: CinemaItem): number {
+  let score = 0;
+  if (item.poster_url) score += 4;
+  if (item.backdrop_url) score += 2;
+  if (item.overview) score += 2;
+  if (item.stream_url) score += 3;
+  if (item.genres.length > 0) score += 1;
+  if (item.cast.length > 0) score += 1;
+  if (item.source_kind === "local" || item.source_kind === "emby" || item.source_kind === "jellyfin") {
+    score += 2;
+  }
+  if (item.source_kind === "plugin") score += 1;
+  return score;
+}
+
+/** Collapse duplicate copies of the same title across sources into one poster card with version switcher. */
+export function aggregateCinemaItems(items: CinemaItem[]): AggregatedCinemaEntry[] {
+  const groups: CinemaItem[][] = [];
+  const keyToGroup = new Map<string, number>();
+
+  for (const item of items) {
+    if (item.is_live || !item.structured) {
+      groups.push([item]);
+      continue;
+    }
+    const keys: string[] = [];
+    const imdb = extractImdbKey(item);
+    if (imdb) keys.push(`imdb:${item.media_type}:${imdb}`);
+    if (item.tmdb_id) keys.push(`tmdb:${item.media_type}:${item.tmdb_id}`);
+    const normTitle = normalizeAggregationKey(item.title);
+    const normOrig = normalizeAggregationKey(item.original_title);
+    if (normTitle) keys.push(`title:${item.media_type}:${normTitle}:${item.year ?? ""}`);
+    if (normOrig && normOrig !== normTitle) {
+      keys.push(`title:${item.media_type}:${normOrig}:${item.year ?? ""}`);
+    }
+
+    let matchedIdx: number | undefined;
+    for (const k of keys) {
+      const idx = keyToGroup.get(k);
+      if (idx !== undefined) {
+        matchedIdx = idx;
+        break;
+      }
+    }
+    if (matchedIdx === undefined) {
+      matchedIdx = groups.length;
+      groups.push([item]);
+    } else {
+      groups[matchedIdx]!.push(item);
+    }
+    for (const k of keys) {
+      if (!keyToGroup.has(k)) keyToGroup.set(k, matchedIdx);
+    }
+  }
+
+  return groups.map((versions) => {
+    const sorted = [...versions].sort((a, b) => scoreCinemaVersion(b) - scoreCinemaVersion(a));
+    const best = sorted[0]!;
+    if (sorted.length === 1) {
+      return { primary: best, versions: sorted };
+    }
+    const anyFav = sorted.some((v) => v.is_favorite);
+    const anyPoster = sorted.find((v) => v.poster_url)?.poster_url ?? best.poster_url;
+    const anyBackdrop = sorted.find((v) => v.backdrop_url)?.backdrop_url ?? best.backdrop_url;
+    const anyOverview = sorted.find((v) => v.overview)?.overview ?? best.overview;
+    const primary: CinemaItem = {
+      ...best,
+      is_favorite: anyFav || best.is_favorite,
+      poster_url: best.poster_url ?? anyPoster,
+      backdrop_url: best.backdrop_url ?? anyBackdrop,
+      overview: best.overview || anyOverview,
+    };
+    return { primary, versions: sorted };
+  });
+}
+
+/** Build rich TVPlayer payload with subtitles, next-episode chain, episode drawer, and Echo Agent context. */
 export function buildCinemaPlayback(
   item: CinemaItem,
   episode?: CinemaEpisode | null,
@@ -648,31 +754,50 @@ export function buildCinemaPlayback(
   const resolvedUrl = resolveCinemaUrl(rawStream);
   if (!resolvedUrl) return null;
 
+  const toEpisodePayload = (
+    ep: CinemaEpisode,
+    nextPayload?: CinemaMediaPlayback | null,
+  ): CinemaMediaPlayback | null => {
+    const epUrl = resolveCinemaUrl(ep.stream_url);
+    if (!epUrl) return null;
+    return {
+      id: ep.id,
+      title: `${item.title} · ${ep.code} ${ep.title}`,
+      url: epUrl,
+      fallbackStreamUrl: resolveCinemaUrl(ep.fallback_stream_url),
+      subtitles: ep.subtitles.map((s) => ({
+        ...s,
+        url: resolveCinemaUrl(s.url) ?? s.url,
+      })),
+      nextEpisode: nextPayload ?? null,
+      seriesTitle: item.title,
+      episodeLabel: `${ep.code} ${ep.title}`,
+      sourceId: item.source_id !== "local" ? item.source_id : undefined,
+      remoteItemId: ep.remote_item_id,
+      resumePosition: ep.resume_seconds,
+      agentPrompt: buildEchoCinemaPrompt(item, ep),
+    };
+  };
+
   let nextPlayback: CinemaMediaPlayback | null = null;
   if (targetEp && item.episodes.length > 1) {
     const idx = item.episodes.findIndex((ep) => ep.id === targetEp.id);
     const nextEp = idx >= 0 ? item.episodes[idx + 1] : undefined;
     if (nextEp) {
-      const nextUrl = resolveCinemaUrl(nextEp.stream_url);
-      if (nextUrl) {
-        nextPlayback = {
-          id: nextEp.id,
-          title: `${item.title} · ${nextEp.code} ${nextEp.title}`,
-          url: nextUrl,
-          fallbackStreamUrl: resolveCinemaUrl(nextEp.fallback_stream_url),
-          subtitles: nextEp.subtitles.map((s) => ({
-            ...s,
-            url: resolveCinemaUrl(s.url) ?? s.url,
-          })),
-          seriesTitle: item.title,
-          episodeLabel: nextEp.code,
-          sourceId: item.source_id !== "local" ? item.source_id : undefined,
-          remoteItemId: nextEp.remote_item_id,
-          resumePosition: nextEp.resume_seconds,
-        };
-      }
+      nextPlayback = toEpisodePayload(nextEp);
     }
   }
+
+  const episodePayloads: CinemaMediaPlayback[] | undefined =
+    item.media_type === "series" && item.episodes.length > 1
+      ? item.episodes
+          .map((ep, idx) => {
+            const following = item.episodes[idx + 1];
+            const nextSnap = following ? toEpisodePayload(following) : null;
+            return toEpisodePayload(ep, nextSnap);
+          })
+          .filter((ep): ep is CinemaMediaPlayback => ep !== null)
+      : undefined;
 
   const subtitles = (targetEp?.subtitles ?? item.subtitles).map((s) => ({
     ...s,
@@ -688,6 +813,7 @@ export function buildCinemaPlayback(
     isLive: Boolean(item.is_live),
     subtitles,
     nextEpisode: nextPlayback,
+    episodes: episodePayloads,
     seriesTitle: item.media_type === "series" ? item.title : undefined,
     episodeLabel: label,
     sourceId: item.source_id !== "local" ? item.source_id : undefined,
@@ -852,6 +978,19 @@ export async function saveCinemaProgress(payload: {
   } catch {
     /* Non-fatal: localStorage progress already recorded */
   }
+}
+
+export async function saveCinemaItemState(payload: {
+  item_id: string;
+  favorite?: boolean;
+  watched?: boolean;
+}) {
+  return tvRequest<{
+    ok: boolean;
+    item_id: string;
+    is_favorite: boolean;
+    completed: boolean;
+  }>("/api/appliance/cinema/item-state", "POST", payload);
 }
 
 export async function fetchCinemaPlugins(): Promise<CinemaSourcePlugin[]> {

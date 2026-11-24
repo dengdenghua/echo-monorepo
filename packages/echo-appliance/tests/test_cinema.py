@@ -1042,3 +1042,65 @@ def test_tmdb_dual_auth_and_key_verification(tmp_path: Path) -> None:
             assert meta["poster_path"] == "/poster.jpg"
 
     asyncio.run(_scrape_v4())
+
+
+def test_cinema_favorites_and_watched_state_persistence(tmp_path: Path) -> None:
+    nas_root = tmp_path / "nas"
+    movies_dir = nas_root / "Movies"
+    movies_dir.mkdir(parents=True)
+    (movies_dir / "Interstellar.2014.4K.mkv").write_bytes(b"MOVIE")
+
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(store=store, nas_root=nas_root)
+
+    app_alice = FastAPI()
+    app_alice.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    client_alice = TestClient(app_alice)
+
+    app_bob = FastAPI()
+    app_bob.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:bob")))
+    client_bob = TestClient(app_bob)
+
+    cat0 = client_alice.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
+    movie_id = cat0["items"][0]["id"]
+    assert cat0["items"][0]["is_favorite"] is False
+    assert cat0["items"][0]["completed"] is False
+    assert cat0["stats"]["favorites_count"] == 0
+
+    # Save progress so it shows in continue_watching first
+    client_alice.post(
+        "/api/appliance/cinema/progress",
+        json={"media_id": movie_id, "position": 120, "duration": 3600},
+    )
+    cat_cw = client_alice.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
+    assert len(cat_cw["continue_watching"]) == 1
+
+    # Mark favorite + watched for alice
+    upd = client_alice.post(
+        "/api/appliance/cinema/item-state",
+        json={"item_id": movie_id, "favorite": True, "watched": True},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["is_favorite"] is True
+    assert upd.json()["completed"] is True
+
+    cat1 = client_alice.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
+    assert cat1["items"][0]["is_favorite"] is True
+    assert cat1["items"][0]["completed"] is True
+    assert cat1["stats"]["favorites_count"] == 1
+    assert cat1["continue_watching"] == []
+
+    # Per-actor isolation: bob has untouched favorite/watched state
+    cat_bob = client_bob.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
+    assert cat_bob["items"][0]["is_favorite"] is False
+    assert cat_bob["items"][0]["completed"] is False
+    assert cat_bob["stats"]["favorites_count"] == 0
+
+    # Unmark favorite + watched for alice
+    upd2 = client_alice.post(
+        "/api/appliance/cinema/item-state",
+        json={"item_id": movie_id, "favorite": False, "watched": False},
+    )
+    assert upd2.status_code == 200
+    assert upd2.json()["is_favorite"] is False
+    assert upd2.json()["completed"] is False

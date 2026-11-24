@@ -557,9 +557,12 @@ class CinemaLibraryService:
                     if not item.get("backdrop_url") and meta["tmdb_backdrop_url"]:
                         item["backdrop_url"] = meta["tmdb_backdrop_url"]
 
-        # Apply per-actor watch progress.
+        # Apply per-actor watch progress and favorites.
         progress_map = self.store.get_actor_progress(actor_id)
+        favorites_set = self.store.get_actor_favorites(actor_id)
         for item in combined:
+            item["is_favorite"] = item["id"] in favorites_set
+            item_p = progress_map.get(item["id"])
             if item["media_type"] == "series" and item.get("episodes"):
                 latest_ep: dict[str, Any] | None = None
                 latest_ts = -1.0
@@ -580,13 +583,15 @@ class CinemaLibraryService:
                 item["stream_url"] = active["stream_url"]
                 item["fallback_stream_url"] = active.get("fallback_stream_url")
                 item["subtitles"] = active.get("subtitles") or []
+                item["completed"] = bool(item_p.get("completed")) if item_p else False
             else:
-                p = progress_map.get(item["id"])
-                if p:
-                    item["resume_seconds"] = p["position"]
-                    if p.get("duration", 0) > 0:
-                        item["duration_seconds"] = p["duration"]
-                    item["completed"] = bool(p.get("completed"))
+                if item_p:
+                    item["resume_seconds"] = item_p["position"]
+                    if item_p.get("duration", 0) > 0:
+                        item["duration_seconds"] = item_p["duration"]
+                    item["completed"] = bool(item_p.get("completed"))
+                else:
+                    item["completed"] = bool(item.get("completed", False))
 
         continue_watching = [
             item
@@ -619,6 +624,7 @@ class CinemaLibraryService:
                 "sources_connected": sources_connected,
                 "tmdb_configured": scraper_public["has_tmdb_api_key"],
                 "ffmpeg_available": self.ffmpeg_available(),
+                "favorites_count": sum(1 for it in combined if it.get("is_favorite")),
             },
             "sources": self.store.list_sources(redacted=True),
             "scraper": scraper_public,

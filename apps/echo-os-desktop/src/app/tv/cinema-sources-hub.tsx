@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
+  ClipboardPaste,
   Cloud,
   ExternalLink,
   Film,
@@ -363,6 +364,8 @@ function resolveManualSourceKind(kind: CinemaSourcePlugin["source_kind"]): Cinem
   return "webdav";
 }
 
+type HubTab = "all" | "discover" | "plugins" | "sources" | "scraper";
+
 export function TVCinemaSourcesHub({
   onChanged,
   initialFocusTmdb = false,
@@ -375,6 +378,7 @@ export function TVCinemaSourcesHub({
   const action = useTVAction();
   const tmdbSectionRef = useRef<HTMLDivElement>(null);
 
+  const [hubTab, setHubTab] = useState<HubTab>(initialFocusTmdb ? "scraper" : "all");
   const [category, setCategory] = useState<"all" | CinemaPluginCategory>("all");
   const [activePlugin, setActivePlugin] = useState<CinemaSourcePlugin | null>(null);
   const [selectedUrl, setSelectedUrl] = useState("");
@@ -384,11 +388,15 @@ export function TVCinemaSourcesHub({
 
   const openTmdbConfigPanel = () => {
     setShowTmdbConfig(true);
+    if (hubTab !== "all" && hubTab !== "scraper") {
+      setHubTab("scraper");
+    }
     tmdbSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   };
 
   useEffect(() => {
     if (!initialFocusTmdb) return;
+    setHubTab("scraper");
     setShowTmdbConfig(true);
     tmdbSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   }, [initialFocusTmdb]);
@@ -581,9 +589,51 @@ export function TVCinemaSourcesHub({
     }, `已添加并启用「${activePlugin.name}」`);
   };
 
+  const handlePasteTmdbKey = async () => {
+    try {
+      const raw = await navigator.clipboard?.readText?.();
+      if (!raw || !raw.trim()) {
+        setTmdbTestNote("剪贴板为空，请先从 TMDB 页面复制 API Key 或读访问令牌");
+        return;
+      }
+      const cleaned = raw.trim().replace(/^bearer\s+/i, "").trim();
+      setTmdbKey(cleaned);
+      setTmdbTestNote("已从剪贴板粘贴 Key，可先点击「测试 Key 有效性」再保存");
+    } catch {
+      setTmdbTestNote("当前环境不支持自动读取剪贴板，请使用快捷键粘贴");
+    }
+  };
+
   return (
     <div className="tv-cinema-hub">
+      <div className="tv-hub-tabs" role="tablist" aria-label="来源中心视图">
+        {(
+          [
+            { id: "all", label: "总览" },
+            { id: "discover", label: "局域网发现" },
+            { id: "plugins", label: "插件市场" },
+            {
+              id: "sources",
+              label: savedSources.length > 0 ? `已连片源 (${savedSources.length})` : "已连片源",
+            },
+            { id: "scraper", label: "刮削与 TMDB" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            data-tv-focus
+            role="tab"
+            aria-selected={hubTab === tab.id}
+            onClick={() => setHubTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* 1. LAN & Host Auto Discovery */}
+      {(hubTab === "all" || hubTab === "discover") && (
       <div className="tv-setting-card">
         <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
           <div>
@@ -659,9 +709,10 @@ export function TVCinemaSourcesHub({
           </div>
         )}
       </div>
+      )}
 
       {/* 2. Quick Connect Pairing Banner if active */}
-      {quickCode && (
+      {(hubTab === "all" || hubTab === "discover" || hubTab === "plugins") && quickCode && (
         <div className="tv-setting-card tv-quick-connect-panel" role="status">
           <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
             <div>
@@ -705,7 +756,7 @@ export function TVCinemaSourcesHub({
       )}
 
       {/* 3. Inline Zero-Typing Preset Panel for selected server/cloud plugin */}
-      {activePlugin && (
+      {(hubTab === "all" || hubTab === "plugins") && activePlugin && (
         <div
           className="tv-setting-card tv-quick-connect-panel"
           role="region"
@@ -907,6 +958,7 @@ export function TVCinemaSourcesHub({
       )}
 
       {/* 4. Selectable Plugin Source Catalog */}
+      {(hubTab === "all" || hubTab === "plugins") && (
       <div className="tv-setting-card">
         <h3>一键启用插件来源</h3>
         <p className="tv-setting-hint">
@@ -1004,46 +1056,54 @@ export function TVCinemaSourcesHub({
           ))}
         </div>
       </div>
+      )}
 
       {/* 5. Active Connected Sources */}
-      {savedSources.length > 0 && (
+      {(hubTab === "all" ? savedSources.length > 0 : hubTab === "sources") && (
         <div className="tv-setting-card">
           <h3>已接入的媒体来源</h3>
-          <div className="tv-cinema-source-list">
-            {savedSources.map((src) => (
-              <div key={src.id} className="tv-cinema-source-row">
-                <div>
-                  <strong>{src.name}</strong>
-                  <div className="tv-setting-hint">
-                    {src.kind.toUpperCase()} · {src.url}
-                    {src.base_path && src.base_path !== "/" ? ` (${src.base_path})` : ""}
-                    {src.last_error ? ` · 错误：${src.last_error}` : ""}
+          {savedSources.length === 0 ? (
+            <p className="tv-setting-hint" style={{ margin: "0.4em 0" }}>
+              暂未连接外部媒体来源；可在「插件市场」或「局域网发现」中一键接入。
+            </p>
+          ) : (
+            <div className="tv-cinema-source-list">
+              {savedSources.map((src) => (
+                <div key={src.id} className="tv-cinema-source-row">
+                  <div>
+                    <strong>{src.name}</strong>
+                    <div className="tv-setting-hint">
+                      {src.kind.toUpperCase()} · {src.url}
+                      {src.base_path && src.base_path !== "/" ? ` (${src.base_path})` : ""}
+                      {src.last_error ? ` · 错误：${src.last_error}` : ""}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    disabled={action.busy}
+                    onClick={() =>
+                      setConfirm({
+                        title: `移除“${src.name}”`,
+                        text: "仅解除电视影院聚合，不会删除远程服务器中的任何影片文件。",
+                        run: async () => {
+                          await deleteCinemaSource(src.id);
+                          refreshAll();
+                        },
+                      })
+                    }
+                  >
+                    <Trash2 size={14} /> 移除来源
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  data-tv-focus
-                  disabled={action.busy}
-                  onClick={() =>
-                    setConfirm({
-                      title: `移除“${src.name}”`,
-                      text: "仅解除电视影院聚合，不会删除远程服务器中的任何影片文件。",
-                      run: async () => {
-                        await deleteCinemaSource(src.id);
-                        refreshAll();
-                      },
-                    })
-                  }
-                >
-                  <Trash2 size={14} /> 移除来源
-                </button>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       {/* 6. Scraper card (Zero-key auto-scrape + optional TMDB key) */}
+      {(hubTab === "all" || hubTab === "scraper") && (
       <div ref={tmdbSectionRef} className="tv-setting-card">
         <h3>自动海报刮削（Cinemeta + Bangumi + TVMaze 免 Key · TMDB 可选）</h3>
         <p className="tv-setting-hint">
@@ -1145,7 +1205,7 @@ export function TVCinemaSourcesHub({
                 复制页面中的 <strong>API Key (v3 auth)</strong> 或 <strong>API Read Access Token (v4 读访问令牌)</strong>，粘贴到下方输入框即可测试并保存。
               </li>
             </ol>
-            <div className="tv-cinema-form-grid">
+            <div className="tv-tmdb-input-row">
               <TVTextField
                 label="TMDB API Key"
                 value={tmdbKey}
@@ -1156,6 +1216,13 @@ export function TVCinemaSourcesHub({
                 placeholder="粘贴 v3 API Key 或 v4 Bearer 令牌"
                 secret
               />
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() => void handlePasteTmdbKey()}
+              >
+                <ClipboardPaste size={15} /> 从剪贴板粘贴
+              </button>
             </div>
             <p className="tv-setting-hint" style={{ margin: "0.45em 0 0.7em" }}>
               同时支持 v3 API Key 与 v4 Bearer 读访问令牌；保存后将自动优先获取 TMDB 中文简介、4K 背景剧照与完整演职员表。
@@ -1218,6 +1285,7 @@ export function TVCinemaSourcesHub({
           </div>
         )}
       </div>
+      )}
 
       {action.feedback}
       {confirm && (

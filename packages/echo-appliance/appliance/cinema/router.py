@@ -134,6 +134,14 @@ class CinemaProgressPayload(BaseModel):
     remote_item_id: str | None = None
 
 
+class CinemaItemStatePayload(BaseModel):
+    """Toggle per-actor favorite or watched state on a cinema item."""
+
+    item_id: str = Field(..., min_length=1, max_length=500)
+    favorite: bool | None = None
+    watched: bool | None = None
+
+
 class CinemaPluginTogglePayload(BaseModel):
     """Toggle a zero-config plugin or one-click connect a preset/discovered source plugin."""
 
@@ -1206,5 +1214,24 @@ def create_cinema_router(
                 completed=saved["completed"],
             )
         return {"ok": True, "progress": saved}
+
+    @router.post("/item-state")
+    async def update_item_state(
+        body: CinemaItemStatePayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        is_favorite = body.item_id in service.store.get_actor_favorites(actor)
+        if body.favorite is not None:
+            is_favorite = service.store.set_actor_favorite(actor, body.item_id, body.favorite)
+        completed = bool((service.store.get_actor_progress(actor).get(body.item_id) or {}).get("completed"))
+        if body.watched is not None:
+            saved = service.store.set_actor_watched(actor, body.item_id, body.watched)
+            completed = bool(saved.get("completed"))
+        return {
+            "ok": True,
+            "item_id": body.item_id,
+            "is_favorite": is_favorite,
+            "completed": completed,
+        }
 
     return router

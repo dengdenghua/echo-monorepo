@@ -87,6 +87,7 @@ class CinemaStateStore:
             },
             "metadata_cache": {},
             "progress": {},
+            "favorites": {},
             "watchlist": [],
             "plugins": {
                 "iqiyi": True,
@@ -116,6 +117,8 @@ class CinemaStateStore:
                         self._state["metadata_cache"] = raw["metadata_cache"]
                     if isinstance(raw.get("progress"), dict):
                         self._state["progress"] = raw["progress"]
+                    if isinstance(raw.get("favorites"), dict):
+                        self._state["favorites"] = raw["favorites"]
                     if isinstance(raw.get("watchlist"), list):
                         self._state["watchlist"] = raw["watchlist"]
                     if isinstance(raw.get("plugins"), dict):
@@ -307,6 +310,41 @@ class CinemaStateStore:
             bucket[media_id] = entry
             self._save()
         return entry
+
+    def get_actor_favorites(self, actor_id: str) -> set[str]:
+        with self._lock:
+            bucket = (self._state.get("favorites") or {}).get(actor_id or "default") or []
+            return {str(x) for x in bucket if x}
+
+    def set_actor_favorite(self, actor_id: str, item_id: str, favorite: bool) -> bool:
+        key = actor_id or "default"
+        with self._lock:
+            favs = self._state.setdefault("favorites", {})
+            items = [str(x) for x in (favs.get(key) or []) if x]
+            if favorite:
+                if item_id not in items:
+                    items.insert(0, item_id)
+            else:
+                items = [x for x in items if x != item_id]
+            favs[key] = items
+            self._save()
+            return bool(favorite)
+
+    def set_actor_watched(self, actor_id: str, item_id: str, watched: bool) -> dict[str, Any]:
+        key = actor_id or "default"
+        with self._lock:
+            bucket = self._state.setdefault("progress", {}).setdefault(key, {})
+            prev = dict(bucket.get(item_id) or {})
+            dur = float(prev.get("duration") or 0.0)
+            entry = {
+                "position": round(dur, 2) if watched and dur > 0 else 0.0,
+                "duration": round(dur, 2),
+                "completed": bool(watched),
+                "updated_at": time.time(),
+            }
+            bucket[item_id] = entry
+            self._save()
+            return entry
 
     def list_plugin_states(self) -> dict[str, bool]:
         with self._lock:

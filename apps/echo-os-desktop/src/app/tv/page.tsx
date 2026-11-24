@@ -846,7 +846,11 @@ function TVWorkspace({ actor }: { actor: string }) {
           media={media}
           actor={actor}
           onClose={closePlayer}
-          onSelectMedia={setMedia}
+          onSelectMedia={(next) =>
+            setMedia((prev) =>
+              next.episodes || !prev?.episodes ? next : { ...next, episodes: prev.episodes },
+            )
+          }
           onAgent={(prompt) => openAgent(prompt ?? "")}
           covered={agent || controls}
         />
