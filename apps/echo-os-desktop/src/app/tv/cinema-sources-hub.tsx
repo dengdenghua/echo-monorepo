@@ -5,12 +5,14 @@ import {
   Cloud,
   Film,
   FolderSearch,
+  Globe,
   HardDrive,
   QrCode,
   Radar,
   Server,
   Sparkles,
   Trash2,
+  Tv,
   Wand2,
   X,
 } from "lucide-react";
@@ -31,6 +33,7 @@ import {
   type CinemaDiscoveryResult,
   type CinemaPluginCategory,
   type CinemaSource,
+  type CinemaSourceInput,
   type CinemaSourcePlugin,
   type DiscoveredServer,
 } from "@/core/tv/cinema";
@@ -40,9 +43,11 @@ import { useTVDialogFocus } from "./use-tv-focus";
 
 const CATEGORY_TABS: Array<{ id: "all" | CinemaPluginCategory; label: string }> = [
   { id: "all", label: "全部插件" },
+  { id: "streaming", label: "正版流媒体" },
   { id: "instant", label: "即点即看" },
   { id: "server", label: "流媒体服务器" },
   { id: "cloud", label: "网盘聚合" },
+  { id: "open", label: "开放协议源" },
   { id: "scraper", label: "海报刮削" },
 ];
 
@@ -60,6 +65,140 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
     preset_base_path: "/",
     default_ports: [],
     preset_urls: [],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "iqiyi",
+    name: "爱奇艺",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "正版大屏剧场 · 内置扫码登录持久化（4K/杜比自账号直看）+ 全网聚合搜片直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "tencent_video",
+    name: "腾讯视频",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "正版大屏剧场 · 支持一键直达追剧单与全网搜片。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "youku",
+    name: "优酷视频",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "正版大屏剧场 · 支持帧享影音与港剧/悬疑剧场一键大屏直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "mgtv",
+    name: "芒果TV",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "正版大屏剧场 · 热门综艺与卫视独播剧一键追更。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "bilibili",
+    name: "哔哩哔哩",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "正版大屏剧场 · 番剧、纪录片与 4K/弹幕独立会话持久登录。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "cctv",
+    name: "央视影音",
+    category: "streaming",
+    source_kind: "channel",
+    summary: "正版大屏剧场 · 央视全频道正版直播、体育赛事与纪录片直达。",
+    zero_config: true,
+    default_enabled: true,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: true,
+    connected_count: 0,
+  },
+  {
+    id: "iptv_m3u",
+    name: "IPTV / M3U8 直播与点播源",
+    category: "open",
+    source_kind: "iptv",
+    summary: "兼容 Kodi PVR IPTV 列表 · 支持 M3U/M3U8 公开直播台与点播流聚合进海报墙。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "/api/appliance/cinema/demo-iptv.m3u",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [
+      { label: "本机示范直播列表", url: "/api/appliance/cinema/demo-iptv.m3u" },
+      { label: "开源免费中文 IPTV (iptv-org CN)", url: "https://iptv-org.github.io/iptv/countries/cn.m3u" },
+    ],
+    enabled: false,
+    connected_count: 0,
+  },
+  {
+    id: "stremio_addon",
+    name: "Stremio 开放插件协议 (manifest.json)",
+    category: "open",
+    source_kind: "stremio",
+    summary: "标准 Stremio Addon 协议 · 连接任意合规 manifest.json 插件源汇入目录与选集。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "/api/appliance/cinema/demo-stremio/manifest.json",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [
+      { label: "本机示范 Stremio 插件", url: "/api/appliance/cinema/demo-stremio/manifest.json" },
+      { label: "Stremio 官方片单 Cinemeta", url: "https://v3-cinemeta.strem.io/manifest.json" },
+    ],
     enabled: false,
     connected_count: 0,
   },
@@ -178,10 +317,19 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
 ];
 
 function PluginIcon({ category }: { category: CinemaPluginCategory }) {
+  if (category === "streaming") return <Tv size={18} />;
   if (category === "instant") return <Sparkles size={18} />;
   if (category === "server") return <Server size={18} />;
   if (category === "cloud") return <Cloud size={18} />;
+  if (category === "open") return <Globe size={18} />;
   return <Wand2 size={18} />;
+}
+
+function resolveManualSourceKind(kind: CinemaSourcePlugin["source_kind"]): CinemaSourceInput["kind"] {
+  if (kind === "emby" || kind === "jellyfin" || kind === "iptv" || kind === "stremio") {
+    return kind;
+  }
+  return "webdav";
 }
 
 export function TVCinemaSourcesHub({
@@ -567,7 +715,10 @@ export function TVCinemaSourcesHub({
               ))}
             </div>
             <p className="tv-setting-hint" style={{ marginTop: "0.5em" }}>
-              当前选用：{selectedUrl || "未选择"} · 挂载目录：{selectedPath}
+              当前选用：{selectedUrl || "未选择"}
+              {activePlugin.source_kind !== "iptv" && activePlugin.source_kind !== "stremio"
+                ? ` · 挂载目录：${selectedPath}`
+                : ""}
             </p>
           </div>
 
@@ -611,36 +762,53 @@ export function TVCinemaSourcesHub({
                   placeholder={activePlugin.name}
                 />
                 <TVTextField
-                  label="服务器地址"
+                  label={
+                    activePlugin.source_kind === "iptv"
+                      ? "M3U / M3U8 订阅地址"
+                      : activePlugin.source_kind === "stremio"
+                        ? "Manifest JSON 地址"
+                        : "服务器地址"
+                  }
                   value={selectedUrl}
                   onChange={setSelectedUrl}
-                  placeholder={activePlugin.preset_url || "http://192.168.1.20:8096"}
+                  placeholder={
+                    activePlugin.source_kind === "iptv"
+                      ? "https://example.com/live.m3u8"
+                      : activePlugin.source_kind === "stremio"
+                        ? "https://example.com/manifest.json"
+                        : activePlugin.preset_url || "http://192.168.1.20:8096"
+                  }
                 />
-                <TVTextField
-                  label="挂载路径"
-                  value={selectedPath}
-                  onChange={setSelectedPath}
-                  placeholder="/dav"
-                />
-                <TVTextField
-                  label="用户名（可选）"
-                  value={manualUser}
-                  onChange={setManualUser}
-                  placeholder="用户名"
-                />
-                <TVTextField
-                  label="密码（可选）"
-                  value={manualPassword}
-                  onChange={setManualPassword}
-                  placeholder="密码"
-                  secret
-                />
-                <TVTextField
-                  label="API Key（可选）"
-                  value={manualApiKey}
-                  onChange={setManualApiKey}
-                  placeholder="API Key"
-                />
+                {activePlugin.source_kind !== "iptv" &&
+                  activePlugin.source_kind !== "stremio" && (
+                    <>
+                      <TVTextField
+                        label="挂载路径"
+                        value={selectedPath}
+                        onChange={setSelectedPath}
+                        placeholder="/dav"
+                      />
+                      <TVTextField
+                        label="用户名（可选）"
+                        value={manualUser}
+                        onChange={setManualUser}
+                        placeholder="用户名"
+                      />
+                      <TVTextField
+                        label="密码（可选）"
+                        value={manualPassword}
+                        onChange={setManualPassword}
+                        placeholder="密码"
+                        secret
+                      />
+                      <TVTextField
+                        label="API Key（可选）"
+                        value={manualApiKey}
+                        onChange={setManualApiKey}
+                        placeholder="API Key"
+                      />
+                    </>
+                  )}
               </div>
               <div className="tv-cinema-actions">
                 <button
@@ -651,11 +819,7 @@ export function TVCinemaSourcesHub({
                     void action.run(async () => {
                       await testCinemaSource({
                         name: manualName.trim() || activePlugin.name,
-                        kind:
-                          activePlugin.source_kind === "emby" ||
-                          activePlugin.source_kind === "jellyfin"
-                            ? activePlugin.source_kind
-                            : "webdav",
+                        kind: resolveManualSourceKind(activePlugin.source_kind),
                         url: selectedUrl.trim(),
                         username: manualUser.trim(),
                         password: manualPassword,
@@ -675,11 +839,7 @@ export function TVCinemaSourcesHub({
                     void action.run(async () => {
                       await saveCinemaSource({
                         name: manualName.trim() || activePlugin.name,
-                        kind:
-                          activePlugin.source_kind === "emby" ||
-                          activePlugin.source_kind === "jellyfin"
-                            ? activePlugin.source_kind
-                            : "webdav",
+                        kind: resolveManualSourceKind(activePlugin.source_kind),
                         url: selectedUrl.trim(),
                         username: manualUser.trim(),
                         password: manualPassword,

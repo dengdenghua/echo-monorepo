@@ -614,3 +614,182 @@
     align-items: flex-start;
   }
 }
+
+/* Official streaming channel rail, cross-platform search, watchlist & theater */
+.tv-channel-rail,
+.tv-watchlist-rail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12.2em, 1fr));
+  gap: 0.9em;
+}
+
+.tv-channel-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 1em;
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.04);
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.tv-channel-card:hover,
+.tv-channel-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: rgb(143 211 255 / 0.65);
+  box-shadow: 0 12px 26px rgb(0 0 0 / 0.42);
+}
+
+.tv-channel-art {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+}
+
+.tv-channel-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  padding: 0.65em 0.8em;
+}
+
+.tv-channel-card-foot strong {
+  font-size: 0.92em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-watchlist-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55em;
+  padding: 0.7em 0.85em;
+  border-radius: 0.95em;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.05);
+}
+
+.tv-watchlist-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2em;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.tv-watchlist-open strong {
+  font-size: 0.9em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.tv-cross-search-bar {
+  margin-bottom: 1.3em;
+  padding: 0.95em 1.15em;
+  border-radius: 1em;
+  border: 1px solid rgb(143 211 255 / 0.3);
+  background: rgb(143 211 255 / 0.08);
+}
+
+.tv-stremio-streams {
+  margin-top: 1em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+}
+
+.tv-streaming-theater {
+  width: min(94vw, 76em);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9em;
+}
+
+.tv-streaming-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65em;
+}
+
+.tv-streaming-topbar-left,
+.tv-streaming-topbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.tv-streaming-searchbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.8em;
+}
+
+.tv-streaming-webview-wrap {
+  width: 100%;
+  height: min(64vh, 38em);
+  border-radius: 1em;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: #060910;
+}
+
+.tv-streaming-webview {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  border: 0;
+}
+
+.tv-streaming-web-stage {
+  display: grid;
+  grid-template-columns: minmax(14em, 24em) minmax(0, 1fr);
+  gap: 1.4em;
+  padding: 1.2em;
+  border-radius: 1em;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.04);
+  align-items: center;
+}
+
+.tv-streaming-stage-art {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 0.85em;
+}
+
+.tv-streaming-stage-body h3 {
+  margin: 0.35em 0 0.25em;
+  font-size: 1.35em;
+}
+
+.tv-player-live-bar {
+  display: flex;
+  align-items: center;
+  padding: 0.25em 0;
+}
+
+.tv-live-pill {
+  border-color: rgb(248 113 113 / 0.6);
+  background: rgb(220 38 38 / 0.25);
+  color: #fecaca;
+}

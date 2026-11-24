@@ -15,8 +15,10 @@ from appliance.cinema import (
     CinemaStateStore,
     convert_subtitle_to_webvtt,
     create_cinema_router,
+    parse_m3u_playlist,
     parse_media_filename,
     parse_nfo_xml,
+    rewrite_m3u8_playlist,
     validate_remote_url,
 )
 from appliance.data_access import DataAccessScope, DataPathRule
@@ -496,4 +498,234 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
     sev = next(it for it in cat_scraped["items"] if it["media_type"] == "series")
     assert sev["title"] == "人生切割术"
     assert sev["poster_url"] == "https://img.tvmaze.test/severance.jpg"
+
+
+def test_parse_m3u_and_rewrite_hls_safely() -> None:
+    sample = """#EXTM3U
+#EXTINF:-1 tvg-id="cctv1" tvg-name="CCTV-1" tvg-logo="https://img.example.test/cctv1.png" group-title="央视,高清",CCTV-1 综合 4K
+#EXTVLCOPT:http-user-agent=EchoTV
+https://cdn.example.test/live/cctv1.m3u8
+#EXTINF:-1 tvg-id="bad",Blocked Metadata
+http://169.254.169.254/latest/meta-data
+#EXTINF:-1 tvg-id="unsafe",Javascript Bad
+javascript:alert(1)
+"""
+    items = parse_m3u_playlist(sample, source_id="iptv_1", source_name="测试 IPTV", ffmpeg_available=True)
+    assert len(items) == 1
+    first = items[0]
+    assert first["title"] == "CCTV-1 综合 4K"
+    assert first["source_kind"] == "iptv"
+    assert first["is_live"] is True
+    assert first["genres"] == ["央视,高清"]
+    assert "直播" in first["badges"] and "HLS" in first["badges"] and "4K" in first["badges"]
+    assert "/api/appliance/cinema/proxy/iptv/iptv_1?url=" in first["stream_url"]
+    assert "/api/appliance/cinema/proxy/iptv-remux/iptv_1?url=" in first["fallback_stream_url"]
+
+    hls_manifest = """#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"
+#EXTINF:6.0,
+seg001.ts
+https://169.254.169.254/steal.ts
+"""
+    rewritten = rewrite_m3u8_playlist(
+        hls_manifest,
+        base_url="https://cdn.example.test/live/master.m3u8",
+        source_id="iptv_1",
+    )
+    assert 'URI="/api/appliance/cinema/proxy/iptv/iptv_1?url=https%3A%2F%2Fcdn.example.test%2Flive%2Fkeys%2Fenc.key"' in rewritten
+    assert "/api/appliance/cinema/proxy/iptv/iptv_1?url=https%3A%2F%2Fcdn.example.test%2Flive%2Fseg001.ts" in rewritten
+    assert "169.254.169.254" not in rewritten
+
+
+def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        path = request.url.path
+
+        if host == "iptv.test":
+            if path == "/cn.m3u":
+                body = (
+                    '#EXTM3U\n'
+                    '#EXTINF:-1 tvg-id="demo1" tvg-logo="https://iptv.test/logo.png" group-title="卫视直播",测试卫视 1080P\n'
+                    'https://iptv.test/hls/demo1.m3u8\n'
+                )
+                return httpx.Response(200, text=body)
+            if path == "/hls/demo1.m3u8":
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "application/vnd.apple.mpegurl"},
+                    text="#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n",
+                )
+
+        if host == "stremio.test":
+            if path == "/manifest.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "org.test.addon",
+                        "version": "1.2.0",
+                        "name": "测试开放片单插件",
+                        "resources": ["catalog", "meta", "stream"],
+                        "types": ["movie", "series"],
+                        "catalogs": [
+                            {"type": "series", "id": "top", "name": "热门剧集"},
+                            {"type": "movie", "id": "search-only", "extra": [{"name": "search", "isRequired": True}]},
+                        ],
+                    },
+                )
+            if path == "/catalog/series/top.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "metas": [
+                            {
+                                "id": "tt0903747",
+                                "type": "series",
+                                "name": "绝命毒师",
+                                "releaseInfo": "2008-2013",
+                                "imdbRating": "9.5",
+                                "genres": ["Crime", "Drama"],
+                                "poster": "https://img.stremio.test/bb.jpg",
+                                "description": "高分美剧经典。",
+                            }
+                        ]
+                    },
+                )
+            if path == "/meta/series/tt0903747.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "meta": {
+                            "id": "tt0903747",
+                            "name": "绝命毒师",
+                            "videos": [
+                                {"id": "tt0903747:1:1", "title": "试播集", "season": 1, "episode": 1},
+                                {"id": "tt0903747:1:2", "title": "袋中之猫", "season": 1, "episode": 2},
+                            ],
+                        }
+                    },
+                )
+            if path == "/stream/series/tt0903747:1:1.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "streams": [
+                            {"name": "HLS 主线路", "title": "1080P 直连", "url": "https://cdn.stremio.test/s01e01.m3u8"},
+                            {"name": "外部官网", "title": "跳转正版平台", "externalUrl": "https://www.iqiyi.com/"},
+                            {"name": "非法协议", "url": "javascript:alert(1)"},
+                        ]
+                    },
+                )
+
+        return httpx.Response(404)
+
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(
+        store=store,
+        nas_root=None,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    app = FastAPI()
+    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:bob")))
+    client = TestClient(app)
+
+    # 1. Six official streaming channel plugins enabled by default + channel SVG art
+    plugins = {p["id"]: p for p in client.get("/api/appliance/cinema/plugins").json()["plugins"]}
+    for cid in ("iqiyi", "tencent_video", "youku", "mgtv", "bilibili", "cctv"):
+        assert plugins[cid]["enabled"] is True
+        assert plugins[cid]["category"] == "streaming"
+    assert "iptv_m3u" in plugins and "stremio_addon" in plugins
+
+    art = client.get("/api/appliance/cinema/channel-art/iqiyi")
+    assert art.status_code == 200 and "爱奇艺" in art.text
+
+    # Toggling a streaming channel hides it from active channels
+    toggle_off = client.post("/api/appliance/cinema/plugins/mgtv/toggle", json={"enabled": False})
+    assert toggle_off.status_code == 200
+    assert all(ch["id"] != "mgtv" for ch in toggle_off.json()["channels"])
+    client.post("/api/appliance/cinema/plugins/mgtv/toggle", json={"enabled": True})
+
+    # 2. Watchlist CRUD + validation
+    bad_wl = client.post(
+        "/api/appliance/cinema/watchlist",
+        json={"title": "坏链接", "channel_id": "iqiyi", "url": "javascript:alert(1)"},
+    )
+    assert bad_wl.status_code == 400
+
+    added = client.post(
+        "/api/appliance/cinema/watchlist",
+        json={
+            "title": "庆余年 第二季",
+            "channel_id": "tencent_video",
+            "channel_name": "腾讯视频",
+            "url": "https://v.qq.com/x/search/?q=%E5%BA%86%E4%BD%99%E5%B9%B4",
+            "note": "杜比视界",
+        },
+    )
+    assert added.status_code == 200
+    wl_id = added.json()["item"]["id"]
+    assert any(w["title"] == "庆余年 第二季" for w in client.get("/api/appliance/cinema/watchlist").json()["watchlist"])
+
+    # 3. Connect IPTV M3U source & Stremio Addon source
+    iptv_save = client.post(
+        "/api/appliance/cinema/sources",
+        json={"name": "中文测试 IPTV", "kind": "iptv", "url": "https://iptv.test/cn.m3u", "verify": True},
+    )
+    assert iptv_save.status_code == 200
+    iptv_sid = iptv_save.json()["source"]["id"]
+
+    stremio_save = client.post(
+        "/api/appliance/cinema/sources",
+        json={
+            "name": "测试开放插件",
+            "kind": "stremio",
+            "url": "https://stremio.test/manifest.json",
+            "verify": True,
+        },
+    )
+    assert stremio_save.status_code == 200
+    stremio_sid = stremio_save.json()["source"]["id"]
+
+    # 4. Unified catalog merges IPTV live channels + Stremio metas + channels + watchlist
+    catalog = client.get("/api/appliance/cinema/catalog").json()
+    assert len(catalog["channels"]) == 6
+    assert any(w["id"] == wl_id for w in catalog["watchlist"])
+    assert any(it["source_kind"] == "iptv" and it["title"] == "测试卫视 1080P" for it in catalog["items"])
+    assert any(it["source_kind"] == "stremio" and it["title"] == "绝命毒师" for it in catalog["items"])
+
+    # 5. IPTV proxy rewrites m3u8 segments cleanly & blocks metadata IP
+    proxy_ok = client.get(f"/api/appliance/cinema/proxy/iptv/{iptv_sid}", params={"url": "https://iptv.test/hls/demo1.m3u8"})
+    assert proxy_ok.status_code == 200
+    assert f"/api/appliance/cinema/proxy/iptv/{iptv_sid}?url=https%3A%2F%2Fiptv.test%2Fhls%2Fseg1.ts" in proxy_ok.text
+    assert client.get(f"/api/appliance/cinema/proxy/iptv/{iptv_sid}", params={"url": "http://169.254.169.254/meta"}).status_code == 400
+
+    # 6. Stremio meta + lazy stream lookup
+    meta_resp = client.get(f"/api/appliance/cinema/stremio/meta/{stremio_sid}/series/tt0903747")
+    assert meta_resp.status_code == 200
+    assert len(meta_resp.json()["episodes"]) == 2
+
+    streams_resp = client.get(f"/api/appliance/cinema/stremio/streams/{stremio_sid}/series/tt0903747:1:1")
+    assert streams_resp.status_code == 200
+    streams = streams_resp.json()["streams"]
+    assert len(streams) == 2
+    assert streams[0]["url"] == "https://cdn.stremio.test/s01e01.m3u8" and streams[0]["is_hls"] is True
+    assert streams[1]["external_url"] == "https://www.iqiyi.com"
+
+    # 7. Built-in demo M3U & demo Stremio endpoints + relative preset URL resolution
+    assert "#EXTM3U" in client.get("/api/appliance/cinema/demo-iptv.m3u").text
+    assert client.get("/api/appliance/cinema/demo-stremio/manifest.json").json()["id"] == "org.echo.cinema.demo"
+    assert len(client.get("/api/appliance/cinema/demo-stremio/catalog/movie/echo-open-cinema.json").json()["metas"]) == 6
+    assert client.get("/api/appliance/cinema/demo-stremio/stream/movie/echo:sintel.json").json()["streams"][0]["url"].endswith("/open-stream/sintel")
+
+    rel_toggle = client.post(
+        "/api/appliance/cinema/plugins/stremio_addon/toggle",
+        json={"enabled": True, "url": "/api/appliance/cinema/demo-stremio/manifest.json", "verify": False},
+    )
+    assert rel_toggle.status_code == 200
+    assert rel_toggle.json()["source"]["url"] == "http://testserver/api/appliance/cinema/demo-stremio/manifest.json"
+
+    # Delete watchlist item
+    assert client.delete(f"/api/appliance/cinema/watchlist/{wl_id}").status_code == 200
+    assert client.get("/api/appliance/cinema/watchlist").json()["watchlist"] == []
 

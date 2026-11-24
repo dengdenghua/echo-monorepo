@@ -165,6 +165,58 @@ const mocks = vi.hoisted(() => ({
             connected_count: 0,
           },
           {
+            id: "iqiyi",
+            name: "爱奇艺",
+            category: "streaming",
+            source_kind: "channel",
+            summary: "正版 4K 剧场 + 扫码持久登录",
+            zero_config: true,
+            default_enabled: true,
+            supports_quick_connect: false,
+            preset_url: "",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [],
+            enabled: true,
+            connected_count: 0,
+          },
+          {
+            id: "iptv_m3u",
+            name: "IPTV / M3U8 直播与点播源",
+            category: "open",
+            source_kind: "iptv",
+            summary: "支持 M3U/M3U8 公开直播台与点播流。",
+            zero_config: false,
+            default_enabled: false,
+            supports_quick_connect: false,
+            preset_url: "/api/appliance/cinema/demo-iptv.m3u",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [
+              { label: "本机示范直播列表", url: "/api/appliance/cinema/demo-iptv.m3u" },
+            ],
+            enabled: false,
+            connected_count: 0,
+          },
+          {
+            id: "stremio_addon",
+            name: "Stremio 开放插件协议 (manifest.json)",
+            category: "open",
+            source_kind: "stremio",
+            summary: "标准 Stremio Addon 协议扩展。",
+            zero_config: false,
+            default_enabled: false,
+            supports_quick_connect: false,
+            preset_url: "/api/appliance/cinema/demo-stremio/manifest.json",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [
+              { label: "本机示范 Stremio 插件", url: "/api/appliance/cinema/demo-stremio/manifest.json" },
+            ],
+            enabled: false,
+            connected_count: 0,
+          },
+          {
             id: "tvmaze_scraper",
             name: "TVMaze 免 Key 剧集刮削",
             category: "scraper",
@@ -578,7 +630,19 @@ describe("Echo TV Cinema", () => {
       );
     });
 
-    // Quick Connect 6-digit code flow on discovered Jellyfin
+    // Category filter tabs for Streaming + Open Protocols stay zero-input
+    const hubDialog = screen.getByRole("dialog", { name: "影视来源插件中心" });
+    expect(hubDialog.querySelectorAll("input, textarea, select").length).toBe(0);
+    fireEvent.click(within(hubDialog).getByRole("button", { name: "正版流媒体" }));
+    expect(within(hubDialog).getByText("爱奇艺")).toBeInTheDocument();
+    fireEvent.click(within(hubDialog).getByRole("button", { name: "开放协议源" }));
+    const iptvCard = within(hubDialog).getByText("IPTV / M3U8 直播与点播源").closest(".tv-plugin-card") as HTMLElement;
+    fireEvent.click(within(iptvCard).getByRole("button", { name: "选择接入" }));
+    expect(within(hubDialog).getByRole("button", { name: "本机示范直播列表" })).toBeInTheDocument();
+    expect(hubDialog.querySelectorAll("input, textarea, select").length).toBe(0);
+    fireEvent.click(within(hubDialog).getByRole("button", { name: "全部插件" }));
+
+    // Quick Connect 6-digit code code flow on discovered Jellyfin
     fireEvent.click(screen.getByRole("button", { name: /6 位码配对/ }));
     expect(await screen.findByLabelText("电视配对码")).toHaveTextContent("849201");
     fireEvent.click(screen.getByRole("button", { name: "关闭插件来源中心" }));
@@ -631,5 +695,225 @@ describe("Echo TV Cinema", () => {
         { force: false },
       );
     });
+  });
+
+  it("supports official streaming channels, cross-platform search theater, watchlist, IPTV live mode, and Stremio streams", async () => {
+    const channels = [
+      {
+        id: "iqiyi",
+        name: "爱奇艺",
+        summary: "正版 4K 剧场",
+        home_url: "https://www.iqiyi.com/",
+        search_url_template: "https://so.iqiyi.com/so/q_{query}",
+        accent: "#00be06",
+        badge: "正版 4K",
+        art_url: "/api/appliance/cinema/channel-art/iqiyi",
+        native_app_hints: ["iqiyi"],
+        quick_links: [{ label: "电影", url: "https://www.iqiyi.com/dianying/" }],
+      },
+      {
+        id: "tencent_video",
+        name: "腾讯视频",
+        summary: "杜比视界同步追剧",
+        home_url: "https://v.qq.com/",
+        search_url_template: "https://v.qq.com/x/search/?q={query}",
+        accent: "#ff6a00",
+        badge: "杜比视界",
+        art_url: "/api/appliance/cinema/channel-art/tencent_video",
+        native_app_hints: ["qqlive"],
+        quick_links: [{ label: "电视剧", url: "https://v.qq.com/channel/tv" }],
+      },
+    ];
+
+    mocks.tvRequest.mockImplementation(async (path: string, method = "GET") => {
+      if (path === "/api/appliance/cinema/watchlist" && method === "POST") {
+        return {
+          ok: true,
+          item: {
+            id: "wl_new",
+            title: "庆余年",
+            channel_id: "iqiyi",
+            channel_name: "爱奇艺",
+            url: "https://so.iqiyi.com/so/q_%E5%BA%86%E4%BD%99%E5%B9%B4",
+          },
+          watchlist: [],
+        };
+      }
+      if (path.startsWith("/api/appliance/cinema/stremio/streams/")) {
+        return {
+          streams: [
+            {
+              name: "ECHO 4K 流",
+              title: "开源直连",
+              url: "https://media.example.test/stremio-movie.mp4",
+              is_hls: false,
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    const catalogWithStreaming: CinemaCatalog = {
+      ...makeCatalog(),
+      items: [
+        {
+          id: "stremio:s1:movie:echo:sintel",
+          remote_item_id: "movie:echo:sintel",
+          source_id: "s1",
+          source_kind: "stremio",
+          source_name: "Stremio 示例",
+          media_type: "movie",
+          structured: true,
+          title: "Stremio 开放测试片",
+          genres: ["科幻"],
+          directors: [],
+          cast: [],
+          badges: ["Stremio 插件"],
+          stream_url: null,
+          subtitles: [],
+          duration_seconds: 0,
+          resume_seconds: 0,
+          episode_count: 1,
+          episodes: [],
+        },
+        {
+          id: "iptv:i1:1",
+          source_id: "i1",
+          source_kind: "iptv",
+          source_name: "IPTV 订阅",
+          media_type: "movie",
+          is_live: true,
+          structured: true,
+          title: "央视综合 4K 直播",
+          genres: ["直播"],
+          directors: [],
+          cast: [],
+          badges: ["直播", "4K"],
+          stream_url: "/api/appliance/cinema/proxy/iptv/i1?url=https%3A%2F%2Flive.test%2F1.m3u8",
+          subtitles: [],
+          duration_seconds: 0,
+          resume_seconds: 0,
+          episode_count: 1,
+          episodes: [],
+        },
+      ],
+      channels,
+      watchlist: [
+        {
+          id: "wl_1",
+          title: "繁花",
+          channel_id: "tencent_video",
+          channel_name: "腾讯视频",
+          url: "https://v.qq.com/x/search/?q=%E7%B9%81%E8%8A%B1",
+          note: "杜比视界",
+        },
+      ],
+    };
+
+    const onPlay = vi.fn();
+    const onRefresh = vi.fn();
+    const { rerender } = renderWithProviders(
+      <TVCinemaView
+        catalog={catalogWithStreaming}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={onPlay}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+        onCatalogRefresh={onRefresh}
+      />,
+    );
+
+    // Official channel rail + Watchlist visible
+    expect(screen.getByText("正版流媒体频道")).toBeInTheDocument();
+    expect(screen.getByText("正版平台追剧单")).toBeInTheDocument();
+    expect(screen.getByText("繁花")).toBeInTheDocument();
+
+    // Open streaming theater from channel card and bookmark
+    fireEvent.click(screen.getByRole("button", { name: /爱奇艺/ }));
+    const theater = await screen.findByRole("dialog", { name: "爱奇艺 大屏剧场" });
+    expect(within(theater).getByRole("button", { name: /在新标签页打开 爱奇艺/ })).toBeInTheDocument();
+    fireEvent.click(within(theater).getByRole("button", { name: /收藏到追剧单/ }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/watchlist",
+        "POST",
+        expect.objectContaining({ channel_id: "iqiyi" }),
+      );
+    });
+    fireEvent.click(within(theater).getByRole("button", { name: /返回影视库/ }));
+
+    // Delete watchlist item
+    fireEvent.click(screen.getByRole("button", { name: "移除追剧 繁花" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/watchlist/wl_1",
+        "DELETE",
+      );
+    });
+
+    // Cross-platform search bar appears when searching
+    rerender(
+      <TVCinemaView
+        catalog={catalogWithStreaming}
+        loading={false}
+        error={null}
+        query="庆余年"
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={onPlay}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("全网正版平台直达搜片（庆余年）")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /在腾讯视频搜「庆余年」/ })).toBeInTheDocument();
+
+    // Stremio detail loads streams lazily & plays selected stream
+    rerender(
+      <TVCinemaView
+        catalog={catalogWithStreaming}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={onPlay}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Stremio 开放测试片/ }));
+    const stremioBtn = await screen.findByRole("button", { name: /ECHO 4K 流/ });
+    fireEvent.click(stremioBtn);
+    expect(onPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ stream_url: "https://media.example.test/stremio-movie.mp4" }),
+      null,
+    );
+
+    // IPTV Live mode hides progress scrubber & shows 直播 LIVE pill in TVPlayer
+    renderWithProviders(
+      <TVPlayer
+        media={{
+          id: "iptv:i1:1",
+          title: "央视综合 4K 直播",
+          url: "http://localhost/live.mp4",
+          isLive: true,
+        }}
+        actor="user1"
+        onClose={vi.fn()}
+        onAgent={vi.fn()}
+        covered={false}
+      />,
+    );
+    expect(screen.getByText("直播 LIVE")).toBeInTheDocument();
+    expect(screen.queryByLabelText("播放进度")).toBeNull();
   });
 });

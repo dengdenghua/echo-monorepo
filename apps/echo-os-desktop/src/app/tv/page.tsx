@@ -225,7 +225,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           setError(null);
         } else {
           setAssets([]);
-          if (!cat || cat.items.length === 0) {
+          if (!cat || (cat.items.length === 0 && (cat.channels?.length ?? 0) === 0)) {
             setError(
               "媒体库暂时不可用。可重试，或到来源管理中启用知识库并添加目录。",
             );

@@ -12,6 +12,159 @@ import httpx
 
 _SAMPLE_BASE = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample"
 
+STREAMING_CHANNEL_PLUGINS: list[dict[str, Any]] = [
+    {
+        "id": "iqiyi",
+        "name": "爱奇艺",
+        "category": "streaming",
+        "source_kind": "channel",
+        "summary": "正版大屏剧场 · 内置扫码登录持久化（4K/杜比自账号直看）+ 全网聚合搜片直达。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+        "home_url": "https://www.iqiyi.com/",
+        "search_url_template": "https://so.iqiyi.com/so/q_{query}",
+        "accent": "#00be06",
+        "badge": "正版 4K",
+        "native_app_hints": ["iqiyi", "爱奇艺", "qiyi"],
+        "quick_links": [
+            {"label": "电影", "url": "https://www.iqiyi.com/dianying/"},
+            {"label": "电视剧", "url": "https://www.iqiyi.com/dianshiju/"},
+            {"label": "综艺", "url": "https://www.iqiyi.com/zongyi/"},
+            {"label": "动漫", "url": "https://www.iqiyi.com/dongman/"},
+        ],
+    },
+    {
+        "id": "tencent_video",
+        "name": "腾讯视频",
+        "category": "streaming",
+        "source_kind": "channel",
+        "summary": "正版大屏剧场 · 适配腾讯云视听内容体系，支持一键直达追剧单与全网搜片。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+        "home_url": "https://v.qq.com/",
+        "search_url_template": "https://v.qq.com/x/search/?q={query}",
+        "accent": "#ff6a00",
+        "badge": "杜比视界",
+        "native_app_hints": ["qqlive", "tencent", "腾讯视频"],
+        "quick_links": [
+            {"label": "电影", "url": "https://v.qq.com/channel/movie"},
+            {"label": "电视剧", "url": "https://v.qq.com/channel/tv"},
+            {"label": "综艺", "url": "https://v.qq.com/channel/variety"},
+            {"label": "动漫", "url": "https://v.qq.com/channel/cartoon"},
+        ],
+    },
+    {
+        "id": "youku",
+        "name": "优酷视频",
+        "category": "streaming",
+        "source_kind": "channel",
+        "summary": "正版大屏剧场 · 支持帧享影音与经典港剧/悬疑剧场一站式大屏直达。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+        "home_url": "https://www.youku.com/",
+        "search_url_template": "https://so.youku.com/search_video/q_{query}",
+        "accent": "#1890ff",
+        "badge": "帧享影音",
+        "native_app_hints": ["youku", "优酷"],
+        "quick_links": [
+            {"label": "电影", "url": "https://movie.youku.com/"},
+            {"label": "剧集", "url": "https://tv.youku.com/"},
+            {"label": "综艺", "url": "https://zy.youku.com/"},
+            {"label": "动漫", "url": "https://comic.youku.com/"},
+        ],
+    },
+    {
+        "id": "mgtv",
+        "name": "芒果TV",
+        "category": "streaming",
+        "source_kind": "channel",
+        "summary": "正版大屏剧场 · 热门综艺、卫视独播剧一键切换与追更收藏。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+        "home_url": "https://www.mgtv.com/",
+        "search_url_template": "https://so.mgtv.com/so?k={query}",
+        "accent": "#ff5e00",
+        "badge": "热播综艺",
+        "native_app_hints": ["mgtv", "芒果"],
+        "quick_links": [
+            {"label": "综艺", "url": "https://www.mgtv.com/show/"},
+            {"label": "电视剧", "url": "https://www.mgtv.com/tv/"},
+            {"label": "电影", "url": "https://www.mgtv.com/movie/"},
+            {"label": "动漫", "url": "https://www.mgtv.com/cartoon/"},
+        ],
+    },
+    {
+        "id": "bilibili",
+        "name": "哔哩哔哩",
+        "category": "streaming",
+        "source_kind": "channel",
+        "summary": "正版大屏剧场 · 番剧、纪录片、影视解说与大会员 4K/弹幕独立会话持久登录。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+        "home_url": "https://www.bilibili.com/",
+        "search_url_template": "https://search.bilibili.com/all?keyword={query}",
+        "accent": "#fb7299",
+        "badge": "弹幕番剧",
+        "native_app_hints": ["bilibili", "哔哩哔哩", "b站"],
+        "quick_links": [
+            {"label": "番剧", "url": "https://www.bilibili.com/anime/"},
+            {"label": "电影", "url": "https://www.bilibili.com/movie/"},
+            {"label": "纪录片", "url": "https://www.bilibili.com/documentary/"},
+            {"label": "电视剧", "url": "https://www.bilibili.com/tv/"},
+        ],
+    },
+    {
+        "id": "cctv",
+        "name": "央视影音",
+        "category": "streaming",
+        "source_kind": "channel",
+        "summary": "正版大屏剧场 · 央视全频道正版直播、体育赛事与高清纪录片栏目直达。",
+        "zero_config": True,
+        "default_enabled": True,
+        "supports_quick_connect": False,
+        "preset_url": "",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [],
+        "home_url": "https://tv.cctv.com/live/",
+        "search_url_template": "https://search.cctv.com/search.php?qtext={query}&type=video",
+        "accent": "#e11d48",
+        "badge": "正版直播",
+        "native_app_hints": ["cbox", "cctv", "央视影音"],
+        "quick_links": [
+            {"label": "电视频道", "url": "https://tv.cctv.com/live/"},
+            {"label": "纪录片", "url": "https://jishi.cctv.com/"},
+            {"label": "电视剧", "url": "https://dianshiju.cctv.com/"},
+            {"label": "体育", "url": "https://sports.cctv.com/"},
+        ],
+    },
+]
+
 CINEMA_SOURCE_PLUGINS: list[dict[str, Any]] = [
     {
         "id": "open_cinema",
@@ -26,6 +179,43 @@ CINEMA_SOURCE_PLUGINS: list[dict[str, Any]] = [
         "preset_base_path": "/",
         "default_ports": [],
         "preset_urls": [],
+    },
+    *STREAMING_CHANNEL_PLUGINS,
+    {
+        "id": "iptv_m3u",
+        "name": "IPTV / M3U8 直播与点播源",
+        "category": "open",
+        "source_kind": "iptv",
+        "summary": "兼容 Kodi PVR IPTV 列表 · 支持 M3U/M3U8 公开直播台与点播流聚合进海报墙，内置 HLS/CORS 代理。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "/api/appliance/cinema/demo-iptv.m3u",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [
+            {"label": "本机示范直播列表", "url": "/api/appliance/cinema/demo-iptv.m3u"},
+            {"label": "开源免费中文 IPTV (iptv-org CN)", "url": "https://iptv-org.github.io/iptv/countries/cn.m3u"},
+            {"label": "本机局域网列表 :8080/live.m3u", "url": "http://127.0.0.1:8080/live.m3u"},
+        ],
+    },
+    {
+        "id": "stremio_addon",
+        "name": "Stremio 开放插件协议 (manifest.json)",
+        "category": "open",
+        "source_kind": "stremio",
+        "summary": "标准 Stremio Addon 协议 · 连接任意合规 manifest.json 插件源，直接汇入目录、选集与播放流。",
+        "zero_config": False,
+        "default_enabled": False,
+        "supports_quick_connect": False,
+        "preset_url": "/api/appliance/cinema/demo-stremio/manifest.json",
+        "preset_base_path": "/",
+        "default_ports": [],
+        "preset_urls": [
+            {"label": "本机示范 Stremio 插件", "url": "/api/appliance/cinema/demo-stremio/manifest.json"},
+            {"label": "Stremio 官方片单 Cinemeta", "url": "https://v3-cinemeta.strem.io/manifest.json"},
+            {"label": "本机自建插件 :7000/manifest.json", "url": "http://127.0.0.1:7000/manifest.json"},
+        ],
     },
     {
         "id": "jellyfin",
@@ -497,6 +687,142 @@ def get_plugin_definition(plugin_id: str) -> dict[str, Any] | None:
         if entry["id"] == plugin_id:
             return dict(entry)
     return None
+
+
+def get_streaming_channels(plugin_states: dict[str, bool] | None = None) -> list[dict[str, Any]]:
+    """Return enabled official streaming platform channel definitions."""
+    states = plugin_states or {}
+    channels: list[dict[str, Any]] = []
+    for entry in STREAMING_CHANNEL_PLUGINS:
+        cid = entry["id"]
+        if not bool(states.get(cid, entry.get("default_enabled", True))):
+            continue
+        channels.append(
+            {
+                "id": cid,
+                "name": entry["name"],
+                "summary": entry["summary"],
+                "home_url": entry["home_url"],
+                "search_url_template": entry["search_url_template"],
+                "accent": entry["accent"],
+                "badge": entry["badge"],
+                "art_url": f"/api/appliance/cinema/channel-art/{cid}",
+                "native_app_hints": list(entry.get("native_app_hints") or []),
+                "quick_links": list(entry.get("quick_links") or []),
+            }
+        )
+    return channels
+
+
+_CHANNEL_ART_THEMES: dict[str, dict[str, str]] = {
+    "iqiyi": {
+        "name": "爱奇艺",
+        "en": "iQIYI",
+        "tag": "正版 4K 剧场",
+        "bg0": "#05190d",
+        "bg1": "#0a3b1c",
+        "accent": "#00be06",
+        "accent2": "#4ade80",
+    },
+    "tencent_video": {
+        "name": "腾讯视频",
+        "en": "TENCENT VIDEO",
+        "tag": "杜比视界 · 热剧同步",
+        "bg0": "#1a0c05",
+        "bg1": "#451e08",
+        "accent": "#ff6a00",
+        "accent2": "#fbbf24",
+    },
+    "youku": {
+        "name": "优酷视频",
+        "en": "YOUKU",
+        "tag": "帧享影音 · 港剧悬疑",
+        "bg0": "#061124",
+        "bg1": "#0c2d5c",
+        "accent": "#1890ff",
+        "accent2": "#38bdf8",
+    },
+    "mgtv": {
+        "name": "芒果TV",
+        "en": "MANGO TV",
+        "tag": "热播综艺 · 独播剧场",
+        "bg0": "#1f0b05",
+        "bg1": "#521d08",
+        "accent": "#ff5e00",
+        "accent2": "#fb923c",
+    },
+    "bilibili": {
+        "name": "哔哩哔哩",
+        "en": "BILIBILI",
+        "tag": "弹幕番剧 · 纪录片",
+        "bg0": "#1d0914",
+        "bg1": "#4a1230",
+        "accent": "#fb7299",
+        "accent2": "#60a5fa",
+    },
+    "cctv": {
+        "name": "央视影音",
+        "en": "CCTV",
+        "tag": "正版直播 · 央视精选",
+        "bg0": "#1b060d",
+        "bg1": "#4c0d1f",
+        "accent": "#e11d48",
+        "accent2": "#f87171",
+    },
+    "iptv_default": {
+        "name": "IPTV 直播台",
+        "en": "LIVE M3U / HLS",
+        "tag": "Kodi PVR 兼容订阅",
+        "bg0": "#07131e",
+        "bg1": "#10324d",
+        "accent": "#38bdf8",
+        "accent2": "#22d3ee",
+    },
+    "stremio_default": {
+        "name": "Stremio 插件",
+        "en": "STREMIO ADDON",
+        "tag": "开放扩展片单协议",
+        "bg0": "#110a24",
+        "bg1": "#2e1a59",
+        "accent": "#a78bfa",
+        "accent2": "#38bdf8",
+    },
+}
+
+
+def render_channel_artwork_svg(channel_id: str) -> str | None:
+    """Render dark-glass brand SVG artwork for streaming channels and open protocols."""
+    theme = _CHANNEL_ART_THEMES.get(channel_id)
+    if not theme:
+        return None
+    w, h = 640, 360
+    name = html.escape(theme["name"])
+    en = html.escape(theme["en"])
+    tag = html.escape(theme["tag"])
+    bg0, bg1 = theme["bg0"], theme["bg1"]
+    acc, acc2 = theme["accent"], theme["accent2"]
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
+        f"<defs>"
+        f'<linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="{bg1}"/><stop offset="100%" stop-color="{bg0}"/></linearGradient>'
+        f'<radialGradient id="cglow" cx="0.82" cy="0.28" r="0.62">'
+        f'<stop offset="0%" stop-color="{acc}" stop-opacity="0.42"/>'
+        f'<stop offset="100%" stop-color="{bg0}" stop-opacity="0"/></radialGradient>'
+        f"</defs>"
+        f'<rect width="{w}" height="{h}" fill="url(#cbg)"/>'
+        f'<rect width="{w}" height="{h}" fill="url(#cglow)"/>'
+        f'<circle cx="525" cy="112" r="88" stroke="{acc2}" stroke-opacity="0.28" stroke-width="2" fill="none"/>'
+        f'<circle cx="525" cy="112" r="54" fill="{acc}" fill-opacity="0.16"/>'
+        f'<polygon points="512,92 548,112 512,132" fill="{acc2}" fill-opacity="0.82"/>'
+        f'<text x="44" y="132" fill="{acc2}" font-family="system-ui,Segoe UI,sans-serif" '
+        f'font-size="18" font-weight="700" letter-spacing="4">{en}</text>'
+        f'<text x="44" y="198" fill="#ffffff" font-family="system-ui,Microsoft YaHei,sans-serif" '
+        f'font-size="52" font-weight="800">{name}</text>'
+        f'<text x="44" y="252" fill="rgba(255,255,255,0.74)" font-family="system-ui,Microsoft YaHei,sans-serif" '
+        f'font-size="22" font-weight="600">{tag}</text>'
+        f"</svg>"
+    )
 
 
 def get_open_cinema_items() -> list[dict[str, Any]]:

@@ -35,9 +35,55 @@ export type CinemaEpisode = {
   subtitles: CinemaSubtitle[];
 };
 
-export type CinemaSourceKind = "local" | "emby" | "jellyfin" | "webdav" | "plugin";
+export type CinemaSourceKind =
+  | "local"
+  | "emby"
+  | "jellyfin"
+  | "webdav"
+  | "plugin"
+  | "iptv"
+  | "stremio"
+  | "channel";
 
-export type CinemaPluginCategory = "instant" | "server" | "cloud" | "scraper";
+export type CinemaPluginCategory =
+  | "streaming"
+  | "instant"
+  | "server"
+  | "cloud"
+  | "open"
+  | "scraper";
+
+export type CinemaStreamingChannel = {
+  id: string;
+  name: string;
+  summary: string;
+  home_url: string;
+  search_url_template: string;
+  accent: string;
+  badge: string;
+  art_url: string;
+  native_app_hints: string[];
+  quick_links: { label: string; url: string }[];
+};
+
+export type CinemaWatchlistItem = {
+  id: string;
+  title: string;
+  channel_id: string;
+  channel_name: string;
+  url: string;
+  note?: string;
+  added_at?: string;
+  updated_at?: string;
+};
+
+export type CinemaStremioStream = {
+  name: string;
+  title: string;
+  url?: string | null;
+  external_url?: string | null;
+  is_hls?: boolean;
+};
 
 export type CinemaSourcePlugin = {
   id: string;
@@ -97,6 +143,7 @@ export type CinemaItem = {
   source_kind: CinemaSourceKind;
   source_name: string;
   media_type: "movie" | "series";
+  is_live?: boolean;
   structured: boolean;
   title: string;
   original_title?: string | null;
@@ -126,7 +173,7 @@ export type CinemaItem = {
 export type CinemaSource = {
   id: string;
   name: string;
-  kind: "emby" | "jellyfin" | "webdav";
+  kind: "emby" | "jellyfin" | "webdav" | "iptv" | "stremio";
   url: string;
   username: string;
   base_path: string;
@@ -165,6 +212,8 @@ export type CinemaCatalog = {
   sources: CinemaSource[];
   scraper: CinemaScraperConfig;
   plugins?: CinemaSourcePlugin[];
+  channels?: CinemaStreamingChannel[];
+  watchlist?: CinemaWatchlistItem[];
 };
 
 export type CinemaMediaPlayback = {
@@ -172,6 +221,7 @@ export type CinemaMediaPlayback = {
   title: string;
   url: string;
   fallbackStreamUrl?: string | null;
+  isLive?: boolean;
   subtitles?: CinemaSubtitle[];
   nextEpisode?: CinemaMediaPlayback | null;
   seriesTitle?: string;
@@ -185,7 +235,7 @@ export type CinemaMediaPlayback = {
 export type CinemaSourceInput = {
   id?: string;
   name: string;
-  kind: "emby" | "jellyfin" | "webdav";
+  kind: "emby" | "jellyfin" | "webdav" | "iptv" | "stremio";
   url: string;
   username?: string;
   password?: string;
@@ -424,6 +474,8 @@ export function buildUnifiedCinemaCatalog(
       items: mergedItems,
       continue_watching:
         continue_watching.length > 0 ? continue_watching : remoteCatalog.continue_watching,
+      channels: remoteCatalog.channels ?? [],
+      watchlist: remoteCatalog.watchlist ?? [],
     };
   }
 
@@ -547,6 +599,8 @@ export function buildUnifiedCinemaCatalog(
       has_tmdb_api_key: false,
       tmdb_api_key_masked: "",
     },
+    channels: [],
+    watchlist: [],
   };
 }
 
@@ -599,6 +653,7 @@ export function buildCinemaPlayback(
     title: targetEp ? `${item.title} · ${targetEp.code}` : item.title,
     url: resolvedUrl,
     fallbackStreamUrl: resolveCinemaUrl(targetEp?.fallback_stream_url ?? item.fallback_stream_url),
+    isLive: Boolean(item.is_live),
     subtitles,
     nextEpisode: nextPlayback,
     seriesTitle: item.media_type === "series" ? item.title : undefined,
@@ -756,4 +811,62 @@ export async function pollJellyfinQuickConnect(url: string, secret: string, name
     source?: CinemaSource | null;
     plugins?: CinemaSourcePlugin[];
   }>("/api/appliance/cinema/quick-connect/poll", "POST", { url, secret, name });
+}
+
+export function buildChannelSearchUrl(
+  channel: CinemaStreamingChannel,
+  query: string,
+): string {
+  const q = encodeURIComponent(query.trim());
+  if (!q) return channel.home_url;
+  return channel.search_url_template.replace("{query}", q);
+}
+
+export async function fetchCinemaWatchlist(): Promise<CinemaWatchlistItem[]> {
+  const data = await tvRequest<{ watchlist?: CinemaWatchlistItem[] }>(
+    "/api/appliance/cinema/watchlist",
+  );
+  return data?.watchlist ?? [];
+}
+
+export async function addCinemaWatchlistItem(payload: {
+  title: string;
+  channel_id: string;
+  channel_name?: string;
+  url: string;
+  note?: string;
+}) {
+  return tvRequest<{
+    ok: boolean;
+    item: CinemaWatchlistItem;
+    watchlist: CinemaWatchlistItem[];
+  }>("/api/appliance/cinema/watchlist", "POST", payload);
+}
+
+export async function deleteCinemaWatchlistItem(itemId: string) {
+  return tvRequest<{ ok: boolean; watchlist: CinemaWatchlistItem[] }>(
+    `/api/appliance/cinema/watchlist/${encodeURIComponent(itemId)}`,
+    "DELETE",
+  );
+}
+
+export async function fetchStremioMeta(
+  sourceId: string,
+  mediaType: "movie" | "series",
+  itemId: string,
+) {
+  return tvRequest<{ meta?: Record<string, unknown>; episodes?: CinemaEpisode[] }>(
+    `/api/appliance/cinema/stremio/meta/${encodeURIComponent(sourceId)}/${encodeURIComponent(mediaType)}/${encodeURIComponent(itemId)}`,
+  );
+}
+
+export async function fetchStremioStreams(
+  sourceId: string,
+  mediaType: "movie" | "series",
+  itemId: string,
+): Promise<CinemaStremioStream[]> {
+  const data = await tvRequest<{ streams?: CinemaStremioStream[] }>(
+    `/api/appliance/cinema/stremio/streams/${encodeURIComponent(sourceId)}/${encodeURIComponent(mediaType)}/${encodeURIComponent(itemId)}`,
+  );
+  return data?.streams ?? [];
 }

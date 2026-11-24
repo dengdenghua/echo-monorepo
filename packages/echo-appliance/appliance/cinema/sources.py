@@ -86,7 +86,14 @@ class CinemaStateStore:
             },
             "metadata_cache": {},
             "progress": {},
+            "watchlist": [],
             "plugins": {
+                "iqiyi": True,
+                "tencent_video": True,
+                "youku": True,
+                "mgtv": True,
+                "bilibili": True,
+                "cctv": True,
                 "open_cinema": False,
                 "tvmaze_scraper": True,
             },
@@ -108,6 +115,8 @@ class CinemaStateStore:
                         self._state["metadata_cache"] = raw["metadata_cache"]
                     if isinstance(raw.get("progress"), dict):
                         self._state["progress"] = raw["progress"]
+                    if isinstance(raw.get("watchlist"), list):
+                        self._state["watchlist"] = raw["watchlist"]
                     if isinstance(raw.get("plugins"), dict):
                         for k, v in raw["plugins"].items():
                             self._state["plugins"][str(k)] = bool(v)
@@ -154,8 +163,8 @@ class CinemaStateStore:
 
     def upsert_source(self, payload: dict[str, Any]) -> dict[str, Any]:
         kind = str(payload.get("kind") or "").strip().lower()
-        if kind not in {"emby", "jellyfin", "webdav"}:
-            raise ValueError("来源类型仅支持 emby、jellyfin 或 webdav")
+        if kind not in {"emby", "jellyfin", "webdav", "iptv", "stremio"}:
+            raise ValueError("来源类型仅支持 emby、jellyfin、webdav、iptv 或 stremio")
         url = validate_remote_url(str(payload.get("url") or ""))
         name = str(payload.get("name") or "").strip() or f"{kind.upper()} 媒体库"
         base_path = "/" + str(payload.get("base_path") or "/").strip().lstrip("/")
@@ -302,6 +311,60 @@ class CinemaStateStore:
             plugins[plugin_id] = bool(enabled)
             self._save()
             return dict(plugins)
+
+    def list_watchlist(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(item) for item in (self._state.get("watchlist") or [])]
+
+    def add_watchlist_item(self, payload: dict[str, Any]) -> dict[str, Any]:
+        title = str(payload.get("title") or "").strip()
+        if not title:
+            raise ValueError("追剧片名不能为空")
+        channel_id = str(payload.get("channel_id") or "").strip() or "custom"
+        channel_name = str(payload.get("channel_name") or "").strip() or channel_id
+        url = validate_remote_url(str(payload.get("url") or ""))
+        note = str(payload.get("note") or "").strip()
+        now = _utc_now_iso()
+
+        with self._lock:
+            items = self._state.setdefault("watchlist", [])
+            norm_title = title.lower()
+            for existing in items:
+                if existing.get("url") == url or (
+                    existing.get("channel_id") == channel_id
+                    and str(existing.get("title") or "").strip().lower() == norm_title
+                ):
+                    existing["title"] = title
+                    existing["channel_name"] = channel_name
+                    existing["url"] = url
+                    existing["note"] = note
+                    existing["updated_at"] = now
+                    self._save()
+                    return dict(existing)
+
+            record = {
+                "id": f"wl_{uuid.uuid4().hex[:10]}",
+                "title": title,
+                "channel_id": channel_id,
+                "channel_name": channel_name,
+                "url": url,
+                "note": note,
+                "added_at": now,
+                "updated_at": now,
+            }
+            items.insert(0, record)
+            self._save()
+            return dict(record)
+
+    def delete_watchlist_item(self, item_id: str) -> bool:
+        with self._lock:
+            items = self._state.get("watchlist") or []
+            before = len(items)
+            self._state["watchlist"] = [item for item in items if item.get("id") != item_id]
+            if len(self._state["watchlist"]) == before:
+                return False
+            self._save()
+            return True
 
 
 # ---------------------------------------------------------------------------

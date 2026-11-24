@@ -26,6 +26,7 @@ export type TVMedia = {
   title: string;
   url: string;
   fallbackStreamUrl?: string | null;
+  isLive?: boolean;
   subtitles?: CinemaSubtitle[];
   nextEpisode?: TVMedia | null;
   seriesTitle?: string;
@@ -35,6 +36,10 @@ export type TVMedia = {
   resumePosition?: number;
   agentPrompt?: string;
 };
+
+function isHlsStreamUrl(url: string): boolean {
+  return /\.m3u8(?:$|\?)/i.test(url) || url.includes("/api/appliance/cinema/proxy/iptv/");
+}
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 const HUD_HIDE_MS = 3500;
 const TOAST_MS = 1100;
@@ -125,8 +130,12 @@ export function TVPlayer({
     }
   }, [subtitleIndex, media.id, activeUrl]);
   useEffect(() => {
-    if (!video.current) return;
-    const player = createBrowserPlayback(video.current);
+    const el = video.current;
+    if (!el) return;
+    let disposed = false;
+    let hlsInstance: { destroy: () => void } | null = null;
+
+    const player = createBrowserPlayback(el);
     adapter.current = player;
     const unsubscribe = player.subscribe(setState);
     const stopTracking = loadTrackedVideo(player, actor, {
@@ -134,16 +143,61 @@ export function TVPlayer({
       title: media.title,
       url: activeUrl,
     });
-    void player.play();
+
+    const canNativeHls =
+      typeof el.canPlayType === "function" &&
+      Boolean(
+        el.canPlayType("application/vnd.apple.mpegurl") ||
+          el.canPlayType("application/x-mpegURL"),
+      );
+
+    if (isHlsStreamUrl(activeUrl) && !canNativeHls) {
+      void import("hls.js")
+        .then(({ default: Hls }) => {
+          if (disposed || !video.current || !Hls.isSupported()) {
+            void player.play();
+            return;
+          }
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: Boolean(media.isLive),
+          });
+          hlsInstance = hls;
+          hls.on(Hls.Events.ERROR, (_evt, data) => {
+            if (data?.fatal) {
+              setState((prev) => ({
+                ...prev,
+                status: "error",
+                error: "HLS 直播或点播流解析失败，可尝试切换兼容转码。",
+              }));
+            }
+          });
+          hls.loadSource(activeUrl);
+          hls.attachMedia(video.current);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (!disposed) void player.play();
+          });
+        })
+        .catch(() => {
+          if (!disposed) void player.play();
+        });
+    } else {
+      void player.play();
+    }
+
     return () => {
+      disposed = true;
+      hlsInstance?.destroy();
       stopTracking();
       unsubscribe();
       player.dispose();
       adapter.current = null;
     };
-  }, [actor, media.id, media.title, activeUrl]);
+  }, [actor, media.id, media.title, media.isLive, activeUrl]);
   useEffect(() => {
     if (
+      !media.isLive &&
+      Number.isFinite(state.duration) &&
       state.duration > 0 &&
       (state.status === "paused" || state.status === "ended")
     ) {
@@ -383,22 +437,28 @@ export function TVPlayer({
                     : "正在播放"}
           </p>
         )}
-        <input
-          type="range"
-          className="tv-player-scrubber"
-          data-tv-focus
-          aria-label="播放进度"
-          min={0}
-          max={state.duration || 1}
-          step={1}
-          value={Math.min(state.position, state.duration || 1)}
-          onChange={(e) => {
-            revealHud();
-            adapter.current?.seek(Number(e.target.value));
-          }}
-        />
+        {!media.isLive && Number.isFinite(state.duration) ? (
+          <input
+            type="range"
+            className="tv-player-scrubber"
+            data-tv-focus
+            aria-label="播放进度"
+            min={0}
+            max={state.duration || 1}
+            step={1}
+            value={Math.min(state.position, state.duration || 1)}
+            onChange={(e) => {
+              revealHud();
+              adapter.current?.seek(Number(e.target.value));
+            }}
+          />
+        ) : (
+          <div className="tv-player-live-bar">
+            <span className="tv-cinema-badge tv-live-pill">直播 LIVE</span>
+          </div>
+        )}
         <div className="tv-playback-row">
-          <span>{timeLabel(state.position)}</span>
+          <span>{media.isLive ? "LIVE" : timeLabel(state.position)}</span>
           <div className="tv-player-transport">
             <button
               data-tv-focus
@@ -464,7 +524,7 @@ export function TVPlayer({
             >
               {rate}x
             </button>
-            <span>{timeLabel(state.duration)}</span>
+            <span>{media.isLive ? "直播中" : timeLabel(state.duration)}</span>
           </div>
         </div>
       </div>

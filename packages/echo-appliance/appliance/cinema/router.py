@@ -8,7 +8,7 @@ import mimetypes
 from pathlib import Path, PurePosixPath
 import shutil
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -19,8 +19,25 @@ from starlette.concurrency import run_in_threadpool
 
 from ..data_access import DataAccessDenied, DataAccessPolicy, DataAccessScope, DataAccessUnavailable
 from ..security import ApplianceAuthenticator
+from .open_protocols import (
+    build_demo_stremio_catalog,
+    build_demo_stremio_manifest,
+    build_demo_stremio_meta,
+    build_demo_stremio_streams,
+    iptv_test_connection,
+    render_demo_iptv_m3u,
+    rewrite_m3u8_playlist,
+    stremio_fetch_meta,
+    stremio_fetch_streams,
+    stremio_test_connection,
+)
 from .parser import IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, convert_subtitle_to_webvtt
-from .plugins import get_open_stream_url, get_plugin_definition, render_open_cinema_artwork_svg
+from .plugins import (
+    get_open_stream_url,
+    get_plugin_definition,
+    render_channel_artwork_svg,
+    render_open_cinema_artwork_svg,
+)
 from .service import CinemaLibraryService
 from .sources import (
     _emby_headers,
@@ -36,11 +53,11 @@ from .sources import (
 
 
 class CinemaSourcePayload(BaseModel):
-    """Create, update, or test an Emby/Jellyfin/WebDAV media source."""
+    """Create, update, or test an Emby/Jellyfin/WebDAV/IPTV/Stremio media source."""
 
     id: str | None = None
     name: str = Field(..., min_length=1, max_length=80)
-    kind: str = Field(..., pattern="^(emby|jellyfin|webdav)$")
+    kind: str = Field(..., pattern="^(emby|jellyfin|webdav|iptv|stremio)$")
     url: str = Field(..., min_length=1, max_length=500)
     username: str = ""
     password: str = ""
@@ -49,6 +66,16 @@ class CinemaSourcePayload(BaseModel):
     base_path: str = "/"
     enabled: bool = True
     verify: bool = True
+
+
+class CinemaWatchlistPayload(BaseModel):
+    """Bookmark a title/channel URL for official streaming platforms."""
+
+    title: str = Field(..., min_length=1, max_length=160)
+    channel_id: str = Field(..., min_length=1, max_length=60)
+    channel_name: str = Field("", max_length=80)
+    url: str = Field(..., min_length=1, max_length=500)
+    note: str = Field("", max_length=240)
 
 
 class CinemaScraperPayload(BaseModel):
@@ -160,6 +187,10 @@ def create_cinema_router(
                     "user_id": user_id,
                     "has_token": bool(token),
                 }
+            if source_stub["kind"] == "iptv":
+                return await iptv_test_connection(source_stub, client)
+            if source_stub["kind"] == "stremio":
+                return await stremio_test_connection(source_stub, client)
             res = await webdav_test_connection(source_stub, client)
             return {
                 "ok": True,
@@ -188,14 +219,22 @@ def create_cinema_router(
         _ = actor
         return {"sources": service.store.list_sources(redacted=True)}
 
+    def _resolve_input_url(raw_url: str, request: Request) -> str:
+        cleaned = (raw_url or "").strip()
+        if cleaned.startswith("/"):
+            return f"{str(request.base_url).rstrip('/')}{cleaned}"
+        return cleaned
+
     @router.post("/sources/test")
     async def test_source(
         body: CinemaSourcePayload,
+        request: Request,
         actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
         try:
             payload = body.model_dump()
+            payload["url"] = _resolve_input_url(str(payload.get("url") or ""), request)
             if body.id and (not body.password or not body.api_key):
                 existing = service.store.get_source(body.id)
                 if existing:
@@ -215,11 +254,13 @@ def create_cinema_router(
     @router.post("/sources")
     async def save_source(
         body: CinemaSourcePayload,
+        request: Request,
         actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
         try:
             payload = body.model_dump()
+            payload["url"] = _resolve_input_url(str(payload.get("url") or ""), request)
             if body.id and (not body.password or not body.api_key):
                 existing = service.store.get_source(body.id)
                 if existing:
@@ -519,13 +560,7 @@ def create_cinema_router(
             background=BackgroundTask(_cleanup),
         )
 
-    @router.get("/local-transcode")
-    async def transcode_local_video(
-        path: str = Query(..., min_length=1),
-        start: float = Query(0.0, ge=0.0),
-        scope: DataAccessScope = Depends(access_scope),
-    ) -> StreamingResponse:
-        target = _require_local_path(scope, path)
+    async def _spawn_ffmpeg_mp4_stream(input_target: str, start: float = 0.0) -> StreamingResponse:
         ffmpeg_bin = shutil.which("ffmpeg")
         if not ffmpeg_bin:
             raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="本机未检测到 ffmpeg，无法开启兼容转码")
@@ -536,7 +571,7 @@ def create_cinema_router(
         cmd.extend(
             [
                 "-i",
-                str(target),
+                input_target,
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -584,6 +619,15 @@ def create_cinema_router(
             background=BackgroundTask(_stop_proc),
         )
 
+    @router.get("/local-transcode")
+    async def transcode_local_video(
+        path: str = Query(..., min_length=1),
+        start: float = Query(0.0, ge=0.0),
+        scope: DataAccessScope = Depends(access_scope),
+    ) -> StreamingResponse:
+        target = _require_local_path(scope, path)
+        return await _spawn_ffmpeg_mp4_stream(str(target), start)
+
     @router.get("/discover")
     async def discover_sources(actor: str = Depends(require_auth)) -> dict[str, Any]:
         _ = actor
@@ -598,6 +642,7 @@ def create_cinema_router(
     async def toggle_plugin(
         plugin_id: str,
         body: CinemaPluginTogglePayload,
+        request: Request,
         actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
@@ -605,13 +650,17 @@ def create_cinema_router(
         if not definition:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院来源插件")
 
-        if plugin_id in {"open_cinema", "tvmaze_scraper"}:
-            service.store.set_plugin_enabled(plugin_id, body.enabled)
-            return {"ok": True, "plugins": service.list_plugins_with_status()}
-
         kind = definition.get("source_kind")
-        if body.enabled and kind in {"emby", "jellyfin", "webdav"}:
-            target_url = (body.url or definition.get("preset_url") or "").strip()
+        if kind == "channel" or plugin_id in {"open_cinema", "tvmaze_scraper"}:
+            service.store.set_plugin_enabled(plugin_id, body.enabled)
+            return {
+                "ok": True,
+                "plugins": service.list_plugins_with_status(),
+                "channels": service.list_enabled_channels(),
+            }
+
+        if body.enabled and kind in {"emby", "jellyfin", "webdav", "iptv", "stremio"}:
+            target_url = _resolve_input_url(body.url or definition.get("preset_url") or "", request)
             if not target_url:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请选择或填写服务器地址")
             payload: dict[str, Any] = {
@@ -775,6 +824,246 @@ def create_cinema_router(
             headers=forward_headers,
             background=BackgroundTask(_cleanup),
         )
+
+    @router.get("/channel-art/{channel_id}")
+    async def get_channel_art(
+        channel_id: str,
+        actor: str = Depends(require_auth),
+    ) -> Response:
+        _ = actor
+        svg = render_channel_artwork_svg(channel_id)
+        if not svg:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的流媒体频道封面")
+        return Response(
+            content=svg.encode("utf-8"),
+            media_type="image/svg+xml; charset=utf-8",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    @router.get("/watchlist")
+    async def list_watchlist(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        return {"watchlist": service.store.list_watchlist()}
+
+    @router.post("/watchlist")
+    async def add_watchlist(
+        body: CinemaWatchlistPayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        try:
+            saved = service.store.add_watchlist_item(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return {"ok": True, "item": saved, "watchlist": service.store.list_watchlist()}
+
+    @router.delete("/watchlist/{item_id}")
+    async def delete_watchlist(
+        item_id: str,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        if not service.store.delete_watchlist_item(item_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="追剧书签不存在")
+        return {"ok": True, "deleted": item_id, "watchlist": service.store.list_watchlist()}
+
+    def _resolve_iptv_upstream_url(raw_url: str) -> str:
+        validated = validate_remote_url(raw_url)
+        parsed_target = urlparse(validated)
+        if parsed_target.path.startswith("/api/appliance/cinema/open-stream/"):
+            slug = parsed_target.path.rsplit("/", 1)[-1]
+            mapped = get_open_stream_url(slug)
+            if mapped:
+                return mapped
+        return validated
+
+    @router.get("/proxy/iptv/{source_id}")
+    async def proxy_iptv_stream(
+        source_id: str,
+        request: Request,
+        url: str = Query(..., min_length=1),
+        actor: str = Depends(require_auth),
+    ) -> Response:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") != "iptv":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="IPTV 来源不存在")
+        try:
+            target_url = _resolve_iptv_upstream_url(url)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        req_headers: dict[str, str] = {}
+        range_header = request.headers.get("range")
+        if range_header:
+            req_headers["Range"] = range_header
+
+        client = service._create_client(timeout=None)  # noqa: S113
+        try:
+            stream_ctx = client.stream("GET", target_url, headers=req_headers)
+            upstream_resp = await stream_ctx.__aenter__()
+        except httpx.HTTPError as exc:
+            if service.owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"IPTV 上游流连接失败: {exc}") from exc
+
+        if upstream_resp.status_code >= 400:
+            code = upstream_resp.status_code
+            await stream_ctx.__aexit__(None, None, None)
+            if service.owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"IPTV 上游返回 HTTP {code}")
+
+        ctype = (upstream_resp.headers.get("content-type") or "").lower()
+        is_m3u8 = (
+            "mpegurl" in ctype
+            or ".m3u8" in (urlparse(target_url).path or "").lower()
+        ) and not range_header
+
+        if is_m3u8:
+            try:
+                raw_bytes = await upstream_resp.aread()
+            finally:
+                await stream_ctx.__aexit__(None, None, None)
+                if service.owns_client:
+                    await client.aclose()
+            rewritten = rewrite_m3u8_playlist(
+                raw_bytes.decode("utf-8", errors="replace"),
+                base_url=str(upstream_resp.url or target_url),
+                source_id=source_id,
+            )
+            return Response(
+                content=rewritten.encode("utf-8"),
+                media_type="application/vnd.apple.mpegurl; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+
+        forward_headers: dict[str, str] = {}
+        for key in ("content-length", "content-range", "accept-ranges"):
+            val = upstream_resp.headers.get(key)
+            if val:
+                forward_headers[key.title()] = val
+        forward_headers.setdefault("Accept-Ranges", "bytes")
+        media_type = upstream_resp.headers.get("content-type") or "video/mp4"
+
+        async def _cleanup() -> None:
+            await stream_ctx.__aexit__(None, None, None)
+            if service.owns_client:
+                await client.aclose()
+
+        async def _iter_chunks() -> AsyncIterator[bytes]:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=128 * 1024):
+                yield chunk
+
+        return StreamingResponse(
+            _iter_chunks(),
+            status_code=upstream_resp.status_code,
+            media_type=media_type,
+            headers=forward_headers,
+            background=BackgroundTask(_cleanup),
+        )
+
+    @router.get("/proxy/iptv-remux/{source_id}")
+    async def proxy_iptv_remux(
+        source_id: str,
+        url: str = Query(..., min_length=1),
+        actor: str = Depends(require_auth),
+    ) -> StreamingResponse:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") != "iptv":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="IPTV 来源不存在")
+        try:
+            target_url = _resolve_iptv_upstream_url(url)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return await _spawn_ffmpeg_mp4_stream(target_url, 0.0)
+
+    @router.get("/stremio/meta/{source_id}/{media_type}/{item_id:path}")
+    async def get_stremio_item_meta(
+        source_id: str,
+        media_type: str,
+        item_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") != "stremio":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Stremio 插件来源")
+        client = service._create_client(timeout=12.0)
+        try:
+            meta = await stremio_fetch_meta(source, media_type, item_id, client)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"获取 Stremio 详情失败: {exc}") from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+        progress_map = service.store.get_actor_progress(actor)
+        for ep in meta.get("episodes") or []:
+            p = progress_map.get(ep["id"])
+            if p:
+                ep["resume_seconds"] = p["position"]
+                if p.get("duration", 0) > 0:
+                    ep["duration_seconds"] = p["duration"]
+        return {"meta": meta, "episodes": meta.get("episodes") or []}
+
+    @router.get("/stremio/streams/{source_id}/{media_type}/{item_id:path}")
+    async def get_stremio_item_streams(
+        source_id: str,
+        media_type: str,
+        item_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        source = service.store.get_source(source_id)
+        if not source or source.get("kind") != "stremio":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Stremio 插件来源")
+        client = service._create_client(timeout=12.0)
+        try:
+            streams = await stremio_fetch_streams(source, media_type, item_id, client)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"获取 Stremio 播放流失败: {exc}") from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+        return {"streams": streams}
+
+    @router.get("/demo-iptv.m3u")
+    async def get_demo_iptv_playlist(request: Request) -> Response:
+        content = render_demo_iptv_m3u(str(request.base_url).rstrip("/"))
+        return Response(content=content.encode("utf-8"), media_type="audio/x-mpegurl; charset=utf-8")
+
+    @router.get("/demo-stremio/manifest.json")
+    async def get_demo_stremio_manifest() -> dict[str, Any]:
+        return build_demo_stremio_manifest()
+
+    @router.get("/demo-stremio/catalog/{media_type}/{catalog_id}.json")
+    async def get_demo_stremio_catalog(
+        media_type: str,
+        catalog_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        return build_demo_stremio_catalog(media_type, catalog_id, str(request.base_url).rstrip("/"))
+
+    @router.get("/demo-stremio/meta/{media_type}/{item_id}.json")
+    async def get_demo_stremio_meta(
+        media_type: str,
+        item_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        return build_demo_stremio_meta(media_type, item_id, str(request.base_url).rstrip("/"))
+
+    @router.get("/demo-stremio/stream/{media_type}/{item_id}.json")
+    async def get_demo_stremio_streams(
+        media_type: str,
+        item_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        return build_demo_stremio_streams(media_type, item_id, str(request.base_url).rstrip("/"))
 
     @router.post("/progress")
     async def save_progress(

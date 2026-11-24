@@ -21,9 +21,11 @@ from .parser import (
     parse_media_filename,
     parse_nfo_xml,
 )
+from .open_protocols import iptv_fetch_catalog_items, stremio_fetch_catalog_items
 from .plugins import (
     CINEMA_SOURCE_PLUGINS,
     get_open_cinema_items,
+    get_streaming_channels,
     scrape_tvmaze_metadata,
 )
 from .sources import (
@@ -406,7 +408,10 @@ class CinemaLibraryService:
         sources_raw = self.store.list_sources(redacted=False)
         emby_items: list[dict[str, Any]] = []
         webdav_raw: list[dict[str, Any]] = []
+        iptv_items: list[dict[str, Any]] = []
+        stremio_items: list[dict[str, Any]] = []
         sources_connected = 0
+        ffmpeg_ok = self.ffmpeg_available()
 
         if refresh_remote:
             client = self._create_client()
@@ -434,13 +439,38 @@ class CinemaLibraryService:
                                 last_sync_at=datetime.now(timezone.utc).isoformat(),
                                 last_error=None,
                             )
+                        elif src["kind"] == "iptv":
+                            fetched_iptv = await iptv_fetch_catalog_items(
+                                src, client, ffmpeg_available=ffmpeg_ok
+                            )
+                            iptv_items.extend(fetched_iptv)
+                            sources_connected += 1
+                            self.store.update_source_status(
+                                src["id"],
+                                last_sync_at=datetime.now(timezone.utc).isoformat(),
+                                last_error=None,
+                            )
+                        elif src["kind"] == "stremio":
+                            fetched_stremio = await stremio_fetch_catalog_items(src, client)
+                            stremio_items.extend(fetched_stremio)
+                            sources_connected += 1
+                            self.store.update_source_status(
+                                src["id"],
+                                last_sync_at=datetime.now(timezone.utc).isoformat(),
+                                last_error=None,
+                            )
                     except Exception as exc:  # noqa: BLE001
                         self.store.update_source_status(src["id"], last_error=str(exc))
             finally:
                 if self.owns_client:
                     await client.aclose()
 
-        combined = self._assemble_file_entries(local_raw + webdav_raw, scraper_cfg) + emby_items
+        combined = (
+            self._assemble_file_entries(local_raw + webdav_raw, scraper_cfg)
+            + emby_items
+            + iptv_items
+            + stremio_items
+        )
         plugin_states = self.store.list_plugin_states()
         if plugin_states.get("open_cinema"):
             combined.extend(get_open_cinema_items())
@@ -527,7 +557,13 @@ class CinemaLibraryService:
             "sources": self.store.list_sources(redacted=True),
             "scraper": scraper_public,
             "plugins": self.list_plugins_with_status(),
+            "channels": self.list_enabled_channels(),
+            "watchlist": self.store.list_watchlist(),
         }
+
+    def list_enabled_channels(self) -> list[dict[str, Any]]:
+        """Return currently enabled official streaming channel plugins."""
+        return get_streaming_channels(self.store.list_plugin_states())
 
     def list_plugins_with_status(self) -> list[dict[str, Any]]:
         """Combine static plugin catalog with live enabled states and connected counts."""
@@ -541,7 +577,7 @@ class CinemaLibraryService:
             matched_sources = [
                 s
                 for s in sources
-                if (kind in {"emby", "jellyfin"} and s["kind"] == kind)
+                if (kind in {"emby", "jellyfin", "iptv", "stremio"} and s["kind"] == kind)
                 or (
                     kind == "webdav"
                     and s["kind"] == "webdav"
@@ -552,7 +588,9 @@ class CinemaLibraryService:
                     )
                 )
             ]
-            if pid == "open_cinema":
+            if kind == "channel":
+                enabled = bool(plugin_states.get(pid, entry.get("default_enabled", True)))
+            elif pid == "open_cinema":
                 enabled = bool(plugin_states.get("open_cinema", False))
             elif pid == "tvmaze_scraper":
                 enabled = bool(plugin_states.get("tvmaze_scraper", True))
@@ -613,7 +651,7 @@ class CinemaLibraryService:
         client = self._create_client()
         try:
             for item in items:
-                if item.get("source_kind") == "plugin":
+                if item.get("source_kind") in {"plugin", "iptv", "stremio"}:
                     skipped += 1
                     continue
                 if not item.get("structured") and not item_id:
