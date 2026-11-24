@@ -18,6 +18,7 @@ from .plugins import scrape_tvmaze_metadata
 from .sources import (
     DEFAULT_TMDB_API_BASE,
     DEFAULT_TMDB_IMAGE_BASE,
+    build_tmdb_auth,
     scrape_tmdb_metadata,
     validate_remote_url,
 )
@@ -563,16 +564,18 @@ async def search_scrape_candidates(
     kind = "series" if media_type in {"series", "episode", "tv"} else "movie"
 
     async def _search_tmdb() -> list[dict[str, Any]]:
-        if not api_key:
+        auth_params, auth_headers, auth_mode = build_tmdb_auth(api_key)
+        if auth_mode == "none":
             return []
         tmdb_kind = "tv" if kind == "series" else "movie"
         resp = await client.get(
             f"{DEFAULT_TMDB_API_BASE}/search/{tmdb_kind}",
             params={
-                "api_key": api_key,
+                **auth_params,
                 "query": cleaned,
                 "language": str(scraper_cfg.get("language") or "zh-CN"),
             },
+            headers=auth_headers,
         )
         if not resp.is_success:
             return []

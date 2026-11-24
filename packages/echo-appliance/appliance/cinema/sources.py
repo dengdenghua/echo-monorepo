@@ -255,7 +255,10 @@ class CinemaStateStore:
             if payload.get("clear_tmdb_api_key"):
                 cfg["tmdb_api_key"] = ""
             elif payload.get("tmdb_api_key"):
-                cfg["tmdb_api_key"] = str(payload["tmdb_api_key"]).strip()
+                raw_tmdb = str(payload["tmdb_api_key"]).strip()
+                if raw_tmdb.lower().startswith("bearer "):
+                    raw_tmdb = raw_tmdb[7:].strip()
+                cfg["tmdb_api_key"] = raw_tmdb
             if "last_scrape_at" in payload:
                 cfg["last_scrape_at"] = payload["last_scrape_at"]
             if "last_error" in payload:
@@ -832,6 +835,50 @@ async def webdav_crawl_items(
 # ---------------------------------------------------------------------------
 
 
+def build_tmdb_auth(raw_key: str | None) -> tuple[dict[str, str], dict[str, str], str]:
+    """Return ``(query_params, headers, mode)`` supporting both TMDB v3 API keys and v4 Bearer tokens."""
+    cleaned = (raw_key or "").strip()
+    if cleaned.lower().startswith("bearer "):
+        cleaned = cleaned[7:].strip()
+    headers = {"Accept": "application/json"}
+    if not cleaned:
+        return {}, headers, "none"
+    if cleaned.count(".") >= 2 or len(cleaned) > 64:
+        return {}, {**headers, "Authorization": f"Bearer {cleaned}"}, "bearer"
+    return {"api_key": cleaned}, headers, "api_key"
+
+
+async def test_tmdb_api_key(
+    api_key: str,
+    *,
+    client: httpx.AsyncClient,
+) -> dict[str, Any]:
+    """Verify a TMDB v3 API Key or v4 Bearer Read Access Token via ``/configuration``."""
+    auth_params, auth_headers, auth_mode = build_tmdb_auth(api_key)
+    if auth_mode == "none":
+        raise ValueError("请先输入或保存 TMDB API Key / 读访问令牌")
+    resp = await client.get(
+        f"{DEFAULT_TMDB_API_BASE}/configuration",
+        params=auth_params,
+        headers=auth_headers,
+    )
+    if resp.status_code in {401, 403}:
+        raise ValueError(
+            "TMDB API Key 或读访问令牌无效（HTTP 401/403），请核对是否完整复制了 v3 API Key 或 v4 API Read Access Token"
+        )
+    resp.raise_for_status()
+    data = resp.json() or {}
+    images = data.get("images") or {}
+    secure_base = str(images.get("secure_base_url") or DEFAULT_TMDB_IMAGE_BASE).rstrip("/")
+    if not secure_base.endswith("/t/p"):
+        secure_base = DEFAULT_TMDB_IMAGE_BASE
+    return {
+        "ok": True,
+        "auth_mode": auth_mode,
+        "image_base": secure_base,
+    }
+
+
 async def scrape_tmdb_metadata(
     title: str,
     year: int | None,
@@ -842,23 +889,32 @@ async def scrape_tmdb_metadata(
     tmdb_id: str | None = None,
     client: httpx.AsyncClient,
 ) -> dict[str, Any] | None:
-    """Fetch movie or TV series metadata + credits from TMDB API v3."""
-    if not api_key:
+    """Fetch movie or TV series metadata + credits from TMDB API v3/v4 auth."""
+    auth_params, auth_headers, auth_mode = build_tmdb_auth(api_key)
+    if auth_mode == "none":
         return None
     kind = "tv" if media_type in {"series", "episode", "tv"} else "movie"
 
     resolved_id = tmdb_id
     if not resolved_id:
-        params: dict[str, Any] = {"api_key": api_key, "query": title, "language": language}
+        params: dict[str, Any] = {**auth_params, "query": title, "language": language}
         if year:
             params["first_air_date_year" if kind == "tv" else "year"] = str(year)
-        search_resp = await client.get(f"{DEFAULT_TMDB_API_BASE}/search/{kind}", params=params)
+        search_resp = await client.get(
+            f"{DEFAULT_TMDB_API_BASE}/search/{kind}",
+            params=params,
+            headers=auth_headers,
+        )
         search_resp.raise_for_status()
         candidates = (search_resp.json() or {}).get("results") or []
         if not candidates and year:
             params.pop("year", None)
             params.pop("first_air_date_year", None)
-            search_resp = await client.get(f"{DEFAULT_TMDB_API_BASE}/search/{kind}", params=params)
+            search_resp = await client.get(
+                f"{DEFAULT_TMDB_API_BASE}/search/{kind}",
+                params=params,
+                headers=auth_headers,
+            )
             if search_resp.is_success:
                 candidates = (search_resp.json() or {}).get("results") or []
         if not candidates:
@@ -869,7 +925,8 @@ async def scrape_tmdb_metadata(
 
     detail_resp = await client.get(
         f"{DEFAULT_TMDB_API_BASE}/{kind}/{quote(resolved_id)}",
-        params={"api_key": api_key, "language": language, "append_to_response": "credits"},
+        params={**auth_params, "language": language, "append_to_response": "credits"},
+        headers=auth_headers,
     )
     detail_resp.raise_for_status()
     detail = detail_resp.json() or {}

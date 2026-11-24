@@ -229,6 +229,7 @@ export function TVCinemaDetailDialog({
   onPlay,
   onAskEcho,
   onCatalogRefresh,
+  onOpenTmdbSetup,
 }: {
   item: CinemaItem;
   tmdbConfigured: boolean;
@@ -236,6 +237,7 @@ export function TVCinemaDetailDialog({
   onPlay: (item: CinemaItem, episode?: CinemaEpisode | null) => void;
   onAskEcho: (prompt: string) => void;
   onCatalogRefresh?: () => void;
+  onOpenTmdbSetup?: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useTVDialogFocus(dialogRef);
@@ -658,12 +660,32 @@ export function TVCinemaDetailDialog({
                     <Sparkles size={14} /> {scraping ? "刮削中..." : "一键重刮"}
                   </button>
                 </div>
-                <p className="tv-setting-hint" style={{ margin: "0.45em 0 0" }}>
-                  {tmdbConfigured
-                    ? "当前支持 Cinemeta + Bangumi + TVMaze 免 Key 与 TMDB 高清源联合匹配："
-                    : "免 Key 多引擎海报匹配（Cinemeta + Bangumi + TVMaze）："}
-                  {matchNotice ? ` · ${matchNotice}` : ""}
-                </p>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.5em",
+                    marginTop: "0.45em",
+                  }}
+                >
+                  <p className="tv-setting-hint" style={{ margin: 0 }}>
+                    {tmdbConfigured
+                      ? "当前支持 Cinemeta + Bangumi + TVMaze 免 Key 与 TMDB 高清源联合匹配："
+                      : "免 Key 多引擎海报匹配（Cinemeta + Bangumi + TVMaze）："}
+                    {matchNotice ? ` · ${matchNotice}` : ""}
+                  </p>
+                  {!tmdbConfigured && onOpenTmdbSetup && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      onClick={onOpenTmdbSetup}
+                    >
+                      <Sparkles size={13} /> 免费申请 / 配置 TMDB Key
+                    </button>
+                  )}
+                </div>
                 {candidates.length > 0 && (
                   <div className="tv-scrape-candidate-grid">
                     {candidates.map((cand, idx) => (
@@ -822,6 +844,7 @@ export function TVCinemaView({
 }: TVCinemaViewProps) {
   const [detailItem, setDetailItem] = useState<CinemaItem | null>(null);
   const [sourcesHubOpen, setSourcesHubOpen] = useState(false);
+  const [sourcesHubFocusTmdb, setSourcesHubFocusTmdb] = useState(false);
   const [enablingDemo, setEnablingDemo] = useState(false);
   const [scrapingAll, setScrapingAll] = useState(false);
   const [scrapeNotice, setScrapeNotice] = useState<string | null>(null);
@@ -954,7 +977,13 @@ export function TVCinemaView({
             <Wand2 />
             {scrapingAll ? "刮削中..." : "自动刮削海报"}
           </button>
-          <button data-tv-focus onClick={() => setSourcesHubOpen(true)}>
+          <button
+            data-tv-focus
+            onClick={() => {
+              setSourcesHubFocusTmdb(false);
+              setSourcesHubOpen(true);
+            }}
+          >
             <Sparkles />
             添加插件来源
           </button>
@@ -1474,12 +1503,21 @@ export function TVCinemaView({
             onAskEcho(prompt);
           }}
           onCatalogRefresh={onCatalogRefresh}
+          onOpenTmdbSetup={() => {
+            setDetailItem(null);
+            setSourcesHubFocusTmdb(true);
+            setSourcesHubOpen(true);
+          }}
         />
       )}
 
       {sourcesHubOpen && (
         <TVCinemaSourcesDialog
-          onClose={() => setSourcesHubOpen(false)}
+          initialFocusTmdb={sourcesHubFocusTmdb}
+          onClose={() => {
+            setSourcesHubOpen(false);
+            setSourcesHubFocusTmdb(false);
+          }}
           onChanged={onCatalogRefresh}
         />
       )}

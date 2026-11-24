@@ -763,6 +763,17 @@ export async function saveCinemaScraper(payload: {
   );
 }
 
+export async function testCinemaTmdbKey(tmdbApiKey?: string) {
+  return tvRequest<{
+    ok: boolean;
+    auth_mode: "api_key" | "bearer";
+    image_base?: string;
+    message?: string;
+  }>("/api/appliance/cinema/scraper/test-tmdb", "POST", {
+    tmdb_api_key: (tmdbApiKey ?? "").trim(),
+  });
+}
+
 export async function triggerCinemaScrape(payload: { item_id?: string; force?: boolean } = {}) {
   return tvRequest<{
     ok: boolean;

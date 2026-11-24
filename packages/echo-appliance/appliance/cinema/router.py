@@ -47,6 +47,7 @@ from .sources import (
     emby_fetch_series_episodes,
     jellyfin_quick_connect_initiate,
     jellyfin_quick_connect_poll,
+    test_tmdb_api_key,
     validate_remote_url,
     webdav_test_connection,
 )
@@ -86,6 +87,12 @@ class CinemaScraperPayload(BaseModel):
     language: str | None = None
     tmdb_api_key: str | None = None
     clear_tmdb_api_key: bool = False
+
+
+class CinemaTmdbTestPayload(BaseModel):
+    """Test an incoming or stored TMDB v3 API Key or v4 Bearer Read Access Token."""
+
+    tmdb_api_key: str = Field("", max_length=2048)
 
 
 class CinemaScrapeTriggerPayload(BaseModel):
@@ -337,6 +344,37 @@ def create_cinema_router(
             "ok": True,
             "scraper": updated,
             "ffmpeg_available": service.ffmpeg_available(),
+        }
+
+    @router.post("/scraper/test-tmdb")
+    async def test_scraper_tmdb(
+        body: CinemaTmdbTestPayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        candidate_key = body.tmdb_api_key.strip()
+        if not candidate_key:
+            candidate_key = str(service.store.get_scraper(redacted=False).get("tmdb_api_key") or "").strip()
+        client = service._create_client(timeout=10.0)
+        try:
+            res = await test_tmdb_api_key(candidate_key, client=client)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"连接 TMDB 验证服务失败: {exc}",
+            ) from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
+
+        mode_label = "v4 读访问令牌 (Bearer)" if res["auth_mode"] == "bearer" else "v3 API Key"
+        return {
+            "ok": True,
+            "auth_mode": res["auth_mode"],
+            "image_base": res["image_base"],
+            "message": f"TMDB {mode_label} 验证通过，可用作高清中文海报刮削源",
         }
 
     @router.post("/scrape")

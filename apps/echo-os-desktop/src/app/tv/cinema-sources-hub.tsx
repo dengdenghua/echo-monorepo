@@ -3,10 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
   Cloud,
+  ExternalLink,
   Film,
   FolderSearch,
   Globe,
   HardDrive,
+  KeyRound,
   QrCode,
   Radar,
   Server,
@@ -28,6 +30,7 @@ import {
   saveCinemaScraper,
   saveCinemaSource,
   testCinemaSource,
+  testCinemaTmdbKey,
   toggleCinemaPlugin,
   triggerCinemaScrape,
   type CinemaDiscoveryResult,
@@ -314,7 +317,35 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
     enabled: true,
     connected_count: 0,
   },
+  {
+    id: "tmdb_scraper",
+    name: "TMDB 高清电影与中文刮削",
+    category: "scraper",
+    source_kind: "plugin",
+    summary: "可选增强 · 个人免费注册 TMDB 即可申请 Key；支持 v3 API Key 与 v4 读访问令牌 (Bearer)，优先获取中文简介与 4K 剧照。",
+    zero_config: false,
+    default_enabled: false,
+    supports_quick_connect: false,
+    preset_url: "",
+    preset_base_path: "/",
+    default_ports: [],
+    preset_urls: [],
+    enabled: false,
+    connected_count: 0,
+  },
 ];
+
+const TMDB_API_SETTINGS_URL = "https://www.themoviedb.org/settings/api";
+const TMDB_SIGNUP_URL = "https://www.themoviedb.org/signup";
+const TMDB_DOCS_URL = "https://developer.themoviedb.org/docs/getting-started";
+
+function openExternalUrl(url: string) {
+  if (typeof window !== "undefined" && window.echo?.isElectron && window.echo.app?.openExternal) {
+    void window.echo.app.openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
 
 function PluginIcon({ category }: { category: CinemaPluginCategory }) {
   if (category === "streaming") return <Tv size={18} />;
@@ -334,25 +365,40 @@ function resolveManualSourceKind(kind: CinemaSourcePlugin["source_kind"]): Cinem
 
 export function TVCinemaSourcesHub({
   onChanged,
+  initialFocusTmdb = false,
 }: {
   onChanged?: () => void;
+  initialFocusTmdb?: boolean;
 }) {
   const actor = currentActorId();
   const cache = useQueryClient();
   const action = useTVAction();
+  const tmdbSectionRef = useRef<HTMLDivElement>(null);
 
   const [category, setCategory] = useState<"all" | CinemaPluginCategory>("all");
   const [activePlugin, setActivePlugin] = useState<CinemaSourcePlugin | null>(null);
   const [selectedUrl, setSelectedUrl] = useState("");
   const [selectedPath, setSelectedPath] = useState("/");
   const [showManual, setShowManual] = useState(false);
-  const [showTmdbConfig, setShowTmdbConfig] = useState(false);
+  const [showTmdbConfig, setShowTmdbConfig] = useState(initialFocusTmdb);
+
+  const openTmdbConfigPanel = () => {
+    setShowTmdbConfig(true);
+    tmdbSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  };
+
+  useEffect(() => {
+    if (!initialFocusTmdb) return;
+    setShowTmdbConfig(true);
+    tmdbSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [initialFocusTmdb]);
 
   const [manualName, setManualName] = useState("");
   const [manualUser, setManualUser] = useState("");
   const [manualPassword, setManualPassword] = useState("");
   const [manualApiKey, setManualApiKey] = useState("");
   const [tmdbKey, setTmdbKey] = useState("");
+  const [tmdbTestNote, setTmdbTestNote] = useState<string | null>(null);
 
   const [quickCode, setQuickCode] = useState<{
     url: string;
@@ -908,13 +954,24 @@ export function TVCinemaSourcesHub({
               <p className="tv-plugin-summary">{plugin.summary}</p>
               <div className="tv-plugin-card-foot">
                 {plugin.id === "tmdb_scraper" ? (
-                  <button
-                    type="button"
-                    data-tv-focus
-                    onClick={() => setShowTmdbConfig((prev) => !prev)}
-                  >
-                    {scraperQuery.data?.scraper?.has_tmdb_api_key ? "已配置 TMDB" : "配置 Key（可选）"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
+                    >
+                      <ExternalLink size={14} /> 申请个人 Key
+                    </button>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      className={scraperQuery.data?.scraper?.has_tmdb_api_key ? undefined : "tv-primary"}
+                      onClick={openTmdbConfigPanel}
+                    >
+                      <KeyRound size={14} />
+                      {scraperQuery.data?.scraper?.has_tmdb_api_key ? "管理 TMDB Key" : "填写 Key"}
+                    </button>
+                  </>
                 ) : plugin.zero_config ? (
                   <button
                     type="button"
@@ -987,13 +1044,13 @@ export function TVCinemaSourcesHub({
       )}
 
       {/* 6. Scraper card (Zero-key auto-scrape + optional TMDB key) */}
-      <div className="tv-setting-card">
+      <div ref={tmdbSectionRef} className="tv-setting-card">
         <h3>自动海报刮削（Cinemeta + Bangumi + TVMaze 免 Key · TMDB 可选）</h3>
         <p className="tv-setting-hint">
           无需任何 API Key · 新增本地或网盘影片后将自动识别电影/剧集并缓存高清真海报；
           {scraperQuery.data?.scraper?.has_tmdb_api_key
             ? `已额外配置 TMDB API Key（${scraperQuery.data.scraper.tmdb_api_key_masked}）。`
-            : "如需 TMDB 中文专库支持，也可按需展开配置 TMDB Key。"}
+            : "如需 TMDB 中文专库支持，也可个人免费申请后一键接入。"}
           {scraperQuery.data
             ? scraperQuery.data.ffmpeg_available
               ? " · 已检测到 ffmpeg（支持 MKV 兼容转码）"
@@ -1035,39 +1092,129 @@ export function TVCinemaSourcesHub({
           <button
             type="button"
             data-tv-focus
+            onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
+          >
+            <ExternalLink size={15} /> 免费申请 TMDB Key
+          </button>
+          <button
+            type="button"
+            data-tv-focus
             aria-expanded={showTmdbConfig}
             onClick={() => setShowTmdbConfig((prev) => !prev)}
           >
-            配置 TMDB 高清刮削 Key（可选）
+            <KeyRound size={15} /> 配置 TMDB 高清刮削 Key（可选）
           </button>
         </div>
         {showTmdbConfig && (
-          <div style={{ marginTop: "0.85em" }}>
+          <div className="tv-tmdb-guide" role="region" aria-label="TMDB 个人 Key 申请与配置指南">
+            <div className="tv-tmdb-guide-head">
+              <strong>TMDB 个人 Key 免费申请指南（3 步生效 · 支持 v3 API Key 与 v4 读访问令牌）</strong>
+              <div className="tv-chip-row">
+                <button
+                  type="button"
+                  data-tv-focus
+                  className="tv-primary"
+                  onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
+                >
+                  <ExternalLink size={14} /> 直达 TMDB API 申请页
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  onClick={() => openExternalUrl(TMDB_SIGNUP_URL)}
+                >
+                  <ExternalLink size={14} /> 注册免费 TMDB 账号
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  onClick={() => openExternalUrl(TMDB_DOCS_URL)}
+                >
+                  <ExternalLink size={14} /> 官方申请文档
+                </button>
+              </div>
+            </div>
+            <ol className="tv-tmdb-steps">
+              <li>
+                点击上方<strong>「注册免费 TMDB 账号」</strong>完成邮箱验证并登录，然后点击<strong>「直达 TMDB API 申请页」</strong>进入 Create 页面。
+              </li>
+              <li>
+                类型选择 <strong>Developer</strong>（个人非商业用途免费），应用名称可填 <code>ECHO TV</code>、应用 URL 填 <code>http://localhost</code>，同意条款提交即可即时下发。
+              </li>
+              <li>
+                复制页面中的 <strong>API Key (v3 auth)</strong> 或 <strong>API Read Access Token (v4 读访问令牌)</strong>，粘贴到下方输入框即可测试并保存。
+              </li>
+            </ol>
             <div className="tv-cinema-form-grid">
               <TVTextField
                 label="TMDB API Key"
                 value={tmdbKey}
-                onChange={setTmdbKey}
-                placeholder="输入 v3 API Key"
+                onChange={(next) => {
+                  setTmdbKey(next);
+                  setTmdbTestNote(null);
+                }}
+                placeholder="粘贴 v3 API Key 或 v4 Bearer 令牌"
                 secret
               />
             </div>
+            <p className="tv-setting-hint" style={{ margin: "0.45em 0 0.7em" }}>
+              同时支持 v3 API Key 与 v4 Bearer 读访问令牌；保存后将自动优先获取 TMDB 中文简介、4K 背景剧照与完整演职员表。
+            </p>
             <div className="tv-cinema-actions">
               <button
                 type="button"
                 data-tv-focus
+                disabled={
+                  action.busy || (!tmdbKey.trim() && !scraperQuery.data?.scraper?.has_tmdb_api_key)
+                }
+                onClick={() => {
+                  setTmdbTestNote(null);
+                  void action.run(async () => {
+                    const res = await testCinemaTmdbKey(tmdbKey.trim() || undefined);
+                    setTmdbTestNote(res.message || "TMDB Key 验证通过，可用作高清中文海报刮削源");
+                  }, "TMDB Key 验证通过");
+                }}
+              >
+                <CheckCircle2 size={15} /> 测试 Key 有效性
+              </button>
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-primary"
                 disabled={action.busy || !tmdbKey.trim()}
-                onClick={() =>
+                onClick={() => {
+                  setTmdbTestNote(null);
                   void action.run(async () => {
                     await saveCinemaScraper({ tmdb_api_key: tmdbKey.trim(), enabled: true });
                     setTmdbKey("");
                     refreshAll();
-                  }, "TMDB 设置已保存")
-                }
+                  }, "TMDB 设置已保存");
+                }}
               >
                 保存 TMDB 设置
               </button>
+              {scraperQuery.data?.scraper?.has_tmdb_api_key && (
+                <button
+                  type="button"
+                  data-tv-focus
+                  disabled={action.busy}
+                  onClick={() => {
+                    setTmdbTestNote(null);
+                    void action.run(async () => {
+                      await saveCinemaScraper({ clear_tmdb_api_key: true });
+                      refreshAll();
+                    }, "已清除保存的 TMDB Key（恢复纯免 Key 刮削）");
+                  }}
+                >
+                  <Trash2 size={14} /> 清除已保存 Key
+                </button>
+              )}
             </div>
+            {tmdbTestNote && (
+              <p className="tv-setting-hint" role="status" style={{ marginTop: "0.55em", color: "#9dd7ff" }}>
+                {tmdbTestNote}
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -1095,9 +1242,11 @@ export function TVCinemaSourcesHub({
 export function TVCinemaSourcesDialog({
   onClose,
   onChanged,
+  initialFocusTmdb = false,
 }: {
   onClose: () => void;
   onChanged?: () => void;
+  initialFocusTmdb?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useTVDialogFocus(root);
@@ -1135,7 +1284,7 @@ export function TVCinemaSourcesDialog({
             <X /> 完成
           </button>
         </div>
-        <TVCinemaSourcesHub onChanged={onChanged} />
+        <TVCinemaSourcesHub onChanged={onChanged} initialFocusTmdb={initialFocusTmdb} />
       </div>
     </div>
   );

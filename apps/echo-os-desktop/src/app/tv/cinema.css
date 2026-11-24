@@ -574,7 +574,9 @@
 
 .tv-plugin-card-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-start;
+  gap: 0.5em;
 }
 
 .tv-plugin-card-foot button {
@@ -867,4 +869,37 @@
 .tv-scrape-candidate-meta span {
   font-size: 0.74em;
   color: var(--tv-muted);
+}
+
+.tv-tmdb-guide {
+  margin-top: 0.9em;
+  padding: 0.95em 1.05em;
+  border-radius: 0.95em;
+  border: 1px solid rgb(143 211 255 / 0.28);
+  background: rgb(143 211 255 / 0.06);
+}
+
+.tv-tmdb-guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65em;
+  margin-bottom: 0.65em;
+}
+
+.tv-tmdb-steps {
+  margin: 0.55em 0 0.9em;
+  padding-left: 1.45em;
+  list-style: decimal;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  font-size: 0.84em;
+  line-height: 1.5;
+  color: var(--tv-muted);
+}
+
+.tv-tmdb-steps strong {
+  color: var(--tv-ink);
 }

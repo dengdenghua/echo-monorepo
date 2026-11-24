@@ -6,6 +6,7 @@ import {
   type CinemaCatalog,
 } from "@/core/tv/cinema";
 import { renderWithProviders } from "@/test/harness";
+import { TVCinemaSourcesHub } from "./cinema-sources-hub";
 import { TVCinemaView } from "./cinema-view";
 import { TVLibrarySettings } from "./library-settings";
 import { TVPlayer } from "./player";
@@ -1020,5 +1021,131 @@ describe("Echo TV Cinema", () => {
         }),
       );
     });
+  });
+
+  it("provides TMDB personal API key quick-apply links, guide, key tester, and detail shortcut", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    mocks.tvRequest.mockImplementation(async (path: string, method = "GET") => {
+      if (path === "/api/appliance/cinema/plugins") {
+        return {
+          plugins: [
+            {
+              id: "tmdb_scraper",
+              name: "TMDB 高清电影与中文刮削",
+              category: "scraper",
+              source_kind: "plugin",
+              summary: "可选增强 · 个人免费注册 TMDB 即可申请 Key",
+              zero_config: false,
+              default_enabled: false,
+              supports_quick_connect: false,
+              preset_url: "",
+              preset_base_path: "/",
+              default_ports: [],
+              preset_urls: [],
+              enabled: false,
+              connected_count: 0,
+            },
+          ],
+        };
+      }
+      if (path === "/api/appliance/cinema/discover") {
+        return { servers: [], folders: [], scanned_at: "" };
+      }
+      if (path === "/api/appliance/cinema/sources") {
+        return { sources: [] };
+      }
+      if (path === "/api/appliance/cinema/scraper" && method === "GET") {
+        return {
+          scraper: {
+            enabled: true,
+            auto_scrape: true,
+            language: "zh-CN",
+            image_base: "https://image.tmdb.org/t/p",
+            has_tmdb_api_key: false,
+            tmdb_api_key_masked: "",
+          },
+          ffmpeg_available: false,
+        };
+      }
+      if (path === "/api/appliance/cinema/scraper/test-tmdb" && method === "POST") {
+        return {
+          ok: true,
+          auth_mode: "bearer",
+          message: "TMDB v4 读访问令牌 (Bearer) 验证通过，可用作高清中文海报刮削源",
+        };
+      }
+      if (path.startsWith("/api/appliance/cinema/scrape/search")) {
+        return { candidates: [] };
+      }
+      return {};
+    });
+
+    try {
+      const { unmount } = renderWithProviders(<TVCinemaSourcesHub />);
+      const tmdbCard = (await screen.findByText("TMDB 高清电影与中文刮削")).closest(
+        ".tv-plugin-card",
+      ) as HTMLElement;
+
+      fireEvent.click(within(tmdbCard).getByRole("button", { name: "申请个人 Key" }));
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://www.themoviedb.org/settings/api",
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      fireEvent.click(within(tmdbCard).getByRole("button", { name: "填写 Key" }));
+      const guide = screen.getByRole("region", { name: "TMDB 个人 Key 申请与配置指南" });
+      expect(guide).toHaveTextContent("Developer");
+
+      fireEvent.click(within(guide).getByRole("button", { name: "注册免费 TMDB 账号" }));
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://www.themoviedb.org/signup",
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      fireEvent.change(within(guide).getByLabelText("TMDB API Key"), {
+        target: { value: "eyJhbGciOiJIUzI1NiJ9.payload.sig" },
+      });
+      fireEvent.click(within(guide).getByRole("button", { name: "测试 Key 有效性" }));
+
+      await waitFor(() => {
+        expect(mocks.tvRequest).toHaveBeenCalledWith(
+          "/api/appliance/cinema/scraper/test-tmdb",
+          "POST",
+          { tmdb_api_key: "eyJhbGciOiJIUzI1NiJ9.payload.sig" },
+        );
+      });
+      expect(await within(guide).findByText(/v4 读访问令牌.*验证通过/)).toBeInTheDocument();
+      unmount();
+
+      // Detail modal shortcut opens Sources Hub directly with TMDB quick-apply expanded
+      const baseCatalog = makeCatalog();
+      renderWithProviders(
+        <TVCinemaView
+          catalog={{
+            ...baseCatalog,
+            stats: { ...baseCatalog.stats, tmdb_configured: false },
+          }}
+          loading={false}
+          error={null}
+          query=""
+          onQueryChange={vi.fn()}
+          filter="all"
+          onFilterChange={vi.fn()}
+          onPlay={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onAskEcho={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "详情与选集" }));
+      fireEvent.click(screen.getByRole("button", { name: "重新匹配海报" }));
+      fireEvent.click(await screen.findByRole("button", { name: /免费申请 \/ 配置 TMDB Key/ }));
+
+      expect(await screen.findByRole("dialog", { name: "影视来源插件中心" })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "TMDB 个人 Key 申请与配置指南" })).toBeInTheDocument();
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });

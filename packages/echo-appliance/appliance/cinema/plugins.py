@@ -400,7 +400,7 @@ CINEMA_SOURCE_PLUGINS: list[dict[str, Any]] = [
         "name": "TMDB 高清电影与中文刮削",
         "category": "scraper",
         "source_kind": "plugin",
-        "summary": "可选增强 · 填入免费 TMDB API Key 后优先使用 TMDB 中文简介、4K 背景图与演员表。",
+        "summary": "可选增强 · 个人免费注册 TMDB 即可申请 Key；支持 v3 API Key 与 v4 读访问令牌 (Bearer)，优先获取中文简介与 4K 剧照。",
         "zero_config": False,
         "default_enabled": False,
         "supports_quick_connect": False,

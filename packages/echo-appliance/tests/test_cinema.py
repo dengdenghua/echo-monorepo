@@ -951,3 +951,94 @@ def test_scraper_rejects_unrelated_bangumi_and_preserves_chinese_title() -> None
             assert unified["poster_path"] == "https://images.metahub.space/poster/medium/tt1727587/img"
 
     asyncio.run(_run())
+
+
+def test_tmdb_dual_auth_and_key_verification(tmp_path: Path) -> None:
+    import asyncio
+    from appliance.cinema.sources import build_tmdb_auth, scrape_tmdb_metadata
+
+    bearer_token = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlY2hvLXR2In0.signature123"
+    assert build_tmdb_auth("valid-v3-key") == (
+        {"api_key": "valid-v3-key"},
+        {"Accept": "application/json"},
+        "api_key",
+    )
+    assert build_tmdb_auth(f"Bearer {bearer_token}") == (
+        {},
+        {"Accept": "application/json", "Authorization": f"Bearer {bearer_token}"},
+        "bearer",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        auth_header = request.headers.get("authorization", "")
+        api_key_param = request.url.params.get("api_key", "")
+
+        if path == "/3/configuration":
+            if api_key_param == "valid-v3-key" or auth_header == f"Bearer {bearer_token}":
+                return httpx.Response(
+                    200,
+                    json={"images": {"secure_base_url": "https://image.tmdb.org/t/p/"}},
+                )
+            return httpx.Response(401, json={"status_message": "Invalid API key"})
+
+        if path == "/3/search/movie" and auth_header == f"Bearer {bearer_token}":
+            return httpx.Response(200, json={"results": [{"id": 12345, "title": "流浪地球"}]})
+
+        if path == "/3/movie/12345" and auth_header == f"Bearer {bearer_token}":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 12345,
+                    "title": "流浪地球",
+                    "original_title": "The Wandering Earth",
+                    "release_date": "2019-02-05",
+                    "vote_average": 7.9,
+                    "poster_path": "/poster.jpg",
+                    "backdrop_path": "/backdrop.jpg",
+                    "credits": {"crew": [], "cast": []},
+                },
+            )
+        return httpx.Response(404, json={})
+
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(
+        store=store,
+        nas_root=tmp_path / "nas",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    app = FastAPI()
+    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    client = TestClient(app)
+
+    r_v3 = client.post("/api/appliance/cinema/scraper/test-tmdb", json={"tmdb_api_key": "valid-v3-key"})
+    assert r_v3.status_code == 200
+    assert r_v3.json()["auth_mode"] == "api_key"
+
+    r_v4 = client.post(
+        "/api/appliance/cinema/scraper/test-tmdb",
+        json={"tmdb_api_key": f"Bearer {bearer_token}"},
+    )
+    assert r_v4.status_code == 200
+    assert r_v4.json()["auth_mode"] == "bearer"
+
+    r_bad = client.post("/api/appliance/cinema/scraper/test-tmdb", json={"tmdb_api_key": "bad-key"})
+    assert r_bad.status_code == 400
+    assert "无效" in r_bad.json()["detail"]
+
+    saved = client.post("/api/appliance/cinema/scraper", json={"tmdb_api_key": f"Bearer {bearer_token}"})
+    assert saved.status_code == 200
+    assert saved.json()["scraper"]["has_tmdb_api_key"] is True
+
+    r_stored = client.post("/api/appliance/cinema/scraper/test-tmdb", json={"tmdb_api_key": ""})
+    assert r_stored.status_code == 200
+    assert r_stored.json()["auth_mode"] == "bearer"
+
+    async def _scrape_v4() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            meta = await scrape_tmdb_metadata("流浪地球", 2019, "movie", bearer_token, client=c)
+            assert meta is not None
+            assert meta["tmdb_id"] == "12345"
+            assert meta["poster_path"] == "/poster.jpg"
+
+    asyncio.run(_scrape_v4())
