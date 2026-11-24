@@ -188,12 +188,12 @@ def scan_local_video_folders(nas_root: Path | None) -> list[dict[str, Any]]:
                 if entry.is_dir() and not entry.name.startswith(".") and entry.name.lower() not in _IGNORED_DIRS:
                     candidates.append((entry, f"NAS · {entry.name}"))
 
-    for folder in (
-        Path.home() / "Videos",
-        Path("C:/Users/Public/Videos"),
+    for folder, label in (
+        (Path.home() / "Videos", "本机 · 我的视频"),
+        (Path("C:/Users/Public/Videos"), "本机 · 公共视频"),
     ):
         if folder.exists() and folder.is_dir():
-            candidates.append((folder, f"本机 · {folder.name}"))
+            candidates.append((folder, label))
 
     folders: list[dict[str, Any]] = []
     seen_paths: set[str] = set()

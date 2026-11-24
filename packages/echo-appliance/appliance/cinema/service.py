@@ -25,6 +25,7 @@ from .parser import (
 from .open_protocols import iptv_fetch_catalog_items, stremio_fetch_catalog_items
 from .plugins import (
     CINEMA_SOURCE_PLUGINS,
+    encode_cinema_plugin_share_code,
     get_open_cinema_items,
     get_streaming_channels,
 )
@@ -628,35 +629,50 @@ class CinemaLibraryService:
             },
             "sources": self.store.list_sources(redacted=True),
             "scraper": scraper_public,
-            "plugins": self.list_plugins_with_status(),
+            "plugins": self.list_plugins_with_status(actor_id=actor_id),
             "channels": self.list_enabled_channels(),
             "watchlist": self.store.list_watchlist(),
             "scrape_status": self.get_scrape_status(),
         }
 
     def list_enabled_channels(self) -> list[dict[str, Any]]:
-        """Return currently enabled official streaming channel plugins."""
-        return get_streaming_channels(self.store.list_plugin_states())
+        """Return currently enabled built-in and custom streaming channel plugins."""
+        return get_streaming_channels(
+            self.store.list_plugin_states(),
+            custom_plugins=self.store.list_custom_plugins(),
+        )
 
-    def list_plugins_with_status(self) -> list[dict[str, Any]]:
-        """Combine static plugin catalog with live enabled states and connected counts."""
+    def list_plugins_with_status(self, actor_id: str = "default") -> list[dict[str, Any]]:
+        """Combine static + custom plugin catalogs with enabled status, community stars, and share codes."""
         plugin_states = self.store.list_plugin_states()
         sources = self.store.list_sources(redacted=True)
         scraper = self.store.get_scraper(redacted=True)
+        starred_ids = self.store.get_actor_plugin_stars(actor_id)
+        star_counts = self.store.get_plugin_star_counts()
+        all_entries = [*self.store.list_custom_plugins(), *CINEMA_SOURCE_PLUGINS]
         result: list[dict[str, Any]] = []
-        for entry in CINEMA_SOURCE_PLUGINS:
+        for entry in all_entries:
             pid = entry["id"]
             kind = entry["source_kind"]
+            is_custom = bool(entry.get("is_custom", False))
             matched_sources = [
                 s
                 for s in sources
-                if (kind in {"emby", "jellyfin", "iptv", "stremio"} and s["kind"] == kind)
+                if (
+                    is_custom
+                    and s["kind"] == kind
+                    and (
+                        (entry.get("preset_url") and s.get("url", "").rstrip("/") == str(entry["preset_url"]).rstrip("/"))
+                        or s.get("name") == entry.get("name")
+                    )
+                )
+                or (not is_custom and kind in {"emby", "jellyfin", "iptv", "stremio"} and s["kind"] == kind)
                 or (
                     kind == "webdav"
                     and s["kind"] == "webdav"
                     and (
-                        entry["preset_base_path"] == "/"
-                        or s.get("base_path") == entry["preset_base_path"]
+                        entry.get("preset_base_path", "/") == "/"
+                        or s.get("base_path") == entry.get("preset_base_path")
                         or pid in s.get("name", "").lower()
                     )
                 )
@@ -674,6 +690,11 @@ class CinemaLibraryService:
             result.append(
                 {
                     **entry,
+                    "art_url": entry.get("art_url") or f"/api/appliance/cinema/channel-art/{pid}",
+                    "share_code": encode_cinema_plugin_share_code(entry),
+                    "starred": pid in starred_ids,
+                    "star_count": star_counts.get(pid, 0),
+                    "is_custom": is_custom,
                     "enabled": enabled,
                     "connected_count": len(matched_sources),
                 }

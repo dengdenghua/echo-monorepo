@@ -1148,3 +1148,93 @@ def test_cinema_favorites_and_watched_state_persistence(tmp_path: Path) -> None:
     assert upd2.status_code == 200
     assert upd2.json()["is_favorite"] is False
     assert upd2.json()["completed"] is False
+
+
+def test_community_custom_plugin_studio_share_import_stars_and_artwork(tmp_path: Path) -> None:
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(store=store, nas_root=None)
+
+    app_alice = FastAPI()
+    app_alice.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    client_alice = TestClient(app_alice)
+
+    app_bob = FastAPI()
+    app_bob.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:bob")))
+    client_bob = TestClient(app_bob)
+
+    # 1. Built-in plugin cards all serve bespoke dark-glass SVG covers
+    for built_in_id in ("open_cinema", "jellyfin", "pikpak", "tmdb_scraper"):
+        art_resp = client_alice.get(f"/api/appliance/cinema/channel-art/{built_in_id}")
+        assert art_resp.status_code == 200
+        assert "image/svg+xml" in art_resp.headers["content-type"]
+
+    # 2. Alice authors a custom streaming channel plugin -> persisted, visible in channels & gets SVG cover
+    created = client_alice.post(
+        "/api/appliance/cinema/plugins/custom",
+        json={
+            "name": "4K 纪录片剧场",
+            "source_kind": "channel",
+            "region": "global",
+            "author": "影迷Alice",
+            "summary": "精选全球 4K 自然与科技纪录片大屏直达。",
+            "accent": "#14b8a6",
+            "badge": "4K 纪录",
+            "tags": ["4K", "纪录片", "海外"],
+            "home_url": "https://docs.example.test/",
+            "search_url_template": "https://docs.example.test/search?q={query}",
+        },
+    )
+    assert created.status_code == 200
+    created_body = created.json()
+    custom_plugin = created_body["plugin"]
+    custom_id = custom_plugin["id"]
+    share_code = created_body["share_code"]
+    assert custom_id.startswith("custom_")
+    assert share_code.startswith("echo-cinema://v1/")
+    assert any(ch["id"] == custom_id and ch["region"] == "global" for ch in created_body["channels"])
+
+    custom_art = client_alice.get(f"/api/appliance/cinema/channel-art/{custom_id}")
+    assert custom_art.status_code == 200
+    assert "image/svg+xml" in custom_art.headers["content-type"]
+    assert "4K 纪录片剧场" in custom_art.text
+
+    # 3. Starring plugin aggregates per-actor stars cleanly
+    star_res = client_alice.post(f"/api/appliance/cinema/plugins/{custom_id}/star")
+    assert star_res.status_code == 200
+    assert star_res.json()["starred"] is True
+    assert star_res.json()["star_count"] == 1
+
+    # 4. Import share code into Bob's separate store & test security rejection on unsafe URLs
+    bob_store = CinemaStateStore(tmp_path / "state" / "bob_cinema.json")
+    bob_service = CinemaLibraryService(store=bob_store, nas_root=None)
+    bob_app = FastAPI()
+    bob_app.include_router(create_cinema_router(service=bob_service, authenticator=_StubAuth("local:bob")))
+    bob_import_client = TestClient(bob_app)
+
+    imported = bob_import_client.post(
+        "/api/appliance/cinema/plugins/import",
+        json={"code": share_code, "auto_connect": True},
+    )
+    assert imported.status_code == 200
+    imp_plugin = imported.json()["plugin"]
+    assert imp_plugin["name"] == "4K 纪录片剧场"
+    assert imp_plugin["community_origin"] == "community"
+    assert any(ch["id"] == imp_plugin["id"] for ch in imported.json()["channels"])
+
+    bad_xss = bob_import_client.post(
+        "/api/appliance/cinema/plugins/import",
+        json={"manifest": {"name": "XSS 插件", "source_kind": "channel", "home_url": "javascript:alert(1)"}},
+    )
+    assert bad_xss.status_code == 400
+
+    bad_ssrf = bob_import_client.post(
+        "/api/appliance/cinema/plugins/import",
+        json={"manifest": {"name": "SSRF 插件", "source_kind": "iptv", "preset_url": "http://169.254.169.254/latest"}},
+    )
+    assert bad_ssrf.status_code == 400
+
+    # 5. Delete custom plugin removes it from catalog and channels
+    deleted = client_alice.delete(f"/api/appliance/cinema/plugins/custom/{custom_id}")
+    assert deleted.status_code == 200
+    assert all(ch["id"] != custom_id for ch in deleted.json()["channels"])
+    assert all(p["id"] != custom_id for p in deleted.json()["plugins"])

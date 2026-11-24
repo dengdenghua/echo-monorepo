@@ -1,39 +1,55 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
   ClipboardPaste,
   Cloud,
+  Copy,
+  Download,
   ExternalLink,
   Film,
   FolderSearch,
   Globe,
   HardDrive,
+  Heart,
   KeyRound,
+  Palette,
+  PlusCircle,
   QrCode,
   Radar,
   Server,
+  Share2,
   Sparkles,
   Trash2,
   Tv,
+  Upload,
   Wand2,
   X,
 } from "lucide-react";
 import { currentActorId } from "@/core/auth/api";
 import {
+  buildPluginShareManifest,
+  createCustomCinemaPlugin,
+  decodeCinemaPluginShareCode,
   deleteCinemaSource,
+  deleteCustomCinemaPlugin,
   discoverCinemaSources,
+  encodeCinemaPluginShareCode,
   fetchCinemaPlugins,
   fetchCinemaScraper,
+  importCinemaPlugin,
   initiateJellyfinQuickConnect,
   listCinemaSources,
   pollJellyfinQuickConnect,
+  resolveCinemaUrl,
   saveCinemaScraper,
   saveCinemaSource,
   testCinemaSource,
   testCinemaTmdbKey,
   toggleCinemaPlugin,
+  toggleCinemaPluginStar,
   triggerCinemaScrape,
+  type CinemaCustomPluginInput,
   type CinemaDiscoveryResult,
   type CinemaPluginCategory,
   type CinemaSource,
@@ -45,7 +61,9 @@ import { TVConfirm, useTVAction } from "./settings-shared";
 import { TVTextField } from "./text-field";
 import { useTVDialogFocus } from "./use-tv-focus";
 
-const CATEGORY_TABS: Array<{ id: "all" | CinemaPluginCategory; label: string }> = [
+type PluginFilterCategory = "all" | CinemaPluginCategory | "community";
+
+const CATEGORY_TABS: Array<{ id: PluginFilterCategory; label: string }> = [
   { id: "all", label: "全部插件" },
   { id: "streaming", label: "正版流媒体" },
   { id: "instant", label: "即点即看" },
@@ -53,6 +71,32 @@ const CATEGORY_TABS: Array<{ id: "all" | CinemaPluginCategory; label: string }> 
   { id: "cloud", label: "网盘 / 海外云盘" },
   { id: "open", label: "开放协议源" },
   { id: "scraper", label: "海报刮削" },
+  { id: "community", label: "社区与自制" },
+];
+
+const ACCENT_SWATCHES = [
+  "#38bdf8",
+  "#8b5cf6",
+  "#22c55e",
+  "#f59e0b",
+  "#ec4899",
+  "#e50914",
+  "#14b8a6",
+  "#6366f1",
+] as const;
+
+const STUDIO_TEMPLATES: Array<{
+  kind: CinemaCustomPluginInput["source_kind"];
+  label: string;
+  desc: string;
+  badge: string;
+  accent: string;
+}> = [
+  { kind: "channel", label: "流媒体大屏频道", desc: "自建/海外视频网站大屏入口", badge: "大屏剧场", accent: "#e50914" },
+  { kind: "iptv", label: "IPTV 直播订阅包", desc: "M3U / M3U8 直播电视频道列表", badge: "IPTV 直播", accent: "#38bdf8" },
+  { kind: "stremio", label: "Stremio 开放片单", desc: "manifest.json 开放影视扩展", badge: "Stremio", accent: "#8b5cf6" },
+  { kind: "webdav", label: "网盘 / NAS 挂载", desc: "Alist / 飞牛 / 群晖 WebDAV", badge: "云盘挂载", accent: "#0ea5e9" },
+  { kind: "jellyfin", label: "Jellyfin / Emby 预设", desc: "家庭媒体服务器快捷模板", badge: "媒体库", accent: "#7c3aed" },
 ];
 
 const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
@@ -544,7 +588,45 @@ function resolveManualSourceKind(kind: CinemaSourcePlugin["source_kind"]): Cinem
   return "webdav";
 }
 
-export type CinemaHubTab = "all" | "discover" | "plugins" | "sources" | "scraper";
+function getPluginAccent(plugin: Partial<CinemaSourcePlugin>): string {
+  if (plugin.accent && /^#[0-9a-fA-F]{6}$/.test(plugin.accent)) return plugin.accent;
+  if (plugin.category === "streaming") return "#e50914";
+  if (plugin.category === "cloud") return "#0ea5e9";
+  if (plugin.category === "server") return "#7c3aed";
+  if (plugin.category === "open") return "#38bdf8";
+  if (plugin.category === "instant") return "#a855f7";
+  return "#14b8a6";
+}
+
+function originBadgeText(plugin: Partial<CinemaSourcePlugin>): string {
+  if (plugin.is_custom && plugin.community_origin === "custom") return "我的创作";
+  if (plugin.community_origin === "community" || plugin.is_custom) return "社区插件";
+  return "官方认证";
+}
+
+function downloadPluginJsonFile(plugin: Partial<CinemaSourcePlugin>) {
+  const manifest = buildPluginShareManifest(plugin);
+  const blob = new Blob([JSON.stringify(manifest, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${(manifest.name || "echo-cinema-plugin").replace(/[^\w\u4e00-\u9fff-]+/g, "-")}.echo-plugin.json`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export type CinemaHubTab =
+  | "all"
+  | "plugins"
+  | "studio"
+  | "share"
+  | "discover"
+  | "sources"
+  | "scraper";
 
 export function TVCinemaSourcesHub({
   onChanged,
@@ -561,18 +643,41 @@ export function TVCinemaSourcesHub({
   const cache = useQueryClient();
   const action = useTVAction();
   const tmdbSectionRef = useRef<HTMLDivElement>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   const [hubTab, setHubTab] = useState<CinemaHubTab>(
     initialFocusTmdb ? "scraper" : (initialTab ?? "all"),
   );
-  const [category, setCategory] = useState<"all" | CinemaPluginCategory>(
+  const [category, setCategory] = useState<PluginFilterCategory>(
     initialCategory ?? "all",
   );
   const [activePlugin, setActivePlugin] = useState<CinemaSourcePlugin | null>(null);
+  const [sharePlugin, setSharePlugin] = useState<CinemaSourcePlugin | null>(null);
+  const [starOverrides, setStarOverrides] = useState<
+    Record<string, { starred: boolean; count: number }>
+  >({});
   const [selectedUrl, setSelectedUrl] = useState("");
   const [selectedPath, setSelectedPath] = useState("/");
   const [showManual, setShowManual] = useState(false);
   const [showTmdbConfig, setShowTmdbConfig] = useState(initialFocusTmdb);
+
+  // Maker Studio state
+  const [studioKind, setStudioKind] = useState<CinemaCustomPluginInput["source_kind"]>("channel");
+  const [studioName, setStudioName] = useState("");
+  const [studioAuthor, setStudioAuthor] = useState("");
+  const [studioSummary, setStudioSummary] = useState("");
+  const [studioUrl, setStudioUrl] = useState("");
+  const [studioSearchTpl, setStudioSearchTpl] = useState("");
+  const [studioBasePath, setStudioBasePath] = useState("/dav");
+  const [studioRegion, setStudioRegion] = useState<"cn" | "global">("cn");
+  const [studioBadge, setStudioBadge] = useState("社区频道");
+  const [studioTags, setStudioTags] = useState("4K,大屏直达");
+  const [studioAccent, setStudioAccent] = useState<string>(ACCENT_SWATCHES[0]);
+  const [studioShareCode, setStudioShareCode] = useState<string | null>(null);
+
+  // Community Import state
+  const [importText, setImportText] = useState("");
+  const [shareNote, setShareNote] = useState<string | null>(null);
 
   const openTmdbConfigPanel = () => {
     setShowTmdbConfig(true);
@@ -699,13 +804,109 @@ export function TVCinemaSourcesHub({
   const discoveredFolders = discoveryQuery.data?.folders ?? [];
   const savedSources = sourcesQuery.data ?? [];
 
-  const filteredPlugins = useMemo(
-    () =>
-      category === "all"
-        ? plugins
-        : plugins.filter((p) => p.category === category),
-    [plugins, category],
+  const filteredPlugins = useMemo(() => {
+    if (category === "all") return plugins;
+    if (category === "community") {
+      return plugins.filter(
+        (p) => Boolean(p.is_custom) || p.community_origin === "community" || p.community_origin === "custom",
+      );
+    }
+    return plugins.filter((p) => p.category === category);
+  }, [plugins, category]);
+
+  const enabledPluginsCount = useMemo(
+    () => plugins.filter((p) => p.enabled).length,
+    [plugins],
   );
+  const communityPlugins = useMemo(
+    () =>
+      plugins.filter(
+        (p) => Boolean(p.is_custom) || p.community_origin === "community" || p.community_origin === "custom",
+      ),
+    [plugins],
+  );
+  const parsedImportPreview = useMemo(
+    () => decodeCinemaPluginShareCode(importText),
+    [importText],
+  );
+
+  const copyTextSafely = async (text: string, notice: string) => {
+    try {
+      await navigator.clipboard?.writeText?.(text);
+      setShareNote(notice);
+    } catch {
+      setShareNote("已生成内容，可直接选中复制上方代码");
+    }
+  };
+
+  const handleToggleStar = async (plugin: CinemaSourcePlugin) => {
+    const prevStar = starOverrides[plugin.id] ?? {
+      starred: Boolean(plugin.starred),
+      count: plugin.star_count ?? 0,
+    };
+    const nextStarred = !prevStar.starred;
+    const nextCount = Math.max(0, prevStar.count + (nextStarred ? 1 : -1));
+    setStarOverrides((prev) => ({
+      ...prev,
+      [plugin.id]: { starred: nextStarred, count: nextCount },
+    }));
+    try {
+      const res = await toggleCinemaPluginStar(plugin.id);
+      setStarOverrides((prev) => ({
+        ...prev,
+        [plugin.id]: { starred: res.starred, count: res.star_count },
+      }));
+      void cache.invalidateQueries({ queryKey: ["tv-cinema-plugins", actor] });
+    } catch {
+      /* Preserve optimistic toggle in offline/fallback previews */
+    }
+  };
+
+  const buildStudioPayload = (): CinemaCustomPluginInput => ({
+    name: studioName.trim() || "我的自定义影院插件",
+    source_kind: studioKind,
+    region: studioRegion,
+    summary: studioSummary.trim() || "由创作者制作的 ECHO TV 影视片源插件",
+    author: studioAuthor.trim() || "ECHO 创作者",
+    version: "1.0.0",
+    accent: studioAccent,
+    badge: studioBadge.trim() || "社区插件",
+    tags: studioTags
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 4),
+    home_url: studioKind === "channel" ? studioUrl.trim() : "",
+    search_url_template: studioKind === "channel" ? studioSearchTpl.trim() : "",
+    preset_url: studioKind !== "channel" ? studioUrl.trim() : "",
+    preset_base_path: studioKind === "webdav" ? studioBasePath.trim() || "/" : "/",
+    auto_connect: true,
+  });
+
+  const handlePublishCustomPlugin = () => {
+    const payload = buildStudioPayload();
+    if (!studioUrl.trim()) return;
+    void action.run(async () => {
+      const res = await createCustomCinemaPlugin(payload);
+      setStudioShareCode(res.share_code);
+      setSharePlugin(res.plugin);
+      setCategory("all");
+      refreshAll();
+    }, `已发布并安装插件「${payload.name}」`);
+  };
+
+  const handleImportCommunityPlugin = () => {
+    if (!importText.trim() || !parsedImportPreview) return;
+    void action.run(async () => {
+      const res = await importCinemaPlugin({
+        code: importText.trim(),
+        auto_connect: true,
+      });
+      setImportText("");
+      setSharePlugin(res.plugin);
+      refreshAll();
+    }, `已成功导入社区插件「${parsedImportPreview.name}」`);
+  };
 
   const openPluginConnectPanel = (plugin: CinemaSourcePlugin) => {
     setActivePlugin(plugin);
@@ -804,8 +1005,10 @@ export function TVCinemaSourcesHub({
         {(
           [
             { id: "all", label: "总览" },
-            { id: "discover", label: "局域网发现" },
             { id: "plugins", label: "插件市场" },
+            { id: "studio", label: "创作工坊" },
+            { id: "share", label: "导入与分享" },
+            { id: "discover", label: "局域网发现" },
             {
               id: "sources",
               label: savedSources.length > 0 ? `已连片源 (${savedSources.length})` : "已连片源",
@@ -825,6 +1028,99 @@ export function TVCinemaSourcesHub({
           </button>
         ))}
       </div>
+
+      {hubTab === "all" && (
+        <div className="tv-hub-bento">
+          <div className="tv-hub-hero">
+            <div>
+              <span className="tv-hub-eyebrow">ECHO CINEMA COMMUNITY</span>
+              <h3>发现、创作并分享你的影院片源插件</h3>
+              <p className="tv-setting-hint">
+                汇聚海内外正版剧场、开源 4K 影院、NAS / 网盘与社区自制片单；支持一键生成加密安全分享码，免输密码分享给好友或直接导入安装。
+              </p>
+              <div className="tv-hub-stat-pills">
+                <span className="tv-cinema-badge">已启用 {enabledPluginsCount} 个</span>
+                <span className="tv-cinema-badge">已连片源 {savedSources.length} 个</span>
+                <span className="tv-cinema-badge">社区精选 {communityPlugins.length} 个</span>
+              </div>
+            </div>
+            <div className="tv-cinema-actions">
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-primary"
+                onClick={() => setHubTab("studio")}
+              >
+                <PlusCircle size={15} /> 创作我的插件
+              </button>
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() => setHubTab("share")}
+              >
+                <Share2 size={15} /> 导入分享码 / JSON
+              </button>
+            </div>
+          </div>
+
+          <div className="tv-hub-metro">
+            <button
+              type="button"
+              data-tv-focus
+              className="tv-hub-metro-tile tv-hub-tile-blue"
+              onClick={() => setHubTab("discover")}
+            >
+              <Radar size={20} />
+              <span>
+                <strong>局域网雷达</strong>
+                <small>自动扫描 Jellyfin / Emby / Alist</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              className="tv-hub-metro-tile tv-hub-tile-purple"
+              onClick={() => {
+                setCategory("cloud");
+                setHubTab("plugins");
+              }}
+            >
+              <Cloud size={20} />
+              <span>
+                <strong>网盘 & 海外云盘</strong>
+                <small>阿里 / 夸克 / PikPak / Google Drive</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              className="tv-hub-metro-tile tv-hub-tile-amber"
+              onClick={() => {
+                setCategory("streaming");
+                setHubTab("plugins");
+              }}
+            >
+              <Tv size={20} />
+              <span>
+                <strong>海内外正版流媒体</strong>
+                <small>爱优腾芒 B站 · Netflix / Disney+</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              className="tv-hub-metro-tile tv-hub-tile-teal"
+              onClick={() => setHubTab("scraper")}
+            >
+              <Wand2 size={20} />
+              <span>
+                <strong>海报刮削 & TMDB</strong>
+                <small>免 Key 自动补全高清真海报</small>
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 1. LAN & Host Auto Discovery */}
       {(hubTab === "all" || hubTab === "discover") && (
@@ -1154,10 +1450,30 @@ export function TVCinemaSourcesHub({
       {/* 4. Selectable Plugin Source Catalog */}
       {(hubTab === "all" || hubTab === "plugins") && (
       <div className="tv-setting-card">
-        <h3>一键启用插件来源</h3>
-        <p className="tv-setting-hint">
-          挑选开源示范影院、Emby/Jellyfin 服务器、Alist 各大网盘与免 Key 海报刮削插件，点击即用。
-        </p>
+        <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+          <div>
+            <h3>一键启用插件来源</h3>
+            <p className="tv-setting-hint">
+              挑选海内外流媒体、开源影院、NAS / 网盘与社区分享插件；点击卡片右上角即可点赞收藏或生成分享码。
+            </p>
+          </div>
+          <div className="tv-chip-row">
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => setHubTab("studio")}
+            >
+              <PlusCircle size={14} /> 制作插件
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => setHubTab("share")}
+            >
+              <Share2 size={14} /> 导入与分享
+            </button>
+          </div>
+        </div>
 
         <div className="tv-library-filters" role="group" aria-label="插件分类">
           {CATEGORY_TABS.map((tab) => (
@@ -1173,83 +1489,622 @@ export function TVCinemaSourcesHub({
           ))}
         </div>
 
+        {sharePlugin && (
+          <div
+            className="tv-share-panel"
+            role="region"
+            aria-label={`分享插件 ${sharePlugin.name}`}
+          >
+            <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+              <div>
+                <strong>
+                  <Share2 size={14} style={{ marginRight: "0.35em" }} />
+                  分享「{sharePlugin.name}」插件包
+                </strong>
+                <div className="tv-setting-hint">
+                  已剔除密码与密钥 · 可安全分享给好友（支持 <code>echo-cinema://v1/</code> 分享码或 .json 文件）
+                </div>
+              </div>
+              <button
+                type="button"
+                data-tv-focus
+                aria-label="关闭分享面板"
+                onClick={() => setSharePlugin(null)}
+              >
+                <X size={14} /> 关闭
+              </button>
+            </div>
+            <code className="tv-share-code-box">
+              {sharePlugin.share_code || encodeCinemaPluginShareCode(sharePlugin)}
+            </code>
+            <div className="tv-cinema-actions" style={{ marginTop: "0.5em" }}>
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-primary"
+                onClick={() =>
+                  void copyTextSafely(
+                    sharePlugin.share_code || encodeCinemaPluginShareCode(sharePlugin),
+                    `已复制「${sharePlugin.name}」分享码`,
+                  )
+                }
+              >
+                <Copy size={14} /> 复制分享码
+              </button>
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() => downloadPluginJsonFile(sharePlugin)}
+              >
+                <Download size={14} /> 导出 .json 插件包
+              </button>
+              <button
+                type="button"
+                data-tv-focus
+                onClick={() =>
+                  void copyTextSafely(
+                    JSON.stringify(buildPluginShareManifest(sharePlugin), null, 2),
+                    `已复制「${sharePlugin.name}」JSON 清单`,
+                  )
+                }
+              >
+                <Copy size={14} /> 复制 JSON
+              </button>
+            </div>
+            {shareNote && (
+              <p className="tv-setting-hint" role="status" style={{ marginTop: "0.4em", color: "#9dd7ff" }}>
+                {shareNote}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="tv-plugin-grid">
-          {filteredPlugins.map((plugin) => (
-            <div
-              key={plugin.id}
-              className="tv-plugin-card"
-              data-enabled={plugin.enabled ? "true" : undefined}
-            >
-              <div className="tv-plugin-card-head">
-                <span className="tv-plugin-icon">
-                  <PluginIcon category={plugin.category} />
+          {filteredPlugins.length === 0 ? (
+            <p className="tv-setting-hint" style={{ gridColumn: "1 / -1", margin: "0.8em 0" }}>
+              当前暂无自制或导入的社区插件；点击右上角「制作插件」或「导入与分享」即可创建并分享第一款插件。
+            </p>
+          ) : (
+            filteredPlugins.map((plugin) => {
+              const accent = getPluginAccent(plugin);
+              const coverUrl = resolveCinemaUrl(
+                plugin.art_url || `/api/appliance/cinema/channel-art/${plugin.id}`,
+              );
+              const starState = starOverrides[plugin.id] ?? {
+                starred: Boolean(plugin.starred),
+                count: plugin.star_count ?? 0,
+              };
+              return (
+                <div
+                  key={plugin.id}
+                  className="tv-plugin-card"
+                  data-enabled={plugin.enabled ? "true" : undefined}
+                  style={{ "--plugin-accent": accent } as CSSProperties}
+                >
+                  <div className="tv-plugin-card-cover">
+                    <div className="tv-plugin-cover-fallback" aria-hidden="true">
+                      <PluginIcon category={plugin.category} />
+                    </div>
+                    {coverUrl && (
+                      <img
+                        src={coverUrl}
+                        alt=""
+                        className="tv-plugin-cover-img"
+                        loading="lazy"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                      />
+                    )}
+                    <div className="tv-plugin-cover-scrim" aria-hidden="true" />
+                    <div className="tv-plugin-cover-top">
+                      <div className="tv-plugin-cover-badges">
+                        <span className="tv-plugin-origin-pill">{originBadgeText(plugin)}</span>
+                        {plugin.enabled && (
+                          <span className="tv-plugin-live-pill">已启用</span>
+                        )}
+                      </div>
+                      <div className="tv-plugin-cover-actions">
+                        <button
+                          type="button"
+                          data-tv-focus
+                          className="tv-plugin-icon-btn"
+                          aria-label={`收藏插件 ${plugin.name}`}
+                          aria-pressed={starState.starred}
+                          onClick={() => void handleToggleStar(plugin)}
+                        >
+                          <Heart
+                            size={13}
+                            fill={starState.starred ? "currentColor" : "none"}
+                          />
+                          {starState.count > 0 && <span>{starState.count}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          data-tv-focus
+                          className="tv-plugin-icon-btn"
+                          aria-label={`分享插件 ${plugin.name}`}
+                          onClick={() => {
+                            setShareNote(null);
+                            setSharePlugin(plugin);
+                          }}
+                        >
+                          <Share2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="tv-plugin-card-body">
+                    <div>
+                      <strong className="tv-plugin-card-title">{plugin.name}</strong>
+                      <div className="tv-plugin-card-meta">
+                        <span>v{plugin.version ?? "1.0.0"} · @{plugin.author ?? "ECHO 官方"}</span>
+                        <span>
+                          {plugin.zero_config
+                            ? "零配置"
+                            : plugin.preset_base_path && plugin.preset_base_path !== "/"
+                              ? plugin.preset_base_path
+                              : plugin.supports_quick_connect
+                                ? "6 位码配对"
+                                : "预设直连"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="tv-plugin-summary">{plugin.summary}</p>
+
+                    {plugin.tags && plugin.tags.length > 0 && (
+                      <div className="tv-plugin-tags" aria-hidden="true">
+                        {plugin.tags.slice(0, 3).map((tag) => (
+                          <span key={tag} className="tv-plugin-tag">
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="tv-plugin-card-foot">
+                      {plugin.id === "tmdb_scraper" ? (
+                        <>
+                          <button
+                            type="button"
+                            data-tv-focus
+                            onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
+                          >
+                            <ExternalLink size={14} /> 申请个人 Key
+                          </button>
+                          <button
+                            type="button"
+                            data-tv-focus
+                            className={scraperQuery.data?.scraper?.has_tmdb_api_key ? undefined : "tv-primary"}
+                            onClick={openTmdbConfigPanel}
+                          >
+                            <KeyRound size={14} />
+                            {scraperQuery.data?.scraper?.has_tmdb_api_key ? "管理 TMDB Key" : "填写 Key"}
+                          </button>
+                        </>
+                      ) : plugin.zero_config ? (
+                        <button
+                          type="button"
+                          data-tv-focus
+                          className={plugin.enabled ? undefined : "tv-primary"}
+                          disabled={action.busy}
+                          onClick={() => handleOneClickZeroConfig(plugin)}
+                        >
+                          {plugin.enabled ? (
+                            <>
+                              <CheckCircle2 size={14} /> 已启用（点击关闭）
+                            </>
+                          ) : (
+                            "一键启用"
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-tv-focus
+                          onClick={() => openPluginConnectPanel(plugin)}
+                        >
+                          {plugin.connected_count > 0
+                            ? `已接入 (${plugin.connected_count}) · 添加`
+                            : "选择接入"}
+                        </button>
+                      )}
+                      {plugin.is_custom && (
+                        <button
+                          type="button"
+                          data-tv-focus
+                          aria-label={`删除插件 ${plugin.name}`}
+                          disabled={action.busy}
+                          onClick={() =>
+                            setConfirm({
+                              title: `删除“${plugin.name}”`,
+                              text: "将从本地影院插件列表中移除此自制或导入插件。",
+                              run: async () => {
+                                await deleteCustomCinemaPlugin(plugin.id);
+                                if (sharePlugin?.id === plugin.id) setSharePlugin(null);
+                                refreshAll();
+                              },
+                            })
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+      )}
+
+      {/* 4B. Visual Plugin Maker Studio */}
+      {hubTab === "studio" && (
+        <div className="tv-setting-card" role="region" aria-label="插件创作工坊">
+          <div className="tv-cinema-section-head" style={{ marginTop: 0 }}>
+            <div>
+              <h3>插件创作工坊</h3>
+              <p className="tv-setting-hint">
+                无需编写代码，填好片源或网站信息即可实时生成高颜值封面卡片、立刻安装到影院并导出分享码。
+              </p>
+            </div>
+          </div>
+
+          <div className="tv-plugin-studio">
+            <div className="tv-plugin-studio-form">
+              <div className="tv-studio-template-grid" role="group" aria-label="插件类型模板">
+                {STUDIO_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.kind}
+                    type="button"
+                    data-tv-focus
+                    className="tv-studio-tpl-btn"
+                    aria-pressed={studioKind === tpl.kind}
+                    onClick={() => {
+                      setStudioKind(tpl.kind);
+                      setStudioBadge(tpl.badge);
+                      setStudioAccent(tpl.accent);
+                    }}
+                  >
+                    <strong>{tpl.label}</strong>
+                    <span>{tpl.desc}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="tv-cinema-form-grid">
+                <TVTextField
+                  label="插件名称"
+                  value={studioName}
+                  onChange={setStudioName}
+                  placeholder="例如：4K 纪录片剧场 / 私人影视站"
+                />
+                <TVTextField
+                  label="作者署名"
+                  value={studioAuthor}
+                  onChange={setStudioAuthor}
+                  placeholder="例如：影迷阿明"
+                />
+                <TVTextField
+                  label={studioKind === "channel" ? "官网主页 URL" : "服务 / 订阅 URL"}
+                  value={studioUrl}
+                  onChange={setStudioUrl}
+                  placeholder={
+                    studioKind === "iptv"
+                      ? "https://example.com/live.m3u8"
+                      : studioKind === "stremio"
+                        ? "https://example.com/manifest.json"
+                        : "https://example.com/"
+                  }
+                />
+                {studioKind === "channel" ? (
+                  <TVTextField
+                    label="站内搜片模板 URL（可选）"
+                    value={studioSearchTpl}
+                    onChange={setStudioSearchTpl}
+                    placeholder="https://example.com/search?q={query}"
+                  />
+                ) : studioKind === "webdav" ? (
+                  <TVTextField
+                    label="挂载路径"
+                    value={studioBasePath}
+                    onChange={setStudioBasePath}
+                    placeholder="/dav/电影"
+                  />
+                ) : (
+                  <TVTextField
+                    label="角标徽章（可选）"
+                    value={studioBadge}
+                    onChange={setStudioBadge}
+                    placeholder="高清资源"
+                  />
+                )}
+                <TVTextField
+                  label="插件简介"
+                  value={studioSummary}
+                  onChange={setStudioSummary}
+                  placeholder="一句话介绍该插件适合看什么、画质与特点"
+                />
+                <TVTextField
+                  label="标签（逗号分隔）"
+                  value={studioTags}
+                  onChange={setStudioTags}
+                  placeholder="4K HDR, 纪录片, 海外"
+                />
+              </div>
+
+              {studioKind === "channel" && (
+                <div className="tv-chip-row" style={{ marginBottom: "0.65em" }}>
+                  <span className="tv-setting-hint">所属地区：</span>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={studioRegion === "cn"}
+                    onClick={() => setStudioRegion("cn")}
+                  >
+                    国内平台
+                  </button>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={studioRegion === "global"}
+                    onClick={() => setStudioRegion("global")}
+                  >
+                    海外平台
+                  </button>
+                </div>
+              )}
+
+              <div className="tv-color-swatches" role="group" aria-label="封面主题色">
+                <span className="tv-setting-hint" style={{ display: "inline-flex", alignItems: "center", gap: "0.3em" }}>
+                  <Palette size={14} /> 主题色：
                 </span>
-                <div>
-                  <strong>{plugin.name}</strong>
-                  <div className="tv-setting-hint">
-                    {plugin.zero_config
-                      ? "零配置插件"
-                      : plugin.preset_base_path !== "/"
-                        ? `预设目录 ${plugin.preset_base_path}`
-                        : plugin.supports_quick_connect
-                          ? "支持 6 位电视配对"
-                          : "一键预设接入"}
+                {ACCENT_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    data-tv-focus
+                    className="tv-color-swatch"
+                    aria-label={`主题色 ${hex}`}
+                    aria-pressed={studioAccent === hex}
+                    style={{ background: hex }}
+                    onClick={() => setStudioAccent(hex)}
+                  />
+                ))}
+              </div>
+
+              <div className="tv-cinema-actions" style={{ marginTop: "0.85em" }}>
+                <button
+                  type="button"
+                  data-tv-focus
+                  className="tv-primary"
+                  disabled={action.busy || !studioUrl.trim() || !studioName.trim()}
+                  onClick={handlePublishCustomPlugin}
+                >
+                  <Sparkles size={15} /> 发布并安装到影院
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  disabled={!studioName.trim()}
+                  onClick={() =>
+                    setStudioShareCode(encodeCinemaPluginShareCode(buildStudioPayload()))
+                  }
+                >
+                  <Share2 size={15} /> 预览分享码
+                </button>
+              </div>
+
+              {studioShareCode && (
+                <div className="tv-share-panel" style={{ marginTop: "0.75em" }}>
+                  <div className="tv-setting-hint" style={{ marginBottom: "0.35em" }}>
+                    已生成便携分享码（不含密码与密钥）：
+                  </div>
+                  <code className="tv-share-code-box">{studioShareCode}</code>
+                  <div className="tv-cinema-actions" style={{ marginTop: "0.45em" }}>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      onClick={() => void copyTextSafely(studioShareCode, "已复制自制插件分享码")}
+                    >
+                      <Copy size={14} /> 复制分享码
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="tv-plugin-preview-col">
+              <div className="tv-setting-hint" style={{ marginBottom: "0.45em" }}>
+                实时封面与卡片预览
+              </div>
+              <div
+                className="tv-plugin-card tv-plugin-preview-card"
+                aria-label="插件实时预览"
+                style={{ "--plugin-accent": studioAccent } as CSSProperties}
+              >
+                <div className="tv-plugin-card-cover">
+                  <div className="tv-plugin-cover-scrim" aria-hidden="true" />
+                  <div className="tv-plugin-cover-art-text">
+                    <span>{studioKind.toUpperCase()} · COMMUNITY</span>
+                    <h4>{studioName.trim() || "我的自定义影院插件"}</h4>
+                  </div>
+                  <div className="tv-plugin-cover-top">
+                    <span className="tv-plugin-origin-pill">我的创作</span>
+                  </div>
+                </div>
+                <div className="tv-plugin-card-body">
+                  <div>
+                    <strong className="tv-plugin-card-title">
+                      {studioName.trim() || "我的自定义影院插件"}
+                    </strong>
+                    <div className="tv-plugin-card-meta">
+                      <span>v1.0.0 · @{studioAuthor.trim() || "ECHO 创作者"}</span>
+                      <span>{studioBadge.trim() || "社区插件"}</span>
+                    </div>
+                  </div>
+                  <p className="tv-plugin-summary">
+                    {studioSummary.trim() || "由创作者制作的 ECHO TV 影视片源插件"}
+                  </p>
+                  <div className="tv-plugin-tags" aria-hidden="true">
+                    {studioTags
+                      .split(/[,，\s]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                      .slice(0, 3)
+                      .map((tag) => (
+                        <span key={tag} className="tv-plugin-tag">
+                          {tag}
+                        </span>
+                      ))}
                   </div>
                 </div>
               </div>
-              <p className="tv-plugin-summary">{plugin.summary}</p>
-              <div className="tv-plugin-card-foot">
-                {plugin.id === "tmdb_scraper" ? (
-                  <>
-                    <button
-                      type="button"
-                      data-tv-focus
-                      onClick={() => openExternalUrl(TMDB_API_SETTINGS_URL)}
-                    >
-                      <ExternalLink size={14} /> 申请个人 Key
-                    </button>
-                    <button
-                      type="button"
-                      data-tv-focus
-                      className={scraperQuery.data?.scraper?.has_tmdb_api_key ? undefined : "tv-primary"}
-                      onClick={openTmdbConfigPanel}
-                    >
-                      <KeyRound size={14} />
-                      {scraperQuery.data?.scraper?.has_tmdb_api_key ? "管理 TMDB Key" : "填写 Key"}
-                    </button>
-                  </>
-                ) : plugin.zero_config ? (
-                  <button
-                    type="button"
-                    data-tv-focus
-                    className={plugin.enabled ? undefined : "tv-primary"}
-                    disabled={action.busy}
-                    onClick={() => handleOneClickZeroConfig(plugin)}
-                  >
-                    {plugin.enabled ? (
-                      <>
-                        <CheckCircle2 size={14} /> 已启用（点击关闭）
-                      </>
-                    ) : (
-                      "一键启用"
-                    )}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-tv-focus
-                    onClick={() => openPluginConnectPanel(plugin)}
-                  >
-                    {plugin.connected_count > 0
-                      ? `已接入 (${plugin.connected_count}) · 添加`
-                      : "选择接入"}
-                  </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4C. Community Share & Import Exchange */}
+      {hubTab === "share" && (
+        <div className="tv-setting-card" role="region" aria-label="导入与分享社区插件">
+          <h3 style={{ marginTop: 0 }}>导入社区插件包（分享码 / .json）</h3>
+          <p className="tv-setting-hint">
+            粘贴好友分享的 <code>echo-cinema://v1/...</code> 分享码或导入 <code>.echo-plugin.json</code> 文件，实时核验安全权限后一键安装。
+          </p>
+
+          <label className="tv-setting-hint" htmlFor="tv-plugin-import-input" style={{ display: "block", marginBottom: "0.35em" }}>
+            粘贴分享码或插件 JSON
+          </label>
+          <textarea
+            id="tv-plugin-import-input"
+            className="tv-share-textarea"
+            rows={3}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder="echo-cinema://v1/... 或 { &quot;name&quot;: &quot;...&quot;, &quot;source_kind&quot;: &quot;channel&quot;, ... }"
+          />
+
+          <input
+            ref={importFileRef}
+            hidden
+            type="file"
+            accept=".json,application/json"
+            aria-label="选择插件 JSON 文件"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              void file.text().then((txt) => setImportText(txt));
+              e.target.value = "";
+            }}
+          />
+
+          <div className="tv-cinema-actions" style={{ marginTop: "0.65em" }}>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={async () => {
+                try {
+                  const clip = await navigator.clipboard?.readText?.();
+                  if (clip?.trim()) {
+                    setImportText(clip.trim());
+                    setShareNote("已从剪贴板读取分享内容");
+                  }
+                } catch {
+                  setShareNote("请直接粘贴分享码到输入框中");
+                }
+              }}
+            >
+              <ClipboardPaste size={15} /> 从剪贴板粘贴
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => importFileRef.current?.click()}
+            >
+              <Upload size={15} /> 导入 .json 文件
+            </button>
+          </div>
+
+          {parsedImportPreview && (
+            <div
+              className="tv-import-preview-card"
+              role="region"
+              aria-label="导入插件安全预览"
+              style={{ "--plugin-accent": parsedImportPreview.accent || "#38bdf8" } as CSSProperties}
+            >
+              <div>
+                <div className="tv-chip-row" style={{ marginBottom: "0.35em" }}>
+                  <span className="tv-plugin-origin-pill">安全校验通过 · 不含任何密钥</span>
+                  <span className="tv-cinema-badge">{parsedImportPreview.source_kind.toUpperCase()}</span>
+                </div>
+                <strong style={{ fontSize: "1.05em" }}>{parsedImportPreview.name}</strong>
+                <div className="tv-setting-hint">
+                  作者 @{parsedImportPreview.author || "社区创作者"} · 地址{" "}
+                  {parsedImportPreview.home_url || parsedImportPreview.preset_url || "未指定"}
+                </div>
+                {parsedImportPreview.summary && (
+                  <p className="tv-plugin-summary" style={{ marginTop: "0.35em" }}>
+                    {parsedImportPreview.summary}
+                  </p>
                 )}
               </div>
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-primary"
+                disabled={action.busy}
+                onClick={handleImportCommunityPlugin}
+              >
+                <Sparkles size={15} /> 确认导入并安装
+              </button>
             </div>
-          ))}
+          )}
+
+          <div style={{ marginTop: "1.25em" }}>
+            <h4 style={{ margin: "0 0 0.55em" }}>一键生成分享码 / 导出</h4>
+            <div className="tv-cinema-source-list">
+              {(communityPlugins.length > 0 ? communityPlugins : plugins.slice(0, 4)).map((plugin) => {
+                const code = plugin.share_code || encodeCinemaPluginShareCode(plugin);
+                return (
+                  <div key={`share-${plugin.id}`} className="tv-cinema-source-row">
+                    <div>
+                      <strong>{plugin.name}</strong>
+                      <div className="tv-setting-hint">
+                        @{plugin.author ?? "ECHO 官方"} · v{plugin.version ?? "1.0.0"} · {originBadgeText(plugin)}
+                      </div>
+                    </div>
+                    <div className="tv-chip-row">
+                      <button
+                        type="button"
+                        data-tv-focus
+                        onClick={() => void copyTextSafely(code, `已复制「${plugin.name}」分享码`)}
+                      >
+                        <Copy size={14} /> 复制分享码
+                      </button>
+                      <button
+                        type="button"
+                        data-tv-focus
+                        onClick={() => downloadPluginJsonFile(plugin)}
+                      >
+                        <Download size={14} /> 导出 JSON
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {shareNote && (
+              <p className="tv-setting-hint" role="status" style={{ color: "#9dd7ff" }}>
+                {shareNote}
+              </p>
+            )}
+          </div>
         </div>
-      </div>
       )}
 
       {/* 5. Active Connected Sources */}

@@ -101,6 +101,58 @@ export type CinemaSourcePlugin = {
   preset_urls: { label: string; url: string }[];
   enabled: boolean;
   connected_count: number;
+  author?: string;
+  version?: string;
+  accent?: string;
+  badge?: string;
+  tags?: string[];
+  verified?: boolean;
+  community_origin?: "official" | "community" | "custom";
+  is_custom?: boolean;
+  art_url?: string;
+  share_code?: string;
+  starred?: boolean;
+  star_count?: number;
+  home_url?: string;
+  search_url_template?: string;
+  region?: "cn" | "global";
+};
+
+export type CinemaCustomPluginInput = {
+  id?: string;
+  name: string;
+  source_kind: "channel" | "iptv" | "stremio" | "webdav" | "emby" | "jellyfin";
+  region?: "cn" | "global";
+  summary?: string;
+  author?: string;
+  version?: string;
+  accent?: string;
+  badge?: string;
+  tags?: string[];
+  home_url?: string;
+  search_url_template?: string;
+  preset_url?: string;
+  preset_base_path?: string;
+  auto_connect?: boolean;
+};
+
+export type CinemaShareManifest = {
+  schema: "echo.cinema.plugin/v1";
+  name: string;
+  source_kind: string;
+  category?: CinemaPluginCategory;
+  region?: "cn" | "global";
+  summary?: string;
+  author?: string;
+  version?: string;
+  accent?: string;
+  badge?: string;
+  tags?: string[];
+  home_url?: string;
+  search_url_template?: string;
+  preset_url?: string;
+  preset_base_path?: string;
+  preset_urls?: { label: string; url: string }[];
 };
 
 export type DiscoveredServer = {
@@ -1100,4 +1152,119 @@ export async function fetchStremioStreams(
     `/api/appliance/cinema/stremio/streams/${encodeURIComponent(sourceId)}/${encodeURIComponent(mediaType)}/${encodeURIComponent(itemId)}`,
   );
   return data?.streams ?? [];
+}
+
+const CINEMA_SHARE_PREFIX = "echo-cinema://v1/";
+const SHARE_SECRET_KEYS = new Set(["password", "api_key", "token", "secret", "tmdb_api_key"]);
+
+function utf8ToBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlToUtf8(b64url: string): string {
+  const b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
+  const binary = atob(b64 + pad);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function buildPluginShareManifest(
+  plugin: Partial<CinemaSourcePlugin> | CinemaShareManifest,
+): CinemaShareManifest {
+  return {
+    schema: "echo.cinema.plugin/v1",
+    name: String(plugin.name ?? "自定义影视插件").trim() || "自定义影视插件",
+    source_kind: String(plugin.source_kind ?? "channel"),
+    category: plugin.category ?? "streaming",
+    region: plugin.region === "global" ? "global" : "cn",
+    summary: plugin.summary ?? "",
+    author: plugin.author ?? "ECHO 社区创作者",
+    version: plugin.version ?? "1.0.0",
+    accent: plugin.accent ?? "#38bdf8",
+    badge: plugin.badge ?? "",
+    tags: Array.isArray(plugin.tags) ? plugin.tags.slice(0, 4) : [],
+    home_url: plugin.home_url ?? "",
+    search_url_template: plugin.search_url_template ?? "",
+    preset_url: plugin.preset_url ?? "",
+    preset_base_path: plugin.preset_base_path ?? "/",
+    preset_urls: Array.isArray(plugin.preset_urls) ? plugin.preset_urls.slice(0, 6) : [],
+  };
+}
+
+export function encodeCinemaPluginShareCode(
+  input: Partial<CinemaSourcePlugin> | CinemaShareManifest,
+): string {
+  const manifest = buildPluginShareManifest(input);
+  return `${CINEMA_SHARE_PREFIX}${utf8ToBase64Url(JSON.stringify(manifest))}`;
+}
+
+export function decodeCinemaPluginShareCode(raw: string): CinemaShareManifest | null {
+  const text = (raw || "").trim();
+  if (!text) return null;
+  try {
+    const jsonStr = text.startsWith(CINEMA_SHARE_PREFIX)
+      ? base64UrlToUtf8(text.slice(CINEMA_SHARE_PREFIX.length).trim())
+      : text;
+    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (typeof parsed.name !== "string" || !parsed.name.trim()) return null;
+    const sanitized: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!SHARE_SECRET_KEYS.has(k.toLowerCase())) sanitized[k] = v;
+    }
+    return buildPluginShareManifest(sanitized as Partial<CinemaSourcePlugin>);
+  } catch {
+    return null;
+  }
+}
+
+export async function createCustomCinemaPlugin(payload: CinemaCustomPluginInput) {
+  return tvRequest<{
+    ok: boolean;
+    plugin: CinemaSourcePlugin;
+    share_code: string;
+    plugins?: CinemaSourcePlugin[];
+    channels?: CinemaStreamingChannel[];
+  }>("/api/appliance/cinema/plugins/custom", "POST", payload);
+}
+
+export async function importCinemaPlugin(payload: {
+  code?: string;
+  manifest?: Record<string, unknown>;
+  auto_connect?: boolean;
+}) {
+  return tvRequest<{
+    ok: boolean;
+    plugin: CinemaSourcePlugin;
+    share_code: string;
+    plugins?: CinemaSourcePlugin[];
+    channels?: CinemaStreamingChannel[];
+  }>("/api/appliance/cinema/plugins/import", "POST", payload);
+}
+
+export async function deleteCustomCinemaPlugin(pluginId: string) {
+  return tvRequest<{
+    ok: boolean;
+    deleted: string;
+    plugins?: CinemaSourcePlugin[];
+    channels?: CinemaStreamingChannel[];
+  }>(`/api/appliance/cinema/plugins/custom/${encodeURIComponent(pluginId)}`, "DELETE");
+}
+
+export async function toggleCinemaPluginStar(pluginId: string) {
+  return tvRequest<{
+    ok: boolean;
+    plugin_id: string;
+    starred: boolean;
+    star_count: number;
+  }>(`/api/appliance/cinema/plugins/${encodeURIComponent(pluginId)}/star`, "POST");
 }

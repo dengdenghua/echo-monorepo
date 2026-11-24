@@ -4,6 +4,7 @@ import {
   aggregateCinemaItems,
   buildCinemaPlayback,
   buildUnifiedCinemaCatalog,
+  encodeCinemaPluginShareCode,
   parseClientMediaName,
   type CinemaCatalog,
 } from "@/core/tv/cinema";
@@ -1485,5 +1486,169 @@ describe("Echo TV Cinema", () => {
     expect(await within(cloudDialog).findByText("PikPak 海外云盘（Alist WebDAV）")).toBeInTheDocument();
     expect(within(cloudDialog).getByText("Google Drive 海外云盘（Alist WebDAV）")).toBeInTheDocument();
     expect(within(cloudDialog).getByText("阿里云盘（Alist WebDAV）")).toBeInTheDocument();
+  });
+
+  it("supports visual community cards, starring, sharing, custom maker studio live preview, and share-code import", async () => {
+    mocks.tvRequest.mockImplementation(async (path: string, method = "GET", body?: unknown) => {
+      if (path === "/api/appliance/cinema/plugins" && method === "GET") {
+        return { plugins: [] };
+      }
+      if (path === "/api/appliance/cinema/discover") {
+        return { servers: [], folders: [], scanned_at: "" };
+      }
+      if (path === "/api/appliance/cinema/sources") {
+        return { sources: [] };
+      }
+      if (path === "/api/appliance/cinema/scraper") {
+        return {
+          scraper: {
+            enabled: true,
+            auto_scrape: true,
+            language: "zh-CN",
+            image_base: "https://image.tmdb.org/t/p",
+            has_tmdb_api_key: false,
+            tmdb_api_key_masked: "",
+          },
+          ffmpeg_available: false,
+        };
+      }
+      if (path === "/api/appliance/cinema/plugins/custom" && method === "POST") {
+        const b = (body ?? {}) as { name?: string; source_kind?: string };
+        return {
+          ok: true,
+          plugin: {
+            id: "custom_abc123",
+            name: b.name ?? "我的剧场",
+            category: "streaming",
+            source_kind: b.source_kind ?? "channel",
+            summary: "测试自制插件",
+            author: "阿明",
+            version: "1.0.0",
+            accent: "#e50914",
+            is_custom: true,
+            community_origin: "custom",
+            zero_config: true,
+            default_enabled: true,
+            supports_quick_connect: false,
+            preset_url: "",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [],
+            enabled: true,
+            connected_count: 0,
+          },
+          share_code: "echo-cinema://v1/eyJuYW1lIjoi5oiR55qE5Ymn5Zy6Iiwic291cmNlX2tpbmQiOiJjaGFubmVsIiwiaG9tZV91cmwiOiJodHRwczovL2RvY3MuZXhhbXBsZS50ZXN0LyJ9",
+          plugins: [],
+          channels: [],
+        };
+      }
+      if (path === "/api/appliance/cinema/plugins/import" && method === "POST") {
+        return {
+          ok: true,
+          plugin: {
+            id: "custom_imported",
+            name: "分享片单插件",
+            category: "streaming",
+            source_kind: "channel",
+            summary: "好友分享",
+            author: "社区好友",
+            is_custom: true,
+            community_origin: "community",
+            zero_config: true,
+            default_enabled: true,
+            supports_quick_connect: false,
+            preset_url: "",
+            preset_base_path: "/",
+            default_ports: [],
+            preset_urls: [],
+            enabled: true,
+            connected_count: 0,
+          },
+          share_code: "echo-cinema://v1/mock",
+          plugins: [],
+          channels: [],
+        };
+      }
+      if (path.endsWith("/star") && method === "POST") {
+        return { ok: true, plugin_id: "open_cinema", starred: true, star_count: 1 };
+      }
+      return {};
+    });
+
+    renderWithProviders(<TVCinemaSourcesHub />);
+    expect(await screen.findByText("发现、创作并分享你的影院片源插件")).toBeInTheDocument();
+
+    // Star a plugin card on the store
+    const starBtn = screen.getByRole("button", { name: "收藏插件 爱奇艺" });
+    fireEvent.click(starBtn);
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/plugins/iqiyi/star",
+        "POST",
+      );
+    });
+
+    // Open inline Share Drawer with echo-cinema://v1/ share code
+    fireEvent.click(screen.getByRole("button", { name: "分享插件 爱奇艺" }));
+    const sharePanel = screen.getByRole("region", { name: "分享插件 爱奇艺" });
+    expect(sharePanel).toHaveTextContent("echo-cinema://v1/");
+    expect(sharePanel).toHaveTextContent("已剔除密码与密钥");
+    fireEvent.click(within(sharePanel).getByRole("button", { name: "关闭分享面板" }));
+
+    // Switch to Maker Studio -> verify live preview updates & publish custom plugin
+    fireEvent.click(screen.getByRole("tab", { name: "创作工坊" }));
+    const studioRegion = screen.getByRole("region", { name: "插件创作工坊" });
+    fireEvent.change(within(studioRegion).getByLabelText("插件名称"), {
+      target: { value: "4K 纪录片剧场" },
+    });
+    fireEvent.change(within(studioRegion).getByLabelText("作者署名"), {
+      target: { value: "阿明" },
+    });
+    fireEvent.change(within(studioRegion).getByLabelText("官网主页 URL"), {
+      target: { value: "https://docs.example.test/" },
+    });
+
+    const livePreview = within(studioRegion).getByLabelText("插件实时预览");
+    expect(livePreview).toHaveTextContent("4K 纪录片剧场");
+    expect(livePreview).toHaveTextContent("@阿明");
+
+    fireEvent.click(within(studioRegion).getByRole("button", { name: "发布并安装到影院" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/plugins/custom",
+        "POST",
+        expect.objectContaining({
+          name: "4K 纪录片剧场",
+          author: "阿明",
+          home_url: "https://docs.example.test/",
+          source_kind: "channel",
+        }),
+      );
+    });
+
+    // Switch to Share & Import Exchange -> paste valid share code & verify live safety preview + import
+    fireEvent.click(screen.getByRole("tab", { name: "导入与分享" }));
+    const importRegion = screen.getByRole("region", { name: "导入与分享社区插件" });
+    const sampleCode = encodeCinemaPluginShareCode({
+      name: "分享片单插件",
+      source_kind: "channel",
+      author: "社区好友",
+      home_url: "https://docs.example.test/",
+    });
+    fireEvent.change(within(importRegion).getByLabelText("粘贴分享码或插件 JSON"), {
+      target: { value: sampleCode },
+    });
+    const safePreview = await within(importRegion).findByRole("region", { name: "导入插件安全预览" });
+    expect(safePreview).toHaveTextContent("分享片单插件");
+    expect(safePreview).toHaveTextContent("社区好友");
+
+    fireEvent.click(within(safePreview).getByRole("button", { name: "确认导入并安装" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/plugins/import",
+        "POST",
+        { code: sampleCode, auto_connect: true },
+      );
+    });
   });
 });

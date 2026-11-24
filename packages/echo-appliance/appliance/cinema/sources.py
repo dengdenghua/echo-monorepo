@@ -89,6 +89,8 @@ class CinemaStateStore:
             "progress": {},
             "favorites": {},
             "watchlist": [],
+            "custom_plugins": [],
+            "plugin_stars": {},
             "plugins": {
                 "iqiyi": True,
                 "tencent_video": True,
@@ -127,6 +129,13 @@ class CinemaStateStore:
                         self._state["favorites"] = raw["favorites"]
                     if isinstance(raw.get("watchlist"), list):
                         self._state["watchlist"] = raw["watchlist"]
+                    if isinstance(raw.get("custom_plugins"), list):
+                        self._state["custom_plugins"] = raw["custom_plugins"]
+                    if isinstance(raw.get("plugin_stars"), dict):
+                        self._state["plugin_stars"] = {
+                            str(k): [str(pid) for pid in (v or []) if pid]
+                            for k, v in raw["plugin_stars"].items()
+                        }
                     if isinstance(raw.get("plugins"), dict):
                         for k, v in raw["plugins"].items():
                             self._state["plugins"][str(k)] = bool(v)
@@ -416,6 +425,205 @@ class CinemaStateStore:
                 return False
             self._save()
             return True
+
+    @staticmethod
+    def _validate_plugin_url(
+        raw_url: str,
+        *,
+        allow_query_placeholder: bool = False,
+        allow_local_api: bool = False,
+    ) -> str:
+        cleaned = str(raw_url or "").strip()
+        if not cleaned:
+            return ""
+        if allow_local_api and cleaned.startswith("/api/appliance/cinema/"):
+            return cleaned
+        target_for_check = cleaned.replace("{query}", "demo") if allow_query_placeholder else cleaned
+        validate_remote_url(target_for_check)
+        return cleaned.rstrip("/") if not allow_query_placeholder else cleaned
+
+    def list_custom_plugins(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(item) for item in (self._state.get("custom_plugins") or [])]
+
+    def get_custom_plugin(self, plugin_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for item in self._state.get("custom_plugins") or []:
+                if item.get("id") == plugin_id:
+                    return dict(item)
+        return None
+
+    def upsert_custom_plugin(
+        self,
+        payload: dict[str, Any],
+        *,
+        author_fallback: str = "社区创作者",
+        default_origin: str = "custom",
+    ) -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()[:80]
+        if not name:
+            raise ValueError("插件名称不能为空")
+        kind = str(payload.get("source_kind") or "channel").strip().lower()
+        kind_to_category = {
+            "channel": "streaming",
+            "iptv": "open",
+            "stremio": "open",
+            "webdav": "cloud",
+            "emby": "server",
+            "jellyfin": "server",
+        }
+        if kind not in kind_to_category:
+            raise ValueError("插件类型仅支持 channel、iptv、stremio、webdav、emby 或 jellyfin")
+        category = kind_to_category[kind]
+
+        raw_accent = str(payload.get("accent") or "#38bdf8").strip()
+        accent = raw_accent if re.match(r"^#[0-9a-fA-F]{6}$", raw_accent) else "#38bdf8"
+        region = "global" if str(payload.get("region") or "").strip().lower() == "global" else "cn"
+        author = str(payload.get("author") or author_fallback or "社区创作者").strip()[:48]
+        version = str(payload.get("version") or "1.0.0").strip()[:24] or "1.0.0"
+        summary = str(payload.get("summary") or f"由 {author} 分享的 {kind.upper()} 影视插件").strip()[:300]
+        badge_default = "海外自制" if (kind == "channel" and region == "global") else "社区插件"
+        badge = str(payload.get("badge") or badge_default).strip()[:24]
+        base_path = "/" + str(payload.get("preset_base_path") or "/").strip().lstrip("/")
+
+        raw_tags = payload.get("tags") or []
+        tags: list[str] = []
+        if isinstance(raw_tags, list):
+            for t in raw_tags:
+                ts = str(t or "").strip()
+                if ts and ts not in tags:
+                    tags.append(ts[:18])
+                if len(tags) >= 4:
+                    break
+        if not tags:
+            tags = [badge, kind.upper()]
+
+        home_url = self._validate_plugin_url(str(payload.get("home_url") or ""))
+        search_tpl = self._validate_plugin_url(
+            str(payload.get("search_url_template") or ""),
+            allow_query_placeholder=True,
+        )
+        preset_url = self._validate_plugin_url(
+            str(payload.get("preset_url") or ""),
+            allow_local_api=True,
+        )
+
+        validated_presets: list[dict[str, str]] = []
+        for entry in payload.get("preset_urls") or []:
+            if isinstance(entry, dict) and entry.get("url"):
+                v_url = self._validate_plugin_url(str(entry["url"]), allow_local_api=True)
+                if v_url:
+                    validated_presets.append(
+                        {"label": str(entry.get("label") or v_url)[:60], "url": v_url}
+                    )
+
+        if kind == "channel":
+            if not home_url and preset_url:
+                home_url = self._validate_plugin_url(preset_url)
+            if not home_url:
+                raise ValueError("流媒体频道插件必须填写有效的官网主页 URL")
+            if not search_tpl:
+                search_tpl = home_url
+        else:
+            if not preset_url and validated_presets:
+                preset_url = validated_presets[0]["url"]
+            if not preset_url:
+                raise ValueError("请填写有效的插件服务或订阅 URL")
+            if not validated_presets:
+                validated_presets = [{"label": f"{name} 默认节点", "url": preset_url}]
+
+        origin_val = str(payload.get("community_origin") or default_origin or "custom").strip()
+        if origin_val not in {"community", "custom"}:
+            origin_val = default_origin
+
+        raw_id = str(payload.get("id") or "").strip()
+        plugin_id = raw_id if raw_id.startswith("custom_") and len(raw_id) <= 48 else f"custom_{uuid.uuid4().hex[:10]}"
+        now = _utc_now_iso()
+
+        with self._lock:
+            items = self._state.setdefault("custom_plugins", [])
+            existing_idx = next((i for i, it in enumerate(items) if it.get("id") == plugin_id), -1)
+            prev = items[existing_idx] if existing_idx >= 0 else {}
+            record: dict[str, Any] = {
+                "id": plugin_id,
+                "name": name,
+                "category": category,
+                "source_kind": kind,
+                "region": region,
+                "summary": summary,
+                "author": author,
+                "version": version,
+                "accent": accent,
+                "badge": badge,
+                "tags": tags,
+                "verified": False,
+                "community_origin": origin_val,
+                "is_custom": True,
+                "zero_config": kind == "channel",
+                "default_enabled": kind == "channel",
+                "supports_quick_connect": kind == "jellyfin",
+                "home_url": home_url,
+                "search_url_template": search_tpl,
+                "preset_url": preset_url or home_url,
+                "preset_base_path": base_path,
+                "default_ports": [],
+                "preset_urls": validated_presets[:6],
+                "art_url": f"/api/appliance/cinema/channel-art/{plugin_id}",
+                "native_app_hints": [name.lower()],
+                "quick_links": [],
+                "created_at": prev.get("created_at") or now,
+                "updated_at": now,
+            }
+            if existing_idx >= 0:
+                items[existing_idx] = record
+            else:
+                items.insert(0, record)
+            if kind == "channel":
+                self._state.setdefault("plugins", {}).setdefault(plugin_id, True)
+            self._save()
+            return dict(record)
+
+    def delete_custom_plugin(self, plugin_id: str) -> bool:
+        with self._lock:
+            items = self._state.get("custom_plugins") or []
+            before = len(items)
+            self._state["custom_plugins"] = [it for it in items if it.get("id") != plugin_id]
+            if len(self._state["custom_plugins"]) == before:
+                return False
+            plugins = self._state.get("plugins") or {}
+            plugins.pop(plugin_id, None)
+            self._save()
+            return True
+
+    def get_actor_plugin_stars(self, actor_id: str) -> set[str]:
+        key = actor_id or "default"
+        with self._lock:
+            bucket = (self._state.get("plugin_stars") or {}).get(key) or []
+            return {str(pid) for pid in bucket if pid}
+
+    def get_plugin_star_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        with self._lock:
+            for pids in (self._state.get("plugin_stars") or {}).values():
+                for pid in set(pids or []):
+                    counts[str(pid)] = counts.get(str(pid), 0) + 1
+        return counts
+
+    def toggle_actor_plugin_star(self, actor_id: str, plugin_id: str) -> tuple[bool, int]:
+        key = actor_id or "default"
+        with self._lock:
+            stars = self._state.setdefault("plugin_stars", {})
+            bucket = [str(pid) for pid in (stars.get(key) or []) if pid]
+            if plugin_id in bucket:
+                bucket = [pid for pid in bucket if pid != plugin_id]
+                starred = False
+            else:
+                bucket.insert(0, plugin_id)
+                starred = True
+            stars[key] = bucket
+            self._save()
+            total = sum(1 for pids in stars.values() if plugin_id in (pids or []))
+            return starred, total
 
 
 # ---------------------------------------------------------------------------

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timezone
 import html
+import json
 import re
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+SHARE_CODE_PREFIX = "echo-cinema://v1/"
+_MAX_SHARE_PAYLOAD_BYTES = 16384
+_CREDENTIAL_FIELDS = frozenset({"password", "api_key", "token", "secret", "tmdb_api_key"})
 
 _SAMPLE_BASE = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample"
 
@@ -1019,11 +1025,101 @@ def get_plugin_definition(plugin_id: str) -> dict[str, Any] | None:
     return None
 
 
-def get_streaming_channels(plugin_states: dict[str, bool] | None = None) -> list[dict[str, Any]]:
-    """Return enabled official streaming platform channel definitions."""
+def _clean_tags(raw: Any, fallback: list[str] | None = None) -> list[str]:
+    if not isinstance(raw, list):
+        return list(fallback or [])
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if s and s not in out:
+            out.append(s[:18])
+        if len(out) >= 4:
+            break
+    return out
+
+
+def build_plugin_share_manifest(plugin: dict[str, Any]) -> dict[str, Any]:
+    """Build a credential-free portable manifest dictionary for sharing."""
+    preset_urls_clean: list[dict[str, str]] = []
+    for item in plugin.get("preset_urls") or []:
+        if isinstance(item, dict) and item.get("url"):
+            preset_urls_clean.append(
+                {
+                    "label": str(item.get("label") or item.get("url"))[:60],
+                    "url": str(item["url"])[:500],
+                }
+            )
+    return {
+        "schema": "echo.cinema.plugin/v1",
+        "name": str(plugin.get("name") or "自定义影视插件")[:80],
+        "source_kind": str(plugin.get("source_kind") or "channel"),
+        "category": str(plugin.get("category") or "streaming"),
+        "region": "global" if plugin.get("region") == "global" else "cn",
+        "summary": str(plugin.get("summary") or "")[:300],
+        "author": str(plugin.get("author") or "ECHO 社区创作者")[:48],
+        "version": str(plugin.get("version") or "1.0.0")[:24],
+        "accent": str(plugin.get("accent") or "#38bdf8")[:16],
+        "badge": str(plugin.get("badge") or "")[:24],
+        "tags": _clean_tags(plugin.get("tags")),
+        "home_url": str(plugin.get("home_url") or "")[:500],
+        "search_url_template": str(plugin.get("search_url_template") or "")[:500],
+        "preset_url": str(plugin.get("preset_url") or "")[:500],
+        "preset_base_path": str(plugin.get("preset_base_path") or "/")[:200],
+        "preset_urls": preset_urls_clean[:6],
+    }
+
+
+def encode_cinema_plugin_share_code(plugin: dict[str, Any]) -> str:
+    """Encode a portable credential-free plugin share code (echo-cinema://v1/...)."""
+    manifest = build_plugin_share_manifest(plugin)
+    raw_bytes = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw_bytes).decode("ascii").rstrip("=")
+    return f"{SHARE_CODE_PREFIX}{encoded}"
+
+
+def decode_cinema_plugin_package(raw: str | dict[str, Any]) -> dict[str, Any]:
+    """Decode an echo-cinema://v1/ share code or JSON/dict manifest and strip secrets."""
+    parsed_obj: Any
+    if isinstance(raw, dict):
+        parsed_obj = raw
+    else:
+        text = str(raw or "").strip()
+        if not text:
+            raise ValueError("分享码或插件包内容不能为空")
+        if len(text.encode("utf-8")) > _MAX_SHARE_PAYLOAD_BYTES:
+            raise ValueError("插件分享包体积超出 16KB 限制")
+        if text.startswith(SHARE_CODE_PREFIX):
+            b64_part = text[len(SHARE_CODE_PREFIX) :].strip()
+            if not b64_part:
+                raise ValueError("分享码缺少有效载荷")
+            padded = b64_part + ("=" * (-len(b64_part) % 4))
+            try:
+                decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+                parsed_obj = json.loads(decoded)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError("插件分享码损坏或无法解码") from exc
+        else:
+            try:
+                parsed_obj = json.loads(text)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError("无法识别的分享码或 JSON 格式") from exc
+
+    if not isinstance(parsed_obj, dict):
+        raise ValueError("插件包必须是合法 JSON 对象")
+
+    cleaned = {k: v for k, v in parsed_obj.items() if str(k).lower() not in _CREDENTIAL_FIELDS}
+    return cleaned
+
+
+def get_streaming_channels(
+    plugin_states: dict[str, bool] | None = None,
+    custom_plugins: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Return enabled built-in and custom streaming platform channel definitions."""
     states = plugin_states or {}
     channels: list[dict[str, Any]] = []
-    for entry in STREAMING_CHANNEL_PLUGINS:
+    combined = [*STREAMING_CHANNEL_PLUGINS, *(p for p in (custom_plugins or []) if p.get("source_kind") == "channel")]
+    for entry in combined:
         cid = entry["id"]
         if not bool(states.get(cid, entry.get("default_enabled", True))):
             continue
@@ -1032,11 +1128,11 @@ def get_streaming_channels(plugin_states: dict[str, bool] | None = None) -> list
                 "id": cid,
                 "name": entry["name"],
                 "region": entry.get("region", "cn"),
-                "summary": entry["summary"],
-                "home_url": entry["home_url"],
-                "search_url_template": entry["search_url_template"],
-                "accent": entry["accent"],
-                "badge": entry["badge"],
+                "summary": entry.get("summary") or "",
+                "home_url": entry.get("home_url") or "",
+                "search_url_template": entry.get("search_url_template") or entry.get("home_url") or "",
+                "accent": entry.get("accent") or "#38bdf8",
+                "badge": entry.get("badge") or "社区插件",
                 "art_url": f"/api/appliance/cinema/channel-art/{cid}",
                 "native_app_hints": list(entry.get("native_app_hints") or []),
                 "quick_links": list(entry.get("quick_links") or []),
@@ -1190,27 +1286,245 @@ _CHANNEL_ART_THEMES: dict[str, dict[str, str]] = {
         "accent": "#fa382f",
         "accent2": "#fbbf24",
     },
+    "open_cinema": {
+        "name": "Blender 开源影院",
+        "en": "OPEN 4K HDR",
+        "tag": "零配置内置 6 部开源大片",
+        "bg0": "#120a1f",
+        "bg1": "#2f1954",
+        "accent": "#a855f7",
+        "accent2": "#38bdf8",
+    },
+    "iptv_m3u": {
+        "name": "IPTV / M3U8",
+        "en": "LIVE M3U / HLS",
+        "tag": "Kodi PVR 兼容全球公开台",
+        "bg0": "#07131e",
+        "bg1": "#10324d",
+        "accent": "#38bdf8",
+        "accent2": "#22d3ee",
+    },
+    "stremio_addon": {
+        "name": "Stremio 插件",
+        "en": "STREMIO PROTOCOL",
+        "tag": "开放 manifest.json 扩展协议",
+        "bg0": "#130b29",
+        "bg1": "#361e6b",
+        "accent": "#8b5cf6",
+        "accent2": "#60a5fa",
+    },
+    "jellyfin": {
+        "name": "Jellyfin",
+        "en": "QUICK CONNECT 6-PIN",
+        "tag": "家庭开源影音库 · 扫码免输密码",
+        "bg0": "#0a0e24",
+        "bg1": "#1f2a66",
+        "accent": "#7c3aed",
+        "accent2": "#38bdf8",
+    },
+    "emby": {
+        "name": "Emby",
+        "en": "MEDIA SERVER",
+        "tag": "原盘直通 · 字幕与断点续播",
+        "bg0": "#061b12",
+        "bg1": "#0e4229",
+        "accent": "#22c55e",
+        "accent2": "#4ade80",
+    },
+    "plex": {
+        "name": "Plex",
+        "en": "PLEX / DLNA",
+        "tag": "家庭个人媒体库 :32400",
+        "bg0": "#1c1204",
+        "bg1": "#4f3209",
+        "accent": "#eab308",
+        "accent2": "#fbbf24",
+    },
+    "nas_media": {
+        "name": "家用 NAS 影院",
+        "en": "FNOS · SYNO · ZSPACE",
+        "tag": "飞牛 / 群晖 / 极空间 / 威联通",
+        "bg0": "#091524",
+        "bg1": "#163357",
+        "accent": "#3b82f6",
+        "accent2": "#60a5fa",
+    },
+    "alist": {
+        "name": "Alist / OpenList",
+        "en": "ALL-IN-ONE CLOUD",
+        "tag": "全网盘原画串流聚合网关",
+        "bg0": "#061724",
+        "bg1": "#0e3b5c",
+        "accent": "#0ea5e9",
+        "accent2": "#67e8f9",
+    },
+    "aliyun_pan": {
+        "name": "阿里云盘",
+        "en": "ALIYUN DRIVE",
+        "tag": "预填 /dav/阿里云盘 · 4K 直连",
+        "bg0": "#091026",
+        "bg1": "#1a2a66",
+        "accent": "#6366f1",
+        "accent2": "#818cf8",
+    },
+    "quark_pan": {
+        "name": "夸克网盘",
+        "en": "QUARK DRIVE",
+        "tag": "高码率原盘 · 大屏追剧精选",
+        "bg0": "#071226",
+        "bg1": "#103266",
+        "accent": "#2563eb",
+        "accent2": "#38bdf8",
+    },
+    "pan_115": {
+        "name": "115 网盘",
+        "en": "115 CLOUD",
+        "tag": "原盘直连 · 大容量家庭片库",
+        "bg0": "#071524",
+        "bg1": "#0f385c",
+        "accent": "#0284c7",
+        "accent2": "#7dd3fc",
+    },
+    "baidu_pan": {
+        "name": "百度网盘",
+        "en": "BAIDU NETDISK",
+        "tag": "预填 /dav/百度网盘 · 历史归档",
+        "bg0": "#091229",
+        "bg1": "#152b63",
+        "accent": "#3b82f6",
+        "accent2": "#93c5fd",
+    },
+    "pan_123": {
+        "name": "123 云盘",
+        "en": "123PAN DRIVE",
+        "tag": "高速无损 · 4K 蓝光原盘直看",
+        "bg0": "#071426",
+        "bg1": "#113561",
+        "accent": "#0ea5e9",
+        "accent2": "#38bdf8",
+    },
+    "pikpak": {
+        "name": "PikPak",
+        "en": "OVERSEAS CLOUD",
+        "tag": "海外热门片库 · 秒存原画串流",
+        "bg0": "#051924",
+        "bg1": "#0b415c",
+        "accent": "#06b6d4",
+        "accent2": "#67e8f9",
+    },
+    "google_drive": {
+        "name": "Google Drive",
+        "en": "OVERSEAS WEBDAV",
+        "tag": "海外个人片库 WebDAV 直连",
+        "bg0": "#071724",
+        "bg1": "#0f3b4a",
+        "accent": "#10b981",
+        "accent2": "#38bdf8",
+    },
+    "onedrive": {
+        "name": "OneDrive",
+        "en": "MICROSOFT CLOUD",
+        "tag": "海外 / 世纪互联个人云盘挂载",
+        "bg0": "#061226",
+        "bg1": "#0e2f66",
+        "accent": "#2563eb",
+        "accent2": "#60a5fa",
+    },
+    "webdav_nas": {
+        "name": "WebDAV",
+        "en": "NEXTCLOUD · OWNCLOUD",
+        "tag": "标准开放云盘挂载协议",
+        "bg0": "#0c1424",
+        "bg1": "#1e3357",
+        "accent": "#64748b",
+        "accent2": "#94a3b8",
+    },
+    "tvmaze_scraper": {
+        "name": "免 Key 智能刮削",
+        "en": "CINEMETA · BANGUMI",
+        "tag": "免申请 Key 自动补全高清真海报",
+        "bg0": "#061b1c",
+        "bg1": "#0d4547",
+        "accent": "#14b8a6",
+        "accent2": "#5eead4",
+    },
+    "tmdb_scraper": {
+        "name": "TMDB 中文刮削",
+        "en": "TMDB V3 & V4 BEARER",
+        "tag": "4K 剧照 · 完整演职员与中文简介",
+        "bg0": "#051a24",
+        "bg1": "#0b4259",
+        "accent": "#0ea5e9",
+        "accent2": "#2dd4bf",
+    },
 }
 
+_PLUGIN_COMMUNITY_META: dict[str, dict[str, Any]] = {
+    "open_cinema": {"author": "Blender Foundation", "version": "1.2.0", "tags": ["4K HDR", "免配置", "动画科幻"], "community_origin": "community"},
+    "iptv_m3u": {"author": "ECHO · iptv-org", "version": "2.0.0", "tags": ["直播", "M3U8", "海内外公开台"], "community_origin": "community"},
+    "stremio_addon": {"author": "Stremio Community", "version": "1.4.0", "tags": ["Addon", "Cinemeta", "海外片单"], "community_origin": "community"},
+    "jellyfin": {"author": "ECHO 官方", "version": "1.5.0", "tags": ["NAS", "6位码配对", "字幕"], "community_origin": "official"},
+    "emby": {"author": "ECHO 官方", "version": "1.5.0", "tags": ["NAS", "原盘直通", "断点续播"], "community_origin": "official"},
+    "plex": {"author": "ECHO 官方", "version": "1.1.0", "tags": ["NAS", "DLNA", ":32400"], "community_origin": "official"},
+    "nas_media": {"author": "ECHO · NAS 适配组", "version": "1.3.0", "tags": ["飞牛 fnOS", "群晖", "极空间"], "community_origin": "official"},
+    "alist": {"author": "Alist / OpenList 社区", "version": "2.2.0", "tags": ["全网盘聚合", "WebDAV", "NAS"], "community_origin": "community"},
+    "aliyun_pan": {"author": "ECHO 官方", "version": "1.2.0", "tags": ["阿里云盘", "4K 原盘"], "community_origin": "official"},
+    "quark_pan": {"author": "ECHO 官方", "version": "1.2.0", "tags": ["夸克网盘", "大屏追剧"], "community_origin": "official"},
+    "pan_115": {"author": "ECHO 官方", "version": "1.2.0", "tags": ["115 网盘", "原盘库"], "community_origin": "official"},
+    "baidu_pan": {"author": "ECHO 官方", "version": "1.1.0", "tags": ["百度网盘", "归档"], "community_origin": "official"},
+    "pan_123": {"author": "ECHO 官方", "version": "1.1.0", "tags": ["123 云盘", "不限速"], "community_origin": "official"},
+    "pikpak": {"author": "ECHO 海外扩展", "version": "1.2.0", "tags": ["海外云盘", "秒存原画"], "community_origin": "community"},
+    "google_drive": {"author": "ECHO 海外扩展", "version": "1.1.0", "tags": ["海外云盘", "Google"], "community_origin": "community"},
+    "onedrive": {"author": "ECHO 海外扩展", "version": "1.1.0", "tags": ["海外云盘", "微软云"], "community_origin": "community"},
+    "webdav_nas": {"author": "ECHO 官方", "version": "1.0.0", "tags": ["Nextcloud", "WebDAV"], "community_origin": "official"},
+    "tvmaze_scraper": {"author": "Cinemeta · Bangumi", "version": "2.0.0", "tags": ["免 Key", "全自动", "中剧/动漫"], "community_origin": "community"},
+    "tmdb_scraper": {"author": "TMDB 官方接口", "version": "2.1.0", "tags": ["v3/v4 Bearer", "中文高清", "可选"], "community_origin": "official"},
+}
 
-def render_channel_artwork_svg(channel_id: str) -> str | None:
-    """Render dark-glass brand SVG artwork for streaming channels and open protocols."""
-    theme = _CHANNEL_ART_THEMES.get(channel_id)
-    if not theme:
-        return None
+for _plugin_item in CINEMA_SOURCE_PLUGINS:
+    _pid = _plugin_item["id"]
+    _meta = _PLUGIN_COMMUNITY_META.get(_pid) or {}
+    _is_global = _plugin_item.get("region") == "global"
+    _plugin_item.setdefault("author", _meta.get("author") or ("ECHO 海外精选" if _is_global else "ECHO 官方认证"))
+    _plugin_item.setdefault("version", _meta.get("version") or "1.0.0")
+    _plugin_item.setdefault("verified", True)
+    _plugin_item.setdefault("community_origin", _meta.get("community_origin") or "official")
+    _plugin_item.setdefault("is_custom", False)
+    _plugin_item.setdefault("art_url", f"/api/appliance/cinema/channel-art/{_pid}")
+    if _pid in _CHANNEL_ART_THEMES:
+        _plugin_item.setdefault("accent", _CHANNEL_ART_THEMES[_pid]["accent"])
+    else:
+        _plugin_item.setdefault("accent", "#38bdf8")
+    if "tags" not in _plugin_item:
+        if _meta.get("tags"):
+            _plugin_item["tags"] = list(_meta["tags"])
+        else:
+            _default_tags = [str(_plugin_item.get("badge") or "正版剧场")]
+            _default_tags.append("海外大屏" if _is_global else "扫码持久登录")
+            _plugin_item["tags"] = _default_tags
+
+
+def _render_artwork_svg(
+    *,
+    name: str,
+    en: str,
+    tag: str,
+    bg0: str,
+    bg1: str,
+    acc: str,
+    acc2: str,
+) -> str:
     w, h = 640, 360
-    name = html.escape(theme["name"])
-    en = html.escape(theme["en"])
-    tag = html.escape(theme["tag"])
-    bg0, bg1 = theme["bg0"], theme["bg1"]
-    acc, acc2 = theme["accent"], theme["accent2"]
+    safe_name = html.escape(name)
+    safe_en = html.escape(en)
+    safe_tag = html.escape(tag)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
         f"<defs>"
         f'<linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">'
         f'<stop offset="0%" stop-color="{bg1}"/><stop offset="100%" stop-color="{bg0}"/></linearGradient>'
         f'<radialGradient id="cglow" cx="0.82" cy="0.28" r="0.62">'
-        f'<stop offset="0%" stop-color="{acc}" stop-opacity="0.42"/>'
+        f'<stop offset="0%" stop-color="{acc}" stop-opacity="0.45"/>'
         f'<stop offset="100%" stop-color="{bg0}" stop-opacity="0"/></radialGradient>'
         f"</defs>"
         f'<rect width="{w}" height="{h}" fill="url(#cbg)"/>'
@@ -1219,12 +1533,46 @@ def render_channel_artwork_svg(channel_id: str) -> str | None:
         f'<circle cx="525" cy="112" r="54" fill="{acc}" fill-opacity="0.16"/>'
         f'<polygon points="512,92 548,112 512,132" fill="{acc2}" fill-opacity="0.82"/>'
         f'<text x="44" y="132" fill="{acc2}" font-family="system-ui,Segoe UI,sans-serif" '
-        f'font-size="18" font-weight="700" letter-spacing="4">{en}</text>'
+        f'font-size="18" font-weight="700" letter-spacing="4">{safe_en}</text>'
         f'<text x="44" y="198" fill="#ffffff" font-family="system-ui,Microsoft YaHei,sans-serif" '
-        f'font-size="52" font-weight="800">{name}</text>'
-        f'<text x="44" y="252" fill="rgba(255,255,255,0.74)" font-family="system-ui,Microsoft YaHei,sans-serif" '
-        f'font-size="22" font-weight="600">{tag}</text>'
+        f'font-size="48" font-weight="800">{safe_name}</text>'
+        f'<text x="44" y="252" fill="rgba(255,255,255,0.76)" font-family="system-ui,Microsoft YaHei,sans-serif" '
+        f'font-size="22" font-weight="600">{safe_tag}</text>'
         f"</svg>"
+    )
+
+
+def render_channel_artwork_svg(channel_id: str) -> str | None:
+    """Render dark-glass brand SVG artwork for streaming channels, plugins, and open protocols."""
+    theme = _CHANNEL_ART_THEMES.get(channel_id)
+    if not theme:
+        return None
+    return _render_artwork_svg(
+        name=theme["name"],
+        en=theme["en"],
+        tag=theme["tag"],
+        bg0=theme["bg0"],
+        bg1=theme["bg1"],
+        acc=theme["accent"],
+        acc2=theme["accent2"],
+    )
+
+
+def render_custom_plugin_artwork_svg(plugin: dict[str, Any]) -> str:
+    """Render a matching dark-glass SVG cover for a custom or community-imported plugin."""
+    raw_accent = str(plugin.get("accent") or "#38bdf8").strip()
+    accent = raw_accent if re.match(r"^#[0-9a-fA-F]{6}$", raw_accent) else "#38bdf8"
+    kind = str(plugin.get("source_kind") or "channel").upper()
+    author = str(plugin.get("author") or "社区创作者").strip()
+    badge = str(plugin.get("badge") or plugin.get("category") or "自制插件").strip()
+    return _render_artwork_svg(
+        name=str(plugin.get("name") or "社区影视插件")[:22],
+        en=f"{kind} · COMMUNITY PLUGIN",
+        tag=f"@{author} · {badge}"[:34],
+        bg0="#090f1d",
+        bg1="#16223c",
+        acc=accent,
+        acc2=accent,
     )
 
 

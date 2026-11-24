@@ -33,9 +33,12 @@ from .open_protocols import (
 )
 from .parser import IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, convert_subtitle_to_webvtt
 from .plugins import (
+    decode_cinema_plugin_package,
+    encode_cinema_plugin_share_code,
     get_open_stream_url,
     get_plugin_definition,
     render_channel_artwork_svg,
+    render_custom_plugin_artwork_svg,
     render_open_cinema_artwork_svg,
 )
 from .service import CinemaLibraryService
@@ -168,6 +171,34 @@ class CinemaQuickConnectPollPayload(BaseModel):
     url: str = Field(..., min_length=1, max_length=500)
     secret: str = Field(..., min_length=1, max_length=500)
     name: str | None = None
+
+
+class CinemaCustomPluginPayload(BaseModel):
+    """Create or update a community/user-authored cinema plugin."""
+
+    id: str | None = None
+    name: str = Field(..., min_length=1, max_length=80)
+    source_kind: str = Field("channel", pattern="^(channel|iptv|stremio|webdav|emby|jellyfin)$")
+    region: str = Field("cn", pattern="^(cn|global)$")
+    summary: str = Field("", max_length=300)
+    author: str = Field("", max_length=48)
+    version: str = Field("1.0.0", max_length=24)
+    accent: str = Field("#38bdf8", max_length=16)
+    badge: str = Field("", max_length=24)
+    tags: list[str] = Field(default_factory=list)
+    home_url: str = Field("", max_length=500)
+    search_url_template: str = Field("", max_length=500)
+    preset_url: str = Field("", max_length=500)
+    preset_base_path: str = Field("/", max_length=200)
+    auto_connect: bool = True
+
+
+class CinemaPluginImportPayload(BaseModel):
+    """Import a shared cinema plugin via share code or JSON manifest."""
+
+    code: str | None = Field(None, max_length=20000)
+    manifest: dict[str, Any] | None = None
+    auto_connect: bool = True
 
 
 def _media_type_for_image(path: str) -> str:
@@ -764,8 +795,112 @@ def create_cinema_router(
 
     @router.get("/plugins")
     async def list_plugins(actor: str = Depends(require_auth)) -> dict[str, Any]:
-        _ = actor
-        return {"plugins": service.list_plugins_with_status()}
+        return {"plugins": service.list_plugins_with_status(actor_id=actor)}
+
+    @router.post("/plugins/custom")
+    async def save_custom_plugin(
+        body: CinemaCustomPluginPayload,
+        request: Request,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            payload = body.model_dump()
+            if payload.get("preset_url"):
+                payload["preset_url"] = _resolve_input_url(str(payload["preset_url"]), request)
+            saved = service.store.upsert_custom_plugin(
+                payload,
+                author_fallback=actor.split(":")[-1] or "社区创作者",
+                default_origin="custom",
+            )
+            if body.auto_connect and saved["source_kind"] in {"iptv", "stremio", "webdav", "emby", "jellyfin"} and saved.get("preset_url"):
+                target_url = _resolve_input_url(str(saved["preset_url"]), request)
+                service.store.upsert_source(
+                    {
+                        "name": saved["name"],
+                        "kind": saved["source_kind"],
+                        "url": target_url,
+                        "base_path": saved.get("preset_base_path") or "/",
+                        "enabled": True,
+                    }
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "plugin": saved,
+            "share_code": encode_cinema_plugin_share_code(saved),
+            "plugins": service.list_plugins_with_status(actor_id=actor),
+            "channels": service.list_enabled_channels(),
+        }
+
+    @router.post("/plugins/import")
+    async def import_custom_plugin(
+        body: CinemaPluginImportPayload,
+        request: Request,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        raw_pkg: str | dict[str, Any] = body.manifest if body.manifest is not None else (body.code or "")
+        try:
+            decoded = decode_cinema_plugin_package(raw_pkg)
+            if decoded.get("preset_url"):
+                decoded["preset_url"] = _resolve_input_url(str(decoded["preset_url"]), request)
+            saved = service.store.upsert_custom_plugin(
+                decoded,
+                author_fallback=actor.split(":")[-1] or "社区导入",
+                default_origin="community",
+            )
+            if body.auto_connect and saved["source_kind"] in {"iptv", "stremio", "webdav", "emby", "jellyfin"} and saved.get("preset_url"):
+                target_url = _resolve_input_url(str(saved["preset_url"]), request)
+                service.store.upsert_source(
+                    {
+                        "name": saved["name"],
+                        "kind": saved["source_kind"],
+                        "url": target_url,
+                        "base_path": saved.get("preset_base_path") or "/",
+                        "enabled": True,
+                    }
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "plugin": saved,
+            "share_code": encode_cinema_plugin_share_code(saved),
+            "plugins": service.list_plugins_with_status(actor_id=actor),
+            "channels": service.list_enabled_channels(),
+        }
+
+    @router.delete("/plugins/custom/{plugin_id}")
+    async def delete_custom_plugin(
+        plugin_id: str,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        if not service.store.delete_custom_plugin(plugin_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="自定义插件不存在")
+        return {
+            "ok": True,
+            "deleted": plugin_id,
+            "plugins": service.list_plugins_with_status(actor_id=actor),
+            "channels": service.list_enabled_channels(),
+        }
+
+    @router.post("/plugins/{plugin_id}/star")
+    async def toggle_plugin_star(
+        plugin_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        definition = get_plugin_definition(plugin_id) or service.store.get_custom_plugin(plugin_id)
+        if not definition:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院插件")
+        starred, star_count = service.store.toggle_actor_plugin_star(actor, plugin_id)
+        return {
+            "ok": True,
+            "plugin_id": plugin_id,
+            "starred": starred,
+            "star_count": star_count,
+        }
 
     @router.post("/plugins/{plugin_id}/toggle")
     async def toggle_plugin(
@@ -774,8 +909,7 @@ def create_cinema_router(
         request: Request,
         actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
-        _ = actor
-        definition = get_plugin_definition(plugin_id)
+        definition = get_plugin_definition(plugin_id) or service.store.get_custom_plugin(plugin_id)
         if not definition:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院来源插件")
 
@@ -784,7 +918,7 @@ def create_cinema_router(
             service.store.set_plugin_enabled(plugin_id, body.enabled)
             return {
                 "ok": True,
-                "plugins": service.list_plugins_with_status(),
+                "plugins": service.list_plugins_with_status(actor_id=actor),
                 "channels": service.list_enabled_channels(),
             }
 
@@ -818,11 +952,11 @@ def create_cinema_router(
             return {
                 "ok": True,
                 "source": saved,
-                "plugins": service.list_plugins_with_status(),
+                "plugins": service.list_plugins_with_status(actor_id=actor),
             }
 
         service.store.set_plugin_enabled(plugin_id, body.enabled)
-        return {"ok": True, "plugins": service.list_plugins_with_status()}
+        return {"ok": True, "plugins": service.list_plugins_with_status(actor_id=actor)}
 
     @router.post("/quick-connect/initiate")
     async def initiate_quick_connect(
@@ -961,6 +1095,10 @@ def create_cinema_router(
     ) -> Response:
         _ = actor
         svg = render_channel_artwork_svg(channel_id)
+        if not svg:
+            custom_plugin = service.store.get_custom_plugin(channel_id)
+            if custom_plugin:
+                svg = render_custom_plugin_artwork_svg(custom_plugin)
         if not svg:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的流媒体频道封面")
         return Response(
