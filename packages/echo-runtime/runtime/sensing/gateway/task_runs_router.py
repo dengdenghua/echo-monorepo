@@ -59,6 +59,20 @@ class TaskTakeoverRequest(BaseModel):
 
 
 _MAX_START_PROMPT_CHARS = 8000
+_MAX_START_ATTACHMENTS = 4
+_MAX_START_ATTACHMENT_DATA_URL_CHARS = 2_900_000
+_ALLOWED_START_ATTACHMENT_KEYS = frozenset({
+    "filename",
+    "name",
+    "mime_type",
+    "mediaType",
+    "media_type",
+    "path",
+    "url",
+    "data_url",
+    "dataUrl",
+    "artifact_url",
+})
 
 
 class TaskStartRequest(BaseModel):
@@ -72,6 +86,7 @@ class TaskStartRequest(BaseModel):
     permission_mode: Literal["default", "acceptEdits", "bypassPermissions", "plan"] = "default"
     network_access: Literal["deny", "common", "full"] = "deny"
     prompt: str = Field(min_length=1, max_length=_MAX_START_PROMPT_CHARS)
+    attachments: list[dict[str, Any]] | None = Field(default=None, max_length=_MAX_START_ATTACHMENTS)
     agent_id: str | None = Field(
         default=None,
         alias="agentId",
@@ -83,6 +98,41 @@ class TaskStartRequest(BaseModel):
     @classmethod
     def _normalize_prompt(cls, value: Any) -> str:
         return str(value or "").strip()
+
+    @field_validator("attachments")
+    @classmethod
+    def _validate_attachments(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+        if value is None:
+            return None
+        cleaned: list[dict[str, Any]] = []
+        for raw_item in value[:_MAX_START_ATTACHMENTS]:
+            if not isinstance(raw_item, dict):
+                raise ValueError("each attachment must be an object")
+            item: dict[str, Any] = {}
+            for key in _ALLOWED_START_ATTACHMENT_KEYS:
+                if key not in raw_item or raw_item[key] is None:
+                    continue
+                val = str(raw_item[key]).strip()
+                if not val:
+                    continue
+                if key in {"data_url", "dataUrl"}:
+                    lowered = val.lower()
+                    if not (
+                        lowered.startswith("data:image/jpeg;")
+                        or lowered.startswith("data:image/jpg;")
+                        or lowered.startswith("data:image/png;")
+                        or lowered.startswith("data:image/webp;")
+                        or lowered.startswith("data:image/gif;")
+                    ):
+                        raise ValueError("attachment data_url must be a raster data:image/* URI")
+                    if len(val) > _MAX_START_ATTACHMENT_DATA_URL_CHARS:
+                        raise ValueError("attachment image exceeds size limit")
+                elif len(val) > 2048:
+                    raise ValueError(f"attachment field {key!r} exceeds maximum length")
+                item[key] = val
+            if item:
+                cleaned.append(item)
+        return cleaned or None
 
 
 class TaskResumeExecutionRequest(BaseModel):
@@ -789,12 +839,19 @@ def create_task_runs_router(
             tenant_id=_tenant_id(actor),
             started=started,
         )
+        user_input_block: dict[str, Any] = {
+            "type": "text",
+            "text": body.prompt,
+            "metadata": {"context": context},
+        }
+        if body.attachments:
+            user_input_block["attachments"] = body.attachments
         params = {
             "threadId": thread_id,
             "executionEngine": body.execution_engine,
             **({"model": body.model} if body.model else {}),
             "userItemId": user_item_id,
-            "input": [{"type": "text", "text": body.prompt, "metadata": {"context": context}}],
+            "input": [user_input_block],
             "approvalPolicy": "never" if full_access else "on-request",
             "sandboxPolicy": {
                 "type": "dangerFullAccess" if full_access else "workspaceWrite",
