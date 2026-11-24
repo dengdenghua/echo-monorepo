@@ -153,6 +153,16 @@ const api = {
     setBluetoothEnabled: invoke("controls:setBluetoothEnabled"),
     setAudioVolume: invoke("controls:setAudioVolume"),
     setDisplayBrightness: invoke("controls:setDisplayBrightness"),
+    listAudioSinks: invoke("controls:listAudioSinks"),
+    setDefaultAudioSink: invoke("controls:setDefaultAudioSink"),
+    sendCecAction: invoke("controls:sendCecAction"),
+  },
+
+  nativePlayer: {
+    getCapabilities: invoke("nativePlayer:getCapabilities"),
+    launch: invoke("nativePlayer:launch"),
+    command: invoke("nativePlayer:command"),
+    stop: invoke("nativePlayer:stop"),
   },
 
   notifications: {

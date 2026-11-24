@@ -158,6 +158,7 @@ export interface SystemControlState {
   };
   audio: { available: boolean; volume: number | null; muted: boolean | null };
   display: { available: boolean; brightness: number | null };
+  cec?: { available: boolean };
   battery: {
     available: boolean;
     present: boolean;
@@ -579,6 +580,63 @@ export interface EchoElectronAPI {
     setDisplayBrightness: (
       percentage: number,
     ) => Promise<{ ok: boolean; error?: string }>;
+    listAudioSinks?: () => Promise<{
+      ok: boolean;
+      sinks: Array<{ id: number; name: string; isDefault: boolean }>;
+      error?: string;
+    }>;
+    setDefaultAudioSink?: (
+      sinkId: number,
+    ) => Promise<{ ok: boolean; sinkId?: number; error?: string }>;
+    sendCecAction?: (
+      action:
+        | "power_on"
+        | "standby"
+        | "active_source"
+        | "volume_up"
+        | "volume_down"
+        | "mute",
+    ) => Promise<{ ok: boolean; action?: string; error?: string }>;
+  };
+
+  nativePlayer?: {
+    getCapabilities: () => Promise<{
+      available: boolean;
+      binaryPath: string | null;
+      backend: string | null;
+      features: {
+        hdrPassthrough: boolean;
+        audioPassthrough: boolean;
+        assSubtitles: boolean;
+      };
+    }>;
+    launch: (options: {
+      mediaId?: string;
+      title?: string;
+      url: string;
+      startSeconds?: number;
+      subtitleUrls?: string[];
+      hdrPassthrough?: boolean;
+      audioPassthrough?: boolean;
+    }) => Promise<{
+      ok: boolean;
+      pid?: number | null;
+      mediaId?: string;
+      running?: boolean;
+      error?: string;
+    }>;
+    command: (
+      action:
+        | "pause"
+        | "resume"
+        | "toggle_pause"
+        | "seek"
+        | "mute"
+        | "cycle_sub"
+        | "quit",
+      value?: number,
+    ) => Promise<{ ok: boolean; error?: string }>;
+    stop: () => Promise<{ ok: boolean; stopped?: boolean }>;
   };
 
   notifications?: {

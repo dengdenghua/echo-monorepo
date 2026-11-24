@@ -15,6 +15,15 @@ const TOOL_CANDIDATES = Object.freeze({
   bluetoothctl: ["/usr/bin/bluetoothctl", "/bin/bluetoothctl"],
   wpctl: ["/usr/bin/wpctl", "/bin/wpctl"],
   brightnessctl: ["/usr/bin/brightnessctl", "/bin/brightnessctl"],
+  cecClient: ["/usr/bin/cec-client", "/bin/cec-client"],
+});
+const CEC_COMMANDS = Object.freeze({
+  power_on: "on 0",
+  standby: "standby 0",
+  active_source: "as",
+  volume_up: "volup",
+  volume_down: "voldown",
+  mute: "mute",
 });
 const DEFAULT_POWER_SUPPLY_ROOT = "/sys/class/power_supply";
 
@@ -45,6 +54,7 @@ function getSystemControlCapabilities({
     bluetooth: sessionShell && Boolean(tools.bluetoothctl),
     audio: sessionShell && Boolean(tools.wpctl),
     display: sessionShell && Boolean(tools.brightnessctl),
+    cec: sessionShell && Boolean(tools.cecClient),
     battery: sessionShell && existsSync(powerSupplyRoot),
     reason: !sessionShell
       ? "hardware controls require the native Linux session shell"
@@ -270,6 +280,7 @@ function emptySystemControlState(capabilities) {
     },
     audio: { available: capabilities.audio, volume: null, muted: null },
     display: { available: capabilities.display, brightness: null },
+    cec: { available: Boolean(capabilities.cec) },
     battery: {
       available: capabilities.battery,
       present: false,
@@ -297,6 +308,7 @@ async function getSystemControlState(options = {}) {
     bluetooth,
     audio,
     display,
+    cec: { available: capabilities.cec },
     battery: readBatteryState(options),
   };
 }
@@ -416,16 +428,112 @@ async function setDisplayBrightness(percentage, options = {}) {
     : { ok: false, error: result.stderr };
 }
 
+function parseWpctlAudioSinks(stdout) {
+  const sinks = [];
+  let inAudio = false;
+  let inSinks = false;
+  for (const rawLine of String(stdout || "").split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (/^(Audio|Video|Settings)\b/i.test(trimmed)) {
+      inAudio = /^Audio\b/i.test(trimmed);
+      inSinks = false;
+      continue;
+    }
+    if (!inAudio) continue;
+    if (/^[├└│─\s]*Sinks:/i.test(rawLine)) {
+      inSinks = true;
+      continue;
+    }
+    if (inSinks && /^[├└│─\s]*(?:Sink endpoints|Sources|Source endpoints|Filters|Streams):/i.test(rawLine)) {
+      inSinks = false;
+      continue;
+    }
+    if (!inSinks) continue;
+    const cleanedLine = rawLine.replace(/\s+\[vol:[^\]]*\]\s*$/i, "");
+    const match = cleanedLine.match(/^\s*[│|\s]*(\*?)\s*(\d+)\.\s+(.+?)\s*$/);
+    if (!match) continue;
+    const id = Number.parseInt(match[2], 10);
+    const name = match[3].trim();
+    if (Number.isInteger(id) && id > 0 && name) {
+      sinks.push({ id, name, isDefault: match[1] === "*" });
+    }
+  }
+  return sinks;
+}
+
+async function listAudioSinks(options = {}) {
+  const selected = nativeTool(options, "wpctl");
+  if (!selected.executable) {
+    return { ok: false, sinks: [], error: selected.error };
+  }
+  const result = await runTool(selected.executable, ["status"], options.execFileImpl);
+  if (!result.ok) {
+    return { ok: false, sinks: [], error: result.stderr };
+  }
+  return { ok: true, sinks: parseWpctlAudioSinks(result.stdout) };
+}
+
+async function setDefaultAudioSink(sinkId, options = {}) {
+  if (!Number.isInteger(sinkId) || sinkId <= 0 || sinkId > 999999) {
+    return { ok: false, error: "invalid audio sink id" };
+  }
+  const selected = nativeTool(options, "wpctl");
+  if (!selected.executable) return { ok: false, error: selected.error };
+  const result = await runTool(
+    selected.executable,
+    ["set-default", String(sinkId)],
+    options.execFileImpl,
+  );
+  if (!result.ok) return { ok: false, error: result.stderr };
+  return { ok: true, sinkId };
+}
+
+async function sendCecAction(action, options = {}) {
+  if (!Object.prototype.hasOwnProperty.call(CEC_COMMANDS, action)) {
+    return { ok: false, error: `unsupported CEC action: ${String(action)}` };
+  }
+  const selected = nativeTool(options, "cecClient");
+  if (!selected.executable) return { ok: false, error: selected.error };
+  const cecCommand = CEC_COMMANDS[action];
+  const execFileImpl = options.execFileImpl || execFile;
+  return new Promise((resolve) => {
+    const child = execFileImpl(
+      selected.executable,
+      ["-s", "-d", "1"],
+      { timeout: 5_000, windowsHide: true, maxBuffer: 64 * 1024 },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ ok: true, action, command: cecCommand, stdout: String(stdout || "") });
+          return;
+        }
+        resolve({
+          ok: false,
+          action,
+          error: boundedError(stderr || error.message || error),
+        });
+      },
+    );
+    if (child && child.stdin && typeof child.stdin.end === "function") {
+      child.stdin.end(`${cecCommand}\n`);
+    }
+  });
+}
+
 module.exports = {
+  CEC_COMMANDS,
   TOOL_CANDIDATES,
   formatSystemControlsReadyMarker,
   getSystemControlCapabilities,
   getSystemControlState,
+  listAudioSinks,
   parseNmcliTerseLine,
+  parseWpctlAudioSinks,
   readBatteryState,
   resolveSystemControlTools,
+  sendCecAction,
   setAudioVolume,
   setBluetoothEnabled,
+  setDefaultAudioSink,
   setDisplayBrightness,
   setWifiEnabled,
 };

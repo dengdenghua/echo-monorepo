@@ -103,6 +103,8 @@ const systemShell = require("./system-shell.cjs");
 const systemActions = require("./system-actions.cjs");
 const systemUpdate = require("./system-update.cjs");
 const systemControls = require("./system-controls.cjs");
+const { createNativePlayerController } = require("./native-player.cjs");
+const nativePlayer = createNativePlayerController();
 const systemNotifications = require("./system-notifications.cjs");
 const agentService = require("./agent-service.cjs");
 const nativeWindows = require("./native-windows.cjs");
@@ -1492,6 +1494,21 @@ function registerIpc() {
       nativeShell: NATIVE_SHELL,
     }),
   );
+  handle("controls:listAudioSinks", () =>
+    systemControls.listAudioSinks({ nativeShell: NATIVE_SHELL }),
+  );
+  handle("controls:setDefaultAudioSink", (sinkId) =>
+    systemControls.setDefaultAudioSink(sinkId, { nativeShell: NATIVE_SHELL }),
+  );
+  handle("controls:sendCecAction", (action) =>
+    systemControls.sendCecAction(action, { nativeShell: NATIVE_SHELL }),
+  );
+  handle("nativePlayer:getCapabilities", () => nativePlayer.getCapabilities());
+  handle("nativePlayer:launch", (options) => nativePlayer.launch(options));
+  handle("nativePlayer:command", (action, value) =>
+    nativePlayer.command(action, value),
+  );
+  handle("nativePlayer:stop", () => nativePlayer.stop());
 
   // org.freedesktop.Notifications is owned by the supervised Echo session
   // daemon. The renderer sees only bounded JSON over its private 0600 socket.
@@ -2526,6 +2543,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("before-quit", (event) => {
+    nativePlayer.stop();
     desktopCompanion?.shutdown();
     petSidecar.shutdown();
     automationFeedback?.stop();

@@ -6,13 +6,18 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const {
+  CEC_COMMANDS,
   formatSystemControlsReadyMarker,
   getSystemControlCapabilities,
   getSystemControlState,
+  listAudioSinks,
   parseNmcliTerseLine,
+  parseWpctlAudioSinks,
   readBatteryState,
+  sendCecAction,
   setAudioVolume,
   setBluetoothEnabled,
+  setDefaultAudioSink,
   setDisplayBrightness,
   setWifiEnabled,
 } = require("./system-controls.cjs");
@@ -22,6 +27,7 @@ const TOOLS = {
   bluetoothctl: "/usr/bin/bluetoothctl",
   wpctl: "/usr/bin/wpctl",
   brightnessctl: "/usr/bin/brightnessctl",
+  cecClient: "/usr/bin/cec-client",
 };
 
 let passed = 0;
@@ -202,6 +208,55 @@ function fakeExec(responses, calls) {
       formatSystemControlsReadyMarker({ nativeShell: false }),
       null,
     );
+  });
+
+  await test("parses PipeWire audio sinks, switches default sink, and dispatches whitelisted CEC commands", async () => {
+    const wpctlSample = [
+      "PipeWire 'pipewire-0' [1.0.0]",
+      "Audio",
+      " ├─ Devices:",
+      " ├─ Sinks:",
+      " │  *   46. Built-in Audio Analog Stereo         [vol: 0.42]",
+      " │      52. HDMI / DisplayPort Soundbar         [vol: 0.80]",
+      " ├─ Sink endpoints:",
+      " └─ Sources:",
+    ].join("\n");
+    const parsed = parseWpctlAudioSinks(wpctlSample);
+    assert.deepStrictEqual(parsed, [
+      { id: 46, name: "Built-in Audio Analog Stereo", isDefault: true },
+      { id: 52, name: "HDMI / DisplayPort Soundbar", isDefault: false },
+    ]);
+
+    const calls = [];
+    const execFileImpl = fakeExec(
+      {
+        "wpctl status": { stdout: wpctlSample },
+        "wpctl set-default 52": { stdout: "" },
+        "cec-client -s -d 1": { stdout: "OK" },
+      },
+      calls,
+    );
+    const opts = {
+      platform: "linux",
+      nativeShell: true,
+      tools: TOOLS,
+      execFileImpl,
+    };
+    const listed = await listAudioSinks(opts);
+    assert.strictEqual(listed.ok, true);
+    assert.strictEqual(listed.sinks.length, 2);
+
+    const switched = await setDefaultAudioSink(52, opts);
+    assert.deepStrictEqual(switched, { ok: true, sinkId: 52 });
+    const badSink = await setDefaultAudioSink(-1, opts);
+    assert.strictEqual(badSink.ok, false);
+
+    assert.strictEqual(CEC_COMMANDS.power_on, "on 0");
+    const cecOk = await sendCecAction("power_on", opts);
+    assert.strictEqual(cecOk.ok, true);
+    assert.strictEqual(cecOk.command, "on 0");
+    const cecBad = await sendCecAction("arbitrary; rm -rf /", opts);
+    assert.strictEqual(cecBad.ok, false);
   });
 
   console.log(`\nEcho OS native hardware controls: ${passed} passed`);
