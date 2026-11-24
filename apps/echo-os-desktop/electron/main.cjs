@@ -1508,6 +1508,8 @@ function registerIpc() {
   handle("nativePlayer:command", (action, value) =>
     nativePlayer.command(action, value),
   );
+  handle("nativePlayer:getStatus", () => nativePlayer.getStatus());
+  handle("nativePlayer:screenshot", () => nativePlayer.screenshot());
   handle("nativePlayer:stop", () => nativePlayer.stop());
 
   // org.freedesktop.Notifications is owned by the supervised Echo session

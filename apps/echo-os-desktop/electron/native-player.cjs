@@ -28,7 +28,17 @@ const ALLOWED_IPC_ACTIONS = new Set([
   "seek",
   "mute",
   "cycle_sub",
+  "cycle_audio",
+  "sub_delay_delta",
+  "screenshot",
   "quit",
+]);
+
+const ALLOWED_LOOPBACK_HEADERS = new Set([
+  "authorization",
+  "cookie",
+  "user-agent",
+  "referer",
 ]);
 
 function resolveMpvBinary({
@@ -81,6 +91,43 @@ function validateMediaTarget(rawTarget) {
   throw new Error("media target must be an http(s) URL or absolute path");
 }
 
+function isLoopbackMediaUrl(rawTarget) {
+  try {
+    const parsed = new URL(String(rawTarget || ""));
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeHttpHeaders(rawHeaders, target) {
+  if (!rawHeaders || typeof rawHeaders !== "object") return [];
+  const entries = Object.entries(rawHeaders).filter(
+    ([, val]) => typeof val === "string" && val.trim().length > 0,
+  );
+  if (entries.length === 0) return [];
+  if (!isLoopbackMediaUrl(target)) {
+    throw new Error("httpHeaders are only permitted for loopback streams");
+  }
+  const out = [];
+  for (const [rawKey, rawVal] of entries.slice(0, 6)) {
+    const key = String(rawKey).trim();
+    const val = String(rawVal).trim();
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(key) || !ALLOWED_LOOPBACK_HEADERS.has(key.toLowerCase())) {
+      throw new Error(`unsupported header name: ${key}`);
+    }
+    if (/[\x00\r\n,]/.test(val) || val.length > 2048) {
+      throw new Error(`invalid header value for ${key}`);
+    }
+    out.push(`${key}: ${val}`);
+  }
+  return out;
+}
+
 function sanitizeTitle(rawTitle) {
   return String(rawTitle || "")
     .replace(/[\x00-\x1f\x7f]/g, " ")
@@ -107,6 +154,11 @@ function buildMpvArgs(options = {}, ipcPath = null) {
   }
   if (options.hdrPassthrough) {
     args.push("--target-colorspace-hint=yes");
+  }
+
+  const headerFields = sanitizeHttpHeaders(options.httpHeaders, target);
+  if (headerFields.length > 0) {
+    args.push(`--http-header-fields=${headerFields.join(",")}`);
   }
 
   const subs = Array.isArray(options.subtitleUrls) ? options.subtitleUrls.slice(0, 4) : [];
@@ -148,14 +200,106 @@ function defaultIpcPath(platform = process.platform) {
 
 function createNativePlayerController(deps = {}) {
   const spawnImpl = deps.spawnImpl || spawn;
+  const netImpl = deps.netImpl || net;
   let active = null;
+  let pollTimer = null;
+  let nextRequestId = 1;
+  let lastState = {
+    mediaId: "",
+    running: false,
+    position: 0,
+    duration: 0,
+    paused: false,
+  };
+
+  function sendIpcCommand(ipcTarget, commandArray, { waitResponse = false } = {}) {
+    const requestId = nextRequestId++;
+    const payload = { command: commandArray, request_id: requestId };
+    return new Promise((resolve) => {
+      const socket = netImpl.createConnection(ipcTarget);
+      let settled = false;
+      let buffer = "";
+      const done = (result) => {
+        if (settled) return;
+        settled = true;
+        try {
+          socket.destroy();
+        } catch {
+          /* ignore */
+        }
+        resolve(result);
+      };
+      socket.setTimeout(1500, () => done({ ok: false, error: "player IPC timeout" }));
+      socket.on("error", (err) => done({ ok: false, error: String(err.message || err) }));
+      if (waitResponse) {
+        socket.on("data", (chunk) => {
+          buffer += chunk.toString("utf8");
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const parsed = JSON.parse(trimmed);
+              if (parsed && parsed.request_id === requestId) {
+                const ok = parsed.error === "success" || parsed.error == null;
+                done({
+                  ok,
+                  data: parsed.data,
+                  ...(ok ? {} : { error: String(parsed.error || "mpv error") }),
+                });
+                return;
+              }
+            } catch {
+              /* ignore malformed/partial IPC event line */
+            }
+          }
+        });
+      }
+      socket.on("connect", () => {
+        socket.write(`${JSON.stringify(payload)}\n`, () => {
+          if (!waitResponse) done({ ok: true });
+        });
+      });
+    });
+  }
+
+  async function refreshStatusFromIpc() {
+    if (!active) return;
+    const ipcTarget = active.ipcPath;
+    const [posRes, durRes, pauseRes] = await Promise.all([
+      sendIpcCommand(ipcTarget, ["get_property", "time-pos"], { waitResponse: true }),
+      sendIpcCommand(ipcTarget, ["get_property", "duration"], { waitResponse: true }),
+      sendIpcCommand(ipcTarget, ["get_property", "pause"], { waitResponse: true }),
+    ]);
+    if (!active) return;
+    if (posRes.ok && typeof posRes.data === "number" && Number.isFinite(posRes.data)) {
+      lastState.position = Math.max(0, posRes.data);
+    }
+    if (durRes.ok && typeof durRes.data === "number" && Number.isFinite(durRes.data)) {
+      lastState.duration = Math.max(0, durRes.data);
+    }
+    if (pauseRes.ok && typeof pauseRes.data === "boolean") {
+      lastState.paused = pauseRes.data;
+    }
+  }
+
+  function clearPolling() {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
 
   function stop() {
+    clearPolling();
     if (!active) {
+      lastState.running = false;
       return { ok: true, stopped: false };
     }
     const { child, ipcPath } = active;
     active = null;
+    lastState.running = false;
     try {
       child.kill();
     } catch {
@@ -197,24 +341,94 @@ function createNativePlayerController(deps = {}) {
       stdio: "ignore",
       windowsHide: false,
     });
+    const mediaId = String(options.mediaId || "");
     active = {
       child,
       ipcPath,
-      mediaId: String(options.mediaId || ""),
+      mediaId,
     };
+    lastState = {
+      mediaId,
+      running: true,
+      position: Number.isFinite(Number(options.startSeconds)) ? Math.max(0, Number(options.startSeconds)) : 0,
+      duration: 0,
+      paused: false,
+    };
+    if (deps.enableStatusPolling !== false) {
+      pollTimer = setInterval(() => {
+        void refreshStatusFromIpc().catch(() => {});
+      }, 2000);
+      if (typeof pollTimer.unref === "function") {
+        pollTimer.unref();
+      }
+    }
     if (typeof child.on === "function") {
       child.on("exit", () => {
         if (active && active.child === child) {
+          clearPolling();
           active = null;
+          lastState.running = false;
         }
       });
     }
     return {
       ok: true,
       pid: child.pid ?? null,
-      mediaId: active.mediaId,
+      mediaId,
       running: true,
     };
+  }
+
+  async function getStatus() {
+    if (active) {
+      await refreshStatusFromIpc().catch(() => {});
+    }
+    return {
+      running: Boolean(active),
+      mediaId: lastState.mediaId,
+      position: lastState.position,
+      duration: lastState.duration,
+      paused: lastState.paused,
+    };
+  }
+
+  async function screenshot() {
+    if (!active) {
+      return { ok: false, error: "no active native player session" };
+    }
+    const shotPath = path.join(os.tmpdir(), `echo-mpv-shot-${process.pid}-${Date.now()}.jpg`);
+    try {
+      const res = await sendIpcCommand(
+        active.ipcPath,
+        ["screenshot-to-file", shotPath, "video"],
+        { waitResponse: true },
+      );
+      if (!res.ok) {
+        return { ok: false, error: res.error || "screenshot failed" };
+      }
+      if (!fs.existsSync(shotPath)) {
+        return { ok: false, error: "screenshot output missing" };
+      }
+      const bytes = fs.readFileSync(shotPath);
+      if (!bytes.length || bytes.length > 2 * 1024 * 1024) {
+        return { ok: false, error: "screenshot size out of bounds" };
+      }
+      return {
+        ok: true,
+        dataUrl: `data:image/jpeg;base64,${bytes.toString("base64")}`,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error && error.message ? String(error.message) : "screenshot read failed",
+      };
+    } finally {
+      try {
+        if (fs.existsSync(shotPath)) fs.unlinkSync(shotPath);
+      } catch {
+        /* ignore cleanup error */
+      }
+    }
   }
 
   async function command(action, value) {
@@ -227,47 +441,40 @@ function createNativePlayerController(deps = {}) {
     if (action === "quit") {
       return stop();
     }
+    if (action === "screenshot") {
+      return screenshot();
+    }
 
-    let payload;
-    if (action === "pause") payload = { command: ["set_property", "pause", true] };
-    else if (action === "resume") payload = { command: ["set_property", "pause", false] };
-    else if (action === "toggle_pause") payload = { command: ["cycle", "pause"] };
-    else if (action === "mute") payload = { command: ["cycle", "mute"] };
-    else if (action === "cycle_sub") payload = { command: ["cycle", "sub"] };
-    else if (action === "seek") {
+    let cmdArray;
+    if (action === "pause") cmdArray = ["set_property", "pause", true];
+    else if (action === "resume") cmdArray = ["set_property", "pause", false];
+    else if (action === "toggle_pause") cmdArray = ["cycle", "pause"];
+    else if (action === "mute") cmdArray = ["cycle", "mute"];
+    else if (action === "cycle_sub") cmdArray = ["cycle", "sub"];
+    else if (action === "cycle_audio") cmdArray = ["cycle", "audio"];
+    else if (action === "sub_delay_delta") {
+      const delta = Number(value);
+      if (!Number.isFinite(delta) || Math.abs(delta) > 30) {
+        return { ok: false, error: "invalid subtitle delay delta" };
+      }
+      cmdArray = ["add", "sub-delay", delta];
+    } else if (action === "seek") {
       const offset = Number(value);
       if (!Number.isFinite(offset) || Math.abs(offset) > 86_400) {
         return { ok: false, error: "invalid seek offset" };
       }
-      payload = { command: ["seek", offset, "relative"] };
+      cmdArray = ["seek", offset, "relative"];
     }
 
-    const ipcTarget = active.ipcPath;
-    return new Promise((resolve) => {
-      const socket = net.createConnection(ipcTarget);
-      let settled = false;
-      const done = (result) => {
-        if (settled) return;
-        settled = true;
-        try {
-          socket.destroy();
-        } catch {
-          /* ignore */
-        }
-        resolve(result);
-      };
-      socket.setTimeout(1500, () => done({ ok: false, error: "player IPC timeout" }));
-      socket.on("error", (err) => done({ ok: false, error: String(err.message || err) }));
-      socket.on("connect", () => {
-        socket.write(`${JSON.stringify(payload)}\n`, () => done({ ok: true }));
-      });
-    });
+    return sendIpcCommand(active.ipcPath, cmdArray, { waitResponse: false });
   }
 
   return {
     getCapabilities: () => getNativePlayerCapabilities(deps),
     launch,
     command,
+    getStatus,
+    screenshot,
     stop,
     isRunning: () => Boolean(active),
   };
@@ -279,6 +486,7 @@ module.exports = {
   buildMpvArgs,
   createNativePlayerController,
   getNativePlayerCapabilities,
+  isLoopbackMediaUrl,
   resolveMpvBinary,
   validateMediaTarget,
 };

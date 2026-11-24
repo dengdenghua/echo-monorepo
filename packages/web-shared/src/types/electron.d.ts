@@ -616,6 +616,7 @@ export interface EchoElectronAPI {
       url: string;
       startSeconds?: number;
       subtitleUrls?: string[];
+      httpHeaders?: Record<string, string>;
       hdrPassthrough?: boolean;
       audioPassthrough?: boolean;
     }) => Promise<{
@@ -633,9 +634,24 @@ export interface EchoElectronAPI {
         | "seek"
         | "mute"
         | "cycle_sub"
+        | "cycle_audio"
+        | "sub_delay_delta"
+        | "screenshot"
         | "quit",
       value?: number,
-    ) => Promise<{ ok: boolean; error?: string }>;
+    ) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
+    getStatus: () => Promise<{
+      running: boolean;
+      mediaId: string;
+      position: number;
+      duration: number;
+      paused: boolean;
+    }>;
+    screenshot: () => Promise<{
+      ok: boolean;
+      dataUrl?: string;
+      error?: string;
+    }>;
     stop: () => Promise<{ ok: boolean; stopped?: boolean }>;
   };
 

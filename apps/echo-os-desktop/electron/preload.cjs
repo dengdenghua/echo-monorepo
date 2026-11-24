@@ -162,6 +162,8 @@ const api = {
     getCapabilities: invoke("nativePlayer:getCapabilities"),
     launch: invoke("nativePlayer:launch"),
     command: invoke("nativePlayer:command"),
+    getStatus: invoke("nativePlayer:getStatus"),
+    screenshot: invoke("nativePlayer:screenshot"),
     stop: invoke("nativePlayer:stop"),
   },
 
