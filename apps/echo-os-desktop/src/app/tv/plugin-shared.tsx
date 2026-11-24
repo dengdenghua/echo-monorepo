@@ -180,61 +180,70 @@ export function TVPluginConfig({
     ),
   );
   return (
-    <section
-      ref={root}
-      data-tv-dialog
-      role="dialog"
-      aria-label="插件配置"
-      className="tv-plugin-card"
-    >
-      <button
-        data-tv-focus
-        data-tv-back
-        disabled={action.busy}
-        onClick={onClose}
+    <div className="tv-confirm-backdrop">
+      <section
+        ref={root}
+        data-tv-dialog
+        role="dialog"
+        aria-modal="true"
+        aria-label="插件配置"
+        className="tv-confirm tv-plugin-config-dialog"
       >
-        返回插件设置
-      </button>
-      <h4>插件配置</h4>
-      {Object.entries(values).map(([key, value]) =>
-        typeof value === "boolean" ? (
+        <div className="tv-plugin-head" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <h4 style={{ margin: 0 }}>插件配置</h4>
           <button
-            key={key}
             data-tv-focus
+            data-tv-back
             disabled={action.busy}
-            aria-pressed={draft[key] === true}
-            onClick={() => setDraft((d) => ({ ...d, [key]: !d[key] }))}
+            onClick={onClose}
           >
-            {key}：{draft[key] ? "开" : "关"}
+            返回插件设置
           </button>
-        ) : (
-          <TVTextField
-            key={key}
-            label={key}
-            value={String(draft[key])}
-            onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))}
+        </div>
+        {Object.entries(values).map(([key, value]) =>
+          typeof value === "boolean" ? (
+            <button
+              key={key}
+              data-tv-focus
+              disabled={action.busy}
+              aria-pressed={draft[key] === true}
+              onClick={() => setDraft((d) => ({ ...d, [key]: !d[key] }))}
+            >
+              {key}：{draft[key] ? "开" : "关"}
+            </button>
+          ) : (
+            <TVTextField
+              key={key}
+              label={key}
+              value={String(draft[key])}
+              onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))}
+              disabled={action.busy}
+              secret={/key|secret|token|password/i.test(key)}
+              multiline={value === null || typeof value === "object"}
+              maxLength={100000}
+            />
+          ),
+        )}
+        {action.feedback}
+        <div className="tv-actions">
+          <button
+            data-tv-focus
+            data-tv-initial
+            className="tv-primary"
             disabled={action.busy}
-            secret={/key|secret|token|password/i.test(key)}
-            multiline={value === null || typeof value === "object"}
-            maxLength={100000}
-          />
-        ),
-      )}
-      {action.feedback}
-      <button
-        data-tv-focus
-        disabled={action.busy}
-        onClick={() =>
-          void action.run(async () => {
-            await hubUpdatePluginConfig(id, parseTVPluginConfig(values, draft));
-            await onSaved();
-            onClose();
-          })
-        }
-      >
-        保存插件配置
-      </button>
-    </section>
+            onClick={() =>
+              void action.run(async () => {
+                await hubUpdatePluginConfig(id, parseTVPluginConfig(values, draft));
+                await onSaved();
+                onClose();
+              })
+            }
+          >
+            保存插件配置
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }
 

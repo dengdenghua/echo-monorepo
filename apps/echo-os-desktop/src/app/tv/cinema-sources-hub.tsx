@@ -731,6 +731,7 @@ export function TVCinemaSourcesHub({
   const [selectedPath, setSelectedPath] = useState("/");
   const [showManual, setShowManual] = useState(false);
   const [showTmdbConfig, setShowTmdbConfig] = useState(initialFocusTmdb);
+  const [showTmdbSteps, setShowTmdbSteps] = useState(false);
 
   // Maker Studio state
   const [studioKind, setStudioKind] = useState<CinemaCustomPluginInput["source_kind"]>("channel");
@@ -806,6 +807,7 @@ export function TVCinemaSourcesHub({
 
   const discoveryQuery = useQuery({
     queryKey: ["tv-cinema-discovery", actor],
+    enabled: hubTab === "all" || hubTab === "discover",
     queryFn: async (): Promise<CinemaDiscoveryResult> => {
       try {
         return await discoverCinemaSources();
@@ -851,7 +853,17 @@ export function TVCinemaSourcesHub({
 
   useEffect(() => {
     if (!quickCode) return;
+    let inFlight = false;
+    let polls = 0;
     const timer = window.setInterval(async () => {
+      if (inFlight) return;
+      polls += 1;
+      if (polls > 60) {
+        window.clearInterval(timer);
+        setQuickCode(null);
+        return;
+      }
+      inFlight = true;
       try {
         const res = await pollJellyfinQuickConnect(
           quickCode.url,
@@ -865,6 +877,8 @@ export function TVCinemaSourcesHub({
         }
       } catch {
         /* Keep polling cleanly on transient timeout */
+      } finally {
+        inFlight = false;
       }
     }, 2500);
     return () => window.clearInterval(timer);
@@ -1082,10 +1096,19 @@ export function TVCinemaSourcesHub({
   };
 
   const handleConnectDiscovered = (srv: DiscoveredServer) => {
+    if (srv.kind === "plex") {
+      const plexPlugin = plugins.find((p) => p.id === "plex");
+      if (plexPlugin) {
+        openPluginConnectPanel(plexPlugin);
+        setSelectedUrl(srv.url);
+      }
+      return;
+    }
+    const connectKind = srv.kind;
     void action.run(async () => {
       await saveCinemaSource({
         name: srv.name,
-        kind: srv.kind,
+        kind: connectKind,
         url: srv.url,
         base_path: srv.base_path || "/",
         enabled: true,
@@ -2035,7 +2058,6 @@ export function TVCinemaSourcesHub({
                   <div className="tv-plugin-cover-scrim" aria-hidden="true" />
                   <div className="tv-plugin-cover-art-text">
                     <span>{studioKind.toUpperCase()} · COMMUNITY</span>
-                    <h4>{studioName.trim() || "我的自定义影院插件"}</h4>
                   </div>
                   <div className="tv-plugin-cover-top">
                     <span className="tv-plugin-origin-pill">我的创作</span>
@@ -2086,6 +2108,7 @@ export function TVCinemaSourcesHub({
           </label>
           <textarea
             id="tv-plugin-import-input"
+            data-tv-focus
             className="tv-share-textarea"
             rows={3}
             value={importText}
@@ -2179,7 +2202,8 @@ export function TVCinemaSourcesHub({
                     <div>
                       <strong>{plugin.name}</strong>
                       <div className="tv-setting-hint">
-                        @{plugin.author ?? "ECHO 官方"} · v{plugin.version ?? "1.0.0"} · {originBadgeText(plugin)}
+                        @{plugin.author ?? "ECHO 官方"} · v{plugin.version ?? "1.0.0"}
+                        {originBadgeText(plugin) ? ` · ${originBadgeText(plugin)}` : ""}
                       </div>
                     </div>
                     <div className="tv-chip-row">
@@ -2321,7 +2345,7 @@ export function TVCinemaSourcesHub({
         {showTmdbConfig && (
           <div className="tv-tmdb-guide" role="region" aria-label="TMDB 个人 Key 申请与配置指南">
             <div className="tv-tmdb-guide-head">
-              <strong>TMDB 个人 Key 免费申请指南（3 步生效 · 支持 v3 API Key 与 v4 读访问令牌）</strong>
+              <strong>TMDB 个人 Key 免费申请指南（个人免费选 Developer · 支持 v3 API Key 与 v4 读访问令牌）</strong>
               <div className="tv-chip-row">
                 <button
                   type="button"
@@ -2345,19 +2369,29 @@ export function TVCinemaSourcesHub({
                 >
                   <ExternalLink size={14} /> 官方申请文档
                 </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-expanded={showTmdbSteps}
+                  onClick={() => setShowTmdbSteps((prev) => !prev)}
+                >
+                  {showTmdbSteps ? "收起申请步骤" : "查看申请步骤"}
+                </button>
               </div>
             </div>
-            <ol className="tv-tmdb-steps">
-              <li>
-                点击上方<strong>「注册免费 TMDB 账号」</strong>完成邮箱验证并登录，然后点击<strong>「直达 TMDB API 申请页」</strong>进入 Create 页面。
-              </li>
-              <li>
-                类型选择 <strong>Developer</strong>（个人非商业用途免费），应用名称可填 <code>ECHO TV</code>、应用 URL 填 <code>http://localhost</code>，同意条款提交即可即时下发。
-              </li>
-              <li>
-                复制页面中的 <strong>API Key (v3 auth)</strong> 或 <strong>API Read Access Token (v4 读访问令牌)</strong>，粘贴到下方输入框即可测试并保存。
-              </li>
-            </ol>
+            {showTmdbSteps && (
+              <ol className="tv-tmdb-steps">
+                <li>
+                  点击上方<strong>「注册免费 TMDB 账号」</strong>完成邮箱验证并登录，然后点击<strong>「直达 TMDB API 申请页」</strong>进入 Create 页面。
+                </li>
+                <li>
+                  类型选择 <strong>Developer</strong>（个人非商业用途免费），应用名称可填 <code>ECHO TV</code>、应用 URL 填 <code>http://localhost</code>，同意条款提交即可即时下发。
+                </li>
+                <li>
+                  复制页面中的 <strong>API Key (v3 auth)</strong> 或 <strong>API Read Access Token (v4 读访问令牌)</strong>，粘贴到下方输入框即可测试并保存。
+                </li>
+              </ol>
+            )}
             <div className="tv-tmdb-input-row">
               <TVTextField
                 label="TMDB API Key"

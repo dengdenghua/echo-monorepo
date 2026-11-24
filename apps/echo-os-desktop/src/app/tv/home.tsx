@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
   ArrowLeft,
@@ -24,6 +25,7 @@ import {
 import { TVTileArt } from "./tile-art";
 import { timeLabel } from "./player";
 import { useTVVideoStills } from "./video-still";
+import { useTVDialogFocus } from "./use-tv-focus";
 
 import { HomeEditor } from "./home-editor";
 import { readHomeLayout, entryId, type HomeEntry } from "./home-layout";
@@ -999,28 +1001,16 @@ export function TVHome({
         {layout.slice(6).map((entry) => tile(entry, false, false))}
       </div>
       {folder && typeof folder !== "string" && (
-        <div
-          className="tv-organize"
-          role="dialog"
-          data-tv-dialog
-          aria-label={folder.name}
-          inert={!!editId || undefined}
+        <TVFolderDialog
+          name={folder.name}
+          inert={!!editId}
+          onClose={() => {
+            focusId.current = folder.id;
+            setFolder("");
+          }}
         >
-          <div className="tv-organize-panel tv-folder-panel">
-            <h2>{folder.name}</h2>
-            {folder.items.map((id) => tile(id, false, false))}
-            <button
-              data-tv-focus
-              data-tv-back
-              onClick={() => {
-                focusId.current = folder.id;
-                setFolder("");
-              }}
-            >
-              返回
-            </button>
-          </div>
-        </div>
+          {folder.items.map((id) => tile(id, false, false))}
+        </TVFolderDialog>
       )}
       {editId && (
         <HomeEditor
@@ -1095,5 +1085,39 @@ export function TVHome({
         </section>
       )}
     </section>
+  );
+}
+
+function TVFolderDialog({
+  name,
+  inert,
+  onClose,
+  children,
+}: {
+  name: string;
+  inert: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useTVDialogFocus(root);
+  return (
+    <div
+      ref={root}
+      className="tv-organize"
+      role="dialog"
+      aria-modal="true"
+      data-tv-dialog
+      aria-label={name}
+      inert={inert || undefined}
+    >
+      <div className="tv-organize-panel tv-folder-panel">
+        <h2>{name}</h2>
+        {children}
+        <button data-tv-focus data-tv-back onClick={onClose}>
+          返回
+        </button>
+      </div>
+    </div>
   );
 }

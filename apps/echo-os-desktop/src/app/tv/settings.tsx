@@ -156,8 +156,8 @@ function TVDeviceSettings() {
         </p>
       )}
       {controls.isError && (
-        <p role="alert">
-          设备控制暂不可用
+        <p role="alert" className="tv-alert-row">
+          <span>设备控制暂不可用</span>
           <button data-tv-focus onClick={() => void controls.refetch()}>
             重试
           </button>
@@ -310,11 +310,13 @@ export function TVSettings({
   initialSection = "general",
   direct = false,
   onOpenPluginStore,
+  onCatalogRefresh,
 }: {
   onClose: () => void;
   initialSection?: TVSettingsSection;
   direct?: boolean;
   onOpenPluginStore?: () => void;
+  onCatalogRefresh?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useTVDialogFocus(root);
@@ -457,9 +459,16 @@ export function TVSettings({
                         alt=""
                       />
                       <span>
-                        {wallpaper.id === "shared"
-                          ? `跟随办公模式（${readDesktopWallpaperLabel()}）`
-                          : wallpaper.label}
+                        {wallpaper.id === "shared" ? (
+                          <>
+                            跟随办公模式
+                            <small className="tv-wallpaper-sub">
+                              （{readDesktopWallpaperLabel()}）
+                            </small>
+                          </>
+                        ) : (
+                          wallpaper.label
+                        )}
                       </span>
                     </button>
                   ))}
@@ -578,7 +587,9 @@ export function TVSettings({
               </section>
             )}
             {section === "models" && <TVModelSettings />}
-            {section === "sources" && <TVLibrarySettings />}
+            {section === "sources" && (
+              <TVLibrarySettings onCatalogRefresh={onCatalogRefresh} />
+            )}
             {section === "plugins" && (
               <TVPluginSettings onOpenStore={onOpenPluginStore} />
             )}

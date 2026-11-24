@@ -168,6 +168,7 @@ export function TVTextField({
   maxLength = 4000,
   placeholder = "",
   disabled = false,
+  initialFocus = false,
 }: {
   label: string;
   value: string;
@@ -177,10 +178,12 @@ export function TVTextField({
   maxLength?: number;
   placeholder?: string;
   disabled?: boolean;
+  initialFocus?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const props = {
     "data-tv-focus": true,
+    ...(initialFocus ? { "data-tv-initial": true } : {}),
     "aria-label": label,
     value,
     disabled,

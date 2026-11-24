@@ -719,7 +719,7 @@ export function TVCinemaDetailDialog({
               </div>
             )}
 
-            <div className="tv-cinema-actions" style={{ marginTop: "1.15em" }}>
+            <div className="tv-cinema-actions" style={{ marginTop: "0.75em" }}>
               <button
                 type="button"
                 data-tv-focus
@@ -977,7 +977,7 @@ export function TVCinemaDetailDialog({
                     <span className="tv-cinema-episode-title">{ep.title}</span>
                     {ep.resume_seconds > 0 && ep.duration_seconds > 0 && (
                       <div className="tv-media-progress" style={{ marginTop: "0.35em" }}>
-                        <span style={{ width: `${epPct}%` }} />
+                        <i style={{ width: `${epPct}%` }} />
                       </div>
                     )}
                   </button>
@@ -1021,6 +1021,7 @@ export function TVCinemaView({
   >("all");
   const [channelRegion, setChannelRegion] = useState<"cn" | "global" | "all">("cn");
   const channelSectionRef = useRef<HTMLElement>(null);
+  const [pendingScrollToChannels, setPendingScrollToChannels] = useState(false);
   const [enablingDemo, setEnablingDemo] = useState(false);
   const [scrapingAll, setScrapingAll] = useState(false);
   const [scrapeNotice, setScrapeNotice] = useState<string | null>(null);
@@ -1077,6 +1078,15 @@ export function TVCinemaView({
       setSidebarOpen(true);
     }
   }, [section]);
+
+  useEffect(() => {
+    if (!pendingScrollToChannels) return;
+    setPendingScrollToChannels(false);
+    channelSectionRef.current?.scrollIntoView?.({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  }, [pendingScrollToChannels, visibleChannels.length]);
 
   useEffect(() => {
     if (!scrapeStatus?.running || !onCatalogRefresh) return;
@@ -1204,25 +1214,42 @@ export function TVCinemaView({
     (filter === "all" || filter === "iptv") &&
     !selectedGenre;
 
-  const sidebarCounts = useMemo(
-    () => ({
-      all: aggregateCinemaItems(effectiveItems.filter((it) => !it.is_live)).length,
+  const sidebarCounts = useMemo(() => {
+    const allItems: CinemaItem[] = [];
+    const favItems: CinemaItem[] = [];
+    const movieItems: CinemaItem[] = [];
+    const seriesItems: CinemaItem[] = [];
+    const embyItems: CinemaItem[] = [];
+    const webdavItems: CinemaItem[] = [];
+    const pluginItems: CinemaItem[] = [];
+    const iptvItems: CinemaItem[] = [];
+    const stremioItems: CinemaItem[] = [];
+    for (const it of effectiveItems) {
+      if (!it.is_live) allItems.push(it);
+      if (it.is_favorite) favItems.push(it);
+      if (it.media_type === "movie" && !it.is_live) movieItems.push(it);
+      if (it.media_type === "series") seriesItems.push(it);
+      if (it.source_kind === "emby" || it.source_kind === "jellyfin") embyItems.push(it);
+      else if (it.source_kind === "webdav") webdavItems.push(it);
+      else if (it.source_kind === "plugin") pluginItems.push(it);
+      else if (it.source_kind === "iptv") iptvItems.push(it);
+      else if (it.source_kind === "stremio") stremioItems.push(it);
+    }
+    const count = (items: CinemaItem[]) =>
+      items.length === 0 ? 0 : aggregateCinemaItems(items).length;
+    return {
+      all: count(allItems),
       continue: effectiveContinue.length,
-      favorites: aggregateCinemaItems(effectiveItems.filter((it) => it.is_favorite)).length,
-      movie: aggregateCinemaItems(
-        effectiveItems.filter((it) => it.media_type === "movie" && !it.is_live),
-      ).length,
-      series: aggregateCinemaItems(effectiveItems.filter((it) => it.media_type === "series")).length,
-      emby: aggregateCinemaItems(
-        effectiveItems.filter((it) => it.source_kind === "emby" || it.source_kind === "jellyfin"),
-      ).length,
-      webdav: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "webdav")).length,
-      plugin: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "plugin")).length,
-      iptv: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "iptv")).length,
-      stremio: aggregateCinemaItems(effectiveItems.filter((it) => it.source_kind === "stremio")).length,
-    }),
-    [effectiveItems, effectiveContinue],
-  );
+      favorites: count(favItems),
+      movie: count(movieItems),
+      series: count(seriesItems),
+      emby: count(embyItems),
+      webdav: count(webdavItems),
+      plugin: count(pluginItems),
+      iptv: count(iptvItems),
+      stremio: count(stremioItems),
+    };
+  }, [effectiveItems, effectiveContinue]);
 
   const liveEntries = useMemo(
     () => (separateLiveRail ? aggregatedAll.filter((e) => e.primary.is_live) : []),
@@ -1358,9 +1385,6 @@ export function TVCinemaView({
                     ? "Stremio 插件片库"
                     : "全部影片海报墙";
 
-  const hasSourceFilters =
-    hasRemoteEmby || hasRemoteWebdav || hasPluginShowcase || hasIptv || hasStremio;
-
   return (
     <section className="tv-section tv-library">
       {ambientBackdropUrl && (
@@ -1417,8 +1441,11 @@ export function TVCinemaView({
                     <button
                       type="button"
                       data-tv-focus
-                      aria-pressed={filter === "all" && !selectedGenre}
-                      onClick={() => selectFilter("all")}
+                      aria-pressed={filter === "all" && !selectedGenre && channelRegion !== "global"}
+                      onClick={() => {
+                        if (channelRegion === "global") setChannelRegion("cn");
+                        selectFilter("all");
+                      }}
                     >
                       <span className="tv-sidebar-item-label">
                         <Library size={14} /> 全部影片
@@ -1554,10 +1581,7 @@ export function TVCinemaView({
                       if (query.trim()) onQueryChange("");
                       selectFilter("all");
                       setChannelRegion("global");
-                      channelSectionRef.current?.scrollIntoView?.({
-                        behavior: "smooth",
-                        block: "nearest",
-                      });
+                      setPendingScrollToChannels(true);
                     }}
                   >
                     <span className="tv-sidebar-item-label">
@@ -1953,7 +1977,7 @@ export function TVCinemaView({
                 </h2>
                 <span className="tv-cinema-section-sub">点击在官方剧场打开搜索</span>
               </div>
-              <div className="tv-chip-row">
+              <div className="tv-chip-row tv-cross-search-row">
                 {channels.map((ch) => (
                   <button
                     key={ch.id}

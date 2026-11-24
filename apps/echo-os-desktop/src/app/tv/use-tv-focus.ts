@@ -87,6 +87,17 @@ export function useTVFocus(
       // Plain arrows always navigate TV controls, including the keyboard
       // button beside an input. Shift/Ctrl+arrows remain native text editing.
       if (editing && direction && event.shiftKey) return;
+      if (
+        active instanceof HTMLInputElement &&
+        active.type === "range" &&
+        (direction === "left" || direction === "right")
+      )
+        return;
+      if (
+        active instanceof HTMLSelectElement &&
+        (direction === "up" || direction === "down")
+      )
+        return;
       if (!direction && event.key !== "Tab") return;
       const items = targets(scope());
       if (!items.length) return;
@@ -155,7 +166,9 @@ export function useTVDialogFocus(
     const previousLabel = previous?.getAttribute("aria-label");
     const previousText = previous?.textContent;
     const frame = requestAnimationFrame(() => {
-      if (root.current) targets(root.current)[0]?.focus();
+      if (!root.current) return;
+      const items = targets(root.current);
+      (items.find((item) => item.hasAttribute("data-tv-initial")) ?? items[0])?.focus();
     });
     return () => {
       cancelAnimationFrame(frame);

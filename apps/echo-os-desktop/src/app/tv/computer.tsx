@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Monitor, MoreHorizontal, X } from "lucide-react";
 import { authHeaders } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
+import { isRemoteBack } from "@/core/tv/navigation";
 import { startEchoTask, useEchoTaskProjection } from "@/appliance/task-space";
 import { TVTextField } from "./text-field";
 import { tvStatus } from "./thread";
@@ -57,11 +58,13 @@ export function TVComputer({
   onClose,
   onThread,
   onOpenDesktop,
+  onMinimizedChange,
   covered = false,
 }: {
   onClose: () => void;
   onThread: (id: string) => void;
   onOpenDesktop?: () => void;
+  onMinimizedChange?: (minimized: boolean) => void;
   covered?: boolean;
 }) {
   const [state, setState] = useState<ComputerState | null>(null);
@@ -70,6 +73,10 @@ export function TVComputer({
   const [connectionError, setConnectionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const updateMinimized = (next: boolean) => {
+    setMinimized(next);
+    onMinimizedChange?.(next);
+  };
   const [tasksOpen, setTasksOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -288,7 +295,7 @@ export function TVComputer({
         hidden={covered}
         data-tv-focus
         className="tv-computer-mini"
-        onClick={() => setMinimized(false)}
+        onClick={() => updateMinimized(false)}
       >
         <Monitor />
         <span>
@@ -306,7 +313,7 @@ export function TVComputer({
       role="dialog"
       onKeyDown={(e) => {
         if (
-          e.key === "Escape" &&
+          isRemoteBack(e.key) &&
           !steering &&
           !(e.target as HTMLElement).closest(".tv-keyboard")
         ) {
@@ -321,7 +328,7 @@ export function TVComputer({
           } else if (tasksOpen) {
             setTasksOpen(false);
             moreButton.current?.focus();
-          } else setMinimized(true);
+          } else updateMinimized(true);
         }
       }}
       aria-label="Echo 的电脑悬浮窗口"
@@ -563,6 +570,7 @@ export function TVComputer({
               <button
                 ref={closeButton}
                 data-tv-focus
+                data-tv-back
                 aria-label="关闭电脑窗口"
                 onClick={onClose}
               >
@@ -636,7 +644,7 @@ export function TVComputer({
                   onClick={() => {
                     setSteering(false);
                     setMenuOpen(false);
-                    setMinimized(true);
+                    updateMinimized(true);
                   }}
                 >
                   收起电脑窗口

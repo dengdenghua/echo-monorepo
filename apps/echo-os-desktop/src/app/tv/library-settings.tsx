@@ -51,7 +51,11 @@ function directoryQuickPresets(): Array<{ label: string; path: string }> {
   ];
 }
 
-export function TVLibrarySettings() {
+export function TVLibrarySettings({
+  onCatalogRefresh,
+}: {
+  onCatalogRefresh?: () => void;
+} = {}) {
   const actor = currentActorId(),
     cache = useQueryClient(),
     action = useTVAction();
@@ -97,6 +101,7 @@ export function TVLibrarySettings() {
     void cache.invalidateQueries({ queryKey: ["tv-cinema-scraper", actor] });
     void cache.invalidateQueries({ queryKey: ["tv-cinema-catalog"] });
     void cache.invalidateQueries({ queryKey: ["tv-library"] });
+    onCatalogRefresh?.();
   };
   const lifecycle = async (name: string) => {
     await tvRequest(
@@ -109,6 +114,7 @@ export function TVLibrarySettings() {
     void action.run(async () => {
       try {
         setEntries(await listNASDirectory(folder));
+        setPath(folder);
       } catch (error) {
         if (
           error &&
@@ -302,7 +308,24 @@ export function TVLibrarySettings() {
               <button
                 data-tv-focus
                 disabled={action.busy || path === "/"}
-                onClick={() => browse(path.replace(/\/?[^/]+\/?$/, "") || "/")}
+                onClick={() => {
+                  const normalized = path.replace(/[\\/]+$/, "");
+                  if (!normalized || normalized === "/") {
+                    browse("/");
+                    return;
+                  }
+                  if (/^[A-Za-z]:$/.test(normalized)) {
+                    browse("/");
+                    return;
+                  }
+                  const sep = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
+                  if (sep < 0) {
+                    browse("/");
+                    return;
+                  }
+                  const parent = normalized.slice(0, sep);
+                  browse(/^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent || "/");
+                }}
               >
                 上级目录
               </button>

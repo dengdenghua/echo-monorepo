@@ -100,9 +100,9 @@ body:has(.echo-tv) {
   border: 1px solid transparent;
 }
 .tv-header nav button[aria-current] {
-  background: rgb(255 255 255 / 0.16);
+  background: rgb(143 211 255 / 0.22);
   color: #ffffff;
-  border-color: rgb(255 255 255 / 0.28);
+  border-color: rgb(143 211 255 / 0.52);
   font-weight: 600;
 }
 .echo-tv .tv-header nav button[data-tv-focus]:focus {
@@ -437,13 +437,13 @@ body:has(.echo-tv) {
   backdrop-filter: blur(10px);
   display: flex;
   justify-content: flex-end;
-  z-index: 3;
+  z-index: 40;
 }
 .tv-dialog-backdrop:has(.tv-conversation) {
   align-items: center;
   justify-content: center;
   padding: clamp(16px, 3.6vh, 48px) clamp(16px, 4vw, 64px);
-  z-index: 30;
+  z-index: 50;
   background: radial-gradient(
     ellipse at 50% 100%,
     rgba(6, 12, 24, 0.58),
@@ -522,7 +522,7 @@ body:has(.echo-tv) {
 .tv-player {
   position: fixed;
   inset: 0;
-  z-index: 2;
+  z-index: 40;
   background: black;
 }
 .tv-player video {

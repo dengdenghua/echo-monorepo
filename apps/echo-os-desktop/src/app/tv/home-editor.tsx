@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { entryId, removeEntry, type HomeEntry } from "./home-layout";
+import { useTVDialogFocus } from "./use-tv-focus";
 
 export function HomeEditor({
   id,
@@ -18,6 +19,7 @@ export function HomeEditor({
     "menu",
   );
   const root = useRef<HTMLDivElement>(null);
+  useTVDialogFocus(root);
   const folder = layout.find(
     (e) => typeof e !== "string" && e.items.includes(id),
   );

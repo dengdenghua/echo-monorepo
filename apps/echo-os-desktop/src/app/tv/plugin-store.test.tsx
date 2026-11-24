@@ -415,4 +415,18 @@ describe("TVPluginStore", () => {
       screen.getByRole("tab", { name: "精选" }),
     ).toHaveAttribute("aria-selected", "true");
   });
+
+  it("displays ellipsis instead of 0 while catalogQuery is pending", async () => {
+    api.listCapabilities.mockReturnValue(new Promise(() => {}));
+    api.listPlugins.mockResolvedValue([]);
+
+    const { container } = renderWithProviders(<TVPluginStore />, { locale: "zh-CN" });
+    expect(container.querySelector(".tv-store-stats")).toHaveTextContent("共 … 项");
+
+    fireEvent.click(screen.getByRole("tab", { name: "分类" }));
+    const railCounts = Array.from(container.querySelectorAll(".tv-store-rail-count")).map(
+      (el) => el.textContent,
+    );
+    expect(railCounts.slice(0, -1).every((t) => t === "…")).toBe(true);
+  });
 });

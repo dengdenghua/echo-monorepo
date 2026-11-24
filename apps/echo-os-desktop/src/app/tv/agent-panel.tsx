@@ -549,6 +549,7 @@ export function TVAgentPanel({
               <TVTextField
                 label="给 Agent 的任务"
                 multiline
+                initialFocus
                 value={prompt}
                 onChange={setPrompt}
                 placeholder="说说你的想法…"

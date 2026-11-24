@@ -262,6 +262,13 @@
   border-radius: 100px;
   padding: 0.52em 1.05em;
 }
+.echo-tv .tv-computer-toolbar > button[data-tv-focus]:focus {
+  background: #162230;
+  color: #ffffff;
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  box-shadow: 0 6px 16px #18334a38;
+}
 .tv-computer-controls {
   display: inline-flex;
   align-items: center;

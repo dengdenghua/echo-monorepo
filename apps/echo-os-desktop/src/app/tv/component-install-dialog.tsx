@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 import type { OSComponentItem } from "@/core/appliance/profile";
+import { isRemoteBack } from "@/core/tv/navigation";
+import { useTVDialogFocus } from "./use-tv-focus";
 
 interface TVComponentInstallDialogProps {
   component: OSComponentItem;
@@ -13,6 +15,8 @@ export function TVComponentInstallDialog({
   onInstall,
   onClose,
 }: TVComponentInstallDialogProps) {
+  const root = useRef<HTMLDivElement>(null);
+  useTVDialogFocus(root);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState("");
 
@@ -31,23 +35,33 @@ export function TVComponentInstallDialog({
 
   return (
     <div
-      className="tv-overlay"
+      className="tv-confirm-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={`安装${component.name}`}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !installing) {
+        if (isRemoteBack(e.key) && !installing) {
+          e.preventDefault();
           e.stopPropagation();
           onClose();
         }
       }}
     >
-      <div className="tv-dialog">
-        <div className="tv-dialog-header">
-          <h2>需要按需安装「{component.name}」</h2>
+      <div ref={root} data-tv-dialog className="tv-confirm">
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "1em",
+            marginBottom: "0.75em",
+          }}
+        >
+          <h2 style={{ margin: 0 }}>需要按需安装「{component.name}」</h2>
           <button
             type="button"
             data-tv-focus
+            data-tv-back
             aria-label="关闭"
             disabled={installing}
             onClick={onClose}
@@ -69,6 +83,8 @@ export function TVComponentInstallDialog({
           <button
             type="button"
             data-tv-focus
+            data-tv-initial
+            className="tv-primary"
             disabled={installing}
             onClick={() => void handleConfirm()}
           >

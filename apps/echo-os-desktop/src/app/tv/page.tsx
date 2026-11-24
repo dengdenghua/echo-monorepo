@@ -47,7 +47,7 @@ import {
 import { readWatchProgress } from "@/core/tv/playback";
 import { TVComputer } from "./computer";
 import { TVAgentPanel } from "./agent-panel";
-import { TVPlayer, type TVMedia } from "./player";
+import { TVPlayer, resolveNextPlayerMedia, type TVMedia } from "./player";
 import { TVCinemaView, type CinemaFilter } from "./cinema-view";
 import {
   TVPluginStore,
@@ -125,14 +125,18 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [resumeMessage, setResumeMessage] = useState("");
   const [returnToDesktop, setReturnToDesktop] = useState(false);
   const [computer, setComputer] = useState(false);
+  const [computerMinimized, setComputerMinimized] = useState(false);
   const osProfile = useOSProfile();
   const [pendingComponent, setPendingComponent] =
     useState<OSComponentId | null>(null);
+  const [pendingComponentIntent, setPendingComponentIntent] = useState<
+    "desktop" | "computer" | "plugins"
+  >("desktop");
   const homeCovered =
     agent ||
     controls ||
     Boolean(media || photoSelection) ||
-    computer ||
+    (computer && !computerMinimized) ||
     Boolean(pendingComponent);
   useTVCompanion(root, section === "home" && !homeCovered);
   const [settingsSection, setSettingsSection] =
@@ -205,10 +209,14 @@ function TVWorkspace({ actor }: { actor: string }) {
     window.addEventListener("echo-tv-preferences", update);
     return () => window.removeEventListener("echo-tv-preferences", update);
   }, []);
+  const loadedLibraryActorRef = useRef("");
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setLoading(true);
+    const initialForActor = loadedLibraryActorRef.current !== actor;
+    if (initialForActor) {
+      setLoading(true);
+    }
     setError(null);
     Promise.allSettled([
       loadTVLibrary(controller.signal),
@@ -235,7 +243,10 @@ function TVWorkspace({ actor }: { actor: string }) {
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          loadedLibraryActorRef.current = actor;
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
@@ -322,20 +333,28 @@ function TVWorkspace({ actor }: { actor: string }) {
     setParams,
   ]);
   const back = useCallback(() => {
-    if (agent) closeAgent();
+    if (pendingComponent) setPendingComponent(null);
+    else if (agent) closeAgent();
     else if (controls) setControls(false);
     else if (media) closePlayer();
     else if (photoSelection) setPhotoSelection(null);
+    else if (computer && !computerMinimized) {
+      setComputer(false);
+      setComputerMinimized(false);
+    }
     else if (returnToDesktop && resumeMessage) navigate(-1);
     else {
       setSection("home");
       root.current?.querySelector<HTMLElement>("[data-tv-home]")?.focus();
     }
   }, [
+    pendingComponent,
     agent,
     controls,
     media,
     photoSelection,
+    computer,
+    computerMinimized,
     closePlayer,
     closeAgent,
     returnToDesktop,
@@ -353,7 +372,9 @@ function TVWorkspace({ actor }: { actor: string }) {
       setReturnToDesktop(false);
       setResumeMessage("");
       setMedia(null);
+      setPendingComponent(null);
       setComputer(false);
+      setComputerMinimized(false);
       setControls(false);
       setPhotoSelection(null);
       setAgent(false);
@@ -483,6 +504,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   };
   const openDesktopPlugins = () => {
     if (!osProfile.isInstalled("desktop-env")) {
+      setPendingComponentIntent("plugins");
       setPendingComponent("desktop-env");
       return;
     }
@@ -496,6 +518,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   };
   const openDesktopMode = () => {
     if (!osProfile.isInstalled("desktop-env")) {
+      setPendingComponentIntent("desktop");
       setPendingComponent("desktop-env");
       return;
     }
@@ -506,9 +529,11 @@ function TVWorkspace({ actor }: { actor: string }) {
       !osProfile.isInstalled("computer-session") &&
       !osProfile.isInstalled("desktop-env")
     ) {
+      setPendingComponentIntent("computer");
       setPendingComponent("desktop-env");
       return;
     }
+    setComputerMinimized(false);
     setComputer(true);
   };
   const openHomeApp = (app: TVHomeAction) => {
@@ -594,52 +619,80 @@ function TVWorkspace({ actor }: { actor: string }) {
     return undefined;
   }, [history, assets, openAsset]);
 
-  const builtinApps: TVBuiltinAppItem[] = [
-    {
-      id: "echo-agent",
-      title: "Echo Agent",
-      subtitle: "在大屏发起任务",
-      icon: "echo-brand",
-      toneClass: "tv-app-agent",
-      onOpen: () => openAgent(),
-    },
-    {
-      id: "tv-library",
-      title: "影视库",
-      subtitle: "浏览与播放自己的视频",
-      icon: "play",
-      toneClass: "tv-app-media",
-      onOpen: () => setSection("library"),
-    },
-    {
-      id: "tv-knowledge",
-      title: "知识库",
-      subtitle: "管理资料目录与索引",
-      icon: "book",
-      onOpen: manageSources,
-    },
-    {
-      id: "tv-computer",
-      title: "Echo 的电脑",
-      subtitle: "预览 Echo 工作模式桌面状态",
-      icon: "monitor",
-      onOpen: openComputerSession,
-    },
-    {
-      id: "tv-local-file",
-      title: "本地播放",
-      subtitle: "直接打开本机视频文件",
-      icon: "play-file",
-      onOpen: () => fileInput.current?.click(),
-    },
-    {
-      id: "tv-device",
-      title: "设备设置",
-      subtitle: "声音、显示与连接",
-      icon: "gear",
-      onOpen: () => openSettings("device"),
-    },
-  ];
+  const movies = useMemo<TVShelfItem[]>(
+    () =>
+      assets.slice(0, 8).map((asset) => ({
+        key: "video:" + asset.asset_id,
+        kind: "video",
+        name: asset.name,
+        videoURL: tvAssetContentURL(asset),
+        open: () => openAsset(asset),
+      })),
+    [assets, openAsset],
+  );
+
+  const appActionsRef = useRef({
+    openAgent,
+    manageSources,
+    openComputerSession,
+    openSettings,
+  });
+  appActionsRef.current = {
+    openAgent,
+    manageSources,
+    openComputerSession,
+    openSettings,
+  };
+
+  const builtinApps = useMemo<TVBuiltinAppItem[]>(
+    () => [
+      {
+        id: "echo-agent",
+        title: "Echo Agent",
+        subtitle: "在大屏发起任务",
+        icon: "echo-brand",
+        toneClass: "tv-app-agent",
+        onOpen: () => appActionsRef.current.openAgent(),
+      },
+      {
+        id: "tv-library",
+        title: "影视库",
+        subtitle: "浏览与播放自己的视频",
+        icon: "play",
+        toneClass: "tv-app-media",
+        onOpen: () => setSection("library"),
+      },
+      {
+        id: "tv-knowledge",
+        title: "知识库",
+        subtitle: "管理资料目录与索引",
+        icon: "book",
+        onOpen: () => appActionsRef.current.manageSources(),
+      },
+      {
+        id: "tv-computer",
+        title: "Echo 的电脑",
+        subtitle: "预览 Echo 工作模式桌面状态",
+        icon: "monitor",
+        onOpen: () => appActionsRef.current.openComputerSession(),
+      },
+      {
+        id: "tv-local-file",
+        title: "本地播放",
+        subtitle: "直接打开本机视频文件",
+        icon: "play-file",
+        onOpen: () => fileInput.current?.click(),
+      },
+      {
+        id: "tv-device",
+        title: "设备设置",
+        subtitle: "声音、显示与连接",
+        icon: "gear",
+        onOpen: () => appActionsRef.current.openSettings("device"),
+      },
+    ],
+    [],
+  );
   return (
     <div
       ref={root}
@@ -732,13 +785,7 @@ function TVWorkspace({ actor }: { actor: string }) {
               onAcceptHandoff={acceptDesktopHandoff}
               unavailable={health.state === "unavailable"}
               recent={recent}
-              movies={assets.slice(0, 8).map((asset) => ({
-                key: "video:" + asset.asset_id,
-                kind: "video",
-                name: asset.name,
-                videoURL: tvAssetContentURL(asset),
-                open: () => openAsset(asset),
-              }))}
+              movies={movies}
               movie={movie}
               covered={homeCovered}
             />
@@ -809,11 +856,20 @@ function TVWorkspace({ actor }: { actor: string }) {
           onClose={() => setPendingComponent(null)}
           onInstall={async () => {
             const target = pendingComponent;
+            const intent = pendingComponentIntent;
             await osProfile.install(target);
             setPendingComponent(null);
             if (target === "desktop-env") {
-              navigate(chooseShellMode("desktop"));
+              if (intent === "computer") {
+                setComputerMinimized(false);
+                setComputer(true);
+              } else if (intent === "plugins") {
+                navigate("/workspace/agents?tab=applications&view=all");
+              } else {
+                navigate(chooseShellMode("desktop"));
+              }
             } else if (target === "computer-session") {
+              setComputerMinimized(false);
               setComputer(true);
             }
           }}
@@ -822,7 +878,11 @@ function TVWorkspace({ actor }: { actor: string }) {
       {computer && (
         <TVComputer
           covered={agent || controls || Boolean(media || photoSelection)}
-          onClose={() => setComputer(false)}
+          onClose={() => {
+            setComputer(false);
+            setComputerMinimized(false);
+          }}
+          onMinimizedChange={setComputerMinimized}
           onOpenDesktop={openDesktopMode}
           onThread={(id) => {
             selectThread(id);
@@ -848,9 +908,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           actor={actor}
           onClose={closePlayer}
           onSelectMedia={(next) =>
-            setMedia((prev) =>
-              next.episodes || !prev?.episodes ? next : { ...next, episodes: prev.episodes },
-            )
+            setMedia((prev) => resolveNextPlayerMedia(prev, next))
           }
           onAgent={(prompt) => openAgent(prompt ?? "")}
           covered={agent || controls}
@@ -862,6 +920,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           direct={directSettings}
           onClose={() => setControls(false)}
           onOpenPluginStore={() => openAppsMarket("categories")}
+          onCatalogRefresh={() => setRevision((value) => value + 1)}
         />
       )}
       {agent && (

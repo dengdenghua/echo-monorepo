@@ -131,7 +131,6 @@ export function TVStreamingTheater({
 
   const bookmarkTitle =
     searchQuery.trim() || `${activeChannel.name} 追剧`;
-  const bookmarkTargetUrl = webviewRef.current?.getURL?.() || currentUrl;
 
   return (
     <div
@@ -200,7 +199,7 @@ export function TVStreamingTheater({
                     title: bookmarkTitle,
                     channel_id: activeChannel.id,
                     channel_name: activeChannel.name,
-                    url: bookmarkTargetUrl,
+                    url: webviewRef.current?.getURL?.() || currentUrl,
                     note: activeChannel.badge,
                   });
                   onWatchlistChanged?.();

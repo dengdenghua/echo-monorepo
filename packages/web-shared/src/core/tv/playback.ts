@@ -207,11 +207,18 @@ export function saveWatchProgress(
 export function loadTrackedVideo(
   player: PlaybackAdapter,
   actor: string,
-  media: { id: string; title: string; url: string },
+  media: { id: string; title: string; url: string; resumePosition?: number },
 ) {
-  const resumeAt =
+  const localResume =
     readWatchProgress(actor).find((entry) => entry.id === media.id)?.position ??
     0;
+  const externalResume =
+    typeof media.resumePosition === "number" &&
+    Number.isFinite(media.resumePosition) &&
+    media.resumePosition > 0
+      ? media.resumePosition
+      : 0;
+  const resumeAt = Math.max(localResume, externalResume);
   let latest: PlaybackState | null = null;
   let lastSaved = 0;
   let savedPosition = resumeAt;

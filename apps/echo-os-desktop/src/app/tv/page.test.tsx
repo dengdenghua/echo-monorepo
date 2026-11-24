@@ -11,7 +11,8 @@ import { renderWithProviders } from "@/test/harness";
 import TVPage from "./page";
 import { rememberPhoto, readContinueItems } from "@/core/tv/continuity";
 import { registerTVVisibleThread } from "@/core/ambient";
-import { saveWatchProgress } from "@/core/tv/playback";
+import { saveWatchProgress, loadTrackedVideo, type PlaybackAdapter } from "@/core/tv/playback";
+import { resolveNextPlayerMedia, type TVMedia } from "./player";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 
 const list = vi.hoisted(() => vi.fn());
@@ -1098,4 +1099,57 @@ it("marks 影视库 (not 首页) with initial focus when entering cinema library
   expect(libNavBtn).toHaveAttribute("data-tv-initial", "true");
   expect(homeNavBtn).not.toHaveAttribute("aria-current");
   expect(homeNavBtn).not.toHaveAttribute("data-tv-initial");
+});
+
+it("resumes loadTrackedVideo from max(local, external) and resolves dynamic nextEpisode", () => {
+  const loaded: Array<{ url: string; position?: number }> = [];
+  const fakeAdapter: PlaybackAdapter = {
+    kind: "browser",
+    load(url, position) {
+      loaded.push({ url, position });
+    },
+    play: async () => {},
+    pause: () => {},
+    seek: () => {},
+    subscribe: () => () => {},
+    dispose: () => {},
+  };
+
+  const stop1 = loadTrackedVideo(fakeAdapter, "tv-test", {
+    id: "ep1",
+    title: "E1",
+    url: "/ep1.mp4",
+    resumePosition: 320,
+  });
+  expect(loaded[0]).toEqual({ url: "/ep1.mp4", position: 320 });
+  stop1();
+
+  saveWatchProgress("tv-test", {
+    id: "ep2",
+    title: "E2",
+    position: 450,
+    duration: 1200,
+    updatedAt: Date.now(),
+  });
+  const stop2 = loadTrackedVideo(fakeAdapter, "tv-test", {
+    id: "ep2",
+    title: "E2",
+    url: "/ep2.mp4",
+    resumePosition: 120,
+  });
+  expect(loaded[1]).toEqual({ url: "/ep2.mp4", position: 450 });
+  stop2();
+
+  const episodes: TVMedia[] = [
+    { id: "e1", title: "E1", url: "/1.mp4" },
+    { id: "e2", title: "E2", url: "/2.mp4" },
+    { id: "e3", title: "E3", url: "/3.mp4" },
+  ];
+  const prev: TVMedia = { ...episodes[0]!, episodes, nextEpisode: episodes[1]! };
+  const afterE2 = resolveNextPlayerMedia(prev, episodes[1]!);
+  expect(afterE2.nextEpisode?.id).toBe("e3");
+  expect(afterE2.episodes).toHaveLength(3);
+
+  const afterE3 = resolveNextPlayerMedia(afterE2, episodes[2]!);
+  expect(afterE3.nextEpisode).toBeNull();
 });

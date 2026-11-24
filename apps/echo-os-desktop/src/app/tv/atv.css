@@ -53,10 +53,10 @@
   color: #234955;
   text-shadow: none;
 }
-.echo-tv[data-wallpaper="lake"] .tv-header-end {
-  color: #173842;
-  background: #ffffff5c;
-  border-color: #ffffff80;
+.echo-tv[data-wallpaper="lake"]:has(.tv-home) .tv-header-end {
+  color: #f4f7ff;
+  background: rgb(14 26 36 / 0.56);
+  border-color: rgb(255 255 255 / 0.34);
 }
 .echo-tv[data-wallpaper="lake"] .tv-launcher {
   background: linear-gradient(150deg, #ffffff69, #ffffff26);
@@ -67,7 +67,7 @@
   .tv-status-dot[data-ready="true"] {
   background: #136850;
 }
-.echo-tv[data-wallpaper="lake"] .tv-main > .tv-content > .tv-section > h2 {
+.echo-tv[data-wallpaper="lake"]:has(.tv-home) .tv-main > .tv-content > .tv-section > h2 {
   color: #173842;
 }
 .echo-tv::before {
@@ -111,10 +111,11 @@
 }
 .tv-header-end {
   gap: 0.45em;
-  padding: 0.1em 0.2em 0.1em 0.8em;
+  padding: 0.14em 0.26em 0.14em 0.85em;
   border-radius: 3em;
-  background: #ffffff19;
-  border: 1px solid #ffffff22;
+  background: rgb(11 16 26 / 0.56);
+  border: 1px solid rgb(255 255 255 / 0.22);
+  color: #f4f7ff;
   backdrop-filter: blur(20px);
   font-size: 0.7em;
   font-weight: 550;
@@ -152,12 +153,12 @@
 .echo-tv button[aria-pressed="true"] {
   border-color: #ffffff30;
 }
-.echo-tv :is(input, textarea, [data-tv-scroll])[data-tv-focus]:focus {
-  outline: 2px solid #ffffffa3;
-  outline-offset: 5px;
+.echo-tv :is(input, textarea, select, [data-tv-scroll])[data-tv-focus]:focus {
+  outline: 2px solid #ffffffc8;
+  outline-offset: 4px;
 }
 .echo-tv button:disabled {
-  opacity: 0.36;
+  opacity: 0.56;
 }
 .tv-dialog-backdrop {
   background: #11141b66;
@@ -208,6 +209,16 @@
   gap: 6vw;
   align-items: start;
   padding-top: 4vh;
+}
+@media (max-width: 900px) {
+  .tv-settings-layout {
+    grid-template-columns: 1fr;
+    gap: 2.5vh;
+  }
+  .tv-settings-layout > nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }
 .tv-settings-intro {
   display: flex;
@@ -278,7 +289,7 @@
   scrollbar-width: thin;
   scrollbar-color: #ffffff40 transparent;
 }
-.tv-settings-content > section > h3 {
+.tv-settings-content > section > h3:first-child {
   display: none;
 }
 .tv-settings-content h4 {
@@ -308,7 +319,15 @@
   background: transparent;
   border-radius: 0;
   border-bottom: 1px solid #ffffff16;
+  align-items: center;
   gap: 0.6em;
+}
+.tv-alert-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75em;
+  margin: 0.4em 0 0.8em;
 }
 .tv-settings-row > span {
   min-width: 7em;
@@ -509,7 +528,13 @@
 }
 .tv-wallpaper-picker span {
   font-size: 0.65em;
+  line-height: 1.3;
   padding-bottom: 0.3em;
+}
+.tv-wallpaper-picker .tv-wallpaper-sub {
+  display: block;
+  opacity: 0.76;
+  font-size: 0.88em;
 }
 .echo-tv .tv-wallpaper-picker button[aria-pressed="true"] {
   border-color: #ffffff66;

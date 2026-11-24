@@ -158,7 +158,7 @@ export type CinemaShareManifest = {
 export type DiscoveredServer = {
   id: string;
   plugin_id: string;
-  kind: "emby" | "jellyfin" | "webdav";
+  kind: "emby" | "jellyfin" | "webdav" | "plex";
   name: string;
   url: string;
   base_path: string;
@@ -531,7 +531,6 @@ export function buildUnifiedCinemaCatalog(
         progressMap.get(item.id) ?? (matchedAsset ? progressMap.get(matchedAsset.asset_id) : undefined);
       return {
         ...item,
-        id: matchedAsset?.asset_id ?? item.id,
         stream_url:
           item.source_kind === "local" && matchedAsset
             ? tvAssetContentURL(matchedAsset)

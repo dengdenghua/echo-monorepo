@@ -40,14 +40,16 @@
 }
 
 .echo-tv .tv-store-tabs button[aria-selected="true"] {
-  background: #f3f6ff;
-  border-color: #f3f6ff;
-  color: #151921;
+  background: rgba(143, 211, 255, 0.2);
+  border-color: rgba(143, 211, 255, 0.48);
+  color: #ffffff;
   font-weight: 600;
 }
 
+.echo-tv .tv-store-tabs button[data-tv-focus]:focus,
 .echo-tv .tv-store-tabs button[aria-selected="true"]:focus {
-  background: #ffffff;
+  background: #f3f6ff;
+  border-color: #ffffff;
   color: #151921;
 }
 
@@ -238,10 +240,20 @@
   text-align: left;
 }
 
-.echo-tv .tv-store-card:hover,
-.echo-tv .tv-store-card:focus {
+.echo-tv .tv-store-card:hover {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-2px);
+}
+
+.echo-tv .tv-store-card[data-tv-focus]:focus,
+.echo-tv .tv-store-card:focus {
+  background: linear-gradient(145deg, rgba(44, 66, 98, 0.94), rgba(22, 32, 50, 0.96));
+  border-color: rgba(143, 211, 255, 0.88);
+  color: #ffffff;
+  outline: 2px solid rgba(255, 255, 255, 0.92);
+  outline-offset: -1px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.44);
   transform: translateY(-2px);
 }
 
@@ -345,6 +357,11 @@
   font-size: 0.85em;
   color: #a9b4c6;
   font-variant-numeric: tabular-nums;
+}
+
+.echo-tv .tv-store-rail button[data-tv-focus]:focus .tv-store-rail-count {
+  color: #0f172a;
+  font-weight: 700;
 }
 
 .tv-store-pane {
@@ -458,6 +475,7 @@
 }
 
 .tv-store .tv-apps-page {
+  margin-top: 0;
   min-height: 0;
   padding: 0;
   background: transparent;

@@ -252,6 +252,7 @@ const mocks = vi.hoisted(() => ({
     return {};
   }),
   listNASSources: vi.fn(async () => []),
+  listNASDirectory: vi.fn(async (_path: string) => [] as Array<{ name: string; path: string }>),
 }));
 
 vi.mock("@/core/tv/api", () => ({
@@ -261,6 +262,7 @@ vi.mock("@/core/tv/api", () => ({
 vi.mock("@/core/storage/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/core/storage/api")>()),
   listNASSources: mocks.listNASSources,
+  listNASDirectory: mocks.listNASDirectory,
 }));
 
 function makeCatalog(): CinemaCatalog {
@@ -1713,5 +1715,105 @@ describe("Echo TV Cinema", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "全部插件" }));
     expect(await screen.findByRole("region", { name: "国内 & 海外正版流媒体" })).toBeInTheDocument();
+  });
+
+  it("never dual-highlights 全部影片 and 海外流媒体 and toggles TMDB step walkthrough", async () => {
+    const base = makeCatalog();
+    renderWithProviders(
+      <TVCinemaView
+        catalog={{
+          ...base,
+          channels: [
+            {
+              id: "iqiyi",
+              name: "爱奇艺",
+              region: "cn",
+              badge: "国内",
+              summary: "爱奇艺频道",
+              home_url: "https://www.iqiyi.com",
+              search_url_template: "https://so.iqiyi.com/so/q_{query}",
+              accent: "#16a34a",
+            },
+            {
+              id: "netflix",
+              name: "Netflix",
+              region: "global",
+              badge: "海外",
+              summary: "Netflix 频道",
+              home_url: "https://www.netflix.com",
+              search_url_template: "https://www.netflix.com/search?q={query}",
+              accent: "#e11d48",
+            },
+          ],
+        }}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+      />,
+    );
+
+    const allBtn = screen.getByRole("button", { name: /全部影片/ });
+    const globalBtn = screen.getByRole("button", { name: /海外流媒体/ });
+    expect(allBtn).toHaveAttribute("aria-pressed", "true");
+    expect(globalBtn).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(globalBtn);
+    expect(globalBtn).toHaveAttribute("aria-pressed", "true");
+    expect(allBtn).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(allBtn);
+    expect(allBtn).toHaveAttribute("aria-pressed", "true");
+    expect(globalBtn).toHaveAttribute("aria-pressed", "false");
+
+    const { container } = renderWithProviders(
+      <TVCinemaSourcesHub initialTab="scraper" initialFocusTmdb />,
+    );
+    expect(container.querySelector(".tv-tmdb-steps")).toBeNull();
+    const toggleBtn = await screen.findByRole("button", { name: "查看申请步骤" });
+    fireEvent.click(toggleBtn);
+    expect(container.querySelector(".tv-tmdb-steps")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "收起申请步骤" }));
+    expect(container.querySelector(".tv-tmdb-steps")).toBeNull();
+  });
+
+  it("navigates Windows drive and subfolder paths cleanly via 上级目录 in TVLibrarySettings", async () => {
+    mocks.listNASDirectory.mockClear();
+    mocks.listNASDirectory.mockResolvedValue([
+      { name: "Sub", path: "C:\\Media\\Movies\\Sub", type: "dir" },
+    ] as unknown as Array<{ name: string; path: string }>);
+    const prevImpl = mocks.tvRequest.getMockImplementation();
+    mocks.tvRequest.mockImplementation(async (path: string, method = "GET", body?: unknown) => {
+      if (path === "/api/storage/status") {
+        return { installed: true, enabled: true, up: true, version: "1.0.0" };
+      }
+      return prevImpl ? prevImpl(path, method, body) : {};
+    });
+    try {
+      renderWithProviders(<TVLibrarySettings />);
+
+      const pathInput = await screen.findByLabelText("目录路径");
+      fireEvent.change(pathInput, { target: { value: "C:\\Media\\Movies" } });
+      fireEvent.click(screen.getByRole("button", { name: "浏览目录" }));
+      const upBtn = await screen.findByRole("button", { name: "上级目录" });
+
+      fireEvent.click(upBtn);
+      await waitFor(() => expect(mocks.listNASDirectory).toHaveBeenCalledWith("C:\\Media"));
+
+      fireEvent.change(pathInput, { target: { value: "C:\\Media" } });
+      fireEvent.click(upBtn);
+      await waitFor(() => expect(mocks.listNASDirectory).toHaveBeenCalledWith("C:/"));
+
+      fireEvent.change(pathInput, { target: { value: "C:/" } });
+      fireEvent.click(upBtn);
+      await waitFor(() => expect(mocks.listNASDirectory).toHaveBeenCalledWith("/"));
+    } finally {
+      if (prevImpl) mocks.tvRequest.mockImplementation(prevImpl);
+    }
   });
 });

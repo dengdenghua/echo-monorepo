@@ -960,9 +960,10 @@ export function TVPluginStore({
             </span>
           ) : (
             <span>
-              共 {totalCatalogCount} 项 ·{" "}
+              共 {catalogQuery.isPending ? "…" : totalCatalogCount} 项 ·{" "}
               {builtinApps.length > 0 ? `${builtinApps.length} 项应用 · ` : ""}
-              {installedCount} 项已装 · {localPlugins.length} 项本地内置
+              {catalogQuery.isPending ? "…" : installedCount} 项已装 ·{" "}
+              {localPlugins.length} 项本地内置
             </span>
           )}
         </div>
@@ -1359,7 +1360,11 @@ export function TVPluginStore({
                 >
                   <Icon aria-hidden="true" />
                   <span>{entry.label}</span>
-                  <span className="tv-store-rail-count">{entry.count}</span>
+                  <span className="tv-store-rail-count">
+                    {!isAccountFree && catalogQuery.isPending && entry.id !== "local"
+                      ? "…"
+                      : entry.count}
+                  </span>
                 </button>
               );
             })}
@@ -1372,9 +1377,11 @@ export function TVPluginStore({
                     "全部"}
                 </h2>
                 <span className="tv-plugin-count">
-                  {category === "local"
-                    ? localPlugins.length
-                    : activeCategoryItems.length}
+                  {!isAccountFree && catalogQuery.isPending && category !== "local"
+                    ? "…"
+                    : category === "local"
+                      ? localPlugins.length
+                      : activeCategoryItems.length}
                 </span>
               </div>
               {category !== "local" && (

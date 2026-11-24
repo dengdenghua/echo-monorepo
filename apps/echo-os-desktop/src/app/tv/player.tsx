@@ -15,6 +15,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { saveCinemaProgress, type CinemaSubtitle } from "@/core/tv/cinema";
+import { isRemoteBack } from "@/core/tv/navigation";
 import {
   createBrowserPlayback,
   loadTrackedVideo,
@@ -41,7 +42,17 @@ export type TVMedia = {
 };
 
 function isHlsStreamUrl(url: string): boolean {
-  return /\.m3u8(?:$|\?)/i.test(url) || url.includes("/api/appliance/cinema/proxy/iptv/");
+  if (/\.m3u8(?:$|[?#&])/i.test(url) || url.includes("/api/appliance/cinema/proxy/iptv/")) {
+    return true;
+  }
+  try {
+    const parsed = new URL(url, "http://localhost");
+    const target = parsed.searchParams.get("url") ?? "";
+    const decoded = decodeURIComponent(target);
+    return /\.m3u8(?:$|[?#&])/i.test(target) || /\.m3u8(?:$|[?#&])/i.test(decoded);
+  } catch {
+    return false;
+  }
 }
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 const ASPECT_MODES = [
@@ -60,6 +71,22 @@ const TOAST_MS = 1100;
 export function timeLabel(seconds: number) {
   const value = Math.max(0, Math.floor(seconds));
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+}
+
+export function resolveNextPlayerMedia(
+  prev: TVMedia | null,
+  next: TVMedia,
+): TVMedia {
+  const eps = next.episodes ?? prev?.episodes;
+  if (!eps) return next;
+  const nextIdx = eps.findIndex((ep) => ep.id === next.id);
+  const nextEp =
+    nextIdx >= 0 && nextIdx + 1 < eps.length ? eps[nextIdx + 1]! : null;
+  return {
+    ...next,
+    episodes: eps,
+    nextEpisode: next.nextEpisode ?? nextEp,
+  };
 }
 
 export function TVPlayer({
@@ -144,11 +171,21 @@ export function TVPlayer({
   }, [media.id, media.url, media.subtitles?.length]);
   useEffect(() => {
     const el = video.current;
-    if (!el || !el.textTracks) return;
-    for (let i = 0; i < el.textTracks.length; i += 1) {
-      const track = el.textTracks[i];
-      if (track) track.mode = i === subtitleIndex ? "showing" : "disabled";
-    }
+    const tracks = el?.textTracks;
+    if (!tracks) return;
+    const syncModes = () => {
+      for (let i = 0; i < tracks.length; i += 1) {
+        const track = tracks[i];
+        if (track) track.mode = i === subtitleIndex ? "showing" : "disabled";
+      }
+    };
+    syncModes();
+    tracks.addEventListener?.("addtrack", syncModes);
+    tracks.addEventListener?.("removetrack", syncModes);
+    return () => {
+      tracks.removeEventListener?.("addtrack", syncModes);
+      tracks.removeEventListener?.("removetrack", syncModes);
+    };
   }, [subtitleIndex, media.id, activeUrl]);
   useEffect(() => {
     const el = video.current;
@@ -163,6 +200,7 @@ export function TVPlayer({
       id: media.id,
       title: media.title,
       url: activeUrl,
+      resumePosition: media.resumePosition,
     });
 
     const canNativeHls =
@@ -215,23 +253,76 @@ export function TVPlayer({
       adapter.current = null;
     };
   }, [actor, media.id, media.title, media.isLive, activeUrl]);
+  const progressRef = useRef({
+    position: 0,
+    duration: 0,
+    status: "loading" as PlaybackState["status"],
+    lastSentAt: 0,
+    lastSentPos: -1,
+    lastSentCompleted: false,
+  });
+  const flushProgressRef = useRef<((force: boolean) => void) | null>(null);
   useEffect(() => {
-    if (
-      !media.isLive &&
-      Number.isFinite(state.duration) &&
-      state.duration > 0 &&
-      (state.status === "paused" || state.status === "ended")
-    ) {
+    progressRef.current = {
+      position: 0,
+      duration: 0,
+      status: "loading",
+      lastSentAt: Date.now(),
+      lastSentPos: -1,
+      lastSentCompleted: false,
+    };
+    const { id, isLive, sourceId, remoteItemId } = media;
+    const flush = (force: boolean) => {
+      const snap = progressRef.current;
+      if (isLive || !Number.isFinite(snap.duration) || snap.duration <= 0) {
+        return;
+      }
+      const completed = snap.status === "ended";
+      const pos = completed ? snap.duration : snap.position;
+      if (pos <= 0 && !completed) return;
+      if (Math.abs(pos - snap.lastSentPos) < 1 && completed === snap.lastSentCompleted) {
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - snap.lastSentAt < 15_000) return;
+      snap.lastSentAt = now;
+      snap.lastSentPos = pos;
+      snap.lastSentCompleted = completed;
       void saveCinemaProgress({
-        media_id: media.id,
-        position: state.status === "ended" ? state.duration : state.position,
-        duration: state.duration,
-        completed: state.status === "ended",
-        source_id: media.sourceId,
-        remote_item_id: media.remoteItemId,
+        media_id: id,
+        position: pos,
+        duration: snap.duration,
+        completed,
+        source_id: sourceId,
+        remote_item_id: remoteItemId,
       });
+    };
+    flushProgressRef.current = flush;
+    return () => {
+      flush(true);
+      flushProgressRef.current = null;
+    };
+  }, [media.id, media.isLive, media.sourceId, media.remoteItemId]);
+  useEffect(() => {
+    progressRef.current.position = state.position;
+    progressRef.current.duration = state.duration;
+    progressRef.current.status = state.status;
+    const flush = flushProgressRef.current;
+    if (!flush || media.isLive || !Number.isFinite(state.duration) || state.duration <= 0) {
+      return;
     }
-  }, [state.status, state.position, state.duration, media.id, media.sourceId, media.remoteItemId]);
+    if (state.status === "ended") {
+      flush(true);
+      return;
+    }
+    if (state.status === "paused") {
+      const timer = window.setTimeout(() => flush(true), 250);
+      return () => window.clearTimeout(timer);
+    }
+    if (state.status === "playing") {
+      flush(false);
+    }
+  }, [state.status, state.position, state.duration, media.isLive]);
   useEffect(() => {
     if (state.status !== "ended" || !media.nextEpisode || !onSelectMedia) {
       setNextCountdown(null);
@@ -304,7 +395,7 @@ export function TVPlayer({
         cycleSubtitle();
         return;
       }
-      if (event.key === "Escape" && episodesOpen) {
+      if ((event.key === "Escape" || isRemoteBack(event.key)) && episodesOpen) {
         event.preventDefault();
         event.stopPropagation();
         setEpisodesOpen(false);
@@ -442,6 +533,7 @@ export function TVPlayer({
             <button
               type="button"
               data-tv-focus
+              data-tv-back
               onClick={() => setEpisodesOpen(false)}
             >
               收起
@@ -478,7 +570,7 @@ export function TVPlayer({
         </div>
       )}
       <div className="tv-player-top">
-        <button data-tv-focus onClick={onClose}>
+        <button data-tv-focus data-tv-back onClick={onClose}>
           <ArrowLeft />
           返回
         </button>

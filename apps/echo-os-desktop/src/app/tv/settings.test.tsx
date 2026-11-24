@@ -603,3 +603,13 @@ it("aligns TV plugins with Echo AI unified capability catalog across featured, a
   expect(screen.getByTestId("tv-optional-plugin-clip_studio")).toBeInTheDocument();
   expect(screen.queryByTestId("tv-capability-figma")).not.toBeInTheDocument();
 });
+
+it("renders tv-alert-row spacing on device control error", async () => {
+  renderWithProviders(
+    <TVSettings onClose={vi.fn()} direct initialSection="device" />,
+  );
+  const msg = await screen.findByText("设备控制暂不可用");
+  const alertRow = msg.closest('[role="alert"]');
+  expect(alertRow).toHaveClass("tv-alert-row");
+  expect(within(alertRow as HTMLElement).getByRole("button", { name: "重试" })).toBeInTheDocument();
+});
