@@ -892,7 +892,9 @@
   color: #cbd5e1;
 }
 .tv-scene-editor input,
-.tv-parent-gate-input {
+.tv-parent-gate-input,
+.tv-parent-pin-row input,
+.tv-ha-inputs input {
   width: 100%;
   border: 1px solid #ffffff2b;
   border-radius: 0.5em;
@@ -900,6 +902,36 @@
   color: #f4f6fb;
   padding: 0.55em 0.75em;
   font: inherit;
+}
+.tv-parent-pin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em;
+  margin: 0.65em 0 1em;
+}
+.tv-parent-pin-row input {
+  flex: 1 1 200px;
+}
+.tv-ha-setup-card {
+  display: grid;
+  gap: 0.7em;
+  padding: 0.9em 1em;
+  border-radius: 0.9em;
+  border: 1px solid #ffffff20;
+  background: #ffffff0a;
+}
+.tv-ha-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.65em;
+}
+.tv-ha-inputs label,
+.tv-ha-entity-picker {
+  display: grid;
+  gap: 0.3em;
+  font-size: 0.84em;
+  color: #cbd5e1;
 }
 .echo-tv[data-reduce-motion="true"] *,
 .echo-tv[data-reduce-motion="true"] *::before {

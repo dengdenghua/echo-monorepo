@@ -13,6 +13,8 @@ import { renderWithProviders } from "@/test/harness";
 import { TVAgentPanel } from "./agent-panel";
 import { TVAssSubtitleOverlay } from "./ass-overlay";
 import { TVPlayer } from "./player";
+import { TVRemotePairModal } from "./remote-pair-modal";
+import { TVScreensaver } from "./screensaver";
 import { TVSettings } from "./settings";
 
 const mocks = vi.hoisted(() => ({
@@ -216,7 +218,7 @@ describe("Next-gen ECHO TV OS capabilities", () => {
     expect(cue.style.fontWeight).toBe("700");
   });
 
-  it("captures X-Ray frame context from TVPlayer into TVAgentPanel and strips it when removed", async () => {
+  it("captures X-Ray frame context with multimodal attachments from TVPlayer into TVAgentPanel", async () => {
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -267,44 +269,61 @@ describe("Next-gen ECHO TV OS capabilities", () => {
 
     await waitFor(() => expect(mocks.startEchoTask).toHaveBeenCalledOnce());
     const submittedPrompt = mocks.startEchoTask.mock.calls[0]![0] as string;
+    const submittedAttachments = mocks.startEchoTask.mock.calls[0]![5] as Array<{
+      filename: string;
+      data_url?: string;
+      path?: string;
+    }>;
     expect(submittedPrompt).toContain("/data/tv_snapshots/snap1234.jpg");
     expect(submittedPrompt).toContain("Find Scales");
+    expect(submittedAttachments).toHaveLength(1);
+    expect(submittedAttachments[0]!.data_url).toBe("data:image/jpeg;base64,/9j/4AAQ");
+    expect(submittedAttachments[0]!.path).toBe("/data/tv_snapshots/snap1234.jpg");
   });
 
-  it("switches Elder/Kids family profiles with parent arithmetic gate and triggers smart-home scenes in TVSettings", async () => {
+  it("switches Elder/Kids family profiles with dynamic parent gate and renders HA setup & scenes in TVSettings", async () => {
     renderWithProviders(<TVSettings onClose={() => {}} />);
 
     fireEvent.click(screen.getByRole("button", { name: "画面与操作" }));
-    const elderBtn = screen.getByRole("button", { name: /长辈关怀/ });
+    const profileGroup = screen.getByRole("group", { name: "家庭成员模式" });
+    const elderBtn = within(profileGroup).getByRole("button", { name: /长辈关怀/ });
     fireEvent.click(elderBtn);
 
     await waitFor(() => expect(readTVPreferences().profile).toBe("elder"));
     expect(readTVPreferences().largeText).toBe(true);
     expect(readTVPreferences().voiceTtsEnabled).toBe(true);
 
-    const kidsBtn = screen.getByRole("button", { name: /儿童守护/ });
+    const kidsBtn = within(profileGroup).getByRole("button", { name: /儿童守护/ });
     fireEvent.click(kidsBtn);
     await waitFor(() => expect(readTVPreferences().profile).toBe("kids"));
 
-    // Exiting Kids mode requires parent arithmetic check (7 + 8 = 15)
-    fireEvent.click(screen.getByRole("button", { name: /标准模式/ }));
+    // Exiting Kids mode requires dynamic arithmetic verification (or configured PIN)
+    fireEvent.click(within(profileGroup).getByRole("button", { name: /标准模式/ }));
     const gate = await screen.findByRole("dialog", { name: "家长验证" });
+    const match = gate.textContent?.match(/(\d+)\s*\+\s*(\d+)/);
+    expect(match).not.toBeNull();
+    const expected = Number.parseInt(match![1]!, 10) + Number.parseInt(match![2]!, 10);
+
     fireEvent.change(within(gate).getByLabelText("家长验证码"), {
-      target: { value: "99" },
+      target: { value: "999" },
     });
     fireEvent.click(within(gate).getByRole("button", { name: "确认" }));
     expect(within(gate).getByRole("alert")).toHaveTextContent("验证答案错误");
     expect(readTVPreferences().profile).toBe("kids");
 
     fireEvent.change(within(gate).getByLabelText("家长验证码"), {
-      target: { value: "15" },
+      target: { value: String(expected) },
     });
     fireEvent.click(within(gate).getByRole("button", { name: "确认" }));
     await waitFor(() => expect(readTVPreferences().profile).toBe("owner"));
 
-    // Switch to Device settings & trigger Cinema smart scene
+    expect(screen.getByRole("button", { name: "设置 PIN 码" })).toBeInTheDocument();
+
+    // Switch to Device settings, verify HA card & trigger Cinema smart scene
     fireEvent.click(screen.getByRole("button", { name: "返回设置" }));
     fireEvent.click(screen.getByRole("button", { name: "声音与设备" }));
+    expect(await screen.findByTestId("tv-ha-setup")).toBeInTheDocument();
+
     const execCinema = await screen.findByRole("button", { name: "执行观影模式" });
     fireEvent.click(execCinema);
 
@@ -316,5 +335,46 @@ describe("Next-gen ECHO TV OS capabilities", () => {
       ),
     );
     expect(readTVPreferences().ambience).toBe("cinema");
+  });
+
+  it("renders Ambient Screensaver waking on keydown and QR Remote pairing modal", async () => {
+    const onWake = vi.fn();
+    render(
+      <TVScreensaver
+        slides={[{ id: "s1", url: "/tv/wallpapers/alpine.png", title: "雪山晨光" }]}
+        profile="owner"
+        activeSceneLabel="观影模式"
+        activeTaskCount={2}
+        onWake={onWake}
+      />,
+    );
+    const saver = screen.getByTestId("tv-screensaver");
+    expect(saver).toHaveTextContent("雪山晨光");
+    expect(saver).toHaveTextContent("2 项 Echo 任务运行中");
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onWake).toHaveBeenCalledOnce();
+
+    mocks.tvRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/appliance/tv-os/remote/session") {
+        return {
+          ok: true,
+          session: {
+            token: "tok1234567890abcd",
+            lan_ip: "192.168.1.88",
+            port: 13000,
+            remote_path: "/api/appliance/tv-os/remote/app?token=tok1234567890abcd",
+            lan_url: "http://192.168.1.88:13000/api/appliance/tv-os/remote/app?token=tok1234567890abcd",
+            expires_in_seconds: 1800,
+            expires_at: 9999999999,
+          },
+        };
+      }
+      return { ok: true };
+    });
+
+    render(<TVRemotePairModal onClose={() => {}} />);
+    const modal = await screen.findByTestId("tv-remote-pair-modal");
+    expect(modal.querySelector("svg")).not.toBeNull();
+    expect(modal).toHaveTextContent("192.168.1.88");
   });
 });

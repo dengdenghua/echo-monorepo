@@ -9,6 +9,14 @@ export interface ASSStyledEvent {
   alignment: number;
   pos: [number, number] | null;
   color: string;
+  outline_color?: string;
+  outline?: number;
+  shadow?: number;
+  margin_v?: number;
+  opacity?: number;
+  rotate_z?: number;
+  fade_in_ms?: number;
+  fade_out_ms?: number;
   bold: boolean;
   italic: boolean;
   fontsize: number;
@@ -26,55 +34,114 @@ const SUB_SIZE_SCALE: Record<"sm" | "md" | "lg", number> = {
   lg: 1.28,
 };
 
-function alignmentStyle(
+function computeCueOpacity(ev: ASSStyledEvent, effectiveTime: number): number {
+  let factor = typeof ev.opacity === "number" ? ev.opacity : 1;
+  const elapsedMs = Math.max(0, (effectiveTime - ev.start) * 1000);
+  const remainingMs = Math.max(0, (ev.end - effectiveTime) * 1000);
+  if (ev.fade_in_ms && ev.fade_in_ms > 0) {
+    factor *= Math.min(1, elapsedMs / ev.fade_in_ms);
+  }
+  if (ev.fade_out_ms && ev.fade_out_ms > 0) {
+    factor *= Math.min(1, remainingMs / ev.fade_out_ms);
+  }
+  return Math.max(0, Math.min(1, Number(factor.toFixed(2))));
+}
+
+function buildCueTextShadow(ev: ASSStyledEvent): string {
+  const outlineColor = ev.outline_color || "#000000";
+  const outlinePx = Math.max(0, Math.min(6, ev.outline ?? 2));
+  const shadowPx = Math.max(0, Math.min(8, ev.shadow ?? 1));
+  if (outlinePx <= 0 && shadowPx <= 0) {
+    return "0 2px 10px rgba(0,0,0,0.85)";
+  }
+  const r = Math.max(1, Math.round(outlinePx));
+  const parts = [
+    `-${r}px -${r}px 0 ${outlineColor}`,
+    `${r}px -${r}px 0 ${outlineColor}`,
+    `-${r}px ${r}px 0 ${outlineColor}`,
+    `${r}px ${r}px 0 ${outlineColor}`,
+  ];
+  if (shadowPx > 0) {
+    const s = Math.round(shadowPx + 1);
+    parts.push(`0 ${s}px ${s * 3}px rgba(0,0,0,0.88)`);
+  }
+  return parts.join(", ");
+}
+
+function baseCueTypography(
   ev: ASSStyledEvent,
-  playResX: number,
   playResY: number,
   scale: number,
+  effectiveTime: number,
 ): CSSProperties {
   const fontSizePx = Math.max(14, Math.round((ev.fontsize / Math.max(360, playResY)) * 420 * scale));
-  const common: CSSProperties = {
+  return {
     color: ev.color || "#ffffff",
     fontWeight: ev.bold ? 700 : 500,
     fontStyle: ev.italic ? "italic" : "normal",
     fontSize: `${fontSizePx}px`,
+    opacity: computeCueOpacity(ev, effectiveTime),
+    textShadow: buildCueTextShadow(ev),
   };
+}
 
-  if (ev.pos && Number.isFinite(ev.pos[0]) && Number.isFinite(ev.pos[1])) {
-    const leftPct = Math.max(2, Math.min(98, (ev.pos[0] / Math.max(1, playResX)) * 100));
-    const topPct = Math.max(2, Math.min(98, (ev.pos[1] / Math.max(1, playResY)) * 100));
-    return {
-      ...common,
-      position: "absolute",
-      left: `${leftPct}%`,
-      top: `${topPct}%`,
-      transform: "translate(-50%, -50%)",
-      textAlign: "center",
-    };
-  }
+function positionedCueStyle(
+  ev: ASSStyledEvent,
+  playResX: number,
+  playResY: number,
+  scale: number,
+  effectiveTime: number,
+): CSSProperties {
+  const typography = baseCueTypography(ev, playResY, scale, effectiveTime);
+  const leftPct = Math.max(2, Math.min(98, ((ev.pos?.[0] ?? 0) / Math.max(1, playResX)) * 100));
+  const topPct = Math.max(2, Math.min(98, ((ev.pos?.[1] ?? 0) / Math.max(1, playResY)) * 100));
+  const rot = ev.rotate_z ? ` rotate(${ev.rotate_z}deg)` : "";
+  return {
+    ...typography,
+    position: "absolute",
+    left: `${leftPct}%`,
+    top: `${topPct}%`,
+    transform: `translate(-50%, -50%)${rot}`,
+    textAlign: "center",
+  };
+}
 
-  // Standard SSA/ASS 9-grid alignment (\an1..\an9)
-  const align = ev.alignment || 2;
-  const col = (align - 1) % 3; // 0: left, 1: center, 2: right
-  const row = Math.floor((align - 1) / 3); // 0: bottom, 1: middle, 2: top
+function regionBucketStyle(align: number): CSSProperties {
+  const safeAlign = align >= 1 && align <= 9 ? align : 2;
+  const col = (safeAlign - 1) % 3;
+  const row = Math.floor((safeAlign - 1) / 3);
 
+  const alignItems: CSSProperties["alignItems"] =
+    col === 0 ? "flex-start" : col === 2 ? "flex-end" : "center";
+  const textAlign: CSSProperties["textAlign"] =
+    col === 0 ? "left" : col === 2 ? "right" : "center";
   const horizontal: CSSProperties =
     col === 0
-      ? { left: "6%", textAlign: "left" }
+      ? { left: "5%" }
       : col === 2
-        ? { right: "6%", textAlign: "right" }
-        : { left: "50%", transform: row === 1 ? "translate(-50%, -50%)" : "translateX(-50%)", textAlign: "center" };
-
+        ? { right: "5%" }
+        : {
+            left: "50%",
+            transform: row === 1 ? "translate(-50%, -50%)" : "translateX(-50%)",
+          };
   const vertical: CSSProperties =
     row === 2
-      ? { top: "7%" }
+      ? { top: "6%", flexDirection: "column" }
       : row === 1
-        ? { top: "50%", ...(col !== 1 ? { transform: "translateY(-50%)" } : {}) }
-        : { bottom: "11%" };
+        ? {
+            top: "50%",
+            ...(col !== 1 ? { transform: "translateY(-50%)" } : {}),
+            flexDirection: "column",
+          }
+        : { bottom: "11%", flexDirection: "column-reverse" };
 
   return {
-    ...common,
     position: "absolute",
+    display: "flex",
+    gap: "6px",
+    maxWidth: "86%",
+    alignItems,
+    textAlign,
     ...horizontal,
     ...vertical,
   };
@@ -84,10 +151,14 @@ export function TVAssSubtitleOverlay({
   styledUrl,
   videoRef,
   subSize,
+  offsetSeconds = 0,
+  onActiveTextChange,
 }: {
   styledUrl: string;
   videoRef: RefObject<HTMLVideoElement | null>;
   subSize: "sm" | "md" | "lg";
+  offsetSeconds?: number;
+  onActiveTextChange?: (text: string) => void;
 }) {
   const [payload, setPayload] = useState<ASSStyledPayload | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -126,9 +197,7 @@ export function TVAssSubtitleOverlay({
         rafId = requestAnimationFrame(sync);
       }
     };
-    const onTick = () => {
-      setCurrentTime(el.currentTime || 0);
-    };
+    const onTick = () => setCurrentTime(el.currentTime || 0);
     const onPlay = () => {
       cancelAnimationFrame(rafId);
       sync();
@@ -156,30 +225,75 @@ export function TVAssSubtitleOverlay({
     };
   }, [videoRef, payload]);
 
-  if (!payload || payload.events.length === 0) return null;
+  const effectiveTime = currentTime + offsetSeconds;
+  const active = payload
+    ? payload.events.filter((ev) => effectiveTime >= ev.start && effectiveTime <= ev.end)
+    : [];
+  const activeSummary = active.map((ev) => ev.text.replace(/\n+/g, " ")).join(" / ");
 
-  const active = payload.events.filter(
-    (ev) => currentTime >= ev.start && currentTime <= ev.end,
-  );
-  if (active.length === 0) return null;
+  useEffect(() => {
+    onActiveTextChange?.(activeSummary);
+  }, [activeSummary, onActiveTextChange]);
+
+  if (!payload || payload.events.length === 0 || active.length === 0) {
+    return null;
+  }
 
   const scale = SUB_SIZE_SCALE[subSize];
+  const positioned: ASSStyledEvent[] = [];
+  const regionMap = new Map<number, ASSStyledEvent[]>();
+
+  for (const ev of active) {
+    if (ev.pos && Number.isFinite(ev.pos[0]) && Number.isFinite(ev.pos[1])) {
+      positioned.push(ev);
+    } else {
+      const align = ev.alignment >= 1 && ev.alignment <= 9 ? ev.alignment : 2;
+      const bucket = regionMap.get(align) ?? [];
+      bucket.push(ev);
+      regionMap.set(align, bucket);
+    }
+  }
+
   return (
     <div
       className="tv-ass-overlay"
       data-testid="tv-ass-overlay"
       aria-live="off"
     >
-      {active.map((ev, index) => (
+      {positioned.map((ev, index) => (
         <div
-          key={`${ev.start}-${ev.end}-${index}`}
+          key={`pos-${ev.start}-${ev.end}-${index}`}
           className="tv-ass-cue"
-          style={alignmentStyle(ev, payload.play_res_x, payload.play_res_y, scale)}
+          style={positionedCueStyle(ev, payload.play_res_x, payload.play_res_y, scale, effectiveTime)}
         >
           {ev.text.split("\n").map((line, i) => (
             <span key={i} className="tv-ass-line">
               {line}
             </span>
+          ))}
+        </div>
+      ))}
+      {Array.from(regionMap.entries()).map(([align, cues]) => (
+        <div
+          key={`region-${align}`}
+          className={`tv-ass-region tv-ass-align-${align}`}
+          style={regionBucketStyle(align)}
+        >
+          {cues.map((ev, index) => (
+            <div
+              key={`reg-${align}-${ev.start}-${ev.end}-${index}`}
+              className="tv-ass-cue"
+              style={{
+                ...baseCueTypography(ev, payload.play_res_y, scale, effectiveTime),
+                ...(ev.rotate_z ? { transform: `rotate(${ev.rotate_z}deg)` } : {}),
+              }}
+            >
+              {ev.text.split("\n").map((line, i) => (
+                <span key={i} className="tv-ass-line">
+                  {line}
+                </span>
+              ))}
+            </div>
           ))}
         </div>
       ))}

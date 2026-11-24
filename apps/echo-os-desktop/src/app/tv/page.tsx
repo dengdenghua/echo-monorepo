@@ -18,6 +18,7 @@ import {
   Search,
   Settings,
   Shield,
+  Smartphone,
 } from "lucide-react";
 import { useAuth } from "@/providers/AuthProvider";
 import { listNASFiles } from "@/core/storage/api";
@@ -47,13 +48,19 @@ import {
   DEFAULT_TV_WALLPAPER,
 } from "@/core/tv/preferences";
 import {
+  createParentMathChallenge,
+  fetchTVOSState,
   isKidsAllowedItem,
   pollPendingTVCommands,
+  subscribeTVOSEvents,
   triggerTVScene,
   updateTVProfile,
   validateTVActionObject,
+  verifyParentPin,
   type TVAction,
+  type TVAutomationConfig,
   type TVCapturedFrame,
+  type TVVoiceStatus,
 } from "@/core/tv/tv-os";
 import { continuityActor, useContinueItems } from "@/core/tv/continuity";
 import {
@@ -88,6 +95,9 @@ import {
 } from "./home";
 import { TVSettings, type TVSettingsSection } from "./settings";
 import { TVRecentPhotos, type RecentPhoto } from "./recent-photos";
+import { TVRemotePairModal } from "./remote-pair-modal";
+import { TVScreensaver, type TVScreensaverSlide } from "./screensaver";
+import { TVConfirm } from "./settings-shared";
 import { TVVoiceHud } from "./tv-voice-hud";
 import { useTVVoiceAssistant } from "./use-tv-voice";
 import "./interaction.css";
@@ -142,6 +152,30 @@ function TVWorkspace({ actor }: { actor: string }) {
         ?.focus();
   }, [section]);
   const [controls, setControls] = useState(false);
+  const [remotePairOpen, setRemotePairOpen] = useState(false);
+  const [screensaverVisible, setScreensaverVisible] = useState(false);
+  const [hasParentPin, setHasParentPin] = useState(false);
+  const [voiceRuntime, setVoiceRuntime] = useState<TVVoiceStatus | null>(null);
+  const [automations, setAutomations] = useState<TVAutomationConfig>({
+    night_guard_enabled: false,
+    night_guard_hour: 23,
+    kids_watch_limit_minutes: 40,
+    pause_half_light_enabled: true,
+    screensaver_minutes: 5,
+  });
+  const [globalParentGate, setGlobalParentGate] = useState<{
+    title: string;
+    targetProfile: "owner" | "elder" | "kids" | null;
+    question: string;
+    expectedAnswer: string;
+  } | null>(null);
+  const [globalParentAnswer, setGlobalParentAnswer] = useState("");
+  const [globalParentError, setGlobalParentError] = useState("");
+  const [globalParentBusy, setGlobalParentBusy] = useState(false);
+  const [playbackStatus, setPlaybackStatus] = useState<"playing" | "paused" | "ended" | null>(null);
+  const halfLightSavedAmbienceRef = useRef<"cinema" | "night" | "normal" | null>(null);
+  const kidsWatchedSecondsRef = useRef(0);
+  const nightGuardLastDateRef = useRef("");
   const [photoSelection, setPhotoSelection] = useState<RecentPhoto | null>(
     null,
   );
@@ -158,6 +192,9 @@ function TVWorkspace({ actor }: { actor: string }) {
   const homeCovered =
     agent ||
     controls ||
+    remotePairOpen ||
+    screensaverVisible ||
+    Boolean(globalParentGate) ||
     Boolean(media || photoSelection) ||
     (computer && !computerMinimized) ||
     Boolean(pendingComponent);
@@ -170,6 +207,8 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [preferences, setPreferences] = useState(readTVPreferences);
   const [agentPrompt, setAgentPrompt] = useState("");
   const [agentFrame, setAgentFrame] = useState<TVCapturedFrame | null>(null);
+  const agentFrameRef = useRef<TVCapturedFrame | null>(null);
+  agentFrameRef.current = agentFrame;
   const playerControllerRef = useRef<TVPlayerController | null>(null);
   const lastCommandSeqRef = useRef(0);
   const maybeAutoCinemaScene = useCallback(() => {
@@ -246,6 +285,55 @@ function TVWorkspace({ actor }: { actor: string }) {
     window.addEventListener("echo-tv-preferences", update);
     return () => window.removeEventListener("echo-tv-preferences", update);
   }, []);
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    void fetchTVOSState(controller.signal)
+      .then((st) => {
+        if (!alive || !st || st.schema !== "echo.tv_os.v1") return;
+        setHasParentPin(Boolean(st.has_parent_pin));
+        if (st.automations) setAutomations(st.automations);
+        if (st.runtime?.voice) setVoiceRuntime(st.runtime.voice);
+        const current = readTVPreferences();
+        const serverAmbience =
+          st.active_scene === "cinema"
+            ? "cinema"
+            : st.active_scene === "night"
+              ? "night"
+              : "normal";
+        const serverScreensaver =
+          typeof st.automations?.screensaver_minutes === "number"
+            ? st.automations.screensaver_minutes
+            : current.screensaverMinutes;
+        const serverHalfLight =
+          typeof st.automations?.pause_half_light_enabled === "boolean"
+            ? st.automations.pause_half_light_enabled
+            : current.pauseHalfLight;
+        if (
+          st.active_profile !== current.profile ||
+          serverAmbience !== current.ambience ||
+          serverScreensaver !== current.screensaverMinutes ||
+          serverHalfLight !== current.pauseHalfLight
+        ) {
+          const next = {
+            ...current,
+            profile: st.active_profile,
+            ambience: serverAmbience as "normal" | "cinema" | "night",
+            screensaverMinutes: serverScreensaver,
+            pauseHalfLight: serverHalfLight,
+          };
+          saveTVPreferences(next);
+          setPreferences(next);
+        }
+      })
+      .catch(() => {
+        // Offline or unauthenticated initial load keeps localStorage preferences.
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [actor]);
   const loadedLibraryActorRef = useRef("");
   useEffect(() => {
     let active = true;
@@ -299,6 +387,17 @@ function TVWorkspace({ actor }: { actor: string }) {
   }, []);
   const closePlayer = useCallback(() => {
     setMedia(null);
+    setPlaybackStatus(null);
+    if (halfLightSavedAmbienceRef.current) {
+      halfLightSavedAmbienceRef.current = null;
+      const current = readTVPreferences();
+      if (current.ambience !== "normal") {
+        const next = { ...current, ambience: "normal" as const };
+        saveTVPreferences(next);
+        setPreferences(next);
+        void triggerTVScene("bright").catch(() => {});
+      }
+    }
     if (localURL.current) {
       URL.revokeObjectURL(localURL.current);
       localURL.current = null;
@@ -371,7 +470,13 @@ function TVWorkspace({ actor }: { actor: string }) {
     setParams,
   ]);
   const back = useCallback(() => {
-    if (pendingComponent) setPendingComponent(null);
+    if (globalParentGate) {
+      setGlobalParentGate(null);
+      setGlobalParentError("");
+    }
+    else if (screensaverVisible) setScreensaverVisible(false);
+    else if (remotePairOpen) setRemotePairOpen(false);
+    else if (pendingComponent) setPendingComponent(null);
     else if (agent) closeAgent();
     else if (controls) setControls(false);
     else if (media) closePlayer();
@@ -386,6 +491,9 @@ function TVWorkspace({ actor }: { actor: string }) {
       root.current?.querySelector<HTMLElement>("[data-tv-home]")?.focus();
     }
   }, [
+    globalParentGate,
+    screensaverVisible,
+    remotePairOpen,
     pendingComponent,
     agent,
     controls,
@@ -602,6 +710,21 @@ function TVWorkspace({ actor }: { actor: string }) {
         case "player.cycle_aspect":
           ctrl?.cycleAspect();
           return "已切换画面比例";
+        case "player.cycle_audio":
+          ctrl?.cycleAudioTrack();
+          return "已切换音轨";
+        case "player.sub_delay_delta":
+          ctrl?.adjustSubtitleDelay(action.deltaSeconds);
+          return action.deltaSeconds >= 0
+            ? `字幕延后 ${action.deltaSeconds} 秒`
+            : `字幕提前 ${Math.abs(action.deltaSeconds)} 秒`;
+        case "player.skip_intro":
+          ctrl?.skipIntro();
+          return "已跳过片头";
+        case "player.xray":
+          if (!ctrl) return "当前没有正在播放的视频";
+          void ctrl.captureXRay();
+          return "已截取当前画面进行 X-Ray 解析";
         case "player.open_native_mpv":
           if (!ctrl) return "当前没有正在播放的视频";
           return (await ctrl.openNativeMpv())
@@ -676,6 +799,17 @@ function TVWorkspace({ actor }: { actor: string }) {
           return null;
         case "profile.switch": {
           const current = readTVPreferences();
+          if ((current.profile ?? "owner") === "kids" && action.profileId !== "kids") {
+            const challenge = createParentMathChallenge();
+            setGlobalParentGate({
+              title: "家长验证",
+              targetProfile: action.profileId,
+              ...challenge,
+            });
+            setGlobalParentAnswer("");
+            setGlobalParentError("");
+            return "退出儿童守护模式需要家长验证";
+          }
           const next = {
             ...current,
             profile: action.profileId,
@@ -692,6 +826,44 @@ function TVWorkspace({ actor }: { actor: string }) {
               ? "已开启儿童守护模式"
               : "已恢复标准模式";
         }
+        case "screensaver.enter":
+          setControls(false);
+          setAgent(false);
+          setRemotePairOpen(false);
+          setScreensaverVisible(true);
+          return null;
+        case "remote.key": {
+          if (action.key === "Home") {
+            goHome.current();
+            return null;
+          }
+          const activeTarget =
+            (document.activeElement as HTMLElement | null) ??
+            root.current ??
+            document.body;
+          activeTarget.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: action.key,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          return null;
+        }
+        case "remote.text":
+          closeAgent();
+          setControls(false);
+          setRemotePairOpen(false);
+          setScreensaverVisible(false);
+          setQuery(action.text);
+          setLibraryFilter("all");
+          setSection("search");
+          return `已搜索“${action.text}”`;
+        case "remote.agent_prompt":
+          setRemotePairOpen(false);
+          setScreensaverVisible(false);
+          openAgent(action.text, agentFrameRef.current);
+          return "已将手机输入发送到 Echo 对话";
         case "scene.trigger": {
           const ambience =
             action.sceneId === "cinema"
@@ -777,6 +949,7 @@ function TVWorkspace({ actor }: { actor: string }) {
       effectiveCatalog.continue_watching,
       effectiveCatalog.items,
       openAppsMarket,
+      openAgent,
       openAsset,
       openCinemaItem,
       openSettings,
@@ -786,7 +959,47 @@ function TVWorkspace({ actor }: { actor: string }) {
   const executeActionRef = useRef(executeTVAction);
   executeActionRef.current = executeTVAction;
   useEffect(() => {
+    let alive = true;
+    let sseConnected = false;
+    const sseController = new AbortController();
+
+    const applyIncomingCmd = (cmd: {
+      seq?: number;
+      type?: string;
+      payload?: Record<string, unknown>;
+    }) => {
+      if (typeof cmd.seq === "number") {
+        lastCommandSeqRef.current = Math.max(lastCommandSeqRef.current, cmd.seq);
+      }
+      const valid = validateTVActionObject({
+        type: cmd.type,
+        ...(cmd.payload ?? {}),
+      });
+      if (valid) {
+        void executeActionRef.current(valid);
+      }
+    };
+
+    if (typeof fetch === "function") {
+      void subscribeTVOSEvents((eventName, data) => {
+        if (!alive) return;
+        sseConnected = true;
+        if (eventName === "command" && data.command && typeof data.command === "object") {
+          applyIncomingCmd(data.command as { seq?: number; type?: string; payload?: Record<string, unknown> });
+        } else if (eventName === "automations.updated" && data.automations) {
+          setAutomations(data.automations as TVAutomationConfig);
+        }
+      }, sseController.signal)
+        .catch(() => {
+          sseConnected = false;
+        })
+        .finally(() => {
+          sseConnected = false;
+        });
+    }
+
     const timer = window.setInterval(() => {
+      if (sseConnected) return;
       void pollPendingTVCommands(lastCommandSeqRef.current)
         .then((res) => {
           if (typeof res?.latest_seq === "number") {
@@ -796,28 +1009,123 @@ function TVWorkspace({ actor }: { actor: string }) {
             );
           }
           for (const cmd of res?.commands ?? []) {
-            const valid = validateTVActionObject({
-              type: cmd.type,
-              ...cmd.payload,
-            });
-            if (valid) {
-              void executeActionRef.current(valid);
-            }
+            applyIncomingCmd(cmd);
           }
         })
         .catch(() => {
           // Command polling fails silently when offline/unauthenticated.
         });
     }, 2500);
-    return () => window.clearInterval(timer);
-  }, []);
+    return () => {
+      alive = false;
+      sseController.abort();
+      window.clearInterval(timer);
+    };
+  }, [actor]);
+
+  // Idle ambient screensaver timer (paused while video plays or modals cover TV).
+  const idleMinutes = preferences.screensaverMinutes ?? automations.screensaver_minutes ?? 5;
+  useEffect(() => {
+    if (idleMinutes <= 0 || media || homeCovered || screensaverVisible) return;
+    let idleTimer = window.setTimeout(() => setScreensaverVisible(true), idleMinutes * 60_000);
+    const resetIdle = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => setScreensaverVisible(true), idleMinutes * 60_000);
+    };
+    window.addEventListener("keydown", resetIdle, true);
+    window.addEventListener("pointerdown", resetIdle, true);
+    window.addEventListener("wheel", resetIdle, { passive: true });
+    return () => {
+      window.clearTimeout(idleTimer);
+      window.removeEventListener("keydown", resetIdle, true);
+      window.removeEventListener("pointerdown", resetIdle, true);
+      window.removeEventListener("wheel", resetIdle);
+    };
+  }, [idleMinutes, media, homeCovered, screensaverVisible]);
+
+  // Proactive Night Guard: switch ambience to eye-care night mode once per evening.
+  useEffect(() => {
+    if (!automations.night_guard_enabled) return;
+    const hour = clock.getHours();
+    if (hour < automations.night_guard_hour) return;
+    const todayKey = `${clock.getFullYear()}-${clock.getMonth()}-${clock.getDate()}`;
+    if (nightGuardLastDateRef.current === todayKey) return;
+    nightGuardLastDateRef.current = todayKey;
+    const current = readTVPreferences();
+    if ((current.ambience ?? "normal") === "normal") {
+      const next = { ...current, ambience: "night" as const };
+      saveTVPreferences(next);
+      setPreferences(next);
+      void triggerTVScene("night").catch(() => {});
+    }
+  }, [clock, automations.night_guard_enabled, automations.night_guard_hour]);
+
+  // Kids watch duration guard: pause + open parent gate at configured minute cap.
+  useEffect(() => {
+    if (
+      (preferences.profile ?? "owner") !== "kids" ||
+      !media ||
+      playbackStatus !== "playing" ||
+      automations.kids_watch_limit_minutes <= 0
+    ) {
+      return;
+    }
+    const tick = window.setInterval(() => {
+      kidsWatchedSecondsRef.current += 10;
+      if (kidsWatchedSecondsRef.current >= automations.kids_watch_limit_minutes * 60) {
+        kidsWatchedSecondsRef.current = 0;
+        playerControllerRef.current?.pause();
+        const ch = createParentMathChallenge();
+        setGlobalParentGate({
+          title: "儿童观影休息提醒",
+          targetProfile: null,
+          ...ch,
+        });
+        setGlobalParentAnswer("");
+        setGlobalParentError("");
+      }
+    }, 10_000);
+    return () => window.clearInterval(tick);
+  }, [preferences.profile, media, playbackStatus, automations.kids_watch_limit_minutes]);
+
+  // Pause half-light: soften cinema dim ambience when pausing, restore when resuming.
+  const handlePlaybackStateChange = useCallback(
+    (status: "playing" | "paused" | "ended") => {
+      setPlaybackStatus(status);
+      const halfLightEnabled =
+        preferences.pauseHalfLight !== false && automations.pause_half_light_enabled;
+      if (!halfLightEnabled) return;
+      const current = readTVPreferences();
+      if (status === "paused" && current.ambience === "cinema") {
+        halfLightSavedAmbienceRef.current = "cinema";
+        const next = { ...current, ambience: "normal" as const };
+        saveTVPreferences(next);
+        setPreferences(next);
+        if (window.echo?.systemControls) {
+          void window.echo.systemControls.setDisplayBrightness(65).catch(() => {});
+        }
+      } else if (status === "playing" && halfLightSavedAmbienceRef.current === "cinema") {
+        halfLightSavedAmbienceRef.current = null;
+        const next = { ...current, ambience: "cinema" as const };
+        saveTVPreferences(next);
+        setPreferences(next);
+        if (window.echo?.systemControls) {
+          void window.echo.systemControls.setDisplayBrightness(45).catch(() => {});
+        }
+      }
+    },
+    [preferences.pauseHalfLight, automations.pause_half_light_enabled],
+  );
 
   const voiceAssistant = useTVVoiceAssistant({
     wakeEnabled: Boolean(preferences.voiceWakeEnabled),
     ttsEnabled: preferences.voiceTtsEnabled !== false,
+    preferBackendTts: Boolean(voiceRuntime?.backend_tts_available),
+    backendAsrAvailable: Boolean(voiceRuntime?.backend_asr_available),
     isPlaying: Boolean(media),
-    pausedByOverlay: agent || controls,
+    pausedByOverlay: agent || controls || remotePairOpen || Boolean(globalParentGate),
     catalogItems: effectiveCatalog.items,
+    onDuckAudio: (ducked) => playerControllerRef.current?.setDucking(ducked),
     onExecuteAction: executeTVAction,
     onFallbackAgent: (utterance) => openAgent(utterance),
   });
@@ -887,6 +1195,27 @@ function TVWorkspace({ actor }: { actor: string }) {
     else if (shortcut === "plugins") openAppsMarket("categories");
     else openSettings(shortcut === "wallpaper" ? "general" : shortcut, true);
   };
+  const screensaverSlides = useMemo<TVScreensaverSlide[]>(() => {
+    const out: TVScreensaverSlide[] = [];
+    for (const item of continued) {
+      if (item.kind === "photo") {
+        out.push({
+          id: item.path,
+          url: photoOriginalUrl(item.path),
+          title: item.title,
+        });
+      }
+    }
+    for (const item of effectiveCatalog.items) {
+      const url = item.backdrop_url || item.poster_url;
+      if (url) {
+        out.push({ id: `cinema-${item.id}`, url, title: item.title });
+      }
+      if (out.length >= 12) break;
+    }
+    return out;
+  }, [continued, effectiveCatalog.items]);
+
   const history = useMemo<TVShelfItem[]>(
     () =>
       continued.map((item) => {
@@ -1102,6 +1431,17 @@ function TVWorkspace({ actor }: { actor: string }) {
             <button
               type="button"
               data-tv-focus
+              data-testid="tv-header-remote"
+              className="tv-header-voice-btn tv-header-remote-btn"
+              aria-label="手机遥控"
+              title="手机扫码伴侣遥控"
+              onClick={() => setRemotePairOpen(true)}
+            >
+              <Smartphone />
+            </button>
+            <button
+              type="button"
+              data-tv-focus
               data-testid="tv-header-voice"
               className="tv-header-voice-btn"
               aria-label="语音控制"
@@ -1282,12 +1622,13 @@ function TVWorkspace({ actor }: { actor: string }) {
           onTriggerCinemaScene={() => {
             void executeTVAction({ type: "scene.trigger", sceneId: "cinema" });
           }}
+          onPlaybackStateChange={handlePlaybackStateChange}
           onRegisterController={(ctrl) => {
             playerControllerRef.current = ctrl;
           }}
           ambience={preferences.ambience ?? "normal"}
           preferNativePlayer={Boolean(preferences.preferNativePlayer)}
-          covered={agent || controls}
+          covered={agent || controls || remotePairOpen || Boolean(globalParentGate)}
         />
       )}
       {controls && (
@@ -1297,6 +1638,8 @@ function TVWorkspace({ actor }: { actor: string }) {
           onClose={() => setControls(false)}
           onOpenPluginStore={() => openAppsMarket("categories")}
           onCatalogRefresh={() => setRevision((value) => value + 1)}
+          onOpenRemotePair={() => setRemotePairOpen(true)}
+          onEnterScreensaver={() => setScreensaverVisible(true)}
         />
       )}
       {agent && (
@@ -1306,6 +1649,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           onClearFrame={() => setAgentFrame(null)}
           onClose={closeAgent}
           onSettings={() => openSettings("models")}
+          onOpenRemotePair={() => setRemotePairOpen(true)}
           initialThread={requestedThread}
           onThreadChange={selectThread}
           onExecuteTVAction={executeTVAction}
@@ -1313,6 +1657,101 @@ function TVWorkspace({ actor }: { actor: string }) {
           catalogItems={effectiveCatalog.items}
           isPlaying={Boolean(media)}
         />
+      )}
+      {remotePairOpen && (
+        <TVRemotePairModal onClose={() => setRemotePairOpen(false)} />
+      )}
+      {screensaverVisible && (
+        <TVScreensaver
+          slides={screensaverSlides}
+          reduceMotion={preferences.reduceMotion}
+          profile={preferences.profile ?? "owner"}
+          activeSceneLabel={
+            preferences.ambience === "cinema"
+              ? "观影模式"
+              : preferences.ambience === "night"
+                ? "深夜护眼"
+                : "明亮会客"
+          }
+          onWake={() => setScreensaverVisible(false)}
+        />
+      )}
+      {globalParentGate && (
+        <div className="tv-dialog-backdrop">
+          <TVConfirm
+            title={globalParentGate.title}
+            busy={globalParentBusy}
+            onCancel={() => {
+              setGlobalParentGate(null);
+              setGlobalParentError("");
+            }}
+            onConfirm={() => {
+              const raw = globalParentAnswer.trim();
+              const finishUnlock = () => {
+                const targetProfile = globalParentGate.targetProfile;
+                setGlobalParentGate(null);
+                setGlobalParentError("");
+                if (targetProfile) {
+                  const cur = readTVPreferences();
+                  const next = {
+                    ...cur,
+                    profile: targetProfile,
+                    ...(targetProfile === "elder"
+                      ? { largeText: true, voiceTtsEnabled: true }
+                      : {}),
+                  };
+                  saveTVPreferences(next);
+                  setPreferences(next);
+                  void updateTVProfile({ profile_id: targetProfile }).catch(() => {});
+                } else {
+                  playerControllerRef.current?.resume();
+                }
+              };
+              if (hasParentPin) {
+                setGlobalParentBusy(true);
+                void verifyParentPin(raw)
+                  .then((res) => {
+                    if (!res.verified) {
+                      setGlobalParentError("家长 PIN 码不正确，请重试");
+                      return;
+                    }
+                    finishUnlock();
+                  })
+                  .catch(() => setGlobalParentError("验证服务暂不可用"))
+                  .finally(() => setGlobalParentBusy(false));
+                return;
+              }
+              if (raw !== globalParentGate.expectedAnswer) {
+                setGlobalParentError("验证答案错误，请重新计算");
+                return;
+              }
+              finishUnlock();
+            }}
+          >
+            <p>
+              {hasParentPin
+                ? "请输入家长 PIN 码以确认："
+                : `请计算以确认：${globalParentGate.question}`}
+            </p>
+            <input
+              type={hasParentPin ? "password" : "text"}
+              inputMode="numeric"
+              data-tv-focus
+              aria-label="全局家长验证码"
+              className="tv-parent-gate-input"
+              value={globalParentAnswer}
+              onChange={(e) => {
+                setGlobalParentAnswer(e.target.value);
+                setGlobalParentError("");
+              }}
+            />
+            {globalParentError && (
+              <p role="alert" className="tv-error">
+                {globalParentError}
+              </p>
+            )}
+          </TVConfirm>
+        </div>
       )}
       <TVVoiceHud voice={voiceAssistant} />
     </div>

@@ -362,6 +362,15 @@ export async function rerunEchoTask(
   return result;
 }
 
+export type EchoTaskAttachment = {
+  filename: string;
+  mime_type?: string;
+  mediaType?: string;
+  data_url?: string;
+  path?: string;
+  url?: string;
+};
+
 export type EchoTaskStartResponse = {
   schema: "echo.task_run_start.v1";
   accepted: boolean;
@@ -382,8 +391,12 @@ export async function startEchoTask(
   computer = false,
   engine: ExecutionEngine = "codex",
   model?: string,
+  attachments?: EchoTaskAttachment[],
 ): Promise<EchoTaskStartResponse> {
   const { context } = getLocalSettings();
+  const safeAttachments = Array.isArray(attachments)
+    ? attachments.filter((item) => Boolean(item && item.filename)).slice(0, 4)
+    : [];
   const response = await fetch("/api/task-runs/start", {
     method: "POST",
     headers: {
@@ -396,6 +409,7 @@ export async function startEchoTask(
       ...(model ? { model } : {}),
       ...(agentId ? { agentId } : {}),
       ...(computer ? { computer } : {}),
+      ...(safeAttachments.length > 0 ? { attachments: safeAttachments } : {}),
       permission_mode: normalizePermissionMode(context.permission_mode),
       network_access: normalizeNetworkAccess(context.network_access) ?? "deny",
     }),

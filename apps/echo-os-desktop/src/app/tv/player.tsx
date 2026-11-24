@@ -17,6 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { authHeaders } from "@/core/auth/api";
 import { saveCinemaProgress, type CinemaSubtitle } from "@/core/tv/cinema";
 import { isRemoteBack } from "@/core/tv/navigation";
 import {
@@ -26,7 +27,11 @@ import {
   type PlaybackState,
 } from "@/core/tv/playback";
 import type { TVAmbienceMode } from "@/core/tv/preferences";
-import { uploadTVFrameSnapshot, type TVCapturedFrame } from "@/core/tv/tv-os";
+import {
+  extractTVFrameSnapshot,
+  uploadTVFrameSnapshot,
+  type TVCapturedFrame,
+} from "@/core/tv/tv-os";
 import { TVAssSubtitleOverlay } from "./ass-overlay";
 import { useTVDialogFocus } from "./use-tv-focus";
 
@@ -54,13 +59,23 @@ export interface TVPlayerController {
   seekBy: (deltaSeconds: number) => void;
   seekTo: (positionSeconds: number) => void;
   setMuted: (muted: boolean) => void;
+  setDucking: (ducked: boolean) => void;
   setRate: (rate: number) => void;
   cycleSubtitle: () => void;
   cycleSubSize: () => void;
+  adjustSubtitleDelay: (deltaSeconds: number) => void;
   cycleAspect: () => void;
+  cycleAudioTrack: () => void;
+  skipIntro: () => void;
+  captureXRay: () => Promise<void>;
   nextEpisode: () => void;
   openNativeMpv: () => Promise<boolean>;
   close: () => void;
+}
+
+interface ExperimentalAudioTrackList {
+  length: number;
+  [index: number]: { enabled: boolean; label?: string; language?: string } | undefined;
 }
 
 function isHlsStreamUrl(url: string): boolean {
@@ -76,6 +91,31 @@ function isHlsStreamUrl(url: string): boolean {
     return false;
   }
 }
+
+function resolveAbsoluteMediaUrl(rawUrl: string): string {
+  if (!rawUrl.startsWith("/")) return rawUrl;
+  if (typeof window === "undefined") return rawUrl;
+  try {
+    return new URL(rawUrl, window.location.origin).href;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function isLoopbackHttpUrl(absUrl: string): boolean {
+  try {
+    const parsed = new URL(absUrl);
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1" ||
+      parsed.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 const ASPECT_MODES = [
   { id: "contain", label: "适应" },
@@ -120,6 +160,7 @@ export function TVPlayer({
   onRegisterController,
   onXRayCapture,
   onTriggerCinemaScene,
+  onPlaybackStateChange,
   ambience = "normal",
   preferNativePlayer = false,
   covered,
@@ -132,6 +173,7 @@ export function TVPlayer({
   onRegisterController?: (controller: TVPlayerController | null) => void;
   onXRayCapture?: (frame: TVCapturedFrame) => void;
   onTriggerCinemaScene?: () => void;
+  onPlaybackStateChange?: (status: "playing" | "paused" | "ended") => void;
   ambience?: TVAmbienceMode;
   preferNativePlayer?: boolean;
   covered: boolean;
@@ -141,7 +183,9 @@ export function TVPlayer({
     adapter = useRef<PlaybackAdapter | null>(null),
     hudTimer = useRef(0),
     toastTimer = useRef(0),
-    autoLaunchedRef = useRef<string | null>(null);
+    autoLaunchedRef = useRef<string | null>(null),
+    activeAssCueRef = useRef("");
+
   const [state, setState] = useState<PlaybackState>({
     status: "loading",
     position: 0,
@@ -150,19 +194,28 @@ export function TVPlayer({
   });
   const [hudVisible, setHudVisible] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [ducked, setDucked] = useState(false);
   const [rate, setRate] = useState<number>(1);
   const [feedback, setFeedback] = useState("");
   const [useTranscode, setUseTranscode] = useState(false);
   const [nativeMpvAvailable, setNativeMpvAvailable] = useState(false);
+  const [nativeMpvActive, setNativeMpvActive] = useState(false);
+  const [mpvPaused, setMpvPaused] = useState(false);
+  const [mpvPosition, setMpvPosition] = useState(0);
+  const [mpvDuration, setMpvDuration] = useState(0);
   const [videoResolution, setVideoResolution] = useState<string | null>(null);
   const subtitles = media.subtitles ?? [];
   const [subtitleIndex, setSubtitleIndex] = useState<number>(
     subtitles.length > 0 ? 0 : -1,
   );
+  const [subDelay, setSubDelay] = useState(0);
+  const [audioTrackCount, setAudioTrackCount] = useState(1);
+  const [audioTrackIndex, setAudioTrackIndex] = useState(0);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
   const [aspectIndex, setAspectIndex] = useState(0);
   const [subSizeIndex, setSubSizeIndex] = useState(1);
   const [episodesOpen, setEpisodesOpen] = useState(false);
+
   const aspectMode = ASPECT_MODES[aspectIndex]!;
   const subtitleSize = SUBTITLE_SIZES[subSizeIndex]!;
   const drawerEpisodes = media.episodes ?? [];
@@ -176,9 +229,17 @@ export function TVPlayer({
       ? [videoResolution]
       : []),
     ...(useStyledAss ? ["ASS 特效字幕"] : []),
+    ...(nativeMpvActive ? ["MPV 硬解接管"] : []),
   ];
   const hudOpen =
-    hudVisible || state.status !== "playing" || Boolean(state.error) || episodesOpen;
+    hudVisible || state.status !== "playing" || Boolean(state.error) || episodesOpen || nativeMpvActive;
+  const showSkipIntro =
+    !media.isLive &&
+    !nativeMpvActive &&
+    state.duration >= 300 &&
+    state.position >= 5 &&
+    state.position <= 165;
+
   const flash = useCallback((message: string) => {
     window.clearTimeout(toastTimer.current);
     setFeedback(message);
@@ -186,14 +247,26 @@ export function TVPlayer({
   }, []);
   const scheduleHudHide = useCallback(() => {
     window.clearTimeout(hudTimer.current);
-    if (state.status !== "playing" || covered || Boolean(state.error)) return;
+    if (state.status !== "playing" || covered || Boolean(state.error) || nativeMpvActive) return;
     hudTimer.current = window.setTimeout(() => setHudVisible(false), HUD_HIDE_MS);
-  }, [state.status, state.error, covered]);
+  }, [state.status, state.error, covered, nativeMpvActive]);
   const revealHud = useCallback(() => {
     setHudVisible(true);
     scheduleHudHide();
   }, [scheduleHudHide]);
+
   useTVDialogFocus(root);
+
+  useEffect(() => {
+    if (
+      state.status === "playing" ||
+      state.status === "paused" ||
+      state.status === "ended"
+    ) {
+      onPlaybackStateChange?.(state.status);
+    }
+  }, [state.status, onPlaybackStateChange]);
+
   useEffect(() => {
     let alive = true;
     const probe = window.echo?.nativePlayer?.getCapabilities;
@@ -208,26 +281,41 @@ export function TVPlayer({
       alive = false;
     };
   }, []);
+
   useEffect(() => {
     scheduleHudHide();
     return () => window.clearTimeout(hudTimer.current);
   }, [scheduleHudHide]);
+
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
   useEffect(() => {
     if (!video.current) return;
-    video.current.muted = muted;
-  }, [muted]);
+    video.current.muted = muted || nativeMpvActive;
+  }, [muted, nativeMpvActive]);
+
+  useEffect(() => {
+    if (!video.current) return;
+    video.current.volume = ducked ? 0.2 : 1;
+  }, [ducked]);
+
   useEffect(() => {
     if (!video.current) return;
     video.current.playbackRate = rate;
   }, [rate]);
+
   useEffect(() => {
     setUseTranscode(false);
     setNextCountdown(null);
     setEpisodesOpen(false);
     setVideoResolution(null);
+    setSubDelay(0);
+    setAudioTrackCount(1);
+    setAudioTrackIndex(0);
+    setNativeMpvActive(false);
     setSubtitleIndex((media.subtitles?.length ?? 0) > 0 ? 0 : -1);
   }, [media.id, media.url, media.subtitles?.length]);
+
   useEffect(() => {
     const el = video.current;
     const tracks = el?.textTracks;
@@ -248,6 +336,7 @@ export function TVPlayer({
       tracks.removeEventListener?.("removetrack", syncModes);
     };
   }, [subtitleIndex, useStyledAss, media.id, activeUrl]);
+
   useEffect(() => {
     const el = video.current;
     if (!el) return;
@@ -314,6 +403,7 @@ export function TVPlayer({
       adapter.current = null;
     };
   }, [actor, media.id, media.title, media.isLive, activeUrl]);
+
   const progressRef = useRef({
     position: 0,
     duration: 0,
@@ -364,6 +454,7 @@ export function TVPlayer({
       flushProgressRef.current = null;
     };
   }, [media.id, media.isLive, media.sourceId, media.remoteItemId]);
+
   useEffect(() => {
     progressRef.current.position = state.position;
     progressRef.current.duration = state.duration;
@@ -384,6 +475,7 @@ export function TVPlayer({
       flush(false);
     }
   }, [state.status, state.position, state.duration, media.isLive]);
+
   useEffect(() => {
     if (state.status !== "ended" || !media.nextEpisode || !onSelectMedia) {
       setNextCountdown(null);
@@ -391,6 +483,7 @@ export function TVPlayer({
     }
     setNextCountdown(8);
   }, [state.status, media.nextEpisode, onSelectMedia]);
+
   useEffect(() => {
     if (nextCountdown === null || !media.nextEpisode || !onSelectMedia) return;
     if (nextCountdown <= 0) {
@@ -404,26 +497,79 @@ export function TVPlayer({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [nextCountdown, media.nextEpisode, onSelectMedia]);
+
+  // Poll bidirectional native MPV status and persist progress back when MPV exits.
+  useEffect(() => {
+    if (!nativeMpvActive) return;
+    const getStatus = window.echo?.nativePlayer?.getStatus;
+    if (typeof getStatus !== "function") return;
+    const timer = window.setInterval(() => {
+      void getStatus()
+        .then((st) => {
+          setMpvPaused(Boolean(st.paused));
+          if (st.duration > 0) setMpvDuration(st.duration);
+          if (st.position >= 0) setMpvPosition(st.position);
+          if (!st.running) {
+            setNativeMpvActive(false);
+            const finalPos = Math.max(0, st.position || 0);
+            const finalDur = st.duration > 0 ? st.duration : state.duration;
+            if (finalPos > 0) {
+              adapter.current?.seek(finalPos);
+              if (!media.isLive && finalDur > 0) {
+                void saveCinemaProgress({
+                  media_id: media.id,
+                  position: finalPos,
+                  duration: finalDur,
+                  completed: finalPos / finalDur >= 0.94,
+                  source_id: media.sourceId,
+                  remote_item_id: media.remoteItemId,
+                });
+              }
+            }
+            flash("原生 MPV 已退出，已同步最新观看进度");
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [nativeMpvActive, media.id, media.isLive, media.sourceId, media.remoteItemId, state.duration, flash]);
+
+  useEffect(() => {
+    return () => {
+      if (nativeMpvActive) {
+        void window.echo?.nativePlayer?.stop?.();
+      }
+    };
+  }, [nativeMpvActive]);
+
   const openNativeMpv = useCallback(async () => {
     const launch = window.echo?.nativePlayer?.launch;
     if (typeof launch !== "function") return false;
     adapter.current?.pause();
+    const targetUrl = resolveAbsoluteMediaUrl(activeUrl);
+    const subUrls = subtitles.map((s) => resolveAbsoluteMediaUrl(s.url)).filter(Boolean);
+    const hdrs = isLoopbackHttpUrl(targetUrl) ? authHeaders() : {};
     const res = await launch({
       mediaId: media.id,
       title: media.title,
-      url: activeUrl,
+      url: targetUrl,
       startSeconds: Math.floor(state.position || 0),
-      subtitleUrls: subtitles.map((s) => s.url).filter(Boolean),
+      subtitleUrls: subUrls,
+      ...(Object.keys(hdrs).length > 0 ? { httpHeaders: hdrs } : {}),
       hdrPassthrough: true,
       audioPassthrough: true,
     });
     if (res.ok) {
+      setNativeMpvActive(true);
+      setMpvPosition(state.position || 0);
+      setMpvDuration(state.duration || 0);
+      setMpvPaused(false);
       flash("已移交原生 MPV 硬件解码");
       return true;
     }
     flash(res.error || "原生 MPV 启动失败");
     return false;
-  }, [media.id, media.title, activeUrl, state.position, subtitles, flash]);
+  }, [media.id, media.title, activeUrl, state.position, state.duration, subtitles, flash]);
 
   useEffect(() => {
     if (!preferNativePlayer || !nativeMpvAvailable) return;
@@ -434,45 +580,65 @@ export function TVPlayer({
 
   const captureXRay = useCallback(async () => {
     revealHud();
-    adapter.current?.pause();
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("pause");
+    } else {
+      adapter.current?.pause();
+    }
     const el = video.current;
-    const pos = Number.isFinite(el?.currentTime) ? (el?.currentTime ?? 0) : state.position;
-    let subtitleCue = "";
-    try {
-      const tracks = el?.textTracks;
-      if (tracks) {
-        for (let i = 0; i < tracks.length; i += 1) {
-          const track = tracks[i] as TextTrack & { activeCues?: TextTrackCueList | null };
-          const activeCue = track?.activeCues?.[0] as (TextTrackCue & { text?: string }) | undefined;
-          if (activeCue?.text) {
-            subtitleCue = activeCue.text.trim();
-            break;
+    const pos = nativeMpvActive
+      ? mpvPosition
+      : Number.isFinite(el?.currentTime)
+        ? (el?.currentTime ?? 0)
+        : state.position;
+
+    let subtitleCue = useStyledAss ? activeAssCueRef.current.trim() : "";
+    if (!subtitleCue) {
+      try {
+        const tracks = el?.textTracks;
+        if (tracks) {
+          for (let i = 0; i < tracks.length; i += 1) {
+            const track = tracks[i] as TextTrack & { activeCues?: TextTrackCueList | null };
+            const activeCue = track?.activeCues?.[0] as (TextTrackCue & { text?: string }) | undefined;
+            if (activeCue?.text) {
+              subtitleCue = activeCue.text.trim();
+              break;
+            }
           }
         }
+      } catch {
+        subtitleCue = "";
       }
-    } catch {
-      subtitleCue = "";
     }
 
     let dataUrl = "";
-    try {
-      if (el && el.videoWidth > 0 && el.videoHeight > 0) {
-        const targetWidth = Math.min(1280, el.videoWidth);
-        const targetHeight = Math.max(
-          1,
-          Math.round((el.videoHeight / el.videoWidth) * targetWidth),
-        );
-        const canvas = document.createElement("canvas");
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(el, 0, 0, targetWidth, targetHeight);
-          dataUrl = canvas.toDataURL("image/jpeg", 0.84);
-        }
+    if (nativeMpvActive && window.echo?.nativePlayer?.screenshot) {
+      const mpvShot = await window.echo.nativePlayer.screenshot().catch(() => null);
+      if (mpvShot?.ok && mpvShot.dataUrl) {
+        dataUrl = mpvShot.dataUrl;
       }
-    } catch {
-      dataUrl = "";
+    }
+
+    if (!dataUrl) {
+      try {
+        if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+          const targetWidth = Math.min(1280, el.videoWidth);
+          const targetHeight = Math.max(
+            1,
+            Math.round((el.videoHeight / el.videoWidth) * targetWidth),
+          );
+          const canvas = document.createElement("canvas");
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(el, 0, 0, targetWidth, targetHeight);
+            dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+          }
+        }
+      } catch {
+        dataUrl = "";
+      }
     }
 
     let frame: TVCapturedFrame = {
@@ -503,6 +669,27 @@ export function TVPlayer({
       } catch {
         // Keep local preview fallback if snapshot persistence is unavailable.
       }
+    } else if (activeUrl) {
+      try {
+        const extracted = await extractTVFrameSnapshot({
+          media_url: activeUrl,
+          media_title: media.title,
+          position_seconds: pos,
+          subtitle_cue: subtitleCue,
+        });
+        if (extracted?.ok && extracted.snapshot) {
+          frame = {
+            id: extracted.snapshot.id,
+            path: extracted.snapshot.path,
+            previewUrl: extracted.snapshot.data_url || extracted.snapshot.preview_url,
+            mediaTitle: media.title,
+            positionSeconds: Math.max(0, Math.round(pos)),
+            ...(subtitleCue ? { subtitleCue } : {}),
+          };
+        }
+      } catch {
+        // Ignore when server-side ffmpeg fallback is unavailable.
+      }
     }
 
     if (onXRayCapture) {
@@ -513,17 +700,73 @@ export function TVPlayer({
       media.agentPrompt ??
       `我正在观看《${media.title}》第 ${timeLabel(pos)}，请帮我介绍这一幕可能涉及的人物、背景与看点。`;
     onAgent(basePrompt);
-  }, [media.id, media.title, media.agentPrompt, state.position, revealHud, onXRayCapture, onAgent]);
+  }, [
+    activeUrl,
+    media.agentPrompt,
+    media.title,
+    mpvPosition,
+    nativeMpvActive,
+    onAgent,
+    onXRayCapture,
+    revealHud,
+    state.position,
+    useStyledAss,
+  ]);
 
   const cycleSubtitle = useCallback(() => {
     revealHud();
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("cycle_sub");
+      flash("已切换 MPV 字幕轨");
+      return;
+    }
     if (subtitles.length === 0) return;
     setSubtitleIndex((prev) => {
       const next = prev + 1 >= subtitles.length ? -1 : prev + 1;
       flash(next === -1 ? "字幕已关闭" : `字幕：${subtitles[next]?.label ?? "外挂"}`);
       return next;
     });
-  }, [revealHud, subtitles, flash]);
+  }, [revealHud, nativeMpvActive, subtitles, flash]);
+
+  const adjustSubtitleDelay = useCallback(
+    (deltaSeconds: number) => {
+      revealHud();
+      if (nativeMpvActive) {
+        void window.echo?.nativePlayer?.command?.("sub_delay_delta", deltaSeconds);
+      }
+      setSubDelay((prev) => {
+        const next = Math.max(-10, Math.min(10, Number((prev + deltaSeconds).toFixed(1))));
+        flash(`字幕偏移：${next >= 0 ? `+${next}` : next}s`);
+        return next;
+      });
+    },
+    [revealHud, nativeMpvActive, flash],
+  );
+
+  const cycleAudioTrack = useCallback(() => {
+    revealHud();
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("cycle_audio");
+      flash("已切换 MPV 音轨");
+      return;
+    }
+    const el = video.current as (HTMLVideoElement & { audioTracks?: ExperimentalAudioTrackList }) | null;
+    const tracks = el?.audioTracks;
+    if (!tracks || tracks.length <= 1) {
+      flash(nativeMpvAvailable ? "当前仅单音轨，可切至 MPV 换多音轨" : "当前媒体仅包含默认音轨");
+      return;
+    }
+    const nextIdx = (audioTrackIndex + 1) % tracks.length;
+    for (let i = 0; i < tracks.length; i += 1) {
+      const t = tracks[i];
+      if (t) t.enabled = i === nextIdx;
+    }
+    setAudioTrackIndex(nextIdx);
+    setAudioTrackCount(tracks.length);
+    const chosen = tracks[nextIdx];
+    flash(`音轨：${chosen?.label || chosen?.language || `音轨 ${nextIdx + 1}`}`);
+  }, [revealHud, nativeMpvActive, nativeMpvAvailable, audioTrackIndex, flash]);
+
   const cycleAspect = useCallback(() => {
     revealHud();
     setAspectIndex((prev) => {
@@ -532,6 +775,7 @@ export function TVPlayer({
       return next;
     });
   }, [revealHud, flash]);
+
   const cycleSubSize = useCallback(() => {
     revealHud();
     setSubSizeIndex((prev) => {
@@ -541,27 +785,49 @@ export function TVPlayer({
     });
   }, [revealHud, flash]);
 
+  const skipIntro = useCallback(() => {
+    revealHud();
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("seek", 90);
+      flash("已跳过片头 (+90 秒)");
+      return;
+    }
+    const target = Math.min(Math.max(0, state.duration - 2), state.position + 90);
+    adapter.current?.seek(target);
+    flash("已跳过片头 (+90 秒)");
+  }, [revealHud, nativeMpvActive, state.duration, state.position, flash]);
+
   const controllerStateRef = useRef({
     position: 0,
+    nativeMpvActive: false,
     nextEpisode: media.nextEpisode,
     onSelectMedia,
     onClose,
     openNativeMpv,
     cycleSubtitle,
     cycleSubSize,
+    adjustSubtitleDelay,
     cycleAspect,
+    cycleAudioTrack,
+    skipIntro,
+    captureXRay,
     flash,
     revealHud,
   });
   controllerStateRef.current = {
     position: state.position,
+    nativeMpvActive,
     nextEpisode: media.nextEpisode,
     onSelectMedia,
     onClose,
     openNativeMpv,
     cycleSubtitle,
     cycleSubSize,
+    adjustSubtitleDelay,
     cycleAspect,
+    cycleAudioTrack,
+    skipIntro,
+    captureXRay,
     flash,
     revealHud,
   };
@@ -571,18 +837,32 @@ export function TVPlayer({
     const ctrl: TVPlayerController = {
       pause: () => {
         controllerStateRef.current.revealHud();
-        adapter.current?.pause();
+        if (controllerStateRef.current.nativeMpvActive) {
+          void window.echo?.nativePlayer?.command?.("pause");
+          setMpvPaused(true);
+        } else {
+          adapter.current?.pause();
+        }
         controllerStateRef.current.flash("已暂停");
       },
       resume: () => {
         controllerStateRef.current.revealHud();
-        void adapter.current?.play();
+        if (controllerStateRef.current.nativeMpvActive) {
+          void window.echo?.nativePlayer?.command?.("resume");
+          setMpvPaused(false);
+        } else {
+          void adapter.current?.play();
+        }
         controllerStateRef.current.flash("继续播放");
       },
       seekBy: (delta) => {
         controllerStateRef.current.revealHud();
-        const nextPos = Math.max(0, controllerStateRef.current.position + delta);
-        adapter.current?.seek(nextPos);
+        if (controllerStateRef.current.nativeMpvActive) {
+          void window.echo?.nativePlayer?.command?.("seek", delta);
+        } else {
+          const nextPos = Math.max(0, controllerStateRef.current.position + delta);
+          adapter.current?.seek(nextPos);
+        }
         controllerStateRef.current.flash(delta > 0 ? `+${delta} 秒` : `${delta} 秒`);
       },
       seekTo: (pos) => {
@@ -591,8 +871,14 @@ export function TVPlayer({
       },
       setMuted: (nextMuted) => {
         controllerStateRef.current.revealHud();
+        if (controllerStateRef.current.nativeMpvActive) {
+          void window.echo?.nativePlayer?.command?.("mute");
+        }
         setMuted(nextMuted);
         controllerStateRef.current.flash(nextMuted ? "已静音" : "已取消静音");
+      },
+      setDucking: (nextDucked) => {
+        setDucked(nextDucked);
       },
       setRate: (nextRate) => {
         controllerStateRef.current.revealHud();
@@ -601,13 +887,22 @@ export function TVPlayer({
       },
       cycleSubtitle: () => controllerStateRef.current.cycleSubtitle(),
       cycleSubSize: () => controllerStateRef.current.cycleSubSize(),
+      adjustSubtitleDelay: (d) => controllerStateRef.current.adjustSubtitleDelay(d),
       cycleAspect: () => controllerStateRef.current.cycleAspect(),
+      cycleAudioTrack: () => controllerStateRef.current.cycleAudioTrack(),
+      skipIntro: () => controllerStateRef.current.skipIntro(),
+      captureXRay: () => controllerStateRef.current.captureXRay(),
       nextEpisode: () => {
         const { nextEpisode, onSelectMedia: select } = controllerStateRef.current;
         if (nextEpisode && select) select(nextEpisode);
       },
       openNativeMpv: () => controllerStateRef.current.openNativeMpv(),
-      close: () => controllerStateRef.current.onClose(),
+      close: () => {
+        if (controllerStateRef.current.nativeMpvActive) {
+          void window.echo?.nativePlayer?.stop?.();
+        }
+        controllerStateRef.current.onClose();
+      },
     };
     onRegisterController(ctrl);
     return () => onRegisterController(null);
@@ -660,7 +955,6 @@ export function TVPlayer({
         });
         return;
       }
-      // Space activates the focused Back, seek or Agent button on a keyboard.
       if (
         event.code === "Space" &&
         event.target instanceof Element &&
@@ -677,6 +971,7 @@ export function TVPlayer({
     element?.addEventListener("keydown", handler, true);
     return () => element?.removeEventListener("keydown", handler, true);
   }, [covered, hudVisible, state.position, revealHud, flash, captureXRay, cycleAspect, cycleSubtitle, subtitles.length, episodesOpen]);
+
   const retry = () => {
     revealHud();
     adapter.current?.load(activeUrl, state.position);
@@ -684,11 +979,24 @@ export function TVPlayer({
   };
   const seekBy = (delta: number) => {
     revealHud();
-    adapter.current?.seek(state.position + delta);
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("seek", delta);
+    } else {
+      adapter.current?.seek(state.position + delta);
+    }
     flash(delta > 0 ? `+${delta} 秒` : `${delta} 秒`);
   };
   const togglePlay = () => {
     revealHud();
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("toggle_pause");
+      setMpvPaused((prev) => {
+        const next = !prev;
+        flash(next ? "已暂停" : "继续播放");
+        return next;
+      });
+      return;
+    }
     if (state.status === "playing") {
       adapter.current?.pause();
       flash("已暂停");
@@ -699,6 +1007,9 @@ export function TVPlayer({
   };
   const toggleMute = () => {
     revealHud();
+    if (nativeMpvActive) {
+      void window.echo?.nativePlayer?.command?.("mute");
+    }
     setMuted((prev) => {
       const next = !prev;
       flash(next ? "已静音" : "已取消静音");
@@ -714,6 +1025,7 @@ export function TVPlayer({
       return next;
     });
   };
+
   return (
     <div
       ref={root}
@@ -737,11 +1049,17 @@ export function TVPlayer({
         aria-label={media.title}
         style={{ objectFit: aspectMode.id }}
         onLoadedMetadata={(e) => {
-          const w = e.currentTarget.videoWidth;
-          const h = e.currentTarget.videoHeight;
+          const el = e.currentTarget as HTMLVideoElement & {
+            audioTracks?: ExperimentalAudioTrackList;
+          };
+          const w = el.videoWidth;
+          const h = el.videoHeight;
           if (w >= 3840 || h >= 2160) setVideoResolution("4K");
           else if (w >= 1920 || h >= 1080) setVideoResolution("1080P");
           else if (w >= 1280 || h >= 720) setVideoResolution("720P");
+          if (el.audioTracks && el.audioTracks.length > 0) {
+            setAudioTrackCount(el.audioTracks.length);
+          }
         }}
         onClick={togglePlay}
       >
@@ -756,12 +1074,69 @@ export function TVPlayer({
           />
         ))}
       </video>
-      {useStyledAss && activeSubtitle?.styled_url && (
+      {useStyledAss && activeSubtitle?.styled_url && !nativeMpvActive && (
         <TVAssSubtitleOverlay
           styledUrl={activeSubtitle.styled_url}
           videoRef={video}
           subSize={subtitleSize.id}
+          offsetSeconds={-subDelay}
+          onActiveTextChange={(text) => {
+            activeAssCueRef.current = text;
+          }}
         />
+      )}
+      {nativeMpvActive && (
+        <div className="tv-player-native-mpv-card" role="region" aria-label="MPV 硬件解码遥控">
+          <div className="tv-player-native-mpv-head">
+            <Cpu size={18} aria-hidden="true" />
+            <strong>MPV 原生硬件解码接管中</strong>
+            <span>
+              {timeLabel(mpvPosition)} / {timeLabel(mpvDuration || state.duration)}
+            </span>
+          </div>
+          <p className="tv-muted">
+            已暂停浏览器音视频，由原生 MPV 全屏渲染；可通过以下按钮或手机/语音实时遥控：
+          </p>
+          <div className="tv-cinema-actions">
+            <button type="button" data-tv-focus onClick={togglePlay}>
+              {mpvPaused ? "继续播放" : "暂停"}
+            </button>
+            <button type="button" data-tv-focus onClick={() => seekBy(-15)}>
+              -15 秒
+            </button>
+            <button type="button" data-tv-focus onClick={() => seekBy(15)}>
+              +15 秒
+            </button>
+            <button type="button" data-tv-focus onClick={cycleSubtitle}>
+              切换字幕
+            </button>
+            <button type="button" data-tv-focus onClick={cycleAudioTrack}>
+              切换音轨
+            </button>
+            <button type="button" data-tv-focus onClick={() => void captureXRay()}>
+              识图 X-Ray
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() => void window.echo?.nativePlayer?.stop?.().then(() => setNativeMpvActive(false))}
+            >
+              退出 MPV 回到网页端
+            </button>
+          </div>
+        </div>
+      )}
+      {showSkipIntro && (
+        <button
+          type="button"
+          data-tv-focus
+          data-testid="tv-player-skip-intro"
+          className="tv-player-skip-intro"
+          onClick={skipIntro}
+        >
+          <SkipForward size={15} aria-hidden="true" />
+          跳过片头 +90s
+        </button>
       )}
       {nextCountdown !== null && media.nextEpisode && onSelectMedia && (
         <div className="tv-player-next-overlay" role="status">
@@ -917,15 +1292,19 @@ export function TVPlayer({
           </div>
         ) : (
           <p role="status">
-            {state.status === "loading"
-              ? "正在打开视频…"
-              : state.status === "buffering"
-                ? "正在缓冲…"
-                : state.status === "ended"
-                  ? "播放结束"
-                  : state.status === "paused"
-                    ? "已暂停"
-                    : "正在播放"}
+            {nativeMpvActive
+              ? mpvPaused
+                ? "MPV 已暂停"
+                : "MPV 原生播放中"
+              : state.status === "loading"
+                ? "正在打开视频…"
+                : state.status === "buffering"
+                  ? "正在缓冲…"
+                  : state.status === "ended"
+                    ? "播放结束"
+                    : state.status === "paused"
+                      ? "已暂停"
+                      : "正在播放"}
           </p>
         )}
         {!media.isLive && Number.isFinite(state.duration) ? (
@@ -949,7 +1328,7 @@ export function TVPlayer({
           </div>
         )}
         <div className="tv-playback-row">
-          <span>{media.isLive ? "LIVE" : timeLabel(state.position)}</span>
+          <span>{media.isLive ? "LIVE" : timeLabel(nativeMpvActive ? mpvPosition : state.position)}</span>
           <div className="tv-player-transport">
             <button
               data-tv-focus
@@ -960,10 +1339,10 @@ export function TVPlayer({
             </button>
             <button
               data-tv-focus
-              aria-label={state.status === "playing" ? "暂停" : "播放"}
+              aria-label={(nativeMpvActive ? !mpvPaused : state.status === "playing") ? "暂停" : "播放"}
               onClick={togglePlay}
             >
-              {state.status === "playing" ? <Pause /> : <Play />}
+              {(nativeMpvActive ? !mpvPaused : state.status === "playing") ? <Pause /> : <Play />}
             </button>
             <button
               data-tv-focus
@@ -995,7 +1374,33 @@ export function TVPlayer({
                 >
                   字号 {subtitleSize.label}
                 </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-label="字幕提前 0.5 秒"
+                  onClick={() => adjustSubtitleDelay(-0.5)}
+                >
+                  字幕 -0.5s
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  aria-label="字幕延后 0.5 秒"
+                  onClick={() => adjustSubtitleDelay(0.5)}
+                >
+                  字幕 +0.5s{subDelay !== 0 ? ` (${subDelay > 0 ? `+${subDelay}` : subDelay}s)` : ""}
+                </button>
               </>
+            )}
+            {(audioTrackCount > 1 || nativeMpvActive) && (
+              <button
+                type="button"
+                data-tv-focus
+                aria-label="切换音轨"
+                onClick={cycleAudioTrack}
+              >
+                音轨 {audioTrackIndex + 1}/{audioTrackCount}
+              </button>
             )}
             {drawerEpisodes.length > 1 && onSelectMedia && (
               <button
@@ -1049,7 +1454,7 @@ export function TVPlayer({
             >
               {rate}x
             </button>
-            <span>{media.isLive ? "直播中" : timeLabel(state.duration)}</span>
+            <span>{media.isLive ? "直播中" : timeLabel(nativeMpvActive ? (mpvDuration || state.duration) : state.duration)}</span>
           </div>
         </div>
       </div>

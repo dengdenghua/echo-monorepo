@@ -53,10 +53,21 @@ import {
   type TVProfileId,
 } from "@/core/tv/preferences";
 import {
+  createParentMathChallenge,
+  discoverHomeAssistant,
   fetchTVOSState,
+  listHomeAssistantEntities,
+  saveHomeAssistantConfig,
+  setParentPin,
   triggerTVScene,
+  updateTVAutomations,
   updateTVProfile,
   updateTVScene,
+  verifyParentPin,
+  type HAEntity,
+  type HADiscoveredHub,
+  type HASceneAction,
+  type TVAutomationConfig,
   type TVSceneConfig,
 } from "@/core/tv/tv-os";
 import { useTVAction, TVConfirm } from "./settings-shared";
@@ -177,6 +188,31 @@ const sections = [
   },
 ] as const;
 
+function defaultHaActionForScene(
+  entity: HAEntity,
+  sceneId: string,
+): HASceneAction {
+  if (entity.domain === "cover") {
+    return {
+      domain: "cover",
+      service: sceneId === "bright" ? "open_cover" : "close_cover",
+      entity_id: entity.entity_id,
+    };
+  }
+  if (entity.domain === "light" || entity.domain === "switch" || entity.domain === "fan") {
+    return {
+      domain: entity.domain,
+      service: sceneId === "bright" ? "turn_on" : "turn_off",
+      entity_id: entity.entity_id,
+    };
+  }
+  return {
+    domain: entity.domain,
+    service: "turn_on",
+    entity_id: entity.entity_id,
+  };
+}
+
 function TVDeviceSettings({
   preferences,
   onSavePreferences,
@@ -192,6 +228,11 @@ function TVDeviceSettings({
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
   const [webhookUrlDraft, setWebhookUrlDraft] = useState("");
   const [webhookTokenDraft, setWebhookTokenDraft] = useState("");
+  const [sceneHaActionsDraft, setSceneHaActionsDraft] = useState<HASceneAction[]>([]);
+  const [haUrlDraft, setHaUrlDraft] = useState("");
+  const [haTokenDraft, setHaTokenDraft] = useState("");
+  const [discoveredHubs, setDiscoveredHubs] = useState<HADiscoveredHub[]>([]);
+  const [haEntities, setHaEntities] = useState<HAEntity[]>([]);
 
   const controls = useQuery({
     queryKey: ["tv-native-controls"],
@@ -239,6 +280,13 @@ function TVDeviceSettings({
     retry: false,
   });
 
+  useEffect(() => {
+    const serverHaUrl = tvOSQuery.data?.smart_home?.ha_url;
+    if (serverHaUrl && !haUrlDraft) {
+      setHaUrlDraft(serverHaUrl);
+    }
+  }, [tvOSQuery.data?.smart_home?.ha_url, haUrlDraft]);
+
   const resolvedScenes =
     Array.isArray(tvOSQuery.data?.scenes) && tvOSQuery.data.scenes.length > 0
       ? tvOSQuery.data.scenes
@@ -250,6 +298,7 @@ function TVDeviceSettings({
   const cecReady = Boolean(
     controls.data?.cec?.available || tvOSQuery.data?.runtime?.cec_available,
   );
+  const voiceRuntime = tvOSQuery.data?.runtime?.voice;
 
   const apply = async (
     work: () => Promise<{ ok: boolean; error?: string }>,
@@ -425,6 +474,18 @@ function TVDeviceSettings({
           <span className="tv-plugin-status" data-ready={cecReady ? "true" : "false"}>
             {`HDMI-CEC：${cecReady ? "已就绪" : "未连接适配器"}`}
           </span>
+          <span
+            className="tv-plugin-status"
+            data-ready={voiceRuntime?.backend_asr_available ? "true" : "false"}
+          >
+            {`语音识别：${voiceRuntime?.backend_asr_available ? voiceRuntime.asr_backend : "浏览器在线识别"}`}
+          </span>
+          <span
+            className="tv-plugin-status"
+            data-ready={voiceRuntime?.backend_tts_available ? "true" : "false"}
+          >
+            {`语音播报：${voiceRuntime?.backend_tts_available ? voiceRuntime.tts_backend : "系统离线合成"}`}
+          </span>
         </div>
         <div className="tv-settings-list">
           <button
@@ -512,6 +573,98 @@ function TVDeviceSettings({
 
       <div className="tv-device-subsection">
         <h4>
+          <Home size={16} aria-hidden="true" /> Home Assistant 一键发现与实体联动
+        </h4>
+        <div className="tv-ha-setup-card" data-testid="tv-ha-setup">
+          <div className="tv-actions">
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() =>
+                void action.run(async () => {
+                  const res = await discoverHomeAssistant(
+                    haUrlDraft.trim() ? [haUrlDraft.trim()] : [],
+                  );
+                  const found = res.discovered ?? [];
+                  setDiscoveredHubs(found);
+                  if (found.length > 0 && !haUrlDraft) {
+                    setHaUrlDraft(found[0]!.url);
+                  }
+                }, "已完成局域网 Home Assistant 探测")
+              }
+            >
+              一键探测局域网 HA
+            </button>
+            <button
+              type="button"
+              data-tv-focus
+              onClick={() =>
+                void action.run(async () => {
+                  await saveHomeAssistantConfig({
+                    ha_url: haUrlDraft.trim(),
+                    ...(haTokenDraft.trim() ? { ha_token: haTokenDraft.trim() } : {}),
+                  });
+                  setHaTokenDraft("");
+                  await tvOSQuery.refetch();
+                  const list = await listHomeAssistantEntities({
+                    ...(haUrlDraft.trim() ? { ha_url: haUrlDraft.trim() } : {}),
+                    ...(haTokenDraft.trim() ? { ha_token: haTokenDraft.trim() } : {}),
+                  });
+                  setHaEntities(list.entities ?? []);
+                }, "已保存配置并同步 Home Assistant 实体")
+              }
+            >
+              保存并拉取实体
+            </button>
+          </div>
+          {discoveredHubs.length > 0 && (
+            <div className="tv-actions" aria-label="发现的 Home Assistant 实例">
+              {discoveredHubs.map((hub) => (
+                <button
+                  key={hub.url}
+                  type="button"
+                  data-tv-focus
+                  onClick={() => setHaUrlDraft(hub.url)}
+                >
+                  {`${hub.url}（${hub.requires_token ? "需 Token" : "已连通"}）`}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="tv-ha-inputs">
+            <label>
+              <span>Home Assistant 地址</span>
+              <input
+                type="url"
+                data-tv-focus
+                aria-label="Home Assistant 地址"
+                placeholder="例如 http://homeassistant.local:8123"
+                value={haUrlDraft}
+                onChange={(e) => setHaUrlDraft(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>
+                {`Long-Lived Access Token${tvOSQuery.data?.smart_home?.has_ha_token ? "（已保存）" : ""}`}
+              </span>
+              <input
+                type="password"
+                data-tv-focus
+                aria-label="Home Assistant Token"
+                placeholder="留空则保留现有 Token"
+                value={haTokenDraft}
+                onChange={(e) => setHaTokenDraft(e.target.value)}
+              />
+            </label>
+          </div>
+          {haEntities.length > 0 && (
+            <p className="tv-muted">{`已同步 ${haEntities.length} 个可用灯具/窗帘/场景实体，可在下方各观影场景中点选绑定。`}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="tv-device-subsection">
+        <h4>
           <Home size={16} aria-hidden="true" /> 智能家居观影场景
         </h4>
         <div className="tv-settings-list">
@@ -573,6 +726,11 @@ function TVDeviceSettings({
                               res.webhook.error || "场景 Webhook 调用失败",
                             );
                           }
+                          if (res?.home_assistant?.configured && !res.home_assistant.ok) {
+                            throw new Error(
+                              res.home_assistant.errors?.[0] || "Home Assistant 实体调用失败",
+                            );
+                          }
                         }, `已切换至${scene.name}`)
                       }
                     >
@@ -588,13 +746,17 @@ function TVDeviceSettings({
                           setEditingSceneId(scene.id);
                           setWebhookUrlDraft(scene.webhook_url || "");
                           setWebhookTokenDraft("");
+                          setSceneHaActionsDraft(scene.ha_actions ?? []);
                         }
                       }}
                     >
-                      {isEditing ? "收起配置" : "配置 Webhook"}
+                      {isEditing ? "收起配置" : "配置联动"}
                     </button>
                   </div>
                 </div>
+                {(scene.ha_actions?.length ?? 0) > 0 && !isEditing && (
+                  <p className="tv-muted">{`已绑定 ${scene.ha_actions!.length} 个 Home Assistant 实体`}</p>
+                )}
                 {isEditing && (
                   <div className="tv-scene-editor">
                     <label>
@@ -621,6 +783,35 @@ function TVDeviceSettings({
                         onChange={(e) => setWebhookTokenDraft(e.target.value)}
                       />
                     </label>
+                    {haEntities.length > 0 && (
+                      <div className="tv-ha-entity-picker">
+                        <span>{`点选绑定到「${scene.name}」的 HA 实体：`}</span>
+                        <div className="tv-actions">
+                          {haEntities.slice(0, 24).map((entity) => {
+                            const bound = sceneHaActionsDraft.some(
+                              (item) => item.entity_id === entity.entity_id,
+                            );
+                            return (
+                              <button
+                                key={entity.entity_id}
+                                type="button"
+                                data-tv-focus
+                                aria-pressed={bound}
+                                onClick={() =>
+                                  setSceneHaActionsDraft((prev) =>
+                                    prev.some((a) => a.entity_id === entity.entity_id)
+                                      ? prev.filter((a) => a.entity_id !== entity.entity_id)
+                                      : [...prev, defaultHaActionForScene(entity, scene.id)],
+                                  )
+                                }
+                              >
+                                {`${entity.name} (${entity.state})`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <div className="tv-actions">
                       <button
                         type="button"
@@ -633,10 +824,11 @@ function TVDeviceSettings({
                               ...(webhookTokenDraft.trim()
                                 ? { webhook_token: webhookTokenDraft.trim() }
                                 : {}),
+                              ha_actions: sceneHaActionsDraft,
                             });
                             setEditingSceneId(null);
                             await tvOSQuery.refetch();
-                          }, `${scene.name} Webhook 已保存`)
+                          }, `${scene.name}联动配置已保存`)
                         }
                       >
                         保存场景配置
@@ -676,12 +868,16 @@ export function TVSettings({
   direct = false,
   onOpenPluginStore,
   onCatalogRefresh,
+  onOpenRemotePair,
+  onEnterScreensaver,
 }: {
   onClose: () => void;
   initialSection?: TVSettingsSection;
   direct?: boolean;
   onOpenPluginStore?: () => void;
   onCatalogRefresh?: () => void;
+  onOpenRemotePair?: () => void;
+  onEnterScreensaver?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useTVDialogFocus(root);
@@ -689,8 +885,31 @@ export function TVSettings({
   const currentLocale = i18n?.locale ?? "zh-CN";
   const [section, setSection] = useState<TVSettingsSection>(initialSection),
     [preferences, setPreferences] = useState(readTVPreferences);
+  const tvGeneralOSQuery = useQuery({
+    queryKey: ["tv-os-state"],
+    queryFn: ({ signal }) => fetchTVOSState(signal),
+    retry: false,
+  });
+  const hasParentPin = Boolean(tvGeneralOSQuery.data?.has_parent_pin);
+  const [automations, setAutomations] = useState<TVAutomationConfig>({
+    night_guard_enabled: false,
+    night_guard_hour: 23,
+    kids_watch_limit_minutes: 40,
+    pause_half_light_enabled: preferences.pauseHalfLight !== false,
+    screensaver_minutes: preferences.screensaverMinutes ?? 5,
+  });
+  useEffect(() => {
+    const serverAuto = tvGeneralOSQuery.data?.automations;
+    if (serverAuto) {
+      setAutomations(serverAuto);
+    }
+  }, [tvGeneralOSQuery.data?.automations]);
+  const [pinDraft, setPinDraft] = useState("");
   const [parentGateTarget, setParentGateTarget] = useState<TVProfileId | null>(
     null,
+  );
+  const [mathChallenge, setMathChallenge] = useState(() =>
+    createParentMathChallenge(),
   );
   const [parentAnswer, setParentAnswer] = useState("");
   const [parentError, setParentError] = useState("");
@@ -708,6 +927,24 @@ export function TVSettings({
       profile_id: profileId,
       ...(profileId === "elder" ? { large_text: true, voice_tts: true } : {}),
     }).catch(() => {});
+  };
+  const saveAutomationPatch = async (patch: Partial<TVAutomationConfig>) => {
+    const next = { ...automations, ...patch };
+    setAutomations(next);
+    if ("pause_half_light_enabled" in patch || "screensaver_minutes" in patch) {
+      const nextPrefs = {
+        ...preferences,
+        ...(patch.pause_half_light_enabled !== undefined
+          ? { pauseHalfLight: patch.pause_half_light_enabled }
+          : {}),
+        ...(patch.screensaver_minutes !== undefined
+          ? { screensaverMinutes: patch.screensaver_minutes }
+          : {}),
+      };
+      saveTVPreferences(nextPrefs);
+      setPreferences(nextPrefs);
+    }
+    await updateTVAutomations(patch).catch(() => {});
   };
   const [shellMode, setShellMode] = useState<ShellMode>(() =>
     readEffectiveShellMode(readCachedDefaultShellMode()),
@@ -958,6 +1195,7 @@ export function TVSettings({
                         const activeProfile = preferences.profile ?? "owner";
                         if (activeProfile === "kids" && mode.id !== "kids") {
                           setParentGateTarget(mode.id);
+                          setMathChallenge(createParentMathChallenge());
                           setParentAnswer("");
                           setParentError("");
                           return;
@@ -972,6 +1210,45 @@ export function TVSettings({
                       <small>{mode.hint}</small>
                     </button>
                   ))}
+                </div>
+                <div className="tv-parent-pin-row">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    data-tv-focus
+                    aria-label="设置家长 PIN 码"
+                    placeholder={hasParentPin ? "修改 4-6 位家长 PIN 码" : "可选：设置 4-6 位家长 PIN 码"}
+                    value={pinDraft}
+                    onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ""))}
+                  />
+                  <button
+                    type="button"
+                    data-tv-focus
+                    onClick={() =>
+                      void action.run(async () => {
+                        await setParentPin(pinDraft.trim());
+                        setPinDraft("");
+                        await tvGeneralOSQuery.refetch();
+                      }, "家长控制 PIN 码已设置")
+                    }
+                  >
+                    设置 PIN 码
+                  </button>
+                  {hasParentPin && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      onClick={() =>
+                        void action.run(async () => {
+                          await setParentPin(null);
+                          await tvGeneralOSQuery.refetch();
+                        }, "已清除家长 PIN 码，恢复算术验证")
+                      }
+                    >
+                      清除 PIN 码
+                    </button>
+                  )}
                 </div>
 
                 <h4>
@@ -1015,6 +1292,24 @@ export function TVSettings({
                     语音播报反馈 (TTS)：
                     {preferences.voiceTtsEnabled !== false ? "开" : "关"}
                   </button>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    onClick={() => {
+                      const opts = [0, 3, 5, 10];
+                      const currentMin = preferences.screensaverMinutes ?? 5;
+                      const nextMin = opts[(opts.indexOf(currentMin) + 1) % opts.length]!;
+                      void action.run(
+                        () => saveAutomationPatch({ screensaver_minutes: nextMin }),
+                        nextMin === 0 ? "已关闭自动屏保" : `闲置 ${nextMin} 分钟后进入动态屏保`,
+                      );
+                    }}
+                  >
+                    闲置动态屏保：
+                    {(preferences.screensaverMinutes ?? 5) === 0
+                      ? "关"
+                      : `${preferences.screensaverMinutes ?? 5} 分钟`}
+                  </button>
                 </div>
                 <div className="tv-actions" aria-label="客厅画面氛围">
                   {AMBIENCE_OPTIONS.map((opt) => (
@@ -1034,6 +1329,88 @@ export function TVSettings({
                       {opt.label}
                     </button>
                   ))}
+                  {onEnterScreensaver && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      data-testid="tv-settings-screensaver"
+                      onClick={() => {
+                        onClose();
+                        onEnterScreensaver();
+                      }}
+                    >
+                      立即进入屏保
+                    </button>
+                  )}
+                  {onOpenRemotePair && (
+                    <button
+                      type="button"
+                      data-tv-focus
+                      data-testid="tv-settings-remote-pair"
+                      onClick={() => {
+                        onClose();
+                        onOpenRemotePair();
+                      }}
+                    >
+                      手机扫码遥控
+                    </button>
+                  )}
+                </div>
+
+                <h4>主动客厅守护</h4>
+                <div className="tv-settings-list">
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={automations.pause_half_light_enabled}
+                    onClick={() =>
+                      void action.run(
+                        () =>
+                          saveAutomationPatch({
+                            pause_half_light_enabled: !automations.pause_half_light_enabled,
+                          }),
+                        "暂停半亮回灯设置已更新",
+                      )
+                    }
+                  >
+                    暂停播放自动柔光回灯：
+                    {automations.pause_half_light_enabled ? "开" : "关"}
+                  </button>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    aria-pressed={automations.night_guard_enabled}
+                    onClick={() =>
+                      void action.run(
+                        () =>
+                          saveAutomationPatch({
+                            night_guard_enabled: !automations.night_guard_enabled,
+                          }),
+                        "夜间护眼自动守护设置已更新",
+                      )
+                    }
+                  >
+                    {`深夜 ${automations.night_guard_hour}:00 自动切入护眼：` +
+                      (automations.night_guard_enabled ? "开" : "关")}
+                  </button>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    onClick={() => {
+                      const opts = [0, 30, 40, 60];
+                      const idx = opts.indexOf(automations.kids_watch_limit_minutes);
+                      const nextLimit = opts[(idx + 1) % opts.length]!;
+                      void action.run(
+                        () => saveAutomationPatch({ kids_watch_limit_minutes: nextLimit }),
+                        nextLimit === 0 ? "已关闭儿童观影时长限制" : `儿童连续观影 ${nextLimit} 分钟后将提醒锁屏`,
+                      );
+                    }}
+                  >
+                    儿童守护观影限时：
+                    {automations.kids_watch_limit_minutes === 0
+                      ? "不限时"
+                      : `${automations.kids_watch_limit_minutes} 分钟`}
+                  </button>
                 </div>
                 {i18n ? (
                   <>
@@ -1090,11 +1467,31 @@ export function TVSettings({
               setParentError("");
             }}
             onConfirm={() => {
-              if (parentAnswer.trim() !== "15") {
+              const raw = parentAnswer.trim();
+              const target = parentGateTarget;
+              if (hasParentPin) {
+                void verifyParentPin(raw)
+                  .then((res) => {
+                    if (!res.verified) {
+                      setParentError("家长 PIN 码不正确，请重试");
+                      return;
+                    }
+                    setParentGateTarget(null);
+                    setParentError("");
+                    void action.run(
+                      () => applyProfile(target),
+                      "家长 PIN 验证通过，模式已切换",
+                    );
+                  })
+                  .catch(() => {
+                    setParentError("验证服务暂不可用");
+                  });
+                return;
+              }
+              if (raw !== mathChallenge.expectedAnswer) {
                 setParentError("验证答案错误，请重新计算");
                 return;
               }
-              const target = parentGateTarget;
               setParentGateTarget(null);
               setParentError("");
               void action.run(
@@ -1103,9 +1500,13 @@ export function TVSettings({
               );
             }}
           >
-            <p>请计算结果以退出儿童守护模式：7 + 8 = ？</p>
+            <p>
+              {hasParentPin
+                ? "请输入家长 PIN 码以退出儿童守护模式："
+                : `请计算结果以退出儿童守护模式：${mathChallenge.question}`}
+            </p>
             <input
-              type="text"
+              type={hasParentPin ? "password" : "text"}
               inputMode="numeric"
               data-tv-focus
               aria-label="家长验证码"

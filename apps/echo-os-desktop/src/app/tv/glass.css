@@ -1084,6 +1084,188 @@
     display: none;
   }
 }
+.tv-dialog-backdrop:has(.tv-remote-pair-modal) {
+  z-index: 56;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 3.6vh, 48px) clamp(16px, 4vw, 64px);
+}
+.tv-remote-pair-modal {
+  position: relative;
+  width: min(760px, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+  border-radius: 1.35em;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 23, 36, 0.88);
+  backdrop-filter: blur(28px) saturate(1.25);
+  -webkit-backdrop-filter: blur(28px) saturate(1.25);
+  padding: 1.25em 1.4em;
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.52);
+  color: #f4f6fb;
+}
+.tv-remote-pair-modal .tv-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+}
+.tv-remote-pair-modal .tv-panel-header button {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+}
+.tv-remote-pair-modal .tv-panel-header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  margin: 0;
+  font-size: 1.08em;
+}
+.tv-remote-pair-body {
+  display: flex;
+  align-items: center;
+  gap: 1.5em;
+  margin-top: 1em;
+}
+.tv-remote-qr-plate {
+  flex: none;
+  padding: 14px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.echo-tv .tv-remote-pair-modal .tv-remote-qr-plate > svg {
+  width: 200px;
+  height: 200px;
+  display: block;
+  flex: none;
+  stroke-width: 0;
+}
+.tv-remote-pair-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.7em;
+}
+.tv-remote-pair-lead {
+  margin: 0;
+  color: #e2e8f0;
+  line-height: 1.48;
+  font-size: 0.92em;
+}
+.tv-remote-url-box {
+  padding: 0.55em 0.8em;
+  border-radius: 0.6em;
+  background: rgba(8, 13, 24, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv-remote-url-box code {
+  font-size: 0.78em;
+  color: #bae6fd;
+  word-break: break-all;
+}
+.tv-remote-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.55em 0.95em;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  text-decoration: none;
+  font-size: 0.86em;
+}
+.tv-screensaver {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: #04070d;
+  overflow: hidden;
+}
+.tv-screensaver-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: tv-ken-burns 14s ease-in-out infinite alternate;
+}
+.tv-screensaver[data-reduce-motion="true"] .tv-screensaver-media {
+  animation: none;
+}
+@keyframes tv-ken-burns {
+  from {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.07) translate3d(-1.5%, -1%, 0);
+  }
+}
+.tv-screensaver-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(3, 6, 14, 0.84) 0%,
+    rgba(3, 6, 14, 0.18) 42%,
+    rgba(3, 6, 14, 0.35) 100%
+  );
+}
+.tv-screensaver-footer {
+  position: absolute;
+  inset-inline: 4.5vw;
+  bottom: 6vh;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2vw;
+  color: #f8fafc;
+}
+.tv-screensaver-clock time {
+  display: block;
+  font-size: clamp(3.2rem, 6.2vw, 5.2rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.tv-screensaver-clock p {
+  margin: 0.45em 0 0;
+  font-size: 1.05em;
+  color: rgba(248, 250, 252, 0.78);
+}
+.tv-screensaver-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5em;
+}
+.tv-screensaver-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.4em 0.85em;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(18px);
+  font-size: 0.86em;
+}
+.tv-screensaver-pill-accent {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+.tv-screensaver-hint {
+  color: rgba(248, 250, 252, 0.62);
+  font-size: 0.82em;
+}
 @media (prefers-reduced-transparency: reduce) {
   .echo-tv:is([data-wallpaper="beach"], [data-wallpaper="lake"])
     .tv-tone-computer

@@ -2714,6 +2714,10 @@
   overflow: hidden;
 }
 
+.tv-ass-region {
+  pointer-events: none;
+}
+
 .tv-ass-cue {
   max-width: 84%;
   line-height: 1.35;
@@ -2727,4 +2731,50 @@
 
 .tv-ass-line {
   display: block;
+}
+
+.tv-player-skip-intro {
+  position: absolute;
+  right: 4vw;
+  bottom: 18vh;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.55em 1.05em;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(18px);
+  color: #f8fafc;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+.tv-player-native-mpv-card {
+  position: relative;
+  z-index: 6;
+  width: min(760px, 86vw);
+  margin: auto;
+  padding: 1.25em 1.4em;
+  border-radius: 1.15em;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: rgba(11, 18, 32, 0.86);
+  backdrop-filter: blur(22px);
+  color: #f4f6fb;
+  display: grid;
+  gap: 0.75em;
+}
+
+.tv-player-native-mpv-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  font-size: 1.02em;
+}
+
+.tv-player-native-mpv-head span {
+  margin-left: auto;
+  font-size: 0.86em;
+  color: #bae6fd;
 }

@@ -13,11 +13,16 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Wand2,
   X,
 } from "lucide-react";
-import { startEchoTask, useEchoTaskProjection } from "@/appliance/task-space";
+import {
+  startEchoTask,
+  useEchoTaskProjection,
+  type EchoTaskAttachment,
+} from "@/appliance/task-space";
 import {
   cleanFactDisplayContent,
   dismissCrossScreenHandoff,
@@ -75,6 +80,7 @@ export function TVAgentPanel({
   initialFrame = null,
   onClearFrame,
   onSettings = () => {},
+  onOpenRemotePair,
   initialThread = null,
   onThreadChange = () => {},
   onExecuteTVAction,
@@ -87,6 +93,7 @@ export function TVAgentPanel({
   initialFrame?: TVCapturedFrame | null;
   onClearFrame?: () => void;
   onSettings?: () => void;
+  onOpenRemotePair?: () => void;
   initialThread?: string | null;
   onThreadChange?: (id: string | null) => void;
   onExecuteTVAction?: (action: TVAction) => Promise<string | null>;
@@ -340,13 +347,35 @@ export function TVAgentPanel({
             `用户提问：${prompt.trim()}`,
           ].join("\n")
         : prompt.trim();
-      const result = await startEchoTask(
-        effectivePrompt,
-        selectedAgentId || undefined,
-        false,
-        engine,
-        selectedModelArg,
-      );
+      const frameAttachments: EchoTaskAttachment[] | undefined = capturedFrame
+        ? [
+            {
+              filename: `tv-xray-${capturedFrame.id || "frame"}.jpg`,
+              mime_type: "image/jpeg",
+              mediaType: "image/jpeg",
+              ...(capturedFrame.previewUrl.startsWith("data:image/")
+                ? { data_url: capturedFrame.previewUrl }
+                : {}),
+              ...(capturedFrame.path ? { path: capturedFrame.path } : {}),
+            },
+          ]
+        : undefined;
+      const result = frameAttachments
+        ? await startEchoTask(
+            effectivePrompt,
+            selectedAgentId || undefined,
+            false,
+            engine,
+            selectedModelArg,
+            frameAttachments,
+          )
+        : await startEchoTask(
+            effectivePrompt,
+            selectedAgentId || undefined,
+            false,
+            engine,
+            selectedModelArg,
+          );
       registerTVVisibleThread(result.thread_id, actor);
       if (alive.current) {
         setThread(result.thread_id);
@@ -836,23 +865,37 @@ export function TVAgentPanel({
                     : "接入模型后按 Enter 即可发送"
                 }
                 podActions={
-                  <button
-                    type="button"
-                    data-tv-focus
-                    data-testid="tv-voice-button"
-                    className="tv-voice-pill tv-pod-tool-btn"
-                    aria-pressed={voice.listening}
-                    onClick={() => {
-                      voice.toggle();
-                    }}
-                  >
-                    {voice.listening ? (
-                      <MicOff aria-hidden="true" />
-                    ) : (
-                      <Mic aria-hidden="true" />
+                  <>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      data-testid="tv-voice-button"
+                      className="tv-voice-pill tv-pod-tool-btn"
+                      aria-pressed={voice.listening}
+                      onClick={() => {
+                        voice.toggle();
+                      }}
+                    >
+                      {voice.listening ? (
+                        <MicOff aria-hidden="true" />
+                      ) : (
+                        <Mic aria-hidden="true" />
+                      )}
+                      <span>{voice.listening ? "停止聆听" : "语音输入"}</span>
+                    </button>
+                    {onOpenRemotePair && (
+                      <button
+                        type="button"
+                        data-tv-focus
+                        data-testid="tv-spotlight-remote-input"
+                        className="tv-pod-tool-btn"
+                        onClick={onOpenRemotePair}
+                      >
+                        <Smartphone aria-hidden="true" />
+                        <span>手机输入</span>
+                      </button>
                     )}
-                    <span>{voice.listening ? "停止聆听" : "语音输入"}</span>
-                  </button>
+                  </>
                 }
               />
               <div className="tv-echo-compose-bar">

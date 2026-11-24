@@ -22,6 +22,8 @@ export type TVPreferences = {
   voiceTtsEnabled?: boolean;
   preferNativePlayer?: boolean;
   autoCinemaSceneOnPlay?: boolean;
+  screensaverMinutes?: number;
+  pauseHalfLight?: boolean;
 };
 const VALID_PROFILES: ReadonlySet<TVProfileId> = new Set([
   "owner",
@@ -33,6 +35,7 @@ const VALID_AMBIENCE: ReadonlySet<TVAmbienceMode> = new Set([
   "cinema",
   "night",
 ]);
+const VALID_SCREENSAVER_MINUTES = new Set([0, 3, 5, 10]);
 const key = () => `echo.tv.preferences.v1:${currentActorId() || "local"}`;
 export function readTVPreferences(): TVPreferences {
   try {
@@ -49,6 +52,10 @@ export function readTVPreferences(): TVPreferences {
       voiceTtsEnabled: v.voiceTtsEnabled !== false,
       preferNativePlayer: v.preferNativePlayer === true,
       autoCinemaSceneOnPlay: v.autoCinemaSceneOnPlay === true,
+      screensaverMinutes: VALID_SCREENSAVER_MINUTES.has(v.screensaverMinutes)
+        ? v.screensaverMinutes
+        : 5,
+      pauseHalfLight: v.pauseHalfLight !== false,
     };
   } catch {
     return {
@@ -61,6 +68,8 @@ export function readTVPreferences(): TVPreferences {
       voiceTtsEnabled: true,
       preferNativePlayer: false,
       autoCinemaSceneOnPlay: false,
+      screensaverMinutes: 5,
+      pauseHalfLight: true,
     };
   }
 }

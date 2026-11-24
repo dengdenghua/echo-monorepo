@@ -1,3 +1,4 @@
+import { authHeaders } from "@/core/auth/api";
 import { tvRequest } from "@/core/tv/api";
 import type { CinemaItem } from "@/core/tv/cinema";
 import type { TVAmbienceMode, TVProfileId } from "@/core/tv/preferences";
@@ -13,6 +14,45 @@ export interface TVProfileConfig {
   parent_lock_enabled: boolean;
 }
 
+export interface HASceneAction {
+  domain: string;
+  service: string;
+  entity_id: string;
+  data?: Record<string, unknown>;
+}
+
+export interface HAEntity {
+  entity_id: string;
+  domain: string;
+  name: string;
+  state: string;
+}
+
+export interface HADiscoveredHub {
+  url: string;
+  reachable: boolean;
+  requires_token: boolean;
+  message: string;
+}
+
+export interface TVVoiceStatus {
+  ok?: boolean;
+  asr_backend: string;
+  tts_backend: string;
+  backend_asr_available: boolean;
+  backend_tts_available: boolean;
+  edge_tts_available?: boolean;
+  piper_path?: string | null;
+}
+
+export interface TVAutomationConfig {
+  night_guard_enabled: boolean;
+  night_guard_hour: number;
+  kids_watch_limit_minutes: number;
+  pause_half_light_enabled: boolean;
+  screensaver_minutes: number;
+}
+
 export interface TVSceneConfig {
   id: "cinema" | "bright" | "night" | string;
   name: string;
@@ -24,6 +64,7 @@ export interface TVSceneConfig {
   webhook_method: "POST" | "PUT" | string;
   has_webhook_token: boolean;
   webhook_body: Record<string, unknown>;
+  ha_actions?: HASceneAction[];
 }
 
 export interface TVRuntimeProbe {
@@ -33,12 +74,19 @@ export interface TVRuntimeProbe {
   mpv_available: boolean;
   ffmpeg_available: boolean;
   cec_available: boolean;
+  voice?: TVVoiceStatus;
 }
 
 export interface TVOSState {
   schema: string;
   active_profile: TVProfileId;
   active_scene: string;
+  has_parent_pin?: boolean;
+  automations?: TVAutomationConfig;
+  smart_home?: {
+    ha_url: string;
+    has_ha_token: boolean;
+  };
   profiles: TVProfileConfig[];
   scenes: TVSceneConfig[];
   runtime: TVRuntimeProbe;
@@ -53,6 +101,25 @@ export interface TVCapturedFrame {
   subtitleCue?: string;
 }
 
+export interface TVRemoteSession {
+  token: string;
+  lan_ip: string;
+  port: number;
+  remote_path: string;
+  lan_url: string;
+  expires_in_seconds: number;
+  expires_at: number;
+}
+
+export type TVRemoteKey =
+  | "ArrowUp"
+  | "ArrowDown"
+  | "ArrowLeft"
+  | "ArrowRight"
+  | "Enter"
+  | "Escape"
+  | "Home";
+
 export type TVAction =
   | { type: "player.pause" }
   | { type: "player.resume" }
@@ -63,6 +130,10 @@ export type TVAction =
   | { type: "player.cycle_subtitle" }
   | { type: "player.cycle_sub_size" }
   | { type: "player.cycle_aspect" }
+  | { type: "player.cycle_audio" }
+  | { type: "player.sub_delay_delta"; deltaSeconds: number }
+  | { type: "player.skip_intro" }
+  | { type: "player.xray" }
   | { type: "player.open_native_mpv" }
   | { type: "player.close" }
   | { type: "cinema.play_title"; query: string; itemId?: string }
@@ -73,6 +144,10 @@ export type TVAction =
   | { type: "navigate.settings"; section?: "general" | "models" | "sources" | "plugins" | "device" }
   | { type: "profile.switch"; profileId: TVProfileId }
   | { type: "scene.trigger"; sceneId: "cinema" | "bright" | "night" }
+  | { type: "screensaver.enter" }
+  | { type: "remote.key"; key: TVRemoteKey }
+  | { type: "remote.text"; text: string }
+  | { type: "remote.agent_prompt"; text: string }
   | { type: "hardware.volume_delta"; delta: number }
   | { type: "hardware.brightness_delta"; delta: number }
   | { type: "hardware.cec"; action: "power_on" | "standby" | "active_source" | "volume_up" | "volume_down" | "mute" };
@@ -90,6 +165,20 @@ export async function updateTVProfile(body: {
   return tvRequest<{ ok: boolean } & TVOSState>("/api/appliance/tv-os/profile", "PUT", body);
 }
 
+export async function setParentPin(pin: string | null): Promise<{ ok: boolean } & TVOSState> {
+  return tvRequest<{ ok: boolean } & TVOSState>("/api/appliance/tv-os/profile/pin", "PUT", { pin });
+}
+
+export async function verifyParentPin(pin: string): Promise<{ ok: boolean; verified: boolean }> {
+  return tvRequest<{ ok: boolean; verified: boolean }>("/api/appliance/tv-os/profile/verify-parent", "POST", { pin });
+}
+
+export async function updateTVAutomations(
+  body: Partial<TVAutomationConfig>,
+): Promise<{ ok: boolean } & TVOSState> {
+  return tvRequest<{ ok: boolean } & TVOSState>("/api/appliance/tv-os/automations", "PUT", body);
+}
+
 export async function updateTVScene(
   sceneId: string,
   body: {
@@ -102,6 +191,7 @@ export async function updateTVScene(
     webhook_token?: string;
     clear_webhook_token?: boolean;
     webhook_body?: Record<string, unknown>;
+    ha_actions?: HASceneAction[];
   },
 ): Promise<{ ok: boolean; scene: TVSceneConfig }> {
   return tvRequest<{ ok: boolean; scene: TVSceneConfig }>(
@@ -115,8 +205,30 @@ export async function triggerTVScene(sceneId: string): Promise<{
   ok: boolean;
   scene: TVSceneConfig;
   webhook: { configured: boolean; ok: boolean; status_code?: number; error?: string | null };
+  home_assistant?: { configured: boolean; executed: number; ok: boolean; errors: string[] };
 }> {
   return tvRequest(`/api/appliance/tv-os/scenes/${encodeURIComponent(sceneId)}/trigger`, "POST", {});
+}
+
+export async function saveHomeAssistantConfig(body: {
+  ha_url?: string;
+  ha_token?: string;
+  clear_token?: boolean;
+}): Promise<{ ok: boolean } & TVOSState> {
+  return tvRequest<{ ok: boolean } & TVOSState>("/api/appliance/tv-os/smart-home/ha/config", "PUT", body);
+}
+
+export async function discoverHomeAssistant(
+  candidates: string[] = [],
+): Promise<{ ok: boolean; discovered: HADiscoveredHub[] }> {
+  return tvRequest("/api/appliance/tv-os/smart-home/ha/discover", "POST", { candidates });
+}
+
+export async function listHomeAssistantEntities(body?: {
+  ha_url?: string;
+  ha_token?: string;
+}): Promise<{ ok: boolean; entities: HAEntity[] }> {
+  return tvRequest("/api/appliance/tv-os/smart-home/ha/entities", "POST", body ?? {});
 }
 
 export async function dispatchTVCommand(
@@ -134,6 +246,66 @@ export async function pollPendingTVCommands(
   latest_seq: number;
 }> {
   return tvRequest(`/api/appliance/tv-os/commands/pending?since_seq=${Math.max(0, Math.floor(sinceSeq))}`, "GET", undefined, signal);
+}
+
+export async function subscribeTVOSEvents(
+  onEvent: (eventName: string, data: Record<string, unknown>) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch("/api/appliance/tv-os/events", {
+    method: "GET",
+    headers: {
+      ...authHeaders(),
+      Accept: "text/event-stream",
+    },
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    throw new Error(`SSE unavailable: ${response.status}`);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let currentEvent = "message";
+  let dataLines: string[] = [];
+
+  const flushBlock = () => {
+    if (dataLines.length === 0) {
+      currentEvent = "message";
+      return;
+    }
+    const raw = dataLines.join("\n").trim();
+    const evtName = currentEvent || "message";
+    currentEvent = "message";
+    dataLines = [];
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      onEvent(evtName, parsed);
+    } catch {
+      // Ignore malformed SSE JSON payload.
+    }
+  };
+
+  while (!signal.aborted) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (line === "") {
+        flushBlock();
+        continue;
+      }
+      if (line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+  }
 }
 
 export async function uploadTVFrameSnapshot(input: {
@@ -155,6 +327,69 @@ export async function uploadTVFrameSnapshot(input: {
   };
 }> {
   return tvRequest("/api/appliance/tv-os/frame-snapshot", "POST", input);
+}
+
+export async function extractTVFrameSnapshot(input: {
+  media_url: string;
+  media_title?: string;
+  position_seconds?: number;
+  subtitle_cue?: string;
+}): Promise<{
+  ok: boolean;
+  available?: boolean;
+  error?: string;
+  snapshot?: {
+    id: string;
+    path: string;
+    preview_url: string;
+    data_url?: string;
+    media_title: string;
+    position_seconds: number;
+    subtitle_cue: string;
+  };
+}> {
+  return tvRequest("/api/appliance/tv-os/frame-snapshot/extract", "POST", input);
+}
+
+export async function createTVRemoteSession(port?: number): Promise<{
+  ok: boolean;
+  session: TVRemoteSession;
+}> {
+  return tvRequest("/api/appliance/tv-os/remote/session", "POST", port ? { port } : {});
+}
+
+export async function revokeTVRemoteSessions(): Promise<{ ok: boolean; revoked: number }> {
+  return tvRequest("/api/appliance/tv-os/remote/session", "DELETE");
+}
+
+export async function fetchTVVoiceStatus(signal?: AbortSignal): Promise<TVVoiceStatus> {
+  return tvRequest<TVVoiceStatus>("/api/appliance/tv-os/voice/status", "GET", undefined, signal);
+}
+
+export async function transcribeTVVoiceAudio(
+  blob: Blob,
+  filename = "voice.webm",
+): Promise<{ ok: boolean; available: boolean; text: string; error?: string }> {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  const response = await fetch("/api/appliance/tv-os/voice/transcribe", {
+    method: "POST",
+    headers: authHeaders(),
+    body: form,
+  });
+  if (!response.ok) {
+    return { ok: false, available: false, text: "", error: `HTTP ${response.status}` };
+  }
+  return response.json();
+}
+
+export function createParentMathChallenge(): { question: string; expectedAnswer: string } {
+  const a = 6 + Math.floor(Math.random() * 9);
+  const b = 6 + Math.floor(Math.random() * 9);
+  return {
+    question: `${a} + ${b} = ？`,
+    expectedAnswer: String(a + b),
+  };
 }
 
 const WAKE_PHRASE_RE =
@@ -232,7 +467,7 @@ export function parseTVVoiceCommand(
   if (!stripped) return null;
   const lower = stripped.toLowerCase();
 
-  // Playback controls when in player OR explicit playback phrasing
+  // Playback controls
   if (/^(暂停|暂停播放|先停一下|pause)$/i.test(stripped)) {
     return { type: "player.pause" };
   }
@@ -246,7 +481,19 @@ export function parseTVVoiceCommand(
     return { type: "player.next_episode" };
   }
   if (/^(跳过片头|跳过开头|skip intro)$/i.test(stripped)) {
-    return { type: "player.seek_by", deltaSeconds: 90 };
+    return { type: "player.skip_intro" };
+  }
+  if (ctx.isPlaying && /(这是谁|认一下|识别画面|截取画面|识图|分析这幕)/.test(stripped)) {
+    return { type: "player.xray" };
+  }
+  if (/(字幕提前|字幕快一点|字幕慢了)/.test(stripped)) {
+    return { type: "player.sub_delay_delta", deltaSeconds: -0.5 };
+  }
+  if (/(字幕延后|字幕慢一点|字幕快了)/.test(stripped)) {
+    return { type: "player.sub_delay_delta", deltaSeconds: 0.5 };
+  }
+  if (/(切换音轨|换音轨|下一条音轨|换配音|切换声道)/.test(stripped)) {
+    return { type: "player.cycle_audio" };
   }
 
   const seekForward = stripped.match(/(?:快进|前进|往后跳)\s*([0-9一二两三四五六七八九十半]+)\s*(分钟|分|秒)?/);
@@ -294,6 +541,11 @@ export function parseTVVoiceCommand(
   }
   if (ctx.isPlaying && /^(退出播放|关闭播放器|返回影视库)$/.test(stripped)) {
     return { type: "player.close" };
+  }
+
+  // Screensaver
+  if (/(进入屏保|打开屏保|息屏时钟|休眠画框)/.test(stripped)) {
+    return { type: "screensaver.enter" };
   }
 
   // Family member profiles
@@ -395,6 +647,10 @@ const ALLOWED_ACTION_TYPES = new Set<string>([
   "player.cycle_subtitle",
   "player.cycle_sub_size",
   "player.cycle_aspect",
+  "player.cycle_audio",
+  "player.sub_delay_delta",
+  "player.skip_intro",
+  "player.xray",
   "player.open_native_mpv",
   "player.close",
   "cinema.play_title",
@@ -405,6 +661,10 @@ const ALLOWED_ACTION_TYPES = new Set<string>([
   "navigate.settings",
   "profile.switch",
   "scene.trigger",
+  "screensaver.enter",
+  "remote.key",
+  "remote.text",
+  "remote.agent_prompt",
   "hardware.volume_delta",
   "hardware.brightness_delta",
   "hardware.cec",
@@ -462,6 +722,16 @@ export function formatTVActionLabel(action: TVAction): string {
       return "调整字幕字号";
     case "player.cycle_aspect":
       return "切换画面比例";
+    case "player.cycle_audio":
+      return "切换音轨";
+    case "player.sub_delay_delta":
+      return action.deltaSeconds >= 0
+        ? `字幕延后 ${action.deltaSeconds} 秒`
+        : `字幕提前 ${Math.abs(action.deltaSeconds)} 秒`;
+    case "player.skip_intro":
+      return "跳过片头";
+    case "player.xray":
+      return "X-Ray 识图解析";
     case "player.open_native_mpv":
       return "切至硬件解码 (MPV)";
     case "player.close":
@@ -490,6 +760,14 @@ export function formatTVActionLabel(action: TVAction): string {
         : action.sceneId === "night"
           ? "触发深夜护眼场景"
           : "触发明亮会客场景";
+    case "screensaver.enter":
+      return "进入客厅屏保";
+    case "remote.key":
+      return `手机遥控按键 ${action.key}`;
+    case "remote.text":
+      return `接收手机输入“${action.text.slice(0, 12)}”`;
+    case "remote.agent_prompt":
+      return "接收手机 AI 提问";
     case "hardware.volume_delta":
       return action.delta >= 0 ? "调高系统音量" : "调低系统音量";
     case "hardware.brightness_delta":
@@ -499,12 +777,10 @@ export function formatTVActionLabel(action: TVAction): string {
   }
 }
 
-export function speakTVFeedback(text: string, enabled = true): boolean {
-  if (!enabled || typeof window === "undefined") return false;
+function speakWithWebSpeech(clean: string): boolean {
+  if (typeof window === "undefined") return false;
   const synth = window.speechSynthesis;
   if (!synth || typeof SpeechSynthesisUtterance === "undefined") return false;
-  const clean = text.replace(/```[\s\S]*?```/g, "").replace(/[#*_`]/g, "").trim().slice(0, 180);
-  if (!clean) return false;
   try {
     synth.cancel();
     const utter = new SpeechSynthesisUtterance(clean);
@@ -515,6 +791,43 @@ export function speakTVFeedback(text: string, enabled = true): boolean {
   } catch {
     return false;
   }
+}
+
+export function speakTVFeedback(
+  text: string,
+  enabled = true,
+  preferBackendTts = false,
+): boolean {
+  if (!enabled || typeof window === "undefined") return false;
+  const clean = text.replace(/```[\s\S]*?```/g, "").replace(/[#*_`]/g, "").trim().slice(0, 180);
+  if (!clean) return false;
+  if (preferBackendTts && typeof Audio !== "undefined") {
+    void fetch("/api/appliance/tv-os/voice/tts", {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: clean }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`tts ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.onended = () => URL.revokeObjectURL(url);
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          speakWithWebSpeech(clean);
+        };
+        await audio.play();
+      })
+      .catch(() => {
+        speakWithWebSpeech(clean);
+      });
+    return true;
+  }
+  return speakWithWebSpeech(clean);
 }
 
 const KIDS_BLOCKED_PATTERN =
