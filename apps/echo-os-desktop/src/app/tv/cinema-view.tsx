@@ -19,9 +19,11 @@ import {
   Star,
   Trash2,
   Tv,
+  Wand2,
   X,
 } from "lucide-react";
 import {
+  applyCinemaScrapeMatch,
   buildChannelSearchUrl,
   deleteCinemaWatchlistItem,
   fetchRemoteSeriesEpisodes,
@@ -29,11 +31,13 @@ import {
   fetchStremioStreams,
   formatCinemaTime,
   resolveCinemaUrl,
+  searchCinemaScrapeMatches,
   toggleCinemaPlugin,
   triggerCinemaScrape,
   type CinemaCatalog,
   type CinemaEpisode,
   type CinemaItem,
+  type CinemaScrapeCandidate,
   type CinemaStremioStream,
   type CinemaStreamingChannel,
 } from "@/core/tv/cinema";
@@ -236,14 +240,26 @@ export function TVCinemaDetailDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   useTVDialogFocus(dialogRef);
 
+  const [displayItem, setDisplayItem] = useState<CinemaItem>(item);
   const [episodes, setEpisodes] = useState<CinemaEpisode[]>(item.episodes);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [scraping, setScraping] = useState(false);
+  const [showMatcher, setShowMatcher] = useState(false);
+  const [matchQuery, setMatchQuery] = useState(item.title);
+  const [candidates, setCandidates] = useState<CinemaScrapeCandidate[]>([]);
+  const [searchingMatches, setSearchingMatches] = useState(false);
+  const [applyingMatch, setApplyingMatch] = useState(false);
+  const [matchNotice, setMatchNotice] = useState<string | null>(null);
   const [stremioStreams, setStremioStreams] = useState<CinemaStremioStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
 
   useEffect(() => {
+    setDisplayItem(item);
+    setMatchQuery(item.title);
+    setShowMatcher(false);
+    setCandidates([]);
+    setMatchNotice(null);
     setEpisodes(item.episodes);
     setStremioStreams([]);
     setStreamStatus(null);
@@ -305,11 +321,11 @@ export function TVCinemaDetailDialog({
       : null;
 
   const enrichedItem: CinemaItem = useMemo(
-    () => (episodes !== item.episodes ? { ...item, episodes } : item),
-    [item, episodes],
+    () => (episodes !== displayItem.episodes ? { ...displayItem, episodes } : displayItem),
+    [displayItem, episodes],
   );
 
-  const posterUrl = resolveCinemaUrl(item.poster_url);
+  const posterUrl = resolveCinemaUrl(displayItem.poster_url);
   const resumeLabel =
     primaryEpisode && primaryEpisode.resume_seconds > 5
       ? `继续播放 ${primaryEpisode.code}`
@@ -321,11 +337,87 @@ export function TVCinemaDetailDialog({
 
   const handleScrapeThis = async () => {
     setScraping(true);
+    setMatchNotice(null);
     try {
-      await triggerCinemaScrape({ item_id: item.id, force: true });
+      const res = await triggerCinemaScrape({ item_id: item.id, force: true });
+      setMatchNotice(
+        res.scraped > 0 ? "已自动重新刮削并更新海报" : (res.error || "暂未找到更佳匹配，可尝试改名搜索"),
+      );
       onCatalogRefresh?.();
     } finally {
       setScraping(false);
+    }
+  };
+
+  const runCandidateSearch = async (queryText: string) => {
+    const clean = queryText.trim();
+    if (!clean) return;
+    setSearchingMatches(true);
+    setMatchNotice(null);
+    try {
+      const list = await searchCinemaScrapeMatches(clean, item.media_type);
+      setCandidates(list);
+      if (list.length === 0) {
+        setMatchNotice("未找到匹配海报，建议缩短片名或改用英文原名搜索");
+      }
+    } catch {
+      setMatchNotice("搜索海报源失败，请稍后重试");
+    } finally {
+      setSearchingMatches(false);
+    }
+  };
+
+  const handleToggleMatcher = () => {
+    const next = !showMatcher;
+    setShowMatcher(next);
+    if (next && candidates.length === 0) {
+      void runCandidateSearch(matchQuery || displayItem.title);
+    }
+  };
+
+  const handleApplyCandidate = async (cand: CinemaScrapeCandidate) => {
+    setApplyingMatch(true);
+    setMatchNotice(null);
+    try {
+      await applyCinemaScrapeMatch({
+        item_id: item.id,
+        media_type: item.media_type,
+        provider: cand.provider,
+        title: cand.title,
+        original_title: cand.original_title,
+        overview: cand.overview,
+        year: cand.year,
+        rating: cand.rating,
+        runtime_minutes: cand.runtime_minutes,
+        genres: cand.genres,
+        directors: cand.directors,
+        cast: cand.cast,
+        tmdb_id: cand.tmdb_id,
+        imdb_id: cand.imdb_id,
+        poster_path: cand.poster_path,
+        backdrop_path: cand.backdrop_path,
+      });
+      setDisplayItem((prev) => ({
+        ...prev,
+        title: cand.title || prev.title,
+        original_title: cand.original_title || prev.original_title,
+        overview: cand.overview || prev.overview,
+        year: cand.year ?? prev.year,
+        rating: cand.rating ?? prev.rating,
+        runtime_minutes: cand.runtime_minutes ?? prev.runtime_minutes,
+        genres: cand.genres.length > 0 ? cand.genres : prev.genres,
+        directors: cand.directors.length > 0 ? cand.directors : prev.directors,
+        cast: cand.cast.length > 0 ? cand.cast : prev.cast,
+        poster_url: cand.poster_url ?? prev.poster_url,
+        backdrop_url: cand.backdrop_url ?? prev.backdrop_url,
+      }));
+      setShowMatcher(false);
+      setMatchNotice(`已应用「${cand.title}」的真海报与元数据`);
+      onCatalogRefresh?.();
+    } catch {
+      setMatchNotice("应用海报匹配失败");
+    } finally {
+      setApplyingMatch(false);
     }
   };
 
@@ -435,32 +527,32 @@ export function TVCinemaDetailDialog({
 
         <div className="tv-cinema-detail-top">
           <div className="tv-cinema-detail-poster">
-            <PosterArtwork item={item} posterUrl={posterUrl} />
+            <PosterArtwork item={displayItem} posterUrl={posterUrl} />
           </div>
 
           <div className="tv-cinema-detail-info">
-            <h2>{item.title}</h2>
-            {item.original_title && item.original_title !== item.title && (
-              <p className="tv-cinema-detail-orig">{item.original_title}</p>
+            <h2>{displayItem.title}</h2>
+            {displayItem.original_title && displayItem.original_title !== displayItem.title && (
+              <p className="tv-cinema-detail-orig">{displayItem.original_title}</p>
             )}
 
             <div className="tv-cinema-detail-meta">
-              {item.rating && (
+              {displayItem.rating && (
                 <span className="tv-cinema-rating">
-                  <Star size={14} fill="currentColor" /> {item.rating.toFixed(1)}
+                  <Star size={14} fill="currentColor" /> {displayItem.rating.toFixed(1)}
                 </span>
               )}
-              {item.year && <span>{item.year}</span>}
-              {item.runtime_minutes && <span>{item.runtime_minutes} 分钟</span>}
-              {item.media_type === "series" && (
-                <span>共 {episodes.length || item.episode_count} 集</span>
+              {displayItem.year && <span>{displayItem.year}</span>}
+              {displayItem.runtime_minutes && <span>{displayItem.runtime_minutes} 分钟</span>}
+              {displayItem.media_type === "series" && (
+                <span>共 {episodes.length || displayItem.episode_count} 集</span>
               )}
-              {item.genres.length > 0 && <span>{item.genres.slice(0, 4).join(" / ")}</span>}
+              {displayItem.genres.length > 0 && <span>{displayItem.genres.slice(0, 4).join(" / ")}</span>}
             </div>
 
-            {item.badges.length > 0 && (
+            {displayItem.badges.length > 0 && (
               <div className="tv-cinema-badges" style={{ marginTop: "0.75em" }}>
-                {item.badges.map((b) => (
+                {displayItem.badges.map((b) => (
                   <span
                     key={b}
                     className={`tv-cinema-badge ${b === "Dolby Vision" || b === "Atmos" ? "tv-cinema-badge-dolby" : ""}`}
@@ -471,20 +563,20 @@ export function TVCinemaDetailDialog({
               </div>
             )}
 
-            {item.overview && (
+            {displayItem.overview && (
               <p className="tv-cinema-overview" style={{ marginTop: "0.9em", WebkitLineClamp: 5 }}>
-                {item.overview}
+                {displayItem.overview}
               </p>
             )}
 
-            {(item.directors.length > 0 || item.cast.length > 0) && (
+            {(displayItem.directors.length > 0 || displayItem.cast.length > 0) && (
               <div className="tv-cinema-cast">
-                {item.directors.length > 0 && (
-                  <div>导演：{item.directors.join("、")}</div>
+                {displayItem.directors.length > 0 && (
+                  <div>导演：{displayItem.directors.join("、")}</div>
                 )}
-                {item.cast.length > 0 && (
+                {displayItem.cast.length > 0 && (
                   <div>
-                    主演：{item.cast.slice(0, 6).map((c) => c.name).join("、")}
+                    主演：{displayItem.cast.slice(0, 6).map((c) => c.name).join("、")}
                   </div>
                 )}
               </div>
@@ -508,26 +600,116 @@ export function TVCinemaDetailDialog({
                 className="tv-btn-glass"
                 onClick={() =>
                   onAskEcho(
-                    `我正在查看《${item.title}》${item.year ? `（${item.year}）` : ""}，请在不剧透的前提下介绍影片亮点、评价与观影建议。`,
+                    `我正在查看《${displayItem.title}》${displayItem.year ? `（${displayItem.year}）` : ""}，请在不剧透的前提下介绍影片亮点、评价与观影建议。`,
                   )
                 }
               >
                 <Bot size={16} />
                 问问 Echo（不剧透）
               </button>
-              {tmdbConfigured && item.source_kind !== "stremio" && item.source_kind !== "iptv" && (
-                <button
-                  type="button"
-                  data-tv-focus
-                  className="tv-btn-glass"
-                  disabled={scraping}
-                  onClick={handleScrapeThis}
-                >
-                  <Sparkles size={16} />
-                  {scraping ? "刮削中..." : "刷新海报与简介"}
-                </button>
-              )}
+              <button
+                type="button"
+                data-tv-focus
+                className="tv-btn-glass"
+                aria-expanded={showMatcher}
+                onClick={handleToggleMatcher}
+              >
+                <Wand2 size={16} />
+                重新匹配海报
+              </button>
             </div>
+
+            {matchNotice && !showMatcher && (
+              <p className="tv-setting-hint" role="status" style={{ marginTop: "0.6em" }}>
+                {matchNotice}
+              </p>
+            )}
+
+            {showMatcher && (
+              <div
+                className="tv-scrape-match-panel"
+                role="region"
+                aria-label="重新匹配海报与元数据"
+              >
+                <div className="tv-streaming-searchbar">
+                  <div style={{ flex: 1, minWidth: "12em" }}>
+                    <TVTextField
+                      label="匹配片名"
+                      value={matchQuery}
+                      onChange={setMatchQuery}
+                      placeholder="输入中文片名或英文原名搜索海报"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-primary"
+                    disabled={searchingMatches || !matchQuery.trim()}
+                    onClick={() => void runCandidateSearch(matchQuery)}
+                  >
+                    <Search size={14} /> {searchingMatches ? "搜索中..." : "搜索海报"}
+                  </button>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    disabled={scraping}
+                    onClick={() => void handleScrapeThis()}
+                  >
+                    <Sparkles size={14} /> {scraping ? "刮削中..." : "一键重刮"}
+                  </button>
+                </div>
+                <p className="tv-setting-hint" style={{ margin: "0.45em 0 0" }}>
+                  {tmdbConfigured
+                    ? "当前支持 Cinemeta + Bangumi + TVMaze 免 Key 与 TMDB 高清源联合匹配："
+                    : "免 Key 多引擎海报匹配（Cinemeta + Bangumi + TVMaze）："}
+                  {matchNotice ? ` · ${matchNotice}` : ""}
+                </p>
+                {candidates.length > 0 && (
+                  <div className="tv-scrape-candidate-grid">
+                    {candidates.map((cand, idx) => (
+                      <button
+                        key={`${cand.provider}-${cand.title}-${idx}`}
+                        type="button"
+                        data-tv-focus
+                        disabled={applyingMatch}
+                        className="tv-scrape-candidate-card"
+                        onClick={() => void handleApplyCandidate(cand)}
+                      >
+                        {cand.poster_url ? (
+                          <>
+                            <img
+                              key={cand.poster_url}
+                              src={resolveCinemaUrl(cand.poster_url) ?? ""}
+                              alt={cand.title}
+                              className="tv-scrape-candidate-thumb"
+                              onError={(e) => {
+                                const img = e.currentTarget;
+                                img.style.display = "none";
+                                const fallback = img.nextElementSibling as HTMLElement | null;
+                                if (fallback) fallback.style.display = "inline-flex";
+                              }}
+                            />
+                            <span style={{ display: "none", alignItems: "center", justifyContent: "center" }} aria-hidden="true">
+                              <Film size={24} />
+                            </span>
+                          </>
+                        ) : (
+                          <Film size={24} />
+                        )}
+                        <div className="tv-scrape-candidate-meta">
+                          <strong>{cand.title}</strong>
+                          <span>
+                            {[cand.year, cand.rating ? `★ ${cand.rating.toFixed(1)}` : null, cand.provider.toUpperCase()]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {item.source_kind === "stremio" && (
               <div className="tv-stremio-streams">
@@ -641,6 +823,8 @@ export function TVCinemaView({
   const [detailItem, setDetailItem] = useState<CinemaItem | null>(null);
   const [sourcesHubOpen, setSourcesHubOpen] = useState(false);
   const [enablingDemo, setEnablingDemo] = useState(false);
+  const [scrapingAll, setScrapingAll] = useState(false);
+  const [scrapeNotice, setScrapeNotice] = useState<string | null>(null);
   const [theaterState, setTheaterState] = useState<{
     channel: CinemaStreamingChannel;
     url?: string;
@@ -649,6 +833,33 @@ export function TVCinemaView({
 
   const channels = catalog.channels ?? [];
   const watchlist = catalog.watchlist ?? [];
+  const scrapeStatus = catalog.scrape_status;
+
+  useEffect(() => {
+    if (!scrapeStatus?.running || !onCatalogRefresh) return;
+    const timer = window.setInterval(() => {
+      onCatalogRefresh();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [scrapeStatus?.running, onCatalogRefresh]);
+
+  const handleQuickScrape = () => {
+    setScrapingAll(true);
+    setScrapeNotice(null);
+    void triggerCinemaScrape({ force: false })
+      .then((res) => {
+        if (res.scraped > 0) {
+          setScrapeNotice(`已自动刮削 ${res.scraped} 部作品的高清真海报与简介`);
+        } else if (res.error) {
+          setScrapeNotice(res.error);
+        } else {
+          setScrapeNotice("当前片库海报已是最新（支持在详情页点击「重新匹配海报」微调）");
+        }
+        onCatalogRefresh?.();
+      })
+      .catch(() => setScrapeNotice("海报刮削请求失败，请检查网络连接"))
+      .finally(() => setScrapingAll(false));
+  };
 
   const visibleItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -683,6 +894,7 @@ export function TVCinemaView({
     if (catalog.items.length === 0) return null;
     return (
       catalog.continue_watching.find((it) => it.structured) ??
+      catalog.items.find((it) => it.structured && !it.is_live && (it.backdrop_url || it.poster_url || it.overview)) ??
       catalog.items.find((it) => it.structured && (it.backdrop_url || it.poster_url || it.overview)) ??
       catalog.items.find((it) => it.structured) ??
       null
@@ -733,6 +945,15 @@ export function TVCinemaView({
               刷新
             </button>
           )}
+          <button
+            type="button"
+            data-tv-focus
+            disabled={scrapingAll}
+            onClick={handleQuickScrape}
+          >
+            <Wand2 />
+            {scrapingAll ? "刮削中..." : "自动刮削海报"}
+          </button>
           <button data-tv-focus onClick={() => setSourcesHubOpen(true)}>
             <Sparkles />
             添加插件来源
@@ -845,6 +1066,19 @@ export function TVCinemaView({
               <Globe size={14} /> Stremio 插件
             </button>
           )}
+        </div>
+      )}
+
+      {(scrapeStatus?.running || scrapeNotice) && (
+        <div className="tv-scrape-live-bar" role="status">
+          <Wand2 size={15} />
+          <span>
+            {scrapeStatus?.running
+              ? `正在后台自动刮削海报 (${scrapeStatus.processed}/${scrapeStatus.total})${
+                  scrapeStatus.current_title ? ` · 当前：《${scrapeStatus.current_title}》` : ""
+                }…`
+              : scrapeNotice}
+          </span>
         </div>
       )}
 

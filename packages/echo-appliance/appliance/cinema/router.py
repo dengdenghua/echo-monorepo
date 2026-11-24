@@ -79,19 +79,41 @@ class CinemaWatchlistPayload(BaseModel):
 
 
 class CinemaScraperPayload(BaseModel):
-    """Update TMDB scraper settings."""
+    """Update scraper & TMDB settings."""
 
     enabled: bool | None = None
+    auto_scrape: bool | None = None
     language: str | None = None
     tmdb_api_key: str | None = None
     clear_tmdb_api_key: bool = False
 
 
 class CinemaScrapeTriggerPayload(BaseModel):
-    """Trigger TMDB metadata scraping across library or single item."""
+    """Trigger metadata scraping across library or single item."""
 
     item_id: str | None = None
     force: bool = False
+
+
+class CinemaScrapeApplyPayload(BaseModel):
+    """Apply a user-selected poster/metadata match candidate to an item."""
+
+    item_id: str = Field(..., min_length=1, max_length=500)
+    media_type: str = Field("movie", pattern="^(movie|series)$")
+    provider: str = Field("manual", max_length=60)
+    title: str = Field("", max_length=200)
+    original_title: str | None = Field(None, max_length=200)
+    overview: str = Field("", max_length=4000)
+    year: int | None = None
+    rating: float | None = None
+    runtime_minutes: int | None = None
+    genres: list[str] = Field(default_factory=list)
+    directors: list[str] = Field(default_factory=list)
+    cast: list[dict[str, Any]] = Field(default_factory=list)
+    tmdb_id: str | None = None
+    imdb_id: str | None = None
+    poster_path: str | None = None
+    backdrop_path: str | None = None
 
 
 class CinemaProgressPayload(BaseModel):
@@ -329,6 +351,67 @@ def create_cinema_router(
             item_id=body.item_id,
             force=body.force,
         )
+
+    @router.get("/scrape/status")
+    async def get_scrape_status(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        return {"scrape_status": service.get_scrape_status()}
+
+    @router.get("/scrape/search")
+    async def search_scrape_matches(
+        q: str = Query(..., min_length=1, max_length=200),
+        media_type: str = Query("movie", pattern="^(movie|series)$"),
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        candidates = await service.search_scrape_matches(q, media_type)
+        return {"candidates": candidates}
+
+    @router.post("/scrape/apply")
+    async def apply_scrape_match(
+        body: CinemaScrapeApplyPayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        return await service.apply_scrape_match(body.item_id, body.model_dump())
+
+    @router.get("/art-proxy")
+    async def proxy_cached_artwork(
+        url: str = Query(..., min_length=1),
+        fallback_slug: str | None = Query(None),
+        kind: str = Query("poster"),
+        actor: str = Depends(require_auth),
+    ) -> Response:
+        _ = actor
+        try:
+            validated = validate_remote_url(url)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        client = service._create_client(timeout=10.0)
+        try:
+            data, mime = await service.art_cache.fetch_or_get(validated, client=client)
+            return Response(
+                content=data,
+                media_type=mime,
+                headers={"Cache-Control": "private, max-age=604800"},
+            )
+        except (ValueError, httpx.HTTPError) as exc:
+            if fallback_slug:
+                svg = render_open_cinema_artwork_svg(fallback_slug, kind)
+                if svg:
+                    return Response(
+                        content=svg.encode("utf-8"),
+                        media_type="image/svg+xml; charset=utf-8",
+                        headers={"Cache-Control": "private, max-age=300"},
+                    )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"拉取远程海报失败: {exc}",
+            ) from exc
+        finally:
+            if service.owns_client:
+                await client.aclose()
 
     @router.get("/episodes/{source_id}/{series_id}")
     async def get_remote_episodes(

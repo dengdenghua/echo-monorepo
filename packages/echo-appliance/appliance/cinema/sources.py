@@ -78,6 +78,7 @@ class CinemaStateStore:
             "sources": [],
             "scraper": {
                 "enabled": True,
+                "auto_scrape": True,
                 "language": "zh-CN",
                 "tmdb_api_key": "",
                 "image_base": DEFAULT_TMDB_IMAGE_BASE,
@@ -231,6 +232,7 @@ class CinemaStateStore:
         masked = f"{key[:4]}****{key[-4:]}" if len(key) > 8 else ("已配置" if key else "")
         return {
             "enabled": bool(cfg.get("enabled", True)),
+            "auto_scrape": bool(cfg.get("auto_scrape", True)),
             "language": cfg.get("language") or "zh-CN",
             "image_base": cfg.get("image_base") or DEFAULT_TMDB_IMAGE_BASE,
             "has_tmdb_api_key": bool(key),
@@ -244,6 +246,8 @@ class CinemaStateStore:
             cfg = self._state["scraper"]
             if "enabled" in payload:
                 cfg["enabled"] = bool(payload["enabled"])
+            if "auto_scrape" in payload:
+                cfg["auto_scrape"] = bool(payload["auto_scrape"])
             if payload.get("language"):
                 cfg["language"] = str(payload["language"]).strip()
             if payload.get("image_base"):

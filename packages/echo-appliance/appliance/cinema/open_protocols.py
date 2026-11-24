@@ -61,6 +61,7 @@ def _prefer_relative_local_asset(url: str | None) -> str | None:
             "/api/appliance/cinema/open-art/",
             "/api/appliance/cinema/open-stream/",
             "/api/appliance/cinema/channel-art/",
+            "/api/appliance/cinema/art-proxy",
         )
     ):
         return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
@@ -329,7 +330,8 @@ def render_demo_iptv_m3u(base_origin: str) -> str:
         slug = raw["slug"]
         title = raw["title"]
         badge_hint = " 4K" if "4K" in raw.get("badges", []) else " 1080P"
-        logo = f"{origin}/api/appliance/cinema/open-art/{slug}?kind=poster"
+        raw_poster = str(raw.get("poster_url") or "")
+        logo = f"{origin}{raw_poster}" if raw_poster.startswith("/") else (raw_poster or f"{origin}/api/appliance/cinema/open-art/{slug}?kind=poster")
         stream = f"{origin}/api/appliance/cinema/open-stream/{slug}"
         lines.append(
             f'#EXTINF:-1 tvg-id="{slug}" tvg-name="{title}" tvg-logo="{logo}" '

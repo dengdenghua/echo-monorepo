@@ -497,7 +497,7 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
     cat_scraped = client.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
     sev = next(it for it in cat_scraped["items"] if it["media_type"] == "series")
     assert sev["title"] == "人生切割术"
-    assert sev["poster_url"] == "https://img.tvmaze.test/severance.jpg"
+    assert sev["poster_url"] == "/api/appliance/cinema/art-proxy?url=https%3A%2F%2Fimg.tvmaze.test%2Fseverance.jpg"
 
 
 def test_parse_m3u_and_rewrite_hls_safely() -> None:
@@ -729,3 +729,225 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
     assert client.delete(f"/api/appliance/cinema/watchlist/{wl_id}").status_code == 200
     assert client.get("/api/appliance/cinema/watchlist").json()["watchlist"] == []
 
+
+def test_zero_key_cinemeta_bangumi_art_cache_and_manual_match(tmp_path: Path) -> None:
+    nas_root = tmp_path / "nas"
+    movies_dir = nas_root / "Movies"
+    movies_dir.mkdir(parents=True)
+    (movies_dir / "流浪地球.2019.4K.HDR.mkv").write_bytes(b"MOVIE")
+
+    upstream_image_hits = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_image_hits
+        host = (request.url.host or "").lower()
+        path = request.url.path
+
+        if host == "v3-cinemeta.strem.io":
+            if path.startswith("/catalog/movie/top/search="):
+                return httpx.Response(
+                    200,
+                    json={
+                        "metas": [
+                            {
+                                "id": "tt7605074",
+                                "imdb_id": "tt7605074",
+                                "name": "The Wandering Earth",
+                                "releaseInfo": "2019",
+                                "imdbRating": "5.9",
+                                "poster": "https://images.metahub.space/poster/small/tt7605074/img",
+                                "background": "https://images.metahub.space/background/medium/tt7605074/img",
+                            }
+                        ]
+                    },
+                )
+            if path == "/meta/movie/tt7605074.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "meta": {
+                            "id": "tt7605074",
+                            "name": "The Wandering Earth",
+                            "releaseInfo": "2019",
+                            "imdbRating": "5.9",
+                            "runtime": "125 min",
+                            "genres": ["Action", "Sci-Fi"],
+                            "director": ["Frant Gwo"],
+                            "cast": ["Wu Jing"],
+                            "description": "Solar crisis forces humanity to propel Earth.",
+                            "poster": "https://images.metahub.space/poster/small/tt7605074/img",
+                            "background": "https://images.metahub.space/background/medium/tt7605074/img",
+                        }
+                    },
+                )
+
+        if host == "api.bgm.tv" and path.startswith("/search/subject/"):
+            return httpx.Response(
+                200,
+                json={
+                    "list": [
+                        {
+                            "id": 274208,
+                            "type": 6,
+                            "name": "流浪地球",
+                            "name_cn": "流浪地球",
+                            "air_date": "2019-02-05",
+                            "summary": "太阳即将毁灭，人类开启流浪地球计划。",
+                            "rating": {"score": 7.9},
+                            "images": {"large": "http://lain.bgm.tv/pic/cover/l/wandering.jpg"},
+                        }
+                    ]
+                },
+            )
+
+        if host in {"images.metahub.space", "lain.bgm.tv"}:
+            upstream_image_hits += 1
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "image/jpeg"},
+                content=b"\xff\xd8\xff\xe0REALPOSTER",
+            )
+
+        if host == "bad.test":
+            return httpx.Response(200, headers={"Content-Type": "text/html"}, text="<html>bad</html>")
+
+        return httpx.Response(404)
+
+    store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
+    service = CinemaLibraryService(
+        store=store,
+        nas_root=nas_root,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    app = FastAPI()
+    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    client = TestClient(app)
+
+    # 1. Manual full scrape runs Cinemeta + Bangumi with zero TMDB key
+    scrape_res = client.post("/api/appliance/cinema/scrape", json={"force": False})
+    assert scrape_res.status_code == 200
+    assert scrape_res.json()["scraped"] >= 1
+
+    cat = client.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
+    assert "scrape_status" in cat
+    movie = next(it for it in cat["items"] if it["title"] == "流浪地球")
+    assert movie["year"] == 2019
+    assert movie["overview"] == "太阳即将毁灭，人类开启流浪地球计划。"
+    assert movie["directors"] == ["Frant Gwo"]
+    assert "/api/appliance/cinema/art-proxy?url=" in movie["poster_url"]
+    assert "lain.bgm.tv" in movie["poster_url"]
+    assert "images.metahub.space" in movie["backdrop_url"]
+
+    # 2. /art-proxy caches on disk (pre-warmed or first fetch) and avoids duplicate upstream calls
+    upstream_image_hits = 0
+    proxy_url = "https://images.metahub.space/poster/medium/tt1727587/img"
+    r1 = client.get("/api/appliance/cinema/art-proxy", params={"url": proxy_url})
+    r2 = client.get("/api/appliance/cinema/art-proxy", params={"url": proxy_url})
+    assert r1.status_code == 200 and r1.content == b"\xff\xd8\xff\xe0REALPOSTER"
+    assert r2.status_code == 200 and r2.content == b"\xff\xd8\xff\xe0REALPOSTER"
+    assert upstream_image_hits == 1
+
+    # SSRF block, HTML rejection, and SVG fallback on down upstream
+    assert client.get("/api/appliance/cinema/art-proxy", params={"url": "http://169.254.169.254/latest"}).status_code == 400
+    assert client.get("/api/appliance/cinema/art-proxy", params={"url": "https://bad.test/page"}).status_code == 502
+    fallback_art = client.get(
+        "/api/appliance/cinema/art-proxy",
+        params={"url": "https://down.test/missing.jpg", "fallback_slug": "sintel", "kind": "poster"},
+    )
+    assert fallback_art.status_code == 200 and "image/svg+xml" in fallback_art.headers["content-type"]
+
+    # 3. Search candidates & apply custom match override
+    search_resp = client.get("/api/appliance/cinema/scrape/search", params={"q": "流浪地球", "media_type": "movie"})
+    assert search_resp.status_code == 200
+    cands = search_resp.json()["candidates"]
+    assert len(cands) >= 1 and all(c["poster_url"].startswith("/api/appliance/cinema/art-proxy") for c in cands)
+
+    apply_resp = client.post(
+        "/api/appliance/cinema/scrape/apply",
+        json={
+            "item_id": movie["id"],
+            "media_type": "movie",
+            "provider": "manual",
+            "title": "流浪地球（重制海报）",
+            "overview": "手动指定新海报与简介",
+            "year": 2019,
+            "rating": 8.8,
+            "poster_path": "https://images.metahub.space/poster/medium/tt7605074/img",
+            "backdrop_path": "https://images.metahub.space/background/medium/tt7605074/img",
+        },
+    )
+    assert apply_resp.status_code == 200
+    cat_after = client.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
+    updated_movie = next(it for it in cat_after["items"] if it["id"] == movie["id"])
+    assert updated_movie["title"] == "流浪地球（重制海报）"
+    assert "tt7605074" in updated_movie["poster_url"]
+
+    # 4. Scrape status & auto_scrape config toggle
+    assert client.get("/api/appliance/cinema/scrape/status").json()["scrape_status"]["running"] is False
+    upd = client.post("/api/appliance/cinema/scraper", json={"auto_scrape": False}).json()
+    assert upd["scraper"]["auto_scrape"] is False
+
+
+
+def test_scraper_rejects_unrelated_bangumi_and_preserves_chinese_title() -> None:
+    import asyncio
+    import httpx
+    from appliance.cinema.scraper import scrape_bangumi_metadata, scrape_unified_metadata
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "api.bgm.tv/search/subject/" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "list": [
+                        {
+                            "id": 211048,
+                            "type": 2,
+                            "name": "Rainbow Sea",
+                            "name_cn": "星游记之风暴法米拉",
+                            "air_date": "2017-08-11",
+                            "images": {"large": "https://lain.bgm.tv/pic/cover/l/demo.jpg"},
+                        }
+                    ]
+                },
+            )
+        if "v3-cinemeta.strem.io/meta/movie/tt1727587.json" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "meta": {
+                        "id": "tt1727587",
+                        "name": "Sintel",
+                        "releaseInfo": "2010",
+                        "imdbRating": "7.4",
+                        "poster": "https://images.metahub.space/poster/medium/tt1727587/img",
+                        "background": "https://images.metahub.space/background/medium/tt1727587/img",
+                    }
+                },
+            )
+        return httpx.Response(404, json={})
+
+    async def _run() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            bgm = await scrape_bangumi_metadata("辛特尔 · 寻龙记", 2010, "movie", client=client)
+            assert bgm is None
+
+            unified = await scrape_unified_metadata(
+                "辛特尔 · 寻龙记",
+                2010,
+                "movie",
+                original_title="Sintel",
+                imdb_id="tt1727587",
+                scraper_cfg={},
+                plugin_states={"tvmaze_scraper": True},
+                client=client,
+            )
+            assert unified is not None
+            assert unified["title"] == "辛特尔 · 寻龙记"
+            assert unified["original_title"] == "Sintel"
+            assert unified["imdb_id"] == "tt1727587"
+            assert unified["poster_path"] == "https://images.metahub.space/poster/medium/tt1727587/img"
+
+    asyncio.run(_run())

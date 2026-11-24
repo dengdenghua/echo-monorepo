@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import time
 from typing import Any, Iterable
 from urllib.parse import quote
 
@@ -26,7 +27,12 @@ from .plugins import (
     CINEMA_SOURCE_PLUGINS,
     get_open_cinema_items,
     get_streaming_channels,
-    scrape_tvmaze_metadata,
+)
+from .scraper import (
+    CinemaArtCache,
+    build_proxied_art_url,
+    scrape_unified_metadata,
+    search_scrape_candidates,
 )
 from .sources import (
     CinemaStateStore,
@@ -34,22 +40,27 @@ from .sources import (
     emby_fetch_series_episodes,
     emby_report_progress,
     normalize_cache_key,
-    scrape_tmdb_metadata,
     webdav_crawl_items,
 )
 
 _IGNORED_DIR_NAMES = frozenset({"@eadir", "#recycle", ".trashes", ".git", "__pycache__"})
 _MAX_LOCAL_SCAN_ITEMS = 600
+_NEGATIVE_SCRAPE_TTL_SECONDS = 600.0
+_MAX_AUTO_SCRAPE_ITEMS = 30
 
 
 def _tmdb_image_url(image_base: str, path: str | None, size: str) -> str | None:
     if not path:
         return None
-    if path.startswith("http://") or path.startswith("https://"):
-        return path
-    base = (image_base or "https://image.tmdb.org/t/p").rstrip("/")
-    clean = "/" + path.lstrip("/")
-    return f"{base}/{size}{clean}"
+    cleaned = str(path).strip()
+    if cleaned.startswith("/api/appliance/cinema/"):
+        return cleaned
+    if cleaned.startswith("http://") or cleaned.startswith("https://"):
+        raw = cleaned
+    else:
+        base = (image_base or "https://image.tmdb.org/t/p").rstrip("/")
+        raw = f"{base}/{size}/{cleaned.lstrip('/')}"
+    return build_proxied_art_url(raw)
 
 
 def _series_group_key(source_id: str, title: str) -> str:
@@ -70,6 +81,23 @@ class CinemaLibraryService:
         self.store = store
         self.nas_root = nas_root
         self._external_client = http_client
+        self.art_cache = CinemaArtCache(store.path.parent / "art_cache")
+        self._negative_cache: dict[str, float] = {}
+        self._auto_scrape_task: asyncio.Task[Any] | None = None
+        self._scrape_status: dict[str, Any] = {
+            "running": False,
+            "total": 0,
+            "processed": 0,
+            "scraped": 0,
+            "failed": 0,
+            "current_title": None,
+            "last_run_at": None,
+            "last_error": None,
+        }
+
+    def get_scrape_status(self) -> dict[str, Any]:
+        """Return current background/manual scrape progress snapshot."""
+        return dict(self._scrape_status)
 
     def _create_client(self, *, timeout: float = 12.0) -> httpx.AsyncClient:
         if self._external_client is not None:
@@ -217,19 +245,23 @@ class CinemaLibraryService:
         structured: bool,
         scraper_cfg: dict[str, Any],
         tmdb_id: str | None = None,
+        item_id: str | None = None,
     ) -> dict[str, Any]:
         image_base = scraper_cfg.get("image_base") or "https://image.tmdb.org/t/p"
-        cache_keys = []
+        item_override = self.store.get_cached_metadata([f"item:{item_id}"]) if item_id else None
+        cache_keys: list[str] = []
         effective_tmdb = nfo.get("tmdb_id") or tmdb_id
         if effective_tmdb:
             cache_keys.append(normalize_cache_key(media_type, title, year, str(effective_tmdb)))
         cache_keys.append(normalize_cache_key(media_type, title, year))
         if year is not None:
             cache_keys.append(normalize_cache_key(media_type, title, None))
-        cached = self.store.get_cached_metadata(cache_keys) or {}
+        cached = item_override or self.store.get_cached_metadata(cache_keys) or {}
 
-        final_title = nfo.get("title") or (cached.get("title") if structured else None) or title
+        use_cached_title = bool(item_override) or structured
+        final_title = nfo.get("title") or (cached.get("title") if use_cached_title else None) or title
         return {
+            "has_item_override": bool(item_override),
             "title": final_title,
             "original_title": nfo.get("original_title") or cached.get("original_title"),
             "overview": nfo.get("overview") or cached.get("overview") or "",
@@ -267,6 +299,7 @@ class CinemaLibraryService:
                     nfo=nfo,
                     structured=bool(parsed.get("structured")),
                     scraper_cfg=scraper_cfg,
+                    item_id=entry["id"],
                 )
                 movies.append(
                     {
@@ -276,7 +309,7 @@ class CinemaLibraryService:
                         "source_kind": entry["source_kind"],
                         "source_name": entry["source_name"],
                         "media_type": "movie",
-                        "structured": bool(parsed.get("structured") or nfo),
+                        "structured": bool(parsed.get("structured") or nfo or meta["has_item_override"]),
                         "title": meta["title"],
                         "original_title": meta["original_title"],
                         "overview": meta["overview"],
@@ -289,8 +322,12 @@ class CinemaLibraryService:
                         "cast": meta["cast"],
                         "tmdb_id": meta["tmdb_id"],
                         "badges": parsed.get("badges") or [],
-                        "poster_url": entry.get("poster_url") or meta["tmdb_poster_url"],
-                        "backdrop_url": entry.get("backdrop_url") or meta["tmdb_backdrop_url"],
+                        "poster_url": meta["tmdb_poster_url"]
+                        if meta["has_item_override"] and meta["tmdb_poster_url"]
+                        else (entry.get("poster_url") or meta["tmdb_poster_url"]),
+                        "backdrop_url": meta["tmdb_backdrop_url"]
+                        if meta["has_item_override"] and meta["tmdb_backdrop_url"]
+                        else (entry.get("backdrop_url") or meta["tmdb_backdrop_url"]),
                         "stream_url": entry["stream_url"],
                         "fallback_stream_url": entry.get("fallback_stream_url"),
                         "subtitles": entry.get("subtitles") or [],
@@ -311,6 +348,7 @@ class CinemaLibraryService:
             first_parsed = first["parsed"]
             first_nfo = first.get("nfo") or {}
             raw_series_title = first_nfo.get("show_title") or first_parsed.get("series_title") or first_parsed["title"]
+            series_id = f"series:{bucket_key}"
             meta = self._enrich_with_nfo_and_tmdb(
                 media_type="series",
                 title=raw_series_title,
@@ -318,6 +356,7 @@ class CinemaLibraryService:
                 nfo=first_nfo,
                 structured=True,
                 scraper_cfg=scraper_cfg,
+                item_id=series_id,
             )
 
             episodes: list[dict[str, Any]] = []
@@ -379,8 +418,12 @@ class CinemaLibraryService:
                     "cast": meta["cast"],
                     "tmdb_id": meta["tmdb_id"],
                     "badges": merged_badges,
-                    "poster_url": first.get("poster_url") or series_poster,
-                    "backdrop_url": first.get("backdrop_url") or series_backdrop,
+                    "poster_url": meta["tmdb_poster_url"]
+                    if meta["has_item_override"] and meta["tmdb_poster_url"]
+                    else (first.get("poster_url") or series_poster),
+                    "backdrop_url": meta["tmdb_backdrop_url"]
+                    if meta["has_item_override"] and meta["tmdb_backdrop_url"]
+                    else (first.get("backdrop_url") or series_backdrop),
                     "stream_url": episodes[0]["stream_url"],
                     "fallback_stream_url": episodes[0].get("fallback_stream_url"),
                     "subtitles": episodes[0].get("subtitles") or [],
@@ -399,6 +442,7 @@ class CinemaLibraryService:
         actor_id: str,
         can_read: Any | None = None,
         refresh_remote: bool = True,
+        auto_scrape: bool = True,
     ) -> dict[str, Any]:
         """Build unified Cinema catalog across local NAS and enabled remote sources."""
         scraper_cfg = self.store.get_scraper(redacted=False)
@@ -475,9 +519,10 @@ class CinemaLibraryService:
         if plugin_states.get("open_cinema"):
             combined.extend(get_open_cinema_items())
 
-        # Enrich remote Emby items with cached TMDB artwork/overview when missing.
+        # Apply cached overrides and Emby/Jellyfin fallback enrichment.
         for item in combined:
-            if item.get("source_kind") in {"emby", "jellyfin"}:
+            has_override = self.store.get_cached_metadata([f"item:{item['id']}"]) is not None
+            if has_override or item.get("source_kind") in {"emby", "jellyfin"}:
                 meta = self._enrich_with_nfo_and_tmdb(
                     media_type=item["media_type"],
                     title=item["title"],
@@ -486,13 +531,31 @@ class CinemaLibraryService:
                     structured=True,
                     scraper_cfg=scraper_cfg,
                     tmdb_id=item.get("tmdb_id"),
+                    item_id=item["id"],
                 )
-                if not item.get("overview") and meta["overview"]:
-                    item["overview"] = meta["overview"]
-                if not item.get("poster_url") and meta["tmdb_poster_url"]:
-                    item["poster_url"] = meta["tmdb_poster_url"]
-                if not item.get("backdrop_url") and meta["tmdb_backdrop_url"]:
-                    item["backdrop_url"] = meta["tmdb_backdrop_url"]
+                if meta["has_item_override"]:
+                    item["title"] = meta["title"]
+                    item["original_title"] = meta["original_title"] or item.get("original_title")
+                    item["overview"] = meta["overview"] or item.get("overview") or ""
+                    item["year"] = meta["year"] or item.get("year")
+                    item["rating"] = meta["rating"] or item.get("rating")
+                    if meta["genres"]:
+                        item["genres"] = meta["genres"]
+                    if meta["directors"]:
+                        item["directors"] = meta["directors"]
+                    if meta["cast"]:
+                        item["cast"] = meta["cast"]
+                    if meta["tmdb_poster_url"]:
+                        item["poster_url"] = meta["tmdb_poster_url"]
+                    if meta["tmdb_backdrop_url"]:
+                        item["backdrop_url"] = meta["tmdb_backdrop_url"]
+                else:
+                    if not item.get("overview") and meta["overview"]:
+                        item["overview"] = meta["overview"]
+                    if not item.get("poster_url") and meta["tmdb_poster_url"]:
+                        item["poster_url"] = meta["tmdb_poster_url"]
+                    if not item.get("backdrop_url") and meta["tmdb_backdrop_url"]:
+                        item["backdrop_url"] = meta["tmdb_backdrop_url"]
 
         # Apply per-actor watch progress.
         progress_map = self.store.get_actor_progress(actor_id)
@@ -541,6 +604,9 @@ class CinemaLibraryService:
         series_count = sum(1 for it in combined if it["media_type"] == "series")
         local_count = sum(1 for it in combined if it["source_kind"] == "local")
 
+        if auto_scrape and refresh_remote:
+            self.schedule_auto_scrape(combined)
+
         return {
             "items": combined,
             "continue_watching": continue_watching[:12],
@@ -559,6 +625,7 @@ class CinemaLibraryService:
             "plugins": self.list_plugins_with_status(),
             "channels": self.list_enabled_channels(),
             "watchlist": self.store.list_watchlist(),
+            "scrape_status": self.get_scrape_status(),
         }
 
     def list_enabled_channels(self) -> list[dict[str, Any]]:
@@ -614,6 +681,151 @@ class CinemaLibraryService:
             http_client=self._external_client,
         )
 
+    async def _prewarm_poster(self, meta: dict[str, Any], client: httpx.AsyncClient) -> None:
+        raw_poster = str(meta.get("poster_path") or "").strip()
+        if not raw_poster.startswith(("http://", "https://")):
+            return
+        try:
+            await self.art_cache.fetch_or_get(raw_poster, client=client)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _collect_auto_scrape_targets(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        now = time.time()
+        targets: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for item in items:
+            if item.get("source_kind") in {"plugin", "iptv", "stremio"}:
+                continue
+            if not item.get("structured"):
+                continue
+            if item.get("poster_url") and item.get("overview"):
+                continue
+            key = normalize_cache_key(
+                item["media_type"],
+                item["title"],
+                item.get("year"),
+                item.get("tmdb_id"),
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            if self.store.get_cached_metadata([f"item:{item['id']}", key]) is not None:
+                continue
+            neg_ts = self._negative_cache.get(key)
+            if neg_ts and now - neg_ts < _NEGATIVE_SCRAPE_TTL_SECONDS:
+                continue
+            targets.append(item)
+            if len(targets) >= _MAX_AUTO_SCRAPE_ITEMS:
+                break
+        return targets
+
+    def schedule_auto_scrape(self, items: list[dict[str, Any]]) -> bool:
+        """Queue non-blocking background scraping for uncached library items lacking posters."""
+        scraper_cfg = self.store.get_scraper(redacted=False)
+        if not bool(scraper_cfg.get("enabled", True)) or not bool(scraper_cfg.get("auto_scrape", True)):
+            return False
+        plugin_states = self.store.list_plugin_states()
+        if not str(scraper_cfg.get("tmdb_api_key") or "").strip() and not bool(
+            plugin_states.get("tvmaze_scraper", True)
+        ):
+            return False
+        if self._scrape_status.get("running") or (
+            self._auto_scrape_task is not None and not self._auto_scrape_task.done()
+        ):
+            return False
+
+        targets = self._collect_auto_scrape_targets(items)
+        if not targets:
+            return False
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+
+        async def _worker() -> None:
+            self._scrape_status.update(
+                {
+                    "running": True,
+                    "total": len(targets),
+                    "processed": 0,
+                    "scraped": 0,
+                    "failed": 0,
+                    "current_title": targets[0]["title"],
+                    "last_error": None,
+                }
+            )
+            sem = asyncio.Semaphore(3)
+            client = self._create_client(timeout=12.0)
+            try:
+                async def _process(item: dict[str, Any]) -> None:
+                    key = normalize_cache_key(
+                        item["media_type"],
+                        item["title"],
+                        item.get("year"),
+                        item.get("tmdb_id"),
+                    )
+                    async with sem:
+                        self._scrape_status["current_title"] = item["title"]
+                        try:
+                            res = await scrape_unified_metadata(
+                                item["title"],
+                                item.get("year"),
+                                item["media_type"],
+                                original_title=item.get("original_title"),
+                                tmdb_id=item.get("tmdb_id"),
+                                imdb_id=item.get("imdb_id"),
+                                scraper_cfg=scraper_cfg,
+                                plugin_states=plugin_states,
+                                client=client,
+                            )
+                            if res:
+                                self.store.put_cached_metadata(key, res)
+                                if res.get("tmdb_id"):
+                                    self.store.put_cached_metadata(
+                                        normalize_cache_key(
+                                            item["media_type"],
+                                            item["title"],
+                                            item.get("year"),
+                                            res["tmdb_id"],
+                                        ),
+                                        res,
+                                    )
+                                await self._prewarm_poster(res, client)
+                                self._scrape_status["scraped"] += 1
+                            else:
+                                self._negative_cache[key] = time.time()
+                        except Exception as exc:  # noqa: BLE001
+                            self._negative_cache[key] = time.time()
+                            self._scrape_status["failed"] += 1
+                            self._scrape_status["last_error"] = str(exc)
+                        finally:
+                            self._scrape_status["processed"] += 1
+
+                await asyncio.gather(*(_process(it) for it in targets), return_exceptions=True)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                if self.owns_client:
+                    await client.aclose()
+                now_iso = datetime.now(timezone.utc).isoformat()
+                self._scrape_status["running"] = False
+                self._scrape_status["current_title"] = None
+                self._scrape_status["last_run_at"] = now_iso
+                try:
+                    self.store.update_scraper(
+                        {
+                            "last_scrape_at": now_iso,
+                            "last_error": self._scrape_status.get("last_error"),
+                        }
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+        self._auto_scrape_task = loop.create_task(_worker())
+        return True
+
     async def scrape_metadata(
         self,
         *,
@@ -622,7 +834,7 @@ class CinemaLibraryService:
         item_id: str | None = None,
         force: bool = False,
     ) -> dict[str, Any]:
-        """Scrape TMDB (and key-free TVMaze for series) metadata for structured catalog items."""
+        """Scrape unified metadata & posters via TMDB (if keyed) and zero-key Cinemeta/Bangumi/TVMaze."""
         scraper_cfg = self.store.get_scraper(redacted=False)
         api_key = str(scraper_cfg.get("tmdb_api_key") or "").strip()
         plugin_states = self.store.list_plugin_states()
@@ -633,11 +845,16 @@ class CinemaLibraryService:
                 "scraped": 0,
                 "skipped": 0,
                 "failed": 0,
-                "error": "请先启用免 Key 剧集刮削或配置 TMDB API Key",
+                "error": "请先启用免 Key 自动刮削或配置 TMDB API Key",
                 "scraper": self.store.get_scraper(redacted=True),
             }
 
-        catalog = await self.build_catalog(actor_id=actor_id, can_read=can_read, refresh_remote=True)
+        catalog = await self.build_catalog(
+            actor_id=actor_id,
+            can_read=can_read,
+            refresh_remote=True,
+            auto_scrape=False,
+        )
         items = catalog["items"]
         if item_id:
             items = [it for it in items if it["id"] == item_id]
@@ -648,14 +865,28 @@ class CinemaLibraryService:
         last_error: str | None = None
         seen_keys: set[str] = set()
 
+        self._scrape_status.update(
+            {
+                "running": True,
+                "total": len(items),
+                "processed": 0,
+                "scraped": 0,
+                "failed": 0,
+                "current_title": items[0]["title"] if items else None,
+                "last_error": None,
+            }
+        )
+
         client = self._create_client()
         try:
             for item in items:
-                if item.get("source_kind") in {"plugin", "iptv", "stremio"}:
+                if item.get("source_kind") in {"plugin", "iptv", "stremio"} and not item_id:
                     skipped += 1
+                    self._scrape_status["processed"] += 1
                     continue
                 if not item.get("structured") and not item_id:
                     skipped += 1
+                    self._scrape_status["processed"] += 1
                     continue
                 key = normalize_cache_key(
                     item["media_type"],
@@ -665,41 +896,53 @@ class CinemaLibraryService:
                 )
                 if key in seen_keys:
                     skipped += 1
+                    self._scrape_status["processed"] += 1
                     continue
                 seen_keys.add(key)
                 if not force and self.store.get_cached_metadata([key]) is not None:
                     skipped += 1
+                    self._scrape_status["processed"] += 1
                     continue
+                self._scrape_status["current_title"] = item["title"]
                 try:
-                    result: dict[str, Any] | None = None
-                    if api_key:
-                        result = await scrape_tmdb_metadata(
-                            item["title"],
-                            item.get("year"),
-                            item["media_type"],
-                            api_key,
-                            language=str(scraper_cfg.get("language") or "zh-CN"),
-                            tmdb_id=item.get("tmdb_id"),
-                            client=client,
-                        )
-                    if result is None and tvmaze_enabled and item["media_type"] == "series":
-                        result = await scrape_tvmaze_metadata(item["title"], client=client)
+                    result = await scrape_unified_metadata(
+                        item["title"],
+                        item.get("year"),
+                        item["media_type"],
+                        original_title=item.get("original_title"),
+                        tmdb_id=item.get("tmdb_id"),
+                        imdb_id=item.get("imdb_id"),
+                        scraper_cfg=scraper_cfg,
+                        plugin_states=plugin_states,
+                        client=client,
+                    )
                     if result:
                         self.store.put_cached_metadata(key, result)
+                        if item_id:
+                            self.store.put_cached_metadata(f"item:{item_id}", result)
                         if result.get("tmdb_id"):
                             id_key = normalize_cache_key(
                                 item["media_type"], item["title"], item.get("year"), result["tmdb_id"]
                             )
                             self.store.put_cached_metadata(id_key, result)
+                        await self._prewarm_poster(result, client)
                         scraped += 1
+                        self._scrape_status["scraped"] = scraped
                     else:
                         skipped += 1
                 except Exception as exc:  # noqa: BLE001
                     failed += 1
                     last_error = str(exc)
+                    self._scrape_status["failed"] = failed
+                    self._scrape_status["last_error"] = last_error
+                finally:
+                    self._scrape_status["processed"] += 1
         finally:
             if self.owns_client:
                 await client.aclose()
+            self._scrape_status["running"] = False
+            self._scrape_status["current_title"] = None
+            self._scrape_status["last_run_at"] = datetime.now(timezone.utc).isoformat()
 
         scraper_updated = self.store.update_scraper(
             {
@@ -714,7 +957,67 @@ class CinemaLibraryService:
             "failed": failed,
             "error": last_error,
             "scraper": scraper_updated,
+            "scrape_status": self.get_scrape_status(),
         }
+
+    async def search_scrape_matches(
+        self,
+        query: str,
+        media_type: str = "movie",
+    ) -> list[dict[str, Any]]:
+        """Search multi-engine metadata providers for manual visual poster selection."""
+        scraper_cfg = self.store.get_scraper(redacted=False)
+        plugin_states = self.store.list_plugin_states()
+        client = self._create_client(timeout=10.0)
+        try:
+            return await search_scrape_candidates(
+                query,
+                media_type,
+                scraper_cfg=scraper_cfg,
+                plugin_states=plugin_states,
+                client=client,
+            )
+        finally:
+            if self.owns_client:
+                await client.aclose()
+
+    async def apply_scrape_match(self, item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Persist user-selected poster/metadata match to override cache and pre-warm disk art."""
+        entry = {
+            "provider": str(payload.get("provider") or "manual"),
+            "tmdb_id": payload.get("tmdb_id"),
+            "imdb_id": payload.get("imdb_id"),
+            "title": str(payload.get("title") or "").strip(),
+            "original_title": payload.get("original_title"),
+            "overview": str(payload.get("overview") or ""),
+            "tagline": "",
+            "rating": payload.get("rating"),
+            "year": payload.get("year"),
+            "runtime_minutes": payload.get("runtime_minutes"),
+            "genres": list(payload.get("genres") or []),
+            "directors": list(payload.get("directors") or []),
+            "cast": list(payload.get("cast") or []),
+            "poster_path": payload.get("poster_path"),
+            "backdrop_path": payload.get("backdrop_path") or payload.get("poster_path"),
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.store.put_cached_metadata(f"item:{item_id}", entry)
+        if entry["title"]:
+            key = normalize_cache_key(
+                str(payload.get("media_type") or "movie"),
+                entry["title"],
+                entry.get("year"),
+                entry.get("tmdb_id"),
+            )
+            self.store.put_cached_metadata(key, entry)
+
+        client = self._create_client(timeout=10.0)
+        try:
+            await self._prewarm_poster(entry, client)
+        finally:
+            if self.owns_client:
+                await client.aclose()
+        return {"ok": True, "item_id": item_id, "applied": entry}
 
     async def sync_remote_progress(
         self,

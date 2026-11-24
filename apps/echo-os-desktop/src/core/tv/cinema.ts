@@ -187,12 +187,43 @@ export type CinemaSource = {
 
 export type CinemaScraperConfig = {
   enabled: boolean;
+  auto_scrape?: boolean;
   language: string;
   image_base: string;
   has_tmdb_api_key: boolean;
   tmdb_api_key_masked: string;
   last_scrape_at?: string | null;
   last_error?: string | null;
+};
+
+export type CinemaScrapeStatus = {
+  running: boolean;
+  total: number;
+  processed: number;
+  scraped: number;
+  failed: number;
+  current_title?: string | null;
+  last_run_at?: string | null;
+  last_error?: string | null;
+};
+
+export type CinemaScrapeCandidate = {
+  provider: string;
+  title: string;
+  original_title?: string | null;
+  year?: number | null;
+  rating?: number | null;
+  runtime_minutes?: number | null;
+  overview: string;
+  genres: string[];
+  directors: string[];
+  cast: CinemaCastMember[];
+  tmdb_id?: string | null;
+  imdb_id?: string | null;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  poster_url?: string | null;
+  backdrop_url?: string | null;
 };
 
 export type CinemaCatalog = {
@@ -211,6 +242,7 @@ export type CinemaCatalog = {
   };
   sources: CinemaSource[];
   scraper: CinemaScraperConfig;
+  scrape_status?: CinemaScrapeStatus;
   plugins?: CinemaSourcePlugin[];
   channels?: CinemaStreamingChannel[];
   watchlist?: CinemaWatchlistItem[];
@@ -719,6 +751,7 @@ export async function fetchCinemaScraper() {
 
 export async function saveCinemaScraper(payload: {
   enabled?: boolean;
+  auto_scrape?: boolean;
   language?: string;
   tmdb_api_key?: string;
   clear_tmdb_api_key?: boolean;
@@ -738,7 +771,54 @@ export async function triggerCinemaScrape(payload: { item_id?: string; force?: b
     failed: number;
     error?: string | null;
     scraper: CinemaScraperConfig;
+    scrape_status?: CinemaScrapeStatus;
   }>("/api/appliance/cinema/scrape", "POST", payload);
+}
+
+export async function fetchCinemaScrapeStatus(): Promise<CinemaScrapeStatus | null> {
+  try {
+    const data = await tvRequest<{ scrape_status?: CinemaScrapeStatus }>(
+      "/api/appliance/cinema/scrape/status",
+    );
+    return data?.scrape_status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchCinemaScrapeMatches(
+  query: string,
+  mediaType: "movie" | "series" = "movie",
+): Promise<CinemaScrapeCandidate[]> {
+  const data = await tvRequest<{ candidates?: CinemaScrapeCandidate[] }>(
+    `/api/appliance/cinema/scrape/search?q=${encodeURIComponent(query.trim())}&media_type=${encodeURIComponent(mediaType)}`,
+  );
+  return data?.candidates ?? [];
+}
+
+export async function applyCinemaScrapeMatch(payload: {
+  item_id: string;
+  media_type: "movie" | "series";
+  provider?: string;
+  title?: string;
+  original_title?: string | null;
+  overview?: string;
+  year?: number | null;
+  rating?: number | null;
+  runtime_minutes?: number | null;
+  genres?: string[];
+  directors?: string[];
+  cast?: CinemaCastMember[];
+  tmdb_id?: string | null;
+  imdb_id?: string | null;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+}) {
+  return tvRequest<{ ok: boolean; item_id: string }>(
+    "/api/appliance/cinema/scrape/apply",
+    "POST",
+    payload,
+  );
 }
 
 export async function fetchRemoteSeriesEpisodes(sourceId: string, seriesId: string): Promise<CinemaEpisode[]> {

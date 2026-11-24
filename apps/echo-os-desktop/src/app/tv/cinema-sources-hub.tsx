@@ -300,10 +300,10 @@ const FALLBACK_PLUGINS: CinemaSourcePlugin[] = [
   },
   {
     id: "tvmaze_scraper",
-    name: "TVMaze 免 Key 剧集刮削",
+    name: "全能免 Key 自动刮削（Cinemeta + Bangumi + TVMaze）",
     category: "scraper",
     source_kind: "plugin",
-    summary: "无需 API Key · 自动补全剧集海报、简介、评分与演员阵容。",
+    summary: "无需任何 API Key · 自动识别电影、剧集与动漫，补全高清真海报、横版剧照、中文简介与评分。",
     zero_config: true,
     default_enabled: true,
     supports_quick_connect: false,
@@ -986,14 +986,14 @@ export function TVCinemaSourcesHub({
         </div>
       )}
 
-      {/* 6. Scraper card (TVMaze zero-key default + optional TMDB key) */}
+      {/* 6. Scraper card (Zero-key auto-scrape + optional TMDB key) */}
       <div className="tv-setting-card">
-        <h3>海报墙刮削（TVMaze 免 Key + TMDB 可选）</h3>
+        <h3>自动海报刮削（Cinemeta + Bangumi + TVMaze 免 Key · TMDB 可选）</h3>
         <p className="tv-setting-hint">
-          默认已开启 TVMaze 免 Key 剧集刮削（无需申请任何密钥即可补全剧集海报与简介）；
+          无需任何 API Key · 新增本地或网盘影片后将自动识别电影/剧集并缓存高清真海报；
           {scraperQuery.data?.scraper?.has_tmdb_api_key
             ? `已额外配置 TMDB API Key（${scraperQuery.data.scraper.tmdb_api_key_masked}）。`
-            : "如需中文电影详情与 4K 剧照，也可按需展开配置 TMDB Key。"}
+            : "如需 TMDB 中文专库支持，也可按需展开配置 TMDB Key。"}
           {scraperQuery.data
             ? scraperQuery.data.ffmpeg_available
               ? " · 已检测到 ffmpeg（支持 MKV 兼容转码）"
@@ -1014,6 +1014,23 @@ export function TVCinemaSourcesHub({
             }
           >
             <Film size={15} /> 立即刮削全库海报
+          </button>
+          <button
+            type="button"
+            data-tv-focus
+            disabled={action.busy}
+            onClick={() => {
+              const nextAuto = !(scraperQuery.data?.scraper?.auto_scrape ?? true);
+              void action.run(async () => {
+                await saveCinemaScraper({ auto_scrape: nextAuto, enabled: true });
+                refreshAll();
+              }, nextAuto ? "已开启入库自动刮削" : "已暂停自动刮削（仍可手动刮削）");
+            }}
+          >
+            <Wand2 size={15} />
+            {(scraperQuery.data?.scraper?.auto_scrape ?? true)
+              ? "已开启自动刮削（点击关闭）"
+              : "开启入库自动刮削"}
           </button>
           <button
             type="button"

@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
       return {
         scraper: {
           enabled: true,
+          auto_scrape: true,
           language: "zh-CN",
           image_base: "https://image.tmdb.org/t/p",
           has_tmdb_api_key: false,
@@ -915,5 +916,109 @@ describe("Echo TV Cinema", () => {
     );
     expect(screen.getByText("直播 LIVE")).toBeInTheDocument();
     expect(screen.queryByLabelText("播放进度")).toBeNull();
+  });
+
+  it("shows live auto-scrape progress, triggers toolbar scrape, and opens visual poster re-match without TMDB key", async () => {
+    mocks.tvRequest.mockImplementation(async (path: string, method = "GET") => {
+      if (path === "/api/appliance/cinema/scrape" && method === "POST") {
+        return {
+          ok: true,
+          scraped: 2,
+          skipped: 0,
+          failed: 0,
+          scraper: {
+            enabled: true,
+            auto_scrape: true,
+            language: "zh-CN",
+            image_base: "https://image.tmdb.org/t/p",
+            has_tmdb_api_key: false,
+            tmdb_api_key_masked: "",
+          },
+        };
+      }
+      if (path.startsWith("/api/appliance/cinema/scrape/search")) {
+        return {
+          candidates: [
+            {
+              provider: "cinemeta+bangumi",
+              title: "流浪地球",
+              original_title: "The Wandering Earth",
+              year: 2019,
+              rating: 7.9,
+              overview: "人类开启流浪地球计划。",
+              genres: ["科幻"],
+              directors: ["郭帆"],
+              cast: [],
+              poster_path: "https://images.metahub.space/poster/medium/tt7605074/img",
+              backdrop_path: "https://images.metahub.space/background/medium/tt7605074/img",
+              poster_url: "/api/appliance/cinema/art-proxy?url=test",
+              backdrop_url: "/api/appliance/cinema/art-proxy?url=testbg",
+            },
+          ],
+        };
+      }
+      if (path === "/api/appliance/cinema/scrape/apply" && method === "POST") {
+        return { ok: true, item_id: "movie-dune" };
+      }
+      return {};
+    });
+
+    const baseCatalog: CinemaCatalog = {
+      ...makeCatalog(),
+      scrape_status: {
+        running: true,
+        total: 4,
+        processed: 2,
+        scraped: 2,
+        failed: 0,
+        current_title: "沙丘2",
+      },
+    };
+    const onCatalogRefresh = vi.fn();
+    renderWithProviders(
+      <TVCinemaView
+        catalog={baseCatalog}
+        loading={false}
+        error={null}
+        query=""
+        onQueryChange={vi.fn()}
+        filter="all"
+        onFilterChange={vi.fn()}
+        onPlay={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onAskEcho={vi.fn()}
+        onCatalogRefresh={onCatalogRefresh}
+      />,
+    );
+
+    // Live auto-scrape status bar visible while background scrape runs
+    expect(screen.getByText(/正在后台自动刮削海报 \(2\/4\) · 当前：《沙丘2》/)).toBeInTheDocument();
+
+    // Toolbar scrape button triggers full scrape
+    fireEvent.click(screen.getByRole("button", { name: "自动刮削海报" }));
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/scrape",
+        "POST",
+        { force: false },
+      );
+    });
+
+    // Visual poster re-match works cleanly even with tmdbConfigured=false
+    fireEvent.click(screen.getByRole("button", { name: "详情与选集" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新匹配海报" }));
+    const matchPanel = await screen.findByRole("region", { name: "重新匹配海报与元数据" });
+    const candBtn = await within(matchPanel).findByRole("button", { name: /流浪地球/ });
+    fireEvent.click(candBtn);
+    await waitFor(() => {
+      expect(mocks.tvRequest).toHaveBeenCalledWith(
+        "/api/appliance/cinema/scrape/apply",
+        "POST",
+        expect.objectContaining({
+          item_id: "movie-dune",
+          poster_path: "https://images.metahub.space/poster/medium/tt7605074/img",
+        }),
+      );
+    });
   });
 });

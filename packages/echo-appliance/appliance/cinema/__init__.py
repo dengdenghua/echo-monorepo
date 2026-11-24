@@ -22,18 +22,27 @@ from .plugins import (
     get_streaming_channels,
 )
 from .router import create_cinema_router
+from .scraper import (
+    CinemaArtCache,
+    build_proxied_art_url,
+    scrape_bangumi_metadata,
+    scrape_cinemeta_metadata,
+    scrape_unified_metadata,
+)
 from .service import CinemaLibraryService
 from .sources import CinemaStateStore, validate_remote_url
 
 __all__ = [
     "CINEMA_SOURCE_PLUGINS",
     "STREAMING_CHANNEL_PLUGINS",
+    "CinemaArtCache",
     "CinemaLibraryService",
     "CinemaStateStore",
     "IMAGE_EXTENSIONS",
     "ParsedMediaInfo",
     "SUBTITLE_EXTENSIONS",
     "VIDEO_EXTENSIONS",
+    "build_proxied_art_url",
     "convert_subtitle_to_webvtt",
     "create_cinema_router",
     "discover_cinema_environment",
@@ -44,5 +53,8 @@ __all__ = [
     "parse_media_filename",
     "parse_nfo_xml",
     "rewrite_m3u8_playlist",
+    "scrape_bangumi_metadata",
+    "scrape_cinemeta_metadata",
+    "scrape_unified_metadata",
     "validate_remote_url",
 ]
