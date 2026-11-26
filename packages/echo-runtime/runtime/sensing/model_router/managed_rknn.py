@@ -57,9 +57,10 @@ def _device_nodes() -> list[str]:
 
 def _runtime_paths(library: str) -> list[str]:
     """Where the baked runtime library may live (firmware layout)."""
-    import ctypes
+    import ctypes.util
 
-    found = ctypes.util.find_library(library.removesuffix(".so"))
+    lib_name = library.removesuffix(".so").removeprefix("lib")
+    found = ctypes.util.find_library(lib_name)
     candidates = [f"/usr/lib/{library}", f"/usr/lib/aarch64-linux-gnu/{library}"]
     if found and found not in candidates:
         candidates.append(found)
@@ -74,9 +75,8 @@ def _is_rk_board() -> bool:
     # DTB-compatible match beats arch guessing.
     for marker in ("/proc/device-tree/compatible", "/proc/device-tree/model"):
         try:
-            if "rk3576" in Path(marker).read_text("utf-8", errors="ignore"):
-                return True
-            if "rk35" in Path(marker).read_text("utf-8", errors="ignore"):
+            text = Path(marker).read_text("utf-8", errors="ignore")
+            if "rk3576" in text or "rk35" in text:
                 return True
         except OSError:
             continue

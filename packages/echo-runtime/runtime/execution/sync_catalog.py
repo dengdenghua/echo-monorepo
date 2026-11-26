@@ -7,9 +7,12 @@ AI Web, OS Desktop, OS TV, and Mobile Tentacles.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -217,16 +220,51 @@ def _safe_identity_code(agent_id: str) -> str | None:
         return None
 
 
+_SAFE_AGENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _resolve_disk_avatar_url(agent_id: str) -> str | None:
+    """Resolve an agent's avatar URL directly from disk without importing gateway."""
+    clean_id = str(agent_id or "").strip()
+    if not _SAFE_AGENT_ID_RE.fullmatch(clean_id):
+        return None
+    try:
+        from runtime.execution.agents.loader import default_agents_root
+        from runtime.platform.process.utils import parse_jsonc
+
+        agent_dir = Path(default_agents_root()) / clean_id
+        profile_path = agent_dir / "profile.jsonc"
+        if profile_path.is_file():
+            try:
+                parsed = parse_jsonc(profile_path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(parsed, dict)
+                    and "avatar" in parsed
+                    and (parsed.get("avatar") is None or parsed.get("avatar") is False)
+                ):
+                    return None
+            except (OSError, ValueError, TypeError):
+                pass
+        for ext in ("png", "webp", "jpg", "jpeg", "svg"):
+            if (agent_dir / f"avatar.{ext}").is_file():
+                return f"/api/agents/{clean_id}/avatar"
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def build_role_catalog(
     agent_registry: Any = None,
     *,
     include_visuals: bool = False,
+    avatar_url_resolver: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
     """Build portable role & persona catalog shared by Web, Desktop, TV, and Mobile."""
     agents: list[Any] = []
     if agent_registry is not None and callable(getattr(agent_registry, "all_agents", None)):
         agents = list(agent_registry.all_agents() or ())
 
+    resolver = avatar_url_resolver or _resolve_disk_avatar_url
     roles: list[dict[str, Any]] = []
     for agent in agents:
         agent_id = str(getattr(agent, "agent_id", "") or "").strip()
@@ -242,12 +280,8 @@ def build_role_catalog(
         tool_groups = [str(getattr(arm, "arm_id", "")) for arm in arms if getattr(arm, "arm_id", None)]
         avatar_url = f"/api/agents/{agent_id}/avatar"
         if include_visuals:
-            try:
-                from runtime.sensing.gateway._agents_helpers import _avatar_url_for
-
-                avatar_url = _avatar_url_for(agent_id) or avatar_url
-            except Exception:  # noqa: BLE001
-                pass
+            with contextlib.suppress(Exception):
+                avatar_url = resolver(agent_id) or avatar_url
         roles.append(
             {
                 "id": agent_id,
@@ -286,11 +320,16 @@ def build_sync_bootstrap(
     scope: Any = None,
     *,
     include_visuals: bool = False,
+    avatar_url_resolver: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema": SCHEMA_SYNC_BOOTSTRAP,
         "engines": build_engine_catalog(scope),
-        "roles": build_role_catalog(agent_registry, include_visuals=include_visuals),
+        "roles": build_role_catalog(
+            agent_registry,
+            include_visuals=include_visuals,
+            avatar_url_resolver=avatar_url_resolver,
+        ),
     }
 
 

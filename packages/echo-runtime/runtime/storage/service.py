@@ -18,8 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.responses import FileResponse
 
-from appliance.files.manager import FileManager, InsufficientStorage, PathEscape, UploadTooLarge
-from appliance.state_lock import StateDirectoryLock
+from runtime.storage._appliance_bridge import get_file_manager_symbols, get_state_directory_lock
 from runtime.storage.desktop_provider import (
     DesktopStorageProvider,
     desktop_file_entry,
@@ -48,7 +47,11 @@ def create_storage_app(root: str | Path, *, token: str) -> FastAPI:
     root = Path(root).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Storage root must be an existing authorized directory")
-    manager = FileManager(root)
+    file_manager_cls, insufficient_storage_cls, path_escape_cls, upload_too_large_cls = (
+        get_file_manager_symbols()
+    )
+    state_lock_cls = get_state_directory_lock()
+    manager = file_manager_cls(root)
     documents = TextDocuments(manager)
     provider = DesktopStorageProvider(manager, documents.source_id)
 
@@ -56,7 +59,7 @@ def create_storage_app(root: str | Path, *, token: str) -> FastAPI:
     async def lifespan(_app):
         # Refuse a second service process for this root, so all protocol saves
         # participate in the same in-process revision lock.
-        with StateDirectoryLock.acquire(
+        with state_lock_cls.acquire(
             root / ".echo-upload-storage-runtime",
             exclusive=True,
             create=True,
@@ -103,7 +106,7 @@ def create_storage_app(root: str | Path, *, token: str) -> FastAPI:
     async def missing(_request, _error):
         return JSONResponse({"detail": "文件不存在"}, status_code=404)
 
-    @app.exception_handler(PathEscape)
+    @app.exception_handler(path_escape_cls)
     @app.exception_handler(ValueError)
     async def invalid(_request, _error):
         return JSONResponse({"detail": "文件路径无效"}, status_code=400)
@@ -112,11 +115,11 @@ def create_storage_app(root: str | Path, *, token: str) -> FastAPI:
     async def denied(_request, _error):
         return JSONResponse({"detail": "文件没有读写权限"}, status_code=403)
 
-    @app.exception_handler(InsufficientStorage)
+    @app.exception_handler(insufficient_storage_cls)
     async def full(_request, _error):
         return JSONResponse({"detail": "存储空间不足"}, status_code=507)
 
-    @app.exception_handler(UploadTooLarge)
+    @app.exception_handler(upload_too_large_cls)
     async def large(_request, _error):
         return JSONResponse({"detail": "文件超过上传限制"}, status_code=413)
 

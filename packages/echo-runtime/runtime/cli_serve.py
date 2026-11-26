@@ -75,8 +75,53 @@ def _port_held(host: str, port: int) -> bool:
 def _holder_is_echo(port: int) -> bool:
     """Best-effort detection for a sibling ``runtime serve`` process."""
     import subprocess
+    import sys
 
     try:
+        if sys.platform == "win32":
+            netstat = (
+                subprocess.run(
+                    ["netstat", "-ano", "-p", "TCP"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                ).stdout
+                or ""
+            )
+            pids: set[str] = set()
+            suffix = f":{port}"
+            for line in netstat.splitlines():
+                parts = line.split()
+                if (
+                    len(parts) >= 5
+                    and parts[0].upper() == "TCP"
+                    and parts[3].upper() == "LISTENING"
+                    and parts[1].endswith(suffix)
+                    and parts[4].isdigit()
+                    and parts[4] != "0"
+                ):
+                    pids.add(parts[4])
+            if not pids:
+                return False
+            flt = " or ".join(f"ProcessId={pid}" for pid in sorted(pids))
+            command = (
+                subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        f'Get-CimInstance Win32_Process -Filter "{flt}" | Select-Object -ExpandProperty CommandLine',
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                ).stdout
+                or ""
+            )
+            return any(
+                "runtime serve" in line or "runtime.cli_serve" in line
+                for line in command.splitlines()
+            )
         output = (
             subprocess.run(
                 ["lsof", "-ti", f":{port}", "-sTCP:LISTEN"],
@@ -321,8 +366,9 @@ def run_serve(
                     file=sys.stderr,
                 )
                 # Preserve the launchd contract: a clean exit lets KeepAlive
-                # retry after the existing holder goes away.
-                return 0
+                # retry after an existing sibling exits, while a foreign holder
+                # must surface as an error exit code.
+                return 0 if sibling else 1
         except Exception as exc:  # noqa: BLE001 - probe failure must not block startup
             logging.getLogger(__name__).debug("port guard failed: %s", exc)
 

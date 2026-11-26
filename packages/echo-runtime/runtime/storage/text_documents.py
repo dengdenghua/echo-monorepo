@@ -12,10 +12,10 @@ import os
 import stat
 import threading
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException
 
-from appliance.files.manager import FileManager
 from echo_runtime.resource_identity import parse_storage_file_resource_id, photo_library_id
 
 MAX_TEXT_BYTES = 1_000_000
@@ -23,7 +23,7 @@ TEXT_EDIT_CAPABILITY = "text-edit.v1"
 
 
 class TextDocuments:
-    def __init__(self, manager: FileManager):
+    def __init__(self, manager: Any):
         self.manager = manager
         self.source_id = photo_library_id(manager.root)
         self.lock = threading.RLock()

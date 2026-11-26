@@ -200,9 +200,20 @@ class TaskSupervisorStore:
         tasks.sort(key=lambda task: (task.created_at, task.task_id), reverse=True)
         return tasks
 
-    def overview(self) -> dict[str, Any]:
+    def overview(
+        self,
+        *,
+        owner_id: str | None = None,
+        include_unowned: bool = True,
+    ) -> dict[str, Any]:
         with self._lock:
-            tasks = self._read_tasks()
+            if owner_id is not None:
+                tasks = self._filtered_tasks(
+                    owner_id=owner_id,
+                    include_unowned=include_unowned,
+                )
+            else:
+                tasks = self._read_tasks()
         return build_task_runs_overview(tasks)
 
     def recovery_queue(

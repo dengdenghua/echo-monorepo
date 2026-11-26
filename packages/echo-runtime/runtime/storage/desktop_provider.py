@@ -14,8 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from appliance.files.manager import FileManager, PathEscape
 from echo_runtime.resource_identity import photo_library_id, storage_file_resource_id
+from runtime.storage._appliance_bridge import get_file_manager_symbols, get_path_escape_type
 
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"}
 _VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".ogg"}
@@ -24,13 +24,14 @@ _INTERNAL_DIRECTORY_PREFIXES = (".echo-upload-", ".echo-organize-")
 
 @dataclass(frozen=True, slots=True)
 class DesktopStorageProvider:
-    manager: FileManager
+    manager: Any
     source_id: str
 
 
 @lru_cache(maxsize=4)
 def _provider_for_root(root: str) -> DesktopStorageProvider:
-    manager = FileManager(root)
+    file_manager_cls, _, _, _ = get_file_manager_symbols()
+    manager = file_manager_cls(root)
     return DesktopStorageProvider(manager, photo_library_id(manager.root))
 
 
@@ -145,11 +146,12 @@ def desktop_search(
         snippet = ""
         score = 1.0 if clean_query in path.casefold() else 0.0
         if asset["kind"] == "document":
+            path_escape_exc = get_path_escape_type()
             try:
                 target = provider.manager.file_for_download(path)
                 with target.open(encoding="utf-8", errors="ignore") as stream:
                     text = stream.read(100_000)
-            except (OSError, UnicodeError, PathEscape, ValueError):
+            except (OSError, UnicodeError, path_escape_exc, ValueError):
                 text = ""
             if clean_query in text.casefold():
                 score = max(score, 0.8)

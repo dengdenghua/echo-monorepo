@@ -5,6 +5,7 @@ import hashlib
 import logging
 from contextlib import suppress
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -28,7 +29,6 @@ from runtime.platform.process.task_supervisor import (
     TaskRunStatus,
     TaskSupervisor,
     TaskSupervisorStore,
-    build_task_runs_overview,
     task_lease_health,
 )
 from runtime.sensing._fastapi_guard import require_fastapi
@@ -283,9 +283,21 @@ def create_task_runs_router(
     require_fastapi(__name__)
 
     router = APIRouter(tags=["task-runs"])
+    cached_default_supervisor: TaskSupervisor | None = None
+    cached_default_path: Path | None = None
+
+    def _supervisor() -> TaskSupervisor:
+        nonlocal cached_default_supervisor, cached_default_path
+        if supervisor is not None:
+            return supervisor
+        target_path = app_paths().task_runs_path
+        if cached_default_supervisor is None or cached_default_path != target_path:
+            cached_default_supervisor = _default_supervisor()
+            cached_default_path = target_path
+        return cached_default_supervisor
 
     def _store() -> TaskSupervisorStore:
-        return (supervisor or _default_supervisor()).store
+        return _supervisor().store
 
     def _auth(request: Request) -> str | None:
         if require_auth and identity_store is None:
@@ -300,9 +312,6 @@ def create_task_runs_router(
             jwt_issuer=jwt_issuer,
             jwt_audience=jwt_audience,
         )
-
-    def _supervisor() -> TaskSupervisor:
-        return supervisor or _default_supervisor()
 
     def _tenant_id(actor: str | None) -> str | None:
         if actor is None or identity_store is None:
@@ -374,13 +383,11 @@ def create_task_runs_router(
     ) -> dict[str, Any]:
         actor = _auth(request)
         effective_owner = actor if require_auth else owner_id
-        if effective_owner:
-            tasks = _store().list(
+        if effective_owner is not None:
+            overview = _store().overview(
                 owner_id=effective_owner,
-                limit=1_000_000,
                 include_unowned=not require_auth or _is_admin(actor),
             )
-            overview = build_task_runs_overview(tasks)
         else:
             overview = _store().overview()
         return {

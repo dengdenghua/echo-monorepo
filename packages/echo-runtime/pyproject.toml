@@ -336,7 +336,18 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["runtime", "echo_runtime", "protocols", "tools"]
+packages = ["runtime", "echo_runtime", "prompts", "protocols", "tools"]
+artifacts = [
+    "runtime/kernel-release.json",
+    "runtime/bundle.json",
+    "runtime/projectos/role_catalog.json",
+    "runtime/platform/i18n/locales/**",
+    "runtime/execution/slash_commands/bundled/**",
+    "runtime/sensing/gateway/assets/**",
+    "runtime/tentacle/ios/skills/**",
+    "runtime/tentacle/mobile/skills/**",
+    "runtime/tentacle/mobile/kotlin_ref/**",
+]
 exclude = [
     "runtime/platform/plugins/bundled/narrative_studio/**",
     "runtime/platform/plugins/bundled/paper_trading/**",
@@ -435,7 +446,3 @@ exclude = "(agent_market_sources|/fixtures/|/visuals/)"
 warn_unused_ignores = false
 warn_redundant_casts = false
 disable_error_code = ["import-untyped"]
-
-[tool.setuptools.package-data]
-"runtime" = ["kernel-release.json"]
-"runtime.projectos" = ["role_catalog.json"]

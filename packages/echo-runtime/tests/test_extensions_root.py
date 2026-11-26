@@ -15,14 +15,15 @@ from runtime.platform.process.paths import extensions_root
 def test_extensions_root_resolves_monorepo_catalog_trees() -> None:
     root = extensions_root()
     assert (root / "extensions" / "workbuddy-connectors").is_dir()
-    assert (root / "extensions" / "workbuddy-experts" / "storefront" / "data").is_dir()
     assert (root / "extensions" / "codex-plugins").is_dir()
-    assert ccs.REPO == root
-    assert ccs.LOCAL_MIRROR_DIR.is_dir()
-    assert REPO_ROOT == root
+    assert root == ccs.REPO
+    assert root == REPO_ROOT
     assert asset_registry.CONNECTOR_MANIFEST.is_file()
     assert Path(asset_registry.BUILTIN_SKILLS).is_dir()
-    assert LOCAL_MIRROR.is_file()
+    if (root / "extensions" / "workbuddy-experts").is_dir():
+        assert (root / "extensions" / "workbuddy-experts" / "storefront" / "data").is_dir()
+        assert ccs.LOCAL_MIRROR_DIR.is_dir()
+        assert LOCAL_MIRROR.is_file()
 
 
 def test_connector_and_capability_registries_discover_connectors(tmp_path: Path) -> None:

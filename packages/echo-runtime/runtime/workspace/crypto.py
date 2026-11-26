@@ -33,11 +33,25 @@ import logging
 import os
 import platform
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
 
 _LOG = logging.getLogger("echo.workspace.crypto")
+_KEY_FILE_LOCK = threading.Lock()
+
+
+class WorkspaceCryptoError(RuntimeError):
+    """A safe, actionable failure; never contains key material or options."""
+
+    def __init__(self, code: str, hint: str) -> None:
+        self.code = code
+        self.hint = hint
+        super().__init__(hint)
+
+    def to_detail(self) -> dict[str, str]:
+        return {"error": self.code, "hint": self.hint}
 
 # Credential-like key fragments. Keys are compared with case and separators
 # removed (``apiKey`` / ``API-KEY`` / ``api_key`` all become ``apikey``), the
@@ -143,9 +157,45 @@ def _derive_fernet_key(material: str) -> bytes:
     return base64.urlsafe_b64encode(raw)
 
 
+def _persisted_workspace_key_path() -> Path:
+    from runtime.platform.process.paths import app_paths
+
+    return app_paths().data_dir / ".workspace-key"
+
+
+def _load_or_create_persisted_key() -> bytes:
+    from cryptography.fernet import Fernet
+
+    key_path = _persisted_workspace_key_path()
+    with _KEY_FILE_LOCK:
+        if key_path.is_file():
+            existing = key_path.read_bytes().strip()
+            decoded = base64.urlsafe_b64decode(existing)
+            if len(decoded) == 32:
+                return existing
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        generated = Fernet.generate_key()
+        flags = os.O_CREAT | os.O_WRONLY | os.O_EXCL
+        try:
+            fd = os.open(key_path, flags, 0o600)
+            try:
+                os.write(fd, generated + b"\n")
+            finally:
+                os.close(fd)
+        except FileExistsError:
+            existing = key_path.read_bytes().strip()
+            decoded = base64.urlsafe_b64decode(existing)
+            if len(decoded) == 32:
+                return existing
+            raise
+        if os.name != "nt":
+            os.chmod(key_path, 0o600)
+        return generated
+
+
 def _resolve_key() -> bytes:
     """Return the active Fernet key bytes. Prefers ``ECHO_WORKSPACE_KEY``,
-    falls back to a machine-derived key. Caches the result for the process.
+    otherwise loads or creates a random per-install key under ``data_dir``.
     """
     global _CIPHER_KEY_CACHE
     if _CIPHER_KEY_CACHE is not None:
@@ -164,20 +214,19 @@ def _resolve_key() -> bytes:
             _LOG.debug("workspace key is a passphrase rather than a Fernet key")
         _CIPHER_KEY_CACHE = _derive_fernet_key(env_key)
         return _CIPHER_KEY_CACHE
-    _CIPHER_KEY_CACHE = _derive_fernet_key(_machine_id())
+    _CIPHER_KEY_CACHE = _load_or_create_persisted_key()
     return _CIPHER_KEY_CACHE
 
 
 def _cipher() -> Any:
-    """Return a cached Fernet instance, or None if cryptography is missing
-    or the configured key is invalid. Sensitive writes fail closed when the
-    cipher is unavailable; non-sensitive data and existing ciphertext survive.
+    """Return a cached Fernet/MultiFernet instance, or None if cryptography is
+    missing or the configured key is invalid.
     """
     global _CIPHER_CACHE
     if _CIPHER_CACHE is not None:
         return _CIPHER_CACHE
     try:
-        from cryptography.fernet import Fernet
+        from cryptography.fernet import Fernet, MultiFernet
     except ImportError:
         _LOG.warning(
             "cryptography package unavailable; workspace mount_option "
@@ -185,7 +234,12 @@ def _cipher() -> Any:
         )
         return None
     try:
-        _CIPHER_CACHE = Fernet(_resolve_key())
+        primary = Fernet(_resolve_key())
+        if os.environ.get("ECHO_WORKSPACE_KEY"):
+            _CIPHER_CACHE = primary
+        else:
+            legacy = Fernet(_derive_fernet_key(_machine_id()))
+            _CIPHER_CACHE = MultiFernet([primary, legacy])
     except Exception as exc:  # noqa: BLE001 — bad key shape shouldn't crash callers
         _LOG.warning("workspace crypto key invalid (%s); credential writes unavailable", exc)
         _CIPHER_CACHE = None
@@ -322,7 +376,10 @@ def encrypt_options(options: dict[str, Any]) -> str:
     cipher = _cipher()
     if cipher is None:
         if has_plaintext_secrets(options):
-            raise RuntimeError("workspace credential encryption is unavailable")
+            raise WorkspaceCryptoError(
+                "workspace_encryption_unavailable",
+                "workspace credential encryption is unavailable",
+            )
         return json.dumps(options or {}, ensure_ascii=False)
     redacted = _walk_encrypt(options or {}, cipher)
     return json.dumps(redacted, ensure_ascii=False)

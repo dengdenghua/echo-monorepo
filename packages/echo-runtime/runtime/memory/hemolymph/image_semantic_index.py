@@ -30,20 +30,114 @@ Self-gating: no images, no CLIP tower, or ``ECHO_IMAGE_SEMANTIC=0`` →
 from __future__ import annotations
 
 import contextlib
-import errno
 import math
 import os
 import sqlite3
-import stat
 import threading
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from runtime.platform.process.paths import app_paths
-
+from ._image_analysis import (
+    _person_paths as _person_paths,
+)
+from ._image_analysis import (
+    _scene_matches as _scene_matches,
+)
+from ._image_analysis import (
+    classify_image as classify_image,
+)
+from ._image_analysis import (
+    filter_meta as filter_meta,
+)
+from ._image_analysis import (
+    find_blurry as find_blurry,
+)
+from ._image_analysis import (
+    find_duplicates as find_duplicates,
+)
+from ._image_analysis import (
+    ocr_image as ocr_image,
+)
+from ._image_analysis import (
+    sensitive_scan as sensitive_scan,
+)
+from ._image_analysis import (
+    train_category as train_category,
+)
 from ._image_index_state import index_job_receipt as index_job_receipt
+from ._image_inference_gate import (
+    _DEFAULT_IMAGE_EMBED_BATCH_SIZE as _DEFAULT_IMAGE_EMBED_BATCH_SIZE,
+)
+from ._image_inference_gate import (
+    _DEFAULT_INFERENCE_LIMIT as _DEFAULT_INFERENCE_LIMIT,
+)
+from ._image_inference_gate import (
+    _DEFAULT_INFERENCE_WAIT_SECONDS as _DEFAULT_INFERENCE_WAIT_SECONDS,
+)
+from ._image_inference_gate import (
+    _INFERENCE_ACTIVE as _INFERENCE_ACTIVE,
+)
+from ._image_inference_gate import (
+    _INFERENCE_CONDITION as _INFERENCE_CONDITION,
+)
+from ._image_inference_gate import (
+    _INFERENCE_WAITERS as _INFERENCE_WAITERS,
+)
+from ._image_inference_gate import (
+    _MAX_IMAGE_EMBED_BATCH_SIZE as _MAX_IMAGE_EMBED_BATCH_SIZE,
+)
+from ._image_inference_gate import (
+    _MAX_INFERENCE_LIMIT as _MAX_INFERENCE_LIMIT,
+)
+from ._image_inference_gate import (
+    _MAX_INFERENCE_WAIT_SECONDS as _MAX_INFERENCE_WAIT_SECONDS,
+)
+from ._image_inference_gate import (
+    ImageInferenceCancelled as ImageInferenceCancelled,
+)
+from ._image_inference_gate import (
+    ImageInferencePaused as ImageInferencePaused,
+)
+from ._image_inference_gate import (
+    ImageInferenceResourceBusy as ImageInferenceResourceBusy,
+)
+from ._image_inference_gate import (
+    _acquire_process_slot as _acquire_process_slot,
+)
+from ._image_inference_gate import (
+    _inference_gate_directory as _inference_gate_directory,
+)
+from ._image_inference_gate import (
+    _inference_limit as _inference_limit,
+)
+from ._image_inference_gate import (
+    _inference_wait_seconds as _inference_wait_seconds,
+)
+from ._image_inference_gate import (
+    _InferenceGateUnavailable as _InferenceGateUnavailable,
+)
+from ._image_inference_gate import (
+    _InferenceProcessLease as _InferenceProcessLease,
+)
+from ._image_inference_gate import (
+    _InferenceSlotBusy as _InferenceSlotBusy,
+)
+from ._image_inference_gate import (
+    _lock_error_is_busy as _lock_error_is_busy,
+)
+from ._image_inference_gate import (
+    _try_process_slot as _try_process_slot,
+)
+from ._image_inference_gate import (
+    image_embed_batch_size as image_embed_batch_size,
+)
+from ._image_inference_gate import (
+    image_inference_status as image_inference_status,
+)
+from ._image_inference_gate import (
+    inference_slot,
+)
 from ._image_model_runtime import (
     ImageModelConfigurationError,
     clip_options,
@@ -59,17 +153,19 @@ from ._image_prototype_identity import (
     bind_prototype,
     face_identity,
     forget_prototype,
-    read_category_prototypes,
     read_face_snapshot,
+)
+from ._image_prototype_identity import (
+    read_category_prototypes as read_category_prototypes,
 )
 from ._image_semantic_vectors import (
     _blob_to_vec,
     _cosine,
-    _ham_dist,
     _vec_to_blob,
 )
 from ._image_semantic_vectors import _compute_dhash as _compute_dhash
 from ._image_semantic_vectors import _decoded_image_fingerprint as _decoded_image_fingerprint
+from ._image_semantic_vectors import _ham_dist as _ham_dist
 from ._image_semantic_vectors import _laplacian_sharpness as _laplacian_sharpness
 
 _IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tiff", ".tif"})
@@ -80,274 +176,6 @@ _CLIP_TEXT: Any = None
 _CLIP_IMAGE: Any = None
 _FACE_APP: Any = None
 _LOCK = threading.Lock()
-
-
-class ImageInferenceResourceBusy(RuntimeError):
-    """The bounded local inference budget is currently occupied."""
-
-    code = "image_inference_busy"
-
-
-class ImageInferenceCancelled(RuntimeError):
-    """A waiting inference request was cancelled before it acquired a slot."""
-
-    code = "image_inference_cancelled"
-
-
-class ImageInferencePaused(RuntimeError):
-    """A waiting inference request was paused before it acquired a slot."""
-
-    code = "image_inference_paused"
-
-
-class _InferenceSlotBusy(Exception):
-    """One cross-process inference slot is held by another worker."""
-
-
-class _InferenceGateUnavailable(Exception):
-    """The optional cross-process inference gate cannot be used safely."""
-
-
-class _InferenceProcessLease:
-    """An advisory OS lock held for the duration of one native model call."""
-
-    __slots__ = ("_descriptor", "_windows")
-
-    def __init__(self, descriptor: int, *, windows: bool) -> None:
-        self._descriptor = descriptor
-        self._windows = windows
-
-    def release(self) -> None:
-        descriptor = self._descriptor
-        if descriptor < 0:
-            return
-        self._descriptor = -1
-        try:
-            if self._windows:
-                import msvcrt
-
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-        except (ImportError, OSError):
-            # Closing the descriptor still releases the kernel-owned lock.
-            pass
-        finally:
-            with contextlib.suppress(OSError):
-                os.close(descriptor)
-
-
-_INFERENCE_CONDITION = threading.Condition()
-_INFERENCE_ACTIVE = 0
-_INFERENCE_WAITERS = 0
-_DEFAULT_INFERENCE_LIMIT = 1
-_MAX_INFERENCE_LIMIT = 4
-_DEFAULT_INFERENCE_WAIT_SECONDS = 2.0
-_MAX_INFERENCE_WAIT_SECONDS = 30.0
-_DEFAULT_IMAGE_EMBED_BATCH_SIZE = 8
-_MAX_IMAGE_EMBED_BATCH_SIZE = 64
-
-
-def _inference_limit() -> int:
-    raw = os.environ.get("ECHO_IMAGE_MAX_CONCURRENT_INFERENCE", "").strip()
-    try:
-        value = int(raw) if raw else _DEFAULT_INFERENCE_LIMIT
-    except ValueError:
-        value = _DEFAULT_INFERENCE_LIMIT
-    return max(1, min(value, _MAX_INFERENCE_LIMIT))
-
-
-def _inference_wait_seconds() -> float:
-    raw = os.environ.get("ECHO_IMAGE_INFERENCE_WAIT_SECONDS", "").strip()
-    try:
-        value = float(raw) if raw else _DEFAULT_INFERENCE_WAIT_SECONDS
-    except ValueError:
-        value = _DEFAULT_INFERENCE_WAIT_SECONDS
-    if not math.isfinite(value):
-        value = _DEFAULT_INFERENCE_WAIT_SECONDS
-    return max(0.0, min(value, _MAX_INFERENCE_WAIT_SECONDS))
-
-
-def image_embed_batch_size() -> int:
-    """Return the bounded number of images sent to one CLIP call.
-
-    FastEmbed accepts a sequence of images and performs substantially less
-    Python/ONNX setup work when a rebuild sends a small batch.  The bound keeps
-    decoded PIL images from turning a large library scan into an unbounded
-    memory spike; deployments with very little RAM can set the value to ``1``.
-    Invalid values use the conservative default rather than failing an index
-    job before it has a chance to report a useful result.
-    """
-
-    raw = os.environ.get("ECHO_IMAGE_EMBED_BATCH_SIZE", "").strip()
-    try:
-        value = int(raw) if raw else _DEFAULT_IMAGE_EMBED_BATCH_SIZE
-    except ValueError:
-        value = _DEFAULT_IMAGE_EMBED_BATCH_SIZE
-    return max(1, min(value, _MAX_IMAGE_EMBED_BATCH_SIZE))
-
-
-def _inference_gate_directory(*, create: bool = True) -> Path | None:
-    """Return the trusted local gate directory, or ``None`` to fail open.
-
-    The gate is deliberately a set of advisory lock files under the runtime's
-    data directory.  Kernel locks disappear when a worker crashes, so a stale
-    process cannot strand the image model budget.  Deployments can point the
-    directory at a shared local filesystem with ``ECHO_IMAGE_INFERENCE_GATE_DIR``.
-    """
-
-    raw = os.environ.get("ECHO_IMAGE_INFERENCE_GATE_DIR", "").strip()
-    try:
-        directory = Path(raw).expanduser() if raw else app_paths().data_dir / "image-inference-gate"
-        if directory.is_symlink():
-            return None
-        if create:
-            directory.mkdir(parents=True, exist_ok=True)
-        elif not directory.exists():
-            return None
-        if not directory.is_dir() or directory.is_symlink():
-            return None
-        if os.name != "nt":
-            with contextlib.suppress(OSError):
-                os.chmod(directory, 0o700)
-        return directory
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def _lock_error_is_busy(exc: OSError) -> bool:
-    return exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK} or getattr(
-        exc, "winerror", None
-    ) in {33, 36}
-
-
-def _acquire_process_slot(path: Path) -> _InferenceProcessLease:
-    if path.is_symlink():
-        raise _InferenceGateUnavailable("unsafe inference gate slot")
-    flags = os.O_RDWR | os.O_CREAT
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        descriptor = os.open(path, flags, 0o600)
-    except OSError as exc:
-        raise _InferenceGateUnavailable("inference gate slot unavailable") from exc
-    try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise _InferenceGateUnavailable("inference gate slot is not a file")
-        if os.name == "nt":
-            import msvcrt
-
-            # msvcrt.locking starts at the current offset and accepts a byte
-            # beyond EOF, so the file never needs to be rewritten by holders.
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except _InferenceGateUnavailable:
-        with contextlib.suppress(OSError):
-            os.close(descriptor)
-        raise
-    except ImportError as exc:
-        with contextlib.suppress(OSError):
-            os.close(descriptor)
-        raise _InferenceGateUnavailable("inference gate locking unavailable") from exc
-    except OSError as exc:
-        with contextlib.suppress(OSError):
-            os.close(descriptor)
-        if _lock_error_is_busy(exc):
-            raise _InferenceSlotBusy from exc
-        raise _InferenceGateUnavailable("inference gate locking failed") from exc
-    return _InferenceProcessLease(descriptor, windows=os.name == "nt")
-
-
-def _try_process_slot(limit: int) -> tuple[bool, _InferenceProcessLease | None]:
-    """Try each local OS slot; return ``(shared, lease)``."""
-
-    directory = _inference_gate_directory()
-    if directory is None:
-        return False, None
-    for index in range(limit):
-        try:
-            return True, _acquire_process_slot(directory / f"slot-{index}.lock")
-        except _InferenceSlotBusy:
-            continue
-        except _InferenceGateUnavailable:
-            return False, None
-    return True, None
-
-
-def image_inference_status() -> dict[str, int | float | bool]:
-    """Return bounded, non-secret local inference resource observations."""
-
-    with _INFERENCE_CONDITION:
-        active = _INFERENCE_ACTIVE
-        waiting = _INFERENCE_WAITERS
-    limit = _inference_limit()
-    return {
-        "maxConcurrent": limit,
-        "active": active,
-        "waiting": waiting,
-        "available": max(0, limit - active),
-        # Readiness is deliberately side-effect free: the first actual model
-        # call creates the gate directory if the data volume permits it.
-        "processShared": _inference_gate_directory(create=False) is not None,
-    }
-
-
-@contextlib.contextmanager
-def inference_slot(
-    *,
-    should_cancel: Callable[[], bool] | None = None,
-    should_pause: Callable[[], bool] | None = None,
-    timeout: float | None = None,
-):
-    """Acquire one bounded model-inference slot with cooperative backoff.
-
-    A slot is held only around the native model call, never around image
-    decoding or SQLite work. This keeps a paused/cancelled index from holding
-    the model budget and lets a foreground search make progress after the
-    current native call returns.
-    """
-
-    global _INFERENCE_ACTIVE, _INFERENCE_WAITERS
-    wait_seconds = _inference_wait_seconds() if timeout is None else max(0.0, float(timeout))
-    wait_seconds = min(wait_seconds, _MAX_INFERENCE_WAIT_SECONDS)
-    deadline = time.monotonic() + wait_seconds
-    process_lease: _InferenceProcessLease | None = None
-    with _INFERENCE_CONDITION:
-        _INFERENCE_WAITERS += 1
-        try:
-            while True:
-                if should_cancel is not None and should_cancel():
-                    raise ImageInferenceCancelled(ImageInferenceCancelled.code)
-                if should_pause is not None and should_pause():
-                    raise ImageInferencePaused(ImageInferencePaused.code)
-                limit = _inference_limit()
-                if limit > _INFERENCE_ACTIVE:
-                    process_shared, candidate = _try_process_slot(limit)
-                    if not process_shared or candidate is not None:
-                        process_lease = candidate
-                        _INFERENCE_ACTIVE += 1
-                        break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ImageInferenceResourceBusy(ImageInferenceResourceBusy.code)
-                _INFERENCE_CONDITION.wait(min(0.25, remaining))
-        finally:
-            _INFERENCE_WAITERS -= 1
-    try:
-        yield
-    finally:
-        if process_lease is not None:
-            process_lease.release()
-        with _INFERENCE_CONDITION:
-            _INFERENCE_ACTIVE -= 1
-            _INFERENCE_CONDITION.notify_all()
 
 
 def _embed(
@@ -984,429 +812,3 @@ def _index_source_path(image_path: str, db_path) -> Path:
     if not path.is_absolute() and root:
         return Path(root[0][0]) / path
     return path
-
-
-def classify_image(
-    image_path: str = "",
-    labels: list[str] | None = None,
-    *,
-    db_path: str | Path | None = None,
-    top_k: int = 5,
-) -> list[dict[str, Any]] | None:
-    """Rank labels by text similarity and trained categories by their prototypes.
-
-    A trained prototype takes precedence over a label of the same name. Cached
-    prototypes can still be used if the optional text encoder is unavailable.
-    """
-    if not image_path or _disabled():
-        return None
-    img_model = _image_model()
-    text_model = _text_model()
-    if img_model is None:
-        return None
-    pil = _load_image(_index_source_path(image_path, db_path))
-    if pil is None:
-        return None
-    try:
-        img_vec = _valid_vector(_embed(img_model, [pil])[0])
-    except Exception:  # noqa: BLE001
-        return None
-    if img_vec is None:
-        return None
-    label_list = (
-        list(labels)
-        if labels
-        else [
-            "风景",
-            "人物",
-            "食物",
-            "动物",
-            "文档",
-            "截图",
-            "建筑",
-            "夜景",
-            "旅行",
-            "其他",
-        ]
-    )
-    prototypes: dict[str, list[float]] = {}
-    for name, blob in read_category_prototypes(
-        Path(db_path) if db_path is not None else _DEFAULT_DB,
-        _model_index_identity(img_model, kind="vision"),
-    ):
-        with contextlib.suppress(TypeError, ValueError):
-            vector = _valid_vector(_blob_to_vec(blob))
-            if vector and len(vector) == len(img_vec):
-                prototypes[str(name)] = vector
-    scores = {name: _cosine(img_vec, vector) for name, vector in prototypes.items()}
-    text_labels = list(dict.fromkeys(label for label in label_list if label not in prototypes))
-    if text_model is not None and text_labels:
-        try:
-            text_vecs = _embed(text_model, text_labels)
-            for label, value in zip(text_labels, text_vecs, strict=False):
-                vector = _valid_vector(value)
-                if vector and len(vector) == len(img_vec):
-                    scores[label] = _cosine(img_vec, vector)
-        except Exception:  # noqa: BLE001 - valid trained prototypes remain usable
-            pass
-    if not scores:
-        return None
-    scored = sorted(
-        ((score, label) for label, score in scores.items()), key=lambda t: (-t[0], t[1])
-    )
-    return [{"label": label, "score": round(s, 4)} for s, label in scored[: max(1, int(top_k))]]
-
-
-def ocr_image(
-    image_path: str = "",
-    *,
-    db_path: str | Path | None = None,
-) -> dict[str, Any] | None:
-    """OCR an image via ``rapidocr_onnxruntime`` and persist the text.
-
-    Returns ``{"text", "boxes", "confidence"}`` where ``text`` joins all
-    recognized lines with ``\\n``. When OCR succeeds, the text is written to the
-    ``image_ocr`` table (keyed by ``image_path``). Returns ``None`` when the
-    OCR package is missing or recognition fails (self-gated — never raises)."""
-    if not image_path or _disabled():
-        return None
-    try:
-        from rapidocr_onnxruntime import RapidOCR
-    except ImportError:
-        return None
-    try:
-        engine = RapidOCR()
-        source_path = _index_source_path(image_path, db_path)
-        out = engine(str(source_path))
-    except Exception:  # noqa: BLE001
-        return None
-    # RapidOCR returns ``(result, elapse)``; result is the list of
-    # ``[box, text, score]`` detections (or None when no text found).
-    if not out:
-        return None
-    result = out[0] if isinstance(out, (tuple, list)) and out and isinstance(out[0], list) else out
-    if not result:
-        return None
-    pieces: list[str] = []
-    boxes: list[Any] = []
-    confs: list[float] = []
-    for item in result:
-        if not item or len(item) < 3:
-            continue
-        boxes.append(item[0])
-        text = str(item[1])
-        if text:
-            pieces.append(text)
-        with contextlib.suppress(TypeError, ValueError):
-            confs.append(float(item[2]))
-    text = "\n".join(pieces)
-    confidence = sum(confs) / len(confs) if confs else 0.0
-    if text:
-        path = Path(db_path) if db_path is not None else _DEFAULT_DB
-        cache_key = image_path
-        root = _read_db(db_path, table="image_index_settings", columns="root")
-        if root:
-            with contextlib.suppress(ValueError):
-                cache_key = source_path.resolve().relative_to(Path(root[0][0])).as_posix()
-        try:
-            conn = _open(path)
-            try:
-                conn.execute(
-                    "INSERT OR REPLACE INTO image_ocr VALUES (?, ?)",
-                    (cache_key, text),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-        except sqlite3.Error:  # noqa: BLE001 — OCR result remains valid if cache persistence fails
-            pass
-    return {"text": text, "boxes": boxes, "confidence": round(confidence, 4)}
-
-
-def find_duplicates(
-    *,
-    db_path: str | Path | None = None,
-    hash_threshold: int = 4,
-) -> list[dict[str, Any]] | None:
-    """Group near-duplicate images by dHash Hamming distance.
-
-    Two images are duplicates when their dHash bit distance is
-    ``<= hash_threshold``. Returns ``[{"group", "images", "representative"}]``
-    only for groups of at least 2 images. Listing only — never deletes.
-    ``None`` when the hashes table is missing or unavailable."""
-    rows = _read_db(db_path, table="image_hashes", columns="path, dhash")
-    if rows is None:
-        return None
-    entries = [(str(p), str(h)) for p, h in rows if h]
-    if not entries:
-        return []
-    groups: list[list[str]] = []
-    for path, h in entries:
-        placed = False
-        for g in groups:
-            if _ham_dist(
-                h, entries[next(i for i, (p, _) in enumerate(entries) if p == g[0])][1]
-            ) <= int(hash_threshold):
-                g.append(path)
-                placed = True
-                break
-        if not placed:
-            groups.append([path])
-    out: list[dict[str, Any]] = []
-    for idx, g in enumerate(groups):
-        if len(g) >= 2:
-            out.append({"group": idx, "images": g, "representative": g[0]})
-    return out
-
-
-def find_blurry(
-    *,
-    db_path: str | Path | None = None,
-    threshold: float = 50.0,
-) -> list[dict[str, Any]] | None:
-    """List images whose Laplacian sharpness is below ``threshold``.
-
-    Returns ``[{"path", "sharpness"}]`` sorted ascending by sharpness (blurriest
-    first). Listing only — never deletes. ``None`` when the quality table is
-    missing or unavailable."""
-    rows = _read_db(db_path, table="image_quality", columns="path, sharpness")
-    if rows is None:
-        return None
-    out = [
-        {"path": str(p), "sharpness": round(float(s), 4)}
-        for p, s in rows
-        if s is not None and float(s) < float(threshold)
-    ]
-    out.sort(key=lambda d: d["sharpness"])
-    return out
-
-
-def sensitive_scan(
-    *,
-    db_path: str | Path | None = None,
-    top_k: int = 5,
-) -> list[dict[str, Any]] | None:
-    """Zero-shot score all indexed images against NSFW semantic labels.
-
-    Uses the CLIP text tower to flag potentially sensitive content. Returns
-    ``[{"path", "score", "label"}]`` with the highest-scoring NSFW label per
-    image, sorted by score. Flagging only — never deletes or modifies anything.
-    ``None`` when the text tower is unavailable or no index exists."""
-    if _disabled():
-        return None
-    text_model = _text_model()
-    if text_model is None:
-        return None
-    rows = _read_db(db_path, table="image_clip", columns="path, clip_embedding")
-    if not rows:
-        return None
-    try:
-        vecs = [(str(p), _blob_to_vec(blob)) for p, blob in rows]
-    except (TypeError, ValueError):
-        return None
-    if not vecs:
-        return None
-    labels = ["nsfw", "explicit", "violence", "gore", "drugs", "blood", "nudity"]
-    try:
-        label_vecs = _embed(text_model, labels)
-    except Exception:  # noqa: BLE001
-        return None
-    out: list[dict[str, Any]] = []
-    for path, vec in vecs:
-        best_score = 0.0
-        best_label = ""
-        for label, lv in zip(labels, label_vecs, strict=False):
-            s = _cosine(vec, lv)
-            if s > best_score:
-                best_score = s
-                best_label = label
-        if best_score > 0:
-            out.append({"path": path, "score": round(best_score, 4), "label": best_label})
-    out.sort(key=lambda d: -d["score"])
-    return out[: max(1, int(top_k))] or None
-
-
-def _person_paths(person: str, db_path, threshold: float = 0.45) -> set[str]:
-    selector = str(person).strip()
-    snapshot = read_face_snapshot(Path(db_path) if db_path is not None else _DEFAULT_DB)
-    if snapshot is None:
-        return set()
-    face_rows, people = snapshot
-    if selector.casefold() in {"*", "any"}:
-        return {str(row[0]) for row in face_rows}
-    if selector.isdecimal():
-        groups = _cluster_face_rows(face_rows, threshold)
-        idx = int(selector)
-        return set(groups[idx]["images"]) if idx < len(groups) else set()
-    for name, blob, threshold in people:
-        if str(name).casefold() != selector.casefold():
-            continue
-        with contextlib.suppress(TypeError, ValueError):
-            prototype = _valid_vector(_blob_to_vec(blob))
-            if prototype:
-                paths = set()
-                for path, _face_index, face_blob in face_rows:
-                    with contextlib.suppress(TypeError, ValueError):
-                        vec = _valid_vector(_blob_to_vec(face_blob))
-                        if (
-                            vec
-                            and len(vec) == len(prototype)
-                            and _cosine(vec, prototype) >= threshold
-                        ):
-                            paths.add(str(path))
-                return paths
-    return set()
-
-
-def filter_meta(
-    *,
-    db_path: str | Path | None = None,
-    year: int | None = None,
-    month: int | None = None,
-    file_type: str | None = None,
-    location: str | None = None,
-    min_width: int | None = None,
-    min_height: int | None = None,
-    person: str | None = None,
-    person_threshold: float = 0.45,
-    scene: str | None = None,
-) -> list[dict[str, Any]] | None:
-    """Filter the image library by metadata (all conditions must match).
-
-    Supports ``year``/``month`` (from ``exif_time``), ``file_type``,
-    ``location`` substring, ``min_width``/``min_height``, ``person`` (a saved
-    name, current numeric group ID, or ``*`` for any face). ``person_threshold``
-    must match the clustering threshold used to obtain numeric IDs; saved
-    names use their persisted threshold. ``scene`` matches the top label.
-    Returns ``[{"path", "width", "height", "mtime", "exif_time",
-    "file_type", "location"}]``. ``None`` when there is no meta or no DB."""
-    rows = _read_db(
-        db_path,
-        table="image_meta",
-        columns="path, width, height, mtime, exif_time, file_type, location",
-    )
-    if rows is None:
-        return None
-    face_paths: set[str] | None = None
-    if person is not None:
-        face_paths = _person_paths(person, db_path, person_threshold)
-
-    scene_cache: dict[str, bool] = {}
-    month = None if month is None else int(month)
-    year = None if year is None else int(year)
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        path, width, height, mtime, exif_time, ftype, loc = row
-        path = str(path)
-        width = int(width) if width is not None else None
-        height = int(height) if height is not None else None
-        exif_time = str(exif_time) if exif_time is not None else ""
-        ftype = str(ftype) if ftype else ""
-        loc = str(loc) if loc else ""
-        if year is not None and not exif_time.startswith(str(year)):
-            continue
-        if month is not None:
-            part = exif_time[5:7] if len(exif_time) >= 7 else ""
-            if part.isdigit() and int(part) != month:
-                continue
-            if not part.isdigit():
-                continue
-        if file_type is not None and ftype.lower().lstrip(".") != str(file_type).lower().lstrip(
-            "."
-        ):
-            continue
-        if location is not None and location.lower() not in loc.lower():
-            continue
-        if min_width is not None and (width is None or width < int(min_width)):
-            continue
-        if min_height is not None and (height is None or height < int(min_height)):
-            continue
-        if person is not None and (face_paths is None or path not in face_paths):
-            continue
-        if scene is not None:
-            if path not in scene_cache:
-                scene_cache[path] = _scene_matches(path, scene, db_path)
-            if not scene_cache[path]:
-                continue
-        out.append(
-            {
-                "path": path,
-                "width": width,
-                "height": height,
-                "mtime": mtime,
-                "exif_time": exif_time,
-                "file_type": ftype,
-                "location": loc,
-            }
-        )
-    return out
-
-
-def _scene_matches(path: str, scene: str, db_path) -> bool:
-    """Helper: does the CLIP top label for ``path`` contain ``scene``?"""
-    try:
-        top = classify_image(path, top_k=1, db_path=db_path)
-        if not top:
-            return False
-        label = str(top[0]["label"]).lower()
-        return scene.lower() in label
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def train_category(
-    name: str = "",
-    image_paths: list[str] | None = None,
-    *,
-    db_path: str | Path | None = None,
-) -> dict[str, Any] | None:
-    """Few-shot train a custom category from example images.
-
-    Averages the CLIP image vectors of ``image_paths`` into a prototype vector
-    (center of the class) and stores it in ``image_categories``. Returns
-    ``{"name", "examples", "vector_dim"}``. ``None`` when the image tower is
-    unavailable or no valid examples embed (self-gated — never raises)."""
-    name = name.strip()
-    if not name or not image_paths or _disabled():
-        return None
-    img_model = _image_model()
-    if img_model is None:
-        return None
-    acc: list[list[float]] = []
-    for p in image_paths:
-        pil = _load_image(_index_source_path(p, db_path))
-        if pil is None:
-            continue
-        try:
-            vector = _valid_vector(_embed(img_model, [pil])[0])
-            if vector is None or (acc and len(vector) != len(acc[0])):
-                return None
-            acc.append(vector)
-        except Exception:  # noqa: BLE001
-            continue
-    if not acc:
-        return None
-    dim = len(acc[0])
-    proto = [sum(v[i] for v in acc) / len(acc) for i in range(dim)]
-    if _valid_vector(proto) is None:
-        return None
-    path = Path(db_path) if db_path is not None else _DEFAULT_DB
-    try:
-        conn = _open(path)
-        try:
-            conn.execute(
-                "INSERT OR REPLACE INTO image_categories VALUES (?, ?)",
-                (name, _vec_to_blob(proto)),
-            )
-            bind_prototype(
-                conn,
-                kind="category",
-                name=name,
-                identity=_model_index_identity(img_model, kind="vision"),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return None
-    return {"name": name, "examples": len(acc), "vector_dim": dim}
