@@ -18,7 +18,7 @@ release/
 # Runtime & local state
 data/
 logs/
-artifacts/
+/artifacts/
 test-results/
 playwright-report/
 *.db
@@ -27,6 +27,7 @@ playwright-report/
 *.sqlite3-shm
 *.log
 *.jsonl
+!packages/web-shared/src/**/__fixtures__/*.jsonl
 vite-transform-trace.log
 
 # OS
@@ -41,3 +42,6 @@ extras/desktop/build/
 .echo-config/
 .echo-data/
 .echo-tmp/
+
+# TypeScript incremental build caches
+*.tsbuildinfo

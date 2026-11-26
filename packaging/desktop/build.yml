@@ -61,13 +61,11 @@ files:
 extraResources:
   - from: ../../extras/desktop/build/knowledge-runtime/echo-storage
     to: knowledge-storage
-  - from: ../../extensions/echo-browser-relay
-    to: extensions/echo-browser-relay
-    filter:
-      - "**/*"
+  # Optional Chrome browser relay extension is omitted unless materialized under
+  # extensions/echo-browser-relay before packaging.
   - from: ../../packaging/desktop/config.desktop.yaml
     to: config.desktop.yaml
-  - from: ../../agents
+  - from: ../../extensions/echo-agent-catalog/agents
     to: agents
     filter:
       - "**/*"
@@ -75,23 +73,14 @@ extraResources:
       - "!**/workspace/**"
       - "!**/*.jsonl"
       - "!**/*.lock"
+      - "!**/*.transaction.lock"
       - "!**/*.bak"
       - "!**/visuals/backups/**"
       - "!**/agent-core/.soul_history/**"
-  - from: ../../prompts
+  - from: ../../packages/echo-runtime/prompts
     to: prompts
-  - from: ../../protocols
+  - from: ../../packages/echo-runtime/protocols
     to: protocols
-  - from: ../../resources
-    to: resources
-    filter:
-      - "**/*"
-  - from: ../../.echo/plugins
-    to: .echo/plugins
-    filter:
-      - "**/*"
-  - from: ../../skills.lock.json
-    to: skills.lock.json
 
 # 目标平台
 mac:
