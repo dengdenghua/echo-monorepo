@@ -34,6 +34,10 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse
 
+from appliance.agent_api.resource_identity import (
+    parse_appliance_file_resource_id,
+    photo_library_id,
+)
 from appliance.approval import (
     HighRiskApprovalService,
     consume_request_approval,
@@ -58,10 +62,6 @@ from appliance.files.manager import (
     UploadTooLarge,
 )
 from appliance.security import ApplianceAuthenticator, resolve_authenticator
-from echo_runtime.resource_identity import (
-    parse_appliance_file_resource_id,
-    photo_library_id,
-)
 
 
 class _MkdirBody(BaseModel):

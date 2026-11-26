@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from echo_runtime.resource_identity import appliance_file_resource_id
+from appliance.agent_api.resource_identity import appliance_file_resource_id
 
 TRASH_DIRNAME = ".echo-trash"
 _MANIFEST = "manifest.json"

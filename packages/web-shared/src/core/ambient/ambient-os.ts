@@ -1,5 +1,6 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { apiClient } from "@/core/api/api-client";
 import { currentActorId } from "@/core/auth/api";
 import {
   actorScopedStorageKey,
@@ -21,6 +22,44 @@ const SURROGATE_HANDLES_KEY = "echo:sentinel-surrogate-handles:v1";
 const HANDOFF_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_HANDOFFS = 8;
 const MAX_TV_THREADS = 120;
+const AMBIENT_API_BASE = "/api/appliance/ambient";
+
+interface RemoteAmbientState {
+  tvVisibleThreads?: unknown;
+  handoffs?: unknown;
+  surrogateHandles?: unknown;
+}
+
+const hydratedActors = new Set<string>();
+const hydratingActors = new Map<string, Promise<void>>();
+
+function isVitestWithoutMockFetch(): boolean {
+  const isVitest =
+    typeof process !== "undefined" &&
+    typeof process.env === "object" &&
+    Boolean(process.env.VITEST);
+  if (!isVitest) return false;
+  const currentFetch = globalThis.fetch as (((...args: never[]) => unknown) & { mock?: unknown }) | undefined;
+  return !(currentFetch && typeof currentFetch === "function" && currentFetch.mock);
+}
+
+function canSyncRemoteAmbient(force = false): boolean {
+  if (typeof window === "undefined" || typeof fetch !== "function") return false;
+  if (!force && isVitestWithoutMockFetch()) return false;
+  return true;
+}
+
+function fireAndForgetAmbientSync(task: () => Promise<unknown>): void {
+  if (!canSyncRemoteAmbient(false)) return;
+  void task().catch(() => {
+    // Offline / unauthenticated mode: localStorage stays authoritative until reconnect.
+  });
+}
+
+export function resetAmbientHydrationStateForTest(): void {
+  hydratedActors.clear();
+  hydratingActors.clear();
+}
 
 function notifyAmbientChanged(): void {
   if (typeof window === "undefined") return;
@@ -134,6 +173,9 @@ export function registerTVVisibleThread(
   const current = readTVVisibleThreadList(actor);
   if (current.includes(trimmed)) return;
   writeTVVisibleThreadList([...current, trimmed], actor);
+  fireAndForgetAmbientSync(() =>
+    apiClient.put(`${AMBIENT_API_BASE}/tv-threads/${encodeURIComponent(trimmed)}`, {}),
+  );
 }
 
 export function unregisterTVVisibleThread(
@@ -148,6 +190,9 @@ export function unregisterTVVisibleThread(
     current.filter((id) => id !== trimmed),
     actor,
   );
+  fireAndForgetAmbientSync(() =>
+    apiClient.delete(`${AMBIENT_API_BASE}/tv-threads/${encodeURIComponent(trimmed)}`),
+  );
 }
 
 export function isThreadVisibleOnTV(
@@ -161,6 +206,9 @@ export function isThreadVisibleOnTV(
 export function useTVVisibleThreads(
   actor = currentActorId(),
 ): ReadonlySet<string> {
+  useEffect(() => {
+    void ensureAmbientOSHydrated(actor);
+  }, [actor]);
   const snapshot = useSyncExternalStore(
     subscribeAmbient,
     () => JSON.stringify(readTVVisibleThreadList(actor)),
@@ -248,6 +296,15 @@ export function pushCrossScreenHandoff(
       ),
   );
   writeAllHandoffs([entry, ...existing], actor);
+  fireAndForgetAmbientSync(() =>
+    apiClient.post(`${AMBIENT_API_BASE}/handoffs`, {
+      direction: entry.direction,
+      threadId: entry.threadId,
+      title: entry.title,
+      summary: entry.summary,
+      prompt: entry.prompt,
+    }),
+  );
   return entry;
 }
 
@@ -259,12 +316,18 @@ export function dismissCrossScreenHandoff(
   const next = existing.filter((item) => item.id !== id);
   if (next.length === existing.length) return;
   writeAllHandoffs(next, actor);
+  fireAndForgetAmbientSync(() =>
+    apiClient.delete(`${AMBIENT_API_BASE}/handoffs/${encodeURIComponent(id)}`),
+  );
 }
 
 export function useCrossScreenHandoffs(
   direction: CrossScreenDirection,
   actor = currentActorId(),
 ): CrossScreenHandoff[] {
+  useEffect(() => {
+    void ensureAmbientOSHydrated(actor);
+  }, [actor]);
   const snapshot = useSyncExternalStore(
     subscribeAmbient,
     () =>
@@ -471,6 +534,13 @@ export function registerSurrogateHandle(
       JSON.stringify([created, ...current].slice(0, 24)),
     );
     notifyAmbientChanged();
+    fireAndForgetAmbientSync(() =>
+      apiClient.post(`${AMBIENT_API_BASE}/surrogate-handles`, {
+        slugOrHandle: created.handle,
+        label: created.label,
+        domainScope: created.domainScope,
+      }),
+    );
   }
   return created;
 }
@@ -487,11 +557,17 @@ export function removeSurrogateHandle(
     JSON.stringify(next),
   );
   notifyAmbientChanged();
+  fireAndForgetAmbientSync(() =>
+    apiClient.delete(`${AMBIENT_API_BASE}/surrogate-handles/${encodeURIComponent(id)}`),
+  );
 }
 
 export function useSurrogateHandles(
   actor = currentActorId(),
 ): SurrogateCredentialHandle[] {
+  useEffect(() => {
+    void ensureAmbientOSHydrated(actor);
+  }, [actor]);
   const snapshot = useSyncExternalStore(
     subscribeAmbient,
     () => JSON.stringify(readSurrogateHandles(actor)),
@@ -501,6 +577,102 @@ export function useSurrogateHandles(
     () => JSON.parse(snapshot) as SurrogateCredentialHandle[],
     [snapshot],
   );
+}
+
+export async function hydrateAmbientOSState(
+  actor = currentActorId(),
+): Promise<void> {
+  if (!canSyncRemoteAmbient(true)) return;
+  try {
+    const remote = await apiClient.get<RemoteAmbientState>(
+      `${AMBIENT_API_BASE}/state`,
+    );
+    if (!remote || typeof remote !== "object") return;
+    if (Array.isArray(remote.tvVisibleThreads)) {
+      const mergedThreads = [
+        ...readTVVisibleThreadList(actor),
+        ...remote.tvVisibleThreads.filter(
+          (id): id is string => typeof id === "string" && id.trim().length > 0,
+        ),
+      ];
+      writeTVVisibleThreadList(mergedThreads, actor);
+    }
+    if (Array.isArray(remote.handoffs)) {
+      const now = Date.now();
+      const validRemote = remote.handoffs.filter(
+        (item): item is CrossScreenHandoff => {
+          if (!item || typeof item !== "object") return false;
+          const c = item as Partial<CrossScreenHandoff>;
+          return (
+            typeof c.id === "string" &&
+            (c.direction === "desktop-to-tv" ||
+              c.direction === "tv-to-desktop") &&
+            typeof c.title === "string" &&
+            typeof c.createdAt === "number" &&
+            now - c.createdAt <= HANDOFF_TTL_MS
+          );
+        },
+      );
+      const local = readAllHandoffs(actor);
+      const byId = new Map<string, CrossScreenHandoff>();
+      for (const entry of [...validRemote, ...local]) {
+        if (!byId.has(entry.id)) {
+          byId.set(entry.id, entry);
+        }
+      }
+      const merged = Array.from(byId.values()).sort(
+        (a, b) => b.createdAt - a.createdAt,
+      );
+      writeAllHandoffs(merged, actor);
+    }
+    if (Array.isArray(remote.surrogateHandles)) {
+      const validHandles = remote.surrogateHandles.filter(
+        (item): item is SurrogateCredentialHandle => {
+          if (!item || typeof item !== "object") return false;
+          const c = item as Partial<SurrogateCredentialHandle>;
+          return (
+            typeof c.id === "string" &&
+            typeof c.handle === "string" &&
+            normalizeSurrogateHandle(c.handle) === c.handle &&
+            typeof c.label === "string" &&
+            typeof c.domainScope === "string"
+          );
+        },
+      );
+      const localHandles = readSurrogateHandles(actor);
+      const byHandle = new Map<string, SurrogateCredentialHandle>();
+      for (const h of [...validHandles, ...localHandles]) {
+        if (!byHandle.has(h.handle)) {
+          byHandle.set(h.handle, h);
+        }
+      }
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(
+          actorScopedStorageKey(SURROGATE_HANDLES_KEY, actor),
+          JSON.stringify(Array.from(byHandle.values()).slice(0, 24)),
+        );
+        notifyAmbientChanged();
+      }
+    }
+    hydratedActors.add(actor);
+  } catch {
+    // Offline or unauthenticated sessions keep local state without throwing.
+  }
+}
+
+export function ensureAmbientOSHydrated(
+  actor = currentActorId(),
+): Promise<void> {
+  if (!canSyncRemoteAmbient(false) || hydratedActors.has(actor)) {
+    return Promise.resolve();
+  }
+  const existing = hydratingActors.get(actor);
+  if (existing) return existing;
+  const pending = hydrateAmbientOSState(actor).finally(() => {
+    hydratingActors.delete(actor);
+  });
+  hydratingActors.set(actor, pending);
+  return pending;
 }
 
 // ───────────────────── 6. OSTA HMAF 双轨执行路由判定（协议直连优先，GUI 触手兜底） ─────────────────────

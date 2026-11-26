@@ -215,6 +215,43 @@ _DOMAINS: dict[str, tuple[_Symbol, ...]] = {
             "desktop_file_manager",
         ),
     ),
+    "resource_identity": (
+        _Symbol(
+            "PhotoAssetReference",
+            "runtime.platform.resource_identity",
+            "PhotoAssetReference",
+        ),
+        _Symbol(
+            "appliance_file_resource_id",
+            "runtime.platform.resource_identity",
+            "appliance_file_resource_id",
+        ),
+        _Symbol(
+            "parse_appliance_file_resource_id",
+            "runtime.platform.resource_identity",
+            "parse_appliance_file_resource_id",
+        ),
+        _Symbol(
+            "photo_asset_reference",
+            "runtime.platform.resource_identity",
+            "photo_asset_reference",
+        ),
+        _Symbol(
+            "photo_library_id",
+            "runtime.platform.resource_identity",
+            "photo_library_id",
+        ),
+        _Symbol(
+            "photo_source",
+            "runtime.platform.resource_identity",
+            "photo_source",
+        ),
+        _Symbol(
+            "workspace_file_resource_id",
+            "runtime.platform.resource_identity",
+            "workspace_file_resource_id",
+        ),
+    ),
 }
 ALL_AGENT_API_DOMAINS = tuple(_DOMAINS)
 
@@ -223,7 +260,15 @@ DEFAULT_REQUIRED_DOMAINS = (
     "audit",
     "tasks",
 )
-DEFAULT_OPTIONAL_DOMAINS = ("catalog", "devices", "skills", "images", "capabilities", "documents")
+DEFAULT_OPTIONAL_DOMAINS = (
+    "catalog",
+    "devices",
+    "skills",
+    "images",
+    "capabilities",
+    "documents",
+    "resource_identity",
+)
 
 
 class AgentApiIncompatibleError(RuntimeError):

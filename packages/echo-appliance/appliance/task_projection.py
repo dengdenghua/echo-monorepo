@@ -19,6 +19,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from appliance.agent_api.resource_identity import workspace_file_resource_id
 from appliance.agent_api.tasks import (
     TaskLeaseConflict,
     approval_block_reason,
@@ -33,7 +34,6 @@ from appliance.task_file_changes import (
     AGENT_FILE_TASK_KINDS,
     register_task_file_changes_routes,
 )
-from echo_runtime.resource_identity import workspace_file_resource_id
 
 TASK_PROJECTION_SCHEMA = "echo.task_projection.v1"
 _ACTIVE = {"pending", "running", "verifying", "repairing"}

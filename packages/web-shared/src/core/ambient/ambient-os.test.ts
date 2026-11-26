@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   analyzeTaskSentinel,
@@ -7,6 +7,7 @@ import {
   cleanFactDisplayContent,
   dismissCrossScreenHandoff,
   FAMILY_SHARED_CATEGORY,
+  hydrateAmbientOSState,
   isFamilySharedFact,
   isThreadVisibleOnTV,
   normalizeSurrogateHandle,
@@ -15,6 +16,7 @@ import {
   registerSurrogateHandle,
   registerTVVisibleThread,
   removeSurrogateHandle,
+  resetAmbientHydrationStateForTest,
   resolveExecutionTrack,
   unregisterTVVisibleThread,
 } from "./ambient-os";
@@ -23,6 +25,8 @@ import type { MemoryFact } from "@/core/memory/types";
 describe("ambient-os shared AI OS × Home OS contracts", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetAmbientHydrationStateForTest();
+    vi.restoreAllMocks();
   });
 
   it("enforces fail-closed dual-tier memory scope so private facts never leak to TV", () => {
@@ -179,5 +183,49 @@ describe("ambient-os shared AI OS × Home OS contracts", () => {
     ).toMatchObject({
       track: "sandbox-web",
     });
+  });
+
+  it("hydrates remote Ambient OS state and writes mutations through non-blockingly", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          tvVisibleThreads: ["remote-tv-thread"],
+          handoffs: [
+            {
+              id: "remote-h-1",
+              direction: "desktop-to-tv",
+              threadId: "remote-tv-thread",
+              title: "远端客厅接力",
+              createdAt: Date.now(),
+            },
+          ],
+          surrogateHandles: [
+            {
+              id: "cred-r-1",
+              handle: "cred://remote_nas",
+              label: "远端 NAS",
+              domainScope: "192.168.1.20",
+              createdAt: Date.now(),
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await hydrateAmbientOSState("admin");
+    expect(isThreadVisibleOnTV("remote-tv-thread", "admin")).toBe(true);
+    expect(readSurrogateHandles("admin").map((h) => h.handle)).toContain(
+      "cred://remote_nas",
+    );
+
+    registerTVVisibleThread("local-tv-2", "admin");
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/appliance/ambient/tv-threads/local-tv-2"),
+      expect.objectContaining({ method: "PUT" }),
+    );
+    vi.unstubAllGlobals();
   });
 });

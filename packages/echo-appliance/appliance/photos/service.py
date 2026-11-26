@@ -29,17 +29,17 @@ from appliance.agent_api.images import (
     load_agent_image_index_module,
     search_agent_image_index,
 )
+from appliance.agent_api.resource_identity import (
+    PhotoAssetReference,
+    photo_asset_reference,
+    photo_library_id,
+    photo_source,
+)
 from appliance.photos.job_store import PhotoJobStore, idle_job
 from appliance.photos.safe_file import (
     is_link_or_reparse,
     open_safe_photo,
     safe_file_access_available,
-)
-from echo_runtime.resource_identity import (
-    PhotoAssetReference,
-    photo_asset_reference,
-    photo_library_id,
-    photo_source,
 )
 
 PHOTO_INDEX_SCHEMA = "echo.photos.index-plan.v1"

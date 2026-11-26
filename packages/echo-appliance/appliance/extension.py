@@ -589,6 +589,7 @@ def register_app(app: Any, context: Any) -> None:
         _alog.warning("Cinema engine not mounted: %s", cinema_exc)
 
     tv_os_mounted = False
+    tv_os_service = None
     try:
         from appliance.tv_os import TVOSService, create_tv_os_router
 
@@ -603,6 +604,20 @@ def register_app(app: Any, context: Any) -> None:
         tv_os_mounted = True
     except OSError as tv_exc:
         _alog.warning("TV OS engine not mounted: %s", tv_exc)
+
+    from appliance.ambient_os import AmbientOSStore, create_ambient_os_router
+
+    ambient_store = AmbientOSStore(data_dir)
+    app.state.echo_ambient_os_store = ambient_store
+    app.include_router(
+        create_ambient_os_router(
+            store=ambient_store,
+            authenticator=authenticator,
+            publish_tv_event=(
+                tv_os_service._publish_event if tv_os_mounted and tv_os_service is not None else None
+            ),
+        )
+    )
 
     # One contract spans the current OMV provider and future native Echo
     # storage provider. Only advertise file capabilities when their concrete

@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from appliance.agent_api import contract, tasks
 
 
@@ -24,7 +23,12 @@ def test_only_compatibility_boundary_imports_agent_runtime() -> None:
             elif isinstance(node, ast.Import):
                 modules.extend(alias.name for alias in node.names)
             for module in modules:
-                if module == "runtime" or module.startswith("runtime."):
+                if (
+                    module == "runtime"
+                    or module.startswith("runtime.")
+                    or module == "echo_runtime"
+                    or module.startswith("echo_runtime.")
+                ):
                     violations.append(f"{path}:{node.lineno}:{module}")
 
     assert violations == []
