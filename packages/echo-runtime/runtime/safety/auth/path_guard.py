@@ -55,6 +55,49 @@ _DOS_DEVICE_NAMES = frozenset(
 )
 
 
+def normalize_windows_path_str(raw: str) -> str:
+    """Strip Windows Win32 extended/device prefixes while preserving UNC servers."""
+    if sys.platform != "win32" and os.name != "nt":
+        return raw
+    text = raw
+    upper = text.upper()
+    if upper.startswith(("\\\\?\\UNC\\", "//?/UNC/", "\\??\\UNC\\")):
+        return "\\\\" + text[8:]
+    if upper.startswith(("\\\\?\\", "//?/", "\\??\\")):
+        return text[4:]
+    return text
+
+
+def windows_ntfs_ads_violation(raw: str) -> str | None:
+    """Detect NTFS Alternate Data Streams (e.g. ``.env::$DATA``, ``foo:bar``)."""
+    if sys.platform != "win32" and os.name != "nt":
+        return None
+    text = normalize_windows_path_str(raw)
+    slash_norm = text.replace("\\", "/")
+    if len(slash_norm) >= 2 and slash_norm[1] == ":" and slash_norm[0].isalpha():
+        remainder = slash_norm[2:]
+    elif slash_norm.startswith("//"):
+        parts = [p for p in slash_norm.lstrip("/").split("/", 2)]
+        remainder = parts[2] if len(parts) > 2 else ""
+    else:
+        remainder = slash_norm
+    for segment in remainder.split("/"):
+        if ":" in segment:
+            return "ntfs_alternate_data_stream"
+    return None
+
+
+def resolve_canonical_path(raw: str | Path) -> Path:
+    """Resolve ``raw`` and normalize Windows extended-length prefixes."""
+    cleaned = normalize_windows_path_str(str(raw))
+    resolved = Path(cleaned).resolve(strict=False)
+    if sys.platform == "win32" or os.name == "nt":
+        normalized = normalize_windows_path_str(str(resolved))
+        if normalized != str(resolved):
+            return Path(normalized)
+    return resolved
+
+
 @dataclass(frozen=True)
 class PathVerdict:
     allow: bool

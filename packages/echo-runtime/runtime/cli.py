@@ -139,6 +139,11 @@ def _main(argv: list[str] | None = None) -> int:
             return list_code_sessions(args)
         return run_code_command(args, color=color)
 
+    if args.command == "acp":
+        from runtime.cli_acp import run_acp_command
+
+        return run_acp_command(args)
+
     if args.command == "mcp":
         from runtime.cli_mcp import run_mcp_command
 

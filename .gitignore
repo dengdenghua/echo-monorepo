@@ -45,3 +45,7 @@ extras/desktop/build/
 
 # TypeScript incremental build caches
 *.tsbuildinfo
+**/tsconfig.tsbuildinfo
+
+# Runtime lock artifacts
+..scores.jsonl.transaction.lock

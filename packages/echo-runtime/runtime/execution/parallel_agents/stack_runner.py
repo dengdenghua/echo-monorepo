@@ -36,6 +36,7 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
             "opencode_server",
             "codex_app_server",
             "codebuddy_cli",
+            "custom_acp",
             "native",
             "echo",
         }:
@@ -44,6 +45,8 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
     bound = current_execution_request()
     if bound is not None and bound.task.execution_engine == "codebuddy":
         return "codebuddy_cli"
+    if bound is not None and bound.task.execution_engine == "acp":
+        return "custom_acp"
     session = current_session()
     if (
         bound is not None
@@ -51,6 +54,12 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
         and session.metadata.get("_parent_execution_engine") == "codebuddy"
     ):
         return "codebuddy_cli"
+    if (
+        bound is not None
+        and session is not None
+        and session.metadata.get("_parent_execution_engine") == "acp"
+    ):
+        return "custom_acp"
     execution = getattr(getattr(stack, "config", None), "execution", None)
     # Legacy embedded hosts have no AgentConfig. Standard application stacks
     # consume the validated default from ExecutionConfig.
@@ -63,6 +72,8 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
 def _external_role_runner(backend):
     if backend == "codebuddy_cli":
         from runtime.execution.codebuddy_roles import run_role_sync
+    elif backend == "custom_acp":
+        from runtime.execution.acp_custom_roles import run_role_sync
     else:
         from runtime.execution.opencode_roles import run_role_sync
     return run_role_sync
