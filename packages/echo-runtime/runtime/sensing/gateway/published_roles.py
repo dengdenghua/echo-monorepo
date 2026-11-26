@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 
 from runtime.platform.io import atomic_write_json
+from runtime.platform.ui.lifespan import register_shutdown
 
 
 def mount_published_roles(app, *, data_dir: Path, **auth):
@@ -41,7 +42,7 @@ def mount_published_roles(app, *, data_dir: Path, **auth):
             **auth,
         )
         app.mount(prefix, child)
-        app.router.add_event_handler("shutdown", handler.aclose)
+        register_shutdown(app, handler.aclose)
         entry = {"role_id": role_id, "name": name, "url": base + prefix}
         published[role_id] = entry
         return entry

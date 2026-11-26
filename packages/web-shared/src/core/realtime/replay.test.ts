@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 import {
   emptyConversation,
@@ -31,10 +32,7 @@ import {
 
 // Vitest runs from the frontend root; jsdom rewrites import.meta.url to an
 // http URL, so resolve fixtures from the working directory instead.
-const FIXTURE_DIR = join(
-  process.cwd(),
-  "src/core/realtime/__fixtures__",
-);
+const FIXTURE_DIR = resolveFrontendSource("src/core/realtime/__fixtures__");
 
 function loadGoldenEvents(): SequencedLoggedEvent[] {
   return readFileSync(join(FIXTURE_DIR, "replay-golden.events.jsonl"), "utf8")

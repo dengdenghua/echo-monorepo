@@ -9,6 +9,7 @@ from runtime.projectos.patrol_service import record_daily_patrol
 from runtime.projectos.store import ProjectStore
 
 from ._app_background import stop_on_shutdown
+from .lifespan import register_startup
 
 
 def mount_project_patrol(app: Any, store: ProjectStore) -> None:
@@ -22,4 +23,4 @@ def mount_project_patrol(app: Any, store: ProjectStore) -> None:
     )
     app.state.project_patrol_runner = runner
     stop_on_shutdown(app, "project-daily-patrol", runner.stop)
-    app.router.add_event_handler("startup", runner.start)
+    register_startup(app, runner.start)

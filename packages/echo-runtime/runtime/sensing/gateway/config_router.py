@@ -727,8 +727,10 @@ def create_config_router(
         path.with_name(path.stem + ".team-connections.db"), apply_team_catalog
     )
     mount_team_control(router, _require_admin, team_connections)
-    router.add_event_handler("startup", team_connections.start_worker)
-    router.add_event_handler("shutdown", team_connections.stop_worker)
+    from runtime.platform.ui.lifespan import register_shutdown, register_startup
+
+    register_startup(router, team_connections.start_worker)
+    register_shutdown(router, team_connections.stop_worker)
 
     return ConfigRouter(
         router=router,

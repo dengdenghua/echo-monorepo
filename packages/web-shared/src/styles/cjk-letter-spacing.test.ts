@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource, resolveFrontendSrcRoots } from "@/test/resolve-source";
 
 /**
  * BRAND.md: Chinese (and Japanese/Korean) text is never letter-spaced; only
@@ -9,8 +10,11 @@ import { describe, expect, it } from "vitest";
  * neutralised by one rule in globals.css; hand-written stylesheets may track
  * only selectors whose text is always Latin.
  */
-const SRC = join(process.cwd(), "src");
-const globals = readFileSync(join(SRC, "styles/globals.css"), "utf8");
+const SRC_ROOTS = resolveFrontendSrcRoots();
+const globals = readFileSync(
+  resolveFrontendSource("src/styles/globals.css"),
+  "utf8",
+);
 
 /** Stylesheet rules allowed to track: their text never comes from a locale. */
 const LATIN_ONLY = new Set([
@@ -73,12 +77,14 @@ describe("CJK letter-spacing", () => {
   });
 
   it("tracks hand-written stylesheet rules only where the text is Latin", () => {
-    const offenders = stylesheets(SRC).flatMap((path) => {
-      const file = relative(SRC, path).replace(/\\/g, "/");
-      return trackedSelectors(readFileSync(path, "utf8"))
-        .map((selector) => `${file} :: ${selector}`)
-        .filter((entry) => !LATIN_ONLY.has(entry));
-    });
+    const offenders = SRC_ROOTS.flatMap((srcRoot) =>
+      stylesheets(srcRoot).flatMap((path) => {
+        const file = relative(srcRoot, path).replace(/\\/g, "/");
+        return trackedSelectors(readFileSync(path, "utf8"))
+          .map((selector) => `${file} :: ${selector}`)
+          .filter((entry) => !LATIN_ONLY.has(entry));
+      }),
+    );
     expect(offenders).toEqual([]);
   });
 });

@@ -1,18 +1,18 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 const browserSource = readFileSync(
-  join(process.cwd(), "src/app/browser/page.tsx"),
+  resolveFrontendSource("src/app/browser/page.tsx"),
   "utf8",
 );
 const workspaceSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/layout.tsx"),
+  resolveFrontendSource("src/app/workspace/layout.tsx"),
   "utf8",
 );
 const stylesSource = readFileSync(
-  join(process.cwd(), "src/styles/globals.css"),
+  resolveFrontendSource("src/styles/globals.css"),
   "utf8",
 );
 

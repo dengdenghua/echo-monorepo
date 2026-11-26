@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 const source = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/plugin-node-frame.tsx"),
+  resolveFrontendSource("src/app/workspace/design/plugin-node-frame.tsx"),
   "utf8",
 );
 

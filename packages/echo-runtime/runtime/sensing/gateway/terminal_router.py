@@ -417,9 +417,11 @@ def mount_terminal_routes(
         _logger.warning("fastapi not available, terminal WebSocket disabled")
         return
 
+    from runtime.platform.ui.lifespan import register_shutdown, register_startup
+
     # Enforce the idle TTL on a cadence, not only when a new client connects.
-    app.router.add_event_handler("startup", _start_reaper)
-    app.router.add_event_handler("shutdown", _stop_reaper)
+    register_startup(app, _start_reaper)
+    register_shutdown(app, _stop_reaper)
 
     # The handshake goes through the shared gate: Origin, then the HTTP
     # session/token check, then the operator role. A refused client is closed

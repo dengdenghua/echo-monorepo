@@ -14,6 +14,7 @@ from typing import Any
 from runtime.execution.model_services import native_model_services
 
 from ._app_context import AppContext
+from .lifespan import register_shutdown, register_startup
 
 
 def mount_collaboration(
@@ -196,8 +197,8 @@ def mount_collaboration(
                 finally:
                     set_active_coordinator(None)
 
-            app.router.add_event_handler("startup", _start_tentacle_bridge)
-            app.router.add_event_handler("shutdown", _stop_tentacle_bridge)
+            register_startup(app, _start_tentacle_bridge)
+            register_shutdown(app, _stop_tentacle_bridge)
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).warning(
                 "tentacle bridge unavailable (missing deps?); phones can't join the team",

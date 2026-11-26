@@ -424,6 +424,7 @@ class ParentProcessLimits:
             try:
                 self.attach(proc)
                 covered = True
+            # best-effort: fall through to secondary process limit check
             except (OSError, DocumentProcessLimitError):
                 pass
         try:

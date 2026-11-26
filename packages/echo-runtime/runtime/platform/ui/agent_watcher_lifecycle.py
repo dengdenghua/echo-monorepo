@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .lifespan import register_shutdown, register_startup
+
 _log = logging.getLogger(__name__)
 
 
@@ -42,8 +44,8 @@ def register_agent_watcher_lifecycle(app: Any, *, registry: Any, runtime: Any) -
         except (AttributeError, RuntimeError, OSError) as exc:
             _log.warning("agent watcher failed to stop cleanly (%s)", exc)
 
-    app.router.add_event_handler("startup", start)
-    app.router.add_event_handler("shutdown", stop)
+    register_startup(app, start)
+    register_shutdown(app, stop)
 
 
 __all__ = ["register_agent_watcher_lifecycle"]

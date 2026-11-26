@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.ui.lifespan import register_shutdown
+
 
 def mount_a2a_server(
     app: Any,
@@ -217,7 +219,7 @@ def mount_a2a_server(
         ),
         rest_routes=rest_routes,
     )
-    app.router.add_event_handler("shutdown", handler.aclose)
+    register_shutdown(app, handler.aclose)
     app.state.a2a_server_handler = handler
     app.state.a2a_server_task_store = store
     if not public_prefix:

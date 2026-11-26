@@ -202,7 +202,7 @@ def extract_document_isolated(
             try:
                 received.put(value, timeout=0.05)
                 return
-            except queue.Full:
+            except queue.Full:  # expected: bounded queue already holds a result
                 pass
 
     def reader():

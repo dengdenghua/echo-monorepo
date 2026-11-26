@@ -2,6 +2,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import {
+  resolveFrontendSource,
+  resolveFrontendSrcRoots,
+} from "@/test/resolve-source";
 
 /**
  * Accessibility + theme-layering gates.
@@ -17,14 +21,16 @@ import { describe, expect, it } from "vitest";
  * debt that is too large to clear in one pass: the only legal direction is
  * down, so any new violation turns CI red.
  */
-const root = process.cwd();
 // Normalize line endings so multi-line selectors match on CRLF checkouts too.
 const readCss = (path: string) =>
-  readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n");
+  readFileSync(resolveFrontendSource(path), "utf8").replace(/\r\n/g, "\n");
 const globalsCss = readCss("src/styles/globals.css");
 const echoTokensCss = readCss("src/styles/echo-tokens.css");
-const loginCss = readFileSync(join(root, "src/app/login/login.css"), "utf8");
-const indexHtml = readFileSync(join(root, "index.html"), "utf8");
+const loginCss = readFileSync(
+  resolveFrontendSource("src/app/login/login.css"),
+  "utf8",
+);
+const indexHtml = readFileSync(resolveFrontendSource("index.html"), "utf8");
 
 type Rgb = [number, number, number];
 
@@ -248,7 +254,6 @@ describe("contrast debt ratchet", () => {
   // openapi types, four locale bundles, design canvas); a cold page cache
   // can push it past the 15 s default, so allow for disk, not logic.
   it("never adds another sub-AA muted-foreground opacity modifier", () => {
-    const srcDir = join(root, "src");
     const re = /text-muted-foreground\/(?:[0-7]\d|\d)\b/g;
     let total = 0;
     function scanDir(dir: string) {
@@ -263,7 +268,7 @@ describe("contrast debt ratchet", () => {
         }
       }
     }
-    scanDir(srcDir);
+    for (const srcDir of resolveFrontendSrcRoots()) scanDir(srcDir);
     expect(total).toBeLessThanOrEqual(BASELINE_MUTED_OPACITY_BELOW_80);
   }, 120_000);
 });
@@ -274,7 +279,6 @@ describe("type size floor", () => {
   // and the whole micro ladder resolves to the 12px ECHO floor since
   // 2026-10-13. Nothing in src/ may go below 10px again.
   it("never sets text smaller than 10px", () => {
-    const srcDir = join(root, "src");
     // text-[Npx] with N < 10 (decimals allowed), or the 8/9px tokens.
     const re = /\btext-\[(?:[0-9](?:\.\d+)?|\.\d+)px\]|\btext-[23]xs\b/g;
     const hits: string[] = [];
@@ -288,7 +292,7 @@ describe("type size floor", () => {
         }
       }
     }
-    scanDir(srcDir);
+    for (const srcDir of resolveFrontendSrcRoots()) scanDir(srcDir);
     expect(hits).toEqual([]);
   }, 120_000);
 
@@ -298,7 +302,6 @@ describe("type size floor", () => {
   // uses text-xs or larger; this ratchet only goes down.
   const BASELINE_10_11PX = 23;
   it("keeps 10–11px text to numerals, kbd hints and mono telemetry", () => {
-    const srcDir = join(root, "src");
     const re = /\btext-\[(?:10|11)(?:\.\d+)?px\]/g;
     let total = 0;
     function scanDir(dir: string) {
@@ -310,7 +313,7 @@ describe("type size floor", () => {
         }
       }
     }
-    scanDir(srcDir);
+    for (const srcDir of resolveFrontendSrcRoots()) scanDir(srcDir);
     expect(total).toBeLessThanOrEqual(BASELINE_10_11PX);
   }, 120_000);
 });
@@ -336,10 +339,15 @@ describe("header icon hit area", () => {
   });
 
   it("keeps every header icon button on the shared hit-area class", () => {
-    expect(readFileSync(join(root, "src/components/workspace/header-action.tsx"), "utf8")).toContain("header-icon-hit-area");
+    expect(
+      readFileSync(
+        resolveFrontendSource("src/components/workspace/header-action.tsx"),
+        "utf8",
+      ),
+    ).toContain("header-icon-hit-area");
     const missing: string[] = [];
     for (const file of HEADER_BUTTON_FILES) {
-      const source = readFileSync(join(root, file), "utf8");
+      const source = readFileSync(resolveFrontendSource(file), "utf8");
       if (!source.includes("headerActionClass")) missing.push(file);
     }
     expect(
@@ -357,8 +365,7 @@ describe("session status glyph", () => {
   // tooltip and the popover. These assertions keep it from drifting back to a
   // dial, and keep the level out of the icon itself.
   const source = readFileSync(
-    join(
-      root,
+    resolveFrontendSource(
       "src/components/workspace/chat-input-box/context-usage-details.tsx",
     ),
     "utf8",
@@ -388,7 +395,7 @@ describe("session status glyph", () => {
 
   it("keeps the header button on the static glyph", () => {
     const menu = readFileSync(
-      join(root, "src/components/workspace/workspace-context-menu.tsx"),
+      resolveFrontendSource("src/components/workspace/workspace-context-menu.tsx"),
       "utf8",
     );
     expect(menu).toContain("SessionStatusGlyph");
@@ -413,7 +420,7 @@ describe("share affordance icon", () => {
     const missing: string[] = [];
     const stale: string[] = [];
     for (const file of SHARE_FILES) {
-      const source = readFileSync(join(root, file), "utf8");
+      const source = readFileSync(resolveFrontendSource(file), "utf8");
       const expected = file.endsWith("/share-menu.tsx") ? "Share2Icon" : SHARE_ICON;
       if (!source.includes(expected)) missing.push(file);
       // Match the import specifier and the JSX tag, not prose: the comment
@@ -434,7 +441,7 @@ describe("share affordance icon", () => {
 
   it("keeps the 44px target on the header share button", () => {
     const source = readFileSync(
-      join(root, "src/components/workspace/share-menu.tsx"),
+      resolveFrontendSource("src/components/workspace/share-menu.tsx"),
       "utf8",
     );
     expect(source).toContain("headerActionClass");
@@ -448,8 +455,7 @@ describe("context meter segments", () => {
   // track" defect the header dial had. The rows below the bar carry the exact
   // counts, so a sliver is allowed to round away.
   const source = readFileSync(
-    join(
-      root,
+    resolveFrontendSource(
       "src/components/workspace/chat-input-box/context-usage-details.tsx",
     ),
     "utf8",

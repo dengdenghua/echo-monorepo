@@ -21,6 +21,7 @@ from runtime.cli_serve_tasks import (  # noqa: F401 — re-exported for tests an
     register_memory_distill_task,
     register_reflection_tasks,
 )
+from runtime.platform.ui.lifespan import register_shutdown, register_startup
 
 
 def _yellow(enabled: bool, text: str) -> str:
@@ -610,13 +611,13 @@ def run_serve(
         # Uvicorn drives this hook on normal SIGTERM. The CLI finally block
         # invokes it again (idempotently) for startup failures/test runners that
         # return without entering ASGI lifespan.
-        app.router.add_event_handler("shutdown", _shutdown_cron)
+        register_shutdown(app, _shutdown_cron)
     if channel_manager is not None:
         # Credential-backed polling and socket channels must share the ASGI
         # service lifecycle.  This also makes hot credential replacement safe:
         # ChannelManager.register() starts newly-added transports once active.
-        app.router.add_event_handler("startup", channel_manager.start_all)
-        app.router.add_event_handler("shutdown", channel_manager.stop_all)
+        register_startup(app, channel_manager.start_all)
+        register_shutdown(app, channel_manager.stop_all)
 
     # For a single-machine setup, let the regular ``echo serve`` path own
     # the optional File Agent service too.  This deliberately lives next to
@@ -632,7 +633,7 @@ def run_serve(
             storage_start = storage.maybe_start_storage()
             storage.start_storage_heartbeat()
         # Stop supervising (and reap our child) with the ASGI lifespan.
-        app.router.add_event_handler("shutdown", storage.shutdown_storage)
+        register_shutdown(app, storage.shutdown_storage)
         if storage_start in {"started", "already_running"}:
             print(c.dim("  local knowledge storage: ready (managed with this session)"))
         elif storage_start == "not_found":

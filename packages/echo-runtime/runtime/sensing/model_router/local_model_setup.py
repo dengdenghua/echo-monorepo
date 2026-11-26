@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 import struct
@@ -21,6 +22,7 @@ import httpx
 
 from runtime.safety.privacy import is_loopback_endpoint
 
+_log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _verified: dict[str, dict[str, Any]] = {}
 _TTL = 1200
@@ -131,7 +133,7 @@ def _check_memory_budget(connection: httpx.Client, row: dict) -> None:
         ):
             return
     except (httpx.HTTPError, ValueError, TypeError):
-        pass
+        _log.debug("local model /api/ps check failed", exc_info=True)
     raise ValueError("当前可用内存不足或无法估算，请释放资源后重新验证")
 
 
@@ -198,7 +200,7 @@ def verify_model(tag: str, *, base: str | None = None) -> dict[str, Any]:
                 if function.get("name") == "echo_check" and args == {"value": 7}:
                     tools_ok = True
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            pass
+            _log.debug("local model tool-use probe failed", exc_info=True)
         if "vision" in details.get("capabilities", []):
             try:
                 message = _chat(
@@ -214,7 +216,7 @@ def verify_model(tag: str, *, base: str | None = None) -> dict[str, Any]:
                 )
                 vision_ok = str(message.get("content", "")).strip().lower().strip(".! ") == "red"
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-                pass
+                _log.debug("local model vision probe failed", exc_info=True)
         # Catch a concurrent replacement/removal during the probes.
         if _model(model_catalog(connection), tag)["digest"] != row["digest"]:
             raise ValueError("验证期间模型版本发生变化，请重试")

@@ -153,7 +153,9 @@ def _probe_engine_entry(
             )
 
             ready = inspect_readiness(scope)
-            models = list(model_catalog()) if ready.get("available") else list(GEMINI_DEFAULT_MODELS)
+            models = (
+                list(model_catalog()) if ready.get("available") else list(GEMINI_DEFAULT_MODELS)
+            )
             base["available"] = bool(ready.get("available"))
             base["reason_code"] = ready.get("reason_code")
             base["reason"] = ready.get("reason")
@@ -243,6 +245,7 @@ def _resolve_disk_avatar_url(agent_id: str) -> str | None:
                     and (parsed.get("avatar") is None or parsed.get("avatar") is False)
                 ):
                     return None
+            # best-effort: fall through to extension probe when manifest icon is unreadable
             except (OSError, ValueError, TypeError):
                 pass
         for ext in ("png", "webp", "jpg", "jpeg", "svg"):
@@ -277,7 +280,9 @@ def build_role_catalog(
             caps.get("default_engine") or getattr(agent, "execution_engine", None) or "auto"
         ).strip()
         arms = getattr(agent, "arms", ()) or ()
-        tool_groups = [str(getattr(arm, "arm_id", "")) for arm in arms if getattr(arm, "arm_id", None)]
+        tool_groups = [
+            str(getattr(arm, "arm_id", "")) for arm in arms if getattr(arm, "arm_id", None)
+        ]
         avatar_url = f"/api/agents/{agent_id}/avatar"
         if include_visuals:
             with contextlib.suppress(Exception):

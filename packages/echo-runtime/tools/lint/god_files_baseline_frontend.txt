@@ -4,7 +4,6 @@
 
 apps/echo-ai-web/src/app/desktop/page.tsx	1215
 apps/echo-os-desktop/src/app/browser/page.tsx	1420
-apps/echo-os-desktop/src/app/desktop/page.tsx	3762
 apps/echo-os-desktop/src/app/tv/agent-panel.tsx	1066
 apps/echo-os-desktop/src/app/tv/cinema-sources-hub.tsx	2550
 apps/echo-os-desktop/src/app/tv/cinema-view.tsx	2410
@@ -29,7 +28,6 @@ apps/echo-os-desktop/src/appliance/local-database-content.tsx	3809
 apps/echo-os-desktop/src/appliance/macos-shell.test.tsx	1304
 apps/echo-os-desktop/src/appliance/macos-shell.tsx	2645
 apps/echo-os-desktop/src/appliance/omv-sharing-panel.test.tsx	1923
-apps/echo-os-desktop/src/appliance/omv-sharing-panel.tsx	4611
 apps/echo-os-desktop/src/appliance/omv.test.ts	1945
 apps/echo-os-desktop/src/appliance/omv.ts	2472
 apps/echo-os-desktop/src/appliance/photos-panel.test.tsx	2008
@@ -39,7 +37,6 @@ apps/echo-os-desktop/src/core/tv/cinema.ts	1279
 packages/web-shared/src/app/browser/page.tsx	1435
 packages/web-shared/src/app/workspace/computer/page.tsx	2746
 packages/web-shared/src/app/workspace/design/director-stage.tsx	1939
-packages/web-shared/src/app/workspace/design/page.tsx	7827
 packages/web-shared/src/app/workspace/narrative/page.tsx	1601
 packages/web-shared/src/app/workspace/realtime/[thread_id]/page.tsx	1877
 packages/web-shared/src/components/ai-elements/prompt-input.tsx	1488

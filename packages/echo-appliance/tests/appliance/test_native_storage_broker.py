@@ -10,7 +10,6 @@ import threading
 from pathlib import Path
 
 import pytest
-
 from appliance import native_storage
 from appliance.native_storage_broker import (
     APPLY_OPERATION_TARGETS,
@@ -510,6 +509,10 @@ def test_systemd_unit_is_unix_only_and_runs_the_broker_as_root() -> None:
     assert "ProtectKernelTunables=" not in unit
 
 
+@pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[2] / ".github/workflows/os-image.yml").exists(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
 def test_linux_peer_credential_contract_is_required_by_image_ci() -> None:
     root = Path(__file__).resolve().parents[2]
     workflow = (root / ".github/workflows/os-image.yml").read_text(encoding="utf-8")

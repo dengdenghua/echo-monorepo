@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
-const css = readFileSync(join(process.cwd(), "src/styles/globals.css"), "utf8");
+const css = readFileSync(resolveFrontendSource("src/styles/globals.css"), "utf8");
 
 describe("global appearance chrome rules", () => {
   it("keeps structural sidebar chrome hard-edged", () => {

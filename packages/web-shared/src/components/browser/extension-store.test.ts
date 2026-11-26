@@ -7,7 +7,7 @@ import zlib from "node:zlib";
 
 // The desktop shell's store installer (CommonJS, shipped with Electron).
 const store = createRequire(import.meta.url)(
-  "../../../electron/extension-store.cjs",
+  "../../../../electron-shared/extension-store.cjs",
 ) as {
   parseStoreInput(input: string): { store: string | null; id: string } | null;
   crxDownloadUrls(

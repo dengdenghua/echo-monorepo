@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from appliance import entrypoint
+from tests.appliance._paths import APPLIANCE_ROOT, FRONTEND_ROOT
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = APPLIANCE_ROOT
 
 
 @pytest.mark.parametrize(
@@ -71,12 +71,10 @@ def test_codex_prepare_cleans_external_staging_after_atomic_promotion():
 
 
 def test_local_dev_backend_loads_the_os_appliance_extension():
-    package = json.loads((REPO_ROOT / "frontend/package.json").read_text(encoding="utf-8"))
+    package = json.loads((FRONTEND_ROOT / "package.json").read_text(encoding="utf-8"))
     scripts = package["scripts"]
-    supervisor = (REPO_ROOT / "frontend/scripts/dev-with-agent.mjs").read_text(encoding="utf-8")
-    launcher = (REPO_ROOT / "frontend/scripts/dev-appliance-backend.mjs").read_text(
-        encoding="utf-8"
-    )
+    supervisor = (FRONTEND_ROOT / "scripts/dev-with-agent.mjs").read_text(encoding="utf-8")
+    launcher = (FRONTEND_ROOT / "scripts/dev-appliance-backend.mjs").read_text(encoding="utf-8")
 
     assert scripts["dev:backend"] == "node scripts/dev-appliance-backend.mjs"
     assert scripts["dev:with-agent"] == "pnpm build:workbenches && node scripts/dev-with-agent.mjs"

@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from runtime.platform.process.paths import app_paths, resources_root
+from runtime.platform.ui.lifespan import register_shutdown, register_startup
 
 _log = logging.getLogger(__name__)
 
@@ -178,8 +179,8 @@ def warm_on_startup(app: Any) -> None:
         for worker in workers:
             await asyncio.to_thread(worker.join, 5.0)
 
-    app.router.add_event_handler("startup", _start)
-    app.router.add_event_handler("shutdown", _stop)
+    register_startup(app, _start)
+    register_shutdown(app, _stop)
 
 
 def public_skill_inventory(rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:

@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 const readSource = (path: string) =>
-  readFileSync(join(process.cwd(), path), "utf8");
+  readFileSync(resolveFrontendSource(path), "utf8");
 
 const routerSource = readSource("src/router.tsx");
 const browserSource = readSource("src/app/browser/page.tsx");

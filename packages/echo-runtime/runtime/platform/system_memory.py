@@ -45,7 +45,7 @@ def available_memory_gb() -> float | None:
         import psutil
 
         return max(0, int(psutil.virtual_memory().available)) / (1024**3)
-    except Exception:
+    except Exception:  # noqa: BLE001 — best-effort: fall back to OS memory probe
         pass
     try:
         if platform.system() == "Windows":
@@ -70,6 +70,7 @@ def available_memory_gb() -> float | None:
                         for k in ("Pages free", "Pages inactive", "Pages speculative")
                     )
                     return pages * int(page[1]) / (1024**3)
+    # best-effort: vm_stat unavailable on this host
     except (OSError, ValueError, IndexError, AttributeError, subprocess.SubprocessError):
         pass
     return None
@@ -87,7 +88,8 @@ def total_memory_gb() -> float:
         total = int(psutil.virtual_memory().total)
         if total > 0:
             return total / (1024**3)
-    except Exception:  # Optional dependency may be absent or unable to query the OS.
+    # best-effort: optional dependency may be absent or unable to query the OS
+    except Exception:  # noqa: BLE001 — optional OS memory dependency fallback
         pass
 
     try:
@@ -108,6 +110,7 @@ def total_memory_gb() -> float:
             for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
                 if line.startswith("MemTotal:"):
                     return max(0, int(line.split()[1])) / (1024**2)
+    # best-effort: /proc/meminfo unavailable on this host
     except (OSError, ValueError, IndexError, AttributeError, subprocess.SubprocessError):
         pass
     return 0.0

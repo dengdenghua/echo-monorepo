@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import type { ComponentProps } from "react";
 
 import { screen, within } from "@testing-library/react";
@@ -7,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 import { BrowserPreviewToolbar } from "./browser-preview-panel";
 
@@ -126,8 +126,7 @@ describe("BrowserPreviewToolbar", () => {
 
   it("keeps screenshot annotation contextual to the canvas", () => {
     const source = readFileSync(
-      resolve(
-        process.cwd(),
+      resolveFrontendSource(
         "src/components/workspace/browser-preview-panel.tsx",
       ),
       "utf8",

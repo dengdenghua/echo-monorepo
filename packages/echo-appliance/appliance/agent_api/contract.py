@@ -252,6 +252,11 @@ _DOMAINS: dict[str, tuple[_Symbol, ...]] = {
             "workspace_file_resource_id",
         ),
     ),
+    "lifespan": (
+        _Symbol("register_startup", "runtime.platform.ui.lifespan", "register_startup"),
+        _Symbol("register_shutdown", "runtime.platform.ui.lifespan", "register_shutdown"),
+        _Symbol("get_lifespan_registry", "runtime.platform.ui.lifespan", "get_lifespan_registry"),
+    ),
 }
 ALL_AGENT_API_DOMAINS = tuple(_DOMAINS)
 
@@ -268,6 +273,7 @@ DEFAULT_OPTIONAL_DOMAINS = (
     "capabilities",
     "documents",
     "resource_identity",
+    "lifespan",
 )
 
 

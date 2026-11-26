@@ -1,8 +1,10 @@
 """Activate and validate a confirmed Windows desktop target before input."""
+
 from __future__ import annotations
 
-from typing import Any
+import contextlib
 import time
+from typing import Any
 
 
 def _target_title_matches(target: dict[str, Any], hwnd: int, gui: Any) -> bool:
@@ -33,19 +35,20 @@ def window_target(hwnd: int) -> dict[str, Any]:
         raise ValueError("target window is no longer available")
     _, pid = win32process.GetWindowThreadProcessId(hwnd)
     return {
-        "kind": "desktop_window", "source": "computer",
-        "id": f"win32:{hwnd}:{pid}", "title": win32gui.GetWindowText(hwnd),
-        "app_id": str(pid), "app_name": win32gui.GetClassName(hwnd),
+        "kind": "desktop_window",
+        "source": "computer",
+        "id": f"win32:{hwnd}:{pid}",
+        "title": win32gui.GetWindowText(hwnd),
+        "app_id": str(pid),
+        "app_name": win32gui.GetClassName(hwnd),
         "frontmost": hwnd == win32gui.GetForegroundWindow(),
         "minimized": bool(win32gui.IsIconic(hwnd)),
     }
 
 
 def _foreground(hwnd: int, gui: Any, processes: Any) -> None:
-    try:
+    with contextlib.suppress(Exception):
         gui.SetForegroundWindow(hwnd)
-    except Exception:
-        pass
     if gui.GetForegroundWindow() == hwnd:
         return
     # Let the accessibility provider focus its own window. Joining another
@@ -65,7 +68,9 @@ def _foreground(hwnd: int, gui: Any, processes: Any) -> None:
         time.sleep(0.025)
 
 
-def activate_window_target(target: dict[str, Any], *, point: tuple[int, int] | None = None) -> dict[str, Any]:
+def activate_window_target(
+    target: dict[str, Any], *, point: tuple[int, int] | None = None
+) -> dict[str, Any]:
     try:
         import win32con
         import win32gui
@@ -98,16 +103,23 @@ def activate_window_target(target: dict[str, Any], *, point: tuple[int, int] | N
                 if hit_root == hwnd:
                     break
                 if time.monotonic() >= deadline:
-                    return {"error": "click point is not on the confirmed target window; observe again",
-                            "point": list(point), "target_hwnd": hwnd, "hit_hwnd": hit,
-                            "hit_root_hwnd": hit_root, "target_rect": list(win32gui.GetWindowRect(hwnd))}
+                    return {
+                        "error": "click point is not on the confirmed target window; observe again",
+                        "point": list(point),
+                        "target_hwnd": hwnd,
+                        "hit_hwnd": hit,
+                        "hit_root_hwnd": hit_root,
+                        "target_rect": list(win32gui.GetWindowRect(hwnd)),
+                    }
                 time.sleep(0.025)
             if win32gui.GetForegroundWindow() != hwnd:
                 return {"error": "target lost foreground focus before input; no input sent"}
         if not win32gui.IsWindow(hwnd) or win32process.GetWindowThreadProcessId(hwnd)[1] != pid:
             return {"error": "target window changed identity before input; no input sent"}
         if not _target_title_matches(target, hwnd, win32gui):
-            return {"error": "target window title changed during activation; observe again; no input sent"}
+            return {
+                "error": "target window title changed during activation; observe again; no input sent"
+            }
         return {"ok": True, "target_id": target["id"]}
     except Exception as exc:  # noqa: BLE001
         return {"error": f"window activation failed: {type(exc).__name__}: {exc}"}

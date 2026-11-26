@@ -65,7 +65,7 @@ class _InferenceProcessLease:
                 import fcntl
 
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
-        except (ImportError, OSError):
+        except (ImportError, OSError):  # best-effort: flock unlock before fd close
             pass
         finally:
             with contextlib.suppress(OSError):

@@ -21,6 +21,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from .lifespan import register_shutdown
+
 _LOG = logging.getLogger(__name__)
 
 STOP_TIMEOUT_SECONDS = 5.0
@@ -44,7 +46,7 @@ def stop_on_shutdown(
     if stops is None:
         stops = {}
         setattr(app.state, _STOPS_STATE_KEY, stops)
-        app.router.add_event_handler("shutdown", _shutdown_handler(stops))
+        register_shutdown(app, _shutdown_handler(stops))
     stops[name] = lambda: stop(timeout=timeout)
 
 

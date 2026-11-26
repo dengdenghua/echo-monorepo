@@ -27,6 +27,8 @@ import mimetypes
 from collections.abc import AsyncIterator
 from typing import Any
 
+from runtime.platform.ui.lifespan import register_shutdown, register_startup
+
 try:
     from fastapi import APIRouter, Depends, HTTPException, Query, Request
     from fastapi.responses import FileResponse
@@ -650,8 +652,8 @@ def create_capability_router(
         return refreshed
 
     catalog_refresh = ModelCatalogRefreshLoop(_refresh_model_provider_catalogs)
-    router.add_event_handler("startup", catalog_refresh.start)
-    router.add_event_handler("shutdown", catalog_refresh.close)
+    register_startup(router, catalog_refresh.start)
+    register_shutdown(router, catalog_refresh.close)
 
     return router
 

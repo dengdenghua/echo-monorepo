@@ -1,0 +1,397 @@
+import {
+  AppWindowIcon,
+  CpuIcon,
+  FolderIcon,
+  ListChecksIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
+import {
+  cn,
+} from "@/lib/utils";
+import {
+  Dock,
+  DockItem,
+} from "@/appliance/dock";
+import {
+  nativeWindowMatchesApp,
+} from "@/appliance/apps-native";
+import {
+  MacDockTrash,
+} from "@/appliance/mac-dock-trash";
+import {
+  EchoMark,
+} from "@/components/brand/echo-mark";
+import {
+  DockTaskRail,
+} from "@/appliance/dock-task-rail";
+import {
+  MAC_SYSTEM_APPS,
+  MacAppIcon,
+} from "@/appliance/macos-shell";
+import {
+  playSystemSound,
+} from "@/appliance/desktop-audio-feedback";
+import {
+  CORE_DOCK_APP_ROUTES,
+  ApprovalCountBadge,
+} from "@/app/desktop/desktop-catalog";
+import type { DesktopCoreState } from "@/app/desktop/use-desktop-core";
+import type { DesktopWindowsState } from "@/app/desktop/use-desktop-windows";
+import type { DesktopAppsAndApprovalsState } from "@/app/desktop/use-desktop-apps-and-approvals";
+import type { DesktopItemsAndDockState } from "@/app/desktop/use-desktop-items-and-dock";
+
+export function DesktopDockBar({
+  core,
+  wins,
+  apps,
+  items,
+}: {
+  core: DesktopCoreState;
+  wins: DesktopWindowsState;
+  apps: DesktopAppsAndApprovalsState;
+  items: DesktopItemsAndDockState;
+}) {
+  const {
+    closeTransient,
+    desktopAgents,
+    desktopTheme,
+    setOverlay,
+    taskProjection,
+    trashEntries,
+    visibleDesktopApps,
+  } = core;
+  const {
+    accountSecurityOpen,
+    chooseAppPresentation,
+    decisionInboxOpen,
+    minimized,
+    openSystemSettings,
+    restoreWindow,
+    setDecisionInboxOpen,
+    setShowWidget,
+    setTaskSpaceOpen,
+    showWidget,
+    taskSpaceOpen,
+    windows,
+  } = wins;
+  const {
+    activeTaskCount,
+    appStoreApp,
+    decidableApprovalCount,
+    dockApplianceApps,
+    dockNativeApps,
+    isDesktopAppRunning,
+    nativeWindows,
+    openApplianceApp,
+    openFinder,
+    openNativeApp,
+    openTaskSpace,
+    openTaskThread,
+    waitingApprovalCount,
+  } = apps;
+  const {
+    dockContainerRef,
+    dockRevealed,
+    handleOpenTrash,
+    revealDock,
+    scheduleHideDock,
+    setNativeWindowMenu,
+    setTrashMenu,
+  } = items;
+  return (
+    <>
+        {!dockRevealed &&
+          (waitingApprovalCount > 0 || activeTaskCount > 0 ? (
+            <button
+              type="button"
+              data-testid="ambient-dock-pill"
+              data-desktop-interactive
+              onPointerEnter={revealDock}
+              onClick={() => {
+                revealDock();
+                if (decidableApprovalCount > 0) {
+                  setDecisionInboxOpen(true);
+                } else if (waitingApprovalCount > 0) {
+                  openTaskSpace();
+                }
+              }}
+              className="mac-ambient-dock-pill fixed bottom-[10px] left-1/2 z-[58] inline-flex h-[30px] -translate-x-1/2 items-center gap-2 rounded-full px-3.5 text-xs font-medium backdrop-blur-xl transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <EchoMark className="size-3.5 shrink-0" />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  waitingApprovalCount > 0
+                    ? "animate-pulse bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                    : "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]",
+                )}
+              />
+              <span className="truncate">
+                {waitingApprovalCount > 0
+                  ? `${waitingApprovalCount} 项操作待你批准`
+                  : `${activeTaskCount} 个任务后台执行中`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onPointerEnter={revealDock}
+              onClick={revealDock}
+              aria-label="唤出程序坞"
+              title="探底或点击唤出程序坞 · ⌘K 下达意图"
+              className="group fixed bottom-2 left-1/2 z-[58] flex h-5 w-28 -translate-x-1/2 items-end justify-center pb-0.5 focus-visible:outline-none"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "h-[4px] w-[68px] rounded-full transition-all duration-200 group-hover:w-[88px]",
+                  desktopTheme === "theme-white"
+                    ? "bg-slate-900/30 shadow-[0_1px_4px_rgba(255,255,255,0.65)] group-hover:bg-slate-900/50"
+                    : "bg-white/45 shadow-[0_1px_6px_rgba(0,0,0,0.45)] group-hover:bg-white/80",
+                )}
+              />
+            </button>
+          ))}
+        <div
+          ref={dockContainerRef}
+          data-dock-container
+          data-dock-revealed={dockRevealed ? "true" : undefined}
+          onPointerEnter={revealDock}
+          onPointerLeave={scheduleHideDock}
+          className="contents"
+        >
+          <Dock className="mac-dock" onItemActivate={closeTransient}>
+            <DockItem onClick={openFinder} title="文件" running>
+              <MacAppIcon
+                icon={FolderIcon}
+                gradient="linear-gradient(150deg, #60a5fa 0%, #2563eb 60%, #1d4ed8 100%)"
+                appId="system:finder"
+              />
+            </DockItem>
+            <DockItem
+              onClick={() => setOverlay("launchpad", true)}
+              title="应用库"
+            >
+              <MacAppIcon
+                icon={MAC_SYSTEM_APPS.launchpad.icon}
+                gradient={MAC_SYSTEM_APPS.launchpad.gradient}
+                appId="system:launchpad"
+              />
+            </DockItem>
+            {visibleDesktopApps
+              .filter(
+                (app) =>
+                  CORE_DOCK_APP_ROUTES.has(app.route) ||
+                  isDesktopAppRunning(app),
+              )
+              .map((app) => {
+                const Icon = app.icon;
+                const running = isDesktopAppRunning(app);
+                return (
+                  <DockItem
+                    key={app.name}
+                    onClick={() => chooseAppPresentation(app)}
+                    title={app.name}
+                    running={running}
+                  >
+                    <MacAppIcon
+                      icon={Icon}
+                      iconUrl={
+                        app.route === "/hub"
+                          ? appStoreApp?.iconDataUrl || undefined
+                          : undefined
+                      }
+                      gradient={app.color}
+                      appId={`echo:${app.route}`}
+                      state={
+                        app.route === "/workspace/realtime/new" &&
+                        activeTaskCount > 0
+                          ? "thinking"
+                          : running
+                            ? "active"
+                            : "default"
+                      }
+                    />
+                  </DockItem>
+                );
+              })}
+            {dockApplianceApps.length > 0 && (
+              <>
+                <span className="mac-dock-separator" />
+                {dockApplianceApps.map((app) => (
+                  <DockItem
+                    key={app.id}
+                    onClick={() => openApplianceApp(app)}
+                    title={
+                      app.state === "running"
+                        ? `${app.name} · ${app.status}`
+                        : `${app.name} · 已停止,点击启动`
+                    }
+                    className={cn(
+                      app.state !== "running" && "opacity-55 saturate-50",
+                    )}
+                    running={app.state === "running"}
+                  >
+                    <MacAppIcon
+                      icon={AppWindowIcon}
+                      iconUrl={app.icon || undefined}
+                      gradient="linear-gradient(145deg, #f8fafc, #b8c2d0)"
+                      appId={`appliance:${app.id}`}
+                    />
+                  </DockItem>
+                ))}
+              </>
+            )}
+            {dockNativeApps.length > 0 && (
+              <>
+                <span className="mac-dock-separator" />
+                {dockNativeApps.slice(0, 8).map((app) => (
+                  <DockItem
+                    key={`native:${app.id}`}
+                    onClick={() => openNativeApp(app)}
+                    onContextMenu={(event) => {
+                      const nativeWindow = nativeWindows.find((item) =>
+                        nativeWindowMatchesApp(item, app),
+                      );
+                      if (!nativeWindow) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setNativeWindowMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        appName: app.name,
+                        window: nativeWindow,
+                      });
+                    }}
+                    title={`${app.name} · ${app.source === "flatpak" ? "沙箱应用" : "本地应用"}`}
+                    running={nativeWindows.some((item) =>
+                      nativeWindowMatchesApp(item, app),
+                    )}
+                  >
+                    <MacAppIcon
+                      icon={AppWindowIcon}
+                      iconUrl={app.iconDataUrl || undefined}
+                      gradient="linear-gradient(145deg, #f8fafc, #b8c2d0)"
+                      appId={`native:${app.id}`}
+                    />
+                  </DockItem>
+                ))}
+              </>
+            )}
+            {(activeTaskCount > 0 || taskSpaceOpen) && (
+              <DockItem
+                onClick={() => setTaskSpaceOpen(true)}
+                title="任务空间"
+                running={taskSpaceOpen}
+              >
+                <div className="relative">
+                  <MacAppIcon
+                    icon={ListChecksIcon}
+                    gradient="linear-gradient(150deg, #a5b4fc 0%, #6366f1 60%, #4338ca 100%)"
+                    appId="system:tasks"
+                  />
+                  <ApprovalCountBadge
+                    count={taskProjection?.counts.waitingApproval ?? 0}
+                  />
+                </div>
+              </DockItem>
+            )}
+            {(decidableApprovalCount > 0 || decisionInboxOpen) && (
+              <DockItem
+                onClick={() => setDecisionInboxOpen(true)}
+                title="审批收件箱"
+                running={decisionInboxOpen}
+              >
+                <div className="relative">
+                  <MacAppIcon
+                    icon={ShieldCheckIcon}
+                    gradient="linear-gradient(150deg, #fcd34d, #d97706)"
+                    appId="system:decision-inbox"
+                  />
+                  <ApprovalCountBadge count={decidableApprovalCount} />
+                </div>
+              </DockItem>
+            )}
+            {showWidget && (
+              <DockItem
+                onClick={() => setShowWidget(true)}
+                title="活动监视器"
+                running={showWidget}
+              >
+                <MacAppIcon
+                  icon={CpuIcon}
+                  gradient="linear-gradient(150deg, #1e293b 0%, #0f172a 60%, #020617 100%)"
+                  appId="system:activity-monitor"
+                />
+              </DockItem>
+            )}
+            <DockItem
+              onClick={openSystemSettings}
+              title="系统设置"
+              running={accountSecurityOpen}
+            >
+              <MacAppIcon
+                icon={MAC_SYSTEM_APPS.settings.icon}
+                gradient={MAC_SYSTEM_APPS.settings.gradient}
+                appId="system:settings"
+              />
+            </DockItem>
+            {/* 任务轨：进行中的 Agent 任务和应用并列，窗口挡不住 */}
+            <DockTaskRail
+              tasks={taskProjection?.tasks}
+              agents={desktopAgents}
+              onOpenTask={openTaskThread}
+              onOpenTaskSpace={openTaskSpace}
+            />
+            <span className="mac-dock-separator" />
+            {/* 最小化窗口托盘 */}
+            {windows
+              .filter((win) => minimized.has(win.id))
+              .map((win) => (
+                <DockItem
+                  key={`minimized:${win.id}`}
+                  onClick={() => {
+                    restoreWindow(win.id);
+                    playSystemSound("whoosh");
+                  }}
+                  title={`${win.title} · 点击恢复窗口`}
+                >
+                  <div className="mac-dock-minimized-window">
+                    <div className="mac-dock-mini-titlebar">
+                      <span className="mini-dot" />
+                      <span className="mini-dot" />
+                      <span className="mini-dot" />
+                    </div>
+                    {/* 缩略窗口只画轮廓；标题在 Dock 提示里，8px 的字读不出来。 */}
+                    <div className="mac-dock-mini-body" />
+                    <span className="mac-dock-mini-badge">
+                      <EchoMark tone="brand" className="size-2.5" />
+                    </span>
+                  </div>
+                </DockItem>
+              ))}
+            {/* 原汁原味 macOS 独立立体晶透废纸篓 */}
+            <DockItem
+              onClick={handleOpenTrash}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setTrashMenu({ x: event.clientX, y: event.clientY });
+              }}
+              title={
+                trashEntries.length > 0
+                  ? `废纸篓 (${trashEntries.length} 项)`
+                  : "废纸篓"
+              }
+            >
+              <MacDockTrash
+                isFull={trashEntries.length > 0}
+                itemCount={trashEntries.length}
+              />
+            </DockItem>
+          </Dock>
+        </div>
+    </>
+  );
+}

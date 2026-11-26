@@ -1,30 +1,30 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 const browserSource = readFileSync(
-  join(process.cwd(), "src/app/browser/page.tsx"),
+  resolveFrontendSource("src/app/browser/page.tsx"),
   "utf8",
 );
 const urlBarSource = readFileSync(
-  join(process.cwd(), "src/components/browser/url-bar.tsx"),
+  resolveFrontendSource("src/components/browser/url-bar.tsx"),
   "utf8",
 );
 const assistantSource = readFileSync(
-  join(process.cwd(), "src/components/browser/assistant-panel.tsx"),
+  resolveFrontendSource("src/components/browser/assistant-panel.tsx"),
   "utf8",
 );
 const surfaceSource = readFileSync(
-  join(process.cwd(), "src/components/browser/assistant-surface.tsx"),
+  resolveFrontendSource("src/components/browser/assistant-surface.tsx"),
   "utf8",
 );
 const homeSource = readFileSync(
-  join(process.cwd(), "src/components/browser/browser-home.tsx"),
+  resolveFrontendSource("src/components/browser/browser-home.tsx"),
   "utf8",
 );
 const webviewSource = readFileSync(
-  join(process.cwd(), "src/components/browser/webview-tab.tsx"),
+  resolveFrontendSource("src/components/browser/webview-tab.tsx"),
   "utf8",
 );
 

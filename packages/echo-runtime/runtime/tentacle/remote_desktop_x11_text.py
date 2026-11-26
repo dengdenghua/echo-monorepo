@@ -150,7 +150,7 @@ def main():
                 node = focused_editor(desktop, pyatspi)
                 hint["editable"] = True
                 hint["secure"] = node.getRole() == pyatspi.ROLE_PASSWORD_TEXT
-        except Exception:
+        except Exception:  # noqa: BLE001 — best-effort: AT-SPI role lookup is optional on X11
             pass
         print(json.dumps(hint), flush=True)
         return 0

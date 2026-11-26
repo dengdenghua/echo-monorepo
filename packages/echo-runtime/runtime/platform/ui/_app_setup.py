@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from starlette.datastructures import MutableHeaders
 
 from runtime.platform.ui.compression import GzipStaticMiddleware
+from runtime.platform.ui.lifespan import app_lifespan
 from runtime.platform.ui.state import AppState
 
 from ._app_auth import _install_legacy_control_plane_auth
@@ -111,7 +112,8 @@ def setup_app(
     )
     from runtime import __version__
 
-    app = FastAPI(title="Echo", version=__version__)
+    app = FastAPI(title="Echo", version=__version__, lifespan=app_lifespan)
+    app.state._echo_lifespan_attached = True
     app.state.echo_state = state
     # Plugins are process-wide today.  Expose the host auth posture before
     # PluginHub loads so plugins with singleton account/state cannot

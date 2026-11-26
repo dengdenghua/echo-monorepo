@@ -132,7 +132,7 @@ def model_catalog() -> list[str]:
                 cleaned = custom.strip()
                 if _valid_model_id(cleaned) and cleaned not in models:
                     models.append(cleaned)
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # best-effort: fall back when model cache is unreadable
         pass
     return models
 

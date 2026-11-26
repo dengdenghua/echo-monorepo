@@ -11,7 +11,7 @@ type MenuEntry = {
 
 // Pure helpers of the desktop shell's extension host (CommonJS).
 const compat = createRequire(import.meta.url)(
-  "../../../electron/extension-compat.cjs",
+  "../../../../electron-shared/extension-compat.cjs",
 ) as {
   matchPattern(pattern: string, url: string): boolean;
   matchesTabQuery(tab: Record<string, unknown>, query: object): boolean;

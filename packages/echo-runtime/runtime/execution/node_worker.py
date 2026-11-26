@@ -20,6 +20,7 @@ from runtime.execution.subagents.bridge import call_subagent
 from runtime.platform.io.atomic import atomic_write_json
 from runtime.platform.process.scope import ExecutionScope
 from runtime.platform.process.session import session_scope
+from runtime.platform.ui.lifespan import register_shutdown, register_startup
 from runtime.safety.approval.cancellation import CancellationSource, scoped_cancellation
 
 _LOG = logging.getLogger(__name__)
@@ -291,10 +292,10 @@ def mount_execution_node_worker(ctx) -> None:
         runner=ctx.subagent_runner,
     )
     ctx.app.state.execution_node_worker = worker
-    ctx.app.router.add_event_handler("startup", worker.start)
+    register_startup(ctx.app, worker.start)
 
     def stop():
         worker.stop()
         client.close()
 
-    ctx.app.router.add_event_handler("shutdown", stop)
+    register_shutdown(ctx.app, stop)

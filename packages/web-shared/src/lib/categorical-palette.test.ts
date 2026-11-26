@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
 import {
   CATEGORICAL_SLOTS,
@@ -13,7 +13,7 @@ import {
 } from "./categorical-palette";
 
 const globalsCss = readFileSync(
-  join(process.cwd(), "src/styles/globals.css"),
+  resolveFrontendSource("src/styles/globals.css"),
   "utf8",
 ).replace(/\r\n/g, "\n");
 

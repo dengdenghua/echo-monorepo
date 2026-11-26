@@ -21,6 +21,7 @@ from runtime.platform.process.paths import app_paths
 
 from ._app_background import stop_on_shutdown
 from ._app_context import AppContext
+from .lifespan import register_shutdown, register_startup
 
 
 def _regeneration_scheduler_config() -> Any:
@@ -377,7 +378,7 @@ def wire_stack(
             with contextlib.suppress(Exception):
                 store.close()
 
-        app.router.add_event_handler("shutdown", _close_thread_store)
+        register_shutdown(app, _close_thread_store)
         # Defer: feed stack.config.mcp_servers into the mcp_router
         # factory so the router owns the initial-seed logic instead
         # of doing it twice (once here, once inside the factory).
@@ -464,7 +465,7 @@ def wire_stack(
                     exc,
                 )
 
-        app.router.add_event_handler("startup", _reconcile_collaboration_runs)
+        register_startup(app, _reconcile_collaboration_runs)
         if (
             stack is not None
             and cowork_runtime.runner_enabled
@@ -490,8 +491,8 @@ def wire_stack(
                 with contextlib.suppress(Exception):
                     cowork_runtime.stop()
 
-            app.router.add_event_handler("startup", _start_cowork_runner)
-            app.router.add_event_handler("shutdown", _stop_cowork_runner)
+            register_startup(app, _start_cowork_runner)
+            register_shutdown(app, _stop_cowork_runner)
     except Exception as exc:  # noqa: BLE001
         logging.getLogger(__name__).warning(
             "cowork runtime failed to initialize: %s",
@@ -573,7 +574,7 @@ def wire_persistent_subagent_runner(ctx: AppContext) -> None:
             if get_sub_agent_runner() is runner:
                 set_sub_agent_runner(None)
 
-        app.router.add_event_handler("shutdown", _clear_persistent_subagent_runner)
+        register_shutdown(app, _clear_persistent_subagent_runner)
         logging.getLogger(__name__).info("persistent subagent runner wired to execution stack")
     except (ImportError, AttributeError, TypeError, ValueError) as exc:
         logging.getLogger(__name__).error(

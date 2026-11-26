@@ -9,6 +9,7 @@ from runtime.platform.config.schema import CollaborationRealtimeConfig
 from runtime.platform.process.shared_pubsub import RedisPubSub
 
 from ._app_context import AppContext
+from .lifespan import register_shutdown, register_startup
 
 
 def configure_collaboration_realtime(ctx: AppContext) -> None:
@@ -31,8 +32,8 @@ def configure_collaboration_realtime(ctx: AppContext) -> None:
         async def stop() -> None:
             await asyncio.to_thread(bus.close)
 
-        ctx.app.router.add_event_handler("startup", start)
-        ctx.app.router.add_event_handler("shutdown", stop)
+        register_startup(ctx.app, start)
+        register_shutdown(ctx.app, stop)
     ctx.shared_realtime = bus
     ctx.live_presence = TransientPresence(bus)
     ctx.app.state.collaboration_realtime = bus

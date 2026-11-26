@@ -20,6 +20,7 @@ from threading import RLock
 from typing import Any
 
 from runtime.platform.process.daemon_executor import DaemonThreadPoolExecutor
+from runtime.platform.ui.lifespan import register_shutdown
 
 try:
     from fastapi import APIRouter, HTTPException, Request
@@ -401,7 +402,7 @@ def create_parallel_task_router(
     def _shutdown_runner() -> None:
         runner.shutdown(wait=False)
 
-    router.add_event_handler("shutdown", _shutdown_runner)
+    register_shutdown(router, _shutdown_runner)
 
     def _principal(request: Any) -> Any:
         from runtime.safety.auth.principal import resolve_principal

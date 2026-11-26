@@ -1,30 +1,39 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { resolveFrontendSource } from "@/test/resolve-source";
 
-const pageSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/page.tsx"),
-  "utf8",
+const designDir = dirname(
+  resolveFrontendSource("src/app/workspace/design/page.tsx"),
 );
+const pageSource = readdirSync(designDir)
+  .filter(
+    (name) =>
+      (name.endsWith(".ts") || name.endsWith(".tsx")) &&
+      !name.includes(".test."),
+  )
+  .sort()
+  .map((name) => readFileSync(join(designDir, name), "utf8"))
+  .join("\n");
 const routerSource = readFileSync(
-  join(process.cwd(), "src/router.tsx"),
+  resolveFrontendSource("src/router.tsx"),
   "utf8",
 );
 const catalogSource = readFileSync(
-  join(process.cwd(), "src/core/modules/catalog.ts"),
+  resolveFrontendSource("src/core/modules/catalog.ts"),
   "utf8",
 );
 const designCatalogSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/design-catalog.ts"),
+  resolveFrontendSource("src/app/workspace/design/design-catalog.ts"),
   "utf8",
 );
 const directorSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/director-stage.tsx"),
+  resolveFrontendSource("src/app/workspace/design/director-stage.tsx"),
   "utf8",
 );
 const comfyEditorSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/comfy-workflow-editor.tsx"),
+  resolveFrontendSource("src/app/workspace/design/comfy-workflow-editor.tsx"),
   "utf8",
 );
 describe("Echo Design platform contract", () => {

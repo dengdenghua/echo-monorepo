@@ -1,0 +1,4 @@
+# Packaged license files are hashed byte-for-byte on startup; keep LF line endings on Windows.
+extras/desktop/licenses/** text eol=lf
+# Debian OMV package metadata and maintainer scripts require LF line endings.
+packages/echo-appliance/deploy/omv/plugin/** text eol=lf

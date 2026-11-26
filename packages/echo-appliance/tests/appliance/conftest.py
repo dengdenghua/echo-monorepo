@@ -5,6 +5,12 @@ from __future__ import annotations
 import os
 
 import pytest
+from tests.appliance._paths import (  # noqa: F401
+    APPLIANCE_ROOT,
+    FRONTEND_ROOT,
+    MONOREPO_ROOT,
+    RUNTIME_ROOT,
+)
 
 
 @pytest.fixture(autouse=True)

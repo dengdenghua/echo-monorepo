@@ -22,6 +22,7 @@ from runtime.execution.codex_backend.hotspot import (
     SubscriptionAuth,
     stream_codex,
 )
+from runtime.platform.ui.lifespan import register_shutdown, register_startup
 from runtime.sensing.gateway.hotspot_local import ROOT as ROOT
 from runtime.sensing.gateway.hotspot_local import bounded_body as bounded_body
 from runtime.sensing.gateway.hotspot_local import owner_token as owner_token
@@ -446,11 +447,11 @@ def create_hotspot(
                         if not task.cancelling():
                             task.cancel()
 
-    @app.on_event("startup")
     async def startup():
         app.state.watch = asyncio.create_task(watch())
 
-    @app.on_event("shutdown")
+    register_startup(app, startup)
+
     async def shutdown():
         app.state.watch.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -462,6 +463,8 @@ def create_hotspot(
             for task in list(executor.running.values()):
                 task.cancel()
             await subapp.state.a2a_handler.aclose()
+
+    register_shutdown(app, shutdown)
 
     app.state.store = store
     return app

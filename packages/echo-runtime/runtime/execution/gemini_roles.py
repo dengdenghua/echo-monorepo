@@ -62,7 +62,11 @@ def _build_gemini_system(
                 "\n当前委派工具为 mcp_echo_call_agent（技能文档中简称 call_agent）。"
                 "必须通过真实工具调用执行并等待返回，不得只在正文输出模拟调用文本。"
             )
-        system += "\n本轮可执行宿主已授权的写入工具，以执行器校验为准。" if writable else "\n本轮只读，不得写入。"
+        system += (
+            "\n本轮可执行宿主已授权的写入工具，以执行器校验为准。"
+            if writable
+            else "\n本轮只读，不得写入。"
+        )
     system += f"\n当前工作区：{workspace}。历史权限说明不代表当前状态。"
     if output_root := session.metadata.get("_artifact_output_root"):
         system += (
@@ -98,7 +102,10 @@ def _prepare_broker(
         and task.permissions.permission_mode in {"bypassPermissions", "autoSandbox"}
     )
     provider = task.approval_provider
-    if not auto_approve and approval_reviewer_for_mode(task.permissions.permission_mode) == "auto_review":
+    if (
+        not auto_approve
+        and approval_reviewer_for_mode(task.permissions.permission_mode) == "auto_review"
+    ):
         router = approval_router_for_stack(stack)
         if router is None:
             raise GeminiError("自动审批缺少审核模型，请选择其他权限模式。")
@@ -248,7 +255,7 @@ def run_role_sync(
     """Run a delegated role inside the existing authenticated task ceiling."""
     try:
         asyncio.get_running_loop()
-    except RuntimeError:
+    except RuntimeError:  # expected: no running event loop in sync caller
         pass
     else:
         raise RuntimeError("Gemini synchronous roles must be dispatched with asyncio.to_thread")

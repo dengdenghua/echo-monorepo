@@ -134,7 +134,8 @@ class BatchHostLease:
                     reason="settle after host lease loss",
                 )
                 self.supervisor.transition(self.task_id, status, reason=reason)
-            except Exception:
+            # best-effort: transition error must not block guard cleanup
+            except Exception:  # noqa: BLE001 — best-effort cleanup
                 pass
         self.guard.close()
         heartbeat = self._heartbeat_thread

@@ -20,6 +20,7 @@ from runtime.platform.process.paths import app_paths
 
 from ._app_background import stop_on_shutdown
 from ._app_context import AppContext
+from .lifespan import register_shutdown, register_startup
 
 
 def _plugin_hub_roots() -> tuple[Path, Path]:
@@ -72,8 +73,8 @@ def _register_plugin_hub_lifecycle(app: Any, hub: Any) -> None:
             stopped,
         )
 
-    app.router.add_event_handler("startup", _start_plugins)
-    app.router.add_event_handler("shutdown", _stop_plugins)
+    register_startup(app, _start_plugins)
+    register_shutdown(app, _stop_plugins)
 
 
 def _start_ambient_scheduler(app: Any) -> None:
@@ -597,7 +598,7 @@ def mount_routers_b(
                     result.get("remaining"),
                 )
 
-        app.router.add_event_handler("shutdown", _drain_realtime_runtime)
+        register_shutdown(app, _drain_realtime_runtime)
 
         # Static permission policy ("always trust" rules) shares the
         # same JSON file as the realtime gateway uses for filtering, so

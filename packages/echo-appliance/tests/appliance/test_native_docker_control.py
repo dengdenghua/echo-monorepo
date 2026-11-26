@@ -2,13 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+from tests.appliance._paths import APPLIANCE_ROOT, MONOREPO_ROOT
+
+ROOT = APPLIANCE_ROOT
 AGENT_SERVICE = ROOT / "deploy/agent/echo-agent.service"
 CREDENTIAL_SERVICE = ROOT / "deploy/agent/echo-docker-credential.service"
 CONTROL_SERVICE = ROOT / "deploy/agent/echo-docker-control.service"
 HEALTH_SERVICE = ROOT / "deploy/agent/echo-docker-control-health.service"
 BROKER_SERVICE = ROOT / "deploy/agent/echo-native-storage-broker.service"
-SYSUSERS = ROOT / "packaging/image/mkosi.extra/usr/lib/sysusers.d/echo-os.conf"
+SYSUSERS = MONOREPO_ROOT / "packaging/image/mkosi.extra/usr/lib/sysusers.d/echo-os.conf"
 
 
 def _source(path: Path) -> str:

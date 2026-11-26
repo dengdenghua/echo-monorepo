@@ -16,6 +16,8 @@ import logging
 import os
 from typing import Any
 
+from appliance.agent_api.lifespan import register_shutdown, register_startup
+
 _alog = logging.getLogger("echo.appliance")
 
 
@@ -248,10 +250,10 @@ def register_app(app: Any, context: Any) -> None:
             audit=audit,
         )
     )
-    app.router.add_event_handler("startup", remote_access.start)
-    app.router.add_event_handler("shutdown", remote_access.stop)
-    app.router.add_event_handler("startup", device_link.startup)
-    app.router.add_event_handler("shutdown", device_link.shutdown)
+    register_startup(app, remote_access.start)
+    register_shutdown(app, remote_access.stop)
+    register_startup(app, device_link.startup)
+    register_shutdown(app, device_link.shutdown)
     app.include_router(
         create_appliance_router(
             authenticator=authenticator,
@@ -288,7 +290,7 @@ def register_app(app: Any, context: Any) -> None:
     )
     app.state.echo_hub_service = hub_service
     app.state.echo_hub_operations = hub_operations
-    app.router.add_event_handler("shutdown", hub_operations.shutdown)
+    register_shutdown(app, hub_operations.shutdown)
     app.include_router(
         create_hub_router(
             hub_service,
@@ -398,8 +400,8 @@ def register_app(app: Any, context: Any) -> None:
             audit=audit,
         )
     )
-    app.router.add_event_handler("startup", alert_delivery.start)
-    app.router.add_event_handler("shutdown", alert_delivery.stop)
+    register_startup(app, alert_delivery.start)
+    register_shutdown(app, alert_delivery.stop)
 
     from appliance.nas_email_alert_delivery import (
         NasEmailAlertDeliveryService,
@@ -421,8 +423,8 @@ def register_app(app: Any, context: Any) -> None:
             audit=audit,
         )
     )
-    app.router.add_event_handler("startup", email_alert_delivery.start)
-    app.router.add_event_handler("shutdown", email_alert_delivery.stop)
+    register_startup(app, email_alert_delivery.start)
+    register_shutdown(app, email_alert_delivery.stop)
 
     # Publish the verified Agent runtime/config identity. Echo OS owns the only
     # browser workbench and deliberately does not mount a second Agent WebUI.
@@ -501,7 +503,7 @@ def register_app(app: Any, context: Any) -> None:
                 auth_required=authenticator.required,
             )
             app.state.echo_file_organization = organization_service
-            app.router.add_event_handler("shutdown", organization_service.shutdown)
+            register_shutdown(app, organization_service.shutdown)
             app.include_router(
                 create_file_organization_router(
                     organization_service,
@@ -614,7 +616,9 @@ def register_app(app: Any, context: Any) -> None:
             store=ambient_store,
             authenticator=authenticator,
             publish_tv_event=(
-                tv_os_service._publish_event if tv_os_mounted and tv_os_service is not None else None
+                tv_os_service._publish_event
+                if tv_os_mounted and tv_os_service is not None
+                else None
             ),
         )
     )

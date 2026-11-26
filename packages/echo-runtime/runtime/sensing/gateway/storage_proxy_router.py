@@ -7,6 +7,7 @@ the Storage port and credential never need to be exposed to the frontend.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -76,6 +77,75 @@ def _response_headers(response: httpx.Response) -> dict[str, str]:
     return headers
 
 
+def _desktop_fallback(request: Request, safe_path: str, body: bytes) -> JSONResponse | None:
+    """Serve bounded read-only desktop files when external echo-storage is absent."""
+
+    from runtime.storage.desktop_provider import (
+        desktop_file_entry,
+        desktop_file_manager,
+        desktop_files,
+        desktop_search,
+        desktop_source,
+    )
+
+    provider = desktop_file_manager()
+    if provider is None:
+        return None
+    if request.method == "GET" and safe_path == "v1/manifest":
+        return JSONResponse(
+            {
+                "service": "echo-storage",
+                "version": "1.0",
+                "role": "embedded",
+                "capabilities": ["browse", "search", "files"],
+            }
+        )
+    if request.method == "GET" and safe_path == "v1/sources":
+        return JSONResponse([desktop_source(provider)])
+    if request.method == "GET" and safe_path == "v1/browse":
+        rel = request.query_params.get("path", "")
+        return JSONResponse(
+            [
+                desktop_file_entry(entry, provider.source_id)
+                for entry in provider.manager.list_dir(rel)
+            ]
+        )
+    if request.method == "GET" and safe_path == "v1/files":
+        raw_limit = request.query_params.get("limit")
+        try:
+            limit = max(1, min(500, int(raw_limit))) if raw_limit is not None else 500
+        except ValueError as exc:
+            raise HTTPException(400, "invalid limit") from exc
+        kind = request.query_params.get("kind")
+        items = desktop_files(provider, limit=limit)
+        if kind:
+            items = [item for item in items if item["kind"] == kind]
+        return JSONResponse(items)
+    if safe_path == "v1/search" and request.method in ("GET", "POST"):
+        query = request.query_params.get("query", "")
+        raw_top_k = request.query_params.get("top_k")
+        if request.method == "POST" and body:
+            try:
+                parsed = json.loads(body)
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise HTTPException(400, "invalid search body") from exc
+            if isinstance(parsed, dict):
+                query = str(parsed.get("query", query) or "")
+                raw_top_k = parsed.get("top_k", raw_top_k)
+        try:
+            top_k = max(1, min(50, int(raw_top_k))) if raw_top_k is not None else 8
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, "invalid top_k") from exc
+        return JSONResponse(
+            {
+                "query": query,
+                "mode": "privacy",
+                "hits": desktop_search(provider, query, top_k=top_k),
+            }
+        )
+    return None
+
+
 def create_storage_proxy_router(
     *,
     identity_store: Any = None,
@@ -124,6 +194,8 @@ def create_storage_proxy_router(
             service = managed_service(request)
             base_url, token = service.endpoint() if service else (_base_url(), None)
         except RuntimeError as exc:
+            if (fallback := _desktop_fallback(request, safe_path, body)) is not None:
+                return fallback
             raise HTTPException(503, str(exc)) from exc
 
         owns_client = http_client is None
@@ -145,6 +217,8 @@ def create_storage_proxy_router(
         except httpx.HTTPError:
             if owns_client:
                 await client.aclose()
+            if (fallback := _desktop_fallback(request, safe_path, body)) is not None:
+                return fallback
             return JSONResponse(
                 {"detail": "echo-storage unavailable"},
                 status_code=503,

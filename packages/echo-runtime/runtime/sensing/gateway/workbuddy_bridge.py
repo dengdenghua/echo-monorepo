@@ -340,9 +340,11 @@ def create_app(
         agent_card_routes=create_agent_card_routes(card),
         jsonrpc_routes=create_jsonrpc_routes(handler, rpc_url="/a2a/rpc", enable_v0_3_compat=True),
     )
+    from runtime.platform.ui.lifespan import register_shutdown
+
     app.state.workbuddy_executor = executor
     app.state.a2a_handler = handler
-    app.router.add_event_handler("shutdown", handler.aclose)
+    register_shutdown(app, handler.aclose)
 
     @app.get("/health")
     def health():

@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { MONOREPO_ROOT } from "@/test/resolve-source";
 import type { Agent } from "./types";
 import { mergeProfessions } from "./profession-catalog";
 describe("shared profession catalog", () => {
   it("merges overlapping local roles but retains specialized engineering", () => {
-    const catalogRoot = "../extensions/echo-agent-catalog/agents";
+    const catalogRoot = join(MONOREPO_ROOT, "extensions/echo-agent-catalog/agents");
     const agents = readdirSync(catalogRoot).filter(id => id.startsWith("twin_")).map(id => {
       const profile = JSON.parse(readFileSync(`${catalogRoot}/${id}/profile.jsonc`, "utf8"));
       return { name: id, display_name: profile.name, description: profile.description } as Agent;

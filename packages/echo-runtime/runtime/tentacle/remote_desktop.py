@@ -58,6 +58,7 @@ class RemoteDesktopHost:
             self.permissions = {
                 k: v for k, v in stored.items() if isinstance(k, str) and v in {"view", "control"}
             }
+        # intentional: a missing or damaged file never grants remote access
         except (OSError, ValueError, AttributeError, TypeError):
             pass  # A missing or damaged file never grants remote access.
 

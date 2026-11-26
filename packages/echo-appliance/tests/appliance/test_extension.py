@@ -147,12 +147,15 @@ def test_register_app_mounts_appliance_when_enabled(tmp_path, monkeypatch):
     assert any(p == "/api/appliance/storage/backups/schedule" for p in paths)
     assert app.state.echo_remote_access is not None
     assert app.state.echo_remote_access.configured is False
-    assert app.state.echo_remote_access.start in app.router.on_startup
-    assert app.state.echo_remote_access.stop in app.router.on_shutdown
-    assert app.state.echo_nas_alert_delivery.start in app.router.on_startup
-    assert app.state.echo_nas_alert_delivery.stop in app.router.on_shutdown
-    assert app.state.echo_nas_email_alert_delivery.start in app.router.on_startup
-    assert app.state.echo_nas_email_alert_delivery.stop in app.router.on_shutdown
+    from appliance.agent_api.lifespan import get_lifespan_registry
+
+    registry = get_lifespan_registry(app)
+    assert app.state.echo_remote_access.start in registry.startup_hooks
+    assert app.state.echo_remote_access.stop in registry.shutdown_hooks
+    assert app.state.echo_nas_alert_delivery.start in registry.startup_hooks
+    assert app.state.echo_nas_alert_delivery.stop in registry.shutdown_hooks
+    assert app.state.echo_nas_email_alert_delivery.start in registry.startup_hooks
+    assert app.state.echo_nas_email_alert_delivery.stop in registry.shutdown_hooks
     assert app.state.echo_photo_service is not None
     assert app.state.echo_family_data_access._root == nas_root.resolve()
     assert app.state.echo_family_data_access._cache_seconds == 0

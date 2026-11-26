@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from deploy.appliance import physical_acceptance, product_delivery_bundle
+from tests.appliance._paths import APPLIANCE_ROOT, MONOREPO_ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = APPLIANCE_ROOT
 SCRIPT = ROOT / "deploy" / "appliance" / "release_evidence_index.py"
 SPEC = importlib.util.spec_from_file_location("echo_release_evidence_index", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
@@ -361,7 +361,7 @@ def test_packaged_release_index_uses_its_sibling_signature_verifier(tmp_path: Pa
     packaged_script.write_bytes(SCRIPT.read_bytes())
     verifier = bundle / "verify-os-image-evidence-release.sh"
     verifier.write_bytes(
-        (ROOT / "packaging/image/verify-os-image-evidence-release.sh").read_bytes()
+        (MONOREPO_ROOT / "packaging/image/verify-os-image-evidence-release.sh").read_bytes()
     )
     verifier.chmod(0o755)
     spec = importlib.util.spec_from_file_location(
@@ -375,7 +375,7 @@ def test_packaged_release_index_uses_its_sibling_signature_verifier(tmp_path: Pa
 
 
 def test_packaged_signature_verifier_prefers_its_sibling_public_keyring_auditor() -> None:
-    source = (ROOT / "packaging/image/verify-os-image-evidence-release.sh").read_text(
+    source = (MONOREPO_ROOT / "packaging/image/verify-os-image-evidence-release.sh").read_text(
         encoding="utf-8"
     )
 

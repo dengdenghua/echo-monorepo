@@ -18,6 +18,7 @@
     "test:os": "pnpm --filter @echo/os-desktop exec vitest run src/appliance/intent-desktop-surface.test.tsx src/appliance/ambient-memory-sentinel-sheet.test.tsx src/appliance/dock.test.tsx src/appliance/macos-shell.test.tsx src/app/tv ../../packages/web-shared/src/core/ambient/ambient-os.test.ts",
     "test:os:electron": "pnpm --filter @echo/os-desktop run test:electron",
     "test:ai": "pnpm --filter @echo/ai-web exec vitest run",
+    "test:ai:ci": "pnpm --filter @echo/ai-web exec vitest run --config vitest.ci.config.ts",
     "test:electron-shared": "node packages/electron-shared/automation-feedback.node-test.cjs && node packages/electron-shared/companion-animation.node-test.cjs && node packages/electron-shared/companion-controller.node-test.cjs && node packages/electron-shared/companion-conversation.node-test.cjs && node packages/electron-shared/companion.node-test.cjs && node --test packages/electron-shared/core-modules.node-test.cjs",
     "audit:convergence": "uv run python scripts/convergence_audit.py --verify-monorepo"
   },

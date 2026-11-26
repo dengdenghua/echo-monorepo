@@ -18,6 +18,7 @@ from runtime.execution.model_services import native_model_services
 from runtime.platform.process.paths import app_paths
 
 from ._app_context import AppContext
+from .lifespan import register_shutdown, register_startup
 
 
 def _mark_interrupted_projects(project_store: Any, task_supervisor: Any) -> None:
@@ -207,13 +208,13 @@ def mount_routers_a(
         )
     )
     lifecycle = ExecutionLifecycle(collaboration_store)
-    app.router.add_event_handler("startup", lambda: set_execution_lifecycle(lifecycle))
+    register_startup(app, lambda: set_execution_lifecycle(lifecycle))
 
     def stop_lifecycle():
         if get_execution_lifecycle() is lifecycle:
             set_execution_lifecycle(None)
 
-    app.router.add_event_handler("shutdown", stop_lifecycle)
+    register_shutdown(app, stop_lifecycle)
     mount_execution_node_worker(ctx)
 
     def _reset_runtime_memory() -> None:

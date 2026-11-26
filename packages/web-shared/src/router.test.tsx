@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AllProviders } from "@/test/harness";
 
-import { PageLoading } from "./router";
+import { PageLoading } from "@/router";
 
 describe("PageLoading", () => {
   afterEach(() => {
