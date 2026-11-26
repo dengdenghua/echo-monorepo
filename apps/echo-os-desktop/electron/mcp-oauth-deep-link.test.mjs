@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
 import { vi } from "vitest";
 
-import oauthDeepLink from "./mcp-oauth-deep-link.cjs";
+import oauthDeepLink from "@echo/electron-shared/mcp-oauth-deep-link.cjs";
 
 const SOURCE =
   "https://auth.tdx.com.cn/tdx-oauth/page_workbuddy_oauth.html?client_id=cid";

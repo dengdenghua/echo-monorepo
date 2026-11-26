@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import desktopCore from "./desktop-shell-core.cjs";
+import desktopCore from "@echo/electron-shared/desktop-shell-core.cjs";
 
 let desktopDir;
 let tmpRoot;

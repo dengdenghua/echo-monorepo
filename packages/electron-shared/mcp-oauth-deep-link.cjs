@@ -3,8 +3,8 @@
 // Some MCP providers reuse a vendor-specific desktop OAuth page even when a
 // dynamically registered client supplied an ordinary loopback redirect URI.
 // TongDaXin currently returns the authorization result through a
-// `workbuddy://...` launch URL.  The browser must consume that URL before the
-// operating system tries to open another client and hand the code to Echo'
+// `workbuddy://...` launch URL. The browser must consume that URL before the
+// operating system tries to open another client and hand the code to Echo's
 // existing loopback callback instead.
 
 const TRUSTED_DEEP_LINK_SOURCES = Object.freeze({

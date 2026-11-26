@@ -12,7 +12,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const {
   resolveMoveTarget,
   writeJournalFile,
-} = require("./desktop-shell-core.cjs");
+} = require("@echo/electron-shared/desktop-shell-core.cjs");
 
 function fail(code) {
   return Object.assign(new Error(code), { organizerCode: code });

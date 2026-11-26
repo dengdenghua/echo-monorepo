@@ -7,7 +7,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import core from "./desktop-shell-core.cjs";
+import core from "@echo/electron-shared/desktop-shell-core.cjs";
 import moves from "./desktop-organizer-moves.cjs";
 
 let root, desktop, journal;

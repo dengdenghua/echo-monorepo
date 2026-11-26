@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+MONOREPO_ROOT = REPO_ROOT.parent.parent
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,17 @@ class Target:
     # vendored content catalogs, and translation/data files are out of scope:
     # they are large by nature and cannot be split into modules.
     exclude_parts: tuple[str, ...]
+    roots: tuple[str, ...] | None = None
+    relative_to_monorepo: bool = False
+
+    def scan_roots(self) -> list[Path]:
+        base = MONOREPO_ROOT if self.relative_to_monorepo else REPO_ROOT
+        raw = self.roots if self.roots is not None else (self.root,)
+        return [base / item for item in raw]
+
+    def rel_path(self, path: Path) -> str:
+        base = MONOREPO_ROOT if self.relative_to_monorepo else REPO_ROOT
+        return path.relative_to(base).as_posix()
 
 
 TARGETS: tuple[Target, ...] = (
@@ -71,7 +83,13 @@ TARGETS: tuple[Target, ...] = (
     ),
     Target(
         name="frontend",
-        root="frontend/src",
+        root="packages/web-shared/src",
+        roots=(
+            "packages/web-shared/src",
+            "apps/echo-os-desktop/src",
+            "apps/echo-ai-web/src",
+        ),
+        relative_to_monorepo=True,
         patterns=("*.ts", "*.tsx"),
         threshold=1000,
         baseline="tools/lint/god_files_baseline_frontend.txt",
@@ -101,22 +119,24 @@ def _baseline_path(target: Target) -> Path:
 
 def _scan(target: Target) -> list[tuple[Path, int]]:
     hits: list[tuple[Path, int]] = []
-    root = REPO_ROOT / target.root
     seen: set[Path] = set()
-    for pattern in target.patterns:
-        for p in root.rglob(pattern):
-            if p in seen or not p.is_file():
-                continue
-            seen.add(p)
-            rel_str = str(p).replace("\\", "/")
-            if any(part in rel_str for part in target.exclude_parts):
-                continue
-            try:
-                count = sum(1 for _ in p.read_text(encoding="utf-8").splitlines())
-            except (OSError, UnicodeDecodeError):
-                continue
-            if count >= target.threshold:
-                hits.append((p, count))
+    for root in target.scan_roots():
+        if not root.is_dir():
+            continue
+        for pattern in target.patterns:
+            for p in root.rglob(pattern):
+                if p in seen or not p.is_file():
+                    continue
+                seen.add(p)
+                rel_str = str(p).replace("\\", "/")
+                if any(part in rel_str for part in target.exclude_parts):
+                    continue
+                try:
+                    count = sum(1 for _ in p.read_text(encoding="utf-8").splitlines())
+                except (OSError, UnicodeDecodeError):
+                    continue
+                if count >= target.threshold:
+                    hits.append((p, count))
     hits.sort(key=lambda h: -h[1])
     return hits
 
@@ -155,7 +175,7 @@ def _write_baseline(target: Target, hits: list[tuple[Path, int]]) -> None:
         "",
     ]
     for p, n in sorted(hits, key=lambda h: str(h[0])):
-        rel = p.relative_to(REPO_ROOT).as_posix()
+        rel = target.rel_path(p)
         lines.append(f"{rel}\t{n}")
     _baseline_path(target).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -163,19 +183,19 @@ def _write_baseline(target: Target, hits: list[tuple[Path, int]]) -> None:
 def _audit_target(target: Target, strict: bool) -> int:
     hits = _scan(target)
     baseline = _load_baseline(target)
-    seen_paths = {p.relative_to(REPO_ROOT).as_posix() for p, _ in hits}
+    seen_paths = {target.rel_path(p) for p, _ in hits}
     baseline_paths = set(baseline.keys())
     escrow_threshold = _escrow_threshold(target)
 
     new_gods = [
-        (p, n) for p, n in hits if p.relative_to(REPO_ROOT).as_posix() not in baseline_paths
+        (p, n) for p, n in hits if target.rel_path(p) not in baseline_paths
     ]
     shrunk = baseline_paths - seen_paths
 
     # Escrow check: files at or above ESCROW_THRESHOLD MUST NOT grow.
     escrow_breaches: list[tuple[str, int, int]] = []
     for p, current in hits:
-        rel = p.relative_to(REPO_ROOT).as_posix()
+        rel = target.rel_path(p)
         if rel not in baseline:
             continue  # new gods are caught by the new_gods branch
         baseline_count = baseline[rel]
@@ -215,7 +235,7 @@ def _audit_target(target: Target, strict: bool) -> int:
     if new_gods:
         print(f"\n{prefix} {len(new_gods)} NEW god file(s) ≥{target.threshold} lines:")
         for p, n in new_gods:
-            rel = p.relative_to(REPO_ROOT).as_posix()
+            rel = target.rel_path(p)
             print(f"  NEW    {n:5d}  {rel}")
         print(
             "\nFix one of:\n"

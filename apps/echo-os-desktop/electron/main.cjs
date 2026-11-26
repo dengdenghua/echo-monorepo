@@ -53,7 +53,7 @@ const managedBackend =
     spawnBackend,
     killBackend,
   });
-const desktopCore = require("./desktop-shell-core.cjs");
+const desktopCore = require("@echo/electron-shared/desktop-shell-core.cjs");
 const {
   selectPreviewSource,
 } = require("@echo/electron-shared/automation-preview.cjs");
@@ -65,7 +65,7 @@ const {
 const {
   createVisibleAutomationBrowser,
 } = require("@echo/electron-shared/visible-automation-browser.cjs");
-const mcpOAuthDeepLink = require("./mcp-oauth-deep-link.cjs");
+const mcpOAuthDeepLink = require("@echo/electron-shared/mcp-oauth-deep-link.cjs");
 const {
   startBrowserControlBridge,
 } = require("@echo/electron-shared/browser-control-bridge.cjs");

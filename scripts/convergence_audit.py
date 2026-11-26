@@ -23,7 +23,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -197,7 +197,7 @@ def audit_sources(
     contract_probe = _probe_contract(os_repo / "appliance" / "agent_api" / "contract.py", ai_repo)
 
     summary = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "sources": {"echo_ai": str(ai_repo), "echo_os": str(os_repo)},
         "totals": {
             "echo_os_tracked": len(os_all),
@@ -327,7 +327,7 @@ def verify_monorepo(root: Path) -> int:
     if runtime_dirs != ["packages/echo-runtime/runtime"]:
         failures.append(f"Expected single runtime/ dir at packages/echo-runtime/runtime, found: {runtime_dirs}")
 
-    # 2. 51/51 agent_api contract probe
+    # 2. Dynamic agent_api contract probe
     contract_file = appliance_pkg / "appliance" / "agent_api" / "contract.py"
     if not contract_file.is_file():
         failures.append(f"Missing contract file: {contract_file}")
@@ -340,7 +340,8 @@ def verify_monorepo(root: Path) -> int:
                     f"Contract gap [{g['domain']}] {g['module']}.{g['name']}: {g['reason']}"
                 )
 
-    # 3. AST boundary check: zero direct runtime imports outside appliance/agent_api/
+    # 3. AST boundary check: zero direct runtime/echo_runtime imports outside appliance/agent_api/
+    # and zero top-level appliance imports inside packages/echo-runtime/runtime/
     appliance_dir = appliance_pkg / "appliance"
     agent_api_dir = appliance_dir / "agent_api"
     ast_violations: list[str] = []
@@ -355,31 +356,55 @@ def verify_monorepo(root: Path) -> int:
             elif isinstance(node, ast.Import):
                 modules.extend(alias.name for alias in node.names)
             for mod in modules:
-                if mod == "runtime" or mod.startswith("runtime."):
+                if (
+                    mod == "runtime"
+                    or mod.startswith("runtime.")
+                    or mod == "echo_runtime"
+                    or mod.startswith("echo_runtime.")
+                ):
                     rel = py_file.relative_to(root).as_posix()
                     ast_violations.append(f"{rel}:{node.lineno}:{mod}")
     print(f"appliance AST boundary scan: {len(ast_violations)} illegal runtime import(s)")
     if ast_violations:
         failures.extend(f"Illegal runtime import: {v}" for v in ast_violations[:20])
 
-    # 4. Zero duplicated shared core/ or components/workspace/ files in apps/*
+    runtime_root = runtime_pkg / "runtime"
+    reverse_violations: list[str] = []
+    bridge_rel = "packages/echo-runtime/runtime/storage/_appliance_bridge.py"
+    for py_file in sorted(runtime_root.rglob("*.py")):
+        rel = py_file.relative_to(root).as_posix()
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        nodes = tree.body if rel == bridge_rel else ast.walk(tree)
+        for node in nodes:
+            modules = []
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                modules.append(node.module)
+            elif isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            for mod in modules:
+                if mod == "appliance" or mod.startswith("appliance."):
+                    reverse_violations.append(f"{rel}:{node.lineno}:{mod}")
+    print(f"runtime reverse-boundary scan: {len(reverse_violations)} illegal appliance import(s)")
+    if reverse_violations:
+        failures.extend(f"Illegal appliance import in runtime: {v}" for v in reverse_violations[:20])
+
+    # 4. Zero duplicated shared files anywhere in apps/*/src identical to packages/web-shared/src
     shared_src = web_shared_pkg / "src"
     if not (shared_src / "core").is_dir() or not (shared_src / "components").is_dir():
         failures.append(f"Missing canonical web-shared src dirs under {shared_src}")
 
     dup_shared_files: list[str] = []
     for app_dir in (os_app, ai_app):
-        for rel_root in ("src/core", "src/components/workspace"):
-            candidate = app_dir / rel_root
-            if not candidate.exists():
+        app_src = app_dir / "src"
+        if not app_src.is_dir():
+            continue
+        for p in sorted(app_src.rglob("*")):
+            if not p.is_file():
                 continue
-            for p in sorted(candidate.rglob("*")):
-                if not p.is_file():
-                    continue
-                rel_under_src = p.relative_to(app_dir / "src").as_posix()
-                counterpart = shared_src / rel_under_src
-                if counterpart.is_file() and counterpart.read_bytes() == p.read_bytes():
-                    dup_shared_files.append(p.relative_to(root).as_posix())
+            rel_under_src = p.relative_to(app_src).as_posix()
+            counterpart = shared_src / rel_under_src
+            if counterpart.is_file() and counterpart.read_bytes() == p.read_bytes():
+                dup_shared_files.append(p.relative_to(root).as_posix())
     if dup_shared_files:
         failures.extend(
             f"Duplicate shared file found in app (identical to web-shared): {item}"
@@ -438,6 +463,22 @@ def verify_monorepo(root: Path) -> int:
                     failures.append(
                         f"Missing `{bridge_key}` bridge parity in {preload_path.relative_to(root).as_posix()}"
                     )
+
+    # 6c. Electron major/exact version parity across desktop shells
+    electron_versions: dict[str, str] = {}
+    for app_dir, label in ((os_app, "echo-os-desktop"), (ai_app, "echo-ai-web")):
+        pkg_path = app_dir / "package.json"
+        pkg_data = json.loads(pkg_path.read_text(encoding="utf-8"))
+        electron_versions[label] = str(
+            pkg_data.get("devDependencies", {}).get("electron", "")
+        )
+    if (
+        not electron_versions.get("echo-os-desktop")
+        or electron_versions["echo-os-desktop"] != electron_versions.get("echo-ai-web")
+    ):
+        failures.append(
+            f"Electron version drift between apps: {electron_versions}"
+        )
 
     # 7. Forbid full-file giant overlays that must stay unified via host-extensions slots
     forbidden_overlays = [
@@ -592,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--verify-monorepo",
         action="store_true",
-        help="Verify converged Monorepo single-source invariants and 51/51 contract",
+        help="Verify converged Monorepo single-source invariants and agent_api contract",
     )
     parser.add_argument(
         "--verify-ecosystem",

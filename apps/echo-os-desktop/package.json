@@ -164,7 +164,7 @@
     "commitlint": "^21.2.1",
     "concurrently": "^9.1.0",
     "cross-env": "^7.0.3",
-    "electron": "^34.5.8",
+    "electron": "44.10.2",
     "electron-builder": "26.15.3",
     "eslint": "^9.23.0",
     "eslint-plugin-react-hooks": "^7.1.1",
