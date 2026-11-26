@@ -19,8 +19,36 @@ jobs:
       - run: uv sync --locked --all-packages --extra serve --extra dev
       - run: corepack pnpm install --frozen-lockfile
       - run: uv run python scripts/convergence_audit.py --verify-monorepo
+      - run: uv run python packages/echo-runtime/tools/lint/import_direction_check.py --strict
+      - run: uv run python packages/echo-runtime/tools/lint/auth_actor_check.py --strict
+      - run: uv run python packages/echo-runtime/tools/lint/god_file_check.py --target runtime --strict
+      - run: uv run python packages/echo-runtime/tools/lint/god_file_check.py --target frontend --strict
+      - run: uv run python packages/echo-runtime/tools/lint/desktop_core_sync_check.py --strict
+      - working-directory: packages/echo-runtime
+        run: uv run python -m tools.lint.invariant_check runtime/ tests/
+      - working-directory: packages/echo-runtime
+        run: uv run pytest tests -q
+      - working-directory: packages/echo-appliance
+        run: >-
+          uv run pytest
+          tests/appliance/test_agent_compat.py
+          tests/appliance/test_ambient_os.py
+          tests/appliance/test_extension.py
+          tests/appliance/test_monorepo_packaging_paths.py
+          tests/appliance/test_task_projection.py
+          tests/appliance/test_optional_agent_domains.py
+          tests/appliance/test_files.py
+          tests/appliance/test_photos.py
+          tests/appliance/test_auth.py
+          tests/appliance/test_accounts.py
+          tests/appliance/test_capabilities.py
+          tests/appliance/test_tv_lite_phase2.py
+          tests/test_cinema.py
+          tests/test_tv_os.py
+          -q
       - run: corepack pnpm typecheck
-      - run: corepack pnpm test:os
       - run: corepack pnpm test:electron-shared
+      - run: corepack pnpm test:os:electron
+      - run: corepack pnpm --filter @echo/ai-web exec vitest run electron/mcp-oauth-deep-link.test.mjs electron/desktop-shell-core.test.mjs electron/backend-address.test.mjs --pool=forks
+      - run: corepack pnpm test:os
       - run: corepack pnpm build
-      - run: uv run pytest packages/echo-appliance/tests/appliance -q
