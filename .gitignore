@@ -16,6 +16,11 @@ release/
 .turbo/
 
 # Runtime & local state
+.env
+.env.*
+!.env.example
+config.yaml
+permissions.json
 data/
 logs/
 /artifacts/

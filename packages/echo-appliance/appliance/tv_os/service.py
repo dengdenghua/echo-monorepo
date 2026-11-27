@@ -191,10 +191,6 @@ def validate_smart_home_webhook_url(raw_url: str) -> str:
             raise ValueError(f"出于安全限制，禁止访问目标地址: {host}")
         return cleaned
 
-    lower_host = host.lower()
-    if lower_host == "localhost" or lower_host.endswith(".local") or lower_host.endswith(".lan"):
-        return cleaned
-
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
     except socket.gaierror as exc:
@@ -210,12 +206,6 @@ def validate_smart_home_webhook_url(raw_url: str) -> str:
             raise ValueError(f"出于安全限制，目标主机解析到受限网段: {addr_str}")
 
     return cleaned
-
-
-def _is_loopback_url(url: str) -> bool:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").strip().lower()
-    return host in {"localhost", "127.0.0.1", "::1"}
 
 
 def _sanitize_ha_actions(raw_actions: Any) -> list[dict[str, Any]]:
@@ -1184,27 +1174,31 @@ class TVOSService:
         if not validated_url:
             raise ValueError("缺少有效的视频流地址")
 
+        _ = auth_header
         pos = max(0.0, float(position_seconds or 0.0))
-        args = [ffmpeg_path, "-hide_banner", "-loglevel", "error", "-ss", f"{pos:.3f}"]
-        if auth_header and _is_loopback_url(validated_url) and not any(ch in auth_header for ch in "\r\n\x00"):
-            args.extend(["-headers", f"Authorization: {auth_header}\r\n"])
-        args.extend(
-            [
-                "-i",
-                validated_url,
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale='min(1280,iw)':-2",
-                "-q:v",
-                "4",
-                "-f",
-                "image2pipe",
-                "-vcodec",
-                "mjpeg",
-                "pipe:1",
-            ]
-        )
+        args = [
+            ffmpeg_path,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{pos:.3f}",
+            "-protocol_whitelist",
+            "http,https,tcp,tls",
+            "-i",
+            validated_url,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale='min(1280,iw)':-2",
+            "-q:v",
+            "4",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ]
 
         proc = await asyncio.create_subprocess_exec(
             *args,
