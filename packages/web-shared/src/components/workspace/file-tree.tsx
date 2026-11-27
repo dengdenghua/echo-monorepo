@@ -9,8 +9,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { swallow } from "@/core/utils/log";
 import type { components } from "@/core/api/openapi-types";
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiGet } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import { useWorkspaceFileUpdates } from "./use-workspace-file-updates";
@@ -154,19 +153,15 @@ export function FileTree({
         // Reduced depth 3→2: enough to show immediate project structure
         // without walking potentially-large subtrees (node_modules, .git
         // internals, build outputs). Deeper subdirs lazy-reveal on click.
-        const params = new URLSearchParams({
-          path: workDir,
-          depth: "2",
-          workspace_path: workDir,
-        });
-        if (threadId) {
-          params.set("thread_id", threadId);
-        }
-        const res = await fetch(
-          `${getBackendBaseURL()}/api/fs/tree?${params.toString()}`,
-          { headers: authHeaders(), signal: ac.signal },
-        );
-        const data = await res.json();
+        const data = (await apiGet("/api/fs/tree", {
+          query: {
+            path: workDir,
+            depth: 2,
+            workspace_path: workDir,
+            ...(threadId ? { thread_id: threadId } : {}),
+          },
+          signal: ac.signal,
+        })) as FileEntry[] | { entries?: FileEntry[] };
         let result: FileEntry[] = [];
         if (Array.isArray(data)) {
           result = data;
@@ -189,12 +184,11 @@ export function FileTree({
 
   const fetchGitStatus = useCallback(async () => {
     try {
-      const params = new URLSearchParams({ path: workDir });
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/git/status?${params.toString()}`,
-        { headers: authHeaders() },
-      );
-      const data = await res.json();
+      const data = (await apiGet("/api/git/status", {
+        query: { path: workDir },
+      })) as {
+        files?: Array<{ path?: unknown; status?: unknown }>;
+      };
       const next = new Map<string, GitStatus>();
       if (Array.isArray(data?.files)) {
         for (const file of data.files) {

@@ -15,6 +15,8 @@ import {
   useCallback,
   useLayoutEffect,
   useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
   type MouseEventHandler,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -334,10 +336,18 @@ export function Dock({
   );
 }
 
+function isFileDragTransfer(dataTransfer: DataTransfer | null | undefined): boolean {
+  if (!dataTransfer) return false;
+  if (dataTransfer.files && dataTransfer.files.length > 0) return true;
+  return Array.from(dataTransfer.types ?? []).includes("Files");
+}
+
 export function DockItem({
   children,
   onClick,
   onContextMenu,
+  onFileDrop,
+  fileDropLabel,
   title,
   className,
   running = false,
@@ -345,23 +355,98 @@ export function DockItem({
   children: ReactNode;
   onClick?: () => void;
   onContextMenu?: MouseEventHandler<HTMLButtonElement>;
+  onFileDrop?: (files: File[]) => void;
+  fileDropLabel?: string;
   title?: string;
   className?: string;
   running?: boolean;
 }) {
+  const [dragOver, setDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
+
+  const handleDragEnter = useCallback(
+    (event: ReactDragEvent<HTMLButtonElement>) => {
+      if (!onFileDrop || !isFileDragTransfer(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepthRef.current += 1;
+      setDragOver(true);
+    },
+    [onFileDrop],
+  );
+
+  const handleDragOver = useCallback(
+    (event: ReactDragEvent<HTMLButtonElement>) => {
+      if (!onFileDrop || !isFileDragTransfer(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!dragOver) {
+        setDragOver(true);
+      }
+    },
+    [dragOver, onFileDrop],
+  );
+
+  const handleDragLeave = useCallback(
+    (event: ReactDragEvent<HTMLButtonElement>) => {
+      if (!onFileDrop) return;
+      event.stopPropagation();
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setDragOver(false);
+      }
+    },
+    [onFileDrop],
+  );
+
+  const handleDrop = useCallback(
+    (event: ReactDragEvent<HTMLButtonElement>) => {
+      if (!onFileDrop) return;
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (files.length === 0 && !isFileDragTransfer(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepthRef.current = 0;
+      setDragOver(false);
+      if (files.length > 0) {
+        onFileDrop(files);
+      }
+    },
+    [onFileDrop],
+  );
+
   return (
     <button
       type="button"
       data-liquid-icon
+      data-file-drag-over={dragOver ? "true" : undefined}
       onClick={onClick}
       onContextMenu={onContextMenu}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       // A glass label capsule (CSS ::before) replaces the native tooltip so the
       // Dock and the TV launcher label their apps the same way.
       data-label={title}
       aria-label={title}
       className={`dock-item ${className ?? ""}`}
     >
-      <span className="dock-item-inner relative grid size-full place-items-center">
+      {dragOver && onFileDrop ? (
+        <span
+          data-testid="dock-file-drop-hint"
+          className="pointer-events-none absolute -top-9 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-cyan-300/60 bg-neutral-950/90 px-2.5 py-0.5 text-[11px] font-medium text-cyan-100 shadow-lg backdrop-blur-md"
+        >
+          {fileDropLabel ?? `投喂到${title ?? "应用"}`}
+        </span>
+      ) : null}
+      <span
+        className={`dock-item-inner relative grid size-full place-items-center transition-transform duration-150 ${
+          dragOver && onFileDrop
+            ? "scale-[1.08] ring-2 ring-cyan-400/90 shadow-[0_0_24px_rgba(34,211,238,0.45)]"
+            : ""
+        }`}
+      >
         <span className="dock-item-spring">{children}</span>
       </span>
       {running && <span className="mac-dock-running-dot" aria-hidden />}

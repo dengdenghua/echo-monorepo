@@ -1,24 +1,32 @@
 import { useState } from "react";
 
 import { CodexHotspotPanel } from "@/components/workspace/codex-hotspot-panel";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { failureDetail, untypedApi, type HttpMethod } from "@/core/api/request";
 
 type Discovery = { base_url: string; models: string[] };
+
+const METHOD_MAP: Record<string, HttpMethod> = {
+  get: "get",
+  post: "post",
+  put: "put",
+  patch: "patch",
+  delete: "delete",
+};
 
 async function post<T>(
   path: string,
   body: unknown,
   method = "POST",
 ): Promise<T> {
-  const response = await fetch(`${getBackendBaseURL()}${path}`, {
-    method,
-    headers: jsonAuthHeaders(),
-    body: JSON.stringify(body),
+  const httpMethod = METHOD_MAP[method.toLowerCase()] ?? "post";
+  return untypedApi[httpMethod]<T>(path, {
+    reason: "Echo model hotspot connection",
+    body,
+    errorMessage: (f) => {
+      const detail = failureDetail(f);
+      return typeof detail === "string" ? detail : "热点连接失败";
+    },
   });
-  const result = (await response.json()) as T & { detail?: string };
-  if (!response.ok) throw new Error(result.detail ?? "热点连接失败");
-  return result;
 }
 
 export function EchoModelHotspotSettings({

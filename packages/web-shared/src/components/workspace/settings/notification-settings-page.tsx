@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useNotification } from "@/core/notification/hooks";
 import { useLocalSettings } from "@/core/settings";
 
@@ -13,6 +14,7 @@ import { SettingsSection } from "./settings-section";
 
 export default function NotificationSettingsPage() {
   const { t, locale } = useI18n();
+  const notifCopy = settingsPagesCopy(locale).notification;
   const zh = locale.toLowerCase().startsWith("zh");
   const brandName =
     typeof document !== "undefined" &&
@@ -158,17 +160,17 @@ export default function NotificationSettingsPage() {
 
         <div className="flex items-center justify-between gap-4 border-b py-3">
           <div>
-            <p className="text-sm font-medium">
-              {zh ? "仅在未聚焦时通知" : "Notify only when unfocused"}
-            </p>
+            <p className="text-sm font-medium">{notifCopy.onlyUnfocusedTitle}</p>
             <p className="text-xs text-muted-foreground">
-              {zh
-                ? `正在查看 ${brandName} 时不弹出系统通知，测试通知除外。`
-                : `Suppress notifications while viewing ${brandName === "ECHO OS" ? "ECHO OS" : "Echo"}, except test notifications.`}
+              {brandName === "ECHO OS"
+                ? zh
+                  ? "正在查看 ECHO OS 时不弹出系统通知，测试通知除外。"
+                  : "Suppress notifications while viewing ECHO OS, except test notifications."
+                : notifCopy.onlyUnfocusedDescription}
             </p>
           </div>
           <Switch
-            aria-label={zh ? "仅在未聚焦时通知" : "Notify only when unfocused"}
+            aria-label={notifCopy.onlyUnfocusedTitle}
             checked={settings.notification.only_when_unfocused ?? false}
             onCheckedChange={(value) =>
               setSettings("notification", { only_when_unfocused: value })
@@ -238,7 +240,7 @@ export default function NotificationSettingsPage() {
               onClick={handleRequestPermission}
             >
               <BellIcon className="mr-2 size-4" />
-              {zh ? "重新检测通知权限" : "Check notification permission again"}
+              {notifCopy.recheckPermission}
             </Button>
           </div>
         )}

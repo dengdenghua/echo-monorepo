@@ -70,9 +70,25 @@ def create_local_brain_router(
         """Return the plain-language readiness checklist (5 items + summary).
         Best-effort: any probe failure surfaces as that item being not-ok with
         a next step, never a 500."""
+        from runtime.platform.plugins.knowledge_storage import managed_service
         from runtime.sensing.gateway.local_brain import local_brain_status
 
-        return local_brain_status()
+        service = managed_service(request)
+
+        def _probe_storage() -> dict[str, Any] | None:
+            if service is not None:
+                if not service.running:
+                    return None
+                try:
+                    manifest = service.request("GET", "/v1/manifest")
+                    return manifest if isinstance(manifest, dict) else None
+                except (RuntimeError, OSError, ValueError):
+                    return None
+            from runtime.execution.suckers.storage_skills import storage_manifest
+
+            return storage_manifest()
+
+        return local_brain_status(storage_probe=_probe_storage)
 
     @router.post("/api/local-brain/storage/start")
     def api_local_brain_storage_start(request: Request) -> dict[str, Any]:

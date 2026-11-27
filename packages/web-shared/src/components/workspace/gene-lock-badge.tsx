@@ -15,9 +15,8 @@
  * Full reference: docs/gene-locks.md
  */
 
+import { untypedApi } from "@/core/api/request";
 import { swallow } from "@/core/utils/log";
-import { getBackendBaseURL } from "@/core/config";
-import { authHeaders } from "@/core/auth/api";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 import { useI18n } from "@/core/i18n/hooks";
 import { DnaIcon, SirenIcon, ShieldCheckIcon, ShieldIcon } from "lucide-react";
@@ -43,15 +42,19 @@ type LockStatus = {
 };
 
 async function geneLockRequest(
-  url: string,
-  init?: RequestInit,
+  path: string,
+  init?: {
+    method?: "get" | "post";
+    headers?: Record<string, string>;
+    body?: unknown;
+  },
 ): Promise<Response> {
-  const headers = new Headers(authHeaders());
-  new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
-  const response = await fetch(url, { ...init, headers });
-  if (!response.ok)
-    throw new Error(`Governance request: HTTP ${response.status}`);
-  return response;
+  return untypedApi.fetch(init?.method ?? "get", path, {
+    reason: "gene lock governance endpoint",
+    headers: init?.headers,
+    body: init?.body,
+    errorMessage: (failure) => `Governance request: HTTP ${failure.status}`,
+  });
 }
 
 export function GeneLockBadge() {
@@ -66,10 +69,8 @@ export function GeneLockBadge() {
   const reload = useCallback(async () => {
     try {
       const r: LockStatus = await geneLockRequest(
-        `${getBackendBaseURL()}/api/gene-locks/status`,
+        "/api/gene-locks/status",
       ).then(async (response) => {
-        if (!response.ok)
-          throw new Error("Governance status: " + response.status);
         const body = await response.json();
         if (
           typeof body?.panic?.active !== "boolean" ||
@@ -104,17 +105,13 @@ export function GeneLockBadge() {
         // a human approver. For the UI badge we always pass a
         // synthetic "ui-operator" signature · real deploys should
         // replace this with the logged-in user's ID.
-        const r = await geneLockRequest(
-          `${getBackendBaseURL()}/api/gene-locks/maturity`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Human-Approver": "ui-operator",
-            },
-            body: JSON.stringify({ level: target }),
+        const r = await geneLockRequest("/api/gene-locks/maturity", {
+          method: "post",
+          headers: {
+            "X-Human-Approver": "ui-operator",
           },
-        ).then((response) => response.json());
+          body: { level: target },
+        }).then((response) => response.json());
         setMsg(
           r.ok
             ? `${status.maturity_level} → ${target}`
@@ -139,10 +136,9 @@ export function GeneLockBadge() {
     if (!ok) return;
     setBusy(true);
     try {
-      await geneLockRequest(`${getBackendBaseURL()}/api/gene-locks/panic`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: "ui-operator" }),
+      await geneLockRequest("/api/gene-locks/panic", {
+        method: "post",
+        body: { reason: "ui-operator" },
       });
       void reload();
     } catch (error) {
@@ -155,13 +151,10 @@ export function GeneLockBadge() {
   const clearPanic = useCallback(async () => {
     setBusy(true);
     try {
-      await geneLockRequest(
-        `${getBackendBaseURL()}/api/gene-locks/panic/clear`,
-        {
-          method: "POST",
-          headers: { "X-Human-Approver": "ui-operator" },
-        },
-      );
+      await geneLockRequest("/api/gene-locks/panic/clear", {
+        method: "post",
+        headers: { "X-Human-Approver": "ui-operator" },
+      });
       void reload();
     } catch (error) {
       setMsg(serviceErrorMessage(error));
@@ -352,10 +345,8 @@ export function GeneLockControlCard({
   const reload = useCallback(async () => {
     try {
       const r: LockStatus = await geneLockRequest(
-        `${getBackendBaseURL()}/api/gene-locks/status`,
+        "/api/gene-locks/status",
       ).then(async (response) => {
-        if (!response.ok)
-          throw new Error("Governance status: " + response.status);
         const body = await response.json();
         if (
           typeof body?.panic?.active !== "boolean" ||
@@ -403,13 +394,12 @@ export function GeneLockControlCard({
   const setMode = useCallback(
     (mode: "dev" | "production") =>
       run(`mode:${mode}`, () =>
-        geneLockRequest(`${getBackendBaseURL()}/api/gene-locks/mode`, {
-          method: "POST",
+        geneLockRequest("/api/gene-locks/mode", {
+          method: "post",
           headers: {
-            "Content-Type": "application/json",
             "X-Human-Approver": "ui-operator",
           },
-          body: JSON.stringify({ mode }),
+          body: { mode },
         }),
       ),
     [run],
@@ -418,13 +408,12 @@ export function GeneLockControlCard({
   const setLevel = useCallback(
     (level: number) =>
       run(`level:${level}`, () =>
-        geneLockRequest(`${getBackendBaseURL()}/api/gene-locks/maturity`, {
-          method: "POST",
+        geneLockRequest("/api/gene-locks/maturity", {
+          method: "post",
           headers: {
-            "Content-Type": "application/json",
             "X-Human-Approver": "ui-operator",
           },
-          body: JSON.stringify({ level }),
+          body: { level },
         }),
       ),
     [run],
@@ -440,18 +429,11 @@ export function GeneLockControlCard({
         if (!ok) return;
       }
       void run(enabled ? "panic:on" : "panic:off", () =>
-        geneLockRequest(
-          `${getBackendBaseURL()}/api/gene-locks/panic${enabled ? "" : "/clear"}`,
-          {
-            method: "POST",
-            headers: enabled
-              ? { "Content-Type": "application/json" }
-              : { "X-Human-Approver": "ui-operator" },
-            body: enabled
-              ? JSON.stringify({ reason: "ui-operator" })
-              : undefined,
-          },
-        ),
+        geneLockRequest(`/api/gene-locks/panic${enabled ? "" : "/clear"}`, {
+          method: "post",
+          headers: enabled ? undefined : { "X-Human-Approver": "ui-operator" },
+          body: enabled ? { reason: "ui-operator" } : undefined,
+        }),
       );
     },
     [confirm, g.panicButton, g.panicConfirm, run],
@@ -492,10 +474,12 @@ export function GeneLockControlCard({
               role="group"
               aria-label={g.openModeLabel}
             >
-              {[
-                ["dev", g.modeRelaxed],
-                ["production", g.modeStrict],
-              ].map(([mode, label]) => {
+              {(
+                [
+                  ["dev", g.modeRelaxed],
+                  ["production", g.modeStrict],
+                ] as const
+              ).map(([mode, label]) => {
                 const selected =
                   (mode === "production" && strict) ||
                   (mode === "dev" && !strict);
@@ -504,7 +488,7 @@ export function GeneLockControlCard({
                     key={mode}
                     type="button"
                     disabled={busy !== null}
-                    onClick={() => setMode(mode as "dev" | "production")}
+                    onClick={() => setMode(mode)}
                     aria-pressed={selected}
                     className={cn(
                       "h-6 rounded-md px-2 text-xs transition-colors",

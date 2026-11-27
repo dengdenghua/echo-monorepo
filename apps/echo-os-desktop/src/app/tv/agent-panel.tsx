@@ -536,7 +536,7 @@ export function TVAgentPanel({
                   data-tv-back
                   onClick={onClose}
                 >
-                  返回娱乐模式
+                  返回
                 </button>
                 <div className="tv-echo-sheet-brand">
                   <div className="tv-welcome-mark" aria-hidden="true">

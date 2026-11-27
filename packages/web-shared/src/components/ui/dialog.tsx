@@ -1,4 +1,5 @@
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceDialogsCopy } from "@/core/i18n/locales/workspace-dialogs";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
@@ -77,7 +78,7 @@ function DialogContent({
           >
             <XIcon />
             <span className="sr-only">
-              {closeLabel ?? (locale.startsWith("zh") ? "关闭" : "Close")}
+              {closeLabel ?? workspaceDialogsCopy(locale).common.close}
             </span>
           </DialogPrimitive.Close>
         )}

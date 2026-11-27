@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
-import json
 import logging
 import os
 from pathlib import Path
@@ -46,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from fastapi import APIRouter, HTTPException, Request
+    from pydantic import BaseModel, ConfigDict
 
     from .channels_lifecycle_router import create_channels_lifecycle_router
 
@@ -55,8 +55,29 @@ except ImportError:  # pragma: no cover
     APIRouter = None  # type: ignore[assignment, misc]
     HTTPException = None  # type: ignore[assignment, misc]
     Request = None  # type: ignore[assignment, misc]
+    BaseModel = object  # type: ignore[assignment, misc]
+    ConfigDict = None  # type: ignore[assignment, misc]
 
 from runtime.sensing._fastapi_guard import require_fastapi  # noqa: E402, I001 — after FASTAPI_AVAILABLE flag
+
+
+class _ChannelAssignmentBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    agent_id: str | None = None
+    group_id: str | None = None
+
+
+class _ChannelCredentialsBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+
+
+class _WechatQrPollBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    qrcode: str | None = None
+
 
 __all__ = [
     "LocalChannelManager",
@@ -361,14 +382,10 @@ def create_channels_router(
     async def set_channel_assignment(
         channel_id: str,
         request: Request,
+        payload: _ChannelAssignmentBody | None = None,
     ) -> dict[str, Any]:
         _require_admin(request)  # Mutation: assigns which agent handles this channel (global state)
-        try:
-            body = await request.json()
-        except (json.JSONDecodeError, TypeError, ValueError) as e:
-            raise HTTPException(400, f"body: {e}") from e
-        if not isinstance(body, dict):
-            raise HTTPException(400, "body must be an object")
+        body = payload.model_dump(exclude_unset=True) if payload is not None else {}
         agent_id = body.get("agent_id")
         group_id = body.get("group_id")
         safe_channel_id = _normalize_channel_id(channel_id)
@@ -437,14 +454,10 @@ def create_channels_router(
     async def set_credentials(
         platform: str,
         request: Request,
+        payload: _ChannelCredentialsBody | None = None,
     ) -> dict[str, Any]:
         _require_admin(request)  # Mutation: sets sensitive IM API credentials
-        try:
-            body = await request.json()
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(400, f"body: {e}") from e
-        if not isinstance(body, dict):
-            raise HTTPException(400, "credentials must be a JSON object")
+        body = payload.model_dump(exclude_unset=True) if payload is not None else {}
 
         safe_platform = _normalize_platform_id(platform)
         if safe_platform is None:
@@ -564,13 +577,12 @@ def create_channels_router(
         }
 
     @router.post("/api/channels/wechat/qr/poll")
-    async def wechat_qr_poll(request: Request) -> dict[str, Any]:
+    async def wechat_qr_poll(
+        request: Request,
+        payload: _WechatQrPollBody | None = None,
+    ) -> dict[str, Any]:
         _require_admin(request)  # Mutation-adjacent: polls + completes the pairing
-        try:
-            body = await request.json()
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(400, f"body: {e}") from e
-        qrcode = (body or {}).get("qrcode")
+        qrcode = payload.qrcode if payload is not None else None
         if not isinstance(qrcode, str) or not qrcode:
             raise HTTPException(400, "qrcode required")
         tmp = _WECHAT_QR_SESSIONS.get(qrcode)

@@ -31,7 +31,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { cn } from "@/lib/utils";
 
 type Pose =
@@ -446,44 +446,41 @@ export function DirectorStage({
     skipSaveRef.current = true;
     setHydrated(false);
     setSaveState("loading");
-    fetch(
-      `${getBackendBaseURL()}/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}?view=full`,
-      { signal: controller.signal },
-    )
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`load failed: ${response.status}`);
-        return (await response.json()) as {
-          scene?: {
-            skyColor?: string;
-            scale?: number[];
-            position?: number[];
-            rotation?: number[];
-            backgroundMode?: "panorama" | "flat";
-            backgroundImage?: string | null;
-            backgroundImageName?: string | null;
-            horizontalRotation?: number;
-            sphereRadius?: number;
-            showRoleLabels?: boolean;
-          };
-          entities?: Array<{
-            id?: string;
-            type?: string;
-            name?: string;
-            pose?: Pose;
-            bodyType?: BodyType;
-            position?: number[];
-            rotation?: number[];
-            scale?: number[];
-            parts?: ModelPart[];
-            assetId?: string;
-            shape?: PropEntity["shape"];
-            size?: number[];
-            color?: string;
-          }>;
-          timeline?: { durationSec?: number; tracks?: TimelineTrack[] };
-          motions?: SceneMotion[];
+    void untypedApi
+      .get<{
+        scene?: {
+          skyColor?: string;
+          scale?: number[];
+          position?: number[];
+          rotation?: number[];
+          backgroundMode?: "panorama" | "flat";
+          backgroundImage?: string | null;
+          backgroundImageName?: string | null;
+          horizontalRotation?: number;
+          sphereRadius?: number;
+          showRoleLabels?: boolean;
         };
-      })
+        entities?: Array<{
+          id?: string;
+          type?: string;
+          name?: string;
+          pose?: Pose;
+          bodyType?: BodyType;
+          position?: number[];
+          rotation?: number[];
+          scale?: number[];
+          parts?: ModelPart[];
+          assetId?: string;
+          shape?: PropEntity["shape"];
+          size?: number[];
+          color?: string;
+        }>;
+        timeline?: { durationSec?: number; tracks?: TimelineTrack[] };
+        motions?: SceneMotion[];
+      }>(
+        `/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}?view=full`,
+        { signal: controller.signal, reason: "load director stage scene" },
+      )
       .then((payload) => {
         const character = payload.entities?.find(
           (entity) => entity.type === "character",
@@ -591,47 +588,46 @@ export function DirectorStage({
     }
     setSaveState("saving");
     const timer = window.setTimeout(() => {
-      fetch(
-        `${getBackendBaseURL()}/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/edit`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operations: [
-              {
-                type: "set_scene",
-                skyColor: sky,
-                scale: [sceneScale / 100, sceneScale / 100, sceneScale / 100],
-                position: [scenePosition.x, scenePosition.y, scenePosition.z],
-                rotation: [sceneRotation.x, sceneRotation.y, sceneRotation.z],
-              },
-              {
-                type: "set_environment",
-                skyColor: sky,
-                backgroundMode,
-                backgroundImage,
-                backgroundImageName,
-                horizontalRotation,
-                sphereRadius,
-                showRoleLabels,
-              },
-              {
-                type: "set_pose",
-                entityId: "character-1",
-                pose,
-                bodyType,
-              },
-              {
-                type: "set_transform",
-                entityId: "character-1",
-                position: [position.x, position.y, position.z],
-              },
-            ],
-          }),
-        },
-      )
-        .then((response) => {
-          if (!response.ok) throw new Error(`save failed: ${response.status}`);
+      void untypedApi
+        .post(
+          `/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/edit`,
+          {
+            body: {
+              operations: [
+                {
+                  type: "set_scene",
+                  skyColor: sky,
+                  scale: [sceneScale / 100, sceneScale / 100, sceneScale / 100],
+                  position: [scenePosition.x, scenePosition.y, scenePosition.z],
+                  rotation: [sceneRotation.x, sceneRotation.y, sceneRotation.z],
+                },
+                {
+                  type: "set_environment",
+                  skyColor: sky,
+                  backgroundMode,
+                  backgroundImage,
+                  backgroundImageName,
+                  horizontalRotation,
+                  sphereRadius,
+                  showRoleLabels,
+                },
+                {
+                  type: "set_pose",
+                  entityId: "character-1",
+                  pose,
+                  bodyType,
+                },
+                {
+                  type: "set_transform",
+                  entityId: "character-1",
+                  position: [position.x, position.y, position.z],
+                },
+              ],
+            },
+            reason: "autosave director stage scene",
+          },
+        )
+        .then(() => {
           setSaveState("saved");
         })
         .catch(() => setSaveState("error"));
@@ -1008,17 +1004,15 @@ export function DirectorStage({
         return;
       }
       const dataUrl = captureDirectorFrame({ renderer, scene, camera });
-      fetch(
-        `${getBackendBaseURL()}/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/visual-snapshot`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ data_url: dataUrl, view: "director" }),
-        },
-      )
-        .then((response) => {
-          if (!response.ok)
-            throw new Error(`snapshot failed: ${response.status}`);
+      void untypedApi
+        .put(
+          `/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/visual-snapshot`,
+          {
+            body: { data_url: dataUrl, view: "director" },
+            reason: "save director stage visual snapshot",
+          },
+        )
+        .then(() => {
           setSnapshotState("saved");
         })
         .catch(() => setSnapshotState("error"));
@@ -1065,16 +1059,15 @@ export function DirectorStage({
   const stepHistory = (action: "undo" | "redo") => {
     setSaveState("loading");
     setPlaying(false);
-    fetch(
-      `${getBackendBaseURL()}/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/history`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, steps: 1 }),
-      },
-    )
-      .then((response) => {
-        if (!response.ok) throw new Error(`history failed: ${response.status}`);
+    void untypedApi
+      .post(
+        `/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/history`,
+        {
+          body: { action, steps: 1 },
+          reason: "step director stage history",
+        },
+      )
+      .then(() => {
         setRefreshToken((value) => value + 1);
       })
       .catch(() => setSaveState("error"));
@@ -1091,41 +1084,37 @@ export function DirectorStage({
       saveTimerRef.current = null;
     }
     setSaveState("saving");
-    fetch(
-      `${getBackendBaseURL()}/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/edit`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operations: [
-            { type: "set_scene", skyColor: sky },
-            {
-              type: "set_pose",
-              entityId: "character-1",
-              pose,
-              bodyType,
-            },
-            {
-              type: "set_transform",
-              entityId: "character-1",
-              position: [position.x, position.y, position.z],
-            },
-            {
-              type: "add_camera_path",
-              cameraId: "camera-1",
-              name: "环绕运镜",
-              points,
-              durationSec: 5,
-            },
-          ],
-        }),
-      },
-    )
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`save failed: ${response.status}`);
-        const payload = (await response.json()) as {
-          results?: Array<{ trackId?: string }>;
-        };
+    void untypedApi
+      .post<{ results?: Array<{ trackId?: string }> }>(
+        `/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/edit`,
+        {
+          body: {
+            operations: [
+              { type: "set_scene", skyColor: sky },
+              {
+                type: "set_pose",
+                entityId: "character-1",
+                pose,
+                bodyType,
+              },
+              {
+                type: "set_transform",
+                entityId: "character-1",
+                position: [position.x, position.y, position.z],
+              },
+              {
+                type: "add_camera_path",
+                cameraId: "camera-1",
+                name: "环绕运镜",
+                points,
+                durationSec: 5,
+              },
+            ],
+          },
+          reason: "add director stage camera path",
+        },
+      )
+      .then((payload) => {
         const trackId = payload.results?.find((item) => item.trackId)?.trackId;
         setTracks((current) => [
           ...current,
@@ -1149,30 +1138,26 @@ export function DirectorStage({
 
   const addCharacterAnimation = () => {
     setSaveState("saving");
-    fetch(
-      `${getBackendBaseURL()}/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/edit`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operations: [
-            {
-              type: "add_animation_clip",
-              characterId: "character-1",
-              motionId: "walk",
-              name: "行走循环",
-              startSec: 0,
-              durationSec: 3,
-            },
-          ],
-        }),
-      },
-    )
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`save failed: ${response.status}`);
-        const payload = (await response.json()) as {
-          results?: Array<{ trackId?: string }>;
-        };
+    void untypedApi
+      .post<{ results?: Array<{ trackId?: string }> }>(
+        `/api/plugins/director-stage/scenes/${encodeURIComponent(sceneId)}/edit`,
+        {
+          body: {
+            operations: [
+              {
+                type: "add_animation_clip",
+                characterId: "character-1",
+                motionId: "walk",
+                name: "行走循环",
+                startSec: 0,
+                durationSec: 3,
+              },
+            ],
+          },
+          reason: "add director stage animation clip",
+        },
+      )
+      .then((payload) => {
         const trackId = payload.results?.find((item) => item.trackId)?.trackId;
         setTracks((current) => [
           ...current,

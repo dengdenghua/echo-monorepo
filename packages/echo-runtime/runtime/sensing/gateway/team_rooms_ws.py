@@ -132,10 +132,10 @@ async def broadcast_authorized_team_sockets(
     ) -> None:
         operation = socket.close(code=4403) if close else socket.send_json(resolved_payload)
         if owner_loop is None or owner_loop is current_loop:
-            await operation
+            await asyncio.wait_for(operation, timeout=5.0)
         elif not owner_loop.is_closed():
             dispatched = asyncio.run_coroutine_threadsafe(operation, owner_loop)
-            await asyncio.wrap_future(dispatched)
+            await asyncio.wait_for(asyncio.wrap_future(dispatched), timeout=5.0)
         else:
             operation.close()
             raise RuntimeError("WebSocket owner loop is closed")
@@ -673,7 +673,7 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
     try:
         while True:
             raw = await ws.receive_text()
-            ctx.refresh()
+            await asyncio.to_thread(ctx.refresh)
             # Drop oversized or over-rate frames before parsing/broadcast so
             # one client can't amplify a flood across the whole room.
             if len(raw) > _TEAM_WS_MAX_MSG_BYTES:

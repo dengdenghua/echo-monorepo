@@ -12,6 +12,36 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from runtime.platform.plugins.plugin_hub import PluginHub
 
 
+def _lifecycle_error(exc: Exception) -> HTTPException:
+    message = str(exc)
+    if isinstance(exc, KeyError):
+        return HTTPException(404, message)
+    if isinstance(exc, FileExistsError) or "not installed" in message:
+        return HTTPException(409, message)
+    if isinstance(exc, ValueError):
+        return HTTPException(400, message)
+    return HTTPException(400, message)
+
+
+def _payload_bool(payload: dict[str, Any], key: str, default: bool) -> bool:
+    if key not in payload:
+        return default
+    value = payload[key]
+    if not isinstance(value, bool):
+        raise HTTPException(400, f"{key} must be a boolean")
+    return value
+
+
+def _save_plugin_config(hub: PluginHub, name: str, body: dict[str, Any]) -> dict[str, bool]:
+    try:
+        updated = hub.update_plugin_config(name, body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if updated:
+        return {"ok": True}
+    raise HTTPException(404, f"Plugin not found: {name}")
+
+
 def create_plugin_hub_router(
     hub: PluginHub | None = None,
     *,
@@ -84,24 +114,6 @@ def create_plugin_hub_router(
         return [row.to_public() for row in hub.contribution_registry.list(kind=kind, owner=owner)]
 
     # ── Lifecycle control ──────────────────────────────────────
-
-    def _lifecycle_error(exc: Exception) -> HTTPException:
-        message = str(exc)
-        if isinstance(exc, KeyError):
-            return HTTPException(404, message)
-        if isinstance(exc, FileExistsError) or "not installed" in message:
-            return HTTPException(409, message)
-        if isinstance(exc, ValueError):
-            return HTTPException(400, message)
-        return HTTPException(400, message)
-
-    def _payload_bool(payload: dict[str, Any], key: str, default: bool) -> bool:
-        if key not in payload:
-            return default
-        value = payload[key]
-        if not isinstance(value, bool):
-            raise HTTPException(400, f"{key} must be a boolean")
-        return value
 
     @router.post("/plugins/{name}/install", dependencies=[Depends(_operator_dep)])
     def install_plugin(name: str, body: dict[str, Any] | None = None):
@@ -207,9 +219,7 @@ def create_plugin_hub_router(
     @router.put("/plugins/{name}/config", dependencies=[Depends(_operator_dep)])
     def update_config(name: str, body: dict[str, Any]):
         """Update the configuration for a plugin."""
-        if hub.update_plugin_config(name, body):
-            return {"ok": True}
-        raise HTTPException(404, f"Plugin not found: {name}")
+        return _save_plugin_config(hub, name, body)
 
     # ── Single plugin detail ───────────────────────────────────
 

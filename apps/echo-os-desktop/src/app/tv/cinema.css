@@ -154,6 +154,8 @@
 .tv-cinema-badge {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 0.2em 0.55em;
   border-radius: 0.42em;
   border: 1px solid rgb(255 255 255 / 0.2);
@@ -350,34 +352,51 @@
   white-space: nowrap;
 }
 
-/* Infuse-style Cinema Detail Sheet */
+/* Bottom-edge flush Infuse-style Cinema Detail Sheet */
 .echo-tv .tv-cinema-detail-backdrop,
 .tv-cinema-detail-backdrop {
   position: fixed;
   inset: 0;
   z-index: 60;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 3.5vh 4vw;
-  background: rgb(6 9 15 / 0.82);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  padding: 0;
+  background: linear-gradient(to top, rgba(6, 10, 18, 0.24), transparent 56%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .tv-cinema-detail-dialog {
+  --tv-lg-spot-x: 50%;
+  --tv-lg-spot-y: 0%;
   position: relative;
+  isolation: isolate;
+  overflow-x: hidden;
   overflow-y: auto;
-  width: min(1160px, 100%);
-  max-height: 92vh;
-  padding: 1.55em 1.9em;
-  border-radius: 1.5em;
-  border: 1px solid rgb(255 255 255 / 0.18);
-  background:
-    radial-gradient(circle at 86% 14%, rgb(88 152 255 / 0.18), transparent 46%),
-    rgb(13 18 29 / 0.95);
-  box-shadow: 0 36px 80px rgb(0 0 0 / 0.6);
+  scrollbar-width: none;
+  width: 100%;
+  max-width: 100vw;
+  max-height: 78vh;
+  padding: 1.5em var(--tv-safe-x) max(1.5em, calc(var(--tv-safe-y) * 0.78));
+  border-radius: 28px 28px 0 0;
+  border: 1px solid var(--tv-lg-border);
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  background: var(--tv-lg-surface);
+  backdrop-filter: var(--tv-lg-blur-bottom-wide);
+  -webkit-backdrop-filter: var(--tv-lg-blur-bottom-wide);
+  box-shadow: var(--tv-lg-shadow-bottom);
+  text-shadow: var(--tv-lg-text-shadow);
   color: #fff;
+}
+.tv-cinema-detail-dialog::-webkit-scrollbar {
+  display: none;
+}
+.tv-cinema-detail-dialog:has(.tv-confirm-backdrop, .tv-keyboard-backdrop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .tv-cinema-detail-top {
@@ -462,10 +481,29 @@
   box-shadow: 0 8px 22px rgb(0 0 0 / 0.36);
 }
 
+.tv-media-title {
+  display: block;
+  padding-inline: 0.45em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86em;
+  font-weight: 600;
+  color: #f4f7fd;
+  line-height: 1.32;
+}
+
 .tv-media-sub {
-  font-size: 0.78em;
-  color: var(--tv-muted);
-  margin: 0.15em 0 0;
+  display: block;
+  padding-inline: 0.45em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72em;
+  color: rgb(206 218 236 / 0.84);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  margin: 0.2em 0 0;
 }
 
 .tv-cinema-episode-card[data-active="true"] {
@@ -552,12 +590,36 @@
 }
 
 .tv-cinema-hub {
+  width: 100%;
+  min-width: 0;
   font-size: clamp(14.5px, 1.08vw, 17.5px);
   container-type: inline-size;
   container-name: cinema-hub;
   display: flex;
   flex-direction: column;
   gap: 0.5em;
+}
+
+.tv-settings .tv-cinema-hub {
+  font-size: clamp(13.5px, 0.96vw, 16px);
+  gap: 0.6em;
+}
+
+.tv-settings .tv-cinema-hub .tv-hub-tabs {
+  gap: 0.28em;
+  padding: 0.32em;
+}
+
+.echo-tv .tv-settings .tv-cinema-hub .tv-hub-tabs button {
+  white-space: nowrap;
+  padding: 0.32em 0.72em;
+  font-size: 0.78em;
+}
+
+.echo-tv .tv-settings .tv-cinema-hub .tv-plugin-shelf-track > .tv-plugin-card {
+  flex: 0 0 11.4em;
+  min-width: 10.8em;
+  max-width: 12.2em;
 }
 
 .tv-setting-card {
@@ -601,7 +663,9 @@
 
 .tv-hub-banner-left {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: 0.48em;
   font-size: 0.82em;
   font-weight: 600;
@@ -1821,21 +1885,21 @@
   width: 100%;
   min-height: 100vh;
   padding: 0;
-  background: rgb(10 13 20 / 0.94);
+  background: rgb(8 14 24 / 0.24);
 }
 
 .echo-tv:has(.tv-library) .tv-header {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 12;
   width: 100%;
   min-height: 2.35em;
   margin: 0;
   padding: 0.42em 1.35em;
-  border-bottom: 1px solid rgb(255 255 255 / 0.08);
-  background: rgb(11 15 24 / 0.84);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  border-bottom: 1px solid var(--tv-lg-card-border);
+  background: rgba(8, 12, 20, 0.78);
+  backdrop-filter: blur(18px) saturate(140%) brightness(0.84);
+  -webkit-backdrop-filter: blur(18px) saturate(140%) brightness(0.84);
 }
 
 .echo-tv:has(.tv-library) .tv-brand {
@@ -1870,7 +1934,7 @@
   margin: 0;
   border: 0;
   border-radius: 0;
-  padding: 0.85em 1.35em 1.6em;
+  padding: 0.85em 1.35em 1.6em 0;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1878,21 +1942,29 @@
 
 .echo-tv:has(.tv-library) .tv-footer {
   margin: 0;
-  padding: 0.42em 1.35em;
-  border-top: 1px solid rgb(255 255 255 / 0.06);
-  background: rgb(8 11 18 / 0.68);
+  padding: 0.48em 1.35em;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+  background: rgba(10, 15, 25, 0.62);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  color: rgba(236, 243, 255, 0.88);
   font-size: 0.68em;
-  opacity: 0.74;
+  opacity: 1;
 }
 
-.tv-library > *:not(.tv-cinema-ambient-glow):not(.tv-cinema-detail-backdrop) {
+.tv-library
+  > *:not(.tv-cinema-ambient-glow):not(.tv-cinema-detail-backdrop):not(
+    .tv-store-detail-backdrop
+  ):not(.tv-confirm-backdrop):not(.tv-keyboard-backdrop):not(
+    .tv-dialog-backdrop
+  ) {
   position: relative;
   z-index: 1;
 }
 
 .tv-cinema-shell {
   display: grid;
-  grid-template-columns: 13.2em minmax(0, 1fr);
+  grid-template-columns: 14.2em minmax(0, 1fr);
   gap: 1.25em;
   align-items: start;
 }
@@ -1900,29 +1972,104 @@
 .tv-cinema-shell[data-sidebar="collapsed"] {
   grid-template-columns: minmax(0, 1fr);
 }
+.tv-cinema-shell[data-sidebar="collapsed"] .tv-cinema-stage {
+  padding-left: 1.35em;
+}
 
 .tv-cinema-sidebar {
+  --tv-lg-spot-x: 100%;
+  --tv-lg-spot-y: 25%;
   position: sticky;
+  isolation: isolate;
   top: 2.9em;
+  min-height: min(36em, calc(100vh - 7.8em));
   max-height: calc(100vh - 3.6em);
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: 0.36em;
-  padding: 0.56em 0.6em;
-  border-radius: 1.05em;
-  border: 1px solid rgb(255 255 255 / 0.12);
-  background: linear-gradient(180deg, rgb(20 27 42 / 0.78), rgb(13 18 29 / 0.84));
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 0.34);
+  padding: 0.72em 0.7em 0.85em 1.15em;
+  border-radius: 0 22px 22px 0;
+  border: 1px solid var(--tv-lg-border);
+  border-left: 0;
+  background: var(--tv-lg-surface-light);
+  backdrop-filter: var(--tv-lg-blur-left);
+  -webkit-backdrop-filter: var(--tv-lg-blur-left);
+  box-shadow: var(--tv-lg-shadow-left);
+  text-shadow: var(--tv-lg-text-shadow);
+}
+.tv-cinema-sidebar::-webkit-scrollbar {
+  display: none;
 }
 
 .tv-cinema-stage {
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.tv-library .tv-empty {
+  margin: clamp(2.2em, 9vh, 5.5em) auto;
+  width: min(32em, 92%);
+  min-height: 0;
+  padding: 2.3em 2.6em;
+  border-radius: 26px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: linear-gradient(
+    160deg,
+    rgb(16 24 38 / 0.72),
+    rgb(9 15 26 / 0.8)
+  );
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.38),
+    inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+
+.tv-library .tv-empty > svg {
+  width: 2.6em;
+  height: 2.6em;
+  padding: 0.55em;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.08);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  color: #93c5fd;
+  opacity: 1;
+}
+
+.tv-library .tv-empty h2 {
+  color: #fff;
+  font-size: 1.35em;
+  font-weight: 700;
+}
+
+.tv-library .tv-empty p {
+  color: rgb(226 236 250 / 0.84);
+  font-size: 0.9em;
+}
+
+.tv-library .tv-empty button[data-tv-focus] {
+  margin-top: 0.45em;
+  padding: 0.68em 1.65em;
+  border-radius: 999px;
+  border: 0;
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 700;
+  font-size: 0.92em;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.32);
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.tv-library .tv-empty button[data-tv-focus]:is(:focus, :focus-visible, :hover) {
+  transform: scale(1.04);
+  box-shadow:
+    0 0 0 3px rgb(125 211 252 / 0.5),
+    0 12px 28px rgb(0 0 0 / 0.4);
 }
 
 .tv-sidebar-header {
@@ -2116,9 +2263,9 @@
   display: flex;
   flex-direction: column;
   gap: 0.26em;
-  padding-top: 0.42em;
+  padding-top: 0.72em;
   border-top: 1px solid rgb(255 255 255 / 0.1);
-  margin-top: 0.06em;
+  margin-top: auto;
 }
 
 .echo-tv .tv-sidebar-cta {
@@ -2153,23 +2300,25 @@
 }
 
 .tv-sidebar-utils {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(3.4em, 1fr));
-  gap: 0.3em;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.34em;
 }
 
 .echo-tv .tv-sidebar-utils button {
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  padding: 0.34em 0.26em;
+  padding: 0.38em 0.44em;
   border-radius: 0.58em;
   font-size: 0.62em;
-  gap: 0.2em;
+  gap: 0.24em;
   justify-content: center;
   white-space: nowrap;
   border: 1px solid rgb(255 255 255 / 0.12);
   background: rgb(255 255 255 / 0.04);
-  color: rgb(225 236 252 / 0.86);
+  color: rgb(225 236 252 / 0.88);
   box-shadow: none;
 }
 
@@ -2238,13 +2387,23 @@
 }
 
 @media (max-width: 960px) {
+  .echo-tv .tv-section.tv-library,
+  .tv-library {
+    padding: 0.85em 1.35em 1.6em;
+  }
   .tv-cinema-shell,
   .tv-cinema-shell[data-sidebar="collapsed"] {
     grid-template-columns: minmax(0, 1fr);
   }
+  .tv-cinema-shell[data-sidebar="collapsed"] .tv-cinema-stage {
+    padding-left: 0;
+  }
   .tv-cinema-sidebar {
     position: static;
     max-height: none;
+    border-radius: 1.05em;
+    border: 1px solid var(--tv-lg-border);
+    padding: 0.56em 0.6em;
   }
   .tv-cinema-shell[data-sidebar="open"] .tv-poster-grid,
   .tv-cinema-shell[data-sidebar="collapsed"] .tv-poster-grid {

@@ -23,8 +23,7 @@
 import { CheckCircle2Icon } from "lucide-react";
 import { useState } from "react";
 
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
@@ -47,21 +46,18 @@ import type { EvolutionApi } from "./types";
 // ---------------------------------------------------------------------------
 
 async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(`${getBackendBaseURL()}${path}`, {
-    headers: authHeaders(),
+  return untypedApi.get<T>(path, {
+    reason: "evolution control panel operator endpoint",
+    errorMessage: (failure) => `GET ${path} → ${failure.status}`,
   });
-  if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
-  return res.json() as Promise<T>;
 }
 
 async function apiPost<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${getBackendBaseURL()}${path}`, {
-    method: "POST",
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
+  return untypedApi.post<T>(path, {
+    reason: "evolution control panel operator endpoint",
+    body,
+    errorMessage: (failure) => `POST ${path} → ${failure.status}`,
   });
-  if (!res.ok) throw new Error(`POST ${path} → ${res.status}`);
-  return res.json() as Promise<T>;
 }
 
 const evolutionApi: EvolutionApi = { get: apiGet, post: apiPost };
@@ -108,13 +104,13 @@ export function EvolutionControlPanel() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2 border-b border-border-default pb-2 text-xs">
-        <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-muted-foreground">
-          <CheckCircle2Icon className="size-3.5" />
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/25 px-3 py-2 text-xs">
+        <div className="flex items-center gap-1.5 font-semibold tracking-wide text-muted-foreground">
+          <CheckCircle2Icon className="size-3.5 text-primary" />
           {t.evolutionControl.panelTitle}
         </div>
         <div
-          className="ml-4 flex flex-wrap gap-1"
+          className="flex flex-wrap gap-1"
           role="group"
           aria-label={t.evolutionControl.panelTitle}
         >
@@ -125,10 +121,10 @@ export function EvolutionControlPanel() {
               onClick={() => setActive(k)}
               aria-pressed={active === k}
               className={cn(
-                "rounded-lg px-3 py-1 text-xs transition-colors",
+                "rounded-lg px-3 py-1 text-xs font-medium transition-colors",
                 active === k
-                  ? "bg-primary text-primary-foreground"
-                  : "hover:bg-muted",
+                  ? "bg-primary text-primary-foreground shadow-[var(--shadow-xs)]"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
               {sectionLabels[k]}

@@ -141,13 +141,26 @@ describe("Echo task projection client", () => {
         Authorization: "Bearer browser-session",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ prompt: "整理下载文件夹", agentId: "general", permission_mode: "default", network_access: "deny" }),
+      body: JSON.stringify({
+        prompt: "整理下载文件夹",
+        execution_engine: "codex",
+        agentId: "general",
+        permission_mode: "default",
+        network_access: "deny",
+      }),
     });
 
     await startEchoTask("写周报");
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/task-runs/start",
-      expect.objectContaining({ body: JSON.stringify({ prompt: "写周报", permission_mode: "default", network_access: "deny" }) }),
+      expect.objectContaining({
+        body: JSON.stringify({
+          prompt: "写周报",
+          execution_engine: "codex",
+          permission_mode: "default",
+          network_access: "deny",
+        }),
+      }),
     );
   });
 

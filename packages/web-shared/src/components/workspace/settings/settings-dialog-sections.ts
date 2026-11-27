@@ -14,6 +14,7 @@ import {
   MessageSquareTextIcon,
   MonitorIcon,
   GitBranchIcon,
+  RadioIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -44,6 +45,7 @@ export interface SettingsSectionLabels {
   general: string;
   conversation: string;
   models: string;
+  hotspot: string;
   memory: string;
   notification: string;
   coding: string;
@@ -102,6 +104,18 @@ export function buildSettingsSections(
         "glass",
         "density",
         "language",
+        "wallpaper",
+        "background",
+        "palette",
+        "pet",
+        "companion",
+        "壁纸",
+        "背景",
+        "配色",
+        "桌面宠物",
+        "小怪兽",
+        "壁紙",
+        "배경화면",
         ...sectionKeywords.appearance,
       ],
     },
@@ -127,6 +141,24 @@ export function buildSettingsSections(
       label: labels.models,
       icon: CpuIcon,
       keywords: ["model", "llm", "api", "provider", ...sectionKeywords.models],
+    },
+    {
+      id: "hotspot",
+      group: "workspace",
+      label: labels.hotspot,
+      icon: RadioIcon,
+      keywords: [
+        "hotspot",
+        "sharing",
+        "model sharing",
+        "team model",
+        "gateway",
+        "lan",
+        "热点",
+        "模型共享",
+        "共享",
+        "团队模型",
+      ],
     },
     {
       id: "memory",

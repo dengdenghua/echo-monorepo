@@ -69,6 +69,9 @@ class AgentWire(BaseModel):
     capabilities: dict[str, Any] = Field(default_factory=dict)
     identity_code: str | None = None
     identity_profile: dict[str, Any] = Field(default_factory=dict)
+    category: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    character_profile: dict[str, Any] | None = None
 
 
 class ArmWire(BaseModel):

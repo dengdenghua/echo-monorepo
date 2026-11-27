@@ -16,7 +16,10 @@ import {
   WorkspaceBody,
   WorkspaceContainer,
 } from "@/components/workspace/workspace-container";
+import { useAgents } from "@/core/agents";
 import { useI18n } from "@/core/i18n/hooks";
+import { groupBotBridgeCopy } from "@/core/i18n/locales/group-bot-bridge";
+import { cn } from "@/lib/utils";
 import {
   dispatchTeamUpdated,
   getOwnTeamJoinRequest,
@@ -30,6 +33,8 @@ import {
   withdrawOwnTeamJoinRequest,
 } from "@/core/teams";
 
+const MAX_BRING_AGENTS = 3;
+
 function teamRealtimeTarget(threadId?: string | null): string {
   const cleanId = threadId?.trim();
   if (!cleanId || cleanId === "new") return "/workspace/realtime/new";
@@ -37,12 +42,15 @@ function teamRealtimeTarget(threadId?: string | null): string {
 }
 
 export default function TeamJoinPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const bridgeCopy = groupBotBridgeCopy(locale);
+  const { agents } = useAgents();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const token = useMemo(() => params.get("token")?.trim() ?? "", [params]);
   const [preview, setPreview] = useState<TeamInvitePreview | null>(null);
   const [name, setName] = useState("");
+  const [selectedAgentNames, setSelectedAgentNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
   const [joinRequest, setJoinRequest] = useState<TeamJoinRequest | null>(null);
@@ -89,7 +97,12 @@ export default function TeamJoinPage() {
       writePreferredTeam(result.team);
       dispatchTeamUpdated(result.team);
       window.dispatchEvent(new Event("echo:teams-refresh"));
-      toast.success(t.teamJoin.joinSuccess(result.team.name));
+      const broughtCount = result.brought_agents?.length ?? 0;
+      toast.success(
+        broughtCount > 0
+          ? bridgeCopy.joinedWithAgentsToast(result.team.name, broughtCount)
+          : t.teamJoin.joinSuccess(result.team.name),
+      );
       const canonicalThreadId = result.thread_id?.trim();
       if (!canonicalThreadId || canonicalThreadId === "new") {
         toast.error(t.teamJoin.missingDestination);
@@ -97,7 +110,7 @@ export default function TeamJoinPage() {
       }
       void navigate(teamRealtimeTarget(canonicalThreadId), { replace: true });
     },
-    [navigate, t.teamJoin],
+    [bridgeCopy, navigate, t.teamJoin],
   );
 
   const checkJoinRequest = useCallback(
@@ -148,13 +161,29 @@ export default function TeamJoinPage() {
     return () => window.clearInterval(interval);
   }, [checkJoinRequest, joinRequest?.status]);
 
+  const toggleBringAgent = (agentName: string) => {
+    setSelectedAgentNames((current) => {
+      if (current.includes(agentName)) {
+        return current.filter((item) => item !== agentName);
+      }
+      if (current.length >= MAX_BRING_AGENTS) {
+        return current;
+      }
+      return [...current, agentName];
+    });
+  };
+
   const handleJoin = async () => {
     if (!token || !preview || preview.invite.status !== "active") return;
     setJoining(true);
     try {
+      const bringAgents = agents.filter((agent) =>
+        selectedAgentNames.includes(agent.name),
+      );
       const result = await joinTeamInvite(token, {
         display_name: name.trim() || t.teamJoin.guestName,
         participant_id: readOrCreateTeamParticipantId(),
+        ...(bringAgents.length > 0 ? { bring_agents: bringAgents } : {}),
       });
       if (result.outcome === "joined") {
         enterJoinedTeam({
@@ -335,6 +364,50 @@ export default function TeamJoinPage() {
                       }
                     }}
                   />
+                  {preview?.invite.role !== "viewer" &&
+                  preview?.join_policy !== "apply_then_join" &&
+                  agents.length > 0 ? (
+                    <div
+                      data-testid="join-bring-agents"
+                      className="space-y-1.5 rounded-lg border border-border-subtle bg-surface-subtle/50 p-3 text-left"
+                    >
+                      <div className="text-xs font-medium text-foreground">
+                        {bridgeCopy.bringAgentsTitle}
+                      </div>
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        {bridgeCopy.bringAgentsHint}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {agents.map((agent) => {
+                          const selected = selectedAgentNames.includes(
+                            agent.name,
+                          );
+                          const atLimit =
+                            !selected &&
+                            selectedAgentNames.length >= MAX_BRING_AGENTS;
+                          const label = agent.display_name || agent.name;
+                          return (
+                            <button
+                              key={agent.name}
+                              type="button"
+                              disabled={atLimit}
+                              aria-pressed={selected}
+                              data-testid={`join-bring-agent-${agent.name}`}
+                              onClick={() => toggleBringAgent(agent.name)}
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                                selected
+                                  ? "border-primary bg-primary/10 text-primary"
+                                  : "border-border-subtle bg-background text-foreground hover:border-border-default",
+                              )}
+                            >
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
                   <Button
                     className="w-full"
                     onClick={() => void handleJoin()}

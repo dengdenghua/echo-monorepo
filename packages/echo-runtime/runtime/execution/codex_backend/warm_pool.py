@@ -41,6 +41,7 @@ IDLE_SECONDS = 600.0
 MAX_WARM = 3
 
 _pool: dict[str, WarmProcess] = {}
+_retire_tasks: set[asyncio.Task[Any]] = set()
 
 
 async def _call(handler: Any, request: Any, fallback: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -192,7 +193,9 @@ def _schedule_retire(entry: WarmProcess) -> None:
         entry.idle_handle = None
     if entry.loop.is_closed():
         return
-    entry.loop.create_task(retire(entry))
+    task = entry.loop.create_task(retire(entry))
+    _retire_tasks.add(task)
+    task.add_done_callback(_retire_tasks.discard)
 
 
 async def retire(entry: WarmProcess) -> None:

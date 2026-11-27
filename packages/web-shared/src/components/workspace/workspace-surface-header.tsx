@@ -3,6 +3,7 @@ import { useRef, type PointerEvent } from "react";
 import {
   isEmbeddedWindow,
   sendEmbeddedWindowDrag,
+  useEchoDesktopWindowChrome,
 } from "./embedded-window-bridge";
 import { WorkspaceSurfaceSwitch } from "./workspace-surface-switch";
 
@@ -14,6 +15,7 @@ export function WorkspaceSurfaceHeader({
   className?: string;
 }) {
   const embedded = isEmbeddedWindow();
+  const echoDesktopOwnsChrome = useEchoDesktopWindowChrome();
   const dragPointer = useRef<number | null>(null);
   const onDrag = (phase: "start" | "move" | "end", event: PointerEvent) => {
     if (!embedded) return;
@@ -37,9 +39,9 @@ export function WorkspaceSurfaceHeader({
       className={cn(
         // Native shells own window controls; this row contains app navigation.
         "flex h-8 shrink-0 items-center justify-start gap-2",
-        // Echo OS overlays its 64px system-control hit area above the iframe.
+        // Echo OS overlays its 64px system-control hit area above the window.
         // Preserve the former switch position so the two layers never overlap.
-        embedded && "pl-14",
+        echoDesktopOwnsChrome ? "pl-16" : embedded && "pl-14",
         className,
       )}
     >

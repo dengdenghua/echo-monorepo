@@ -13,6 +13,13 @@
  * for what's still an experimental feature.
  */
 
+import {
+  apiFetch,
+  apiGet,
+  apiPost,
+  EchoAPIError,
+} from "@/core/api/request";
+import { getBackendBaseURL } from "@/core/config";
 import type { Locale } from "@/core/i18n";
 import { swallow } from "@/core/utils/log";
 import { useCallback, useEffect, useState } from "react";
@@ -80,7 +87,8 @@ export function useAmbientSuggestions(
   project: string | null,
   options: UseAmbientSuggestionsOptions = {},
 ): AmbientSuggestionsState {
-  const { baseUrl = "", auto = true, locale } = options;
+  const { baseUrl, auto = true, locale } = options;
+  const resolvedBaseUrl = baseUrl || getBackendBaseURL();
   const [bucket, setBucket] = useState<AmbientSuggestionsBucket | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,12 +101,11 @@ export function useAmbientSuggestions(
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ project });
-      if (locale) params.set("locale", locale);
-      const url = `${baseUrl}/api/ambient-suggestions?${params.toString()}`;
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const body = (await resp.json()) as AmbientSuggestionsBucket;
+      const body = (await apiGet("/api/ambient-suggestions", {
+        baseUrl: resolvedBaseUrl,
+        query: { project, ...(locale ? { locale } : {}) },
+        errorMessage: (f) => `HTTP ${f.status}`,
+      })) as AmbientSuggestionsBucket;
       setBucket(body);
     } catch (exc) {
       swallow(exc);
@@ -107,7 +114,7 @@ export function useAmbientSuggestions(
     } finally {
       setLoading(false);
     }
-  }, [baseUrl, locale, project]);
+  }, [locale, project, resolvedBaseUrl]);
 
   const generate = useCallback(
     async (
@@ -117,63 +124,81 @@ export function useAmbientSuggestions(
       if (!project) {
         return { added: 0, generated: 0, error: "project required" };
       }
-      const resp = await fetch(`${baseUrl}/api/ambient-suggestions/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          project,
-          agent_id: agentId,
-          model: opts?.model,
-          turn_window: opts?.turnWindow,
-          locale: opts?.locale ?? locale,
-        }),
-      });
-      if (!resp.ok) {
-        const detail = await resp.text();
-        return {
-          added: 0,
-          generated: 0,
-          error: detail || `HTTP ${resp.status}`,
+      try {
+        const body = (await apiPost("/api/ambient-suggestions/run", {
+          baseUrl: resolvedBaseUrl,
+          body: {
+            project,
+            agent_id: agentId,
+            model: opts?.model,
+            turn_window: opts?.turnWindow,
+            locale: opts?.locale ?? locale,
+          },
+          errorMessage: (f) => f.text || `HTTP ${f.status}`,
+        })) as {
+          added?: number;
+          generated?: number;
+          error?: string | null;
         };
+        await refresh();
+        return {
+          added: body.added ?? 0,
+          generated: body.generated ?? 0,
+          error: body.error ?? null,
+        };
+      } catch (exc) {
+        if (exc instanceof EchoAPIError) {
+          return {
+            added: 0,
+            generated: 0,
+            error: exc.message,
+          };
+        }
+        throw exc;
       }
-      const body = await resp.json();
-      await refresh();
-      return {
-        added: body.added ?? 0,
-        generated: body.generated ?? 0,
-        error: body.error ?? null,
-      };
     },
-    [baseUrl, locale, project, refresh],
+    [locale, project, refresh, resolvedBaseUrl],
   );
 
   const setStatus = useCallback(
     async (id: string, status: "pending" | "accepted" | "dismissed") => {
       if (!project) return;
-      await fetch(
-        `${baseUrl}/api/ambient-suggestions/${encodeURIComponent(id)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project, status }),
-        },
-      );
-      await refresh();
+      try {
+        await apiFetch(
+          "patch",
+          "/api/ambient-suggestions/{suggestion_id}",
+          {
+            path: { suggestion_id: id },
+            baseUrl: resolvedBaseUrl,
+            body: { project, status },
+            errorMessage: (f) => `HTTP ${f.status}`,
+          },
+        );
+        await refresh();
+      } catch (exc) {
+        swallow(exc);
+        setError(exc instanceof Error ? exc.message : String(exc));
+      }
     },
-    [baseUrl, project, refresh],
+    [project, refresh, resolvedBaseUrl],
   );
 
   const clear = useCallback(
     async (onlyStatus?: "pending" | "accepted" | "dismissed") => {
       if (!project) return;
-      const params = new URLSearchParams({ project });
-      if (onlyStatus) params.set("status", onlyStatus);
-      await fetch(`${baseUrl}/api/ambient-suggestions?${params.toString()}`, {
-        method: "DELETE",
-      });
-      await refresh();
+      try {
+        await apiFetch("delete", "/api/ambient-suggestions", {
+          baseUrl: resolvedBaseUrl,
+          query: { project, ...(onlyStatus ? { status: onlyStatus } : {}) },
+          errorMessage: (f) => `HTTP ${f.status}`,
+        });
+        await refresh();
+      } catch (exc) {
+        swallow(exc);
+        setError(exc instanceof Error ? exc.message : String(exc));
+      }
     },
-    [baseUrl, project, refresh],
+    [project, refresh, resolvedBaseUrl],
   );
 
   useEffect(() => {

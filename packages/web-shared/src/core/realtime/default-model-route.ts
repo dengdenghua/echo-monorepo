@@ -13,7 +13,13 @@ export function readDefaultModelRoute(
     if (typeof saved !== "object" || saved === null) return null;
     const engine = Reflect.get(saved, "engine");
     return Reflect.get(saved, "model") === model &&
-      ["echo", "codex", "opencode", "codebuddy", "dsh", "gemini"].includes(engine)
+      (engine === "echo" ||
+        engine === "codex" ||
+        engine === "opencode" ||
+        engine === "codebuddy" ||
+        engine === "antigravity" ||
+        engine === "dsh" ||
+        engine === "gemini")
       ? engine
       : null;
   } catch {

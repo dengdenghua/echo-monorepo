@@ -6,6 +6,17 @@ const text = (v: unknown, n = 160) => typeof v === "string" ? v.slice(0, n) : ""
 const account = () => typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem("echo_auth_token") || "";
 const live = new Set(["running", "pending", "waiting_approval", "paused"]);
 
+export const COMPANION_ACTIVITY_EVENT = "echo:companion-activity-change";
+
+function notifyCompanionActivity(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new CustomEvent(COMPANION_ACTIVITY_EVENT));
+  } catch {
+    /* Ignore in restricted or non-DOM test environments. */
+  }
+}
+
 export function companionActivitySnapshot(): Row[] {
   const scope = account();
   for (const [id, value] of rows) if (value.scope !== scope) rows.delete(id);
@@ -42,8 +53,24 @@ export function createCompanionActivityObserver() {
         if (!record || record.scope !== scope || record.row.thread_id !== p?.threadId || !live.has(record.row.status)) return;
         const kind = p?.item?.type;
         const thinking = kind === "reasoning" || note.method.startsWith("item/reasoning/");
-        const working = ["agentMessage", "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "computerToolCall", "toolCall"].includes(kind || "") || note.method === "item/agentMessage/delta";
-        if (thinking || working) record.row = {...record.row, phase: thinking ? "thinking" : "working"};
+        const working =
+          [
+            "agentMessage",
+            "commandExecution",
+            "fileChange",
+            "mcpToolCall",
+            "dynamicToolCall",
+            "webSearch",
+            "computerToolCall",
+            "toolCall",
+          ].includes(kind || "") || note.method === "item/agentMessage/delta";
+        if (thinking || working) {
+          const nextPhase = thinking ? "thinking" : "working";
+          if (record.row.phase !== nextPhase) {
+            record.row = { ...record.row, phase: nextPhase };
+            notifyCompanionActivity();
+          }
+        }
         return;
       }
       if (!["turn/started", "turn/completed", "turn/interrupted"].includes(note.method)) return;
@@ -57,9 +84,17 @@ export function createCompanionActivityObserver() {
       if (old && !live.has(old.status) && old.status !== "disconnected" && status === "running") return;
       rows.set(id, { owner, scope, row: { task_id: id, thread_id: thread, title: text(turn?.items?.find(i => i.type === "userMessage")?.text, 100) || old?.title || "当前对话", status, phase: status === "running" ? old?.phase || "thinking" : undefined, updated_at: new Date().toISOString() } });
       while (rows.size > 100) rows.delete(rows.keys().next().value!);
+      notifyCompanionActivity();
     },
     disconnect() {
-      for (const value of rows.values()) if (value.owner === owner && live.has(value.row.status)) value.row = { ...value.row, status: "disconnected", updated_at: new Date().toISOString() };
+      let changed = false;
+      for (const value of rows.values()) {
+        if (value.owner === owner && live.has(value.row.status)) {
+          value.row = { ...value.row, status: "disconnected", updated_at: new Date().toISOString() };
+          changed = true;
+        }
+      }
+      if (changed) notifyCompanionActivity();
     },
   };
 }

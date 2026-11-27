@@ -7,9 +7,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { TerminalIcon, XIcon, RotateCcwIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { swallow } from "@/core/utils/log";
-import { authHeaders, getToken } from "@/core/auth/api";
+import { apiFetch } from "@/core/api/request";
+import { getToken } from "@/core/auth/api";
 import { openAuthenticatedWebSocket } from "@/core/auth/websocket";
-import { getBackendBaseURL, getBackendWebSocketBaseURL } from "@/core/config";
+import { getBackendWebSocketBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
 import "@xterm/xterm/css/xterm.css";
 
@@ -170,11 +171,9 @@ export function TerminalPanel({
 
   const handleRestart = useCallback(async () => {
     wsRef.current?.close();
-    const base = getBackendBaseURL();
     try {
-      await fetch(`${base}/api/terminal/kill/${sessionId}`, {
-        method: "POST",
-        headers: authHeaders(),
+      await apiFetch("post", "/api/terminal/kill/{session_id}", {
+        path: { session_id: sessionId },
       });
     } catch (e) {
       swallow(e);

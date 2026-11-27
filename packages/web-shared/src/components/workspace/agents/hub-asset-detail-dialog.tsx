@@ -11,8 +11,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  AntigravityIcon,
   CodexIcon,
   CodeBuddyIcon,
+  DshIcon,
   GeminiIcon,
   OpenCodeIcon,
 } from "@/components/workspace/execution-engine-picker";
@@ -24,6 +26,9 @@ import { hubCopy } from "@/core/i18n/locales/hub";
 import { pluginStoreCopy } from "@/core/i18n/locales/plugin-store";
 import type { HubLifecycleAction } from "@/core/plugins/api";
 import type { HubPluginInfo } from "@/core/plugins/types";
+import { safeHttpUrl } from "@/core/utils/safe-url";
+
+import { EchoMediaPluginConfig } from "./echo-media-plugin-config";
 
 export type HubDetailAsset =
   | {
@@ -48,22 +53,13 @@ export type HubDetailAsset =
 
 function detailEngineIcon(id: string) {
   if (id === "codebuddy") return <CodeBuddyIcon className="size-6" />;
+  if (id === "antigravity") return <AntigravityIcon className="size-6" />;
+  if (id === "dsh") return <DshIcon className="size-6" />;
   if (id === "gemini") return <GeminiIcon className="size-6" />;
   if (id === "opencode") {
     return <OpenCodeIcon className="size-6 overflow-hidden rounded" />;
   }
   return <CodexIcon className="block size-6" />;
-}
-
-function safeHomepage(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.toString()
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 export function HubAssetDetailDialog({
@@ -84,7 +80,7 @@ export function HubAssetDetailDialog({
 
   const isEngine = asset.kind === "engine";
   const title = isEngine ? asset.engine.name : asset.title;
-  const homepage = isEngine ? safeHomepage(asset.engine.homepage) : null;
+  const homepage = isEngine ? safeHttpUrl(asset.engine.homepage) : null;
 
   const rows: Array<{ label: string; value: string }> = isEngine
     ? [
@@ -168,7 +164,7 @@ export function HubAssetDetailDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-lg"
+        className="max-h-[85vh] max-w-lg overflow-y-auto"
         data-testid="hub-asset-detail-dialog"
       >
         <DialogHeader>
@@ -185,8 +181,9 @@ export function HubAssetDetailDialog({
               <EchoEntityIcon
                 id={asset.plugin.id}
                 name={asset.title}
-                tags={asset.description ? [asset.description] : undefined}
+                description={asset.description}
                 kind="plugin"
+                appearance="rich"
                 size="xl"
               />
             )}
@@ -245,7 +242,7 @@ export function HubAssetDetailDialog({
                     key={`${cap.type}-${cap.name}-${index}`}
                     className="flex items-start gap-2 text-xs"
                   >
-                    <Badge variant="outline" className="shrink-0 text-[10px]">
+                    <Badge variant="outline" className="shrink-0 text-micro">
                       {cap.type}
                     </Badge>
                     <div className="min-w-0">
@@ -272,6 +269,14 @@ export function HubAssetDetailDialog({
               </p>
             ) : null}
           </div>
+        ) : null}
+
+        {!isEngine &&
+        asset.plugin.id === "echo_media" &&
+        asset.plugin.installed !== false &&
+        asset.plugin.enabled &&
+        asset.plugin.loaded ? (
+          <EchoMediaPluginConfig canManage={asset.canManage} />
         ) : null}
 
         <DialogFooter className="gap-2 sm:justify-between">

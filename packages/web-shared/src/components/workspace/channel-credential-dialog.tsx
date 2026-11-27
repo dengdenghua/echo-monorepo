@@ -4,8 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { swallow } from "@/core/utils/log";
-import { getBackendBaseURL } from "@/core/config";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
+import { apiFetch, apiGet, apiPost } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 
@@ -66,14 +65,9 @@ export function ChannelCredentialDialog({
     let cancelled = false;
     void (async () => {
       try {
-        const r = await fetch(
-          `${getBackendBaseURL()}/api/channels/credentials`,
-          {
-            headers: authHeaders(),
-          },
-        );
-        if (!r.ok) throw new Error(r.statusText);
-        const data = (await r.json()) as {
+        const data = (await apiGet("/api/channels/credentials", {
+          errorMessage: (f) => f.statusText,
+        })) as {
           credentials: Record<string, Record<string, string>>;
         };
         if (!cancelled) setMasked(data.credentials[platform] ?? null);
@@ -97,18 +91,11 @@ export function ChannelCredentialDialog({
     }
     setSubmitting(true);
     try {
-      const r = await fetch(
-        `${getBackendBaseURL()}/api/channels/credentials/${platform}`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify(values),
-        },
-      );
-      if (!r.ok) {
-        const detail = await r.text();
-        throw new Error(detail || r.statusText);
-      }
+      await apiPost("/api/channels/credentials/{platform}", {
+        path: { platform },
+        body: values,
+        errorMessage: (f) => f.text || f.statusText,
+      });
       toast.success(`${displayName} ${t.channelCredential.connected}`);
       onSaved();
       onOpenChange(false);
@@ -129,14 +116,10 @@ export function ChannelCredentialDialog({
     });
     if (!ok) return;
     try {
-      const r = await fetch(
-        `${getBackendBaseURL()}/api/channels/credentials/${platform}`,
-        {
-          method: "DELETE",
-          headers: authHeaders(),
-        },
-      );
-      if (!r.ok) throw new Error(r.statusText);
+      await apiFetch("delete", "/api/channels/credentials/{platform}", {
+        path: { platform },
+        errorMessage: (f) => f.statusText,
+      });
       toast.success(`${displayName} ${t.channelCredential.disconnected}`);
       onDeleted();
       onOpenChange(false);
@@ -402,15 +385,9 @@ function WeChatQRForm({
     setStarting(true);
     setErrMsg(null);
     try {
-      const r = await fetch(
-        `${getBackendBaseURL()}/api/channels/wechat/qr/start`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-        },
-      );
-      if (!r.ok) throw new Error(await r.text());
-      const data = (await r.json()) as {
+      const data = (await apiPost("/api/channels/wechat/qr/start", {
+        errorMessage: (f) => f.text || f.statusText,
+      })) as {
         qrcode: string;
         qrcode_img_content: string;
       };
@@ -438,16 +415,10 @@ function WeChatQRForm({
     let errorCount = 0;
     const tick = async () => {
       try {
-        const r = await fetch(
-          `${getBackendBaseURL()}/api/channels/wechat/qr/poll`,
-          {
-            method: "POST",
-            headers: jsonAuthHeaders(),
-            body: JSON.stringify({ qrcode: qrCode }),
-          },
-        );
-        if (!r.ok) throw new Error(await r.text());
-        const data = (await r.json()) as {
+        const data = (await apiPost("/api/channels/wechat/qr/poll", {
+          body: { qrcode: qrCode },
+          errorMessage: (f) => f.text || f.statusText,
+        })) as {
           status: string;
           confirmed: boolean;
         };

@@ -107,8 +107,8 @@ const HOT_SEARCH_TERMS = [
   "GitHub",
   "Notion",
   "Linear",
-  "Canva",
-  "Browser",
+  "安卓控制",
+  "腾讯会议",
   "剪辑",
 ] as const;
 
@@ -303,7 +303,12 @@ function TVPluginDetailDialog({
     const examples = (capability.examples_zh ?? []).filter(Boolean).slice(0, 4);
 
     return (
-      <div className="tv-store-detail-backdrop">
+      <div
+        className="tv-store-detail-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      >
         <section
           ref={root}
           data-tv-dialog
@@ -460,7 +465,12 @@ function TVPluginDetailDialog({
       Object.keys(localPlugin.config_schema ?? {}).length > 0);
 
   return (
-    <div className="tv-store-detail-backdrop">
+    <div
+      className="tv-store-detail-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         ref={root}
         data-tv-dialog
@@ -661,7 +671,13 @@ export function TVPluginStore({
     enabled: !isAccountFree,
     staleTime: 60_000,
     retry: false,
-    queryFn: () => listCapabilities({ limit: 500, offset: 0, includeManual: showManual }),
+    queryFn: () =>
+      listCapabilities({
+        source: "echo",
+        limit: 500,
+        offset: 0,
+        includeManual: showManual,
+      }),
   });
 
   const pluginsQuery = useQuery({

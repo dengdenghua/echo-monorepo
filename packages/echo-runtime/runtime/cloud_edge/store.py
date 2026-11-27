@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.io.sqlite import connect_closing
+from runtime.platform.io.sqlite_schema import Migration, migrate
 
 DEFAULT_SHARE_TTL_SECONDS = 30 * 24 * 60 * 60
 MAX_SHARE_TTL_SECONDS = 365 * 24 * 60 * 60
@@ -31,6 +32,84 @@ class ShareLimitError(ValueError):
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
         self.kind = kind
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pairing_codes (
+    code_hash TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS devices (
+    device_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_edge_devices_owner
+    ON devices(tenant_id, owner_id);
+CREATE TABLE IF NOT EXISTS challenges (
+    challenge_hash TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL REFERENCES devices(device_id),
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS entitlements (
+    tenant_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    feature TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    expires_at INTEGER,
+    PRIMARY KEY(tenant_id, owner_id, feature)
+);
+CREATE TABLE IF NOT EXISTS edge_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    device_id TEXT NOT NULL REFERENCES devices(device_id),
+    source TEXT NOT NULL,
+    source_room_id TEXT NOT NULL,
+    source_message_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    published_at TEXT,
+    payload_json TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    UNIQUE(tenant_id, owner_id, source, source_room_id, source_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_edge_messages_owner_received
+    ON edge_messages(tenant_id, owner_id, received_at DESC);
+CREATE TABLE IF NOT EXISTS public_thread_shares (
+    share_id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    tenant_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    source_thread_id TEXT,
+    creator_type TEXT NOT NULL,
+    creator_id TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    snapshot_bytes INTEGER NOT NULL CHECK(snapshot_bytes > 0),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_public_thread_shares_owner
+    ON public_thread_shares(tenant_id, owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_public_thread_shares_source
+    ON public_thread_shares(
+        tenant_id, owner_id, source_thread_id, created_at DESC
+    );
+CREATE INDEX IF NOT EXISTS idx_public_thread_shares_expiry
+    ON public_thread_shares(expires_at);
+"""
+_MIGRATIONS = (Migration(1, _SCHEMA),)
 
 
 class CloudEdgeStore:
@@ -76,83 +155,7 @@ class CloudEdgeStore:
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS pairing_codes (
-                    code_hash TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    device_name TEXT NOT NULL,
-                    expires_at INTEGER NOT NULL,
-                    used_at INTEGER
-                );
-                CREATE TABLE IF NOT EXISTS devices (
-                    device_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    device_name TEXT NOT NULL,
-                    public_key TEXT NOT NULL,
-                    created_at INTEGER NOT NULL,
-                    last_seen_at INTEGER,
-                    revoked_at INTEGER
-                );
-                CREATE INDEX IF NOT EXISTS idx_edge_devices_owner
-                    ON devices(tenant_id, owner_id);
-                CREATE TABLE IF NOT EXISTS challenges (
-                    challenge_hash TEXT PRIMARY KEY,
-                    device_id TEXT NOT NULL REFERENCES devices(device_id),
-                    expires_at INTEGER NOT NULL,
-                    used_at INTEGER
-                );
-                CREATE TABLE IF NOT EXISTS entitlements (
-                    tenant_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    feature TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 1,
-                    expires_at INTEGER,
-                    PRIMARY KEY(tenant_id, owner_id, feature)
-                );
-                CREATE TABLE IF NOT EXISTS edge_messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    tenant_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    device_id TEXT NOT NULL REFERENCES devices(device_id),
-                    source TEXT NOT NULL,
-                    source_room_id TEXT NOT NULL,
-                    source_message_id TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    published_at TEXT,
-                    payload_json TEXT NOT NULL,
-                    received_at INTEGER NOT NULL,
-                    UNIQUE(tenant_id, owner_id, source, source_room_id, source_message_id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_edge_messages_owner_received
-                    ON edge_messages(tenant_id, owner_id, received_at DESC);
-                CREATE TABLE IF NOT EXISTS public_thread_shares (
-                    share_id TEXT PRIMARY KEY,
-                    token_hash TEXT NOT NULL UNIQUE,
-                    tenant_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    source_thread_id TEXT,
-                    creator_type TEXT NOT NULL,
-                    creator_id TEXT NOT NULL,
-                    snapshot_json TEXT NOT NULL,
-                    snapshot_bytes INTEGER NOT NULL CHECK(snapshot_bytes > 0),
-                    created_at INTEGER NOT NULL,
-                    expires_at INTEGER NOT NULL,
-                    revoked_at INTEGER
-                );
-                CREATE INDEX IF NOT EXISTS idx_public_thread_shares_owner
-                    ON public_thread_shares(tenant_id, owner_id, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_public_thread_shares_source
-                    ON public_thread_shares(
-                        tenant_id, owner_id, source_thread_id, created_at DESC
-                    );
-                CREATE INDEX IF NOT EXISTS idx_public_thread_shares_expiry
-                    ON public_thread_shares(expires_at);
-                """
-            )
+            migrate(conn, _MIGRATIONS, name="cloud_edge_store", shared=True)
 
     @staticmethod
     def _hash_secret(value: str) -> str:

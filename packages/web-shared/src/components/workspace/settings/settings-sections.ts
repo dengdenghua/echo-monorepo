@@ -4,6 +4,7 @@ export const SETTINGS_SECTIONS = [
   "appearance",
   "conversation",
   "models",
+  "hotspot",
   "memory",
   "notification",
   "coding",
@@ -25,6 +26,8 @@ const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
   personalSpace: "privacy",
   automation: "browserAutomation",
   sandbox: "automationSecurity",
+  modelSharing: "hotspot",
+  sharing: "hotspot",
 };
 
 /** Resolve public and legacy destinations without loading the dialog bundle. */

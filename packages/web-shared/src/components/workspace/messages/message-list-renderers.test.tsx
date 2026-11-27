@@ -40,4 +40,25 @@ describe("assistant speaker frame", () => {
       expect(screen.getByRole("button", { name: profile })).toBeInTheDocument();
     },
   );
+
+  it("shows the speaker name and inline execution engine badge in 1-on-1 chat", () => {
+    const { renderAssistantFrame } = createGroupRenderers({
+      ...({} as GroupRendererContext),
+      t: zhCN,
+      locale: "zh-CN",
+      showSenderName: false,
+    });
+    renderWithProviders(
+      renderAssistantFrame({
+        key: "echo-one-on-one",
+        agentName: "echo",
+        executionEngine: "codebuddy",
+        children: <p>你好，我在。</p>,
+      }),
+      { locale: "zh-CN" },
+    );
+    expect(screen.getByText("Echo")).toBeInTheDocument();
+    expect(screen.getByText("CodeBuddy 引擎")).toBeInTheDocument();
+    expect(screen.getByTitle("实际执行引擎：CodeBuddy")).toBeInTheDocument();
+  });
 });

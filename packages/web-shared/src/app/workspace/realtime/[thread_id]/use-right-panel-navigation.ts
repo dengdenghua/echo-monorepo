@@ -130,20 +130,26 @@ export function useWorkbenchPanelOpeners({
         setFocusedWorkbenchEventKind(null);
         setFocusedWorkbenchEventView(null);
         setFocusedWorkbenchProcessEvent(null);
-      } else {
-        setFocusedWorkbenchAgentId(null);
-        setFocusedWorkbenchAgentView(null);
-        setFocusedWorkbenchAgentSnapshot(null);
-        setFocusedWorkbenchTurnIndex(null);
+        setArtifactsOpen(false);
+        setShowAgentPlan(false);
+
+        setAgentWorkbenchManuallyOpened(true);
+        setShowResearchHistory(false);
+        setShowResearch(false);
+        setAgentWorkbenchTab("agent");
+        setAgentWorkbenchTabTouched(true);
+        return;
       }
+      setFocusedWorkbenchAgentId(null);
+      setFocusedWorkbenchAgentView(null);
+      setFocusedWorkbenchAgentSnapshot(null);
+      setFocusedWorkbenchTurnIndex(null);
       setArtifactsOpen(false);
       setShowAgentPlan(false);
 
       setAgentWorkbenchManuallyOpened(true);
       setShowResearchHistory(false);
       setShowResearch(false);
-      setAgentWorkbenchTab("agent");
-      setAgentWorkbenchTabTouched(true);
     },
     [
       closeSpecialUtilityPanels,

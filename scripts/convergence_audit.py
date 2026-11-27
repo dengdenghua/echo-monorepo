@@ -441,6 +441,7 @@ def verify_monorepo(root: Path) -> int:
 
     # 7. Forbid full-file giant overlays that must stay unified via host-extensions slots
     forbidden_overlays = [
+        os_app / "src" / "app" / "workspace" / "layout.tsx",
         os_app / "src" / "components" / "workspace" / "agent-workbench-panel.tsx",
         os_app / "src" / "app" / "workspace" / "realtime" / "[thread_id]" / "page.tsx",
     ]
@@ -462,6 +463,26 @@ def verify_monorepo(root: Path) -> int:
                 failures.append(
                     f"Drifted dev-instance.mjs (sync from scripts/dev-instance.mjs): {app_dev_instance.relative_to(root).as_posix()}"
                 )
+
+    # 9. Bundled runtime assets under packages/echo-runtime (agents, meta_skills, model capabilities)
+    required_runtime_files = [
+        runtime_pkg / "agents" / "eve" / "profile.jsonc",
+        runtime_pkg / "resources" / "models" / "capabilities.json",
+    ]
+    required_runtime_dirs = [
+        runtime_pkg / "agents" / "_shared",
+        runtime_pkg / "meta_skills",
+    ]
+    for asset_file in required_runtime_files:
+        if not asset_file.is_file():
+            failures.append(
+                f"Missing bundled runtime asset file: {asset_file.relative_to(root).as_posix()}"
+            )
+    for asset_dir in required_runtime_dirs:
+        if not asset_dir.is_dir():
+            failures.append(
+                f"Missing bundled runtime asset dir: {asset_dir.relative_to(root).as_posix()}"
+            )
 
     if failures:
         print("MONOREPO VERIFICATION FAILED:", file=sys.stderr)

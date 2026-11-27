@@ -10,12 +10,12 @@ registration order.
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 from typing import Any
 
 try:
     from fastapi import APIRouter, HTTPException, Query, Request, Response
+    from pydantic import BaseModel, ConfigDict
 
     FASTAPI_AVAILABLE = True
 except ImportError:  # pragma: no cover
@@ -25,6 +25,8 @@ except ImportError:  # pragma: no cover
     Query = None  # type: ignore[assignment, misc]
     Request = None  # type: ignore[assignment, misc]
     Response = None  # type: ignore[assignment, misc]
+    BaseModel = object  # type: ignore[assignment, misc]
+    ConfigDict = None  # type: ignore[assignment, misc]
 
 from runtime.sensing.gateway._meta_models import (
     CapabilityPermissionsResponse,
@@ -132,13 +134,26 @@ def _register_capability_catalog_routes(router: APIRouter, d: MetaRouterDeps) ->
         return {"ok": True, "skill_id": skill_id, "enabled": False}
 
 
+class _SkillInstallBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    url: str | None = None
+    name: str | None = None
+    force: bool | None = None
+    thread_id: str | None = None
+    path: str | None = None
+
+
 def _register_skill_install_routes(router: APIRouter, d: MetaRouterDeps) -> None:
     """Admin-only skill install from a URL archive, and uninstall."""
     _require_admin = d.require_admin
 
     # ─── Skill install / uninstall ─────────────────────────
     @router.post("/api/skills/install")
-    async def api_install_skill(request: Request) -> dict[str, Any]:
+    async def api_install_skill(
+        request: Request,
+        payload: _SkillInstallBody | None = None,
+    ) -> dict[str, Any]:
         import tempfile
 
         from runtime.execution.suckers.market_skills import immutable_prompt_catalog_required
@@ -157,11 +172,8 @@ def _register_skill_install_routes(router: APIRouter, d: MetaRouterDeps) -> None
                 "ship prompt changes in a reviewed release artifact",
             )
 
-        try:
-            body = await request.json()
-        except (json.JSONDecodeError, TypeError, ValueError) as exc:
-            raise HTTPException(400, f"body: {exc}") from exc
-        url = (body or {}).get("url", "")
+        body = payload.model_dump(exclude_unset=True) if payload is not None else {}
+        url = body.get("url", "")
         if not isinstance(url, str) or not url.startswith("http"):
             raise HTTPException(400, "url required (https://...)")
         name_override = (body or {}).get("name")

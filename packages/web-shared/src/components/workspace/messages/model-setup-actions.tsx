@@ -106,19 +106,20 @@ export function ModelSetupActions({
   indent?: boolean;
 }) {
   const { t, locale } = useI18n();
+  const setupCopy = turnFailureCopy(locale).setup;
   if (!noModel) {
     return (
       <button
         type="button"
         onClick={() => emitOpenSettings("models")}
-        title={quota ? (locale.startsWith("zh") ? "切换引擎" : "Switch engine") : t.streaming.openModelSettings}
+        title={quota ? setupCopy.switchEngine : t.streaming.openModelSettings}
         className={cn(
           BUTTON,
           "border-warning/35 bg-warning/[0.08] text-warning hover:border-warning/55 hover:bg-warning/15",
         )}
       >
         <Settings2Icon className="size-3" />
-        {quota ? (locale.startsWith("zh") ? "切换引擎" : "Switch engine") : t.streaming.openModelSettings}
+        {quota ? setupCopy.switchEngine : t.streaming.openModelSettings}
       </button>
     );
   }

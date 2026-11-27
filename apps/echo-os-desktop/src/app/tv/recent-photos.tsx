@@ -17,6 +17,7 @@ export function TVRecentPhotos({
   photos,
   actor,
   covered,
+  initialSlideshow = false,
   onSelect,
   onClose,
 }: {
@@ -24,6 +25,7 @@ export function TVRecentPhotos({
   photos?: RecentPhoto[];
   actor: string;
   covered: boolean;
+  initialSlideshow?: boolean;
   onSelect?: (next: RecentPhoto) => void;
   onClose: () => void;
 }) {
@@ -41,7 +43,10 @@ export function TVRecentPhotos({
   }>({ path: photo.path, status: "loading", attempt: 0 });
   const status = imgState.path === photo.path ? imgState.status : "loading";
   const attempt = imgState.path === photo.path ? imgState.attempt : 0;
-  const [slideshow, setSlideshow] = useState(false);
+  const [slideshow, setSlideshow] = useState(Boolean(initialSlideshow));
+  useEffect(() => {
+    setSlideshow(Boolean(initialSlideshow));
+  }, [initialSlideshow]);
   const [hudVisible, setHudVisible] = useState(true);
   const hudOpen = hudVisible || status !== "ready";
 

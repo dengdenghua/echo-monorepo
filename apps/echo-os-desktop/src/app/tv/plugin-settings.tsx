@@ -181,7 +181,7 @@ export function TVPluginSettings({
   const isAccountFree = getToken() === ACCOUNT_FREE_TOKEN;
   const catalog = useCapabilityMarketCatalog({
     view,
-    source: "",
+    source: view === "installed" ? "" : "echo",
     showManual: view === "all" ? showManual : false,
     serverQuery: view === "all" ? deferredSearch : "",
     isAccountFree,

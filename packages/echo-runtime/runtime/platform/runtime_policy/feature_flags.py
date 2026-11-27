@@ -333,10 +333,27 @@ _BUILTIN: list[FlagSpec] = [
         description="Enable automatic evolution trigger when fitness drops below threshold",
     ),
     FlagSpec(
+        name="evolution.auto_propose_candidates",
+        default=False,
+        description=(
+            "Allow EvolutionAutoTrigger to register governed PROPOSED candidates "
+            "(never direct SOUL mutation or auto-promotion) when fitness drops below threshold."
+        ),
+    ),
+    FlagSpec(
         name="regeneration.enabled",
         default=True,
         legacy_env=("ECHO_REGEN_ENABLED",),
         description="Background self-repair scheduler (GEPA variants + rollback).",
+    ),
+    FlagSpec(
+        name="regeneration.local_single_user_learning",
+        default=True,
+        description=(
+            "In single-user local mode (require_auth=False), allow background "
+            "RegenerationScheduler to learn from local authenticated trajectories "
+            "in addition to legacy unscoped rows. Ignored when require_auth=True."
+        ),
     ),
     FlagSpec(
         name="regeneration.interval_sec",

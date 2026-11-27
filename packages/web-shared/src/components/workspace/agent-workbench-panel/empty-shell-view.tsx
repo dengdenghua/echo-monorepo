@@ -1,9 +1,14 @@
-import type { ReactNode } from "react";
+import { GlobeIcon, PackageIcon, TerminalIcon } from "lucide-react";
+import { lazy, Suspense, type ReactNode } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { workbenchUxCopy } from "@/core/i18n/locales/workbench-ux";
 import { cn } from "@/lib/utils";
-import { TerminalPanel } from "../terminal-panel";
 import { AgentDiffPage } from "../agent-workbench-pages";
+
+const LazyTerminalPanel = lazy(() =>
+  import("../terminal-panel").then((m) => ({ default: m.TerminalPanel })),
+);
 import { WorkbenchEmptyPage } from "../agent-workbench-pages";
 import type { AgentWorkbenchTabId, DiffEntry } from "../agent-workbench-utils";
 import { WorkbenchTabHeader, type WorkbenchTab } from "./workbench-tab-header";
@@ -17,12 +22,13 @@ export function EmptyShellView({
   effectiveActiveTab,
   onTabClick,
   onTabClose,
+  onRestoreAllTabs,
+  hideMainButton = false,
   onClose,
   visibleDiffEntries,
   threadId,
   inferredWorkDir,
   browserTabPage,
-  personaWorkbenchPage,
   isLoading,
   className,
   machineRail,
@@ -43,39 +49,89 @@ export function EmptyShellView({
     | "terminal"
     | "browser"
     | "artifacts"
-    | "workspace"
     | "design"
     | "project";
   onTabClick: (tabId: AgentWorkbenchTabId) => void;
   onTabClose: (tabId: AgentWorkbenchTabId) => void;
+  onRestoreAllTabs?: () => void;
+  hideMainButton?: boolean;
   onClose?: () => void;
   visibleDiffEntries: DiffEntry[];
   threadId?: string | null;
   inferredWorkDir?: string;
   browserTabPage: ReactNode;
-  personaWorkbenchPage: ReactNode;
   isLoading?: boolean;
   className?: string;
   machineRail: ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const uxCopy = workbenchUxCopy(locale);
+  const diffEmptyActions = (
+    <>
+      <button
+        type="button"
+        onClick={() => onTabClick("terminal")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <TerminalIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openTerminal}
+      </button>
+      <button
+        type="button"
+        onClick={() => onTabClick("artifacts")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <PackageIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openArtifacts}
+      </button>
+    </>
+  );
+  const artifactsEmptyActions = (
+    <>
+      <button
+        type="button"
+        onClick={() => onTabClick("browser")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <GlobeIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openPreview}
+      </button>
+      <button
+        type="button"
+        onClick={() => onTabClick("terminal")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <TerminalIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openTerminal}
+      </button>
+    </>
+  );
   const emptyEmbeddedPage =
     effectiveActiveTab === "diff" ? (
-      <AgentDiffPage entries={visibleDiffEntries} />
+      <AgentDiffPage entries={visibleDiffEntries} emptyActions={diffEmptyActions} />
     ) : effectiveActiveTab === "terminal" ? (
-      <TerminalPanel
-        sessionId={`agent-workbench-${threadId ?? "local"}`}
-        cwd={inferredWorkDir}
-        className="min-h-0 flex-1"
-      />
+      <Suspense
+        fallback={
+          <div
+            className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground"
+            aria-busy="true"
+          />
+        }
+      >
+        <LazyTerminalPanel
+          sessionId={`agent-workbench-${threadId ?? "local"}`}
+          cwd={inferredWorkDir}
+          className="min-h-0 flex-1"
+        />
+      </Suspense>
     ) : effectiveActiveTab === "browser" ? (
       browserTabPage
-    ) : effectiveActiveTab === "workspace" ? (
-      personaWorkbenchPage
     ) : effectiveActiveTab === "artifacts" ? (
       <WorkbenchEmptyPage
+        icon={PackageIcon}
         title={t.conversation.artifactsTitle}
         description={t.conversation.noChangesArtifacts}
+        actions={artifactsEmptyActions}
       />
     ) : (
       <WorkbenchEmptyPage
@@ -97,12 +153,14 @@ export function EmptyShellView({
     >
       <WorkbenchTabHeader
         mainButton={mainButton}
+        hideMainButton={hideMainButton}
         visibleTabs={visibleTabs}
         workbenchTabs={workbenchTabs}
         closedTabs={closedTabs}
         effectiveActiveTab={effectiveActiveTab}
         onTabClick={onTabClick}
         onTabClose={onTabClose}
+        onRestoreAllTabs={onRestoreAllTabs}
         onClose={onClose}
       />
       <section

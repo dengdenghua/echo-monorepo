@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceControlsCopy } from "@/core/i18n/locales/workspace-controls";
 import {
   useClearReachCache,
   useReachStatus,
@@ -7,30 +8,9 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
-const COPY = {
-  zh: {
-    title: "多平台采集 (Native Reach)",
-    desc: "统一搜索和读取 GitHub、YouTube、B站、Reddit、X、小红书、抖音、头条、豆包与 RSS。",
-    healthy: "可用",
-    collections: "份采集记录",
-    clear: "清理搜索缓存",
-    cleared: "搜索缓存已清理",
-    failed: "暂时无法读取多平台状态",
-  },
-  en: {
-    title: "Multi-platform collection (Native Reach)",
-    desc: "Search and read GitHub, YouTube, Bilibili, Reddit, X, Xiaohongshu, Douyin, Toutiao, Doubao and RSS.",
-    healthy: "available",
-    collections: "collections",
-    clear: "Clear search cache",
-    cleared: "Search cache cleared",
-    failed: "Multi-platform status is unavailable",
-  },
-};
-
 export function ReachControl() {
   const { locale } = useI18n();
-  const t = locale?.startsWith("zh") ? COPY.zh : COPY.en;
+  const t = workspaceControlsCopy(locale).reach;
   const { status, isLoading, isError, refetch } = useReachStatus();
   const { clear, isPending } = useClearReachCache();
   const healthy = Boolean(status && status.healthy === status.total);

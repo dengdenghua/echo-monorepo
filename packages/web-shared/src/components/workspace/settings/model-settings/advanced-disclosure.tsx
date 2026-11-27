@@ -11,6 +11,7 @@ export function AdvancedDisclosure({
   open,
   onOpenChange,
   icon,
+  badge,
   variant = "card",
 }: {
   id?: string;
@@ -21,6 +22,8 @@ export function AdvancedDisclosure({
   onOpenChange?: (open: boolean) => void;
   /** Optional leading glyph; grouped rows read faster with one. */
   icon?: React.ReactNode;
+  /** Optional status indicator placed before the chevron in the header row. */
+  badge?: React.ReactNode;
   /**
    * "card" stands alone (default). "row" drops the border so several
    * disclosures can share one card with dividers — three identical bordered
@@ -63,7 +66,10 @@ export function AdvancedDisclosure({
               </div>
             </div>
           </div>
-          <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open/advanced-item:rotate-90" />
+          <div className="flex shrink-0 items-center gap-2">
+            {badge}
+            <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open/advanced-item:rotate-90" />
+          </div>
         </div>
       </summary>
       {(hasOpened || open) && (

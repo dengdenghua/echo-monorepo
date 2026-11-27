@@ -10,6 +10,9 @@ import { PluginStoreSection } from "./plugin-store-section";
 const api = vi.hoisted(() => ({
   hubListPlugins: vi.fn(),
   hubChangeLifecycle: vi.fn(),
+  hubGetPluginConfig: vi.fn(),
+  hubUpdatePluginConfig: vi.fn(),
+  hubTestEchoMedia: vi.fn(),
 }));
 vi.mock("@/core/plugins/api", () => api);
 
@@ -205,5 +208,210 @@ describe("PluginStoreSection", () => {
     expect(
       screen.queryByTestId("optional-plugin-knowledge_storage"),
     ).not.toBeInTheDocument();
+  });
+
+  it("hides uninstalled retired plugins like project_wiki while keeping installed ones manageable", async () => {
+    api.hubListPlugins.mockResolvedValueOnce([
+      plugin({ id: "project_wiki", name: "project_wiki", optional: true, installed: false }),
+      plugin({ id: "clip_studio", name: "AI 剪辑工坊", optional: true }),
+    ]);
+
+    const view = renderWithProviders(<PluginStoreSection />, { locale: "zh-CN" });
+    expect(
+      await screen.findByTestId("optional-plugin-clip_studio"),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId("optional-plugin-project_wiki"),
+    ).not.toBeInTheDocument();
+    view.unmount();
+
+    api.hubListPlugins.mockResolvedValueOnce([
+      plugin({
+        id: "project_wiki",
+        name: "project_wiki",
+        optional: true,
+        installed: true,
+        enabled: true,
+        loaded: true,
+      }),
+    ]);
+    renderWithProviders(<PluginStoreSection />, { locale: "zh-CN" });
+    expect(
+      await screen.findByTestId("optional-plugin-project_wiki"),
+    ).toBeVisible();
+  });
+
+  it("renders echo_media plugin with inline image/video settings inside the detail dialog", async () => {
+    const user = userEvent.setup();
+    api.hubListPlugins.mockResolvedValue([
+      plugin({
+        id: "echo_media",
+        name: "Echo 视觉创作",
+        display_name: "Echo 视觉创作",
+        version: "0.1.0",
+        installed: true,
+        enabled: true,
+        loaded: true,
+        capabilities: [
+          {
+            type: "skill",
+            name: "generate_image",
+            description: "文生图 / 图生图",
+          },
+          {
+            type: "skill",
+            name: "generate_video",
+            description: "文生视频 / 图生视频（异步任务）",
+          },
+        ],
+      }),
+    ]);
+    api.hubGetPluginConfig.mockResolvedValue({
+      provider: "echo_gateway",
+      base_url: "https://media.example.com/v1",
+      image_model: "seedream-5",
+      video_model: "seedance-1.5",
+      api_key_configured: true,
+      api_key_hint: "sk-…1234",
+      image_available: true,
+      video_available: true,
+      detected_env_providers: [],
+      oct_account: {
+        linked: true,
+        email: "creator@echo.ai",
+        token_invalid: false,
+        surplus_credits: 420,
+      },
+      presets: {
+        echo_gateway: {
+          image: ["doubao-seedream-5.0-lite", "agnes-image-2.5-flash"],
+          video: ["doubao-seedance-1.5-pro"],
+        },
+      },
+    });
+    api.hubTestEchoMedia.mockResolvedValue({
+      ok: true,
+      status_code: 200,
+      latency_ms: 42,
+      models_found: 3,
+      message: "连接成功",
+    });
+    api.hubUpdatePluginConfig.mockResolvedValue({ ok: true });
+
+    renderWithProviders(<PluginStoreSection />, { locale: "zh-CN" });
+
+    const row = await screen.findByTestId("optional-plugin-echo_media");
+    expect(row).toHaveTextContent("Echo 视觉创作（生图 · 生视频）");
+
+    await user.click(
+      within(row).getByRole("button", {
+        name: "查看Echo 视觉创作（生图 · 生视频）详情",
+      }),
+    );
+
+    const dialog = await screen.findByTestId("hub-asset-detail-dialog");
+    expect(
+      await within(dialog).findByTestId("echo-media-plugin-config"),
+    ).toBeVisible();
+    expect(within(dialog).getByTestId("echo-media-oct-status")).toHaveTextContent(
+      "creator@echo.ai",
+    );
+    expect(within(dialog).getByTestId("echo-media-oct-credits")).toHaveTextContent(
+      "剩余积分：420",
+    );
+    expect(within(dialog).getByDisplayValue("seedream-5")).toBeVisible();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "agnes-image-2.5-flash" }),
+    );
+    expect(within(dialog).getByLabelText("默认生图模型")).toHaveValue(
+      "agnes-image-2.5-flash",
+    );
+
+    await user.click(within(dialog).getByTestId("echo-media-test-button"));
+    await waitFor(() =>
+      expect(api.hubTestEchoMedia).toHaveBeenCalledWith({
+        provider: "echo_gateway",
+        base_url: "https://media.example.com/v1",
+        image_model: "agnes-image-2.5-flash",
+        video_model: "seedance-1.5",
+      }),
+    );
+    expect(
+      await within(dialog).findByTestId("echo-media-test-result"),
+    ).toHaveTextContent("42ms");
+    expect(within(dialog).getByTestId("echo-media-test-result")).toHaveTextContent(
+      "3 个可用模型",
+    );
+
+    await user.clear(within(dialog).getByLabelText("默认生图模型"));
+    await user.type(within(dialog).getByLabelText("默认生图模型"), "seedream-pro");
+    await user.click(within(dialog).getByRole("button", { name: "保存媒体配置" }));
+
+    await waitFor(() =>
+      expect(api.hubUpdatePluginConfig).toHaveBeenCalledWith("echo_media", {
+        provider: "echo_gateway",
+        base_url: "https://media.example.com/v1",
+        image_model: "seedream-pro",
+        video_model: "seedance-1.5",
+      }),
+    );
+  });
+
+  it("prioritizes echo_media ahead of other uninstalled optional plugins", async () => {
+    api.hubListPlugins.mockResolvedValueOnce([
+      plugin({ id: "clip_studio", name: "AI 剪辑工坊", optional: true, installed: false }),
+      plugin({ id: "github", name: "github", optional: true, installed: false }),
+      plugin({
+        id: "echo_media",
+        name: "Echo 视觉创作",
+        display_name: "Echo 视觉创作",
+        optional: true,
+        installed: false,
+      }),
+    ]);
+
+    renderWithProviders(<PluginStoreSection />, { locale: "zh-CN" });
+
+    const store = await screen.findByTestId("plugin-store");
+    const rows = within(store).getAllByTestId(/^optional-plugin-/);
+    expect(rows.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "optional-plugin-echo_media",
+      "optional-plugin-clip_studio",
+      "optional-plugin-github",
+    ]);
+  });
+
+  it("auto-opens detail dialog when initialInspectPluginId matches and notifies on dismiss", async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    api.hubListPlugins.mockResolvedValueOnce([
+      plugin({
+        id: "echo_media",
+        name: "echo_media",
+        display_name: "Echo 视觉创作",
+        optional: true,
+        installed: false,
+      }),
+    ]);
+
+    renderWithProviders(
+      <PluginStoreSection
+        initialInspectPluginId="echo_media"
+        onDismissInitialPlugin={onDismiss}
+      />,
+      { locale: "zh-CN" },
+    );
+
+    const dialog = await screen.findByTestId("hub-asset-detail-dialog");
+    expect(within(dialog).getByText("Echo 视觉创作（生图 · 生视频）")).toBeVisible();
+
+    await user.click(within(dialog).getAllByRole("button", { name: "关闭" })[0]!);
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("hub-asset-detail-dialog"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

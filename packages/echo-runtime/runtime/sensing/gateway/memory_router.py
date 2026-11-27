@@ -12,6 +12,7 @@ from typing import Any
 
 try:
     from fastapi import APIRouter, Depends, HTTPException, Query, Request
+    from pydantic import BaseModel, ConfigDict, Field
 
     FASTAPI_AVAILABLE = True
 except ImportError:  # pragma: no cover
@@ -21,8 +22,80 @@ except ImportError:  # pragma: no cover
     HTTPException = None  # type: ignore[assignment,misc]
     Query = None  # type: ignore[assignment,misc]
     Request = None  # type: ignore[assignment,misc]
+    BaseModel = object  # type: ignore[assignment,misc]
+    ConfigDict = None  # type: ignore[assignment,misc]
+    Field = None  # type: ignore[assignment,misc]
 
 from runtime.sensing._fastapi_guard import require_fastapi
+
+
+class _MemoryFactCreateBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    content: str | None = None
+    fact: str | None = None
+    category: str | None = None
+    confidence: float | int | str | None = None
+    source: str | None = None
+    scope: str | None = None
+    agent_id: str | None = None
+    project: str | None = None
+    visibility: str | None = None
+    team_id: str | None = None
+    allowed_users: list[str] | None = None
+    allowed_roles: list[str] | None = None
+    allowed_agents: list[str] | None = None
+    provenance: Any = None
+    title: str | None = None
+    tags: list[str] | None = None
+
+
+class _MemoryFactUpdateBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    content: str | None = None
+    category: str | None = None
+    source: str | None = None
+    scope: str | None = None
+    agent_id: str | None = None
+    project: str | None = None
+    title: str | None = None
+    asset_type: str | None = None
+    layer: str | None = None
+    visibility: str | None = None
+    status: str | None = None
+    team_id: str | None = None
+    allowed_users: list[str] | None = None
+    allowed_roles: list[str] | None = None
+    allowed_agents: list[str] | None = None
+    tags: list[str] | None = None
+    provenance: Any = None
+    confidence: float | int | str | None = None
+
+
+class _MemoryConfigUpdateBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    enabled: bool | None = None
+    auto_capture_enabled: bool | None = None
+    injection_enabled: bool | None = None
+    storage_path: str | None = None
+    debounce_seconds: int | None = None
+    max_facts: int | None = None
+    fact_confidence_threshold: float | int | str | None = None
+    max_injection_tokens: int | None = None
+
+
+class _MemoryImportBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow", populate_by_name=True)
+    version: str | None = None
+    last_updated: str | None = (
+        Field(default=None, alias="lastUpdated") if Field is not None else None
+    )
+    user: Any = None
+    history: Any = None
+    facts: list[Any] | None = None
 
 
 def create_memory_router(
@@ -175,10 +248,10 @@ def create_memory_router(
         return user_store.write_memory(user_store.empty_memory(), scope=_scope(request))
 
     @router.post("/api/memory/facts")
-    async def api_memory_add_fact(request: Request) -> dict[str, Any]:
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(400, "invalid memory fact")
+    async def api_memory_add_fact(
+        request: Request, payload: _MemoryFactCreateBody
+    ) -> dict[str, Any]:
+        body = payload.model_dump(exclude_unset=True)
         content = str(body.get("content") or body.get("fact") or "").strip()
         if not content:
             raise HTTPException(400, "content is required")
@@ -210,10 +283,10 @@ def create_memory_router(
         return await asyncio.to_thread(user_store.read_memory, _scope(request))
 
     @router.patch("/api/memory/facts/{fact_id}")
-    async def api_memory_update_fact(fact_id: str, request: Request) -> dict[str, Any]:
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(400, "invalid memory fact")
+    async def api_memory_update_fact(
+        fact_id: str, request: Request, payload: _MemoryFactUpdateBody
+    ) -> dict[str, Any]:
+        body = payload.model_dump(exclude_unset=True)
         memory = await asyncio.to_thread(user_store.read_memory, _scope(request))
         found = False
         for fact in memory.get("facts", []):
@@ -290,10 +363,10 @@ def create_memory_router(
         return user_store.read_config(_scope(request))
 
     @router.put("/api/memory/config")
-    async def api_memory_update_config(request: Request) -> dict[str, Any]:
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(400, "invalid memory config")
+    async def api_memory_update_config(
+        request: Request, payload: _MemoryConfigUpdateBody
+    ) -> dict[str, Any]:
+        body = payload.model_dump(exclude_unset=True)
         return await asyncio.to_thread(user_store.write_config, body, scope=_scope(request))
 
     @router.get("/api/memory/export")
@@ -301,10 +374,8 @@ def create_memory_router(
         return user_store.read_memory(_scope(request))
 
     @router.post("/api/memory/import")
-    async def api_memory_import(request: Request) -> dict[str, Any]:
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise HTTPException(400, "invalid memory payload")
+    async def api_memory_import(request: Request, payload: _MemoryImportBody) -> dict[str, Any]:
+        body = payload.model_dump(exclude_unset=True, by_alias=True)
         return await asyncio.to_thread(user_store.write_memory, body, scope=_scope(request))
 
     return router

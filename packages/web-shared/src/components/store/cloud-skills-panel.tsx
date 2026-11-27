@@ -19,14 +19,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
   fetchCloudInstalled,
   streamInstallCloudSkill,
   manageCloudSkill,
@@ -35,6 +27,8 @@ import {
   type UnifiedAsset,
 } from "@/core/agents/agent-world-api";
 import {
+  ALL_SKILL_SOURCE_OPTIONS,
+  ECHO_SKILL_SOURCE_OPTIONS,
   SKILL_INSTALL_FILTERS,
   SKILL_NAMES,
   authorLabel,
@@ -48,15 +42,22 @@ import {
   type SkillEntry,
   type SkillInstallFilter,
 } from "./cloud-skills-data";
+import {
+  SkillDetailDialog,
+  SkillsCatalogInfoDialog,
+} from "./cloud-skills-panel-parts";
 import { useCloudSkillsCatalog } from "./use-cloud-skills-catalog";
+import { safeHttpUrl } from "@/core/utils/safe-url";
 
 const PAGE_SIZE = 40;
 export function CloudSkillsPanel({
   searchQuery = "",
   onClearSearch,
+  includeExternal = false,
 }: {
   searchQuery?: string;
   onClearSearch?: () => void;
+  includeExternal?: boolean;
 }) {
   const navigate = useNavigate();
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -74,6 +75,7 @@ export function CloudSkillsPanel({
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
   const {
     cloudSkills,
+    curatedHiddenSkills,
     externalSkills,
     externalLoading,
     sourceStates,
@@ -87,11 +89,19 @@ export function CloudSkillsPanel({
     cloudError,
     load,
     markInstalled,
-  } = useCloudSkillsCatalog(searchQuery);
+  } = useCloudSkillsCatalog(searchQuery, { includeExternal });
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [searchQuery, sourceFilter, installFilter, tagFilter, roleFilter]);
+
+  const hiddenSkillSet = useMemo(
+    () =>
+      includeExternal
+        ? new Set<string>()
+        : new Set(curatedHiddenSkills.map(normalizeSkillName)),
+    [includeExternal, curatedHiddenSkills],
+  );
 
   const entries = useMemo(() => {
     const localByAlias = new Map<string, UnifiedAsset>();
@@ -125,6 +135,12 @@ export function CloudSkillsPanel({
     });
     for (const skill of localSkills) {
       if (usedLocal.has(skill)) continue;
+      if (
+        hiddenSkillSet.size > 0 &&
+        localSkillAliases(skill).some((alias) => hiddenSkillSet.has(alias))
+      ) {
+        continue;
+      }
       merged.push({
         key: `local:${skill.source}:${skill.id}`,
         name: skill.name_zh || skill.name || skill.id,
@@ -137,7 +153,7 @@ export function CloudSkillsPanel({
       });
     }
     return merged;
-  }, [cloudSkills, externalSkills, localSkills]);
+  }, [cloudSkills, externalSkills, localSkills, hiddenSkillSet]);
 
   const runtimeId = (entry: SkillEntry) =>
     entry.local?.name ||
@@ -158,6 +174,17 @@ export function CloudSkillsPanel({
     entry.cloud?.aliases?.map((alias) => SKILL_NAMES[alias]).find(Boolean) ||
     entry.cloud?.display_name ||
     entry.name.replace(/[-_]+/g, " ");
+  const skillIconProps = (entry: SkillEntry) => ({
+    id:
+      entry.local?.name ||
+      entry.local?.id ||
+      entry.cloud?.original_name ||
+      entry.name,
+    name: entry.cloud?.display_name || entry.name,
+    category: entry.local?.category,
+    description: entry.description,
+    tags: entry.cloud?.tags,
+  });
   // Group discovery entries by the original skill name, never by translated
   // titles or broad capabilities. Keep each install identity and provenance.
   const groups = useMemo(() => {
@@ -317,7 +344,7 @@ export function CloudSkillsPanel({
 
   return (
     <div className="space-y-3">
-      <div className="sticky top-0 z-10 space-y-3 border-b border-border/60 bg-background py-3">
+      <div className="sticky top-0 z-20 -mx-1 space-y-3 border-b border-border/60 bg-background px-1 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="mr-auto text-sm font-medium">技能目录</h3>
           <CreateAssetButton kind="skill" />
@@ -361,18 +388,12 @@ export function CloudSkillsPanel({
               setSourceFilter(event.target.value);
               setTagFilter("");
             }}
-            className="ml-auto h-8 max-w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="ml-auto h-8 max-w-full appearance-none rounded-md border border-input bg-background pl-2.5 pr-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {[
-              ["", "全部来源"],
-              ["echo", "echo"],
-              ["openai", "OpenAI"],
-              ["anthropic", "Anthropic"],
-              ["vercel", "Vercel"],
-              ["minimax-design", "MiniMax Design · 官方精选"],
-              ["skills.sh", "Skills.sh"],
-              ["local", "本地"],
-            ].map(([id, label]) => (
+            {(includeExternal
+              ? ALL_SKILL_SOURCE_OPTIONS
+              : ECHO_SKILL_SOURCE_OPTIONS
+            ).map(([id, label]) => (
               <option key={id} value={id}>
                 {label}
               </option>
@@ -383,7 +404,7 @@ export function CloudSkillsPanel({
             value={roleFilter}
             disabled={skillUsers === undefined}
             onChange={(event) => setRoleFilter(event.target.value)}
-            className="h-8 max-w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-8 max-w-full appearance-none rounded-md border border-input bg-background pl-2.5 pr-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="">全部关联状态</option>
             <option value="linked">已关联角色</option>
@@ -473,7 +494,9 @@ export function CloudSkillsPanel({
                   : "没有匹配的技能。"}
           </p>
           <p className="mt-2 text-xs">
-            可调整关键词或清除筛选；输入至少 2 个字会同时搜索远程市场。
+            {includeExternal
+              ? "可调整关键词或清除筛选；输入至少 2 个字会同时搜索远程市场。"
+              : "可调整关键词或清除筛选。"}
           </p>
           <Button
             variant="ghost"
@@ -495,6 +518,7 @@ export function CloudSkillsPanel({
               .slice(0, visibleCount)
               .map(({ key, variants, entry }) => {
                 const installed = isInstalled(entry);
+                const cardSourceUrl = safeHttpUrl(entry.cloud?.source_url);
                 const state = progress[normalizeSkillName(entry.name)];
                 const installing =
                   state && !["completed", "failed"].includes(state.phase);
@@ -505,10 +529,7 @@ export function CloudSkillsPanel({
                     className="min-w-0 border-b border-border/50 px-1 py-3 transition-colors hover:bg-muted/30"
                   >
                     <div className="flex items-center gap-2.5">
-                      <SkillIcon
-                        name={entry.cloud?.display_name || entry.name}
-                        tags={entry.cloud?.tags}
-                      />
+                      <SkillIcon {...skillIconProps(entry)} />
                       <button
                         type="button"
                         onClick={(event) => {
@@ -544,20 +565,22 @@ export function CloudSkillsPanel({
                         </span>
                       </button>
                       {entry.cloud?.catalog_only ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 shrink-0 px-2 text-xs"
-                          asChild
-                        >
-                          <a
-                            href={entry.cloud.source_url}
-                            target="_blank"
-                            rel="noreferrer"
+                        cardSourceUrl ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 shrink-0 px-2 text-xs"
+                            asChild
                           >
-                            查看原平台
-                          </a>
-                        </Button>
+                            <a
+                              href={cardSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              查看原平台
+                            </a>
+                          </Button>
+                        ) : null
                       ) : installed ? (
                         <Button
                           size="sm"
@@ -726,288 +749,35 @@ export function CloudSkillsPanel({
           </div>
         </>
       )}
-      <Dialog open={infoOpen} onOpenChange={setInfoOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>目录说明</DialogTitle>
-            <DialogDescription>
-              聚合当前目录与远程搜索结果，数量不代表全网技能总量。
-            </DialogDescription>
-          </DialogHeader>
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <dt className="text-muted-foreground">echo 目录</dt>
-            <dd>{cloudSkills.length}</dd>
-            <dt className="text-muted-foreground">远程已载入</dt>
-            <dd>{externalSkills.length}</dd>
-            <dt className="text-muted-foreground">自定义安装</dt>
-            <dd>{userInstalledGroupCount}</dd>
-            <dt className="text-muted-foreground">系统内置</dt>
-            <dd>{builtinGroupCount}</dd>
-          </dl>
-          <p className="text-sm leading-6 text-muted-foreground">
-            同名技能合并为一个入口，各来源的内容、安装状态独立保留，可在详情切换。搜索会同时查询已接入的远程来源；Skills.sh
-            需要至少 2 个字，每次最多返回 30 条。MiniMax Design
-            支持安装官网精选技能包；图像、视频和音频生成需配置对应工具。来源暂不可用时，仍可浏览其他目录。
-          </p>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setInfoOpen(false)}>
-              知道了
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={Boolean(detail)}
-        onOpenChange={(open) => !open && setDetail(null)}
-      >
-        <DialogContent
-          className="flex flex-col overflow-y-clip"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            detailTriggerRef.current?.focus();
-          }}
-        >
-          <DialogHeader className="shrink-0 pr-8 text-left">
-            <DialogTitle className="flex items-center gap-3 break-words">
-              {detail && (
-                <>
-                  <SkillIcon name={detail.name} tags={detail.cloud?.tags} />
-                  <span>{displayName(detail)}</span>
-                </>
-              )}
-            </DialogTitle>
-            <DialogDescription>查看用途、来源与安装状态</DialogDescription>
-          </DialogHeader>
-          {detail && (
-            <div className="min-h-0 overflow-y-auto overscroll-contain space-y-4 text-sm">
-              {detailVariants.length > 1 && (
-                <div className="space-y-2">
-                  <label
-                    htmlFor="skill-source-version"
-                    className="block text-xs text-muted-foreground"
-                  >
-                    来源版本
-                  </label>
-                  <select
-                    id="skill-source-version"
-                    value={detail.key}
-                    onChange={(event) =>
-                      setDetail(
-                        detailVariants.find(
-                          (entry) => entry.key === event.target.value,
-                        ) ?? detail,
-                      )
-                    }
-                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {detailVariants.map((entry) => (
-                      <option key={entry.key} value={entry.key}>
-                        {sourceLabel(entry.source)}
-                        {entry.cloud?.repository
-                          ? ` · ${entry.cloud.repository}`
-                          : ""}{" "}
-                        · {entry.version || "版本未提供"} ·{" "}
-                        {isInstalled(entry) ? "已安装" : "未安装"}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-muted-foreground">
-                    同名技能的内容与依赖可能不同，安装和使用针对当前选中的来源。
-                  </p>
-                </div>
-              )}
-              <p className="whitespace-pre-wrap break-words leading-6">
-                {detail.description}
-              </p>
-              {isInstalled(detail) && (
-                <section className="space-y-2" aria-label="角色使用者">
-                  <h3 className="text-sm font-medium">
-                    角色使用者
-                    {skillUsers !== undefined
-                      ? ` · ${usersFor(detail).length}`
-                      : ""}
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    按角色配置中的技能登记统计，不代表实际调用次数。
-                  </p>
-                  {skillUsers === undefined ? (
-                    <p className="text-sm text-muted-foreground">
-                      角色关联未加载
-                    </p>
-                  ) : usersFor(detail).length ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {usersFor(detail).map((user) => (
-                        <Badge
-                          key={user.id}
-                          variant="secondary"
-                          title={user.id}
-                        >
-                          <AgentAvatar
-                            agent={{
-                              name: user.id,
-                              display_name: user.name,
-                              avatar_url: user.avatar_url,
-                              icon: user.icon,
-                            }}
-                            className="mr-1 size-5"
-                          />
-                          {user.name}
-                        </Badge>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">未关联角色</p>
-                  )}
-                </section>
-              )}
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-muted/50 p-4">
-                <dt className="text-muted-foreground">标识</dt>
-                <dd className="break-words">{detail.name}</dd>
-                <dt className="text-muted-foreground">来源</dt>
-                <dd className="break-words">{sourceLabel(detail.source)}</dd>
-                <dt className="text-muted-foreground">作者</dt>
-                <dd className="break-words">
-                  {authorLabel(detail.author, detail.source)}
-                </dd>
-                <dt className="text-muted-foreground">版本</dt>
-                <dd>{detail.version || "未提供"}</dd>
-                {detail.cloud?.source_url && (
-                  <>
-                    <dt className="text-muted-foreground">
-                      {detail.cloud.source === "minimax-design" ||
-                      detail.cloud.catalog_only
-                        ? "原平台"
-                        : "原仓库"}
-                    </dt>
-                    <dd className="break-all">
-                      <a
-                        href={detail.cloud.source_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="underline"
-                      >
-                        {detail.cloud.repository || "查看来源"}
-                      </a>
-                    </dd>
-                  </>
-                )}
-                {detail.cloud?.license && (
-                  <>
-                    <dt className="text-muted-foreground">许可</dt>
-                    <dd>{detail.cloud.license}</dd>
-                  </>
-                )}
-                {detail.cloud?.compatibility && (
-                  <>
-                    <dt className="text-muted-foreground">兼容与依赖</dt>
-                    <dd>{detail.cloud.compatibility}</dd>
-                  </>
-                )}
-                <dt className="text-muted-foreground">状态</dt>
-                <dd>
-                  {detail.cloud?.catalog_only
-                    ? "在原平台使用"
-                    : isInstalled(detail)
-                      ? "已安装"
-                      : "未安装"}
-                </dd>
-              </dl>
-              {!!detail.cloud?.tags?.length && (
-                <div className="flex flex-wrap gap-2">
-                  {detail.cloud.tags.map((tag) => (
-                    <Badge key={tag} variant="secondary">
-                      {tag}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-              <p className="text-xs leading-5 text-muted-foreground">
-                {stateFor(detail)?.enabled === false
-                  ? "该技能已停用，恢复启用后可调用。"
-                  : "当前目录未提供技能正文、完整权限及依赖清单。"}
-              </p>
-              {confirmRemoval === runtimeId(detail) && (
-                <p className="text-sm text-destructive">
-                  卸载会删除该下载版本的技能文件及本地修改。之后可从目录重新安装。
-                </p>
-              )}
-            </div>
-          )}
-          {detail && (
-            <DialogFooter className="shrink-0 border-t pt-3">
-              <Button variant="outline" onClick={() => setDetail(null)}>
-                关闭
-              </Button>
-              {detail.cloud?.catalog_only && (
-                <Button asChild>
-                  <a
-                    href={detail.cloud.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    查看原平台
-                  </a>
-                </Button>
-              )}
-              {isInstalled(detail) && stateFor(detail)?.can_toggle && (
-                <Button
-                  variant="outline"
-                  disabled={managing}
-                  onClick={() =>
-                    void manage(
-                      detail,
-                      stateFor(detail)?.enabled === false
-                        ? "enable"
-                        : "disable",
-                    )
-                  }
-                >
-                  {stateFor(detail)?.enabled === false
-                    ? "恢复启用"
-                    : "停用技能"}
-                </Button>
-              )}
-              {isInstalled(detail) && stateFor(detail)?.can_uninstall && (
-                <Button
-                  variant="destructive"
-                  disabled={managing}
-                  onClick={() =>
-                    confirmRemoval === runtimeId(detail)
-                      ? void manage(detail, "uninstall")
-                      : setConfirmRemoval(runtimeId(detail))
-                  }
-                >
-                  {confirmRemoval === runtimeId(detail)
-                    ? "确认卸载"
-                    : "卸载技能"}
-                </Button>
-              )}
-              {!detail.cloud?.catalog_only &&
-                isInstalled(detail) &&
-                stateFor(detail)?.enabled !== false && (
-                  <Button onClick={() => handleUseSkill(detail)}>
-                    使用技能
-                  </Button>
-                )}
-              {!isInstalled(detail) &&
-                detail.cloud &&
-                !detail.cloud.catalog_only && (
-                  <Button
-                    disabled={Boolean(
-                      progress[normalizeSkillName(detail.name)] &&
-                      !["completed", "failed"].includes(
-                        progress[normalizeSkillName(detail.name)]!.phase,
-                      ),
-                    )}
-                    onClick={() => detail.cloud && void install(detail.cloud)}
-                  >
-                    安装技能
-                  </Button>
-                )}
-            </DialogFooter>
-          )}
-        </DialogContent>
-      </Dialog>
+      <SkillsCatalogInfoDialog
+        open={infoOpen}
+        onOpenChange={setInfoOpen}
+        includeExternal={includeExternal}
+        cloudSkillsCount={cloudSkills.length}
+        externalSkillsCount={externalSkills.length}
+        userInstalledGroupCount={userInstalledGroupCount}
+        builtinGroupCount={builtinGroupCount}
+      />
+      <SkillDetailDialog
+        detail={detail}
+        setDetail={setDetail}
+        detailVariants={detailVariants}
+        detailTriggerRef={detailTriggerRef}
+        skillUsers={skillUsers}
+        progress={progress}
+        managing={managing}
+        confirmRemoval={confirmRemoval}
+        setConfirmRemoval={setConfirmRemoval}
+        runtimeId={runtimeId}
+        usersFor={usersFor}
+        isInstalled={isInstalled}
+        displayName={displayName}
+        skillIconProps={skillIconProps}
+        stateFor={stateFor}
+        onUseSkill={handleUseSkill}
+        onManage={manage}
+        onInstall={install}
+      />
     </div>
   );
 }

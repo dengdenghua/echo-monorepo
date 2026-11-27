@@ -15,6 +15,7 @@
  */
 
 import { swallow } from "@/core/utils/log";
+import { apiGet } from "@/core/api/request";
 import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
@@ -166,17 +167,16 @@ async function fetchSessionCandidates(
   target: string | undefined,
   signal: AbortSignal,
 ): Promise<MentionItem[]> {
-  const params = new URLSearchParams({ query: search, limit: "20" });
-  if (target) params.set("target", target);
   try {
-    const res = await fetch(`${BASE_URL}/api/subagents/sessions?${params}`, {
+    const data = (await apiGet("/api/subagents/sessions", {
+      query: { query: search, limit: 20, ...(target ? { target } : {}) },
       signal,
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
+    })) as {
+      candidates?: Array<{ session_id?: string; label?: string }>;
+    };
     const candidates = Array.isArray(data.candidates) ? data.candidates : [];
     return candidates.map(
-      (candidate: { session_id?: string; label?: string }) => ({
+      (candidate) => ({
         type: "session",
         label: candidate.label || candidate.session_id || "会话",
         value: candidate.session_id || "",
@@ -311,8 +311,6 @@ function withMemberMentions(
 // API
 // ============================================================================
 
-const BASE_URL = getBackendBaseURL();
-
 async function fetchMentionAutocomplete(
   query: string,
   workspace: string,
@@ -320,19 +318,17 @@ async function fetchMentionAutocomplete(
   threadId?: string,
   actor?: string,
 ): Promise<MentionItem[]> {
-  const params = new URLSearchParams({
-    q: query,
-    workspace,
-    limit: "20",
-  });
-  if (threadId) params.set("thread_id", threadId);
-  if (actor) params.set("actor", actor);
   try {
-    const res = await fetch(`${BASE_URL}/api/mentions/autocomplete?${params}`, {
+    const data = (await apiGet("/api/mentions/autocomplete", {
+      query: {
+        q: query,
+        workspace,
+        limit: 20,
+        ...(threadId ? { thread_id: threadId } : {}),
+        ...(actor ? { actor } : {}),
+      },
       signal,
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
+    })) as { items?: MentionItem[] };
     return data.items ?? [];
   } catch (e) {
     swallow(e);

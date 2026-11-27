@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from runtime.safety.evolution.agent_competitor_scorecard import (
+from runtime.safety.evolution.certifications.agent_competitor_scorecard import (
     DEFAULT_TARGET_SCORE as DEFAULT_AGENT_SCORECARD_TARGET_SCORE,
 )
 
@@ -116,16 +116,44 @@ if FASTAPI_AVAILABLE:
     class CandidateRollbackBody(BaseModel):
         reason: str = Field(default="operator rollback", min_length=1, max_length=500)
 
+    class CandidateApproveShadowBody(BaseModel):
+        note: str = Field(default="operator approved for shadow review", max_length=500)
+
+    class CandidateRejectBody(BaseModel):
+        reason: str = Field(default="operator rejected", min_length=1, max_length=500)
+
+    class DeepReflectBody(BaseModel):
+        agent_id: str = Field(default="general", min_length=1, max_length=128)
+        window: int = Field(default=20, ge=5, le=100)
+
+    class DeepEvolveBody(BaseModel):
+        agent_id: str = Field(default="general", min_length=1, max_length=128)
+        window: int = Field(default=20, ge=5, le=100)
+        max_rounds: int = Field(default=1, ge=1, le=3)
+        candidates_per_round: int = Field(default=2, ge=1, le=4)
+        dry_run: bool = True
+
+    class AutoTriggerSettingsBody(BaseModel):
+        enabled: bool | None = None
+        auto_propose_candidates: bool | None = None
+        fitness_threshold: float | None = Field(default=None, ge=0.1, le=0.95)
+        check_interval_sec: int | None = Field(default=None, ge=30, le=3600)
+
 
 __all__ = [
+    "AutoTriggerSettingsBody",
     "AutomationPolicyRuleInstallBody",
     "BrowserDesktopRepairRecipeEvidenceBody",
     "BrowserDesktopRepairRecipeQueueBody",
     "BrowserDesktopRepairRecipeRerunBatchBody",
     "BrowserDesktopRepairRecipeRerunBody",
     "BrowserDesktopStaleArtifactRejectionBody",
+    "CandidateApproveShadowBody",
     "CandidateCanaryOutcomeBody",
+    "CandidateRejectBody",
     "CandidateRollbackBody",
+    "DeepEvolveBody",
+    "DeepReflectBody",
     "DualHelixShadowRunBody",
     "DualHelixShadowSettingsBody",
     "FASTAPI_AVAILABLE",

@@ -43,9 +43,14 @@ import {
   type CinemaItem,
 } from "@/core/tv/cinema";
 import {
+  buildTVPictureFilter,
+  buildTVPictureTint,
+  normalizeTVPicture,
   readTVPreferences,
   saveTVPreferences,
   DEFAULT_TV_WALLPAPER,
+  TV_PICTURE_PRESETS,
+  TV_WALLPAPERS,
 } from "@/core/tv/preferences";
 import {
   createParentMathChallenge,
@@ -94,11 +99,15 @@ import {
   type TVShortcutAction,
 } from "./home";
 import { TVSettings, type TVSettingsSection } from "./settings";
+import { TVPhotoGallery } from "./photo-gallery";
 import { TVRecentPhotos, type RecentPhoto } from "./recent-photos";
 import { TVRemotePairModal } from "./remote-pair-modal";
 import { TVScreensaver, type TVScreensaverSlide } from "./screensaver";
 import { TVConfirm } from "./settings-shared";
 import { TVVoiceHud } from "./tv-voice-hud";
+import { TVLiquidGlassFilter } from "./liquid-glass-filter";
+import { useTVAdaptiveGlass } from "./use-tv-adaptive-glass";
+import { useTVGlassLight } from "./use-tv-glass-light";
 import { useTVVoiceAssistant } from "./use-tv-voice";
 import "./interaction.css";
 import "./tv.css";
@@ -179,6 +188,11 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [photoSelection, setPhotoSelection] = useState<RecentPhoto | null>(
     null,
   );
+  const [photoGalleryOpen, setPhotoGalleryOpen] = useState(false);
+  const [photoGalleryList, setPhotoGalleryList] = useState<RecentPhoto[] | null>(
+    null,
+  );
+  const [photoInitialSlideshow, setPhotoInitialSlideshow] = useState(false);
   const [resumeMessage, setResumeMessage] = useState("");
   const [returnToDesktop, setReturnToDesktop] = useState(false);
   const [computer, setComputer] = useState(false);
@@ -194,6 +208,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     controls ||
     remotePairOpen ||
     screensaverVisible ||
+    photoGalleryOpen ||
     Boolean(globalParentGate) ||
     Boolean(media || photoSelection) ||
     (computer && !computerMinimized) ||
@@ -202,6 +217,9 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [settingsSection, setSettingsSection] =
     useState<TVSettingsSection>("general");
   const [directSettings, setDirectSettings] = useState(false);
+  const [settingsFocusTarget, setSettingsFocusTarget] = useState<
+    "scenes" | "picture" | null
+  >(null);
   const [appsInitialTab, setAppsInitialTab] = useState<StoreTab>("featured");
   const [appsTabSeq, setAppsTabSeq] = useState(0);
   const [preferences, setPreferences] = useState(readTVPreferences);
@@ -478,9 +496,17 @@ function TVWorkspace({ actor }: { actor: string }) {
     else if (remotePairOpen) setRemotePairOpen(false);
     else if (pendingComponent) setPendingComponent(null);
     else if (agent) closeAgent();
-    else if (controls) setControls(false);
+    else if (controls) {
+      setControls(false);
+      setSettingsFocusTarget(null);
+    }
     else if (media) closePlayer();
-    else if (photoSelection) setPhotoSelection(null);
+    else if (photoSelection) {
+      setPhotoSelection(null);
+      setPhotoInitialSlideshow(false);
+      setPhotoGalleryList(null);
+    }
+    else if (photoGalleryOpen) setPhotoGalleryOpen(false);
     else if (computer && !computerMinimized) {
       setComputer(false);
       setComputerMinimized(false);
@@ -499,6 +525,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     controls,
     media,
     photoSelection,
+    photoGalleryOpen,
     computer,
     computerMinimized,
     closePlayer,
@@ -522,7 +549,11 @@ function TVWorkspace({ actor }: { actor: string }) {
       setComputer(false);
       setComputerMinimized(false);
       setControls(false);
+      setSettingsFocusTarget(null);
       setPhotoSelection(null);
+      setPhotoGalleryOpen(false);
+      setPhotoInitialSlideshow(false);
+      setPhotoGalleryList(null);
       setAgent(false);
       setParams(
         (current) => {
@@ -640,16 +671,20 @@ function TVWorkspace({ actor }: { actor: string }) {
   const openSettings = (
     category: TVSettingsSection = "general",
     direct = false,
+    focusTarget: "scenes" | "picture" | null = null,
   ) => {
     closeAgent();
     setSettingsSection(category);
     setDirectSettings(direct);
+    setSettingsFocusTarget(focusTarget);
     setControls(true);
   };
   const manageSources = () => openSettings("sources");
   const openAppsMarket = (tab: StoreTab = "featured") => {
     closeAgent();
     setControls(false);
+    setSettingsFocusTarget(null);
+    setPhotoGalleryOpen(false);
     setLibraryFilter("all");
     setQuery("");
     setResumeMessage("");
@@ -675,6 +710,35 @@ function TVWorkspace({ actor }: { actor: string }) {
       setAgent(true);
     },
     [selectThread],
+  );
+
+  const openDesktopMode = useCallback(() => {
+    if (!osProfile.isInstalled("desktop-env")) {
+      setPendingComponentIntent("desktop");
+      setPendingComponent("desktop-env");
+      return;
+    }
+    navigate(chooseShellMode("desktop"));
+  }, [navigate, osProfile]);
+
+  const handleQuickPicturePreset = useCallback(
+    (presetId: "standard" | "cinema") => {
+      const preset = TV_PICTURE_PRESETS.find((item) => item.id === presetId);
+      if (!preset) return;
+      const current = readTVPreferences();
+      const next = {
+        ...current,
+        picture: preset.settings,
+        ambience:
+          presetId === "cinema" ? ("cinema" as const) : ("normal" as const),
+      };
+      saveTVPreferences(next);
+      setPreferences(next);
+      void triggerTVScene(presetId === "cinema" ? "cinema" : "normal").catch(
+        () => {},
+      );
+    },
+    [],
   );
 
   const executeTVAction = useCallback(
@@ -784,6 +848,8 @@ function TVWorkspace({ actor }: { actor: string }) {
         case "navigate.section":
           setMedia(null);
           setControls(false);
+          setSettingsFocusTarget(null);
+          setPhotoGalleryOpen(false);
           closeAgent();
           if (action.section === "apps") {
             openAppsMarket("featured");
@@ -830,6 +896,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           setControls(false);
           setAgent(false);
           setRemotePairOpen(false);
+          setPhotoGalleryOpen(false);
           setScreensaverVisible(true);
           return null;
         case "remote.key": {
@@ -940,6 +1007,14 @@ function TVWorkspace({ actor }: { actor: string }) {
             return "CEC 指令执行失败";
           }
         }
+        case "picture.preset":
+          handleQuickPicturePreset(action.presetId);
+          return action.presetId === "cinema"
+            ? "已切换影院画质预设"
+            : "已恢复标准画质预设";
+        case "navigate.desktop":
+          openDesktopMode();
+          return "正在返回工作桌面";
       }
     },
     [
@@ -948,10 +1023,12 @@ function TVWorkspace({ actor }: { actor: string }) {
       closePlayer,
       effectiveCatalog.continue_watching,
       effectiveCatalog.items,
+      handleQuickPicturePreset,
       openAppsMarket,
       openAgent,
       openAsset,
       openCinemaItem,
+      openDesktopMode,
       openSettings,
     ],
   );
@@ -1150,14 +1227,6 @@ function TVWorkspace({ actor }: { actor: string }) {
     window.addEventListener("keydown", onVoiceHotkey);
     return () => window.removeEventListener("keydown", onVoiceHotkey);
   }, [agent, controls, voiceAssistant]);
-  const openDesktopMode = () => {
-    if (!osProfile.isInstalled("desktop-env")) {
-      setPendingComponentIntent("desktop");
-      setPendingComponent("desktop-env");
-      return;
-    }
-    navigate(chooseShellMode("desktop"));
-  };
   const openComputerSession = () => {
     if (
       !osProfile.isInstalled("computer-session") &&
@@ -1173,8 +1242,11 @@ function TVWorkspace({ actor }: { actor: string }) {
   const openHomeApp = (app: TVHomeAction) => {
     if (app === "echo") openAgent();
     else if (app === "computer") openComputerSession();
-    else if (app === "knowledge") openAgent("请在我的知识库中查找：");
-    else if (app === "settings") openSettings();
+    else if (app === "photos") {
+      closeAgent();
+      setControls(false);
+      setPhotoGalleryOpen(true);
+    } else if (app === "settings") openSettings();
     else if (app === "apps") openAppsMarket("featured");
     else {
       setSection(app);
@@ -1192,8 +1264,10 @@ function TVWorkspace({ actor }: { actor: string }) {
       setReturnToDesktop(false);
       setSection("search");
     } else if (shortcut === "file") fileInput.current?.click();
-    else if (shortcut === "plugins") openAppsMarket("categories");
-    else openSettings(shortcut === "wallpaper" ? "general" : shortcut, true);
+    else if (shortcut === "remote") setRemotePairOpen(true);
+    else if (shortcut === "scenes") openSettings("device", true, "scenes");
+    else if (shortcut === "screensaver") setScreensaverVisible(true);
+    else if (shortcut === "sources") openSettings("sources", true);
   };
   const screensaverSlides = useMemo<TVScreensaverSlide[]>(() => {
     const out: TVScreensaverSlide[] = [];
@@ -1228,7 +1302,11 @@ function TVWorkspace({ actor }: { actor: string }) {
             originalPhotoURL: /\.(?:jpe?g|png|webp|avif|bmp)$/i.test(item.path)
               ? photoOriginalUrl(item.path)
               : undefined,
-            open: () => setPhotoSelection(item),
+            open: () => {
+              setPhotoGalleryList(null);
+              setPhotoInitialSlideshow(false);
+              setPhotoSelection(item);
+            },
           };
         }
         const asset = assets.find((row) => row.asset_id === item.id);
@@ -1320,9 +1398,9 @@ function TVWorkspace({ actor }: { actor: string }) {
       {
         id: "tv-knowledge",
         title: "知识库",
-        subtitle: "管理资料目录与索引",
+        subtitle: "向 Echo 检索我的资料",
         icon: "book",
-        onOpen: () => appActionsRef.current.manageSources(),
+        onOpen: () => appActionsRef.current.openAgent("请在我的知识库中查找："),
       },
       {
         id: "tv-computer",
@@ -1348,6 +1426,20 @@ function TVWorkspace({ actor }: { actor: string }) {
     ],
     [],
   );
+  const activeWallpaperId = preferences.wallpaper ?? DEFAULT_TV_WALLPAPER;
+  const activeWallpaperUrl =
+    activeWallpaperId === "shared"
+      ? readDesktopWallpaperUrl()
+      : (TV_WALLPAPERS.find((w) => w.id === activeWallpaperId)?.image ?? null);
+  const adaptiveGlass = useTVAdaptiveGlass({
+    wallpaper: activeWallpaperId,
+    wallpaperUrl: activeWallpaperUrl,
+    ambience: preferences.ambience ?? "normal",
+    pictureBrightness: preferences.picture?.brightness ?? 100,
+    isPlaying: Boolean(media),
+    shellRef: root,
+  });
+  useTVGlassLight(root, Boolean(preferences.reduceMotion));
   return (
     <div
       ref={root}
@@ -1363,17 +1455,25 @@ function TVWorkspace({ actor }: { actor: string }) {
         preferences.largeText || preferences.profile === "elder",
       )}
       data-reduce-motion={preferences.reduceMotion}
-      data-wallpaper={preferences.wallpaper ?? DEFAULT_TV_WALLPAPER}
+      data-wallpaper={activeWallpaperId}
+      data-glass-luminance={adaptiveGlass.tone}
       data-profile={preferences.profile ?? "owner"}
       data-ambience={preferences.ambience ?? "normal"}
       style={
-        preferences.wallpaper === "shared"
-          ? ({
-              "--tv-wallpaper": `url("${readDesktopWallpaperUrl()}")`,
-            } as CSSProperties)
-          : undefined
+        {
+          ...adaptiveGlass.vars,
+          ...(preferences.wallpaper === "shared"
+            ? {
+                "--tv-wallpaper": `url("${activeWallpaperUrl ?? ""}")`,
+              }
+            : {}),
+          "--tv-picture-filter": buildTVPictureFilter(preferences.picture),
+          "--tv-picture-tint": buildTVPictureTint(preferences.picture),
+        } as CSSProperties
       }
     >
+      <TVLiquidGlassFilter />
+      <div className="tv-picture-tint-veil" aria-hidden="true" />
       <div className="tv-ambience-veil" aria-hidden="true" />
       <div className="tv-main" inert={homeCovered || undefined}>
         <header className="tv-header">
@@ -1463,11 +1563,11 @@ function TVWorkspace({ actor }: { actor: string }) {
               data-tv-focus
               className="tv-switch-mode"
               aria-label="办公模式"
-              title="工作模式"
+              title="切到工作模式"
               onClick={openDesktopMode}
             >
               <Monitor />
-              <span className="tv-mode-label">工作模式</span>
+              <span className="tv-mode-label">切到工作模式</span>
             </button>
             <button
               data-tv-focus
@@ -1488,6 +1588,12 @@ function TVWorkspace({ actor }: { actor: string }) {
               onOpen={openHomeApp}
               onShortcut={openShortcut}
               onAcceptHandoff={acceptDesktopHandoff}
+              onAskEcho={voiceAssistant.togglePushToTalk}
+              activePicturePreset={
+                normalizeTVPicture(preferences.picture).preset
+              }
+              onQuickPicturePreset={handleQuickPicturePreset}
+              currentHour={clock.getHours()}
               unavailable={health.state === "unavailable"}
               recent={recent}
               movies={movies}
@@ -1597,16 +1703,55 @@ function TVWorkspace({ actor }: { actor: string }) {
           }}
         />
       )}
+      {photoGalleryOpen && (
+        <TVPhotoGallery
+          recentPhotos={continued.filter(
+            (item): item is RecentPhoto => item.kind === "photo",
+          )}
+          covered={
+            agent ||
+            controls ||
+            remotePairOpen ||
+            screensaverVisible ||
+            Boolean(globalParentGate) ||
+            Boolean(photoSelection)
+          }
+          onOpenPhoto={(photo, all, slideshow) => {
+            setPhotoGalleryList(all);
+            setPhotoInitialSlideshow(Boolean(slideshow));
+            setPhotoSelection(photo);
+          }}
+          onManageSources={() => {
+            setPhotoGalleryOpen(false);
+            manageSources();
+          }}
+          onAskEcho={(prompt) => {
+            setPhotoGalleryOpen(false);
+            openAgent(prompt);
+          }}
+          onClose={() => setPhotoGalleryOpen(false)}
+        />
+      )}
       {photoSelection && (
         <TVRecentPhotos
           photo={photoSelection}
-          photos={continued.filter(
-            (item): item is RecentPhoto => item.kind === "photo",
-          )}
-          covered={agent || controls}
+          photos={
+            photoGalleryList ??
+            continued.filter(
+              (item): item is RecentPhoto => item.kind === "photo",
+            )
+          }
+          initialSlideshow={photoInitialSlideshow}
+          covered={
+            agent || controls || remotePairOpen || Boolean(globalParentGate)
+          }
           actor={actor}
           onSelect={setPhotoSelection}
-          onClose={() => setPhotoSelection(null)}
+          onClose={() => {
+            setPhotoSelection(null);
+            setPhotoInitialSlideshow(false);
+            setPhotoGalleryList(null);
+          }}
         />
       )}
       {media && (
@@ -1622,6 +1767,9 @@ function TVWorkspace({ actor }: { actor: string }) {
           onTriggerCinemaScene={() => {
             void executeTVAction({ type: "scene.trigger", sceneId: "cinema" });
           }}
+          onOpenPictureSettings={() =>
+            openSettings("general", true, "picture")
+          }
           onPlaybackStateChange={handlePlaybackStateChange}
           onRegisterController={(ctrl) => {
             playerControllerRef.current = ctrl;
@@ -1635,7 +1783,11 @@ function TVWorkspace({ actor }: { actor: string }) {
         <TVSettings
           initialSection={settingsSection}
           direct={directSettings}
-          onClose={() => setControls(false)}
+          focusTarget={settingsFocusTarget}
+          onClose={() => {
+            setControls(false);
+            setSettingsFocusTarget(null);
+          }}
           onOpenPluginStore={() => openAppsMarket("categories")}
           onCatalogRefresh={() => setRevision((value) => value + 1)}
           onOpenRemotePair={() => setRemotePairOpen(true)}

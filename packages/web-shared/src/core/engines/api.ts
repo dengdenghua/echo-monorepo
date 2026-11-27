@@ -17,7 +17,6 @@ import {
   apiDelete,
   apiGet,
   apiPost,
-  untypedApi,
   type ApiData,
 } from "@/core/api/request";
 
@@ -65,9 +64,21 @@ function refreshEngineReadiness(queryClient: QueryClient) {
   void queryClient.invalidateQueries({
     queryKey: ["codebuddy-settings-status"],
   });
+  void queryClient.invalidateQueries({ queryKey: ["antigravity-models"] });
+  void queryClient.invalidateQueries({ queryKey: ["antigravity-status"] });
+  void queryClient.invalidateQueries({
+    queryKey: ["antigravity-settings-status"],
+  });
+  void queryClient.invalidateQueries({ queryKey: ["dsh-models"] });
+  void queryClient.invalidateQueries({ queryKey: ["dsh-status"] });
+  void queryClient.invalidateQueries({
+    queryKey: ["dsh-settings-status"],
+  });
   void queryClient.invalidateQueries({ queryKey: ["gemini-models"] });
   void queryClient.invalidateQueries({ queryKey: ["gemini-status"] });
-  void queryClient.invalidateQueries({ queryKey: ["gemini-settings-status"] });
+  void queryClient.invalidateQueries({
+    queryKey: ["gemini-settings-status"],
+  });
 }
 
 export function useEngines(enabled = true) {
@@ -78,25 +89,34 @@ export function useEngines(enabled = true) {
       apiGet("/api/engines", { signal }),
     enabled,
     staleTime: 30_000,
-    refetchInterval: (current) =>
-      current.state.data?.checking_updates ||
-      current.state.data?.engines.some(
-        (engine) =>
-          engine.state === "installing" ||
-          engine.state === "pending_activation",
-      )
+    refetchInterval: (current) => {
+      const list = Array.isArray(current.state.data?.engines)
+        ? current.state.data.engines
+        : [];
+      return current.state.data?.checking_updates ||
+        list.some(
+          (engine) =>
+            engine.state === "installing" ||
+            engine.state === "pending_activation",
+        )
         ? 1000
-        : 30_000,
+        : 30_000;
+    },
   });
-  const installing = query.data?.engines.some(
+  const engineList = Array.isArray(query.data?.engines)
+    ? query.data.engines
+    : [];
+  const installing = engineList.some(
     (engine) =>
       engine.state === "installing" || engine.state === "pending_activation",
   );
-  const revision = query.data?.engines
-    .map(
-      (engine) => `${engine.id}:${engine.revision}:${engine.installed_version}`,
-    )
-    .join("|");
+  const revision = Array.isArray(query.data?.engines)
+    ? engineList
+        .map(
+          (engine) => `${engine.id}:${engine.revision}:${engine.installed_version}`,
+        )
+        .join("|")
+    : undefined;
   const previousRevision = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (
@@ -184,10 +204,8 @@ export function useCheckEngineUpdates() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (force: boolean): Promise<CheckEngineUpdatesSummary> => {
-      const payload = await untypedApi.post("/api/engines/check-updates", {
+      const payload = await apiPost("/api/engines/check-updates", {
         body: { force },
-        reason:
-          "Engine update check endpoint added ahead of OpenAPI snapshot regen",
       });
       return summarizeUpdateCheck(payload);
     },

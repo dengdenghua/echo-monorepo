@@ -295,21 +295,21 @@ function SurfaceState({
               重新检查
             </Button>
           ) : null}
-          <Button
-            variant={install || enable || retry ? "outline" : "default"}
-            size="sm"
-            onClick={() =>
-              navigate("/workspace/agents?surface=chat&tab=applications")
-            }
-          >
-            {install ? null : <CloudDownloadIcon className="mr-1.5 size-3.5" />}
-            {install
-              ? "在应用中心查看"
-              : !adminOnly &&
-                  (issue.kind === "corrupt" || issue.kind === "incompatible")
+          {!install ? (
+            <Button
+              variant={enable || retry ? "outline" : "default"}
+              size="sm"
+              onClick={() =>
+                navigate("/workspace/agents?surface=chat&tab=applications")
+              }
+            >
+              <CloudDownloadIcon className="mr-1.5 size-3.5" />
+              {!adminOnly &&
+              (issue.kind === "corrupt" || issue.kind === "incompatible")
                 ? "前往重新安装"
                 : "前往应用中心"}
-          </Button>
+            </Button>
+          ) : null}
         </div>
       </section>
     </div>

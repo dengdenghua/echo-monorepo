@@ -97,7 +97,7 @@ export function ProjectTimeline({
               {layout.ticks.map((tick) => (
                 <span
                   key={tick.key}
-                  className="absolute top-1.5 -translate-x-1/2 text-[10px] tabular-nums text-muted-foreground"
+                  className="absolute top-1.5 -translate-x-1/2 text-micro tabular-nums text-muted-foreground"
                   style={trackStyle(tick.leftPct)}
                 >
                   {tick.label}
@@ -168,7 +168,7 @@ export function ProjectTimeline({
                   </button>
                   {bar.overdueCount > 0 && (
                     <span
-                      className="absolute top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-[10px] tabular-nums text-warning"
+                      className="absolute top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-micro tabular-nums text-warning"
                       style={{
                         left: `calc(${bar.leftPct + bar.widthPct}% + 4px)`,
                       }}

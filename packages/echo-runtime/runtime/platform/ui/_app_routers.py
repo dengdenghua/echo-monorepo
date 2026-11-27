@@ -94,6 +94,30 @@ def _project_collaboration_services(ctx: AppContext) -> dict[str, Any]:
     }
 
 
+def _mount_bot_bridge_router(ctx: AppContext, project_store: Any) -> None:
+    from runtime.sensing.gateway.group_bot_bridge_router import create_group_bot_bridge_router
+
+    cowork = ctx.cowork_runtime
+    ctx.app.include_router(
+        create_group_bot_bridge_router(
+            store=getattr(cowork, "group_store", None) if cowork is not None else None,
+            async_store=getattr(cowork, "async_store", None) if cowork is not None else None,
+            collaboration_store=(
+                getattr(cowork, "collaboration_store", None) if cowork is not None else None
+            ),
+            team_rooms_router=ctx.team_rooms_router,
+            team_tasks_router=ctx.team_tasks_router,
+            runtime=cowork,
+            project_store=project_store,
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
+
+
 def _mount_visuals_router(ctx: AppContext) -> None:
     from runtime.sensing.gateway.visuals_router import create_visuals_router
 
@@ -339,7 +363,7 @@ def mount_routers_a(
             jwt_audience=ctx.jwt_audience,
         )
     )
-
+    _mount_bot_bridge_router(ctx, project_store)
     # ─── Project OS · milestone-driven project execution ──
     # GET /api/projects/* is authenticated and owner/tenant scoped in shared
     # mode; POST plan/tick/run and other mutations use the same Principal.

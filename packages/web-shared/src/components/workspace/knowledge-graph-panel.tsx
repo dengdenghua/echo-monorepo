@@ -1,12 +1,13 @@
 /* Implementation note. */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   BrainIcon,
   NetworkIcon,
   RefreshCwIcon,
   SearchIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -14,102 +15,66 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { authHeaders } from "@/core/auth/api";
 import { useGlobalControlPlaneAccess } from "@/core/auth/use-control-plane-access";
 import { useI18n } from "@/core/i18n/hooks";
 import { knowledgeMapCopy } from "@/core/i18n/locales/knowledge-map";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
+import { GlobalControlPlaneAccessError } from "@/core/observability/api";
 import {
-  GlobalControlPlaneAccessError,
-  requireGlobalControlPlaneResponse,
-  scopedControlPlaneUrl,
-} from "@/core/observability/api";
-import { KnowledgeGraphView } from "./knowledge-graph-view";
+  useKnowledgeGraph,
+  type KGEntity,
+  type KGRelationship,
+} from "@/core/storage/use-knowledge-graph";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 import { BrandLoadingPanel } from "@/components/brand/brand-progress";
 import { categoricalSlot, categoricalVar } from "@/lib/categorical-palette";
 
-interface KGEntity {
-  id: string;
-  name: string;
-  entity_type: string;
-  description: string;
-}
-
-interface KGRelationship {
-  id: string;
-  source_name: string;
-  target_name: string;
-  relationship_type: string;
-}
-
-interface GraphStats {
-  total_entities: number;
-  total_relationships: number;
-  entity_types: Record<string, number>;
-}
+const LazyKnowledgeGraphView = lazy(() =>
+  import("./knowledge-graph-view").then((m) => ({
+    default: m.KnowledgeGraphView,
+  })),
+);
 
 export function KnowledgeGraphPanel() {
   const { t, locale } = useI18n();
   const copy = knowledgeMapCopy(locale);
+  const wsCopy = knowledgeWorkspaceCopy(locale).knowledge;
   // With the cross-tenant scope the panel shows everyone's graph; any other
   // account reads its own tenant/owner partition (AI-29).
   const globalView = useGlobalControlPlaneAccess();
-  const [entities, setEntities] = useState<KGEntity[]>([]);
-  const [relationships, setRelationships] = useState<KGRelationship[]>([]);
-  const [stats, setStats] = useState<GraphStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"map" | "graph" | "list">("map");
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const [entitiesRes, statsRes] = await Promise.all([
-        fetch(
-          scopedControlPlaneUrl("/api/knowledge/graph?limit=100", globalView),
-          { headers: authHeaders() },
-        ),
-        fetch(scopedControlPlaneUrl("/api/knowledge/stats", globalView), {
-          headers: authHeaders(),
-        }),
-      ]);
+  const graphQuery = useKnowledgeGraph(globalView);
+  const entities = useMemo(
+    () => graphQuery.data?.entities ?? [],
+    [graphQuery.data?.entities],
+  );
+  const relationships = useMemo(
+    () => graphQuery.data?.relationships ?? [],
+    [graphQuery.data?.relationships],
+  );
+  const stats = graphQuery.data?.stats ?? null;
+  const loading = graphQuery.isLoading;
+  const loadError = graphQuery.error
+    ? graphQuery.error instanceof GlobalControlPlaneAccessError
+      ? t.observabilityPage.crossTenantAdminRequired
+      : serviceErrorMessage(graphQuery.error)
+    : null;
 
-      await requireGlobalControlPlaneResponse(
-        entitiesRes,
-        "Failed to fetch knowledge graph",
-      );
-      await requireGlobalControlPlaneResponse(
-        statsRes,
-        "Failed to fetch knowledge graph stats",
-      );
-
-      const entitiesData = await entitiesRes.json();
-      const statsData = await statsRes.json();
-
-      setEntities(entitiesData.entities || []);
-      setRelationships(entitiesData.relationships || []);
-      setStats(statsData);
-    } catch (err) {
-      const message =
-        err instanceof GlobalControlPlaneAccessError
-          ? t.observabilityPage.crossTenantAdminRequired
-          : serviceErrorMessage(err);
-      setLoadError(message);
-      // A permission gate is expected for ordinary tenant operators. Keep it
-      // as stable panel state instead of producing a toast/error loop.
-      if (!(err instanceof GlobalControlPlaneAccessError)) {
-        toast.error(message);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [globalView, t]);
-
+  const toastedErrorRef = useRef<unknown>(null);
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (
+      graphQuery.error &&
+      graphQuery.error !== toastedErrorRef.current &&
+      !(graphQuery.error instanceof GlobalControlPlaneAccessError)
+    ) {
+      toastedErrorRef.current = graphQuery.error;
+      toast.error(serviceErrorMessage(graphQuery.error));
+    }
+  }, [graphQuery.error]);
+
+  const loadData = () => graphQuery.refetch();
 
   const trimmedSearchQuery = searchQuery.trim();
   const filteredEntities = useMemo(() => {
@@ -214,6 +179,16 @@ export function KnowledgeGraphPanel() {
           <BrainIcon className="mr-1 inline size-3.5" />
           {t.knowledgePanel.listView}
         </button>
+        {stats ? (
+          <div className="hidden items-center gap-1.5 text-micro text-muted-foreground sm:flex">
+            <Badge variant="outline" className="h-5 px-2 font-normal">
+              {wsCopy.entityCount(stats.total_entities)}
+            </Badge>
+            <Badge variant="outline" className="h-5 px-2 font-normal">
+              {wsCopy.relationshipCount(stats.total_relationships)}
+            </Badge>
+          </div>
+        ) : null}
         {viewMode !== "graph" && (
           <div className="relative order-last w-full sm:order-none sm:ml-auto sm:w-52">
             <SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -222,8 +197,18 @@ export function KnowledgeGraphPanel() {
               placeholder={copy.findNode}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              className="h-7 rounded-md pl-8 text-xs"
+              className="h-7 rounded-md pl-8 pr-7 text-xs"
             />
+            {searchQuery ? (
+              <button
+                type="button"
+                aria-label={wsCopy.clearSearch}
+                onClick={() => setSearchQuery("")}
+                className="absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
+              >
+                <XIcon className="size-3" />
+              </button>
+            ) : null}
           </div>
         )}
         <Button
@@ -233,7 +218,9 @@ export function KnowledgeGraphPanel() {
           onClick={() => void loadData()}
           aria-label={t.knowledgeGraph.refresh}
         >
-          <RefreshCwIcon className="size-3.5" />
+          <RefreshCwIcon
+            className={`size-3.5 ${graphQuery.isFetching ? "animate-spin" : ""}`}
+          />
         </Button>
       </div>
 
@@ -244,7 +231,17 @@ export function KnowledgeGraphPanel() {
           searchQuery={searchQuery}
         />
       ) : viewMode === "graph" ? (
-        <KnowledgeGraphView />
+        <Suspense
+          fallback={
+            <BrandLoadingPanel
+              label={t.common.loading}
+              hideLabel
+              className="h-64 min-h-0"
+            />
+          }
+        >
+          <LazyKnowledgeGraphView />
+        </Suspense>
       ) : (
         <>
           {/* Implementation note. */}

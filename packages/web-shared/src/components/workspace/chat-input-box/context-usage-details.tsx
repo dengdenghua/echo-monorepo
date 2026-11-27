@@ -139,12 +139,15 @@ export function ContextUsageDetails({
   maxContextTokens,
   segments,
   showHeader = true,
+  showBreakdown = true,
 }: {
   contextTokens: number;
   maxContextTokens: number;
   segments: ContextWindowSegment[];
   /** The title and total row; off where the caller's heading shows them. */
   showHeader?: boolean;
+  /** Render the per-segment bullet list; callers with a single segment can hide it. */
+  showBreakdown?: boolean;
 }) {
   const { t } = useI18n();
   const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
@@ -165,7 +168,7 @@ export function ContextUsageDetails({
           </span>
         </div>
       ) : null}
-      <div className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted/80 p-0.5">
+      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-muted/80 p-0.5">
         {segments.length > 0 ? (
           segments.map((segment) => {
             const segPct =
@@ -203,58 +206,60 @@ export function ContextUsageDetails({
           />
         )}
       </div>
-      <div className="mt-3 space-y-1 text-xs">
-        {segments.map((segment) => {
-          const isHovered = hoveredLabel === segment.label;
-          return (
-            <div
-              key={segment.label}
-              onMouseEnter={() => setHoveredLabel(segment.label)}
-              onMouseLeave={() => setHoveredLabel(null)}
-              className={cn(
-                "flex cursor-default items-center justify-between gap-3 rounded-md px-1.5 py-0.5 transition-colors",
-                isHovered ? "bg-muted/70" : "hover:bg-muted/40",
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span
-                  className={cn(
-                    "size-2 shrink-0 rounded-full transition-transform",
-                    segment.color,
-                    isHovered && "scale-125 ring-1 ring-foreground/30",
-                  )}
-                  aria-hidden="true"
-                />
-                <span
-                  className={cn(
-                    "truncate transition-colors",
-                    isHovered && "font-medium text-foreground",
-                  )}
-                >
-                  {segment.label}
+      {showBreakdown ? (
+        <div className="mt-3 space-y-1 text-xs">
+          {segments.map((segment) => {
+            const isHovered = hoveredLabel === segment.label;
+            return (
+              <div
+                key={segment.label}
+                onMouseEnter={() => setHoveredLabel(segment.label)}
+                onMouseLeave={() => setHoveredLabel(null)}
+                className={cn(
+                  "flex cursor-default items-center justify-between gap-3 rounded-md px-1.5 py-0.5 transition-colors",
+                  isHovered ? "bg-muted/70" : "hover:bg-muted/40",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 rounded-full transition-transform",
+                      segment.color,
+                      isHovered && "scale-125 ring-1 ring-foreground/30",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={cn(
+                      "truncate transition-colors",
+                      isHovered && "font-medium text-foreground",
+                    )}
+                  >
+                    {segment.label}
+                  </span>
                 </span>
-              </span>
-              <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-                {compactTokenCount(segment.tokens)}
-                {share(segment.tokens, maxContextTokens)}
-              </span>
-            </div>
-          );
-        })}
-        <div className="flex items-center justify-between gap-3 px-1.5 text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              className="size-2 shrink-0 rounded-full bg-muted-foreground/30"
-              aria-hidden="true"
-            />
-            <span className="truncate">{freeLabel}</span>
-          </span>
-          <span className="font-mono tabular-nums">
-            {compactTokenCount(remainingTokens)}
-            {share(remainingTokens, maxContextTokens)}
-          </span>
+                <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                  {compactTokenCount(segment.tokens)}
+                  {share(segment.tokens, maxContextTokens)}
+                </span>
+              </div>
+            );
+          })}
+          <div className="flex items-center justify-between gap-3 px-1.5 text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-2">
+              <span
+                className="size-2 shrink-0 rounded-full bg-muted-foreground/30"
+                aria-hidden="true"
+              />
+              <span className="truncate">{freeLabel}</span>
+            </span>
+            <span className="font-mono tabular-nums">
+              {compactTokenCount(remainingTokens)}
+              {share(remainingTokens, maxContextTokens)}
+            </span>
+          </div>
         </div>
-      </div>
+      ) : null}
     </>
   );
 }

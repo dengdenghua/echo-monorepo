@@ -43,6 +43,10 @@ except ImportError:  # pragma: no cover
 
 from runtime.platform.connectors import oauth_support
 from runtime.platform.connectors.auth_orchestrator import RefreshCleanupRequiredError
+from runtime.platform.plugins.codex_exclusions import (
+    filter_conflicting_remote_codex_plugins,
+    is_curated_hidden_plugin,
+)
 from runtime.safety.auth.scope import scope_from_request
 from runtime.sensing._fastapi_guard import require_fastapi
 from runtime.sensing.gateway._capability_icons import CapabilityIconIndex
@@ -53,6 +57,68 @@ from runtime.sensing.gateway._device_flow_models import (
 )
 from runtime.sensing.gateway._untrusted_content import untrusted_content_headers
 from runtime.sensing.gateway.model_catalog_refresh import ModelCatalogRefreshLoop
+
+
+def _is_manual_token_only(item: dict[str, Any]) -> bool:
+    """Return True when a capability requires manual token entry without OAuth or CLI auth."""
+    if item.get("model_provider"):
+        return False
+    if item.get("auth_mode") not in (
+        "token",
+        "oneid-token",
+        "mcp",
+        "oauth",
+        "server-side",
+    ):
+        return False
+    if item.get("oauth_supported") is True or item.get("oauth_provider"):
+        return False
+    return not item.get("has_cli_auth")
+
+
+def _is_unusable_in_echo(item: dict[str, Any]) -> bool:
+    if item.get("ownership_state") == "needs_adapter":
+        return True
+    return (
+        item.get("source") == "codex_plugin"
+        and item.get("is_codex_marketplace") is not True
+        and "connected-account" in (item.get("auth_modes") or ())
+    )
+
+
+def _filter_capabilities(
+    items: list[dict[str, Any]],
+    *,
+    source: str | None,
+    ctype: str | None,
+    search: str | None,
+    include_manual: bool,
+) -> list[dict[str, Any]]:
+    if source == "echo":
+        items = [
+            i
+            for i in items
+            if i.get("is_codex_marketplace") is not True
+            and (include_manual or i.get("installed") or not is_curated_hidden_plugin(i.get("id")))
+        ]
+    elif source:
+        items = [i for i in items if i.get("source") == source]
+    if ctype:
+        items = [i for i in items if i.get("type") == ctype]
+    if search:
+        q = search.lower()
+        items = [
+            i
+            for i in items
+            if q in str(i.get("name", "")).lower()
+            or q in str(i.get("name_zh", "")).lower()
+            or q in str(i.get("description", "")).lower()
+            or q in str(i.get("description_zh", "")).lower()
+            or q in str(i.get("id", "")).lower()
+        ]
+    if not include_manual:
+        items = [i for i in items if not _is_unusable_in_echo(i) or i.get("installed")]
+    return items
 
 
 def create_capability_router(
@@ -203,21 +269,6 @@ def create_capability_router(
             _operator_dep(request)
             raise
 
-    # 需要手动填 token 的判定:既不能跳网页 OAuth,也没有 CLI 设备流。
-    def _is_manual_token_only(item: dict[str, Any]) -> bool:
-        # Model-provider plugins intentionally use an API Key form.  They are
-        # first-class installable adapters, not obscure MCP token fallbacks,
-        # so keep them visible in the normal marketplace.
-        if item.get("model_provider"):
-            return False
-        if item.get("auth_mode") not in ("token", "oneid-token", "mcp", "oauth"):
-            return False
-        if item.get("oauth_supported") is True:
-            return False
-        if item.get("oauth_provider"):
-            return False
-        return not item.get("has_cli_auth")
-
     @router.get("/api/capabilities")
     async def list_capabilities(
         request: Request,
@@ -235,25 +286,19 @@ def create_capability_router(
     ) -> dict[str, Any]:
         items = await _local_and_codex_capabilities(
             registry,
-            codex_catalog if codex_accounts is not None and source != "connector" else None,
+            codex_catalog
+            if codex_accounts is not None and source not in ("connector", "echo")
+            else None,
             scope_from_request(request),
             force_refetch=force_refetch,
         )
-        if source:
-            items = [i for i in items if i.get("source") == source]
-        if ctype:
-            items = [i for i in items if i.get("type") == ctype]
-        if search:
-            q = search.lower()
-            items = [
-                i
-                for i in items
-                if q in str(i.get("name", "")).lower()
-                or q in str(i.get("name_zh", "")).lower()
-                or q in str(i.get("description", "")).lower()
-                or q in str(i.get("description_zh", "")).lower()
-                or q in str(i.get("id", "")).lower()
-            ]
+        items = _filter_capabilities(
+            items,
+            source=source,
+            ctype=ctype,
+            search=search,
+            include_manual=include_manual,
+        )
         total = len(items)
         # Only project and annotate the requested page. OAuth discovery and
         # public-shape conversion are the expensive parts of this endpoint.
@@ -695,8 +740,9 @@ async def _local_and_codex_capabilities(
     # source cache; letting it win here routed Browser/Documents/etc.
     # through the process-global legacy registry and made remote
     # uninstall/reinstall unreachable.
+    filtered_remote = filter_conflicting_remote_codex_plugins(items, remote)
     remote_provider_ids = {
-        str(plugin.get("provider_id") or plugin.get("id") or "") for plugin in remote
+        str(plugin.get("provider_id") or plugin.get("id") or "") for plugin in filtered_remote
     }
     merged = [
         item
@@ -704,5 +750,5 @@ async def _local_and_codex_capabilities(
         if item.get("source") != "codex_plugin"
         or str(item.get("provider_id") or item.get("id") or "") not in remote_provider_ids
     ]
-    merged.extend(dict(plugin) for plugin in remote)
+    merged.extend(filtered_remote)
     return merged

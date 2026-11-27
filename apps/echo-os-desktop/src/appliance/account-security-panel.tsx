@@ -115,6 +115,14 @@ function matchesSearch(terms: string[], query: string): boolean {
   return terms.join(" ").toLowerCase().includes(query);
 }
 
+const SECURITY_INPUT_CLASS =
+  "h-9 min-w-0 w-full rounded-lg border border-border/90 bg-background/75 px-3 text-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)] outline-none transition placeholder:text-muted-foreground/70 focus:border-[#007AFF]/60 focus:ring-2 focus:ring-[#007AFF]/25 dark:border-white/15 dark:bg-black/30 dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] dark:placeholder:text-white/35";
+
+const SECURITY_MONO_INPUT_CLASS = `${SECURITY_INPUT_CLASS} font-mono`;
+
+const SECURITY_PRIMARY_BUTTON_CLASS =
+  "inline-flex h-9 min-w-28 items-center justify-center gap-1.5 rounded-lg bg-[#007AFF] px-4 text-[13px] font-medium text-white shadow-sm transition hover:bg-[#0066D6] disabled:cursor-not-allowed disabled:border disabled:border-border/80 disabled:bg-muted/70 disabled:text-muted-foreground disabled:shadow-none disabled:opacity-100 dark:disabled:border-white/12 dark:disabled:bg-white/[0.06] dark:disabled:text-white/35";
+
 export function AccountSecurityPanel({
   open,
   onClose,
@@ -388,11 +396,11 @@ export function AccountSecurityPanel({
     }
   };
 
-  const navButtonClass = (active: boolean) =>
-    `mt-1 flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[13px] font-medium ${
+  const navButtonClass = (active: boolean, first = false) =>
+    `${first ? "" : "mt-1 "}flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[13px] font-medium transition-colors ${
       active
-        ? "bg-primary text-primary-foreground shadow-sm"
-        : "text-foreground hover:bg-card/70"
+        ? "bg-[#007AFF] text-white shadow-[0_1px_4px_rgba(0,122,255,0.28)] dark:bg-[#0A84FF] dark:text-white"
+        : "text-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
     }`;
 
   const deviceItemsPrimary = SYSTEM_DEVICE_SETTINGS_ITEMS.filter(
@@ -466,7 +474,7 @@ export function AccountSecurityPanel({
           </button>
         )}
       </div>
-      <aside className="hidden w-52 shrink-0 overflow-y-auto border-r border-border bg-card/55 px-3 py-4 backdrop-blur-2xl md:block">
+      <aside className="hidden w-56 shrink-0 overflow-y-auto border-r border-border bg-card/55 px-3 py-4 backdrop-blur-2xl md:block">
         <div className="mb-4 flex items-center gap-2 px-1">
           {inWindow ? (
             <SystemAppLightsSpacer />
@@ -518,11 +526,7 @@ export function AccountSecurityPanel({
           <button
             type="button"
             onClick={() => setSection("account")}
-            className={`flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[13px] font-medium ${
-              section === "account"
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-foreground hover:bg-card/70"
-            }`}
+            className={navButtonClass(section === "account", true)}
           >
             <ShieldCheckIcon className="size-4" />
             账户与安全
@@ -582,8 +586,10 @@ export function AccountSecurityPanel({
               className="group mt-1.5 rounded-lg bg-background/40 p-1"
             >
               <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
-                <span>Linux 原生硬件（当前不可用）</span>
+                <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
+                <span className="whitespace-nowrap tracking-tight">
+                  Linux 原生硬件（当前不可用）
+                </span>
               </summary>
               <div className="pb-1">
                 {deviceItemsHardware.map((item) => {
@@ -805,8 +811,8 @@ export function AccountSecurityPanel({
               </p>
             </header>
 
-            <section className="mt-6 overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-              <div className="flex gap-4 border-b border-border p-5">
+            <section className="mt-6 overflow-hidden rounded-2xl border border-border bg-card shadow-sm dark:border-white/[0.11]">
+              <div className="flex gap-4 border-b border-border p-5 dark:border-white/[0.09]">
                 <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-core/10 text-core">
                   <KeyRoundIcon className="size-5" />
                 </span>
@@ -835,7 +841,7 @@ export function AccountSecurityPanel({
                     onChange={(event) =>
                       setCurrentPassword(event.currentTarget.value)
                     }
-                    className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                    className={SECURITY_INPUT_CLASS}
                   />
                 </label>
                 <label className="grid grid-cols-1 sm:grid-cols-[118px_minmax(0,1fr)] items-center gap-3 text-[13px] text-muted-foreground">
@@ -850,7 +856,7 @@ export function AccountSecurityPanel({
                     onChange={(event) =>
                       setNewPassword(event.currentTarget.value)
                     }
-                    className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                    className={SECURITY_INPUT_CLASS}
                   />
                 </label>
                 <label className="grid grid-cols-1 sm:grid-cols-[118px_minmax(0,1fr)] items-center gap-3 text-[13px] text-muted-foreground">
@@ -864,7 +870,7 @@ export function AccountSecurityPanel({
                     onChange={(event) =>
                       setConfirmation(event.currentTarget.value)
                     }
-                    className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                    className={SECURITY_INPUT_CLASS}
                   />
                 </label>
                 {error && (
@@ -878,7 +884,7 @@ export function AccountSecurityPanel({
                     disabled={
                       busy || !currentPassword || !newPassword || !confirmation
                     }
-                    className="inline-flex h-9 min-w-28 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-[13px] font-medium text-primary-foreground transition hover:bg-primary disabled:opacity-45"
+                    className={SECURITY_PRIMARY_BUTTON_CLASS}
                   >
                     {busy && <Loader2Icon className="size-3.5 animate-spin" />}
                     {busy ? "正在更新…" : "更新密码"}
@@ -887,8 +893,8 @@ export function AccountSecurityPanel({
               </form>
             </section>
 
-            <section className="mt-4 overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-              <div className="flex gap-4 border-b border-border p-5">
+            <section className="mt-4 overflow-hidden rounded-2xl border border-border bg-card shadow-sm dark:border-white/[0.11]">
+              <div className="flex gap-4 border-b border-border p-5 dark:border-white/[0.09]">
                 <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-core/10 text-core">
                   <ShieldCheckIcon className="size-5" />
                 </span>
@@ -941,7 +947,7 @@ export function AccountSecurityPanel({
                         onChange={(event) =>
                           setTotpFactor(event.currentTarget.value)
                         }
-                        className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 font-mono text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                        className={SECURITY_MONO_INPUT_CLASS}
                       />
                     </label>
                     <div className="flex justify-end">
@@ -949,7 +955,7 @@ export function AccountSecurityPanel({
                         type="button"
                         disabled={totpBusy || !/^\d{6}$/.test(totpFactor)}
                         onClick={() => void confirmTotp()}
-                        className="h-9 rounded-lg bg-primary px-4 text-[13px] font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-45"
+                        className={SECURITY_PRIMARY_BUTTON_CLASS}
                       >
                         启用并退出旧会话
                       </button>
@@ -968,7 +974,7 @@ export function AccountSecurityPanel({
                         onChange={(event) =>
                           setTotpPassword(event.currentTarget.value)
                         }
-                        className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                        className={SECURITY_INPUT_CLASS}
                       />
                     </label>
                     <label className="grid grid-cols-1 sm:grid-cols-[118px_minmax(0,1fr)] items-center gap-3 text-[13px] text-muted-foreground">
@@ -982,7 +988,7 @@ export function AccountSecurityPanel({
                         onChange={(event) =>
                           setTotpFactor(event.currentTarget.value)
                         }
-                        className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 font-mono text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                        className={SECURITY_MONO_INPUT_CLASS}
                       />
                     </label>
                     <div className="flex justify-end">
@@ -992,7 +998,7 @@ export function AccountSecurityPanel({
                           totpBusy || !totpPassword || !totpFactor.trim()
                         }
                         onClick={() => void disableTotp()}
-                        className="h-9 rounded-lg border border-breach/30 bg-breach/10 px-4 text-[13px] font-medium text-breach transition hover:bg-breach/10 disabled:opacity-45"
+                        className="h-9 rounded-lg border border-breach/30 bg-breach/10 px-4 text-[13px] font-medium text-breach transition hover:bg-breach/15 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         关闭动态验证码…
                       </button>
@@ -1011,7 +1017,7 @@ export function AccountSecurityPanel({
                         onChange={(event) =>
                           setTotpPassword(event.currentTarget.value)
                         }
-                        className="h-9 min-w-0 w-full rounded-lg border border-border bg-card px-3 text-foreground outline-none transition focus:border-core/30 focus:ring-2 focus:ring-core/30"
+                        className={SECURITY_INPUT_CLASS}
                       />
                     </label>
                     <div className="flex justify-end">
@@ -1019,7 +1025,7 @@ export function AccountSecurityPanel({
                         type="button"
                         disabled={totpBusy || !totpPassword}
                         onClick={() => void beginTotp()}
-                        className="h-9 rounded-lg bg-primary px-4 text-[13px] font-medium text-primary-foreground transition hover:bg-primary disabled:opacity-45"
+                        className={SECURITY_PRIMARY_BUTTON_CLASS}
                       >
                         设置动态验证码…
                       </button>
@@ -1039,7 +1045,7 @@ export function AccountSecurityPanel({
               </div>
             </section>
 
-            <section className="mt-4 flex items-center gap-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+            <section className="mt-4 flex items-center gap-4 rounded-2xl border border-border bg-card p-5 shadow-sm dark:border-white/[0.11]">
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-breach/10 text-breach">
                 <LogOutIcon className="size-5" />
               </span>

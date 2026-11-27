@@ -26,8 +26,7 @@ import {
   MessageResponse as AIElementMessageResponse,
 } from "@/components/ai-elements/message";
 import { Task, TaskTrigger } from "@/components/ai-elements/task";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiFetch } from "@/core/api/request";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 import { messageActionsCopy } from "@/core/i18n/locales/message-actions";
@@ -218,19 +217,15 @@ export const MessageListItem = memo(function MessageListItem({
       const content =
         typeof message.content === "string" ? message.content : "";
       try {
-        const res = await fetch(`${getBackendBaseURL()}/api/feedback`, {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
+        await apiFetch("post", "/api/feedback", {
+          body: {
             sentiment,
             message_id: message.id ?? null,
             thread_id: threadIdForFeedback,
             content_preview: content.slice(0, 400),
-          }),
+          },
+          errorMessage: (f) => `feedback http ${f.status}`,
         });
-        if (!res.ok) {
-          throw new Error(`feedback http ${res.status}`);
-        }
 
         toast.success(
           sentiment === "liked"
@@ -399,10 +394,13 @@ export const MessageListItem = memo(function MessageListItem({
           <div
             data-testid="message-actions"
             className={cn(
-              "flex items-center gap-1.5 text-muted-foreground opacity-0 pointer-events-none transition-opacity duration-150 group-hover/conversation-message:opacity-100 group-hover/conversation-message:pointer-events-auto group-focus-within/conversation-message:opacity-100 group-focus-within/conversation-message:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto motion-reduce:transition-none",
+              "flex items-center gap-1 text-muted-foreground transition-opacity duration-150 group-hover/conversation-message:opacity-100 group-hover/conversation-message:pointer-events-auto group-focus-within/conversation-message:opacity-100 group-focus-within/conversation-message:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto motion-reduce:transition-none",
+              !isHuman && isLastMessage && assistantIsSettledAnswer
+                ? "opacity-75 pointer-events-auto hover:opacity-100"
+                : "opacity-0 pointer-events-none",
               isHuman
-                ? "absolute top-full right-0 z-20 w-auto justify-end rounded-lg bg-background/90 px-1 py-0.5 shadow-[var(--shadow-xs)]"
-                : "mt-2 w-full",
+                ? "absolute top-full right-0 z-20 mt-1 w-auto justify-end rounded-lg border border-border-subtle/80 bg-background/95 px-1 py-0.5 shadow-sm backdrop-blur-md"
+                : "mt-1.5 w-full",
             )}
           >
             {menuActions
@@ -416,7 +414,7 @@ export const MessageListItem = memo(function MessageListItem({
                   onClick={action.onSelect}
                   title={action.label}
                   aria-label={action.label}
-                  className="inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 [&_svg]:size-4 [@media(hover:none)]:hidden"
+                  className="inline-flex size-7 items-center justify-center rounded-md transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 [&_svg]:size-3.5 [@media(hover:none)]:hidden"
                 >
                   {action.icon}
                 </button>
@@ -740,7 +738,7 @@ function MessageContent_({
             isLoading={isLoading}
             rehypePlugins={allRehypePlugins}
             className={cn(
-              "my-3",
+              "mt-1 mb-2",
               isCurrentlyStreaming && "kimi-streaming-tail",
             )}
             components={components}

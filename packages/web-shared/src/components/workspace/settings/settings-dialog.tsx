@@ -38,6 +38,7 @@ import {
   BrowserAutomationSettingsPage,
   ConversationSettingsPage,
   DesktopAutomationSettingsPage,
+  HotspotSettingsPage,
   McpSettingsPage,
   MemorySettingsPage,
   ModelSettingsPage,
@@ -58,6 +59,7 @@ export {
 } from "./settings-sections";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useAuth } from "@/providers/AuthProvider";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -197,22 +199,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
     }
   };
 
+  const dialogCopy = settingsPagesCopy(locale).dialog;
   const sections = useMemo(() => {
-    const toolsLabel = locale.toLowerCase().startsWith("zh")
-      ? "工具与集成"
-      : locale.toLowerCase().startsWith("ja")
-        ? "ツールと連携"
-        : locale.toLowerCase().startsWith("ko")
-          ? "도구 및 통합"
-          : "Tools & integrations";
-    const automationSecurityLabel = locale.toLowerCase().startsWith("zh")
-      ? "执行与安全"
-      : locale.toLowerCase().startsWith("ja")
-        ? "自動化とセキュリティ"
-        : locale.toLowerCase().startsWith("ko")
-          ? "자동화 및 보안"
-          : "Automation & security";
-
     return buildSettingsSections(
       {
         account: t.settings.sections.account,
@@ -220,17 +208,14 @@ export function SettingsDialog(props: SettingsDialogProps) {
         general: t.settings.sections.general,
         conversation: t.settings.sections.conversation,
         models: t.settings.model.title,
+        hotspot: settingsUxCopy.hotspot.navLabel,
         memory: t.settings.sections.memory,
         notification: t.settings.sections.notification,
-        coding: locale.toLowerCase().startsWith("zh") ? "编码" : "Coding",
-        tools: toolsLabel,
-        browserAutomation: locale.toLowerCase().startsWith("zh")
-          ? "浏览器自动化"
-          : "Browser automation",
-        desktopAutomation: locale.toLowerCase().startsWith("zh")
-          ? "桌面自动化"
-          : "Desktop automation",
-        automationSecurity: automationSecurityLabel,
+        coding: dialogCopy.coding,
+        tools: dialogCopy.tools,
+        browserAutomation: dialogCopy.browserAutomation,
+        desktopAutomation: dialogCopy.desktopAutomation,
+        automationSecurity: dialogCopy.automationSecurity,
         privacy: t.settings.sections.privacy,
         observability: t.settings.sections.observability,
         about: t.settings.sections.about,
@@ -243,8 +228,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
     t.settings.sections.general,
     t.settings.sections.conversation,
     t.settings.model.title,
+    settingsUxCopy.hotspot.navLabel,
     t.settings.sections.memory,
-    locale,
+    dialogCopy,
     t.settings.sections.notification,
     t.settings.sections.about,
     t.settings.sections.observability,
@@ -303,41 +289,15 @@ export function SettingsDialog(props: SettingsDialogProps) {
     visibleSections.length,
   ]);
 
-  const sectionGroupLabels = useMemo(() => {
-    const isZh = locale.toLowerCase().startsWith("zh");
-    const isJa = locale.toLowerCase().startsWith("ja");
-    const isKo = locale.toLowerCase().startsWith("ko");
-    return {
-      account: isZh
-        ? "账户与方案"
-        : isJa
-          ? "アカウントとプラン"
-          : isKo
-            ? "계정 및 요금제"
-            : "Account & plan",
-      workspace: isZh
-        ? "体验与工作方式"
-        : isJa
-          ? "体験とワークフロー"
-          : isKo
-            ? "경험 및 작업 방식"
-            : "Experience & workflow",
-      capabilities: isZh
-        ? "能力与安全"
-        : isJa
-          ? "機能とセキュリティ"
-          : isKo
-            ? "기능 및 보안"
-            : "Capabilities & security",
-      system: isZh
-        ? "支持与诊断"
-        : isJa
-          ? "サポートと診断"
-          : isKo
-            ? "지원 및 진단"
-            : "Support & diagnostics",
-    } as const;
-  }, [locale]);
+  const sectionGroupLabels = useMemo(
+    () => ({
+      account: dialogCopy.groupAccount,
+      workspace: dialogCopy.groupWorkspace,
+      capabilities: dialogCopy.groupCapabilities,
+      system: dialogCopy.groupSystem,
+    }),
+    [dialogCopy],
+  );
 
   useEffect(() => {
     if (!dialogProps.open || !normalizedSettingsQuery || !hasSettingsResults) {
@@ -624,6 +584,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   <ModelSettingsPage />
                 </Suspense>
               )}
+              {hasSettingsResults && activeSection === "hotspot" && (
+                <Suspense fallback={<SettingsPageSkeleton />}>
+                  <HotspotSettingsPage />
+                </Suspense>
+              )}
               {hasSettingsResults && activeSection === "coding" && (
                 <section
                   aria-labelledby="settings-coding-title"
@@ -634,14 +599,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
                       id="settings-coding-title"
                       className="text-lg font-semibold tracking-tight"
                     >
-                      {locale.toLowerCase().startsWith("zh")
-                        ? "编码"
-                        : "Coding"}
+                      {dialogCopy.coding}
                     </h2>
                     <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-                      {locale.toLowerCase().startsWith("zh")
-                        ? "管理编码工作流、项目连接、执行环境与并行工作树。"
-                        : "Manage coding workflows, project connections, execution environments, and parallel worktrees."}
+                      {dialogCopy.codingDescription}
                     </p>
                   </header>
                   <CodingToolboxPanel

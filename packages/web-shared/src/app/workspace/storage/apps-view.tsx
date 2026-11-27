@@ -2,17 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CopyIcon,
   FolderSearchIcon,
+  LayoutGridIcon,
   LayoutListIcon,
   PlayIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Link } from "react-router-dom";
-import { useDesktopApps } from "@/core/apps/desktop-apps";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { useI18n } from "@/core/i18n/hooks";
+import { useDesktopApps } from "@/core/apps/desktop-apps";
 import { copyTextToClipboard } from "@/core/clipboard";
+import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import {
   openNASApp,
   revealNASApp,
@@ -21,8 +23,8 @@ import {
 } from "@/core/storage/api";
 import { cn } from "@/lib/utils";
 
-import { fill, mapNASApp, useNASAsset, type AppItem } from "./storage-helpers";
 import { ToolbarSearch } from "./storage-file-ui";
+import { fill, mapNASApp, useNASAsset, type AppItem } from "./storage-helpers";
 
 export function AppsView({
   apps,
@@ -32,32 +34,62 @@ export function AppsView({
   isSearching,
   manifest,
   error,
+  pluginInactiveReason = null,
 }: {
   apps: NASApp[];
   error?: string | null;
+  pluginInactiveReason?: "uninstalled" | "disabled" | null;
   query: string;
   setQuery: (value: string) => void;
   runSearch: () => void;
   isSearching: boolean;
   manifest: NASManifest | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.storage;
-  const echoApps = useDesktopApps(t).filter(app => app.placement === "workbench");
+  const wsCopy = knowledgeWorkspaceCopy(locale).storage;
+  const echoApps = useDesktopApps(t).filter(
+    (app) => app.placement === "workbench",
+  );
   const [category, setCategory] = useState<"all" | "office" | "system">("all");
+  const [sortBy, setSortBy] = useState<"name" | "category">("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     item: AppItem;
     x: number;
     y: number;
   } | null>(null);
-  const appItems = useMemo(
-    () =>
-      apps
-        .filter((item) => category === "all" || item.category === category)
-        .map((item) => mapNASApp(item, copy)),
-    [apps, category, copy],
-  );
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredEchoApps = useMemo(() => {
+    const list = normalizedQuery
+      ? echoApps.filter((app) =>
+          `${app.name} ${app.subtitle}`.toLowerCase().includes(normalizedQuery),
+        )
+      : echoApps;
+    return sortBy === "name"
+      ? [...list].sort((a, b) => a.name.localeCompare(b.name))
+      : list;
+  }, [echoApps, normalizedQuery, sortBy]);
+
+  const appItems = useMemo(() => {
+    const filtered = apps
+      .filter((item) => category === "all" || item.category === category)
+      .filter(
+        (item) =>
+          !normalizedQuery ||
+          `${item.name} ${item.path} ${item.category}`
+            .toLowerCase()
+            .includes(normalizedQuery),
+      )
+      .map((item) => mapNASApp(item, copy));
+    return filtered.sort((a, b) =>
+      sortBy === "category"
+        ? a.type.localeCompare(b.type) || a.name.localeCompare(b.name)
+        : a.name.localeCompare(b.name),
+    );
+  }, [apps, category, copy, normalizedQuery, sortBy]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -91,10 +123,8 @@ export function AppsView({
     setContextMenu(null);
     try {
       await openNASApp(item.id);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : `无法打开 ${item.name}`,
-      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `无法打开 ${item.name}`);
     }
   }, []);
 
@@ -102,10 +132,8 @@ export function AppsView({
     setContextMenu(null);
     try {
       await revealNASApp(item.id);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : `无法定位 ${item.name}`,
-      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `无法定位 ${item.name}`);
     }
   }, []);
 
@@ -114,17 +142,30 @@ export function AppsView({
     try {
       await copyTextToClipboard(item.path);
       toast.success("应用路径已复制");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "复制失败");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "复制失败");
     }
   }, []);
+
+  const openContextMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    item: AppItem,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedAppId(item.id);
+    setContextMenu({
+      item,
+      x: Math.min(event.clientX, window.innerWidth - 224),
+      y: Math.min(event.clientY, window.innerHeight - 164),
+    });
+  };
+
   return (
     <>
       <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-muted px-3 py-2 lg:h-12 lg:flex-row lg:items-center lg:justify-between lg:gap-3 lg:py-0">
         <div className="min-w-0">
-          <div className="truncate text-sm font-semibold">
-            {copy.apps.title}
-          </div>
+          <div className="truncate text-sm font-semibold">{copy.apps.title}</div>
           <div className="truncate text-xs text-muted-foreground">
             {fill(copy.apps.subtitle, { count: appItems.length })}
           </div>
@@ -142,7 +183,17 @@ export function AppsView({
             size="sm"
             variant="ghost"
             aria-label={copy.toolbar.sortAria}
-            className="size-8 rounded-md"
+            aria-pressed={sortBy === "category"}
+            title={sortBy === "name" ? wsCopy.sortByName : wsCopy.sortByCategory}
+            onClick={() =>
+              setSortBy((current) =>
+                current === "name" ? "category" : "name",
+              )
+            }
+            className={cn(
+              "size-8 rounded-md",
+              sortBy === "category" && "bg-background text-foreground shadow-xs",
+            )}
           >
             <SlidersHorizontalIcon className="size-4" />
           </Button>
@@ -150,9 +201,21 @@ export function AppsView({
             size="sm"
             variant="ghost"
             aria-label={copy.toolbar.listViewAria}
-            className="size-8 rounded-md"
+            aria-pressed={viewMode === "list"}
+            title={viewMode === "list" ? wsCopy.viewList : wsCopy.viewGrid}
+            onClick={() =>
+              setViewMode((current) => (current === "grid" ? "list" : "grid"))
+            }
+            className={cn(
+              "size-8 rounded-md",
+              viewMode === "list" && "bg-background text-foreground shadow-xs",
+            )}
           >
-            <LayoutListIcon className="size-4" />
+            {viewMode === "list" ? (
+              <LayoutGridIcon className="size-4" />
+            ) : (
+              <LayoutListIcon className="size-4" />
+            )}
           </Button>
         </div>
       </div>
@@ -166,14 +229,52 @@ export function AppsView({
         <section className="mb-8" aria-label="Echo 应用">
           <h2 className="mb-3 text-sm font-medium">Echo 应用</h2>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
-            {echoApps.map((app, index) => <Link key={app.id} to={app.route} className="flex items-center gap-3 rounded-xl border border-border p-3 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm" style={{ background: ["linear-gradient(145deg,#4089fa,#2459c8)","linear-gradient(145deg,#9b70ef,#6541bd)","linear-gradient(145deg,#38baaa,#157e79)","linear-gradient(145deg,#f2ae46,#ce711e)","linear-gradient(145deg,#ef799a,#c34271)"][index % 5] }}><app.icon className="size-6" strokeWidth={1.7} /></span><span className="text-sm">{app.name}</span>
-            </Link>)}
+            {filteredEchoApps.map((app, index) => (
+              <Link
+                key={app.id}
+                to={app.route}
+                title={app.subtitle}
+                className="flex items-center gap-3 rounded-xl border border-border p-3 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span
+                  className="flex size-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
+                  style={{
+                    background: [
+                      "linear-gradient(145deg,#4089fa,#2459c8)",
+                      "linear-gradient(145deg,#9b70ef,#6541bd)",
+                      "linear-gradient(145deg,#38baaa,#157e79)",
+                      "linear-gradient(145deg,#f2ae46,#ce711e)",
+                      "linear-gradient(145deg,#ef799a,#c34271)",
+                    ][index % 5],
+                  }}
+                >
+                  <app.icon className="size-6" strokeWidth={1.7} />
+                </span>
+                <span className="truncate text-sm">{app.name}</span>
+              </Link>
+            ))}
           </div>
-          <Link to="/workspace/plugins" className="mt-3 inline-block text-xs text-muted-foreground underline">管理应用与插件</Link>
+          <Link
+            to="/workspace/agents?surface=chat&tab=applications"
+            className="mt-3 inline-block text-xs text-muted-foreground underline hover:text-foreground"
+          >
+            {wsCopy.manageAppsLink}
+          </Link>
         </section>
+
         <h2 className="mb-3 text-sm font-medium">本机软件</h2>
-        {error && <p role="alert" className="mb-4 rounded-lg bg-muted p-3 text-sm">{error}</p>}
+        {pluginInactiveReason ? (
+          <p className="mb-4 rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
+            {pluginInactiveReason === "uninstalled"
+              ? wsCopy.uninstalledBody
+              : wsCopy.disabledBody}
+          </p>
+        ) : error ? (
+          <p role="alert" className="mb-4 rounded-lg bg-muted p-3 text-sm">
+            {error}
+          </p>
+        ) : null}
+
         <div className="mb-6 flex items-center gap-7 text-sm">
           {(
             [
@@ -198,32 +299,50 @@ export function AppsView({
             </button>
           ))}
         </div>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-x-5 gap-y-10">
-          {appItems.length > 0 ? (
-            appItems.map((item) => (
-              <AppListRow
-                key={item.id}
-                item={item}
-                selected={selectedAppId === item.id}
-                onOpen={() => void launchApp(item)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSelectedAppId(item.id);
-                  setContextMenu({
-                    item,
-                    x: Math.min(event.clientX, window.innerWidth - 224),
-                    y: Math.min(event.clientY, window.innerHeight - 164),
-                  });
-                }}
-              />
-            ))
-          ) : (
-            <div className="col-span-full px-4 py-10 text-center text-sm text-muted-foreground">
-              {error ? "本机应用列表暂不可用" : "没有找到匹配的本机应用"}
-            </div>
-          )}
-        </div>
+
+        {viewMode === "list" ? (
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+            {appItems.length > 0 ? (
+              appItems.map((item) => (
+                <AppDenseListRow
+                  key={item.id}
+                  item={item}
+                  selected={selectedAppId === item.id}
+                  onOpen={() => void launchApp(item)}
+                  onReveal={() => void revealApp(item)}
+                  onCopyPath={() => void copyAppPath(item)}
+                  onContextMenu={(event) => openContextMenu(event, item)}
+                />
+              ))
+            ) : (
+              <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+                {error || pluginInactiveReason
+                  ? "本机应用列表暂不可用"
+                  : "没有找到匹配的本机应用"}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-x-5 gap-y-10">
+            {appItems.length > 0 ? (
+              appItems.map((item) => (
+                <AppGridItem
+                  key={item.id}
+                  item={item}
+                  selected={selectedAppId === item.id}
+                  onOpen={() => void launchApp(item)}
+                  onContextMenu={(event) => openContextMenu(event, item)}
+                />
+              ))
+            ) : (
+              <div className="col-span-full px-4 py-10 text-center text-sm text-muted-foreground">
+                {error || pluginInactiveReason
+                  ? "本机应用列表暂不可用"
+                  : "没有找到匹配的本机应用"}
+              </div>
+            )}
+          </div>
+        )}
       </div>
       {contextMenu && (
         <div
@@ -275,7 +394,7 @@ export function AppsView({
   );
 }
 
-function AppListRow({
+function AppGridItem({
   item,
   selected,
   onOpen,
@@ -307,7 +426,12 @@ function AppListRow({
     >
       <span className="flex size-14 items-center justify-center overflow-hidden rounded-xl bg-black/[0.025] transition-transform group-hover:-translate-y-0.5 group-active:scale-95">
         {iconUrl && failedUrl !== iconUrl ? (
-          <img src={iconUrl} alt="" className="size-14 object-contain" onError={() => setFailedUrl(iconUrl)} />
+          <img
+            src={iconUrl}
+            alt=""
+            className="size-14 object-contain"
+            onError={() => setFailedUrl(iconUrl)}
+          />
         ) : (
           <Icon className="size-7 text-muted-foreground" />
         )}
@@ -316,5 +440,93 @@ function AppListRow({
         {item.name}
       </span>
     </button>
+  );
+}
+
+function AppDenseListRow({
+  item,
+  selected,
+  onOpen,
+  onReveal,
+  onCopyPath,
+  onContextMenu,
+}: {
+  item: AppItem;
+  selected: boolean;
+  onOpen: () => void;
+  onReveal: () => void;
+  onCopyPath: () => void;
+  onContextMenu: (event: React.MouseEvent<HTMLDivElement>) => void;
+}) {
+  const Icon = item.icon;
+  const iconUrl = useNASAsset(item.iconUrl);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return (
+    <div
+      onContextMenu={onContextMenu}
+      className={cn(
+        "flex items-center gap-3 px-3 py-2.5 text-sm transition-colors hover:bg-muted/45",
+        selected && "bg-accent/70",
+      )}
+    >
+      <button
+        type="button"
+        aria-label={`打开 ${item.name}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen();
+        }}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/[0.03]">
+          {iconUrl && failedUrl !== iconUrl ? (
+            <img
+              src={iconUrl}
+              alt=""
+              className="size-8 object-contain"
+              onError={() => setFailedUrl(iconUrl)}
+            />
+          ) : (
+            <Icon className="size-4 text-muted-foreground" />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{item.name}</span>
+          <span
+            title={item.path}
+            className="block truncate text-xs text-muted-foreground"
+          >
+            {item.path}
+          </span>
+        </span>
+        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+          {item.type}
+        </span>
+      </button>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="size-7"
+          title="在文件管理器中显示"
+          aria-label={`定位 ${item.name}`}
+          onClick={onReveal}
+        >
+          <FolderSearchIcon className="size-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="size-7"
+          title="复制路径"
+          aria-label={`复制 ${item.name} 路径`}
+          onClick={onCopyPath}
+        >
+          <CopyIcon className="size-3.5" />
+        </Button>
+      </div>
+    </div>
   );
 }

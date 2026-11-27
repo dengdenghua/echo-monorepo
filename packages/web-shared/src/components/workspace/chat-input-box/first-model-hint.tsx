@@ -19,7 +19,14 @@ export function FirstModelHint({
   engineReady,
   className,
 }: {
-  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+  executionEngine?:
+    | "echo"
+    | "codex"
+    | "opencode"
+    | "codebuddy"
+    | "antigravity"
+    | "dsh"
+    | "gemini";
   /** The selected engine can answer; null while its readiness loads. */
   engineReady?: boolean | null;
   className?: string;
@@ -32,6 +39,7 @@ export function FirstModelHint({
     error ||
     executionEngine === "codex" ||
     executionEngine === "codebuddy" ||
+    executionEngine === "antigravity" ||
     executionEngine === "dsh" ||
     executionEngine === "gemini"
   )

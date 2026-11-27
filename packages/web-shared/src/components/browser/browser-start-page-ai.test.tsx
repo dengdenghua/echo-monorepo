@@ -93,6 +93,58 @@ describe("AI start page", () => {
     await user.click(screen.getByRole("button", { name: /github\.com/ }));
     expect(onOpen).toHaveBeenCalledWith("https://github.com/");
   });
+
+  it("switches to real web search on Enter when a search engine tab is selected", async () => {
+    const user = userEvent.setup();
+    const onEngineChange = vi.fn();
+
+    function MultiEngineHome() {
+      const [query, setQuery] = useState("");
+      const [engineIndex, setEngineIndex] = useState(0);
+      return (
+        <BrowserStartPage
+          active
+          query={query}
+          onQueryChange={setQuery}
+          onSearch={() => onSearch(query)}
+          searchInputRef={createRef<HTMLInputElement>()}
+          engines={[{ name: "Baidu" }, { name: "Bing" }]}
+          selectedEngine={engineIndex}
+          onEngineChange={(idx) => {
+            setEngineIndex(idx);
+            onEngineChange(idx);
+          }}
+          onOpen={onOpen}
+          onManageDesktop={() => {}}
+          apps={[]}
+          onAsk={onAsk}
+          topSites={[]}
+        />
+      );
+    }
+
+    renderWithProviders(<MultiEngineHome />);
+    await user.click(screen.getByTestId("browser-start-engine-bing"));
+    expect(onEngineChange).toHaveBeenCalledWith(1);
+    expect(screen.getByTestId("browser-start-engine-bing")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.type(box(), "OpenCode{Enter}");
+    expect(onSearch).toHaveBeenCalledWith("OpenCode");
+    expect(onAsk).not.toHaveBeenCalled();
+
+    // Switch back to AI tab
+    await user.click(screen.getByTestId("browser-start-engine-ai"));
+    expect(screen.getByTestId("browser-start-engine-ai")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await user.clear(box());
+    await user.type(box(), "总结进展{Enter}");
+    expect(onAsk).toHaveBeenCalledWith("总结进展");
+  });
 });
 
 describe("topSitesFromHistory", () => {

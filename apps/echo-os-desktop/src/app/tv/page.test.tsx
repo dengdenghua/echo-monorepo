@@ -98,10 +98,10 @@ it("shows six icon-only shortcuts on an empty home, links both rows by column an
   expect(shortcuts.map((button) => button.getAttribute("aria-label"))).toEqual([
     "影片搜索",
     "本地播放",
-    "壁纸",
-    "声音与设备",
+    "手机遥控",
+    "智能场景",
+    "艺术屏保",
     "媒体来源",
-    "插件中心",
   ]);
   const shell = screen.getByTestId("tv-shell");
   shortcuts.forEach((shortcut, i) => {
@@ -137,8 +137,7 @@ it("opens movie search at its input and returns to the search shortcut", () => {
 });
 
 it.each([
-  ["壁纸", "画面与操作"],
-  ["声音与设备", "声音与设备"],
+  ["智能场景", "声音与设备"],
   ["媒体来源", "资料来源"],
 ])("opens the %s shortcut directly in its detail page", (label, heading) => {
   renderWithProviders(<TVPage />);
@@ -150,11 +149,39 @@ it.each([
   expect(
     within(panel).getByRole("heading", { name: heading, level: 2 }),
   ).toBeVisible();
-  if (label === "壁纸")
-    expect(within(panel).getByLabelText("选择壁纸")).toBeVisible();
-  fireEvent.click(within(panel).getByRole("button", { name: "返回娱乐模式" }));
+  if (label === "智能场景") {
+    const scenesBlock = screen.getByTestId("tv-smart-home-scenes");
+    expect(scenesBlock).toBeVisible();
+    expect(scenesBlock.contains(document.activeElement)).toBe(true);
+  }
+  fireEvent.click(within(panel).getByRole("button", { name: "返回" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(tile).toBeVisible();
+});
+
+it("opens QR remote pairing and ambient screensaver directly from home shortcuts", () => {
+  renderWithProviders(<TVPage />);
+  const shortcutsRow = screen.getByLabelText("常用功能");
+  const remoteTile = within(shortcutsRow).getByRole("button", {
+    name: "手机遥控",
+    exact: true,
+  });
+  act(() => remoteTile.focus());
+  fireEvent.click(remoteTile);
+  expect(screen.getByTestId("tv-remote-pair-modal")).toBeVisible();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  fireEvent.keyUp(document.activeElement ?? document.body, { key: "Escape" });
+  expect(screen.queryByTestId("tv-remote-pair-modal")).toBeNull();
+
+  const saverTile = within(shortcutsRow).getByRole("button", {
+    name: "艺术屏保",
+    exact: true,
+  });
+  act(() => saverTile.focus());
+  fireEvent.click(saverTile);
+  expect(screen.getByTestId("tv-screensaver")).toBeVisible();
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(screen.queryByTestId("tv-screensaver")).toBeNull();
 });
 
 it("opens the home file picker synchronously and plays its chosen local video", async () => {
@@ -431,15 +458,15 @@ it("keeps the full-screen preview focus in its own controls and returns to the o
   const home = screen.getByRole("region", { name: "娱乐模式首页" });
   const launcher = screen.getByLabelText("常用应用");
   const recent = screen.getByRole("region", { name: "继续上次" });
-  const tile = screen.getByRole("button", { name: "知识库", exact: true });
+  const tile = screen.getByRole("button", { name: "家庭相册", exact: true });
   const photo = screen.getByRole("button", { name: "查看照片 湖.jpeg" });
   expect(home).toHaveAttribute("data-preview-expanded", "false");
   expect(screen.queryByRole("button", { name: "和 Echo 聊聊" })).toBeNull();
   act(() => tile.focus());
   for (const key of ["Escape", "BrowserBack", "ArrowDown"]) {
     fireEvent.keyDown(tile, { key: "ArrowUp" });
-    const preview = screen.getByRole("dialog", { name: "知识库预览" });
-    const action = within(preview).getByRole("button", { name: "搜索知识库" });
+    const preview = screen.getByRole("dialog", { name: "家庭相册预览" });
+    const action = within(preview).getByRole("button", { name: "打开家庭相册" });
     expect(action).toHaveFocus();
     expect(home).toHaveAttribute("data-preview-expanded", "true");
     expect(launcher).toHaveAttribute("inert");
@@ -826,13 +853,18 @@ it("keeps settings entirely inside TV and restores the home on Back", () => {
   expect(screen.getByRole("region", { name: "娱乐模式首页" })).toBeVisible();
 });
 
-it("previews the focused app and opens knowledge queries within the TV Agent", async () => {
+it("previews family photos on home focus and opens knowledge queries within the TV Apps directory", async () => {
+  rememberPhoto("tv-test", { path: "旅行/山.jpeg", title: "山.jpeg" });
   renderWithProviders(<TVPage />);
-  const knowledge = screen.getByRole("button", { name: "知识库", exact: true });
-  fireEvent.focus(knowledge);
+  const photosTile = screen.getByRole("button", { name: "家庭相册", exact: true });
+  fireEvent.focus(photosTile);
   expect(
-    screen.getByRole("heading", { name: "知识库", exact: true }),
+    screen.getByRole("heading", { name: "家庭相册", exact: true }),
   ).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "应用", exact: true }));
+  const appsGrid = document.querySelector(".tv-apps-page") as HTMLElement;
+  const knowledge = within(appsGrid).getByRole("button", { name: /^知识库/ });
   fireEvent.click(knowledge);
   expect(screen.getByRole("textbox", { name: "给 Agent 的任务" })).toHaveValue(
     "请在我的知识库中查找：",
@@ -1055,7 +1087,7 @@ it("shows 10-foot remote quick-intent pills and live background task status in E
   expect(sendButton).toHaveFocus();
 });
 
-it("opens the unified TV app market from Apps and 插件中心 and returns cleanly on Escape", () => {
+it("opens the unified TV app market from Apps and returns cleanly on Escape", () => {
   renderWithProviders(<TVPage />);
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
 
@@ -1077,16 +1109,6 @@ it("opens the unified TV app market from Apps and 插件中心 and returns clean
   });
   expect(screen.queryByRole("heading", { name: "应用市场", level: 1 })).toBeNull();
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
-
-  fireEvent.click(screen.getByRole("button", { name: "插件中心", exact: true }));
-  expect(
-    screen.getByRole("heading", { name: "应用市场", level: 1 }),
-  ).toBeVisible();
-  expect(screen.getByRole("tab", { name: "分类" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
 });
 
 it("marks 影视库 (not 首页) with initial focus when entering cinema library", () => {
@@ -1152,4 +1174,59 @@ it("resumes loadTrackedVideo from max(local, external) and resolves dynamic next
 
   const afterE3 = resolveNextPlayerMedia(afterE2, episodes[2]!);
   expect(afterE3.nextEpisode).toBeNull();
+});
+
+it("opens the TV Family Photos gallery empty state and full-screen viewer with slideshow", () => {
+  const view = renderWithProviders(<TVPage />);
+  fireEvent.click(screen.getByRole("button", { name: "家庭相册", exact: true }));
+  const emptyGallery = screen.getByRole("dialog", { name: "家庭相册" });
+  expect(
+    within(emptyGallery).getByText("还没有发现家庭照片"),
+  ).toBeVisible();
+  expect(
+    within(emptyGallery).getByRole("button", { name: "管理媒体来源" }),
+  ).toBeVisible();
+  fireEvent.click(within(emptyGallery).getByRole("button", { name: "返回" }));
+  expect(screen.queryByRole("dialog", { name: "家庭相册" })).toBeNull();
+  view.unmount();
+
+  rememberPhoto("tv-test", { path: "家庭/晚霞.jpg", title: "晚霞.jpg" });
+  renderWithProviders(<TVPage />);
+  fireEvent.click(screen.getByRole("button", { name: "家庭相册", exact: true }));
+  const gallery = screen.getByRole("dialog", { name: "家庭相册" });
+  const card = within(gallery).getByRole("button", {
+    name: "查看照片 晚霞.jpg",
+  });
+  expect(card).toBeVisible();
+  fireEvent.click(card);
+  const viewer = screen.getByRole("dialog", { name: "最近查看的照片" });
+  expect(within(viewer).getByRole("heading", { name: "晚霞.jpg" })).toBeVisible();
+  fireEvent.click(within(viewer).getByRole("button", { name: "返回" }));
+  expect(screen.queryByRole("dialog", { name: "最近查看的照片" })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "家庭相册" })).toBeVisible();
+
+  const slideBtn = within(gallery).getByRole("button", {
+    name: "幻灯片播放",
+  });
+  fireEvent.click(slideBtn);
+  expect(screen.getByRole("dialog", { name: "最近查看的照片" })).toBeVisible();
+});
+
+it("updates tv-shell CSS picture filter and tint live when adjusting settings", () => {
+  renderWithProviders(<TVPage />);
+  const shell = screen.getByTestId("tv-shell");
+  expect(shell.style.getPropertyValue("--tv-picture-filter")).toBe("none");
+  expect(shell.style.getPropertyValue("--tv-picture-tint")).toBe("transparent");
+
+  fireEvent.click(screen.getByRole("button", { name: "设置", exact: true }));
+  const panel = screen.getByRole("dialog", { name: "娱乐模式设置" });
+  fireEvent.click(within(panel).getByRole("button", { name: "画面与操作", exact: true }));
+  fireEvent.click(within(panel).getByRole("button", { name: "电影" }));
+
+  expect(shell.style.getPropertyValue("--tv-picture-filter")).toContain("contrast(1.12)");
+  expect(shell.style.getPropertyValue("--tv-picture-tint")).toContain("rgba(255, 168, 88");
+
+  fireEvent.click(within(panel).getByRole("button", { name: "重置画质" }));
+  expect(shell.style.getPropertyValue("--tv-picture-filter")).toBe("none");
+  expect(shell.style.getPropertyValue("--tv-picture-tint")).toBe("transparent");
 });

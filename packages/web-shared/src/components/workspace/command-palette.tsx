@@ -1,6 +1,8 @@
 import { WORKBENCH_BUILTIN_APPS } from "@/core/workbench/apps";
 import {
   ActivityIcon,
+  BookUserIcon,
+  BotIcon,
   BoxesIcon,
   BrainCircuitIcon,
   CableIcon,
@@ -8,12 +10,15 @@ import {
   FolderIcon,
   GlobeIcon,
   KeyboardIcon,
+  LayoutGridIcon,
   MessageSquarePlusIcon,
+  MonitorSmartphoneIcon,
   PlugIcon,
   RadarIcon,
   SettingsIcon,
   SparklesIcon,
   StoreIcon,
+  UsersIcon,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -37,13 +42,17 @@ import {
 import { emitOpenSettings } from "@/core/events";
 import { useI18n } from "@/core/i18n/hooks";
 import { creationCopy } from "@/core/i18n/locales/asset-creation";
+import { ORG_COPY } from "@/core/organizations/copy";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
+import { desktopCopy } from "@/core/workspace/desktop-navigation";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
+import { WORKBENCH_HOME_ROUTE } from "@/core/workspace/workbench-application";
 import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
 
 export function CommandPalette() {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [open, setOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [isMac, setIsMac] = useState(false);
@@ -54,15 +63,16 @@ export function CommandPalette() {
   }, []);
 
   const handleNewChat = useCallback(() => {
-    void navigate("/workspace/realtime/new");
+    void navigate(preserveWorkbenchPresentation("/workspace/realtime/new", search));
     setOpen(false);
-  }, [navigate]);
+  }, [navigate, search]);
 
   const handleOpenSettings = useCallback(() => {
     setOpen(false);
-    if (pathname === "/browser") void navigate("/workspace/settings");
-    else emitOpenSettings();
-  }, [navigate, pathname]);
+    if (pathname === "/browser") {
+      void navigate(preserveWorkbenchPresentation("/workspace/settings", search));
+    } else emitOpenSettings();
+  }, [navigate, pathname, search]);
 
   const handleShowShortcuts = useCallback(() => {
     setOpen(false);
@@ -102,20 +112,52 @@ export function CommandPalette() {
   // cmdk library filters both groups from the same input value.
   const handleNavigate = useCallback(
     (to: string) => {
-      void navigate(to);
+      void navigate(preserveWorkbenchPresentation(to, search));
       setOpen(false);
     },
-    [navigate],
+    [navigate, search],
   );
   const PAGE_ITEMS = useMemo(
     () => [
       {
+        id: "workbench",
+        to: WORKBENCH_HOME_ROUTE,
+        label: desktopCopy(locale).workbench,
+        icon: LayoutGridIcon,
+        keywords:
+          "workbench workspace apps projects design paper trading web 工作台 自建网页 项目 设计 炒股 应用",
+      },
+      {
+        id: "organizations",
+        to: "/workspace/organizations",
+        label: ORG_COPY[locale].title,
+        icon: BookUserIcon,
+        keywords:
+          "organization org contacts directory department member team invite 组织 通讯录 架构 成员 部门 团队 邀请",
+      },
+      {
+        id: "org-agents",
+        to: "/workspace/organizations?view=agents",
+        label: `${ORG_COPY[locale].title} · ${ORG_COPY[locale].aiMembers}`,
+        icon: BotIcon,
+        keywords:
+          "agents roles ai digital employees members smart team a2a 智能体 数字员工 角色 专家 智能组队",
+      },
+      {
+        id: "org-teams",
+        to: "/workspace/organizations?view=teams",
+        label: `${ORG_COPY[locale].title} · ${ORG_COPY[locale].teams}`,
+        icon: UsersIcon,
+        keywords:
+          "teams project group collaboration 团队 项目群 协作",
+      },
+      {
         id: "devices",
         to: "/workspace/devices",
-        label: "设备互联",
-        icon: CableIcon,
+        label: desktopCopy(locale).devices,
+        icon: MonitorSmartphoneIcon,
         keywords:
-          "devices phone mobile mirror transfer 手机 同屏 文件 电脑 虚拟",
+          "devices phone mobile mirror transfer remote control 设备互联 设备与远控 手机 同屏 文件 电脑 虚拟",
       },
       ...WORKBENCH_BUILTIN_APPS.map((app) => ({
         id: app.id,
@@ -175,13 +217,18 @@ export function CommandPalette() {
         icon: BrainCircuitIcon,
         keywords: "knowledge base memory wiki files",
       },
-      {
-        id: "desktop-organizer",
-        to: "/workspace/settings?section=desktopAutomation",
-        label: t.sidebar.navDesktopOrganizer,
-        icon: FolderIcon,
-        keywords: "desktop organizer folder",
-      },
+      ...(typeof document === "undefined" ||
+      document.documentElement.dataset.echoBrand !== "ECHO OS"
+        ? [
+            {
+              id: "desktop-organizer",
+              to: "/workspace/settings?section=desktopAutomation",
+              label: t.sidebar.navDesktopOrganizer,
+              icon: FolderIcon,
+              keywords: "desktop organizer folder",
+            },
+          ]
+        : []),
 
       {
         id: "reflex",
@@ -237,7 +284,9 @@ export function CommandPalette() {
               </CommandItem>
               <CommandItem
                 onSelect={() => {
-                  void navigate("/workspace/evolution");
+                  void navigate(
+                    preserveWorkbenchPresentation("/workspace/evolution", search),
+                  );
                   setOpen(false);
                 }}
               >

@@ -54,12 +54,20 @@ export function AssistantSurface({
   onOpenChange,
   dockWidth,
   onDockWidthChange,
+  hideRestoreButton = false,
+  onActivatedChange,
+  label = "浏览器助手",
+  testId,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dockWidth: number;
   onDockWidthChange: (width: number) => void;
+  hideRestoreButton?: boolean;
+  onActivatedChange?: (activated: boolean) => void;
+  label?: string;
+  testId?: string;
   children: ReactNode;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -97,8 +105,19 @@ export function AssistantSurface({
     if (open) setActivated(true);
   }, [open]);
   useEffect(() => {
-    if (open && !wasOpen.current)
+    onActivatedChange?.(activated);
+  }, [activated, onActivatedChange]);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      const host = root.current?.parentElement;
+      if (host) {
+        const rect = host.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          setBounds({ width: rect.width, height: rect.height });
+        }
+      }
       root.current?.querySelector("textarea")?.focus();
+    }
     if (!open && wasOpen.current) restoreButton.current?.focus();
     wasOpen.current = open;
   }, [open]);
@@ -222,7 +241,9 @@ export function AssistantSurface({
       {dragging && <div className="absolute inset-0 z-40" aria-hidden="true" />}
       <aside
         ref={root}
-        aria-label="浏览器助手"
+        data-testid={testId}
+        data-echo-agent-ignore="true"
+        aria-label={label}
         data-presentation={narrow ? "sheet" : floating ? "floating" : "docked"}
         data-expanded={!collapsed}
         className={cn(
@@ -362,7 +383,7 @@ export function AssistantSurface({
             ) : (
               <MessageSquare className="size-4 text-muted-foreground" />
             )}
-            <span className="flex-1 text-sm font-medium">浏览器助手</span>
+            <span className="flex-1 text-sm font-medium">{label}</span>
             {!narrow && (
               <button
                 type="button"
@@ -442,10 +463,11 @@ export function AssistantSurface({
           </button>
         )}
       </aside>
-      {!open && activated && (
+      {!open && activated && !hideRestoreButton && (
         <button
           ref={restoreButton}
           type="button"
+          data-echo-agent-ignore="true"
           aria-label="恢复浏览器聊天"
           onClick={() => onOpenChange(true)}
           className="absolute bottom-4 right-4 z-40 flex h-11 items-center gap-2 rounded-full border border-border-default bg-background px-4 text-sm text-foreground shadow-[var(--shadow-floating)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"

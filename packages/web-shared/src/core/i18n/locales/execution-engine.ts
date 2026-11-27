@@ -34,8 +34,12 @@ export interface ExecutionEngineCopy {
   codebuddyDescription: string;
   codebuddyCheckSetup: string;
   codebuddyModelUnavailable: string;
+  antigravityDescription: string;
+  antigravityCheckSetup: string;
+  antigravityModelUnavailable: string;
   dshDescription: string;
   dshCheckSetup: string;
+  dshModelUnavailable: string;
   geminiDescription: string;
   geminiCheckSetup: string;
   codexDescription: string;
@@ -59,9 +63,17 @@ const zhCN: ExecutionEngineCopy = {
   codebuddyDescription:
     "使用 CodeBuddy 中国站官方账号与积分，工具与审批由 Echo 管理。",
   codebuddyCheckSetup: "请先在终端安装 CodeBuddy CLI 并登录。",
+  antigravityDescription:
+    "使用 Google Antigravity CLI (agy) 调用 Gemini 4 / 3.8 模型，工具与审批由 Echo 管理。",
+  antigravityCheckSetup:
+    "请先安装 Antigravity CLI（agy），并在终端运行 agy 完成登录。",
+  antigravityModelUnavailable:
+    "当前 Antigravity 模型不可用，请重新选择或切换默认模型",
   dshDescription:
-    "使用 DeepSeek Harness CLI 执行代码任务，工具与审批由 Echo 管理（默认 strict 安全配置）。",
-  dshCheckSetup: "请先安装 DeepSeek Harness (dsh) CLI 并配置模型凭证。",
+    "使用 DeepSeek 官方 Harness (dsh) ACP 内核运行 DeepSeek 模型，工具与审批由 Echo 管理。",
+  dshCheckSetup:
+    "请先在 HUB 安装 DeepSeek Harness (dsh)，并在设置中配置 API Key 或完成登录。",
+  dshModelUnavailable: "当前 DeepSeek Harness 模型不可用，请重新选择模型",
   geminiDescription:
     "使用 Google Gemini CLI 执行任务，工具与审批由 Echo 宿主统一管理。",
   geminiCheckSetup: "请先安装 Google Gemini CLI (@google/gemini-cli) 并完成登录。",
@@ -127,10 +139,18 @@ const enUS: ExecutionEngineCopy = {
     "Use the official CodeBuddy China account and credits with Echo tools and approvals.",
   codebuddyCheckSetup:
     "Install CodeBuddy CLI and sign in from a terminal first.",
+  antigravityDescription:
+    "Use Google Antigravity CLI (agy) with Gemini 4 / 3.8 models and Echo host approvals.",
+  antigravityCheckSetup:
+    "Install Antigravity CLI (agy) and run agy in a terminal to sign in first.",
+  antigravityModelUnavailable:
+    "Unavailable in this configuration; choose another Antigravity model",
   dshDescription:
-    "Run code tasks with DeepSeek Harness CLI; Echo manages tools and approvals (strict profile by default).",
+    "Use official DeepSeek Harness (dsh) over ACP with Echo host tools and approvals.",
   dshCheckSetup:
-    "Install DeepSeek Harness (dsh) CLI and configure model credentials first.",
+    "Install DeepSeek Harness (dsh) in HUB and configure an API key or sign in under Settings.",
+  dshModelUnavailable:
+    "Unavailable in this configuration; choose another DeepSeek Harness model",
   geminiDescription:
     "Run tasks with Google Gemini CLI while Echo manages tools and approvals.",
   geminiCheckSetup:
@@ -204,10 +224,18 @@ const jaJP: ExecutionEngineCopy = {
     "CodeBuddy 中国版の公式アカウントとクレジットを使用し、ツールと承認は Echo が管理します。",
   codebuddyCheckSetup:
     "CodeBuddy CLI をインストールし、ターミナルでログインしてください。",
+  antigravityDescription:
+    "Google Antigravity CLI (agy) で Gemini 4 / 3.8 モデルを使用し、ツールと承認は Echo が管理します。",
+  antigravityCheckSetup:
+    "Antigravity CLI (agy) をインストールし、ターミナルで agy を実行してログインしてください。",
+  antigravityModelUnavailable:
+    "現在の設定では利用できません。Antigravity モデルを選び直してください",
   dshDescription:
-    "DeepSeek Harness CLI でコードタスクを実行し、ツールと承認は Echo が管理します（既定は strict プロファイル）。",
+    "DeepSeek 公式 Harness (dsh) を ACP 経由で実行し、ツールと承認は Echo が管理します。",
   dshCheckSetup:
-    "先に DeepSeek Harness (dsh) CLI をインストールし、モデル認証情報を設定してください。",
+    "HUB から DeepSeek Harness (dsh) をインストールし、設定で API キーまたはログインを設定してください。",
+  dshModelUnavailable:
+    "現在の設定では利用できません。DeepSeek Harness モデルを選び直してください",
   geminiDescription:
     "Google Gemini CLI でタスクを実行し、ツールと承認は Echo が管理します。",
   geminiCheckSetup:
@@ -280,10 +308,18 @@ const koKR: ExecutionEngineCopy = {
   codebuddyDescription:
     "CodeBuddy 중국 공식 계정과 크레딧을 사용하며 도구와 승인은 Echo에서 관리합니다.",
   codebuddyCheckSetup: "CodeBuddy CLI를 설치하고 터미널에서 로그인하세요.",
+  antigravityDescription:
+    "Google Antigravity CLI(agy)로 Gemini 4 / 3.8 모델을 사용하며 도구와 승인은 Echo에서 관리합니다.",
+  antigravityCheckSetup:
+    "Antigravity CLI(agy)를 설치하고 터미널에서 agy를 실행해 로그인하세요.",
+  antigravityModelUnavailable:
+    "현재 구성에서 사용할 수 없습니다. Antigravity 모델을 다시 선택하세요",
   dshDescription:
-    "DeepSeek Harness CLI로 코드 작업을 실행하며 도구와 승인은 Echo에서 관리합니다(기본 strict 프로필).",
+    "DeepSeek 공식 Harness(dsh)를 ACP로 실행하며 도구와 승인은 Echo에서 관리합니다.",
   dshCheckSetup:
-    "먼저 DeepSeek Harness (dsh) CLI를 설치하고 모델 자격 증명을 구성하세요.",
+    "HUB에서 DeepSeek Harness(dsh)를 설치하고 설정에서 API 키를 입력하거나 로그인하세요.",
+  dshModelUnavailable:
+    "현재 구성에서 사용할 수 없습니다. DeepSeek Harness 모델을 다시 선택하세요",
   geminiDescription:
     "Google Gemini CLI로 작업을 실행하며 도구와 승인은 Echo 호스트에서 관리합니다.",
   geminiCheckSetup:
@@ -368,6 +404,7 @@ export function engineSelectionFailureMessage(
   detail: string,
 ): string {
   if (engine === "codebuddy") return detail || copy.codebuddyCheckSetup;
+  if (engine === "antigravity") return detail || copy.antigravityCheckSetup;
   if (engine === "dsh") return detail || copy.dshCheckSetup;
   if (engine === "gemini") return detail || copy.geminiCheckSetup;
   if (engine === "opencode") {

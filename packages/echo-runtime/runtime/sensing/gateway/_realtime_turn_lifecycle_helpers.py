@@ -724,7 +724,7 @@ def _inject_cowork_turn_plan(
             "agent_id": agent_id,
             "display_name": display_names.get(agent_id, agent_id),
         }
-        if agent_id.startswith("a2a_"):
+        if agent_id.startswith(("a2a_", "bot_")):
             from runtime.sensing.gateway.remote_group_member import remote_profile
 
             profile.update(remote_profile(agent_id))

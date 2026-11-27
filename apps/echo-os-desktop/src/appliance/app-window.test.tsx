@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AppWindow } from "./app-window";
+import { AppWindow, computeWindowPresetGeometry } from "./app-window";
 
 const ORIGINAL_VIEWPORT = {
   width: window.innerWidth,
@@ -233,7 +233,7 @@ describe("Echo OS desktop application window", () => {
     const width = Number.parseFloat(win.style.width);
     const height = Number.parseFloat(win.style.height);
     expect(left + width).toBeLessThanOrEqual(1024 - 6);
-    expect(top + height).toBeLessThanOrEqual(700 - 83);
+    expect(top + height).toBeLessThanOrEqual(700 - 16);
     expect(top).toBeGreaterThanOrEqual(31);
     expect(onGeometryChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ maximized: false, w: width, h: height }),
@@ -457,5 +457,13 @@ describe("Echo OS desktop application window", () => {
 
     fireEvent.pointerUp(window);
     vi.unstubAllGlobals();
+  });
+
+  it("reclaims vertical office height down to the auto-hide Dock clearance", () => {
+    setViewport(1440, 900);
+    const maxGeom = computeWindowPresetGeometry("maximize");
+    const leftGeom = computeWindowPresetGeometry("left");
+    expect(maxGeom.h).toBeGreaterThanOrEqual(840);
+    expect(leftGeom.h).toEqual(maxGeom.h);
   });
 });

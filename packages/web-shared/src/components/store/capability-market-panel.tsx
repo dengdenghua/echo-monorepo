@@ -30,7 +30,7 @@ import {
   uninstallCapability,
   type CapabilityInfo,
   type CapabilityInstallPlan,
-  type CapabilitySource,
+  type CapabilitySourceFilter,
 } from "@/core/agents/agent-world-api";
 import { ACCOUNT_FREE_TOKEN, getToken } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -78,7 +78,7 @@ export interface CapabilityMarketPanelProps {
   /** 是否显示原有类型、搜索和刷新工具栏。 */
   showToolbar?: boolean;
   /** 只展示指定来源；Codex 插件与连接器仍复用同一套生命周期。 */
-  source?: CapabilitySource | "";
+  source?: CapabilitySourceFilter;
   /** 使用接近 Codex 桌面端插件目录的紧凑双列列表。 */
   compact?: boolean;
   /** Exact role requirements, including manual-token connectors. No fuzzy replacements. */

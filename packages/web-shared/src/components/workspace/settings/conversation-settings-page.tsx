@@ -8,6 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useLocalSettings } from "@/core/settings";
 
 function SettingRow({
@@ -35,7 +36,7 @@ function SettingRow({
 export default function ConversationSettingsPage() {
   const { t, locale } = useI18n();
   const [settings, setSetting] = useLocalSettings();
-  const zh = locale.toLowerCase().startsWith("zh");
+  const copy = settingsPagesCopy(locale).conversation;
 
   return (
     <div className="space-y-6">
@@ -48,21 +49,15 @@ export default function ConversationSettingsPage() {
             {t.settings.sections.conversation}
           </h2>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-            {zh
-              ? "控制对话里展示多少执行过程，以及聊天文字的阅读尺寸。三档细节只改变呈现，不改变 Agent 的实际执行。"
-              : "Choose how much execution detail appears in conversations and the reading size of chat text. Detail levels change presentation, not agent behavior."}
+            {copy.description}
           </p>
         </div>
       </header>
 
       <div className="divide-y rounded-xl border border-border-default bg-card/35">
         <SettingRow
-          title={zh ? "发送快捷键" : "Send shortcut"}
-          description={
-            zh
-              ? "Shift + Enter 始终换行；也可选择 Ctrl / ⌘ + Enter 发送。"
-              : "Shift + Enter always inserts a newline."
-          }
+          title={copy.sendShortcutTitle}
+          description={copy.sendShortcutDescription}
         >
           <Select
             value={settings.display.send_shortcut ?? "enter"}
@@ -72,7 +67,7 @@ export default function ConversationSettingsPage() {
             }}
           >
             <SelectTrigger
-              aria-label={zh ? "发送快捷键" : "Send shortcut"}
+              aria-label={copy.sendShortcutTitle}
               className="w-full sm:w-[220px]"
             >
               <SelectValue />

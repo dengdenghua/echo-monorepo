@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getBackendBaseURL } from "@/core/config";
+import { apiGet } from "@/core/api/request";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -26,21 +26,6 @@ type IntelligenceReport = {
 
 const historyKey = ["intelligence", "history"] as const;
 const EMPTY_REPORTS: IntelligenceReport[] = [];
-
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getBackendBaseURL()}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Request failed: ${res.status}`);
-  }
-  return (await res.json()) as T;
-}
 
 function stripMarkdownBold(text: string): string {
   return text.replace(/\*\*(.*?)\*\*/g, "$1");
@@ -245,9 +230,10 @@ export function AutomationHistoryTab({
   const reportsQuery = useQuery({
     queryKey: historyKey,
     queryFn: async () => {
-      const data = await apiFetch<{ reports?: IntelligenceReport[] }>(
-        "/api/intelligence/reports",
-      );
+      const data = (await apiGet("/api/intelligence/reports", {
+        credentials: "include",
+        errorMessage: (f) => `Request failed: ${f.status}`,
+      })) as { reports?: IntelligenceReport[] };
       return data.reports ?? [];
     },
   });

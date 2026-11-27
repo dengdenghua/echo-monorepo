@@ -26,8 +26,17 @@ interface InstalledSkillsSnapshot {
   local: UnifiedAsset[];
 }
 
-export function useCloudSkillsCatalog(searchQuery: string) {
+interface CloudSkillsCatalogPayload {
+  items: CloudSkillItem[];
+  curatedHiddenSkills: string[];
+}
+
+export function useCloudSkillsCatalog(
+  searchQuery: string,
+  options: { includeExternal?: boolean } = {},
+) {
   const queryClient = useQueryClient();
+  const includeExternal = options.includeExternal ?? false;
   const trimmed = searchQuery.trim();
   const [debouncedQuery, setDebouncedQuery] = useState(trimmed);
 
@@ -40,13 +49,19 @@ export function useCloudSkillsCatalog(searchQuery: string) {
     return () => window.clearTimeout(timer);
   }, [trimmed]);
 
-  const cloudQuery = useQuery<CloudSkillItem[]>({
-    queryKey: CLOUD_SKILLS_QUERY_KEY,
+  const cloudQuery = useQuery<CloudSkillsCatalogPayload>({
+    queryKey: [...CLOUD_SKILLS_QUERY_KEY, includeExternal ? "all" : "echo"],
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
-      const result = await fetchCloudSkills({ limit: 500 });
-      return result?.items ?? [];
+      const result = await fetchCloudSkills({
+        source: includeExternal ? undefined : "echo",
+        limit: 500,
+      });
+      return {
+        items: result?.items ?? [],
+        curatedHiddenSkills: result?.meta?.curated_hidden_skills ?? [],
+      };
     },
   });
 
@@ -90,6 +105,7 @@ export function useCloudSkillsCatalog(searchQuery: string) {
     sources: NonNullable<CloudSkillsResponse["meta"]>["sources"];
   }>({
     queryKey: ["hub", "external-skills", debouncedQuery],
+    enabled: includeExternal,
     staleTime: 30_000,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -151,10 +167,12 @@ export function useCloudSkillsCatalog(searchQuery: string) {
   );
 
   return {
-    cloudSkills: cloudQuery.data ?? [],
-    externalSkills: externalQuery.data?.items ?? [],
-    externalLoading: externalQuery.isPending || externalQuery.isFetching,
-    sourceStates: externalQuery.data?.sources ?? [],
+    cloudSkills: cloudQuery.data?.items ?? [],
+    curatedHiddenSkills: cloudQuery.data?.curatedHiddenSkills ?? [],
+    externalSkills: includeExternal ? (externalQuery.data?.items ?? []) : [],
+    externalLoading:
+      includeExternal && (externalQuery.isPending || externalQuery.isFetching),
+    sourceStates: includeExternal ? (externalQuery.data?.sources ?? []) : [],
     localSkills: installedQuery.data?.local ?? [],
     installedNames,
     skillStates: installedQuery.data?.states ?? {},

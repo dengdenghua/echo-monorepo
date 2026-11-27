@@ -351,6 +351,12 @@ export default function AutomationSettingsPage() {
 function LocalToolsSection() {
   const { t } = useI18n();
   const navigate = useNavigate();
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.echoBrand === "ECHO OS"
+  ) {
+    return null;
+  }
   const openTool = (path: string) => {
     window.dispatchEvent(new Event("echo:close-settings"));
     void navigate(path);

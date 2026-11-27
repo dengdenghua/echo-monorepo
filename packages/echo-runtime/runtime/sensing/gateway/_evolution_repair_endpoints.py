@@ -193,7 +193,7 @@ def _register_verifier_routes(router: APIRouter) -> None:
         limit: int = Query(default=1000, ge=1, le=5000),
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.repair_route_quality import (
+            from runtime.safety.evolution.certifications.repair_route_quality import (
                 compute_repair_route_quality,
             )
 
@@ -206,7 +206,7 @@ def _register_verifier_routes(router: APIRouter) -> None:
         body: RepairRoutePromotionQueueBody | None = None,
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.repair_route_quality import (
+            from runtime.safety.evolution.certifications.repair_route_quality import (
                 queue_repair_route_promotion_candidates,
             )
 

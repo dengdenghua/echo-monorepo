@@ -27,6 +27,7 @@ from .team_rooms_models import (
     CreateTeamInviteRequest,
     JoinInviteRequest,
     RejectTeamJoinRequest,
+    TeamMemberWire,
     TeamParticipantWire,
     TeamRoomWire,
     UpdateTeamJoinPolicyRequest,
@@ -144,6 +145,126 @@ def _create_invite_response(
     }
 
 
+def _sanitize_brought_agents(
+    existing_members: list[TeamMemberWire],
+    requested: list[TeamMemberWire],
+    *,
+    brought_by: str,
+) -> list[TeamMemberWire]:
+    existing_names = {m.name for m in existing_members}
+    added: list[TeamMemberWire] = []
+    for item in requested[:5]:
+        name = str(item.name or "").strip()
+        if (
+            not name
+            or len(name) > 80
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+            or name in existing_names
+        ):
+            continue
+        existing_names.add(name)
+        added.append(item.model_copy(update={"name": name, "brought_by": brought_by}))
+    return added
+
+
+def _enroll_brought_agents(
+    group_store_or_getter: Any,
+    thread_id: str | None,
+    *,
+    actor: str,
+    agent_names: list[str],
+) -> None:
+    if not thread_id or not agent_names:
+        return
+    resolved_store = (
+        group_store_or_getter() if callable(group_store_or_getter) else group_store_or_getter
+    )
+    if resolved_store is None or not hasattr(resolved_store, "ensure_member"):
+        return
+    from runtime.memory.cowork.group import ContextGrant, MemberEvent
+
+    for name in agent_names:
+        try:
+            resolved_store.ensure_member(
+                thread_id,
+                MemberEvent(
+                    action="invite",
+                    actor=actor,
+                    target_id=name,
+                    target_kind="agent",
+                    role="participant",
+                    grant=ContextGrant(scope="from_join"),
+                ),
+            )
+        except ValueError:
+            continue
+
+
+def _apply_participant_join(
+    latest_team: TeamRoomWire,
+    *,
+    participant: TeamParticipantWire,
+    bring_agents: list[TeamMemberWire] | None,
+    now: str,
+) -> tuple[TeamRoomWire, list[str]]:
+    added = (
+        _sanitize_brought_agents(latest_team.members, bring_agents, brought_by=participant.id)
+        if participant.role == "member" and bring_agents
+        else []
+    )
+    updated = latest_team.model_copy(
+        update={
+            "participants": [*latest_team.participants, participant],
+            "members": [*latest_team.members, *added],
+            "updated_at": now,
+        }
+    )
+    return updated, [member.name for member in added]
+
+
+def _apply_pending_join_response(
+    *,
+    store: TeamInvitationStore,
+    token: str,
+    tenant_id: str,
+    room_id: str,
+    actor_id: str,
+    display_name: str,
+    join_policy: str,
+    current_team: TeamRoomWire,
+    response: Response,
+) -> dict[str, Any]:
+    try:
+        _invite, application, created = store.create_join_request(
+            token,
+            tenant_id=tenant_id,
+            room_id=room_id,
+            actor_id=actor_id,
+            display_name=display_name,
+        )
+    except (InvitationError, ValueError) as exc:
+        raise _request_failure(exc) from exc
+    outcome = "pending_approval" if application["status"] == "pending" else application["status"]
+    if application["status"] == "pending":
+        response.status_code = 202
+    return {
+        "ok": True,
+        "created": created,
+        "outcome": outcome,
+        "join_policy": join_policy,
+        "join_request": _join_request_payload(application, admin=False),
+        "team": {
+            "id": current_team.id,
+            "name": current_team.name,
+            "member_count": len(current_team.members),
+            "participant_count": len(
+                [p for p in current_team.participants if p.status != "removed"]
+            ),
+        },
+        "thread_id": None,
+    }
+
+
 def register_team_invitation_routes(
     *,
     router: Any,
@@ -160,6 +281,7 @@ def register_team_invitation_routes(
     join_policy_for: Callable[[TeamRoomWire], str],
     project_id_for: Callable[[TeamRoomWire], str | None],
     refresh_rooms: Callable[[], None],
+    group_store: Any = None,
 ) -> None:
     """Attach create/list/revoke/preview/join routes to a Team Room router."""
 
@@ -567,6 +689,7 @@ def register_team_invitation_routes(
                     "participant": existing_actor.model_dump(),
                     "invite": _preview_invite_payload(invitation),
                     "thread_id": current_team.thread_id,
+                    "brought_agents": [],
                 }
 
             display_name = (body.display_name or actor or "Guest").strip() or "Guest"
@@ -574,47 +697,28 @@ def register_team_invitation_routes(
             if join_policy == "apply_then_join":
                 if not actor and require_auth:
                     raise HTTPException(401, "authentication required")
-                try:
-                    _invite, application, created = store.create_join_request(
-                        token,
-                        tenant_id=tenant_id,
-                        room_id=room_id,
-                        actor_id=actor or participant_id,
-                        display_name=display_name,
-                    )
-                except (InvitationError, ValueError) as exc:
-                    raise _request_failure(exc) from exc
-                outcome = (
-                    "pending_approval"
-                    if application["status"] == "pending"
-                    else application["status"]
+                return _apply_pending_join_response(
+                    store=store,
+                    token=token,
+                    tenant_id=tenant_id,
+                    room_id=room_id,
+                    actor_id=actor or participant_id,
+                    display_name=display_name,
+                    join_policy=join_policy,
+                    current_team=current_team,
+                    response=response,
                 )
-                if application["status"] == "pending":
-                    response.status_code = 202
-                return {
-                    "ok": True,
-                    "created": created,
-                    "outcome": outcome,
-                    "join_policy": join_policy,
-                    "join_request": _join_request_payload(application, admin=False),
-                    "team": {
-                        "id": current_team.id,
-                        "name": current_team.name,
-                        "member_count": len(current_team.members),
-                        "participant_count": len(
-                            [p for p in current_team.participants if p.status != "removed"]
-                        ),
-                    },
-                    "thread_id": None,
-                }
 
             if not has_reservation:
                 invitation = _usable_invitation(store, token, tenant_id)
             before_team = current_team
 
+            brought_agent_names: list[str] = []
+
             def _apply_membership(
                 consumed: dict[str, Any],
             ) -> tuple[TeamRoomWire, TeamParticipantWire]:
+                nonlocal brought_agent_names
                 latest_team = teams.get(room_id) or before_team
                 reserved_participant_id = str(consumed["reservation_participant_id"])
                 current_participant = next(
@@ -653,11 +757,11 @@ def register_team_invitation_routes(
                     joined_at=now,
                     last_seen_at=now,
                 )
-                updated_team = latest_team.model_copy(
-                    update={
-                        "participants": [*latest_team.participants, participant],
-                        "updated_at": now,
-                    }
+                updated_team, brought_agent_names = _apply_participant_join(
+                    latest_team,
+                    participant=participant,
+                    bring_agents=body.bring_agents,
+                    now=now,
                 )
                 teams[room_id] = updated_team
                 try:
@@ -699,6 +803,12 @@ def register_team_invitation_routes(
                     raise HTTPException(409, "joined membership is no longer active")
             else:
                 updated_team, participant = result
+            _enroll_brought_agents(
+                group_store,
+                updated_team.thread_id,
+                actor=actor or participant.id,
+                agent_names=brought_agent_names,
+            )
             return {
                 "outcome": "joined",
                 "join_policy": join_policy,
@@ -706,6 +816,7 @@ def register_team_invitation_routes(
                 "participant": participant.model_dump(),
                 "invite": _preview_invite_payload(consumed),
                 "thread_id": updated_team.thread_id,
+                "brought_agents": brought_agent_names,
             }
 
     @router.get("/api/team-invites/{token}/join-request")

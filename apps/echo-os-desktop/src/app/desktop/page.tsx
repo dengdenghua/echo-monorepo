@@ -4,17 +4,26 @@ import {
 } from "@/appliance/desktop-start-guide";
 import { AppOpenChoice } from "@/appliance/app-open-choice";
 import { useDesktopWorkspaces } from "@/appliance/use-desktop-workspaces";
+import {
+  loadPersistedOpenWindows,
+  persistOpenWindows,
+  type PersistedDesktopWindowRef,
+  type WindowGeometry,
+} from "@/appliance/use-desktop-windows";
+import { getDesktopWorkAreaSync } from "@/appliance/desktop-screen-bounds";
 import { useDesktopWorkspaceRequest } from "@/appliance/use-desktop-workspace-request";
 import { useDesktopBrowserRequest } from "@/appliance/use-desktop-browser-request";
 import { BROWSER_OPEN_URL_REQUEST_EVENT } from "@/components/browser/browser-store";
 import type { BrowserSearchRequest } from "@/app/browser/page";
 import { useDesktopAction } from "@/appliance/use-desktop-action";
 import { revealFileRequest } from "@/appliance/desktop-actions";
-import { desktopAgentDraft } from "@/appliance/desktop-agent-context";
+import { DesktopSystemAppContent } from "@/appliance/desktop-system-app-content";
+import { chooseShellMode } from "@/core/router/shell-mode";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import {
   findWorkbenchApp,
   isLocalDatabaseRoute,
+  supportsPresentation,
   workbenchRoutePath,
 } from "@/core/workbench/apps";
 import { workbenchRoute } from "@/core/router/desktop-workspace-route";
@@ -25,13 +34,14 @@ import { AiNetworkPulse } from "@/appliance/ai-network-pulse";
 import {
   DEFAULT_INTENT_SUGGESTIONS,
   IntentDesktopSurface,
-  OPEN_ROOMS,
   persistDesktopMode,
   readPersistedDesktopMode,
   type DesktopMode,
   type IntentSuggestion,
-  type OpenRoomType,
 } from "@/appliance/intent-desktop-surface";
+import type { InstantDesktopAction } from "@/appliance/intent-actions";
+import { resolveEchoEntityIcon } from "@/core/icons/echo-entity-icon";
+import { useAmbientSuggestions } from "@/hooks/use-ambient-suggestions";
 import { LocalDatabaseApp } from "@/appliance/local-database-app";
 import {
   useCallback,
@@ -42,10 +52,8 @@ import {
   useState,
   lazy,
   Suspense,
-  type ReactNode,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-const BrowserPage = lazy(() => import("@/app/browser/page"));
 import {
   AppWindowIcon,
   ArchiveIcon,
@@ -62,18 +70,19 @@ import {
   ListChecksIcon,
   ShieldCheckIcon,
   MonitorIcon,
+  PictureInPicture2Icon,
   RotateCcwIcon,
   SearchIcon,
   SettingsIcon,
   ShoppingBagIcon,
   SmartphoneIcon,
   TerminalSquareIcon,
+  TvIcon,
   XIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { OrganizerResult, useDesktopOrganizer } from "./organizer-result";
-import { DecisionInbox } from "@/appliance/decision-inbox";
 import {
   APPROVAL_SESSION_CHANGED,
   APPROVAL_SESSION_CHANGED_AFTER_SUBMIT,
@@ -88,8 +97,43 @@ import {
   pendingApprovalCount,
   type ApprovalConsent,
 } from "@/appliance/task-approval-consent";
-import { TaskApprovalDialog } from "@/appliance/task-approval-dialog";
-import { AmbientMemorySentinelSheet } from "@/appliance/ambient-memory-sentinel-sheet";
+const TaskApprovalDialog = lazy(() =>
+  import("@/appliance/task-approval-dialog").then((m) => ({
+    default: m.TaskApprovalDialog,
+  })),
+);
+const DesktopOperatorPip = lazy(() =>
+  import("@/appliance/desktop-operator-pip").then((m) => ({
+    default: m.DesktopOperatorPip,
+  })),
+);
+import {
+  formatAutomationBindingLabel,
+  type DesktopAutomationBinding,
+} from "@/appliance/desktop-automation-target-picker";
+import {
+  loadAutomationTarget,
+  saveAutomationTarget,
+} from "@/core/automation/target";
+const AmbientMemorySentinelSheet = lazy(() =>
+  import("@/appliance/ambient-memory-sentinel-sheet").then((m) => ({
+    default: m.AmbientMemorySentinelSheet,
+  })),
+);
+const EphemeralResultSurface = lazy(() =>
+  import("@/appliance/ephemeral-result-surface").then((m) => ({
+    default: m.EphemeralResultSurface,
+  })),
+);
+const AutomationSetupDrawer = lazy(() =>
+  import("@/appliance/automation-setup-drawer").then((m) => ({
+    default: m.AutomationSetupDrawer,
+  })),
+);
+import { parseEphemeralResult } from "@/appliance/ephemeral-result-parser";
+import type { ProactiveWhisper } from "@/appliance/proactive-ambient-engine";
+import { useDesktopAuthSession } from "@/appliance/use-desktop-auth-session";
+import { useDesktopIntelligence } from "@/appliance/use-desktop-intelligence";
 import {
   fetchServiceHealth,
   type ServiceHealthStatus,
@@ -102,6 +146,10 @@ import {
   type CrossScreenHandoff,
 } from "@/core/ambient";
 import { currentActorId } from "@/core/auth/api";
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "@/core/auth/scoped-storage";
 import { queueComposerFiles } from "@/core/composer-file-inbox";
 import { queueComposerImageEntry } from "@/core/composer-image-inbox";
 import { loadMCPConfig } from "@/core/mcp/api";
@@ -147,54 +195,57 @@ import {
   useNativeApps,
 } from "@/appliance/apps-native";
 import {
-  ApplianceAuthStatusError,
-  fetchApplianceAuthStatus,
   hasDeviceOperatorAccess,
   type ApplianceAuthStatus,
 } from "@/appliance/auth";
 import { requestHighRiskApproval } from "@/appliance/approval";
-import { agentAssetManagementRoute } from "@/appliance/agent-assets";
 import { useAgentDesktopHealth } from "@/appliance/agent-health";
-import {
-  AccountSecurityPanel,
-  type AccountSecuritySection,
-} from "@/appliance/account-security-panel";
+import type { AccountSecuritySection } from "@/appliance/account-security-panel";
 import type { OsAgentSettingsSection } from "@/components/workspace/settings/system-agent-settings-content";
 import { normalizeSettingsSection } from "@/components/workspace/settings/settings-sections";
 import { ApplianceLogin, ApplianceSessionGate } from "@/appliance/login";
-import { FileManager } from "@/appliance/file-manager";
 import { listTrash, type TrashEntry } from "@/appliance/files";
 import { MacDockTrash } from "@/appliance/mac-dock-trash";
 import { EchoMark } from "@/components/brand/echo-mark";
 import { HighRiskApprovalDialog } from "@/appliance/high-risk-approval-dialog";
-import { HubPanel } from "@/appliance/hub-panel";
 import type { HubApp } from "@/appliance/hub";
 import { OPEN_ECHO_HUB_EVENT } from "@/core/apps/app-presentation";
-import { PhotosPanel } from "@/appliance/photos-panel";
-import { StorageCenterPanel } from "@/appliance/storage-center-panel";
-import { DeviceLinkPanel } from "@/appliance/device-link-panel";
 import { resolveSystemSettingsSurface } from "@/appliance/system-settings-surface";
-import { TaskSpacePanel } from "@/appliance/task-space-panel";
-import { ActivityMonitorPanel } from "@/appliance/activity-monitor-panel";
 import { useAgents } from "@/core/agents/hooks";
+import { canonicalAgentId } from "@/core/agents/aliases";
+import { WHITE_GHOST_AGENT_ORDER } from "@/core/agents/persona-policy";
 import {
   decideEchoTaskApproval,
   startEchoTask,
   useEchoTaskProjection,
   type EchoTaskProjection,
 } from "@/appliance/task-space";
+import { taskStatusView } from "@/appliance/task-presentation";
 import { DockTaskRail } from "@/appliance/dock-task-rail";
 import {
   SystemAppWindowProvider,
   systemAppForWindow,
+  systemAppWindow,
   useSystemAppWindow,
   type SystemAppId,
 } from "@/appliance/system-app-window";
-import { AppWindow } from "@/appliance/app-window";
+import {
+  AppWindow,
+  computeWindowPresetGeometry,
+  dispatchWindowTile,
+} from "@/appliance/app-window";
+import {
+  WindowSwitcherHud,
+  type WindowSwitcherItem,
+} from "@/appliance/window-switcher-hud";
 import {
   loadAgentWorkspaceConfig,
+  RELAY_CONTEXT_TO_WORKBENCH_EVENT,
   resolveAgentAppUrl,
+  type RelayContextToWorkbenchPayload,
 } from "@/appliance/agent-workspace";
+import { desktopAgentDraft } from "@/appliance/desktop-agent-context";
+import { eventBus } from "@/core/events";
 import {
   MAC_SYSTEM_APPS,
   MacAboutDialog,
@@ -210,9 +261,18 @@ import {
   MacSystemActionDialog,
   MacWorkspaceDropdown,
   type MacShellApp,
+  type MacSpotlightAgentItem,
+  type MacSpotlightCommandItem,
+  type MacSpotlightTaskItem,
+  type MacSpotlightWindowItem,
+  type OfficeLayoutPreset,
 } from "@/appliance/macos-shell";
 import type { LinkedDevice } from "@/appliance/device-link";
-import { PhoneMirrorApp } from "@/appliance/phone-mirror-app";
+const PhoneMirrorApp = lazy(() =>
+  import("@/appliance/phone-mirror-app").then((m) => ({
+    default: m.PhoneMirrorApp,
+  })),
+);
 import { MissionControl } from "@/appliance/mission-control";
 import { playSystemSound } from "@/appliance/desktop-audio-feedback";
 
@@ -233,7 +293,7 @@ type DesktopCategory = {
   label: string;
 };
 
-const DESKTOP_APPS: DesktopApp[] = [
+export const DESKTOP_APPS: DesktopApp[] = [
   {
     name: "工作台",
     subtitle: "对话、编程、项目",
@@ -241,6 +301,7 @@ const DESKTOP_APPS: DesktopApp[] = [
     icon: MonitorIcon,
     color: "linear-gradient(145deg, #141820, #020409)",
     windowed: true,
+    dock: true,
   },
   {
     name: "AI 浏览器",
@@ -259,26 +320,11 @@ const DESKTOP_APPS: DesktopApp[] = [
     dock: true,
   },
   {
-    name: "存储中心",
-    subtitle: "容量、磁盘与共享",
-    route: "/storage-center",
-    icon: HardDriveIcon,
-    color: "linear-gradient(150deg, #38bdf8 0%, #0284c7 50%, #0369a1 100%)",
-  },
-  {
-    name: "设备连接",
-    subtitle: "手机、终端与远程访问",
-    route: "/device-link",
-    icon: SmartphoneIcon,
-    color: "linear-gradient(145deg, #7f9cff, #4455d8)",
-  },
-  {
-    name: "手机镜像",
-    subtitle: "多屏协同与手机投屏",
-    route: "/phone-mirror",
-    icon: SmartphoneIcon,
-    color: "linear-gradient(150deg, #6fe3f0 0%, #08788a 60%, #043c45 100%)",
-    dock: true,
+    name: "娱乐模式",
+    subtitle: "客厅影视库与大屏控制",
+    route: "/tv",
+    icon: TvIcon,
+    color: "linear-gradient(145deg, #ff6272, #df1e3e)",
   },
   {
     name: "知识库",
@@ -286,6 +332,7 @@ const DESKTOP_APPS: DesktopApp[] = [
     route: "/workspace/knowledge",
     icon: FolderIcon,
     color: "linear-gradient(145deg, #ffd65d, #e58a18)",
+    windowed: true,
   },
   {
     name: "ECHO Hub",
@@ -293,6 +340,21 @@ const DESKTOP_APPS: DesktopApp[] = [
     route: "/hub",
     icon: ShoppingBagIcon,
     color: "linear-gradient(145deg, #72b9ff, #3158d8)",
+    dock: true,
+  },
+  {
+    name: "设备协同",
+    subtitle: "手机镜像、配对与远程访问",
+    route: "/device-link",
+    icon: SmartphoneIcon,
+    color: "linear-gradient(145deg, #7f9cff, #4455d8)",
+  },
+  {
+    name: "存储中心",
+    subtitle: "容量、磁盘与共享",
+    route: "/storage-center",
+    icon: HardDriveIcon,
+    color: "linear-gradient(150deg, #38bdf8 0%, #0284c7 50%, #0369a1 100%)",
   },
   {
     name: "终端日志",
@@ -318,20 +380,55 @@ const DESKTOP_WORKBENCH_APP = DESKTOP_APPS.find(
 const ECHO_APP_STORE_ID = "echo-app-store";
 
 /** Essential human anchors that permanently stay on the ambient Dock. */
-const CORE_DOCK_APP_ROUTES = new Set([
-  "/workspace/realtime/new",
-  "/browser",
-  "/photos",
-]);
+export const CORE_DOCK_APP_ROUTES = new Set(
+  DESKTOP_APPS.filter((app) => app.dock).map((app) => app.route),
+);
 
-// Agent 工作台在桌面上由左侧 Echo Agent 状态卡作为唯一主入口。
-// Dock placement is declared on each app entry so route aliases cannot drift.
-const OPERATOR_ONLY_APP_ROUTES = new Set([
+/** Device-operator-only administrative tools hidden from family member profiles. */
+export const OPERATOR_ONLY_APP_ROUTES = new Set([
   "/storage-center",
   "/device-link",
+  "/phone-mirror",
   "/workspace/observability",
-  "/workspace",
 ]);
+
+export function filterVisibleDesktopApps(
+  isDeviceOperator: boolean,
+  workbenchAvailability: ReadonlyMap<string, boolean> | null,
+): DesktopApp[] {
+  return [
+    ...DESKTOP_APPS,
+    ...availableDesktopWorkbenchApps(workbenchAvailability).map(
+      (app): DesktopApp => ({
+        name: app.name,
+        subtitle: app.description,
+        route: app.workspaceRoute,
+        icon: app.icon === "database" ? DatabaseIcon : AppWindowIcon,
+        color: "linear-gradient(145deg, #555d68, #1e232b)",
+        windowed: true,
+        dock: false,
+      }),
+    ),
+  ].filter(
+    (app) =>
+      isDeviceOperator ||
+      !OPERATOR_ONLY_APP_ROUTES.has(workbenchRoutePath(app.route)),
+  );
+}
+
+export function shouldShowDecisionInboxApp(
+  decidableApprovalCount: number,
+  decisionInboxOpen: boolean,
+): boolean {
+  return decidableApprovalCount > 0 || decisionInboxOpen;
+}
+
+export function shouldShowActivityMonitorApp(
+  hasNativeSystemInfo: boolean,
+  activityMonitorOpen: boolean,
+): boolean {
+  return hasNativeSystemInfo || activityMonitorOpen;
+}
 const DESKTOP_CATEGORIES: DesktopCategory[] = [
   { key: "all", label: "全部" },
   { key: "folder", label: "文件夹" },
@@ -481,20 +578,136 @@ function ApprovalCountBadge({ count }: { count: number }) {
   );
 }
 
-export default function DesktopShellPage() {
+export function buildOrderedDesktopShellApps({
+  desktopShellApps,
+  filesApp,
+  tasksApp,
+  decisionInboxApp,
+  activityMonitorApp,
+  showDecisionInbox,
+  showActivityMonitor,
+  containerApps = [],
+  nativeApps = [],
+}: {
+  desktopShellApps: readonly MacShellApp[];
+  filesApp: MacShellApp;
+  tasksApp: MacShellApp;
+  decisionInboxApp: MacShellApp;
+  activityMonitorApp: MacShellApp;
+  showDecisionInbox: boolean;
+  showActivityMonitor: boolean;
+  containerApps?: readonly MacShellApp[];
+  nativeApps?: readonly MacShellApp[];
+}): MacShellApp[] {
+  const byId = new Map(desktopShellApps.map((app) => [app.id, app]));
+  const pickDesktop = (route: string) => {
+    const item = byId.get(`echo:${route}`);
+    return item ? [item] : [];
+  };
+  const categorizedIds = new Set([
+    "echo:/workspace/realtime/new",
+    "echo:/browser",
+    "echo:/photos",
+    "echo:/tv",
+    "echo:/workspace/knowledge",
+    "echo:/hub",
+    "echo:/device-link",
+    "echo:/storage-center",
+    "echo:/workspace/observability",
+    "echo:/workspace",
+  ]);
+  const workbenchApps = desktopShellApps.filter(
+    (app) => !categorizedIds.has(app.id),
+  );
+  return [
+    ...pickDesktop("/workspace/realtime/new"),
+    ...pickDesktop("/browser"),
+    filesApp,
+    ...pickDesktop("/photos"),
+    ...pickDesktop("/tv"),
+    ...pickDesktop("/workspace/knowledge"),
+    ...pickDesktop("/hub"),
+    ...workbenchApps,
+    tasksApp,
+    ...(showDecisionInbox ? [decisionInboxApp] : []),
+    ...pickDesktop("/device-link"),
+    ...pickDesktop("/storage-center"),
+    ...pickDesktop("/workspace/observability"),
+    ...(showActivityMonitor ? [activityMonitorApp] : []),
+    ...pickDesktop("/workspace"),
+    ...containerApps,
+    ...nativeApps,
+  ];
+}
+
+export function shouldOpenDesktopAppDirectly(
+  route: string,
+  options?: { ask?: boolean },
+): boolean {
+  const registered = findWorkbenchApp(route);
+  if (!registered) return true;
+  return !options?.ask && supportsPresentation(registered, "standalone");
+}
+
+type AuthSnapshot = ReturnType<typeof useAuth>;
+
+interface AuthenticatedDesktopShellProps {
+  authStatus: AuthSnapshot["authStatus"];
+  authError: AuthSnapshot["authError"];
+  user: AuthSnapshot["user"];
+  isAuthenticated: AuthSnapshot["isAuthenticated"];
+  authLoading: AuthSnapshot["isLoading"];
+  logoutSession: AuthSnapshot["logout"];
+  applianceAuthRequired: boolean | null;
+  applianceRole: ApplianceAuthStatus["role"];
+  onSignedOut: () => void;
+}
+
+function DesktopLoginGate({ onSuccess }: { onSuccess: () => void }) {
+  const {
+    availableSystemActions,
+    pendingSystemAction,
+    systemActionBusy,
+    systemActionError,
+    requestSystemAction,
+    cancelSystemAction,
+    confirmSystemAction,
+    webSession,
+  } = useSystemControls();
+
+  return (
+    <>
+      <ApplianceLogin
+        onSuccess={onSuccess}
+        systemCapabilities={availableSystemActions}
+        onSystemAction={requestSystemAction}
+      />
+      <MacSystemActionDialog
+        action={pendingSystemAction}
+        busy={systemActionBusy}
+        error={systemActionError}
+        onCancel={cancelSystemAction}
+        onConfirm={() => void confirmSystemAction()}
+        webSession={webSession}
+      />
+    </>
+  );
+}
+
+function AuthenticatedDesktopShell({
+  authStatus,
+  authError,
+  user,
+  isAuthenticated,
+  authLoading,
+  logoutSession,
+  applianceAuthRequired,
+  applianceRole,
+  onSignedOut,
+}: AuthenticatedDesktopShellProps) {
   const navigate = useNavigate();
   const [desktopSearchParams] = useSearchParams();
   const isTvPreview = desktopSearchParams.get("tv_preview") === "1";
-  const {
-    authStatus,
-    authError,
-    user,
-    isAuthenticated,
-    isLoading: authLoading,
-    isBackendStarting,
-    retryAuth,
-    logout: logoutSession,
-  } = useAuth();
   const {
     spotlightOpen,
     launchpadOpen,
@@ -554,49 +767,19 @@ export default function DesktopShellPage() {
   const isElectronShell =
     typeof window !== "undefined" && !!window.echo?.isElectron;
 
-  // Appliance 单用户认证门:null=检测中,true=放行(无需认证或已登录),
-  // false=需登录。仅 NAS appliance 形态会要求认证(后端 ECHO_APPLIANCE=1)。
-  const [applianceAuthed, setApplianceAuthed] = useState<boolean | null>(null);
-  const [applianceAuthRequired, setApplianceAuthRequired] = useState<
-    boolean | null
-  >(null);
-  const [applianceRole, setApplianceRole] =
-    useState<ApplianceAuthStatus["role"]>(null);
-  const [applianceAuthError, setApplianceAuthError] = useState<Error | null>(
-    null,
-  );
-  const [applianceAuthProbe, setApplianceAuthProbe] = useState(0);
   const isDeviceOperator = hasDeviceOperatorAccess(
     applianceAuthRequired,
-    applianceAuthed,
+    true,
     applianceRole,
   );
-  // Inventory and roster wait for the device session (401 on the lock screen).
-  useWorkbenchAvailabilitySync(applianceAuthed === true);
+  // 挂载 AuthenticatedDesktopShell 时系统会话已通过校验。
+  useWorkbenchAvailabilitySync(true);
   const workbenchAvailability = useModuleAvailabilitySnapshot();
   const visibleDesktopApps = useMemo(
-    () =>
-      [
-        ...DESKTOP_APPS,
-        ...availableDesktopWorkbenchApps(workbenchAvailability).map(
-          (app): DesktopApp => ({
-            name: app.name,
-            subtitle: app.description,
-            route: app.workspaceRoute,
-            icon: app.icon === "database" ? DatabaseIcon : AppWindowIcon,
-            color: "linear-gradient(145deg, #555d68, #1e232b)",
-            windowed: true,
-            dock: app.dock,
-          }),
-        ),
-      ].filter(
-        (app) =>
-          isDeviceOperator ||
-          !OPERATOR_ONLY_APP_ROUTES.has(workbenchRoutePath(app.route)),
-      ),
+    () => filterVisibleDesktopApps(isDeviceOperator, workbenchAvailability),
     [isDeviceOperator, workbenchAvailability],
   );
-  const agentDesktopHealth = useAgentDesktopHealth(applianceAuthed === true);
+  const agentDesktopHealth = useAgentDesktopHealth(true);
   const {
     projection: taskProjection,
     loading: taskProjectionLoading,
@@ -606,35 +789,96 @@ export default function DesktopShellPage() {
     resumeExecution: resumeTaskProjection,
     decideApproval: decideTaskApproval,
     rerun: rerunTaskProjection,
-  } = useEchoTaskProjection(applianceAuthed === true);
+  } = useEchoTaskProjection(true);
   // 桌面意图面只用后端的 Agent 名册，不在前端预置 Agent。
   const { agents: agentRoster } = useAgents({
-    enabled: applianceAuthed === true,
+    enabled: true,
   });
-  const desktopAgents = useMemo(
-    () =>
-      agentRoster.map((agent) => ({
+  const desktopAgents = useMemo(() => {
+    const order = WHITE_GHOST_AGENT_ORDER as readonly string[];
+    return [...agentRoster]
+      .sort((a, b) => {
+        const ai = order.indexOf(canonicalAgentId(a.name));
+        const bi = order.indexOf(canonicalAgentId(b.name));
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      })
+      .map((agent) => ({
         id: agent.name,
         name: agent.display_name || agent.name,
         icon: agent.icon,
+        avatarUrl: agent.avatar_url ?? undefined,
         description: agent.description,
-      })),
-    [agentRoster],
-  );
+      }));
+  }, [agentRoster]);
   // 从桌面任务卡片打开任务空间时，要展开的那个任务。
   const [taskSpaceFocus, setTaskSpaceFocus] = useState<{
     taskId: string;
   } | null>(null);
   const actor = currentActorId();
+  const [desktopAutomationBinding, setDesktopAutomationBinding] =
+    useState<DesktopAutomationBinding>(() => {
+      const saved = loadAutomationTarget("new");
+      return saved ? { kind: "target", target: saved } : null;
+    });
+  const [operatorPipOpen, setOperatorPipOpen] = useState(false);
+  const [automationSetupOpen, setAutomationSetupOpen] = useState(false);
+  const [activeAutomationThreadId, setActiveAutomationThreadId] = useState<
+    string | null
+  >(null);
+  const handleAutomationBindingChange = useCallback(
+    (next: DesktopAutomationBinding) => {
+      setDesktopAutomationBinding(next);
+      saveAutomationTarget(
+        "new",
+        next?.kind === "target" ? next.target : null,
+      );
+    },
+    [],
+  );
   const [desktopMode, setDesktopMode] = useState<DesktopMode>(
     () => readPersistedDesktopMode() ?? "pure",
+  );
+  const [focusMode, setFocusMode] = useState<boolean>(
+    () =>
+      readActorScopedStorageValue("echo:desktop-focus-mode:v1", actor) ===
+      "true",
   );
   const desktopModeActorRef = useRef(actor);
   useEffect(() => {
     if (desktopModeActorRef.current === actor) return;
     desktopModeActorRef.current = actor;
     setDesktopMode(readPersistedDesktopMode() ?? "pure");
+    setFocusMode(
+      readActorScopedStorageValue("echo:desktop-focus-mode:v1", actor) ===
+        "true",
+    );
   }, [actor]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        actorScopedStorageKey("echo:desktop-focus-mode:v1", actor),
+        focusMode ? "true" : "false",
+      );
+    } catch {
+      // ignore storage quota / private mode failures
+    }
+    document.documentElement.dataset.echoFocusMode = focusMode ? "true" : "false";
+    return () => {
+      delete document.documentElement.dataset.echoFocusMode;
+    };
+  }, [actor, focusMode]);
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev;
+      toast.info(next ? "已开启专注办公模式" : "已退出专注办公模式", {
+        description: next
+          ? "已自动隐藏桌面图标、背景卡片与桌宠 (⌥⇧F)"
+          : "已恢复桌面图标与桌宠显示 (⌥⇧F)",
+      });
+      return next;
+    });
+  }, []);
   useEffect(() => {
     if (!taskProjection || readPersistedDesktopMode() !== null) return;
     if (
@@ -659,6 +903,132 @@ export default function DesktopShellPage() {
     openWorkspace,
     updateWindowGeometry,
   } = useDesktopWorkspaces(useCallback(() => setDesktopMode("workspace"), []));
+  const hasForegroundWindow = useMemo(
+    () => windows.some((win) => !minimized.has(win.id)),
+    [minimized, windows],
+  );
+  const ensureWorkbenchWindow = useCallback(
+    (geometry: WindowGeometry) => {
+      const existing = windows.find((entry) => Boolean(entry.workspaceRoute));
+      if (existing) {
+        focusWindow(existing.id);
+        updateWindowGeometry(existing.id, geometry);
+        return existing.id;
+      }
+      openWorkspace(taskWorkspaceRoute({}), {
+        title: "工作台",
+        geometry,
+      });
+      return null;
+    },
+    [focusWindow, openWorkspace, updateWindowGeometry, windows],
+  );
+  const applyOfficeLayoutPreset = useCallback(
+    (preset: OfficeLayoutPreset) => {
+      setDesktopMode("workspace");
+      if (preset === "coding") {
+        const leftGeom = computeWindowPresetGeometry("left");
+        const rightGeom = computeWindowPresetGeometry("right");
+        ensureWorkbenchWindow(leftGeom);
+        openWindow(systemAppWindow("browser"), rightGeom);
+        toast.info("已切换：编程双栏（工作台 + 浏览器）");
+        return;
+      }
+      if (preset === "research") {
+        const leftGeom = computeWindowPresetGeometry("left");
+        const rightGeom = computeWindowPresetGeometry("right");
+        ensureWorkbenchWindow(leftGeom);
+        openWindow(systemAppWindow("files"), rightGeom);
+        toast.info("已切换：调研双栏（工作台 + 文件）");
+        return;
+      }
+      setFocusMode(true);
+      const maxGeom = computeWindowPresetGeometry("maximize");
+      ensureWorkbenchWindow(maxGeom);
+      toast.info("已切换：极简专注（全屏工作台）");
+    },
+    [ensureWorkbenchWindow, openWindow],
+  );
+  const closeSystemAppRef = useRef<(app: SystemAppId) => void>(() => {});
+  const [switcherState, setSwitcherState] = useState<{
+    open: boolean;
+    items: WindowSwitcherItem[];
+    selectedIndex: number;
+  }>({
+    open: false,
+    items: [],
+    selectedIndex: 0,
+  });
+  const describeWindowSubtitle = useCallback(
+    (
+      win: (typeof windows)[number],
+      sys: ReturnType<typeof systemAppForWindow>,
+    ): string => {
+      if (win.workspaceRoute) {
+        if (win.workspaceRoute.startsWith("/workspace/realtime/new")) {
+          return "新对话 · AI 工作台";
+        }
+        if (win.workspaceRoute.startsWith("/workspace/realtime/")) {
+          return "进行中对话 · AI 工作台";
+        }
+        if (win.workspaceRoute.startsWith("/workspace/settings")) {
+          return "工作台设置";
+        }
+        return "AI 工作台";
+      }
+      if (sys === "browser") return "AI 浏览器";
+      if (sys === "files") return "文件管理器";
+      if (sys === "photos") return "本地照片";
+      if (sys === "settings") return "系统设置";
+      if (sys === "task-space") return "任务空间";
+      if (sys === "hub") return "应用中心";
+      if (sys === "storage-center") return "存储中心";
+      if (sys === "device-link") return "设备互联";
+      if (sys === "activity-monitor") return "活动监视器";
+      if (sys === "decision-inbox") return "审批收件箱";
+      if (/^https?:\/\//i.test(win.url)) {
+        try {
+          return new URL(win.url).hostname;
+        } catch {
+          return "网页应用";
+        }
+      }
+      return "应用窗口";
+    },
+    [],
+  );
+  const buildWindowSwitcherItems = useCallback((): WindowSwitcherItem[] => {
+    const byId = new Map(windows.map((entry) => [entry.id, entry]));
+    const orderedIds = [
+      ...[...windowStack].reverse().filter((id) => byId.has(id)),
+      ...windows
+        .map((entry) => entry.id)
+        .filter((id) => !windowStack.includes(id)),
+    ];
+    const visibleFirst = [
+      ...orderedIds.filter((id) => !minimized.has(id)),
+      ...orderedIds.filter((id) => minimized.has(id)),
+    ];
+    return visibleFirst.map((id) => {
+      const win = byId.get(id)!;
+      const sys = systemAppForWindow(win.id);
+      const kind: WindowSwitcherItem["kind"] = win.workspaceRoute
+        ? "workspace"
+        : sys === "browser"
+          ? "browser"
+          : sys === "files"
+            ? "files"
+            : "app";
+      return {
+        id: win.id,
+        title: win.title,
+        subtitle: describeWindowSubtitle(win, sys),
+        kind,
+        minimized: minimized.has(win.id),
+        active: focusedWin === win.id && !minimized.has(win.id),
+      };
+    });
+  }, [describeWindowSubtitle, focusedWin, minimized, windowStack, windows]);
 
   // 系统应用（文件、照片、Hub……）都是桌面窗口：开关读写的是窗口管理器，
   // 打开即创建或唤起窗口，关闭即关窗，不再是互斥的全屏面板。
@@ -789,11 +1159,9 @@ export default function DesktopShellPage() {
     } else {
       delete nav.dataset.dockRevealed;
     }
-  }, [applianceAuthed, authLoading, dockRevealed]);
+  }, [authLoading, dockRevealed]);
 
-  const { status: deviceDirectoryStatus } = useDeviceDirectory(
-    applianceAuthed === true && isDeviceOperator,
-  );
+  const { status: deviceDirectoryStatus } = useDeviceDirectory(isDeviceOperator);
   const linkedDevices = useMemo(
     () => deviceDirectoryStatus?.devices ?? [],
     [deviceDirectoryStatus],
@@ -809,7 +1177,7 @@ export default function DesktopShellPage() {
   const [serviceHealth, setServiceHealth] =
     useState<ServiceHealthStatus | null>(null);
   useEffect(() => {
-    if (applianceAuthed !== true || !isDeviceOperator) {
+    if (!isDeviceOperator) {
       setServiceHealth(null);
       return;
     }
@@ -829,14 +1197,10 @@ export default function DesktopShellPage() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [applianceAuthed, isDeviceOperator]);
+  }, [isDeviceOperator]);
 
   const [trustedMcpCount, setTrustedMcpCount] = useState(0);
   useEffect(() => {
-    if (applianceAuthed !== true) {
-      setTrustedMcpCount(0);
-      return;
-    }
     let alive = true;
     loadMCPConfig()
       .then((config) => {
@@ -848,7 +1212,7 @@ export default function DesktopShellPage() {
     return () => {
       alive = false;
     };
-  }, [applianceAuthed]);
+  }, []);
 
   const incomingTvHandoffs = useCrossScreenHandoffs("tv-to-desktop", actor);
   const [memorySentinelOpen, setMemorySentinelOpen] = useState(false);
@@ -876,6 +1240,38 @@ export default function DesktopShellPage() {
       dismissCrossScreenHandoff(handoffId, actor);
     },
     [actor],
+  );
+
+  const {
+    bucket: ambientBucket,
+    setStatus: setAmbientSuggestionStatus,
+    generate: generateAmbientSuggestions,
+  } = useAmbientSuggestions(".", {
+    locale: "zh-CN",
+  });
+
+  const handleAcceptDesktopSuggestion = useCallback(
+    (suggestion: IntentSuggestion) => {
+      if (suggestion.ambientId) {
+        void setAmbientSuggestionStatus(
+          suggestion.ambientId,
+          "accepted",
+        ).catch(() => {});
+      }
+    },
+    [setAmbientSuggestionStatus],
+  );
+
+  const handleDismissDesktopSuggestion = useCallback(
+    (suggestion: IntentSuggestion) => {
+      if (suggestion.ambientId) {
+        void setAmbientSuggestionStatus(
+          suggestion.ambientId,
+          "dismissed",
+        ).catch(() => {});
+      }
+    },
+    [setAmbientSuggestionStatus],
   );
 
   const desktopSuggestions = useMemo(() => {
@@ -929,14 +1325,68 @@ export default function DesktopShellPage() {
         icon: { icon: "pulse", tone: "coral" },
       });
     }
-    return [...contextual, ...DEFAULT_INTENT_SUGGESTIONS];
+    const ambientSuggestions: IntentSuggestion[] = (
+      ambientBucket?.suggestions ?? []
+    )
+      .filter((item) => item.status === "pending")
+      .slice(0, 2)
+      .map((item) => ({
+        label: item.title,
+        prompt: item.prompt,
+        icon: resolveEchoEntityIcon({
+          id: item.id,
+          name: item.title,
+          kind: "skill",
+        }),
+        badge: "AI 提案",
+        source: "ambient" as const,
+        ambientId: item.id,
+      }));
+    return [
+      ...contextual,
+      ...ambientSuggestions,
+      ...DEFAULT_INTENT_SUGGESTIONS,
+    ];
   }, [
+    ambientBucket?.suggestions,
     incomingTvHandoffs,
     linkedDevices,
     serviceHealth,
     taskProjection?.counts.failed,
     trashEntries.length,
   ]);
+
+  const dismissAmbientSuggestion = useCallback(
+    (ambientId: string) => setAmbientSuggestionStatus(ambientId, "dismissed"),
+    [setAmbientSuggestionStatus],
+  );
+  const refreshAmbientSuggestions = useCallback(
+    () =>
+      generateAmbientSuggestions(desktopAgents[0]?.id ?? "general", {
+        locale: "zh-CN",
+      }),
+    [desktopAgents, generateAmbientSuggestions],
+  );
+  const {
+    ephemeralResultTask,
+    setEphemeralResultTask,
+    ephemeralReadyTask,
+    proactiveWhisper,
+    refreshingInsights,
+    handleDismissEphemeralTask,
+    handleDismissProactiveWhisper,
+    handleRefreshProactiveInsights,
+  } = useDesktopIntelligence({
+    actor,
+    tasks: taskProjection?.tasks,
+    failedCount: taskProjection?.counts.failed ?? 0,
+    incomingTvHandoffs,
+    serviceHealth,
+    trashCount: trashEntries.length,
+    ambientSuggestions: ambientBucket?.suggestions,
+    dismissAmbientSuggestion,
+    refreshAmbientSuggestions,
+  });
 
   const [desktopApprovalConsent, setDesktopApprovalConsent] =
     useState<ApprovalConsent | null>(null);
@@ -957,12 +1407,10 @@ export default function DesktopShellPage() {
   }, []);
 
   useEffect(() => {
-    // The lock screen has no session yet; polling would only collect 401s.
-    if (applianceAuthed !== true) return;
     refreshTrashEntries();
     const timer = window.setInterval(refreshTrashEntries, 20_000);
     return () => window.clearInterval(timer);
-  }, [applianceAuthed, refreshTrashEntries]);
+  }, [refreshTrashEntries]);
 
   // 文件窗口常驻，"打开废纸篓"是一次性请求：交给已挂载的文件窗口后立即复位，
   // 下一次点击废纸篓才能再次触发。
@@ -987,8 +1435,6 @@ export default function DesktopShellPage() {
     setFileManagerOpen(true);
   }, [setFileManagerOpen, trashEntries.length]);
 
-  const [desktopActiveRoom, setDesktopActiveRoom] =
-    useState<OpenRoomType>("all");
   const {
     theme: desktopTheme,
     setTheme: handleSelectDesktopTheme,
@@ -1006,8 +1452,15 @@ export default function DesktopShellPage() {
     liquidGlassVariables,
     liquidGlassUsesNativeDefaults,
   } = useDesktopAppearance();
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.echoDesktopTheme = desktopTheme;
+    return () => {
+      delete document.documentElement.dataset.echoDesktopTheme;
+    };
+  }, [desktopTheme]);
   const liquidGlassPointer = useLiquidGlassPointer();
-  useDesktopAction(applianceAuthed === true, (action) => {
+  useDesktopAction(true, (action) => {
     if (action.type === "photos.search" || action.type === "photos.reveal") {
       setPhotoSearchRequest({
         query: action.query,
@@ -1195,7 +1648,6 @@ export default function DesktopShellPage() {
   );
   useDesktopWorkspaceRequest({
     ready:
-      applianceAuthed === true &&
       !authLoading &&
       (authStatus?.enabled === false || isAuthenticated),
     onOpen: openWorkspace,
@@ -1203,8 +1655,7 @@ export default function DesktopShellPage() {
   const browserSessionReady =
     !authLoading &&
     !authError &&
-    (authStatus?.enabled === false || isAuthenticated) &&
-    applianceAuthed === true;
+    (authStatus?.enabled === false || isAuthenticated);
   useDesktopBrowserRequest({ ready: browserSessionReady, onOpen: openBrowser });
   useEffect(() => {
     if (!browserSessionReady) return;
@@ -1213,60 +1664,11 @@ export default function DesktopShellPage() {
     return () =>
       window.removeEventListener(BROWSER_OPEN_URL_REQUEST_EVENT, open);
   }, [browserSessionReady, openBrowser]);
-  useEffect(() => {
-    if (authLoading || authError) {
-      setApplianceAuthRequired(null);
-      setApplianceAuthed(null);
-      setApplianceRole(null);
-      setApplianceAuthError(null);
-      return;
-    }
-
-    let alive = true;
-    fetchApplianceAuthStatus()
-      .then((s) => {
-        if (alive) {
-          setApplianceAuthRequired(s.authRequired);
-          setApplianceAuthed(!s.authRequired || s.authenticated);
-          setApplianceRole(s.role);
-          setApplianceAuthError(null);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!alive) return;
-        // 非 appliance 的开发母体没有此接口；仅明确的 404 可以放行。
-        if (error instanceof ApplianceAuthStatusError && error.status === 404) {
-          setApplianceAuthRequired(false);
-          setApplianceAuthed(true);
-          setApplianceRole("operator");
-          setApplianceAuthError(null);
-          return;
-        }
-        setApplianceAuthRequired(null);
-        setApplianceAuthed(null);
-        setApplianceRole(null);
-        setApplianceAuthError(
-          error instanceof Error ? error : new Error("无法确认 appliance 会话"),
-        );
-      });
-    return () => {
-      alive = false;
-    };
-  }, [applianceAuthProbe, authError, authLoading]);
 
   useEffect(() => {
     // 只读取同源存储配置；Agent 工作台本身已经内建。
     void loadAgentWorkspaceConfig();
   }, []);
-
-  // The OS session is the single authentication boundary. If its backend
-  // identity expires while the desktop is open, return to the system login
-  // screen instead of letting an embedded workbench render another login.
-  useEffect(() => {
-    if (authLoading || applianceAuthRequired !== true || !authStatus?.enabled)
-      return;
-    setApplianceAuthed(isAuthenticated);
-  }, [applianceAuthRequired, authLoading, authStatus?.enabled, isAuthenticated]);
 
   const {
     systemControls,
@@ -1283,8 +1685,7 @@ export default function DesktopShellPage() {
   } = useSystemControls({
     webLogout: async () => {
       await logoutSession();
-      setApplianceRole(null);
-      setApplianceAuthed(false);
+      onSignedOut();
       toast.success("已退出登录");
     },
     closeTransientPanels: () => {
@@ -1362,15 +1763,211 @@ export default function DesktopShellPage() {
     setNativeNotifications([]);
   };
 
+  const relayContextToWorkbench = useCallback(
+    (payload: RelayContextToWorkbenchPayload) => {
+      const prompt = payload.prompt?.trim();
+      if (!prompt) return;
+      setDesktopMode("workspace");
+      const existing = windows.find((entry) =>
+        Boolean(entry.workspaceRoute?.startsWith("/workspace/realtime")),
+      );
+      if (existing) {
+        restoreWindow(existing.id);
+        eventBus.emit("composer:insert-mention", { text: prompt });
+        playSystemSound("snap");
+        toast.success("已带入工作台输入框");
+        return;
+      }
+      openWorkspace(
+        taskWorkspaceRoute({
+          prompt,
+          agentId: payload.agentId,
+        }),
+        { title: payload.title ?? "工作台" },
+      );
+      playSystemSound("snap");
+      toast.success("已在工作台打开上下文草稿");
+    },
+    [openWorkspace, restoreWindow, windows],
+  );
+
+  useEffect(() => {
+    const onRelayContext = (event: Event) => {
+      const detail = (
+        event as CustomEvent<RelayContextToWorkbenchPayload>
+      ).detail;
+      if (detail) relayContextToWorkbench(detail);
+    };
+    window.addEventListener(RELAY_CONTEXT_TO_WORKBENCH_EVENT, onRelayContext);
+    return () =>
+      window.removeEventListener(
+        RELAY_CONTEXT_TO_WORKBENCH_EVENT,
+        onRelayContext,
+      );
+  }, [relayContextToWorkbench]);
+
+  useEffect(() => {
+    const onCommandPalette = () => {
+      if (spotlightOpen) {
+        setOverlay("spotlight", false);
+      } else {
+        openSpotlight();
+      }
+    };
+    window.addEventListener("echo:command-palette", onCommandPalette);
+    return () =>
+      window.removeEventListener("echo:command-palette", onCommandPalette);
+  }, [openSpotlight, setOverlay, spotlightOpen]);
+
+  useEffect(() => {
+    if (!switcherState.open) return;
+    const commitSwitcher = () => {
+      const selected = switcherState.items[switcherState.selectedIndex];
+      setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+      if (selected) {
+        restoreWindow(selected.id);
+        playSystemSound("snap");
+      }
+    };
+    const onKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Alt") {
+        commitSwitcher();
+      }
+    };
+    const onBlur = () => {
+      setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+    };
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [restoreWindow, switcherState]);
+
   useEffect(() => {
     const onSystemShortcut = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (switcherState.open) {
+        const len = switcherState.items.length;
+        if (event.code === "Tab" || event.key === "ArrowRight" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          if (len === 0) return;
+          const step = event.shiftKey || event.key === "ArrowLeft" ? -1 : 1;
+          setSwitcherState((prev) => ({
+            ...prev,
+            selectedIndex: (prev.selectedIndex + step + prev.items.length) % prev.items.length,
+          }));
+          return;
+        }
+        if (event.key === "Enter") {
+          event.preventDefault();
+          const selected = switcherState.items[switcherState.selectedIndex];
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+          if (selected) {
+            restoreWindow(selected.id);
+            playSystemSound("snap");
+          }
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+          return;
+        }
+      }
       if (
-        event.defaultPrevented ||
         document.querySelector(
           '[role="dialog"][data-state="open"], [aria-modal="true"]',
         )
       )
         return;
+      const targetEl = event.target as HTMLElement | null;
+      const isEditableTarget = Boolean(
+        targetEl &&
+          (targetEl.tagName === "INPUT" ||
+            targetEl.tagName === "TEXTAREA" ||
+            targetEl.tagName === "SELECT" ||
+            targetEl.isContentEditable),
+      );
+      if (
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === "KeyF"
+      ) {
+        event.preventDefault();
+        toggleFocusMode();
+        return;
+      }
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === "Tab" &&
+        windows.length > 0
+      ) {
+        event.preventDefault();
+        const items = buildWindowSwitcherItems();
+        if (items.length > 0) {
+          const initialIndex =
+            items.length > 1 ? (event.shiftKey ? items.length - 1 : 1) : 0;
+          setSwitcherState({
+            open: true,
+            items,
+            selectedIndex: initialIndex,
+          });
+        }
+        return;
+      }
+      if (
+        event.altKey &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !isEditableTarget &&
+        desktopMode === "workspace" &&
+        focusedWin
+      ) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          dispatchWindowTile(focusedWin, "left");
+          playSystemSound("snap");
+          return;
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          dispatchWindowTile(focusedWin, "right");
+          playSystemSound("snap");
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          dispatchWindowTile(focusedWin, "maximize");
+          playSystemSound("snap");
+          return;
+        }
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          if (geometries?.[focusedWin]?.maximized) {
+            dispatchWindowTile(focusedWin, "restore");
+            playSystemSound("snap");
+          } else {
+            minimizeWindow(focusedWin);
+            playSystemSound("whoosh");
+          }
+          return;
+        }
+        if (event.code === "KeyW") {
+          event.preventDefault();
+          const sys = systemAppForWindow(focusedWin);
+          if (sys) closeSystemAppRef.current(sys);
+          else closeWindow(focusedWin);
+          playSystemSound("toggle");
+          return;
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && event.code === "Space") {
         event.preventDefault();
         if (spotlightOpen) setOverlay("spotlight", false);
@@ -1426,14 +2023,22 @@ export default function DesktopShellPage() {
     window.addEventListener("keydown", onSystemShortcut);
     return () => window.removeEventListener("keydown", onSystemShortcut);
   }, [
-    spotlightOpen,
-    desktopMode,
-    windows,
-    minimized,
-    lockScreen,
-    openSpotlight,
-    setOverlay,
+    buildWindowSwitcherItems,
     closeTransient,
+    closeWindow,
+    desktopMode,
+    focusedWin,
+    geometries,
+    lockScreen,
+    minimizeWindow,
+    minimized,
+    openSpotlight,
+    restoreWindow,
+    setOverlay,
+    spotlightOpen,
+    switcherState,
+    toggleFocusMode,
+    windows,
   ]);
 
   const openPhoneMirror = (device: LinkedDevice) => {
@@ -1447,7 +2052,9 @@ export default function DesktopShellPage() {
       url: "/phone-mirror",
       integratedChrome: true,
       content: (
-        <PhoneMirrorApp deviceId={device.id} onClose={() => closeWindow(id)} />
+        <Suspense fallback={null}>
+          <PhoneMirrorApp deviceId={device.id} onClose={() => closeWindow(id)} />
+        </Suspense>
       ),
     });
   };
@@ -1478,6 +2085,12 @@ export default function DesktopShellPage() {
       setPhotosOpen(true);
       setOverlay("launchpad", false);
       setOverlay("spotlight", false);
+      return;
+    }
+    if (app.route === "/tv") {
+      setOverlay("launchpad", false);
+      setOverlay("spotlight", false);
+      navigate(chooseShellMode("tv"));
       return;
     }
     if (app.route === "/storage-center") {
@@ -1537,18 +2150,23 @@ export default function DesktopShellPage() {
     navigate(app.route);
   };
 
-  const chooseAppPresentation = (app: DesktopApp) => {
-    if (findWorkbenchApp(app.route)) {
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      setAppOpenChoice(app);
-    } else openApp(app);
+  const chooseAppPresentation = (
+    app: DesktopApp,
+    options?: { ask?: boolean },
+  ) => {
+    if (shouldOpenDesktopAppDirectly(app.route, options)) {
+      openApp(app);
+      return;
+    }
+    setOverlay("launchpad", false);
+    setOverlay("spotlight", false);
+    setAppOpenChoice(app);
   };
 
   // Echo OS:Dock 的"本地应用"段只接真实数据(Docker 应用注册器)。
   // API 不可用或没有应用时保持为空，不能用不可启动的占位图标伪报能力。
   const { apps: applianceApps, refresh: refreshApplianceApps } =
-    useApplianceApps(applianceAuthed === true);
+    useApplianceApps(true);
   // 原生 shell:本地已装应用(仅 Electron 会话 shell;web 端为空,Dock 不变)。
   const reportNativeAppLaunchError = useCallback(
     (message: string) => toast.error(message),
@@ -1615,6 +2233,99 @@ export default function DesktopShellPage() {
     }
   };
 
+  const executeInstantDesktopAction = (
+    action: InstantDesktopAction,
+  ): boolean => {
+    switch (action.kind) {
+      case "open-tv":
+        navigate(chooseShellMode("tv"));
+        return true;
+      case "open-settings":
+        setDesktopMode("workspace");
+        openSystemSettingsSection(
+          action.settingsSection ??
+            (isDeviceOperator ? "account" : "appearance"),
+        );
+        return true;
+      case "open-finder":
+        setDesktopMode("workspace");
+        openFinder();
+        return true;
+      case "open-photos":
+        setDesktopMode("workspace");
+        setPhotosOpen(true);
+        return true;
+      case "search-photos":
+        setDesktopMode("workspace");
+        if (action.payload) {
+          setPhotoSearchRequest({ query: action.payload });
+        }
+        setPhotosOpen(true);
+        return true;
+      case "open-hub":
+        setDesktopMode("workspace");
+        setHubOpen(true);
+        return true;
+      case "open-browser":
+        setDesktopMode("workspace");
+        openBrowser();
+        return true;
+      case "search-browser":
+      case "open-url":
+        setDesktopMode("workspace");
+        openBrowser(action.payload);
+        return true;
+      case "open-launchpad":
+        setOverlay("launchpad", true);
+        return true;
+      case "theme-dark":
+        handleSelectDesktopTheme("theme-glass");
+        return true;
+      case "theme-light":
+        handleSelectDesktopTheme("theme-white");
+        return true;
+      case "open-workspace-mode":
+        persistDesktopMode("workspace");
+        setDesktopMode("workspace");
+        toast.success("已展开多窗口任务视图");
+        return true;
+      case "layout-coding":
+        applyOfficeLayoutPreset("coding");
+        return true;
+      case "layout-research":
+        applyOfficeLayoutPreset("research");
+        return true;
+      case "layout-focus":
+        applyOfficeLayoutPreset("focus");
+        return true;
+      case "open-computer-console":
+        setDesktopMode("workspace");
+        openWorkspace("/workspace/computer", { title: "电脑自动化控制台" });
+        return true;
+      case "open-automation-setup":
+        setAutomationSetupOpen(true);
+        return true;
+      case "open-latest-result": {
+        const ready =
+          ephemeralReadyTask ??
+          taskProjection?.tasks.find(
+            (task) =>
+              task.displayStatus === "completed" &&
+              Boolean(parseEphemeralResult(task)),
+          ) ??
+          null;
+        if (ready) {
+          setEphemeralResultTask(ready);
+        } else {
+          setTaskSpaceOpen(true);
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
   const confirmAppControl = async (password: string) => {
     if (!pendingAppControl) return;
     const { app, operation } = pendingAppControl;
@@ -1670,6 +2381,16 @@ export default function DesktopShellPage() {
         : path === route.split(/[?#]/)[0];
     });
 
+  const activeTaskCount = taskProjection?.counts.active ?? 0;
+  const decidableApprovalCount = pendingApprovalCount(taskProjection);
+  const waitingApprovalCount =
+    decidableApprovalCount > 0
+      ? decidableApprovalCount
+      : (taskProjection?.counts.waitingApproval ?? 0);
+  const hasNativeSystemInfo =
+    typeof window !== "undefined" &&
+    Boolean(window.echo?.desktop?.getSystemInfo);
+
   const isDesktopAppRunning = (app: DesktopApp) =>
     app.route === "/browser"
       ? browserOpen
@@ -1678,16 +2399,16 @@ export default function DesktopShellPage() {
         : app.route === "/storage-center"
           ? storageCenterOpen
           : app.route === "/device-link"
-            ? deviceLinkOpen
-            : app.route === "/phone-mirror"
-              ? (deviceLinkOpen && deviceLinkIntent === "phone-mirror") ||
-                windows.some((win) => win.id.startsWith("phone-mirror:"))
-              : app.route === "/hub"
-                ? hubOpen
+            ? deviceLinkOpen ||
+              windows.some((win) => win.id.startsWith("phone-mirror:"))
+            : app.route === "/hub"
+              ? hubOpen
+              : workbenchRoutePath(app.route) === "/workspace"
+                ? accountSecurityOpen
                 : Boolean(app.windowed && isAppWindowOpen(app.route));
 
-  const macShellApps: MacShellApp[] = [
-    ...visibleDesktopApps.map((app) => ({
+  const macShellApps: MacShellApp[] = buildOrderedDesktopShellApps({
+    desktopShellApps: visibleDesktopApps.map((app) => ({
       id: `echo:${app.route}`,
       name: app.name,
       subtitle: app.subtitle,
@@ -1698,15 +2419,13 @@ export default function DesktopShellPage() {
           : undefined,
       gradient: app.color,
       iconState:
-        app.route === "/workspace/realtime/new" &&
-        (taskProjection?.counts.active ?? 0) > 0
+        app.route === "/workspace/realtime/new" && activeTaskCount > 0
           ? ("thinking" as const)
           : undefined,
       running: isDesktopAppRunning(app),
       onOpen: () => chooseAppPresentation(app),
     })),
-    // Dock 上的系统应用在启动台和 Spotlight 里同名同图标出现。
-    {
+    filesApp: {
       id: "system:files",
       name: "文件",
       subtitle: "NAS 与本机文件",
@@ -1716,7 +2435,7 @@ export default function DesktopShellPage() {
       running: fileManagerOpen,
       onOpen: openFinder,
     },
-    {
+    tasksApp: {
       id: "system:tasks",
       name: "任务空间",
       subtitle: "Agent 任务、进度与审批",
@@ -1726,7 +2445,7 @@ export default function DesktopShellPage() {
       running: taskSpaceOpen,
       onOpen: () => setTaskSpaceOpen(true),
     },
-    {
+    decisionInboxApp: {
       id: "system:decision-inbox",
       name: "审批收件箱",
       subtitle: "等待你确认的操作",
@@ -1735,7 +2454,7 @@ export default function DesktopShellPage() {
       running: decisionInboxOpen,
       onOpen: () => setDecisionInboxOpen(true),
     },
-    {
+    activityMonitorApp: {
       id: "system:activity-monitor",
       name: "活动监视器",
       subtitle: "CPU、内存与运行时间",
@@ -1745,7 +2464,15 @@ export default function DesktopShellPage() {
       running: showWidget,
       onOpen: () => setShowWidget(true),
     },
-    ...libraryApplianceApps.map((app) => ({
+    showDecisionInbox: shouldShowDecisionInboxApp(
+      decidableApprovalCount,
+      decisionInboxOpen,
+    ),
+    showActivityMonitor: shouldShowActivityMonitorApp(
+      hasNativeSystemInfo,
+      showWidget,
+    ),
+    containerApps: libraryApplianceApps.map((app) => ({
       id: `appliance:${app.id}`,
       name: app.name,
       subtitle: app.description || app.status,
@@ -1756,7 +2483,7 @@ export default function DesktopShellPage() {
       muted: app.state !== "running",
       onOpen: () => openApplianceApp(app),
     })),
-    ...nativeApps.slice(0, 12).map((app) => ({
+    nativeApps: nativeApps.slice(0, 12).map((app) => ({
       id: `native:${app.id}`,
       name: app.name,
       subtitle: app.source === "flatpak" ? "沙箱应用" : "本地应用",
@@ -1766,7 +2493,7 @@ export default function DesktopShellPage() {
       running: nativeWindows.some((item) => nativeWindowMatchesApp(item, app)),
       onOpen: () => openNativeApp(app),
     })),
-  ];
+  });
 
   const documentLibraryApp = macShellApps.find((app) =>
     isLocalDatabaseRoute(app.id.slice("echo:".length)),
@@ -1780,14 +2507,7 @@ export default function DesktopShellPage() {
       gradient: "linear-gradient(145deg, #6bc9ff, #1d78d4)",
       onOpen: openFinder,
     },
-    ...(documentLibraryApp
-      ? [
-          {
-            ...documentLibraryApp,
-            name: "文档库",
-          },
-        ]
-      : []),
+    ...(documentLibraryApp ? [documentLibraryApp] : []),
     ...(nativeFileManagerApp
       ? [
           {
@@ -2068,74 +2788,34 @@ export default function DesktopShellPage() {
     openBrowser(query.trim());
   };
 
-  const retryDesktopAuth = () => {
-    setApplianceAuthError(null);
-    setApplianceAuthed(null);
-    void retryAuth().finally(() => {
-      setApplianceAuthProbe((current) => current + 1);
-    });
-  };
-
-  // 主认证或 appliance 会话未确认时失败关闭，不渲染桌面内容。
-  if (authLoading || applianceAuthed === null) {
-    return (
-      <ApplianceSessionGate
-        state={
-          authError || applianceAuthError
-            ? "unavailable"
-            : isBackendStarting
-              ? "starting"
-              : "checking"
-        }
-        onRetry={retryDesktopAuth}
-      />
-    );
-  }
-
-  // Appliance 认证门:需登录且未登录时显示原生登录屏。
-  if (applianceAuthed === false) {
-    return (
-      <>
-        <ApplianceLogin
-          onSuccess={() => {
-            void retryAuth()
-              .then(() => fetchApplianceAuthStatus())
-              .then((status) => {
-                setApplianceAuthRequired(status.authRequired);
-                setApplianceRole(status.role);
-                setApplianceAuthed(
-                  !status.authRequired || status.authenticated,
-                );
-              })
-              .catch(() => {
-                setApplianceAuthRequired(true);
-                setApplianceRole(null);
-                setApplianceAuthed(false);
-                toast.error("登录成功，但无法确认当前账号权限");
-              });
-          }}
-          systemCapabilities={availableSystemActions}
-          onSystemAction={requestSystemAction}
-        />
-        <MacSystemActionDialog
-          action={pendingSystemAction}
-          busy={systemActionBusy}
-          error={systemActionError}
-          onCancel={cancelSystemAction}
-          onConfirm={() => void confirmSystemAction()}
-          webSession={webSession}
-        />
-      </>
-    );
-  }
-
   const focusedWindowTitle = focusedWin
     ? windows.find((win) => win.id === focusedWin)?.title
     : null;
   const menuBarActiveApp =
-    !focusedWindowTitle || focusedWindowTitle === "文件"
-      ? "文件管理器"
-      : focusedWindowTitle;
+    desktopMode === "pure"
+      ? "ECHO OS"
+      : !focusedWindowTitle || focusedWindowTitle === "文件"
+        ? "文件管理器"
+        : focusedWindowTitle;
+
+  const handleToggleDesktopMode = useCallback(() => {
+    setDesktopMode((prev) => {
+      const next = prev === "pure" ? "workspace" : "pure";
+      persistDesktopMode(next);
+      toast.info(
+        next === "pure"
+          ? "已进入意图纯净态，工作区窗口已收起"
+          : "已恢复多窗口工作台",
+        {
+          description:
+            next === "pure"
+              ? "点击空白壁纸或按空格键可随时恢复窗口"
+              : "点击空白壁纸或按空格键可返回意图纯净态",
+        },
+      );
+      return next;
+    });
+  }, [setDesktopMode]);
 
   const openTaskSpace = (taskId?: string) => {
     setTaskSpaceFocus(taskId ? { taskId } : null);
@@ -2208,12 +2888,6 @@ export default function DesktopShellPage() {
     }
   };
 
-  const activeTaskCount = taskProjection?.counts.active ?? 0;
-  const decidableApprovalCount = pendingApprovalCount(taskProjection);
-  const waitingApprovalCount =
-    decidableApprovalCount > 0
-      ? decidableApprovalCount
-      : (taskProjection?.counts.waitingApproval ?? 0);
   const openTaskThread = (task: EchoTaskProjection, artifact?: string) => {
     if (!task.threadId) {
       openTaskSpace(task.id);
@@ -2229,6 +2903,177 @@ export default function DesktopShellPage() {
     );
   };
 
+  const spotlightWindows = useMemo<MacSpotlightWindowItem[]>(() => {
+    const byId = new Map(windows.map((entry) => [entry.id, entry]));
+    const orderedIds = [
+      ...[...windowStack].reverse().filter((id) => byId.has(id)),
+      ...windows
+        .map((entry) => entry.id)
+        .filter((id) => !windowStack.includes(id)),
+    ];
+    return orderedIds.map((id) => {
+      const win = byId.get(id)!;
+      return {
+        id: win.id,
+        title: win.title,
+        subtitle: win.workspaceRoute || win.url,
+        minimized: minimized.has(win.id),
+        focused: focusedWin === win.id && !minimized.has(win.id),
+        onFocus: () => {
+          restoreWindow(win.id);
+          playSystemSound("snap");
+        },
+      };
+    });
+  }, [focusedWin, minimized, restoreWindow, windowStack, windows]);
+
+  const spotlightCommands = useMemo<MacSpotlightCommandItem[]>(() => {
+    const isMac =
+      typeof navigator !== "undefined" &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const commands: MacSpotlightCommandItem[] = [
+      {
+        id: "preset-coding",
+        label: "编程双栏（工作台 + 浏览器）",
+        subtitle: "左侧工作台、右侧 AI 浏览器并排协作",
+        keywords: "coding split 编程 双栏 布局",
+        onRun: () => applyOfficeLayoutPreset("coding"),
+      },
+      {
+        id: "preset-research",
+        label: "调研双栏（工作台 + 文件）",
+        subtitle: "左侧工作台、右侧文件管理器联动对照",
+        keywords: "research split 调研 双栏 文件 布局",
+        onRun: () => applyOfficeLayoutPreset("research"),
+      },
+      {
+        id: "preset-focus",
+        label: "极简专注（全屏工作台）",
+        subtitle: "开启专注办公模式并最大化工作台",
+        keywords: "focus maximize 极简 专注 全屏",
+        onRun: () => applyOfficeLayoutPreset("focus"),
+      },
+      {
+        id: "toggle-focus",
+        label: focusMode ? "退出专注办公模式" : "开启专注办公模式",
+        subtitle: "隐藏桌面图标、背景卡片与桌面宠物",
+        shortcut: isMac ? "⌥⇧F" : "Alt+Shift+F",
+        keywords: "focus 专注 办公 隐藏",
+        onRun: toggleFocusMode,
+      },
+    ];
+    if (focusedWin) {
+      commands.push(
+        {
+          id: "tile-left",
+          label: "当前窗口左半屏",
+          subtitle: "将当前焦点窗口贴靠左侧工作区",
+          shortcut: isMac ? "⌥←" : "Alt+←",
+          keywords: "tile left 左半屏 分屏",
+          onRun: () => {
+            dispatchWindowTile(focusedWin, "left");
+            playSystemSound("snap");
+          },
+        },
+        {
+          id: "tile-right",
+          label: "当前窗口右半屏",
+          subtitle: "将当前焦点窗口贴靠右侧工作区",
+          shortcut: isMac ? "⌥→" : "Alt+→",
+          keywords: "tile right 右半屏 分屏",
+          onRun: () => {
+            dispatchWindowTile(focusedWin, "right");
+            playSystemSound("snap");
+          },
+        },
+        {
+          id: "tile-max",
+          label: "当前窗口最大化 / 还原",
+          subtitle: "切换当前焦点窗口最大化尺寸",
+          shortcut: isMac ? "⌥↑" : "Alt+↑",
+          keywords: "maximize restore 最大化 还原",
+          onRun: () => {
+            dispatchWindowTile(focusedWin, "maximize");
+            playSystemSound("snap");
+          },
+        },
+      );
+    }
+    commands.push(
+      {
+        id: "open-workbench",
+        label: "新建工作台对话",
+        subtitle: "打开独立 Agent 工作台开启新线程",
+        keywords: "workbench new chat 工作台 对话",
+        onRun: () => openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({})),
+      },
+      {
+        id: "open-browser",
+        label: "打开 AI 浏览器",
+        subtitle: "在多窗口工作台打开内建浏览器",
+        keywords: "browser 浏览器 网页",
+        onRun: () => {
+          setDesktopMode("workspace");
+          openBrowser();
+        },
+      },
+      {
+        id: "open-files",
+        label: "打开文件管理器",
+        subtitle: "浏览 NAS 与本地文件并可带入工作台",
+        keywords: "files finder 文件 管理器",
+        onRun: openFinder,
+      },
+      {
+        id: "toggle-theme",
+        label:
+          desktopTheme === "theme-white"
+            ? "切换石墨深色主题"
+            : "切换液态白昼主题",
+        subtitle: "切换 Echo OS 桌面与窗口液态玻璃外观",
+        keywords: "theme dark light 石墨 深色 浅色 主题",
+        onRun: handleToggleDesktopTheme,
+      },
+    );
+    return commands;
+  }, [
+    applyOfficeLayoutPreset,
+    desktopTheme,
+    focusMode,
+    focusedWin,
+    handleToggleDesktopTheme,
+    openBrowser,
+    toggleFocusMode,
+  ]);
+
+  const spotlightAgents = useMemo<MacSpotlightAgentItem[]>(
+    () =>
+      desktopAgents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description,
+        avatarUrl: agent.avatarUrl,
+        onSelect: () =>
+          openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({ agentId: agent.id })),
+      })),
+    [desktopAgents],
+  );
+
+  const spotlightTasks = useMemo<MacSpotlightTaskItem[]>(
+    () =>
+      (taskProjection?.tasks ?? []).slice(0, 6).map((task) => ({
+        id: task.id,
+        title: task.title,
+        statusLabel: taskStatusView(task).label,
+        agentName:
+          desktopAgents.find((agent) => agent.id === task.agentId)?.name ??
+          task.agentId ??
+          undefined,
+        onOpen: () => openTaskThread(task),
+      })),
+    [desktopAgents, taskProjection?.tasks],
+  );
+
   // 系统应用的关闭收尾：窗口红绿灯和应用内部的关闭入口走同一条路径。
   const closeFilesApp = () => {
     setFileManagerOpen(false);
@@ -2238,273 +3083,467 @@ export default function DesktopShellPage() {
     setPhotosOpen(false);
     setPhotoSearchRequest(null);
   };
-  const closeSystemApp = (app: SystemAppId) => {
-    if (app === "files") closeFilesApp();
-    else if (app === "photos") closePhotosApp();
-    else if (app === "hub") setHubOpen(false);
-    else if (app === "storage-center") setStorageCenterOpen(false);
-    else if (app === "device-link") setDeviceLinkOpen(false);
-    else if (app === "activity-monitor") setShowWidget(false);
-    else if (app === "decision-inbox") setDecisionInboxOpen(false);
-    else if (app === "settings") {
-      if (settingsBusy) return;
-      setAccountSecurityOpen(false);
-    } else if (app === "browser") {
-      setBrowserSearchRequest(null);
-      setBrowserOpen(false);
-    } else setTaskSpaceOpen(false);
-  };
+  const closeSystemApp = useCallback(
+    (app: SystemAppId) => {
+      if (app === "files") closeFilesApp();
+      else if (app === "photos") closePhotosApp();
+      else if (app === "hub") setHubOpen(false);
+      else if (app === "storage-center") setStorageCenterOpen(false);
+      else if (app === "device-link") setDeviceLinkOpen(false);
+      else if (app === "activity-monitor") setShowWidget(false);
+      else if (app === "decision-inbox") setDecisionInboxOpen(false);
+      else if (app === "settings") {
+        if (settingsBusy) return;
+        setAccountSecurityOpen(false);
+      } else if (app === "browser") {
+        setBrowserSearchRequest(null);
+        setBrowserOpen(false);
+      } else setTaskSpaceOpen(false);
+    },
+    [
+      closeFilesApp,
+      closePhotosApp,
+      setAccountSecurityOpen,
+      setBrowserOpen,
+      setDecisionInboxOpen,
+      setDeviceLinkOpen,
+      setHubOpen,
+      setShowWidget,
+      setStorageCenterOpen,
+      setTaskSpaceOpen,
+      settingsBusy,
+    ],
+  );
+  closeSystemAppRef.current = closeSystemApp;
+
+  // 多窗口现场持久化：刷新后在多窗口模式下自动恢复上次打开的窗口组合。
+  const restoredWindowsActorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (restoredWindowsActorRef.current === actor) return;
+    if (desktopMode !== "workspace") {
+      restoredWindowsActorRef.current = actor;
+      return;
+    }
+    restoredWindowsActorRef.current = actor;
+    if (windows.length > 0) return;
+    const saved = loadPersistedOpenWindows(actor);
+    for (const entry of saved) {
+      if (entry.kind === "workspace") {
+        openWorkspace(entry.route, { title: entry.title });
+      } else {
+        openWindow(systemAppWindow(entry.app));
+      }
+    }
+  }, [actor, desktopMode, openWindow, openWorkspace, windows.length]);
+
+  useEffect(() => {
+    if (restoredWindowsActorRef.current !== actor) return;
+    if (desktopMode !== "workspace") return;
+    const PERSISTABLE_APPS = new Set([
+      "browser",
+      "files",
+      "photos",
+      "task-space",
+      "hub",
+      "storage-center",
+      "activity-monitor",
+    ]);
+    const refs: PersistedDesktopWindowRef[] = [];
+    for (const win of windows) {
+      if (win.workspaceRoute) {
+        refs.push({
+          kind: "workspace",
+          route: win.workspaceRoute,
+          title: win.title,
+        });
+        continue;
+      }
+      const sys = systemAppForWindow(win.id);
+      if (sys && PERSISTABLE_APPS.has(sys)) {
+        refs.push({
+          kind: "system",
+          app: sys as Extract<PersistedDesktopWindowRef, { kind: "system" }>["app"],
+        });
+      }
+    }
+    persistOpenWindows(actor, refs);
+  }, [actor, desktopMode, windows]);
+
+  // 检测左右并排分屏，在缝隙提供可拖拽调节比例的分隔条。
+  const pairedSplitWindows = useMemo(() => {
+    if (desktopMode !== "workspace") return null;
+    const area = getDesktopWorkAreaSync();
+    const candidates = windows
+      .filter((win) => !minimized.has(win.id))
+      .map((win) => ({ win, geom: geometries?.[win.id] }))
+      .filter(
+        (entry): entry is { win: (typeof windows)[number]; geom: WindowGeometry } =>
+          Boolean(entry.geom && !entry.geom.maximized),
+      )
+      .sort((a, b) => a.geom.x - b.geom.x);
+    if (candidates.length < 2) return null;
+    for (let i = 0; i < candidates.length - 1; i++) {
+      const left = candidates[i]!;
+      const right = candidates[i + 1]!;
+      const seamGap = Math.abs(right.geom.x - (left.geom.x + left.geom.w));
+      const minH = Math.max(300, area.height * 0.65);
+      if (
+        left.geom.x <= area.x + 20 &&
+        seamGap <= 20 &&
+        left.geom.h >= minH &&
+        right.geom.h >= minH &&
+        left.geom.w + right.geom.w >= area.width - 48
+      ) {
+        return { left, right };
+      }
+    }
+    return null;
+  }, [desktopMode, geometries, minimized, windows]);
+
+  const handleSplitDividerPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!pairedSplitWindows || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const area = getDesktopWorkAreaSync();
+      const { left, right } = pairedSplitWindows;
+      const rightEnd = right.geom.x + right.geom.w;
+      const startX = event.clientX;
+      const origSeam = left.geom.x + left.geom.w + 2;
+      const minSplit = area.x + 380;
+      const maxSplit = area.x + area.width - 380;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const nextSeam = Math.min(
+          maxSplit,
+          Math.max(minSplit, origSeam + (moveEvent.clientX - startX)),
+        );
+        updateWindowGeometry(left.win.id, {
+          ...left.geom,
+          w: Math.round(nextSeam - left.geom.x - 2),
+          maximized: false,
+        });
+        updateWindowGeometry(right.win.id, {
+          ...right.geom,
+          x: Math.round(nextSeam + 2),
+          w: Math.round(rightEnd - (nextSeam + 2)),
+          maximized: false,
+        });
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [pairedSplitWindows, updateWindowGeometry],
+  );
 
   // 系统应用窗口的内容每次渲染时按当前状态生成，打开请求（定位到某个文件、
   // 搜索某张照片）才能送达已经打开的窗口。
-  const renderSystemApp = (app: SystemAppId): ReactNode => {
-    switch (app) {
-      case "browser":
-        return (
-          <Suspense
-            fallback={
-              <p role="status" className="p-6 text-sm text-muted-foreground">
-                正在打开 AI 浏览器…
-              </p>
+  const renderSystemApp = (app: SystemAppId) => (
+    <DesktopSystemAppContent
+      app={app}
+      user={user}
+      isDeviceOperator={isDeviceOperator}
+      openWorkspace={openWorkspace}
+      browser={{
+        active:
+          focusedWin === "system:browser" &&
+          !minimized.has("system:browser"),
+        searchRequest: browserSearchRequest,
+      }}
+      settings={{
+        open: accountSecurityOpen,
+        section: accountSecuritySection,
+        agentSection: agentSettingsSection,
+        onBusyChange: setSettingsBusy,
+        onClose: () => setAccountSecurityOpen(false),
+        onSessionEnded: (message) => {
+          onSignedOut();
+          toast.success(message);
+        },
+        systemDeviceSettings: {
+          controls: systemControls,
+          wallpaper,
+          notificationCount: nativeNotifications.length,
+          notificationServiceAvailable,
+          updateCapabilities: systemUpdateCapabilities,
+          updateStatus: systemUpdateStatus,
+          updateBusy: systemUpdateBusy,
+          lockAvailable: availableSystemActions.lock,
+          onSetWifiEnabled: (enabled) =>
+            applySystemControl("Wi-Fi", () =>
+              window.echo!.systemControls!.setWifiEnabled(enabled),
+            ),
+          onSetBluetoothEnabled: (enabled) =>
+            applySystemControl("蓝牙", () =>
+              window.echo!.systemControls!.setBluetoothEnabled(enabled),
+            ),
+          onSetAudioVolume: (percentage) =>
+            applySystemControl("音量", () =>
+              window.echo!.systemControls!.setAudioVolume(percentage),
+            ),
+          onSetDisplayBrightness: (percentage) =>
+            applySystemControl("显示器亮度", () =>
+              window.echo!.systemControls!.setDisplayBrightness(percentage),
+            ),
+          onWallpaperChange: setWallpaper,
+          onOpenLiquidGlass: () => {
+            setAccountSecurityOpen(false);
+            openLiquidGlass();
+          },
+          onOpenNotifications: () => {
+            setAccountSecurityOpen(false);
+            setOverlay("notifications", true);
+          },
+          onLock: () => void lockScreen(),
+          onRefreshUpdate: () => void refreshSystemUpdate(),
+          onApplyUpdate: () => void applySystemUpdate(),
+          onOpenGettingStarted: () => {
+            setAccountSecurityOpen(false);
+            window.dispatchEvent(new Event(OPEN_DESKTOP_START_GUIDE_EVENT));
+          },
+        },
+      }}
+      activityMonitor={{
+        visible: !minimized.has("system:activity-monitor"),
+        onClose: () => setShowWidget(false),
+      }}
+      files={{
+        initialShowTrash: fileOpenTrash,
+        openRequest: fileOpenRequest,
+        onClose: closeFilesApp,
+        onAskAgent: (context) => {
+          relayContextToWorkbench({
+            prompt: desktopAgentDraft(context),
+            source: "files",
+          });
+        },
+        onOpenSystemFiles: nativeFileManagerApp
+          ? () => {
+              closeFilesApp();
+              openNativeApp(nativeFileManagerApp);
             }
-          >
-            <BrowserPage
-              active={
-                focusedWin === "system:browser" &&
-                !minimized.has("system:browser")
-              }
-              searchRequest={browserSearchRequest}
-            />
-          </Suspense>
-        );
-      case "settings": {
-        const rawUser = user?.username?.trim();
-        const userDisplayName =
-          user?.mobile ||
-          user?.email ||
-          (rawUser && !/^_*anonymous_*$/i.test(rawUser) ? rawUser : "") ||
-          user?.actor_id ||
-          undefined;
-        return (
-          <AccountSecurityPanel
-            open={accountSecurityOpen}
-            onBusyChange={setSettingsBusy}
-            initialSection={accountSecuritySection}
-            initialAgentSection={agentSettingsSection}
-            isDeviceOperator={isDeviceOperator}
-            userDisplayName={userDisplayName}
-            userRoleLabel={isDeviceOperator ? "设备管理员" : "家庭成员"}
-            onNavigateWorkspace={(path) => {
-              setAccountSecurityOpen(false);
-              openWorkspace(path);
-            }}
-            systemDeviceSettings={{
-              controls: systemControls,
-              wallpaper: wallpaper,
-              notificationCount: nativeNotifications.length,
-              notificationServiceAvailable,
-              updateCapabilities: systemUpdateCapabilities,
-              updateStatus: systemUpdateStatus,
-              updateBusy: systemUpdateBusy,
-              lockAvailable: availableSystemActions.lock,
-              onSetWifiEnabled: (enabled) =>
-                applySystemControl("Wi-Fi", () =>
-                  window.echo!.systemControls!.setWifiEnabled(enabled),
-                ),
-              onSetBluetoothEnabled: (enabled) =>
-                applySystemControl("蓝牙", () =>
-                  window.echo!.systemControls!.setBluetoothEnabled(enabled),
-                ),
-              onSetAudioVolume: (percentage) =>
-                applySystemControl("音量", () =>
-                  window.echo!.systemControls!.setAudioVolume(percentage),
-                ),
-              onSetDisplayBrightness: (percentage) =>
-                applySystemControl("显示器亮度", () =>
-                  window.echo!.systemControls!.setDisplayBrightness(percentage),
-                ),
-              onWallpaperChange: setWallpaper,
-              onOpenLiquidGlass: () => {
-                setAccountSecurityOpen(false);
-                openLiquidGlass();
+          : undefined,
+        onOpenSettings: () => {
+          closeFilesApp();
+          openStorageSettings();
+        },
+      }}
+      photos={{
+        searchRequest: photoSearchRequest,
+        onClose: closePhotosApp,
+      }}
+      hub={{
+        onClose: () => setHubOpen(false),
+        onAppsChanged: refreshApplianceApps,
+        onOpenDeviceApp: (hubApp) => void openHubApplianceApp(hubApp),
+        onOpenSystemApp: (route) => {
+          const registeredApp = findWorkbenchApp(route);
+          if (
+            registeredApp?.delivery === "remote" &&
+            workbenchAvailability?.get(registeredApp.moduleId) !== true
+          ) {
+            toast.info("应用状态尚未就绪，请刷新应用中心后重试。");
+            return;
+          }
+          setHubOpen(false);
+          const matchedApp = visibleDesktopApps.find(
+            (entry) => entry.route.split("?")[0] === route.split("?")[0],
+          );
+          if (matchedApp) openApp(matchedApp, route);
+          else
+            openWorkspace(
+              `${route}${route.includes("?") ? "&" : "?"}embedded=app`,
+              {
+                title: findWorkbenchApp(route)?.name ?? "应用",
               },
-              onOpenNotifications: () => {
-                setAccountSecurityOpen(false);
-                setOverlay("notifications", true);
-              },
-              onLock: () => void lockScreen(),
-              onRefreshUpdate: () => void refreshSystemUpdate(),
-              onApplyUpdate: () => void applySystemUpdate(),
-              onOpenGettingStarted: () => {
-                setAccountSecurityOpen(false);
-                window.dispatchEvent(new Event(OPEN_DESKTOP_START_GUIDE_EVENT));
-              },
-            }}
-            onClose={() => setAccountSecurityOpen(false)}
-            onSessionEnded={(message) => {
-              setAccountSecurityOpen(false);
-              setApplianceRole(null);
-              setApplianceAuthed(false);
-              toast.success(message);
-            }}
-          />
+            );
+        },
+      }}
+      storageCenter={{
+        onClose: () => setStorageCenterOpen(false),
+        onOpenFiles: () => {
+          setStorageCenterOpen(false);
+          openFiles();
+        },
+      }}
+      deviceLink={{
+        intent: deviceLinkIntent,
+        onClose: () => setDeviceLinkOpen(false),
+        onOpenPhoneMirror: openPhoneMirror,
+      }}
+      taskSpace={{
+        focusTaskRequest: taskSpaceFocus,
+        projection: taskProjection,
+        loading: taskProjectionLoading,
+        error: taskProjectionError,
+        onClose: () => setTaskSpaceOpen(false),
+        onRefresh: refreshTaskProjection,
+        onTakeover: takeoverTaskProjection,
+        onResumeExecution: resumeTaskProjection,
+        onApprovalDecision: decideTaskApproval,
+        onRerun: (task) => rerunTaskProjection(task.id),
+        onOpenDefaultWorkbench: () => openApp(DESKTOP_WORKBENCH_APP),
+      }}
+      decisionInbox={{
+        onClose: () => setDecisionInboxOpen(false),
+        onDecision: decideTaskApproval,
+        onRerun: (task) => rerunTaskProjection(task.id),
+        onOpenTask: (task) => openTaskSpace(task.id),
+      }}
+    />
+  );
+
+  const boundAutomationTarget =
+    desktopAutomationBinding?.kind === "target"
+      ? desktopAutomationBinding.target
+      : null;
+  const useWorkComputerForDispatch =
+    desktopAutomationBinding?.kind === "work-computer";
+  const boundAutomationTargetLabel = formatAutomationBindingLabel(
+    desktopAutomationBinding,
+  );
+  const activeAutomationTask =
+    taskProjection?.tasks.find(
+      (task) =>
+        (activeAutomationThreadId &&
+          task.threadId === activeAutomationThreadId) ||
+        (task.status === "running" &&
+          /(?:browser|computer|uia|echo_computer)/i.test(
+            task.runtimeCapabilityGroups.join(" "),
+          )),
+    ) ?? null;
+
+  const openComputerConsole = () => {
+    setDesktopMode("workspace");
+    openWorkspace("/workspace/computer", { title: "电脑自动化控制台" });
+  };
+
+  const dispatchDesktopIntent = (
+    prompt: string,
+    agentId?: string,
+    files?: File[],
+  ) =>
+    // 后台启动，不开工作台窗口。需要授权的操作由服务端挂起，停在
+    // 任务空间等用户决定，不会因为没人看着而被超时拒绝。
+    startEchoTask(
+      prompt,
+      agentId,
+      useWorkComputerForDispatch,
+      undefined,
+      undefined,
+      undefined,
+      boundAutomationTarget,
+    ).then(
+      async (result) => {
+        if (files && files.length > 0) {
+          try {
+            await uploadFiles(result.thread_id, files);
+          } catch {
+            toast.warning("任务已启动，但部分附件上传失败");
+          }
+        }
+        if (boundAutomationTarget || useWorkComputerForDispatch) {
+          saveAutomationTarget(result.thread_id, boundAutomationTarget);
+          setActiveAutomationThreadId(result.thread_id);
+          setOperatorPipOpen(true);
+        }
+        // 任务登记后尽快出现在桌面和任务轨上，不必等下一轮轮询。
+        refreshTaskProjection();
+        window.setTimeout(refreshTaskProjection, 2_000);
+        return true;
+      },
+      async (error: unknown) => {
+        toast.error(error instanceof Error ? error.message : "无法启动任务", {
+          description: "已在工作台里保留草稿，检查后可以手动发送。",
+        });
+        if (files && files.length > 0) {
+          await stageWorkbenchComposerFiles(files);
+        }
+        openApp(
+          DESKTOP_WORKBENCH_APP,
+          taskWorkspaceRoute({ prompt, agentId }),
         );
-      }
-      case "activity-monitor":
-        return (
-          <ActivityMonitorPanel
-            onClose={() => setShowWidget(false)}
-            visible={!minimized.has("system:activity-monitor")}
-          />
-        );
-      case "files":
-        return (
-          <FileManager
-            initialShowTrash={fileOpenTrash}
-            onAskAgent={(context) => {
-              setFileManagerOpen(false);
-              setFileOpenTrash(false);
-              openWorkspace(
-                taskWorkspaceRoute({ prompt: desktopAgentDraft(context) }),
-              );
-            }}
-            openRequest={fileOpenRequest}
-            onClose={closeFilesApp}
-            onOpenSystemFiles={
-              nativeFileManagerApp
-                ? () => {
-                    setFileManagerOpen(false);
-                    setFileOpenTrash(false);
-                    openNativeApp(nativeFileManagerApp);
-                  }
-                : undefined
-            }
-            onOpenSettings={() => {
-              setFileManagerOpen(false);
-              setFileOpenTrash(false);
-              openStorageSettings();
-            }}
-          />
-        );
-      case "photos":
-        return (
-          <PhotosPanel
-            open
-            searchRequest={photoSearchRequest}
-            onAskAgent={(context) =>
-              openWorkspace(
-                taskWorkspaceRoute({ prompt: desktopAgentDraft(context) }),
-              )
-            }
-            onClose={closePhotosApp}
-          />
-        );
-      case "hub":
-        return (
-          <HubPanel
-            open
-            canManageDevice={isDeviceOperator}
-            onClose={() => setHubOpen(false)}
-            onAppsChanged={refreshApplianceApps}
-            onOpenDeviceApp={(app) => void openHubApplianceApp(app)}
-            onOpenWorkbench={(route) => {
-              setHubOpen(false);
-              openWorkspace(route);
-            }}
-            onOpenSystemApp={(route) => {
-              const registeredApp = findWorkbenchApp(route);
-              if (
-                registeredApp?.delivery === "remote" &&
-                workbenchAvailability?.get(registeredApp.moduleId) !== true
-              ) {
-                toast.info("应用状态尚未就绪，请刷新应用中心后重试。");
-                return;
-              }
-              setHubOpen(false);
-              const app = visibleDesktopApps.find(
-                (entry) => entry.route.split("?")[0] === route.split("?")[0],
-              );
-              if (app) openApp(app, route);
-              else
-                openWorkspace(
-                  `${route}${route.includes("?") ? "&" : "?"}embedded=app`,
-                  {
-                    title: findWorkbenchApp(route)?.name ?? "应用",
-                  },
-                );
-            }}
-            onOpenAgentAssets={(asset) => {
-              setHubOpen(false);
-              openWorkspace(agentAssetManagementRoute(asset), {
-                title: asset.kind === "skill" ? "Agent 技能" : "Agent 插件",
-              });
-            }}
-          />
-        );
-      case "storage-center":
-        return isDeviceOperator ? (
-          <StorageCenterPanel
-            open
-            onClose={() => setStorageCenterOpen(false)}
-            onOpenFiles={() => {
-              setStorageCenterOpen(false);
-              openFiles();
-            }}
-          />
-        ) : null;
-      case "device-link":
-        return isDeviceOperator ? (
-          <DeviceLinkPanel
-            open
-            intent={deviceLinkIntent}
-            onClose={() => setDeviceLinkOpen(false)}
-            onOpenPhoneMirror={openPhoneMirror}
-          />
-        ) : null;
-      case "task-space":
-        return (
-          <TaskSpacePanel
-            open
-            focusTaskRequest={taskSpaceFocus}
-            projection={taskProjection}
-            loading={taskProjectionLoading}
-            error={taskProjectionError}
-            onClose={() => setTaskSpaceOpen(false)}
-            onRefresh={refreshTaskProjection}
-            onTakeover={takeoverTaskProjection}
-            onResumeExecution={resumeTaskProjection}
-            onApprovalDecision={decideTaskApproval}
-            onRerun={(task) => rerunTaskProjection(task.id)}
-            onOpenWorkspace={(task, artifact) => {
-              setTaskSpaceOpen(false);
-              if (task?.threadId) {
-                const route = taskWorkspaceRoute({
-                  threadId: task.threadId,
-                  agentId: task.agentId,
-                  artifact,
-                });
-                openWorkspace(route, {
-                  title: `任务 · ${task.title}`,
-                });
-                return;
-              }
-              openApp(DESKTOP_WORKBENCH_APP);
-            }}
-          />
-        );
-      case "decision-inbox":
-        return (
-          <DecisionInbox
-            projection={taskProjection}
-            loading={taskProjectionLoading}
-            error={taskProjectionError}
-            onClose={() => setDecisionInboxOpen(false)}
-            onRefresh={refreshTaskProjection}
-            onDecision={decideTaskApproval}
-            onRerun={(task) => rerunTaskProjection(task.id)}
-            onOpenTask={(task) => openTaskSpace(task.id)}
-          />
-        );
+        return false;
+      },
+    );
+
+  const handleExecuteProactiveWhisper = (whisper: ProactiveWhisper) => {
+    if (whisper.ambientId) {
+      void setAmbientSuggestionStatus(whisper.ambientId, "accepted").catch(
+        () => {},
+      );
+    }
+    void dispatchDesktopIntent(whisper.preparedPrompt);
+  };
+
+  const getDockFileDropConfig = (route: string) => {
+    const summarizeNames = (files: File[]) =>
+      files
+        .slice(0, 3)
+        .map((file) => file.name)
+        .join("、");
+    switch (route) {
+      case "/photos":
+        return {
+          label: "识别并归档到家庭相册",
+          onDrop: (files: File[]) => {
+            void dispatchDesktopIntent(
+              `请识别这些媒体文件（${summarizeNames(files)}）的关键信息并给出家庭相册归档建议`,
+              undefined,
+              files,
+            );
+          },
+        };
+      case "/tv":
+        return {
+          label: "在客厅大屏分析或预览",
+          onDrop: (files: File[]) => {
+            void dispatchDesktopIntent(
+              `请分析这些媒体文件（${summarizeNames(files)}）并准备客厅大屏预览或摘要`,
+              undefined,
+              files,
+            );
+          },
+        };
+      case "/workspace/knowledge":
+        return {
+          label: "存入知识库索引",
+          onDrop: (files: File[]) => {
+            void dispatchDesktopIntent(
+              `请阅读 ${summarizeNames(files)}，整理结构化摘要与标签并存入知识库`,
+              undefined,
+              files,
+            );
+          },
+        };
+      case "/browser":
+        return {
+          label: "AI 浏览器查证与摘要",
+          onDrop: (files: File[]) => {
+            void dispatchDesktopIntent(
+              `请解析 ${summarizeNames(files)} 中的链接与关键主题，结合联网检索给出结论`,
+              undefined,
+              files,
+            );
+          },
+        };
+      case "/workspace/realtime/new":
+        return {
+          label: "交给 Echo 工作台处理",
+          onDrop: (files: File[]) => {
+            void dispatchDesktopIntent(
+              `请读取并分析这 ${files.length} 个附件（${summarizeNames(files)}），提炼核心信息并执行`,
+              undefined,
+              files,
+            );
+          },
+        };
+      default:
+        return null;
     }
   };
 
@@ -2526,6 +3565,7 @@ export default function DesktopShellPage() {
         `mac-liquid-${liquidGlassStyle}`,
       )}
       style={liquidGlassVariables}
+      data-launchpad-open={launchpadOpen ? "true" : undefined}
       data-dock-autohide="true"
       data-liquid-intensity={liquidGlassIntensity}
       data-liquid-custom="true"
@@ -2577,10 +3617,25 @@ export default function DesktopShellPage() {
         <MacMenuBar
           modelStatus={
             <AiNetworkPulse
+              liveMode
+              activeTaskCount={activeTaskCount}
+              agents={desktopAgents.map((agent) => ({
+                id: agent.id,
+                name: agent.name,
+                description: agent.description,
+              }))}
+              trustedMcpCount={trustedMcpCount}
+              boundTargetLabel={boundAutomationTargetLabel}
               onOpenWorkbench={() =>
                 openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({}))
               }
               onOpenSettings={() => openSystemAgentSettings("models")}
+              onOpenOperatorPip={() => setOperatorPipOpen(true)}
+              onOpenAutomationSetup={() => setAutomationSetupOpen(true)}
+              onOpenBrowser={() => {
+                setDesktopMode("workspace");
+                openBrowser();
+              }}
               onOpenPhoneMirror={openPhoneMirror}
             />
           }
@@ -2594,7 +3649,7 @@ export default function DesktopShellPage() {
           desktopTheme={desktopTheme}
           onToggleTheme={handleToggleDesktopTheme}
           onOpenAbout={() => setOverlay("about", true)}
-          onOpenTV={() => navigate("/tv")}
+          onOpenTV={() => navigate(chooseShellMode("tv"))}
           onOpenFiles={openFinder}
           onOpenSettings={openSystemSettings}
           appStoreAvailable
@@ -2606,38 +3661,24 @@ export default function DesktopShellPage() {
           onLockScreen={lockScreen}
           onSystemAction={requestSystemAction}
           notificationCount={nativeNotifications.length}
+          desktopMode={desktopMode}
+          focusMode={focusMode}
+          onToggleDesktopMode={handleToggleDesktopMode}
+          onToggleFocusMode={toggleFocusMode}
+          onOpenWorkbench={() =>
+            openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({}))
+          }
+          onOpenBrowser={() => {
+            setDesktopMode("workspace");
+            openBrowser();
+          }}
           centerContent={
             <MacWorkspaceDropdown
               desktopMode={desktopMode}
-              onToggleMode={() => {
-                setDesktopMode((prev) => {
-                  const next = prev === "pure" ? "workspace" : "pure";
-                  persistDesktopMode(next);
-                  toast.info(
-                    next === "pure"
-                      ? "已进入意图纯净态，工作区窗口已收起"
-                      : "已恢复多窗口工作台",
-                    {
-                      description:
-                        next === "pure"
-                          ? "点击空白壁纸或按空格键可随时恢复窗口"
-                          : "点击空白壁纸或按空格键可返回意图纯净态",
-                    },
-                  );
-                  return next;
-                });
-              }}
-              activeRoom={desktopActiveRoom}
-              onSelectRoom={(room) => {
-                setDesktopActiveRoom(room);
-                if (desktopMode === "pure") {
-                  setDesktopMode("workspace");
-                }
-                const roomInfo = OPEN_ROOMS.find((r) => r.id === room);
-                toast.info(`已进入协作空间：${roomInfo?.title || room}`, {
-                  description: `${roomInfo?.agentLabel || ""} · ${roomInfo?.desc || ""}`,
-                });
-              }}
+              onToggleMode={handleToggleDesktopMode}
+              focusMode={focusMode}
+              onToggleFocusMode={toggleFocusMode}
+              onApplyLayoutPreset={applyOfficeLayoutPreset}
             />
           }
         />
@@ -2649,9 +3690,11 @@ export default function DesktopShellPage() {
             onModeChange={setDesktopMode}
             theme={desktopTheme}
             onThemeChange={handleSelectDesktopTheme}
-            activeRoom={desktopActiveRoom}
-            onActiveRoomChange={setDesktopActiveRoom}
             hideTopControlBar={true}
+            suppressBackgroundSurface={
+              desktopMode === "workspace" && (hasForegroundWindow || focusMode)
+            }
+            onQuickOfficeLayout={applyOfficeLayoutPreset}
             tasks={
               taskProjection?.tasks ?? (taskProjectionError ? [] : undefined)
             }
@@ -2660,6 +3703,9 @@ export default function DesktopShellPage() {
             }
             agents={desktopAgents}
             suggestions={desktopSuggestions}
+            onExecuteInstantAction={executeInstantDesktopAction}
+            onAcceptSuggestion={handleAcceptDesktopSuggestion}
+            onDismissSuggestion={handleDismissDesktopSuggestion}
             trustedMcpCount={trustedMcpCount}
             onlineAndroidDeviceCount={onlineAndroidDeviceCount}
             onOpenMemorySentinel={() => setMemorySentinelOpen(true)}
@@ -2689,6 +3735,7 @@ export default function DesktopShellPage() {
             onOpenTaskSpace={openTaskSpace}
             onRequestApprovalDecision={handleRequestDesktopApprovalDecision}
             onOpenWorkbench={(prompt, agentId, files) => {
+              saveAutomationTarget("new", boundAutomationTarget);
               if (files && files.length > 0) {
                 void stageWorkbenchComposerFiles(files).finally(() => {
                   openApp(
@@ -2703,41 +3750,23 @@ export default function DesktopShellPage() {
                 taskWorkspaceRoute({ prompt, agentId }),
               );
             }}
-            onDispatchIntent={(prompt, agentId, files) =>
-              // 后台启动，不开工作台窗口。需要授权的操作由服务端挂起，停在
-              // 任务空间等用户决定，不会因为没人看着而被超时拒绝。
-              startEchoTask(prompt, agentId).then(
-                async (result) => {
-                  if (files && files.length > 0) {
-                    try {
-                      await uploadFiles(result.thread_id, files);
-                    } catch {
-                      toast.warning("任务已启动，但部分附件上传失败");
-                    }
-                  }
-                  // 任务登记后尽快出现在桌面和任务轨上，不必等下一轮轮询。
-                  refreshTaskProjection();
-                  window.setTimeout(refreshTaskProjection, 2_000);
-                  return true;
-                },
-                async (error: unknown) => {
-                  toast.error(
-                    error instanceof Error ? error.message : "无法启动任务",
-                    {
-                      description: "已在工作台里保留草稿，检查后可以手动发送。",
-                    },
-                  );
-                  if (files && files.length > 0) {
-                    await stageWorkbenchComposerFiles(files);
-                  }
-                  openApp(
-                    DESKTOP_WORKBENCH_APP,
-                    taskWorkspaceRoute({ prompt, agentId }),
-                  );
-                  return false;
-                },
-              )
-            }
+            onDispatchIntent={dispatchDesktopIntent}
+            automationBinding={desktopAutomationBinding}
+            onAutomationBindingChange={handleAutomationBindingChange}
+            onOpenOperatorPip={() => setOperatorPipOpen(true)}
+            onOpenAutomationSetup={() => setAutomationSetupOpen(true)}
+            proactiveWhisper={proactiveWhisper}
+            proactiveInsightsRefreshing={refreshingInsights}
+            onExecuteProactiveWhisper={handleExecuteProactiveWhisper}
+            onDismissProactiveWhisper={handleDismissProactiveWhisper}
+            onRefreshProactiveInsights={handleRefreshProactiveInsights}
+            ephemeralReadyTask={ephemeralReadyTask}
+            onOpenEphemeralResult={(task) => setEphemeralResultTask(task)}
+            onDismissEphemeralResult={handleDismissEphemeralTask}
+            onOpenBrowser={() => {
+              setDesktopMode("workspace");
+              openBrowser();
+            }}
             onOpenApp={(appId) => {
               const app = visibleDesktopApps.find(
                 (entry) => entry.route === appId,
@@ -2767,7 +3796,7 @@ export default function DesktopShellPage() {
                 onApps={openAppStore}
               />
             )}
-            {desktopMode !== "pure" && (
+            {desktopMode !== "pure" && !focusMode && (
               <div className="mac-desktop-icons">
                 {desktopShortcuts.map((app) => (
                   <MacDesktopIcon key={app.id} app={app} />
@@ -3075,9 +4104,27 @@ export default function DesktopShellPage() {
           >
             <button
               type="button"
-              onClick={() => toast.info("请在文件管理器中创建新文件夹")}
+              onClick={() => {
+                const heroInput = document.querySelector<
+                  HTMLInputElement | HTMLTextAreaElement
+                >('[data-testid="desktop-intent-input"]');
+                heroInput?.focus();
+              }}
             >
-              新建文件夹<span>Ctrl+Shift+N</span>
+              聚焦意图框<span>Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopMode((prev) => {
+                  const next = prev === "pure" ? "workspace" : "pure";
+                  persistDesktopMode(next);
+                  return next;
+                });
+              }}
+            >
+              {desktopMode === "pure" ? "展开多窗口工作台" : "收起到纯净态"}
+              <span>Alt+D</span>
             </button>
             <div />
             <button type="button" onClick={() => setOverlay("about", true)}>
@@ -3294,7 +4341,23 @@ export default function DesktopShellPage() {
           className="contents"
         >
           <Dock className="mac-dock" onItemActivate={closeTransient}>
-            <DockItem onClick={openFinder} title="文件" running>
+            <DockItem
+              onClick={openFinder}
+              title="文件"
+              running
+              fileDropLabel="整理并归档到文件"
+              onFileDrop={(files) => {
+                const names = files
+                  .slice(0, 3)
+                  .map((file) => file.name)
+                  .join("、");
+                void dispatchDesktopIntent(
+                  `请整理并归档这 ${files.length} 个文件（${names}）到合适的个人目录`,
+                  undefined,
+                  files,
+                );
+              }}
+            >
               <MacAppIcon
                 icon={FolderIcon}
                 gradient="linear-gradient(150deg, #60a5fa 0%, #2563eb 60%, #1d4ed8 100%)"
@@ -3314,18 +4377,22 @@ export default function DesktopShellPage() {
             {visibleDesktopApps
               .filter(
                 (app) =>
-                  CORE_DOCK_APP_ROUTES.has(app.route) ||
-                  isDesktopAppRunning(app),
+                  workbenchRoutePath(app.route) !== "/workspace" &&
+                  (CORE_DOCK_APP_ROUTES.has(app.route) ||
+                    isDesktopAppRunning(app)),
               )
               .map((app) => {
                 const Icon = app.icon;
                 const running = isDesktopAppRunning(app);
+                const dropConfig = getDockFileDropConfig(app.route);
                 return (
                   <DockItem
                     key={app.name}
                     onClick={() => chooseAppPresentation(app)}
                     title={app.name}
                     running={running}
+                    fileDropLabel={dropConfig?.label}
+                    onFileDrop={dropConfig?.onDrop}
                   >
                     <MacAppIcon
                       icon={Icon}
@@ -3568,6 +4635,38 @@ export default function DesktopShellPage() {
             />
           );
         })}
+        {pairedSplitWindows && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整分屏宽度"
+            data-testid="split-window-divider"
+            data-desktop-interactive
+            title="拖动调整左右分屏比例 · 双击恢复均分"
+            onPointerDown={handleSplitDividerPointerDown}
+            onDoubleClick={() => {
+              updateWindowGeometry(
+                pairedSplitWindows.left.win.id,
+                computeWindowPresetGeometry("left"),
+              );
+              updateWindowGeometry(
+                pairedSplitWindows.right.win.id,
+                computeWindowPresetGeometry("right"),
+              );
+              playSystemSound("snap");
+            }}
+            className="group/split absolute flex cursor-col-resize items-center justify-center"
+            style={{
+              left: pairedSplitWindows.left.geom.x + pairedSplitWindows.left.geom.w - 3,
+              top: pairedSplitWindows.left.geom.y,
+              height: pairedSplitWindows.left.geom.h,
+              width: 10,
+              zIndex: 65,
+            }}
+          >
+            <span className="h-12 w-1 rounded-full bg-foreground/20 opacity-40 transition-all group-hover/split:h-24 group-hover/split:bg-core group-hover/split:opacity-95" />
+          </div>
+        )}
       </div>
 
       {/* System-owned surfaces are siblings of application windows so their
@@ -3576,9 +4675,17 @@ export default function DesktopShellPage() {
         open={spotlightOpen}
         query={query}
         apps={macShellApps}
+        windows={spotlightWindows}
+        quickCommands={spotlightCommands}
+        agents={spotlightAgents}
+        recentTasks={spotlightTasks}
         onQueryChange={setQuery}
         onClose={() => setOverlay("spotlight", false)}
         onSubmit={submit}
+        onExecuteInstantAction={executeInstantDesktopAction}
+        onDispatchIntent={(prompt) => {
+          void dispatchDesktopIntent(prompt);
+        }}
       />
       <AppOpenChoice
         name={appOpenChoice?.name}
@@ -3628,6 +4735,36 @@ export default function DesktopShellPage() {
           playSystemSound("whoosh");
           setMissionControlOpen(false);
         }}
+      />
+      <WindowSwitcherHud
+        open={switcherState.open}
+        items={switcherState.items}
+        selectedIndex={switcherState.selectedIndex}
+        onSelect={(id) => {
+          playSystemSound("snap");
+          restoreWindow(id);
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+        }}
+        onCloseWindow={(id) => {
+          playSystemSound("toggle");
+          const sys = systemAppForWindow(id);
+          if (sys) closeSystemApp(sys);
+          else closeWindow(id);
+          setSwitcherState((prev) => {
+            const nextItems = prev.items.filter((item) => item.id !== id);
+            if (nextItems.length === 0) {
+              return { open: false, items: [], selectedIndex: 0 };
+            }
+            return {
+              open: true,
+              items: nextItems,
+              selectedIndex: Math.min(prev.selectedIndex, nextItems.length - 1),
+            };
+          });
+        }}
+        onClose={() =>
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 })
+        }
       />
       <MacControlCenter
         open={controlCenterOpen}
@@ -3725,28 +4862,115 @@ export default function DesktopShellPage() {
         onConfirm={confirmAppControl}
       />
 
-      <AmbientMemorySentinelSheet
-        open={memorySentinelOpen}
-        onClose={() => setMemorySentinelOpen(false)}
-        auditIntegrity={taskProjection?.auditIntegrity ?? null}
-        trustedMcpCount={trustedMcpCount}
-        onInsertCredentialHandle={(handle) => {
-          const token = handle.startsWith("@") ? handle : `@${handle}`;
-          setMemorySentinelOpen(false);
-          intentInsertTextRef.current?.(token);
-        }}
-      />
+      {memorySentinelOpen && (
+        <Suspense fallback={null}>
+          <AmbientMemorySentinelSheet
+            open={memorySentinelOpen}
+            onClose={() => setMemorySentinelOpen(false)}
+            auditIntegrity={taskProjection?.auditIntegrity ?? null}
+            trustedMcpCount={trustedMcpCount}
+            onInsertCredentialHandle={(handle) => {
+              const token = handle.startsWith("@") ? handle : `@${handle}`;
+              setMemorySentinelOpen(false);
+              intentInsertTextRef.current?.(token);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {ephemeralResultTask && (
+        <Suspense fallback={null}>
+          <EphemeralResultSurface
+            task={ephemeralResultTask}
+            onClose={() => setEphemeralResultTask(null)}
+            onDismiss={(task) => handleDismissEphemeralTask(task.id)}
+            onOpenWorkbench={(task, artifact) => {
+              setEphemeralResultTask(null);
+              openTaskThread(task, artifact);
+            }}
+            onFollowUp={(task, prompt) => {
+              setEphemeralResultTask(null);
+              void dispatchDesktopIntent(prompt, task.agentId ?? undefined);
+            }}
+            onHandoffToTV={(task) => handleHandoffTaskToTV(task)}
+          />
+        </Suspense>
+      )}
+
+      {automationSetupOpen && (
+        <Suspense fallback={null}>
+          <AutomationSetupDrawer
+            open={automationSetupOpen}
+            onClose={() => setAutomationSetupOpen(false)}
+            onOpenBrowser={() => {
+              setAutomationSetupOpen(false);
+              setDesktopMode("workspace");
+              openBrowser();
+            }}
+            onOpenComputerConsole={() => {
+              setAutomationSetupOpen(false);
+              openComputerConsole();
+            }}
+            onOpenOperatorPip={() => {
+              setAutomationSetupOpen(false);
+              setOperatorPipOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {operatorPipOpen && (
+        <Suspense fallback={null}>
+          <DesktopOperatorPip
+            open={operatorPipOpen}
+            onClose={() => setOperatorPipOpen(false)}
+            binding={desktopAutomationBinding}
+            activeThreadId={
+              activeAutomationThreadId ?? activeAutomationTask?.threadId ?? null
+            }
+            activeTaskTitle={activeAutomationTask?.title ?? null}
+            onOpenComputerConsole={openComputerConsole}
+            onOpenBrowser={() => {
+              setDesktopMode("workspace");
+              openBrowser();
+            }}
+            onReleaseBinding={() => handleAutomationBindingChange(null)}
+          />
+        </Suspense>
+      )}
+
+      {!operatorPipOpen &&
+        (desktopAutomationBinding !== null ||
+          Boolean(activeAutomationTask)) && (
+          <button
+            type="button"
+            data-testid="desktop-operator-floating-pill"
+            data-desktop-interactive
+            onClick={() => setOperatorPipOpen(true)}
+            className="fixed right-5 top-11 z-[95] inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-card/85 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl transition-transform hover:scale-[1.03] active:scale-[0.98]"
+          >
+            <span className="size-2 animate-pulse rounded-full bg-emerald-400" />
+            <PictureInPicture2Icon className="size-3.5 text-core" />
+            <span>
+              {boundAutomationTargetLabel
+                ? `实况接管 · ${boundAutomationTargetLabel}`
+                : "实况接管中"}
+            </span>
+          </button>
+        )}
 
       {desktopApprovalConsent && (
         <div data-desktop-interactive className="fixed inset-0 z-[120]">
-          <TaskApprovalDialog
-            consent={desktopApprovalConsent}
-            busy={desktopApprovalBusy}
-            onCancel={() => {
-              if (!desktopApprovalBusy) setDesktopApprovalConsent(null);
-            }}
-            onConfirm={() => void confirmDesktopApproval()}
-          />
+          <Suspense fallback={null}>
+            <TaskApprovalDialog
+              consent={desktopApprovalConsent}
+              busy={desktopApprovalBusy}
+              onCancel={() => {
+                if (!desktopApprovalBusy) setDesktopApprovalConsent(null);
+              }}
+              onConfirm={() => void confirmDesktopApproval()}
+            />
+          </Suspense>
         </div>
       )}
     </main>
@@ -3760,3 +4984,67 @@ export default function DesktopShellPage() {
     </DesktopWallpaperToneContext.Provider>
   );
 }
+
+export function DesktopShellPage() {
+  const {
+    authStatus,
+    authError,
+    user,
+    isAuthenticated,
+    isLoading: authLoading,
+    isBackendStarting,
+    retryAuth,
+    logout: logoutSession,
+  } = useAuth();
+  const {
+    applianceAuthed,
+    applianceAuthRequired,
+    applianceRole,
+    applianceAuthError,
+    retryDesktopAuth,
+    handleLoginSuccess,
+    markSignedOut,
+  } = useDesktopAuthSession({
+    authLoading,
+    authError,
+    authStatus,
+    isAuthenticated,
+    retryAuth,
+  });
+
+  // 主认证或 appliance 会话未确认时失败关闭，不渲染已登录桌面。
+  if (authLoading || applianceAuthed === null) {
+    return (
+      <ApplianceSessionGate
+        state={
+          authError || applianceAuthError
+            ? "unavailable"
+            : isBackendStarting
+              ? "starting"
+              : "checking"
+        }
+        onRetry={retryDesktopAuth}
+      />
+    );
+  }
+
+  if (applianceAuthed === false) {
+    return <DesktopLoginGate onSuccess={handleLoginSuccess} />;
+  }
+
+  return (
+    <AuthenticatedDesktopShell
+      authStatus={authStatus}
+      authError={authError}
+      user={user}
+      isAuthenticated={isAuthenticated}
+      authLoading={authLoading}
+      logoutSession={logoutSession}
+      applianceAuthRequired={applianceAuthRequired}
+      applianceRole={applianceRole}
+      onSignedOut={markSignedOut}
+    />
+  );
+}
+
+export default DesktopShellPage;

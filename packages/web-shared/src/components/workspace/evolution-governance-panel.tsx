@@ -1,24 +1,64 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIcon,
-  ArrowRightIcon,
+  BotIcon,
+  CheckCircle2Icon,
+  ChevronDownIcon,
   GaugeIcon,
+  GitCompareArrowsIcon,
+  PlayIcon,
   RefreshCwIcon,
   Settings2Icon,
   ShieldCheckIcon,
+  SlidersHorizontalIcon,
 } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { GeneLockControlCard } from "@/components/workspace/gene-lock-badge";
 import {
+  getAutoTriggerStatus,
   getDualHelixShadowStatus,
   setDualHelixShadowEnabled,
+  triggerAutoTriggerTick,
+  updateAutoTriggerSettings,
 } from "@/core/evolution/api";
+import { useI18n } from "@/core/i18n/hooks";
+import { evolutionWorkbenchCopy } from "@/core/i18n/locales/evolution-workbench";
+import { cn } from "@/lib/utils";
 
 const shadowQueryKey = ["evolution", "dual-helix", "shadow"] as const;
+const autoTriggerQueryKey = ["evolution", "auto-trigger"] as const;
 
+export type EvolutionAdvancedTool =
+  | "experiments"
+  | "control"
+  | "reflex"
+  | "runtime";
+
+function parseAdvancedTool(
+  value: string | null | undefined,
+): EvolutionAdvancedTool | undefined {
+  if (
+    value === "experiments" ||
+    value === "control" ||
+    value === "reflex" ||
+    value === "runtime"
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
+const EvolutionExperimentsView = lazy(() =>
+  import("./evolution/evolution-experiments-view").then((module) => ({
+    default: module.EvolutionExperimentsView,
+  })),
+);
 const EvolutionControlPanel = lazy(() =>
   import("./evolution-control-panel").then((module) => ({
     default: module.EvolutionControlPanel,
@@ -33,31 +73,70 @@ const ReflexMonitorContent = lazy(() =>
   })),
 );
 
-function GovernancePanelLoading() {
+function GovernancePanelLoading({ label }: { label: string }) {
   return (
     <div
-      className="h-72 animate-pulse rounded-xl border bg-muted/25"
+      className="h-64 animate-pulse rounded-xl border bg-muted/25"
       role="status"
-      aria-label="加载治理模块"
+      aria-label={label}
     />
   );
 }
 
-export function EvolutionGovernancePanel() {
+export function EvolutionGovernancePanel({
+  initialTool,
+}: {
+  initialTool?: EvolutionAdvancedTool;
+} = {}) {
+  const { locale } = useI18n();
+  const g = evolutionWorkbenchCopy(locale).governance;
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const detail = searchParams.get("detail");
-  const detailSection =
-    detail && ["control", "reflex", "runtime"].includes(detail)
-      ? detail
-      : "summary";
-  const setDetailSection = (value: string) =>
-    setSearchParams((current) => {
-      const params = new URLSearchParams(current);
-      if (value === "summary") params.delete("detail");
-      else params.set("detail", value);
-      return params;
-    }, { replace: true });
+
+  const detailParam = parseAdvancedTool(searchParams.get("detail"));
+  const requestedTool = detailParam ?? initialTool;
+  const [manualExpanded, setManualExpanded] = useState(Boolean(requestedTool));
+  const [localTool, setLocalTool] = useState<EvolutionAdvancedTool>(
+    requestedTool ?? "experiments",
+  );
+
+  const advancedOpen = Boolean(requestedTool) || manualExpanded;
+  const activeTool = requestedTool ?? localTool;
+
+  const setActiveTool = (next: string) => {
+    const parsed = parseAdvancedTool(next);
+    if (!parsed) return;
+    setLocalTool(parsed);
+    setManualExpanded(true);
+    if (detailParam || initialTool) {
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current);
+          params.set("section", "governance");
+          params.set("detail", parsed);
+          return params;
+        },
+        { replace: true },
+      );
+    }
+  };
+
+  const toggleAdvanced = () => {
+    const nextOpen = !advancedOpen;
+    setManualExpanded(nextOpen);
+    if (!nextOpen && (detailParam || initialTool)) {
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current);
+          params.set("section", "governance");
+          params.delete("detail");
+          return params;
+        },
+        { replace: true },
+      );
+    }
+  };
+
   const shadow = useQuery({
     queryKey: shadowQueryKey,
     queryFn: getDualHelixShadowStatus,
@@ -68,200 +147,354 @@ export function EvolutionGovernancePanel() {
     mutationFn: setDualHelixShadowEnabled,
     onSuccess: (value) => queryClient.setQueryData(shadowQueryKey, value),
   });
+
+  const autoTrigger = useQuery({
+    queryKey: autoTriggerQueryKey,
+    queryFn: getAutoTriggerStatus,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const setAutoPropose = useMutation({
+    mutationFn: (nextAutoPropose: boolean) =>
+      updateAutoTriggerSettings({ auto_propose_candidates: nextAutoPropose }),
+    onSuccess: (value) => queryClient.setQueryData(autoTriggerQueryKey, value),
+  });
+
+  const [tickNotice, setTickNotice] = useState<string | null>(null);
+  const runAutoTick = useMutation({
+    mutationFn: triggerAutoTriggerTick,
+    onMutate: () => setTickNotice(null),
+    onSuccess: (value) => {
+      queryClient.setQueryData(autoTriggerQueryKey, value);
+      setTickNotice(
+        value.ran === false
+          ? g.autoTriggerTickSkipped(value.reason ?? "")
+          : g.autoTriggerTickDone(value.tick_count),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: ["evolution", "candidates"],
+      });
+    },
+  });
+
   const shadowLoadFailed = Boolean(shadow.error) && !shadow.data;
+  const autoLoadFailed = Boolean(autoTrigger.error) && !autoTrigger.data;
+  const autoProposeOn = Boolean(autoTrigger.data?.auto_propose_candidates);
+  const bgModelsOff = Boolean(
+    autoTrigger.data && !autoTrigger.data.background_model_calls,
+  );
+  const autoCfg = autoTrigger.data?.config;
+  const lastEvolve = autoTrigger.data?.last_evolve;
 
   return (
-    <section className="space-y-4" aria-label="安全治理">
-      <div className="grid gap-3 lg:grid-cols-3">
-        <article className="rounded-xl border border-border bg-card p-4 lg:col-span-2">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-success/10 text-success">
-                <ShieldCheckIcon className="size-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold">影子复核保护</h2>
-                <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">
-                  默认单引擎执行；只有手动复核或命中风险门槛时才调用另一引擎，
-                  工作区始终使用隔离副本和只读权限。
-                </p>
+    <section className="space-y-4" aria-label={g.sectionLabel}>
+      {/* Unified Plain-Language Settings Switches */}
+      <article className="overflow-hidden rounded-2xl border border-border/70 bg-card">
+        <div className="border-b border-border/60 px-5 py-3.5">
+          <h2 className="text-sm font-semibold">{g.switchesCardTitle}</h2>
+        </div>
+
+        <div className="divide-y divide-border/60">
+          {/* Switch 1: Auto-Draft Improvements */}
+          <div className="p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                  <BotIcon className="size-4" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">
+                      {g.autoTriggerTitle}
+                    </span>
+                    {autoTrigger.data ? (
+                      <Badge
+                        variant={autoProposeOn ? "secondary" : "outline"}
+                        className="h-5 px-2 text-xs"
+                      >
+                        {autoProposeOn
+                          ? g.autoTriggerProposeOn
+                          : bgModelsOff
+                            ? g.autoTriggerStandby
+                            : g.autoTriggerDryRunOnly}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {g.autoTriggerDesc}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-3 pl-12 sm:pl-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs text-muted-foreground"
+                  disabled={
+                    runAutoTick.isPending || !autoTrigger.data || bgModelsOff
+                  }
+                  onClick={() => runAutoTick.mutate()}
+                >
+                  <PlayIcon className="mr-1 size-3" />
+                  {runAutoTick.isPending
+                    ? g.autoTriggerRunning
+                    : g.autoTriggerRunNow}
+                </Button>
+                <Switch
+                  aria-label={g.autoTriggerToggleLabel}
+                  checked={autoProposeOn}
+                  disabled={setAutoPropose.isPending || !autoTrigger.data}
+                  onCheckedChange={(checked) => setAutoPropose.mutate(checked)}
+                />
               </div>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant={shadow.data?.enabled ? "secondary" : "outline"}
-              disabled={setShadow.isPending || !shadow.data?.ok}
-              onClick={() => setShadow.mutate(!shadow.data?.enabled)}
-            >
-              {shadowLoadFailed
-                ? "状态不可用"
-                : shadow.data?.enabled
-                  ? "保护已开启"
-                  : "开启保护"}
-            </Button>
+
+            {autoLoadFailed ? (
+              <p className="mt-3 pl-12 text-xs text-muted-foreground">
+                {g.autoTriggerUnavailable}
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2 pl-12">
+                {autoCfg ? (
+                  <p className="text-xs text-muted-foreground">
+                    {g.autoTriggerMeta(
+                      autoTrigger.data?.tick_count ?? 0,
+                      autoCfg.fitness_threshold,
+                      autoCfg.check_interval_sec,
+                    )}
+                    {lastEvolve ? (
+                      <span className="ml-2 text-foreground/85">
+                        ·{" "}
+                        {g.autoTriggerLastEvolve(
+                          lastEvolve.agent_id,
+                          lastEvolve.candidates_created,
+                          lastEvolve.dry_run,
+                        )}
+                      </span>
+                    ) : null}
+                  </p>
+                ) : null}
+
+                {bgModelsOff ? (
+                  <p
+                    data-testid="auto-trigger-policy-notice"
+                    className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning"
+                  >
+                    {g.autoTriggerBgPolicyOff}
+                  </p>
+                ) : null}
+
+                {tickNotice ? (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {tickNotice}
+                  </p>
+                ) : null}
+              </div>
+            )}
+
+            {setAutoPropose.error || runAutoTick.error ? (
+              <p role="alert" className="mt-2 pl-12 text-xs text-destructive">
+                {g.autoTriggerSaveError}
+              </p>
+            ) : null}
           </div>
-          {shadowLoadFailed ? (
-            <div
-              role="alert"
-              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2"
-            >
-              <span className="text-xs text-destructive">
-                保护状态暂时无法加载；现有设置没有改变。
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={shadow.isFetching}
-                onClick={() => void shadow.refetch()}
-              >
-                <RefreshCwIcon
-                  className={`mr-1.5 size-3.5 ${shadow.isFetching ? "animate-spin" : ""}`}
+
+          {/* Switch 2: Read-only Dual Engine Review */}
+          <div className="p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-success/10 text-success">
+                  <ShieldCheckIcon className="size-4" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{g.shadowTitle}</span>
+                    <Badge
+                      variant={shadow.data?.enabled ? "secondary" : "outline"}
+                      className="h-5 px-2 text-xs"
+                    >
+                      {shadowLoadFailed
+                        ? g.shadowUnavailable
+                        : shadow.data?.enabled
+                          ? g.shadowEnabledTag
+                          : g.shadowDisabledTag}
+                    </Badge>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {g.shadowDesc}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center pl-12 sm:pl-0">
+                <Switch
+                  aria-label={g.shadowToggleLabel}
+                  checked={Boolean(shadow.data?.enabled)}
+                  disabled={setShadow.isPending || !shadow.data?.ok}
+                  onCheckedChange={(checked) => setShadow.mutate(checked)}
                 />
-                重试
-              </Button>
+              </div>
             </div>
-          ) : (
-            <div className="mt-3 rounded-lg bg-muted/45 px-3 py-2 text-xs text-muted-foreground">
-              {shadow.data?.enabled
-                ? shadow.data.automatic_enabled
-                  ? "已授权手动复核；风险采样已开启，但普通任务不会双跑。"
-                  : "已授权手动影子复核；自动风险采样关闭，开启状态本身不会调用模型。"
-                : shadow.isLoading
-                  ? "正在读取保护状态…"
-                  : "当前关闭，不会触发另一引擎，也不会产生额外费用。"}
-            </div>
-          )}
-          {setShadow.error ? (
-            <p role="alert" className="mt-2 text-xs text-destructive">
-              保护设置未保存，请稍后重试。
-            </p>
-          ) : null}
-        </article>
 
-        <article className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <ActivityIcon className="size-4 text-primary" />
-            治理边界
-          </div>
-          <div className="mt-3 space-y-2 text-xs text-muted-foreground">
-            <div className="flex justify-between">
-              <span>影子执行</span>
-              <span>{shadow.data?.automatic_enabled ? "风险触发 + 手动" : "手动触发"}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>工作区权限</span>
-              <span>只读副本</span>
-            </div>
-            <div className="flex justify-between">
-              <span>候选发布</span>
-              <span>灰度后晋升</span>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <Tabs
-        value={detailSection}
-        onValueChange={setDetailSection}
-        className="space-y-3"
-      >
-        <TabsList className="h-9 max-w-full min-w-max rounded-lg">
-          <TabsTrigger
-            value="summary"
-            className="h-8 shrink-0 px-2 text-xs sm:px-3"
-          >
-            治理摘要
-          </TabsTrigger>
-          <TabsTrigger
-            value="control"
-            className="h-8 shrink-0 gap-1 px-2 text-xs sm:gap-1.5 sm:px-3"
-          >
-            <GaugeIcon className="hidden size-3.5 sm:block" />
-            策略与预算
-          </TabsTrigger>
-          <TabsTrigger
-            value="reflex"
-            className="h-8 shrink-0 gap-1 px-2 text-xs sm:gap-1.5 sm:px-3"
-          >
-            <ActivityIcon className="hidden size-3.5 sm:block" />
-            规则与响应
-          </TabsTrigger>
-          <TabsTrigger
-            value="runtime"
-            className="h-8 shrink-0 gap-1 px-2 text-xs sm:gap-1.5 sm:px-3"
-          >
-            <Settings2Icon className="hidden size-3.5 sm:block" />
-            运行与设置
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="summary" className="mt-0">
-          <div className="grid gap-3 lg:grid-cols-3">
-            {[
-              {
-                value: "control",
-                title: "策略与预算",
-                description: "预算、技能提案、模型与 MCP 的晋升策略。",
-                Icon: GaugeIcon,
-              },
-              {
-                value: "reflex",
-                title: "规则与响应",
-                description: "查看反射规则、运行反馈与异常响应。",
-                Icon: ActivityIcon,
-              },
-              {
-                value: "runtime",
-                title: "运行与设置",
-                description: "调整进化运行参数与治理开关。",
-                Icon: Settings2Icon,
-              },
-            ].map(({ value, title, description, Icon }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setDetailSection(value)}
-                className="group flex h-auto items-start justify-start rounded-xl border bg-card p-4 text-left transition-colors hover:bg-muted/30"
+            {shadowLoadFailed ? (
+              <div
+                role="alert"
+                className="mt-3 ml-12 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2"
               >
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                  <Icon className="size-4" />
+                <span className="text-xs text-destructive">
+                  {g.shadowLoadError}
                 </span>
-                <span className="ml-3 min-w-0 flex-1 whitespace-normal">
-                  <span className="block text-sm font-semibold text-foreground">
-                    {title}
-                  </span>
-                  <span className="mt-1 block text-xs font-normal leading-5 text-muted-foreground">
-                    {description}
-                  </span>
-                </span>
-                <ArrowRightIcon className="ml-2 mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-              </button>
-            ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={shadow.isFetching}
+                  onClick={() => void shadow.refetch()}
+                >
+                  <RefreshCwIcon
+                    className={cn(
+                      "mr-1.5 size-3.5",
+                      shadow.isFetching && "animate-spin",
+                    )}
+                  />
+                  {g.retry}
+                </Button>
+              </div>
+            ) : (
+              <p className="mt-2.5 pl-12 text-xs text-muted-foreground">
+                {shadow.data?.enabled
+                  ? shadow.data.automatic_enabled
+                    ? g.shadowStatusAutoOn
+                    : g.shadowStatusManualOnly
+                  : shadow.isLoading
+                    ? g.shadowStatusLoading
+                    : g.shadowStatusOff}
+              </p>
+            )}
+
+            {setShadow.error ? (
+              <p role="alert" className="mt-2 pl-12 text-xs text-destructive">
+                {g.shadowSaveError}
+              </p>
+            ) : null}
           </div>
-        </TabsContent>
-        <TabsContent
-          value="control"
-          className="mt-0 rounded-xl border bg-card p-3"
+        </div>
+
+        {/* Safety Guarantees Footer Strip */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/60 bg-muted/25 px-5 py-3 text-xs text-muted-foreground">
+          {g.safetyGuarantees.map((item) => (
+            <span key={item} className="inline-flex items-center gap-1.5">
+              <CheckCircle2Icon className="size-3.5 text-success" />
+              <span>{item}</span>
+            </span>
+          ))}
+        </div>
+      </article>
+
+      {/* Permission & Panic Brake */}
+      <GeneLockControlCard compact />
+
+      {/* Collapsed Advanced & Developer Tools */}
+      <div className="overflow-hidden rounded-2xl border border-border/70 bg-card">
+        <button
+          type="button"
+          data-testid="evolution-advanced-tools-toggle"
+          aria-expanded={advancedOpen}
+          onClick={toggleAdvanced}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-muted/25"
         >
-          <Suspense fallback={<GovernancePanelLoading />}>
-            <EvolutionControlPanel />
-          </Suspense>
-        </TabsContent>
-        <TabsContent value="reflex" className="mt-0">
-          <Suspense fallback={<GovernancePanelLoading />}>
-            <ReflexMonitorContent />
-          </Suspense>
-        </TabsContent>
-        <TabsContent
-          value="runtime"
-          className="mt-0 rounded-xl border bg-card p-3"
-        >
-          <Suspense fallback={<GovernancePanelLoading />}>
-            <EvolutionSettingsPage />
-          </Suspense>
-        </TabsContent>
-      </Tabs>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+              <SlidersHorizontalIcon className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-medium">{g.advancedTitle}</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {g.advancedSubtitle}
+              </div>
+            </div>
+          </div>
+          <ChevronDownIcon
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform",
+              advancedOpen && "rotate-180",
+            )}
+          />
+        </button>
+
+        {advancedOpen ? (
+          <div className="border-t border-border/60 p-4">
+            <Tabs
+              value={activeTool}
+              onValueChange={setActiveTool}
+              className="space-y-4"
+            >
+              <TabsList className="h-9 max-w-full min-w-max rounded-lg">
+                <TabsTrigger
+                  value="experiments"
+                  className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+                >
+                  <GitCompareArrowsIcon className="hidden size-3.5 sm:block" />
+                  {g.advancedTabs.experiments}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="control"
+                  className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+                >
+                  <GaugeIcon className="hidden size-3.5 sm:block" />
+                  {g.advancedTabs.control}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="reflex"
+                  className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+                >
+                  <ActivityIcon className="hidden size-3.5 sm:block" />
+                  {g.advancedTabs.reflex}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="runtime"
+                  className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+                >
+                  <Settings2Icon className="hidden size-3.5 sm:block" />
+                  {g.advancedTabs.runtime}
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="experiments" className="mt-0">
+                <Suspense
+                  fallback={<GovernancePanelLoading label={g.loadingModule} />}
+                >
+                  <EvolutionExperimentsView />
+                </Suspense>
+              </TabsContent>
+              <TabsContent value="control" className="mt-0">
+                <Suspense
+                  fallback={<GovernancePanelLoading label={g.loadingModule} />}
+                >
+                  <EvolutionControlPanel />
+                </Suspense>
+              </TabsContent>
+              <TabsContent value="reflex" className="mt-0">
+                <Suspense
+                  fallback={<GovernancePanelLoading label={g.loadingModule} />}
+                >
+                  <ReflexMonitorContent />
+                </Suspense>
+              </TabsContent>
+              <TabsContent value="runtime" className="mt-0">
+                <Suspense
+                  fallback={<GovernancePanelLoading label={g.loadingModule} />}
+                >
+                  <EvolutionSettingsPage />
+                </Suspense>
+              </TabsContent>
+            </Tabs>
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

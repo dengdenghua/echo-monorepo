@@ -1,10 +1,10 @@
 import { lazy, memo, Suspense, useMemo, type ComponentProps } from "react";
 import { XIcon } from "lucide-react";
 
-import {
+import type {
   AgentWorkbenchPanel,
-  type AgentWorkbenchTabId,
-  type WorkbenchRosterSeat,
+  AgentWorkbenchTabId,
+  WorkbenchRosterSeat,
 } from "@/components/workspace/agent-workbench-panel";
 import type {
   AgentWorkbenchEventView,
@@ -31,33 +31,47 @@ import { groupMessages } from "@/core/messages/utils";
 import { partitionMessageGroupsIntoTurns } from "@/components/workspace/messages/message-list-turns";
 import { deriveSubagentsFromMessages } from "@/components/workspace/messages/inline-subagent-cards";
 
-const TeachRepeatPanel = lazy(() =>
-  import("@/components/workspace/teach-repeat-panel").then((m) => ({
-    default: m.TeachRepeatPanel,
-  })),
-);
-const AutomationSubscriptionPanel = lazy(() =>
-  import("@/components/workspace/automation/automation-subscription-panel").then(
-    (m) => ({ default: m.AutomationSubscriptionPanel }),
-  ),
-);
-const DeepResearchHistoryPanel = lazy(() =>
-  import("@/components/workspace/deep-research-history-panel").then((m) => ({
-    default: m.DeepResearchHistoryPanel,
-  })),
-);
-const DeepResearchPanel = lazy(() =>
-  import("@/components/workspace/deep-research-panel").then((m) => ({
-    default: m.DeepResearchPanel,
-  })),
-);
-
 /*
  * Surfaces of the single right-hand panel. The page picks one of them in
  * priority order (Teach & Repeat → automation → research history → research
  * → plan → workbench); the utility surfaces are memoized because none of
  * their inputs change while a turn streams.
  */
+
+const LazyAgentWorkbenchPanel = lazy(() =>
+  import("@/components/workspace/agent-workbench-panel").then((m) => ({
+    default: m.AgentWorkbenchPanel,
+  })),
+);
+const LazyAutomationSubscriptionPanel = lazy(() =>
+  import("@/components/workspace/automation/automation-subscription-panel").then(
+    (m) => ({ default: m.AutomationSubscriptionPanel }),
+  ),
+);
+const LazyDeepResearchHistoryPanel = lazy(() =>
+  import("@/components/workspace/deep-research-history-panel").then((m) => ({
+    default: m.DeepResearchHistoryPanel,
+  })),
+);
+const LazyDeepResearchPanel = lazy(() =>
+  import("@/components/workspace/deep-research-panel").then((m) => ({
+    default: m.DeepResearchPanel,
+  })),
+);
+const LazyTeachRepeatPanel = lazy(() =>
+  import("@/components/workspace/teach-repeat-panel").then((m) => ({
+    default: m.TeachRepeatPanel,
+  })),
+);
+
+function SecondaryPanelLoadingFallback() {
+  return (
+    <div
+      className="flex size-full min-h-0 items-center justify-center p-4 text-xs text-muted-foreground"
+      aria-busy="true"
+    />
+  );
+}
 
 export const RealtimeTeachRepeatSurface = memo(
   function RealtimeTeachRepeatSurface({
@@ -82,8 +96,8 @@ export const RealtimeTeachRepeatSurface = memo(
             <XIcon className="size-3.5" />
           </button>
         </div>
-        <Suspense fallback={null}>
-          <TeachRepeatPanel
+        <Suspense fallback={<SecondaryPanelLoadingFallback />}>
+          <LazyTeachRepeatPanel
             threadId={threadId}
             className="min-h-0 flex-1 overflow-auto"
           />
@@ -100,8 +114,8 @@ export const RealtimeAutomationSurface = memo(
     setShowAutomationPanel: StateSetter<boolean>;
   }) {
     return (
-      <Suspense fallback={null}>
-        <AutomationSubscriptionPanel
+      <Suspense fallback={<SecondaryPanelLoadingFallback />}>
+        <LazyAutomationSubscriptionPanel
           className="size-full"
           onClose={() => setShowAutomationPanel(false)}
         />
@@ -125,8 +139,8 @@ export const RealtimeResearchHistorySurface = memo(
     setShowResearchHistory: StateSetter<boolean>;
   }) {
     return (
-      <Suspense fallback={null}>
-        <DeepResearchHistoryPanel
+      <Suspense fallback={<SecondaryPanelLoadingFallback />}>
+        <LazyDeepResearchHistoryPanel
           activeJobId={activeJobId}
           onSelect={(job) => {
             setResearchJob(job);
@@ -153,8 +167,8 @@ export const RealtimeResearchSurface = memo(function RealtimeResearchSurface({
   setShowResearch: (visible: boolean) => void;
 }) {
   return (
-    <Suspense fallback={null}>
-      <DeepResearchPanel
+    <Suspense fallback={<SecondaryPanelLoadingFallback />}>
+      <LazyDeepResearchPanel
         job={researchJob}
         loading={researchLoading}
         error={researchError}
@@ -320,8 +334,9 @@ export function RealtimeWorkbenchSurface({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1">
-        <AgentWorkbenchPanel
-          hideMainOverview
+        <Suspense fallback={<SecondaryPanelLoadingFallback />}>
+          <LazyAgentWorkbenchPanel
+            hideMainOverview
           activeTab={agentWorkbenchTab}
           personaId={effectiveAgentId}
           events={workbenchDisplayEvents}
@@ -393,9 +408,10 @@ export function RealtimeWorkbenchSurface({
             canManageHumanInvites ? handleOpenHumanInvite : undefined
           }
           onClose={closeAgentWorkbenchPanel}
-          onSelectTab={selectAgentWorkbenchTab}
-          onOpenArtifact={openWorkbenchArtifact}
-        />
+            onSelectTab={selectAgentWorkbenchTab}
+            onOpenArtifact={openWorkbenchArtifact}
+          />
+        </Suspense>
       </div>
     </div>
   );

@@ -17,6 +17,7 @@ import {
   SearchIcon,
   ServerIcon,
   SmartphoneIcon,
+  SparklesIcon,
   StarIcon,
   TabletIcon,
   XIcon,
@@ -61,6 +62,7 @@ import { ReaderView } from "@/components/browser/reader-view";
 import { useShellTabEvents } from "@/components/browser/use-shell-tab-events";
 import type { WebviewTabHandle } from "@/components/browser/webview-tab";
 import { WorkspaceSurfaceHeader } from "@/components/workspace/workspace-surface-header";
+import { emitRelayContextToWorkbench } from "@/appliance/agent-workspace";
 import {
   SystemAppLightsSpacer,
   useInSystemAppWindow,
@@ -616,6 +618,33 @@ function BrowserShell({ active = true }: { active?: boolean }) {
             <div className="flex h-8 min-w-0 flex-1 items-center">
               <TabBar />
             </div>
+            <button
+              type="button"
+              data-testid="browser-relay-workbench-btn"
+              disabled={
+                !activeTabUrl ||
+                activeTabUrl === BROWSER_HOME_URL ||
+                activeTabUrl === "about:blank" ||
+                activeTabUrl.startsWith("echo:")
+              }
+              title="将当前网页标题与链接带入工作台输入框"
+              onClick={() => {
+                if (!activeTabUrl) return;
+                emitRelayContextToWorkbench({
+                  prompt: `请基于以下浏览器页面协助我处理：\n\n页面标题：${activeTabTitle || "当前网页"}\n页面链接：${activeTabUrl}`,
+                  source: "browser",
+                });
+              }}
+              className="mr-1 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-background/70 px-2 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+              style={
+                {
+                  WebkitAppRegion: "no-drag",
+                } as React.CSSProperties
+              }
+            >
+              <SparklesIcon className="size-3 text-core" aria-hidden />
+              <span className="hidden sm:inline">带入工作台</span>
+            </button>
             <button
               type="button"
               title={

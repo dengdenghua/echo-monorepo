@@ -23,16 +23,26 @@ from ._app_background import stop_on_shutdown
 from ._app_context import AppContext
 
 
-def _regeneration_scheduler_config() -> Any:
+def _regeneration_scheduler_config(*, require_auth: bool = True) -> Any:
     """Build scheduler config with a cwd-independent runtime data root."""
 
+    from runtime.safety.auth.scope import TenantScope
     from runtime.safety.recovery.scheduler import SchedulerConfig
+
+    learning_scope = None
+    if not require_auth and feature_flags.is_on("regeneration.local_single_user_learning"):
+        learning_scope = TenantScope(
+            tenant_id="legacy:local-operator",
+            actor_id="local-operator",
+            allow_cross_tenant=True,
+        )
 
     return SchedulerConfig(
         interval_sec=max(60, int(feature_flags.value("regeneration.interval_sec", 600))),
         initial_delay_sec=30,
         output_dir=str(app_paths().data_dir),
         enabled=feature_flags.is_on("regeneration.enabled"),
+        learning_scope=learning_scope,
     )
 
 
@@ -50,7 +60,9 @@ def _start_background_schedulers(ctx: AppContext, *, agent_registry: Any) -> Non
         stop_on_shutdown(ctx.app, "regeneration-scheduler", regeneration.stop)
         regeneration.start(
             stack,
-            config=_regeneration_scheduler_config(),
+            config=_regeneration_scheduler_config(
+                require_auth=bool(getattr(ctx, "require_auth", False)),
+            ),
             agent_registry=agent_registry,
         )
     except Exception as exc:  # noqa: BLE001
@@ -91,13 +103,37 @@ def _start_evolution_auto_trigger(app: Any, stack: Any, *, agent_registry: Any) 
 
         trigger = get_auto_trigger()
         stop_on_shutdown(app, "evolution-auto-trigger", trigger.stop)
-        # Honour the evolution.auto_trigger flag (default True =
-        # current behaviour) instead of a hardcoded enabled=True,
-        # so the registered flag actually controls the trigger.
+        trigger.configure_state_path(app_paths().data_dir / "evolution_auto_trigger.json")
+        persisted = trigger.load_persisted_overrides()
+        enabled = (
+            persisted["enabled"]
+            if isinstance(persisted.get("enabled"), bool)
+            else feature_flags.is_on("evolution.auto_trigger")
+        )
+        auto_propose = (
+            persisted["auto_propose_candidates"]
+            if isinstance(persisted.get("auto_propose_candidates"), bool)
+            else feature_flags.is_on("evolution.auto_propose_candidates")
+        )
+        raw_threshold = persisted.get("fitness_threshold")
+        fitness_threshold = (
+            max(0.1, min(0.95, float(raw_threshold)))
+            if isinstance(raw_threshold, (int, float)) and not isinstance(raw_threshold, bool)
+            else 0.5
+        )
+        raw_interval = persisted.get("check_interval_sec")
+        check_interval_sec = (
+            max(30, min(3600, int(raw_interval)))
+            if isinstance(raw_interval, int) and not isinstance(raw_interval, bool)
+            else 120
+        )
         trigger.start(
             stack,
             AutoTriggerConfig(
-                enabled=feature_flags.is_on("evolution.auto_trigger"),
+                enabled=enabled,
+                evolve_dry_run=not auto_propose,
+                fitness_threshold=fitness_threshold,
+                check_interval_sec=check_interval_sec,
             ),
             agent_registry=agent_registry,
         )

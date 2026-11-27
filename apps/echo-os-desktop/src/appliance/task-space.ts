@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { authHeader } from "@/appliance/auth";
 import { currentActorId } from "@/core/auth/api";
+import type { AutomationTarget } from "@/core/computer/api";
 import type { ExecutionEngine } from "@/core/realtime/execution-policy";
 import { getLocalSettings } from "@/core/settings/local";
 import { normalizeNetworkAccess, normalizePermissionMode } from "@/core/permissions";
@@ -392,6 +393,7 @@ export async function startEchoTask(
   engine: ExecutionEngine = "codex",
   model?: string,
   attachments?: EchoTaskAttachment[],
+  automationTarget?: AutomationTarget | null,
 ): Promise<EchoTaskStartResponse> {
   const { context } = getLocalSettings();
   const safeAttachments = Array.isArray(attachments)
@@ -409,6 +411,7 @@ export async function startEchoTask(
       ...(model ? { model } : {}),
       ...(agentId ? { agentId } : {}),
       ...(computer ? { computer } : {}),
+      ...(automationTarget ? { automation_target: automationTarget } : {}),
       ...(safeAttachments.length > 0 ? { attachments: safeAttachments } : {}),
       permission_mode: normalizePermissionMode(context.permission_mode),
       network_access: normalizeNetworkAccess(context.network_access) ?? "deny",

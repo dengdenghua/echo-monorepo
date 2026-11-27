@@ -2,6 +2,7 @@ import {
   apiGet,
   apiPost,
   failureDetail,
+  untypedApi,
   type ApiFailure,
 } from "@/core/api/request";
 import { looseBody } from "@/core/api/response";
@@ -11,9 +12,13 @@ import {
   hasRunId,
   hasTotal,
   isAgentBenchmarkReport,
+  isAutoTriggerStatus,
+  isCandidateActionResponse,
   isCandidateCanaryStatus,
   isCodexGapReport,
   isControlledExperimentEvidence,
+  isDeepEvolveResponse,
+  isDeepReflectResponse,
   isDriftReport,
   isDualHelixEvidence,
   isDualHelixShadowStatus,
@@ -21,6 +26,7 @@ import {
   isEvolutionOverview,
   isEvolutionStory,
   isFitnessReport,
+  isGeneLockSummary,
   isLearningCurvePointList,
   isMemoryGrowthPointList,
   isRecommendationList,
@@ -168,6 +174,11 @@ export interface FitnessReport {
     action: string;
     confidence: number;
   } | null;
+  governance?: {
+    score: number;
+    penalty: number;
+    reasons: string[];
+  } | null;
   combined: number;
   verdict: string;
 }
@@ -300,46 +311,142 @@ export interface ControlledExperimentEvidence {
   }>;
 }
 
+export interface EvolutionCandidateRecord {
+  candidate_id: string;
+  gene_type: "prompt" | "skill" | "routing" | "workflow" | "role" | "policy";
+  scope: string;
+  proposer: string;
+  status:
+    | "proposed"
+    | "validated"
+    | "shadow"
+    | "canary"
+    | "promoted"
+    | "rejected"
+    | "rolled_back";
+  role_id: string;
+  task_domain: string;
+  risk_level: string;
+  hard_gate_passed: boolean;
+  hard_gate_results: Record<string, boolean>;
+  metric_vector: Record<string, number>;
+  experiment_ids: string[];
+  patch?: Record<string, unknown>;
+  source_failures?: string[];
+  metadata: Record<string, unknown>;
+  deployment_key: string;
+  runtime_consumer_ready: boolean;
+  created_at: string;
+  updated_at: string;
+  canary?: {
+    skill_name: string;
+    phase: "canary_5" | "canary_25" | "canary_50" | "full" | "rolled_back";
+    sample_count: number;
+    success_count: number;
+    failure_count: number;
+    current_rate: number;
+  } | null;
+}
+
 export interface EvolutionCandidateList {
   ok: boolean;
   schema: string;
   total: number;
   by_status: Record<string, number>;
   by_gene_type: Record<string, number>;
-  candidates: Array<{
-    candidate_id: string;
-    gene_type: "prompt" | "skill" | "routing" | "workflow" | "role" | "policy";
-    scope: string;
-    proposer: string;
-    status:
-      | "proposed"
-      | "validated"
-      | "shadow"
-      | "canary"
-      | "promoted"
-      | "rejected"
-      | "rolled_back";
-    role_id: string;
-    task_domain: string;
-    risk_level: string;
-    hard_gate_passed: boolean;
-    hard_gate_results: Record<string, boolean>;
-    metric_vector: Record<string, number>;
-    experiment_ids: string[];
-    metadata: Record<string, unknown>;
-    deployment_key: string;
-    runtime_consumer_ready: boolean;
-    created_at: string;
-    updated_at: string;
-    canary?: {
-      skill_name: string;
-      phase: "canary_5" | "canary_25" | "canary_50" | "full" | "rolled_back";
-      sample_count: number;
-      success_count: number;
-      failure_count: number;
-      current_rate: number;
-    } | null;
-  }>;
+  candidates: EvolutionCandidateRecord[];
+}
+
+export interface CandidateActionResponse {
+  ok: boolean;
+  schema?: string;
+  candidate: EvolutionCandidateRecord;
+  runtime_consumer_ready?: boolean;
+}
+
+export interface DeepReflectVerdict {
+  overall_score?: number | null;
+  trend?: string;
+  dominant_failure_mode?: string | null;
+  lesson_quality?: string;
+  action?: string;
+  action_detail?: string;
+  rationale?: string;
+}
+
+export interface DeepReflectResponse {
+  ok: boolean;
+  error?: string;
+  verdict?: DeepReflectVerdict;
+  scores_count?: number;
+  meta?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    model?: string | null;
+  };
+}
+
+export interface DeepEvolveResponse {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  rounds_run?: number;
+  dry_run?: boolean;
+  candidates?: EvolutionCandidateRecord[];
+  audit?: Array<Record<string, unknown>>;
+  cost?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    model?: string | null;
+    approx_usd?: number;
+  };
+}
+
+export interface GeneLockSummary {
+  maturity_level?: number;
+  mode?: string;
+  panic?: {
+    active?: boolean;
+    reason?: string;
+  };
+}
+
+export interface AutoTriggerLastEvolve {
+  ts: string;
+  agent_id: string;
+  ok: boolean;
+  dry_run: boolean;
+  rounds_run: number;
+  candidates_created: number;
+  error?: string | null;
+}
+
+export interface AutoTriggerStatus {
+  ok?: boolean;
+  schema?: string;
+  ran?: boolean;
+  reason?: string | null;
+  background_model_calls: boolean;
+  running: boolean;
+  tick_count: number;
+  auto_propose_candidates: boolean;
+  last_tick_at?: string | null;
+  last_evolve?: AutoTriggerLastEvolve | null;
+  config: {
+    enabled: boolean;
+    check_interval_sec: number;
+    fitness_threshold: number;
+    agent_ids: string[];
+    evolve_dry_run: boolean;
+    auto_propose_candidates: boolean;
+  };
+}
+
+export interface AutoTriggerSettingsPatch {
+  enabled?: boolean;
+  auto_propose_candidates?: boolean;
+  fitness_threshold?: number;
+  check_interval_sec?: number;
 }
 
 export interface CandidateCanaryStatus {
@@ -690,5 +797,132 @@ export async function rollbackCanary(
       errorMessage: failed("Failed to rollback canary"),
     }),
     hasOk,
+  );
+}
+
+export async function approveCandidateShadow(
+  candidateId: string,
+  note = "operator approved for shadow review",
+): Promise<CandidateActionResponse> {
+  return looseBody(
+    await withEvolutionTimeout((signal) =>
+      apiPost("/api/evolution/candidates/{candidate_id}/approve-shadow", {
+        path: { candidate_id: candidateId },
+        body: { note },
+        signal,
+        errorMessage: detailOr(
+          () => "Failed to approve candidate for shadow review",
+        ),
+      }),
+    ),
+    isCandidateActionResponse,
+  );
+}
+
+export async function rejectEvolutionCandidate(
+  candidateId: string,
+  reason = "operator rejected",
+): Promise<CandidateActionResponse> {
+  return looseBody(
+    await withEvolutionTimeout((signal) =>
+      apiPost("/api/evolution/candidates/{candidate_id}/reject", {
+        path: { candidate_id: candidateId },
+        body: { reason },
+        signal,
+        errorMessage: detailOr(() => "Failed to reject candidate"),
+      }),
+    ),
+    isCandidateActionResponse,
+  );
+}
+
+export async function runDeepReflect(
+  body: { agent_id?: string; window?: number } = {},
+): Promise<DeepReflectResponse> {
+  return looseBody(
+    await apiPost("/api/evolution/deep-reflect", {
+      body: {
+        agent_id: body.agent_id ?? "general",
+        window: body.window ?? 20,
+      },
+      errorMessage: detailOr(() => "Failed to run deep reflection"),
+    }),
+    isDeepReflectResponse,
+  );
+}
+
+export async function runDeepEvolve(
+  body: {
+    agent_id?: string;
+    window?: number;
+    max_rounds?: number;
+    candidates_per_round?: number;
+    dry_run?: boolean;
+  } = {},
+): Promise<DeepEvolveResponse> {
+  return looseBody(
+    await apiPost("/api/evolution/deep-evolve", {
+      body: {
+        agent_id: body.agent_id ?? "general",
+        window: body.window ?? 20,
+        max_rounds: body.max_rounds ?? 1,
+        candidates_per_round: body.candidates_per_round ?? 2,
+        dry_run: body.dry_run ?? true,
+      },
+      errorMessage: detailOr(() => "Failed to run deep evolution"),
+    }),
+    isDeepEvolveResponse,
+  );
+}
+
+export async function getGeneLockSummary(): Promise<GeneLockSummary> {
+  return looseBody(
+    await withEvolutionTimeout((signal) =>
+      untypedApi.get("/api/gene-locks/status", {
+        reason: "read gene-lock maturity and panic state for overview summary",
+        signal,
+        errorMessage: failed("Failed to load gene lock status"),
+      }),
+    ),
+    isGeneLockSummary,
+  );
+}
+
+export async function getAutoTriggerStatus(): Promise<AutoTriggerStatus> {
+  return looseBody(
+    await withEvolutionTimeout((signal) =>
+      apiGet("/api/evolution/auto-trigger/status", {
+        signal,
+        errorMessage: detailOr(failed("Failed to load auto-trigger status")),
+      }),
+    ),
+    isAutoTriggerStatus,
+  );
+}
+
+export async function updateAutoTriggerSettings(
+  body: AutoTriggerSettingsPatch,
+): Promise<AutoTriggerStatus> {
+  return looseBody(
+    await withEvolutionTimeout((signal) =>
+      apiPost("/api/evolution/auto-trigger/settings", {
+        body,
+        signal,
+        errorMessage: detailOr(failed("Failed to update auto-trigger settings")),
+      }),
+    ),
+    isAutoTriggerStatus,
+  );
+}
+
+export async function triggerAutoTriggerTick(): Promise<AutoTriggerStatus> {
+  return looseBody(
+    await withEvolutionTimeout((signal) =>
+      apiPost("/api/evolution/auto-trigger/tick", {
+        signal,
+        errorMessage: detailOr(failed("Failed to trigger auto-evolution check")),
+      }),
+    ),
+    isAutoTriggerStatus,
   );
 }

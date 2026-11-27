@@ -1,19 +1,27 @@
-import { serviceErrorMessage } from "@/core/utils/service-error";
-import { useEffect, useState } from "react";
-import { ChevronRightIcon, FileTextIcon, FolderIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  ChevronRightIcon,
+  DatabaseIcon,
+  FileTextIcon,
+  FolderIcon,
+  NetworkIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import {
   isNASUnavailableError,
   listNASDirectory,
   NASRequestTimeoutError,
   type NASManifest,
 } from "@/core/storage/api";
+import { serviceErrorMessage } from "@/core/utils/service-error";
 import { cn } from "@/lib/utils";
 
-import { formatBytes, type DiskItem } from "./storage-helpers";
 import { ToolbarSearch } from "./storage-file-ui";
+import { formatBytes, type DiskItem } from "./storage-helpers";
 
 export function LocalDiskView({
   query,
@@ -21,26 +29,52 @@ export function LocalDiskView({
   runSearch,
   isSearching,
   manifest,
+  storageEnabled = true,
+  pluginInactiveReason = null,
 }: {
   query: string;
   setQuery: (value: string) => void;
   runSearch: () => void;
   isSearching: boolean;
   manifest: NASManifest | null;
+  storageEnabled?: boolean;
+  pluginInactiveReason?: "uninstalled" | "disabled" | null;
 }) {
-  const [currentPath, setCurrentPath] = useState("/");
+  const [pathStack, setPathStack] = useState<Array<{ name: string; path: string }>>([]);
+  const currentPath = pathStack[pathStack.length - 1]?.path ?? "";
   const [entries, setEntries] = useState<DiskItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [browseRevision, setBrowseRevision] = useState(0);
   const [browseError, setBrowseError] = useState<string | null>(null);
-  const { t } = useI18n();
+  const [retryNonce, setRetryNonce] = useState(0);
+  const lastBrowseFailedRef = useRef(false);
+  const { t, locale } = useI18n();
+  const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   const directoryUnavailable = t.storage.service.directoryUnavailable;
+  const manifestOnline = Boolean(manifest);
+  const prevManifestOnlineRef = useRef(manifestOnline);
 
   useEffect(() => {
+    const becameOnline = manifestOnline && !prevManifestOnlineRef.current;
+    prevManifestOnlineRef.current = manifestOnline;
+    if (becameOnline && lastBrowseFailedRef.current) {
+      setRetryNonce((prev) => prev + 1);
+    }
+  }, [manifestOnline]);
+
+  useEffect(() => {
+    if (!storageEnabled || pluginInactiveReason) {
+      setEntries([]);
+      setBrowseError(null);
+      setIsLoading(false);
+      lastBrowseFailedRef.current = false;
+      return;
+    }
     let cancelled = false;
     const load = async () => {
       setIsLoading(true);
       setBrowseError(null);
+      lastBrowseFailedRef.current = false;
       try {
         const body = await listNASDirectory(currentPath);
         if (cancelled) return;
@@ -56,9 +90,10 @@ export function LocalDiskView({
         );
       } catch (error) {
         if (!cancelled) {
+          lastBrowseFailedRef.current = true;
           setBrowseError(
             error instanceof NASRequestTimeoutError
-              ? "本地服务连接超时，目录尚未读取。请检查连接后重试。"
+              ? wsCopy.directoryTimeout
               : isNASUnavailableError(error)
                 ? directoryUnavailable
                 : serviceErrorMessage(error),
@@ -73,25 +108,78 @@ export function LocalDiskView({
     return () => {
       cancelled = true;
     };
-  }, [currentPath, browseRevision, directoryUnavailable]);
+  }, [
+    currentPath,
+    browseRevision,
+    retryNonce,
+    directoryUnavailable,
+    pluginInactiveReason,
+    storageEnabled,
+    wsCopy.directoryTimeout,
+  ]);
 
-  const pathParts = currentPath.split("/").filter(Boolean);
+  if (pluginInactiveReason) {
+    const title =
+      pluginInactiveReason === "uninstalled"
+        ? wsCopy.uninstalledTitle
+        : wsCopy.disabledTitle;
+    const body =
+      pluginInactiveReason === "uninstalled"
+        ? wsCopy.uninstalledBody
+        : wsCopy.disabledBody;
+    return (
+      <div
+        data-testid="knowledge-inactive-onboarding"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center bg-card px-6 py-12 text-center"
+      >
+        <div className="grid size-12 place-items-center rounded-xl bg-muted text-muted-foreground">
+          <DatabaseIcon className="size-6" />
+        </div>
+        <h2 className="mt-4 text-base font-semibold text-foreground">
+          {title}
+        </h2>
+        <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
+          {body}
+        </p>
+        <div className="mt-5">
+          <Button asChild size="sm" variant="outline">
+            <Link to="/workspace/knowledge">
+              <NetworkIcon className="size-3.5" />
+              {wsCopy.openKnowledgeGraph}
+            </Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const pathParts = pathStack.map((segment) => segment.name);
   const goUp = () => {
-    if (pathParts.length > 0)
-      setCurrentPath(`/${pathParts.slice(0, -1).join("/")}`);
+    if (pathStack.length > 0) setPathStack((prev) => prev.slice(0, -1));
   };
 
   return (
     <>
       <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-muted px-3 py-2 lg:h-12 lg:flex-row lg:items-center lg:justify-between lg:gap-3 lg:px-3 lg:py-0">
         <div className="flex min-w-0 flex-wrap items-center text-sm">
+          <button
+            type="button"
+            onClick={() => setPathStack([])}
+            className={cn(
+              "rounded px-1.5 py-1 transition-colors",
+              pathParts.length === 0
+                ? "font-semibold text-foreground"
+                : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            {wsCopy.rootFolder}
+          </button>
           {pathParts.map((item, index, items) => (
-            <span key={item} className="flex min-w-0 items-center">
+            <span key={`${index}-${item}`} className="flex min-w-0 items-center">
+              <ChevronRightIcon className="mx-0.5 size-3 text-muted-foreground" />
               <button
                 type="button"
-                onClick={() =>
-                  setCurrentPath(`/${pathParts.slice(0, index + 1).join("/")}`)
-                }
+                onClick={() => setPathStack((prev) => prev.slice(0, index + 1))}
                 className={cn(
                   "max-w-32 truncate rounded px-1.5 py-1",
                   index === items.length - 1
@@ -101,9 +189,6 @@ export function LocalDiskView({
               >
                 {item}
               </button>
-              {index < items.length - 1 && (
-                <ChevronRightIcon className="mx-0.5 size-3 text-muted-foreground" />
-              )}
             </span>
           ))}
           <button
@@ -136,14 +221,14 @@ export function LocalDiskView({
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-card">
-          <div className="grid grid-cols-[minmax(0,1fr)_120px_96px_36px] gap-3 border-b border-border bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+          <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_120px_96px_36px] gap-3 border-b border-border bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground">
             <span>名称</span>
             <span>类型</span>
             <span>项目</span>
             <span />
           </div>
-          <div className="min-h-0 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto">
             {isLoading ? (
               <div className="px-4 py-12 text-center text-sm text-muted-foreground">
                 正在读取目录…
@@ -155,7 +240,11 @@ export function LocalDiskView({
                   item={item}
                   onOpen={
                     item.isDirectory
-                      ? () => setCurrentPath(item.path)
+                      ? () =>
+                          setPathStack((prev) => [
+                            ...prev,
+                            { name: item.name, path: item.path },
+                          ])
                       : undefined
                   }
                 />
@@ -166,7 +255,7 @@ export function LocalDiskView({
               </div>
             )}
           </div>
-          <div className="border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <div className="shrink-0 border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
             {browseError && (
               <Button
                 variant="outline"
@@ -203,15 +292,20 @@ function LocalDiskEntryRow({
       type="button"
       onClick={onOpen}
       disabled={!onOpen}
-      className="grid w-full grid-cols-[minmax(0,1fr)_120px_96px_36px] items-center gap-3 border-b border-black/[0.035] px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted"
+      className="grid w-full grid-cols-[minmax(0,1fr)_120px_96px_36px] items-center gap-3 border-b border-black/[0.035] px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
     >
       <span className="flex min-w-0 items-center gap-2.5">
         <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground ring-1 ring-border">
           <Icon className="size-4" />
         </span>
         <span className="min-w-0">
-          <span className="block truncate font-medium">{item.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span title={item.name} className="block truncate font-medium">
+            {item.name}
+          </span>
+          <span
+            title={item.path}
+            className="block truncate text-xs text-muted-foreground"
+          >
             {item.path}
           </span>
         </span>
@@ -222,7 +316,11 @@ function LocalDiskEntryRow({
       <span className="truncate text-xs text-muted-foreground">
         {item.size}
       </span>
-      <ChevronRightIcon className="ml-auto size-4 text-muted-foreground" />
+      {onOpen ? (
+        <ChevronRightIcon className="ml-auto size-4 text-muted-foreground" />
+      ) : (
+        <span />
+      )}
     </button>
   );
 }

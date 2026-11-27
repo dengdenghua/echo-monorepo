@@ -8,6 +8,9 @@ export interface Agent {
   model: string | null;
   tool_groups: string[] | null;
   soul?: string | null;
+  category?: string | null;
+  tags?: string[];
+  character_profile?: AgentWorldAgent["character_profile"];
   /** Backend-provided capability flags · see runtime/platform/scope.py
    *  and runtime/execution/agents/base.py for the authoritative list.
    *  Kept loose-typed so adding a flag server-side doesn't require a

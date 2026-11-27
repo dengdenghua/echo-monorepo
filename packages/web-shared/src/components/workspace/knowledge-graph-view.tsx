@@ -24,7 +24,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { authHeaders } from "@/core/auth/api";
+import { untypedApi } from "@/core/api/request";
 import { useGlobalControlPlaneAccess } from "@/core/auth/use-control-plane-access";
 import { BrandProgressLine } from "@/components/brand/brand-progress";
 import { useI18n } from "@/core/i18n/hooks";
@@ -756,12 +756,10 @@ function KnowledgeGraph3DContent() {
   const loadGraph = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(
+      const data = await untypedApi.get<ApiGraphResponse>(
         scopedControlPlaneUrl("/api/knowledge/graph?limit=260", globalView),
-        { headers: authHeaders() },
+        { reason: "Fetch knowledge graph", baseUrl: "" },
       );
-      if (!response.ok) return;
-      const data: ApiGraphResponse = await response.json();
       const entities = (data.entities ?? []).slice(0, 220);
       const relationships = data.relationships ?? [];
 
@@ -811,16 +809,13 @@ function KnowledgeGraph3DContent() {
       if (expandedRef.current.has(nodeId)) return;
       expandedRef.current.add(nodeId);
       try {
-        const response = await fetch(
+        const data = await untypedApi.get<{ nodes: ApiNode[]; edges: ApiEdge[] }>(
           scopedControlPlaneUrl(
             `/api/knowledge/neighbors?entity=${encodeURIComponent(nodeId)}&hops=1&limit=48`,
             globalView,
           ),
-          { headers: authHeaders() },
+          { reason: "Fetch knowledge graph node neighbors", baseUrl: "" },
         );
-        if (!response.ok) return;
-        const data: { nodes: ApiNode[]; edges: ApiEdge[] } =
-          await response.json();
         const anchor =
           positionsRef.current.get(nodeId)?.clone() ?? new THREE.Vector3();
         const ramp = resolveCategoricalRamp(containerRef.current);

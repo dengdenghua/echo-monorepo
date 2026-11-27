@@ -102,7 +102,7 @@ def plan_turn(
         roster=[
             member
             for member in state.roster
-            if not member.id.startswith("a2a_") or member.id in explicit_addressed
+            if not member.id.startswith(("a2a_", "bot_")) or member.id in explicit_addressed
         ],
     )
     resp = responders(state if state.mode == "chat" else eligible_state, addressed)
@@ -110,9 +110,9 @@ def plan_turn(
     resp = [
         member_id
         for member_id in resp
-        if not member_id.startswith("a2a_") or member_id in explicit_addressed
+        if not member_id.startswith(("a2a_", "bot_")) or member_id in explicit_addressed
     ]
-    if any(member_id.startswith("a2a_") for member_id in explicit_addressed):
+    if any(member_id.startswith(("a2a_", "bot_")) for member_id in explicit_addressed):
         resp = [member_id for member_id in resp if member_id in set(addressed)]
     # A linked room/project home is a real group surface even when its roster
     # currently contains only one AI member.  Do not collapse that durable

@@ -1,7 +1,7 @@
 """WebDAV mount backend.
 
 Extracted from ``mount_backend.py`` (god-file reduction). Pure-HTTP
-WebDAV adapter using ``requests`` (lazy import) for PROPFIND / GET / PUT /
+WebDAV adapter using ``httpx`` (lazy import) for PROPFIND / GET / PUT /
 MKCOL / DELETE. Compatible with Nextcloud, 坚果云, CloudDrive2, and any
 RFC 4918-conformant WebDAV server. Basic Auth only.
 """
@@ -72,7 +72,7 @@ def _extract_dav_props(resp: Any) -> tuple[bool, int, float]:
 class WebdavMountBackend(MountBackend):
     """Pure-HTTP WebDAV backend.
 
-    Uses ``requests`` (lazy import) to issue PROPFIND / GET / PUT /
+    Uses ``httpx`` (lazy import) to issue PROPFIND / GET / PUT /
     MKCOL / DELETE. Compatible with Nextcloud, 坚果云, CloudDrive2,
     and any RFC 4918-conformant WebDAV server. Basic Auth only.
     """
@@ -100,10 +100,10 @@ class WebdavMountBackend(MountBackend):
 
     def _ensure_available(self) -> None:
         try:
-            import requests  # noqa: F401
+            import httpx  # noqa: F401
         except ImportError as e:  # pragma: no cover - exercised via mock
             raise BackendUnavailableError(
-                "requests not installed · pip install requests",
+                "httpx not installed · pip install httpx",
             ) from e
 
     def _resolve_url(self, path: str) -> str:
@@ -147,12 +147,12 @@ class WebdavMountBackend(MountBackend):
         data: bytes | str | None = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
-        import requests
+        import httpx
 
-        return requests.request(
+        return httpx.request(
             method,
             url,
-            data=data,
+            content=data,
             headers=headers,
             auth=self._auth(),
             timeout=self.timeout,

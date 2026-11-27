@@ -102,6 +102,23 @@ const en = {
     stopped: "Stopped",
     completed: "Ended",
     done: "Ended",
+    codex_engine_error: "Codex execution failed. Check sign-in and quota.",
+    codebuddy_engine_error:
+      "CodeBuddy execution failed. Check sign-in and credits.",
+    opencode_engine_error:
+      "OpenCode execution failed. Check key and model availability.",
+    antigravity_engine_error:
+      "Antigravity execution failed. Check CLI sign-in and retry.",
+    dsh_engine_error:
+      "DeepSeek Harness (DSH) execution failed. Check API key or sign-in and retry.",
+    gemini_engine_error:
+      "Execution engine error. Check model connection and retry.",
+    engine_error: "Execution engine error. Retry or switch engines.",
+    provider_error: "Model provider returned an error. Check configuration.",
+    model_unavailable: "Selected model is unavailable. Pick another model.",
+    auth_required: "Authorization required or expired. Sign in again.",
+    rate_limited: "Rate limited by provider. Retry shortly.",
+    network_error: "Network connection interrupted. Retry shortly.",
   },
 };
 
@@ -207,6 +224,18 @@ const zh: AssistantActivityCopy = {
     stopped: "已停止",
     completed: "已结束",
     done: "已结束",
+    codex_engine_error: "Codex 引擎执行失败，请检查登录状态或额度。",
+    codebuddy_engine_error: "CodeBuddy 引擎执行失败，请检查授权或积分余额。",
+    opencode_engine_error: "OpenCode 引擎执行失败，请检查密钥与模型配置。",
+    antigravity_engine_error: "Antigravity 引擎执行失败，请检查 CLI 登录状态。",
+    dsh_engine_error: "DeepSeek Harness (DSH) 引擎执行失败，请检查 API Key 或登录状态。",
+    gemini_engine_error: "执行引擎调用失败，请检查模型连接后重试。",
+    engine_error: "执行引擎调用失败，请重试或切换其他引擎。",
+    provider_error: "模型服务返回异常，请检查模型配置后重试。",
+    model_unavailable: "当前所选模型暂不可用，请更换模型后重试。",
+    auth_required: "授权已失效或尚未登录，请重新登录后重试。",
+    rate_limited: "请求频率受限，请稍后再试。",
+    network_error: "网络连接中断，请稍后重试。",
   },
 };
 
@@ -311,6 +340,18 @@ const ja: AssistantActivityCopy = {
     stopped: "停止",
     completed: "終了",
     done: "終了",
+    codex_engine_error: "Codex エンジンの実行に失敗しました。ログインと利用枠をご確認ください。",
+    codebuddy_engine_error: "CodeBuddy エンジンの実行に失敗しました。認証とクレジットをご確認ください。",
+    opencode_engine_error: "OpenCode エンジンの実行に失敗しました。API キーとモデル設定をご確認ください。",
+    antigravity_engine_error: "Antigravity エンジンの実行に失敗しました。CLI のログイン状態をご確認ください。",
+    dsh_engine_error: "DeepSeek Harness (DSH) の実行に失敗しました。API キーとログイン状態をご確認ください。",
+    gemini_engine_error: "実行エンジンでエラーが発生しました。接続を確認して再試行してください。",
+    engine_error: "実行エンジンでエラーが発生しました。再試行またはエンジン切替をお試しください。",
+    provider_error: "モデルプロバイダーからエラーが返されました。設定をご確認ください。",
+    model_unavailable: "選択中のモデルは利用できません。別のモデルをお選びください。",
+    auth_required: "認証が必要か期限切れです。再ログインしてください。",
+    rate_limited: "リクエスト制限に達しました。しばらくしてから再試行してください。",
+    network_error: "ネットワーク接続が中断されました。しばらくしてから再試行してください。",
   },
 };
 
@@ -415,6 +456,18 @@ const ko: AssistantActivityCopy = {
     stopped: "중지됨",
     completed: "종료",
     done: "종료",
+    codex_engine_error: "Codex 엔진 실행에 실패했습니다. 로그인과 할당량을 확인하세요.",
+    codebuddy_engine_error: "CodeBuddy 엔진 실행에 실패했습니다. 인증과 크레딧을 확인하세요.",
+    opencode_engine_error: "OpenCode 엔진 실행에 실패했습니다. API 키와 모델을 확인하세요.",
+    antigravity_engine_error: "Antigravity 엔진 실행에 실패했습니다. CLI 로그인 상태를 확인하세요.",
+    dsh_engine_error: "DeepSeek Harness (DSH) 실행에 실패했습니다. API 키와 로그인 상태를 확인하세요.",
+    gemini_engine_error: "실행 엔진 오류가 발생했습니다. 모델 연결을 확인한 후 다시 시도하세요.",
+    engine_error: "실행 엔진 오류가 발생했습니다. 다시 시도하거나 엔진을 전환하세요.",
+    provider_error: "모델 제공업체에서 오류가 반환되었습니다. 구성을 확인하세요.",
+    model_unavailable: "선택한 모델을 사용할 수 없습니다. 다른 모델을 선택하세요.",
+    auth_required: "인증이 필요하거나 만료되었습니다. 다시 로그인하세요.",
+    rate_limited: "요청 제한에 도달했습니다. 잠시 후 다시 시도하세요.",
+    network_error: "네트워크 연결이 끊어졌습니다. 잠시 후 다시 시도하세요.",
   },
 };
 
@@ -452,8 +505,13 @@ export function activityReason(
   if (reason === "execution_completed") return copy.executionCompleted;
   const linked = reason.startsWith("run:");
   const status = linked ? reason.slice(4) : reason;
-  if (!Object.hasOwn(copy.reasons, status)) return reason;
   const labels: Readonly<Record<string, string>> = copy.reasons;
-  const label = labels[status] ?? reason;
+  let label: string | undefined;
+  if (Object.hasOwn(copy.reasons, status)) {
+    label = labels[status];
+  } else if (status.endsWith("_engine_error")) {
+    label = labels.engine_error;
+  }
+  if (!label) return reason;
   return linked ? `${copy.linkedRun}${label}` : label;
 }

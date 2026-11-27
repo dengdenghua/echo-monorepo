@@ -268,6 +268,7 @@ export interface UseRealtimeThreadValue {
       | "codex"
       | "opencode"
       | "codebuddy"
+      | "antigravity"
       | "dsh"
       | "gemini";
     effort?: ReasoningEffort;

@@ -58,9 +58,11 @@ export function useSessionBackgroundTasks(
 export function SessionBackgroundTasks({
   rows,
   labelClassName,
+  inMenu = true,
 }: {
   rows: BackgroundRow[];
   labelClassName: string;
+  inMenu?: boolean;
 }) {
   const { t } = useI18n();
   if (rows.length === 0) return null;
@@ -70,16 +72,29 @@ export function SessionBackgroundTasks({
     waiting: t.backgroundTasks.queued,
     running: t.backgroundTasks.running,
   };
+  const headerContent = (
+    <>
+      {t.backgroundTasks.title}
+      {running > 0 ? (
+        <span>{t.backgroundTasks.activeCount(running)}</span>
+      ) : null}
+    </>
+  );
   return (
     <>
-      <DropdownMenuLabel
-        className={`${labelClassName} flex items-center justify-between gap-3`}
-      >
-        {t.backgroundTasks.title}
-        {running > 0 ? (
-          <span>{t.backgroundTasks.activeCount(running)}</span>
-        ) : null}
-      </DropdownMenuLabel>
+      {inMenu ? (
+        <DropdownMenuLabel
+          className={`${labelClassName} flex items-center justify-between gap-3`}
+        >
+          {headerContent}
+        </DropdownMenuLabel>
+      ) : (
+        <div
+          className={`${labelClassName} flex items-center justify-between gap-3`}
+        >
+          {headerContent}
+        </div>
+      )}
       <ul data-testid="session-background-tasks" className="space-y-0.5 px-2">
         {rows.map((row) => (
           <li

@@ -65,7 +65,7 @@ const MIN_H = 240;
 /** 窗口可占用区域相对工作区的留白：顶部让出菜单栏，底部让出 Dock。 */
 const WINDOW_SIDE_INSET = 6;
 const WINDOW_TOP_INSET = 31;
-const WINDOW_BOTTOM_INSET = 83;
+const WINDOW_BOTTOM_INSET = 16;
 /** 内建应用把导航并入窗口内容，顶部这一条的空白处都可以拖动窗口。 */
 const TITLEBAR_DRAG_HEIGHT = 40;
 const NON_DRAGGABLE_TARGET =
@@ -96,6 +96,62 @@ function tiledRect(area: ScreenWorkArea, side: "left" | "right"): Rect {
     w,
     h: full.h,
   };
+}
+
+export const WINDOW_TILE_EVENT = "echo:window-tile";
+export type WindowPresetMode = "left" | "right" | "maximize" | "restore";
+export type WindowTileEventDetail = {
+  windowId: string;
+  mode: WindowPresetMode;
+};
+
+export function computeWindowPresetGeometry(
+  mode: WindowPresetMode,
+  fallbackRect?: WindowGeometry | null,
+): WindowGeometry {
+  const area = getDesktopWorkAreaSync();
+  if (mode === "left") {
+    return { ...tiledRect(area, "left"), maximized: false };
+  }
+  if (mode === "right") {
+    return { ...tiledRect(area, "right"), maximized: false };
+  }
+  if (mode === "maximize") {
+    return { ...maximizedRect(area), maximized: true };
+  }
+  if (
+    fallbackRect &&
+    typeof fallbackRect.x === "number" &&
+    typeof fallbackRect.y === "number" &&
+    fallbackRect.w >= MIN_W &&
+    fallbackRect.h >= MIN_H
+  ) {
+    return {
+      ...fitRectToWorkArea(
+        {
+          x: fallbackRect.x,
+          y: fallbackRect.y,
+          w: fallbackRect.w,
+          h: fallbackRect.h,
+        },
+        area,
+      ),
+      maximized: false,
+    };
+  }
+  return { ...initialRect(0, false, { w: 1020, h: 680 }), maximized: false };
+}
+
+export function dispatchWindowTile(
+  windowId: string,
+  mode: WindowPresetMode,
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<WindowTileEventDetail>(WINDOW_TILE_EVENT, {
+      detail: { windowId, mode },
+    }),
+  );
 }
 
 /**
@@ -667,6 +723,82 @@ export function AppWindow({
     setMaximized(true);
     onGeometryChange?.({ ...maxRect, maximized: true });
   }, [handleWakeAndFocus, maximized, onGeometryChange, rect]);
+
+  useEffect(() => {
+    if (!initialGeometry || drag.current) return;
+    const area = getDesktopWorkAreaSync();
+    const targetMax = !!initialGeometry.maximized;
+    const targetRect = targetMax
+      ? maximizedRect(area)
+      : typeof initialGeometry.x === "number" &&
+          typeof initialGeometry.y === "number" &&
+          initialGeometry.w >= MIN_W &&
+          initialGeometry.h >= MIN_H
+        ? fitRectToWorkArea(
+            {
+              x: initialGeometry.x,
+              y: initialGeometry.y,
+              w: initialGeometry.w,
+              h: initialGeometry.h,
+            },
+            area,
+          )
+        : null;
+    if (!targetRect) return;
+    const curr = rectRef.current;
+    if (
+      maximizedRef.current === targetMax &&
+      curr.x === targetRect.x &&
+      curr.y === targetRect.y &&
+      curr.w === targetRect.w &&
+      curr.h === targetRect.h
+    ) {
+      return;
+    }
+    if (targetMax && !maximizedRef.current) {
+      restoreRect.current = curr;
+    }
+    setRect(targetRect);
+    setMaximized(targetMax);
+  }, [initialGeometry]);
+
+  useEffect(() => {
+    const handleTileEvent = (event: Event) => {
+      const detail = (event as CustomEvent<WindowTileEventDetail>).detail;
+      if (!detail || detail.windowId !== win.id) return;
+      if (detail.mode === "left" || detail.mode === "right") {
+        tile(detail.mode);
+        return;
+      }
+      if (detail.mode === "maximize") {
+        toggleMaximize();
+        return;
+      }
+      if (detail.mode === "restore") {
+        handleWakeAndFocus();
+        const next = fitRectToWorkArea(
+          restoreRect.current ||
+            initialRect(index, win.url === "/phone-mirror", win.preferredSize),
+          getDesktopWorkAreaSync(),
+        );
+        restoreRect.current = null;
+        setRect(next);
+        setMaximized(false);
+        onGeometryChange?.({ ...next, maximized: false });
+      }
+    };
+    window.addEventListener(WINDOW_TILE_EVENT, handleTileEvent);
+    return () => window.removeEventListener(WINDOW_TILE_EVENT, handleTileEvent);
+  }, [
+    handleWakeAndFocus,
+    index,
+    onGeometryChange,
+    tile,
+    toggleMaximize,
+    win.id,
+    win.preferredSize,
+    win.url,
+  ]);
 
   useEffect(() => {
     if (!win.integratedChrome || win.content) return;

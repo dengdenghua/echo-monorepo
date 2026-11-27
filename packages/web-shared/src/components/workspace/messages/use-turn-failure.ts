@@ -204,7 +204,10 @@ export function useTurnFailure({
     isBackpressureError ||
     failureReceipt?.kind === "environment" ||
     failureReceipt?.kind === "blocked";
-  const failureHeaderText = failureReceipt?.kind === "quota-exhausted" ? (locale.startsWith("zh") ? "引擎额度已耗尽" : "Engine quota exhausted") : noModelFailure
+  const failureHeaderText =
+    failureReceipt?.kind === "quota-exhausted"
+      ? turnFailureCopy(locale).quotaExhaustedTitle
+      : noModelFailure
     ? turnFailureCopy(locale).noModelTitle
     : failureReceipt?.kind === "blocked"
       ? t.streaming.blockedOnUser

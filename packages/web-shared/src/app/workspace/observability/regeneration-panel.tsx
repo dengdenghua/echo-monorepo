@@ -111,11 +111,19 @@ export function RegenerationPanelView({
           {t.observabilityPage.failureCount} · {data.trajectories.failures}
         </Badge>
         {Object.entries(data.trajectories.by_strategy).map(([k, n]) => (
-          <Badge key={k} variant="outline" className="text-xs font-mono">
-            {k}:{n}
+          <Badge key={k} variant="outline" className="text-xs">
+            {t.observabilityPage.strategyLabels[k] ?? k.replaceAll("_", " ")} ·{" "}
+            {n}
           </Badge>
         ))}
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={refresh}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto"
+          aria-label={t.observabilityPage.refresh}
+          title={t.observabilityPage.refresh}
+          onClick={refresh}
+        >
           <RefreshCwIcon className="size-3" />
         </Button>
       </div>

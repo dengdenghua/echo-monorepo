@@ -12,8 +12,12 @@ import {
   SearchIcon,
   ShieldCheckIcon,
   UsersIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+
+import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -79,7 +83,7 @@ function LayerMark({ layer }: { layer: MemoryLayer }) {
       className={cn(
         "grid size-9 shrink-0 place-items-center rounded-lg border text-mini font-semibold",
         layer === "L0" && "border-border bg-background text-muted-foreground",
-        layer === "L1" && "border-info bg-info text-info",
+        layer === "L1" && "border-info/30 bg-info/10 text-info",
         layer === "L2" && "border-success/30 bg-success/5 text-success",
         layer === "L3" && "border-chart-1/30 bg-chart-1/10 text-chart-1",
       )}
@@ -254,11 +258,19 @@ function AssetDetail({
 }
 
 export function MemoryAssetsPanel() {
+  const { locale } = useI18n();
+  const wsCopy = knowledgeWorkspaceCopy(locale).knowledge;
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query.trim());
   const [layer, setLayer] = useState<"" | MemoryLayer>("");
   const [visibility, setVisibility] = useState<"" | MemoryVisibility>("");
   const [selected, setSelected] = useState<MemoryAsset | null>(null);
+  const hasActiveFilters = Boolean(query.trim() || layer || visibility);
+  const resetFilters = () => {
+    setQuery("");
+    setLayer("");
+    setVisibility("");
+  };
   const assets = useMemoryAssets({
     q: deferredQuery,
     layer,
@@ -313,8 +325,18 @@ export function MemoryAssetsPanel() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索事实、场景、技能或来源"
-            className="h-8 rounded-lg border-0 bg-muted/60 pl-8 text-xs shadow-none"
+            className="h-8 rounded-lg border-0 bg-muted/60 pl-8 pr-8 text-xs shadow-none"
           />
+          {query ? (
+            <button
+              type="button"
+              aria-label={wsCopy.clearSearch}
+              onClick={() => setQuery("")}
+              className="absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          ) : null}
         </div>
         <Select
           value={layer || "all"}
@@ -391,12 +413,24 @@ export function MemoryAssetsPanel() {
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center">
+          <div className="flex min-h-48 flex-col items-center justify-center gap-2 px-4 text-center">
             <BrainIcon className="size-5 text-muted-foreground" />
             <div className="text-sm font-medium">没有符合条件的记忆</div>
             <div className="text-xs text-muted-foreground">
-              新对话中沉淀的事实会自动出现在这里
+              {hasActiveFilters
+                ? wsCopy.filteredEmptyHint
+                : "新对话中沉淀的事实会自动出现在这里"}
             </div>
+            {hasActiveFilters ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={resetFilters}
+              >
+                {wsCopy.resetFilters}
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="divide-y divide-border">

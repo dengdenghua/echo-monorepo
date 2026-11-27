@@ -265,6 +265,20 @@ def _posts(raw: Any, base: str) -> list[SquarePost]:
     return [post for post in (_post(item, base) for item in raw) if post is not None]
 
 
+def _matches_query(post: SquarePost, needle: str) -> bool:
+    """Case-insensitive substring match when upstream search misses local keywords."""
+
+    haystacks = (
+        post.title,
+        post.content,
+        post.tag,
+        post.author,
+        post.topic,
+        post.app_ref,
+    )
+    return any(needle in field.lower() for field in haystacks if field)
+
+
 def _comment(raw: Any) -> SquareComment | None:
     if not isinstance(raw, dict):
         return None
@@ -394,15 +408,36 @@ def create_square_router(
             params["topic"] = topic
         if sort == "hot":
             params["sort"] = "hot"
-        if q.strip():
-            params["q"] = q.strip()
+        trimmed_query = q.strip()
+        if trimmed_query:
+            params["q"] = trimmed_query
         payload = await _get_json(FEED_PATH, params)
         if not isinstance(payload, dict):
             raise HTTPException(502, "square_bad_response")
-        return SquareFeedResponse(
-            posts=_posts(payload.get("posts"), base),
-            has_more=bool(payload.get("has_more")),
-        )
+        posts = _posts(payload.get("posts"), base)
+        has_more = bool(payload.get("has_more"))
+        if trimmed_query and not posts and offset == 0:
+            fallback_params: dict[str, str | int] = {"limit": 50, "offset": 0}
+            if topic in TOPICS and topic != "recommend":
+                fallback_params["topic"] = topic
+            if sort == "hot":
+                fallback_params["sort"] = "hot"
+            try:
+                fallback_payload = await _get_json(FEED_PATH, fallback_params)
+            except HTTPException:
+                return SquareFeedResponse(posts=[], has_more=False)
+            if isinstance(fallback_payload, dict):
+                needle = trimmed_query.lower()
+                matched = [
+                    post
+                    for post in _posts(fallback_payload.get("posts"), base)
+                    if _matches_query(post, needle)
+                ]
+                return SquareFeedResponse(
+                    posts=matched[:limit],
+                    has_more=len(matched) > limit,
+                )
+        return SquareFeedResponse(posts=posts, has_more=has_more)
 
     @router.get("/posts/{post_id}/comments", response_model=SquareCommentsResponse)
     async def square_post_comments(

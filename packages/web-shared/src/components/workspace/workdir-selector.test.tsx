@@ -97,6 +97,8 @@ describe("<WorkDirSelector />", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
         json: vi.fn().mockResolvedValue({
           entries: [
             { name: "F:", path: "F:/", type: "dir", depth: 0, size: null },
@@ -322,6 +324,8 @@ describe("<WorkDirSelector />", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
         json: vi.fn().mockResolvedValue({
           entries: [
             { name: "F:", path: "F:/", type: "dir", depth: 0, size: null },

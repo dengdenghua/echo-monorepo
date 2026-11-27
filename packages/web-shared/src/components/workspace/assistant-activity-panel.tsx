@@ -216,7 +216,7 @@ export function AssistantActivityPanel({
               >
                 <span className="truncate">{label}</span>
                 {activity.data && (
-                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 text-micro tabular-nums text-muted-foreground">
                     {count}
                   </span>
                 )}

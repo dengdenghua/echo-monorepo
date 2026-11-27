@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { HashIcon } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -58,7 +60,7 @@ function ChannelAccess({
   return (
     <section
       aria-label={`${copy.access}: ${channel.name}`}
-      className="space-y-3 rounded-lg border p-4"
+      className="space-y-3 rounded-xl border border-border bg-card p-4"
     >
       <h3 className="font-semibold">
         {copy.access}: {channel.name}
@@ -76,6 +78,7 @@ function ChannelAccess({
       {query.data && !query.error && (
         <MembershipList
           entries={entries}
+          details={orgMembers}
           actor={actor}
           eligible={eligible}
           copy={copy}
@@ -101,7 +104,7 @@ function ChannelAccess({
             }}
           >
             <label className="grid min-w-0 gap-1 text-sm">
-              {copy.memberId}
+              <span className="font-medium">{copy.memberId}</span>
               <select
                 required
                 className={selectClass}
@@ -117,7 +120,7 @@ function ChannelAccess({
               </select>
             </label>
             <label className="grid gap-1 text-sm">
-              {copy.role}
+              <span className="font-medium">{copy.role}</span>
               <select
                 className={selectClass}
                 value={role}
@@ -133,6 +136,7 @@ function ChannelAccess({
           </form>
           <Button
             variant="destructive"
+            size="sm"
             disabled={action.busy}
             onClick={() =>
               action.request({
@@ -155,6 +159,7 @@ function ChannelAccess({
     </section>
   );
 }
+
 export function ChannelPanel({
   orgId,
   channels,
@@ -189,34 +194,59 @@ export function ChannelPanel({
       {!channels.length && (
         <p className="text-sm text-muted-foreground">{copy.none}</p>
       )}
-      <ul className="space-y-2">
-        {channels.map((entry) => {
-          const parent = departments.find(
-            (item) => item.id === entry.department_id,
-          );
-          return (
-            <li key={entry.id}>
-              <button
-                type="button"
-                aria-pressed={selected === entry.id}
-                className="w-full rounded-lg border p-3 text-left text-sm hover:bg-muted aria-pressed:bg-muted"
-                onClick={() => setSelected(entry.id)}
-              >
-                <span className="block break-words font-medium">
-                  {entry.name}
-                </span>
-                <span className="block break-words text-xs text-muted-foreground">
-                  {parent ? departmentPath(parent, departments) : copy.root} ·{" "}
-                  {entry.id}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <div
+        className={
+          channel
+            ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"
+            : undefined
+        }
+      >
+        {channels.length > 0 && (
+          <ul className="space-y-2">
+            {channels.map((entry) => {
+              const parent = departments.find(
+                (item) => item.id === entry.department_id,
+              );
+              return (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    aria-pressed={selected === entry.id}
+                    className="flex w-full items-center gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm transition-colors hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-muted"
+                    onClick={() => setSelected(entry.id)}
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <HashIcon className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words font-medium">
+                        {entry.name}
+                      </span>
+                      <span className="block break-words text-xs text-muted-foreground">
+                        {parent ? departmentPath(parent, departments) : copy.root}{" "}
+                        · {entry.id}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {channel && (
+          <ChannelAccess
+            key={`${actor}:${channel.id}`}
+            channel={channel}
+            actor={actor}
+            orgMembers={orgMembers}
+            copy={copy}
+            reload={reload}
+          />
+        )}
+      </div>
       {manage && (
         <form
-          className="flex flex-wrap items-end gap-3"
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/20 p-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (!name.trim() || action.busy) return;
@@ -226,8 +256,8 @@ export function ChannelPanel({
             });
           }}
         >
-          <label className="min-w-0 flex-1 basis-48 text-sm">
-            {copy.name}
+          <label className="min-w-0 flex-1 basis-48 space-y-1 text-sm">
+            <span className="block font-medium">{copy.name}</span>
             <Input
               required
               value={name}
@@ -235,7 +265,7 @@ export function ChannelPanel({
             />
           </label>
           <label className="grid min-w-0 gap-1 text-sm">
-            {copy.departments}
+            <span className="font-medium">{copy.departments}</span>
             <select
               className={selectClass}
               value={departmentId}
@@ -248,16 +278,6 @@ export function ChannelPanel({
             {copy.addChannel}
           </Button>
         </form>
-      )}
-      {channel && (
-        <ChannelAccess
-          key={`${actor}:${channel.id}`}
-          channel={channel}
-          actor={actor}
-          orgMembers={orgMembers}
-          copy={copy}
-          reload={reload}
-        />
       )}
     </section>
   );

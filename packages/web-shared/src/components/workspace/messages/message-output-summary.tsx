@@ -5,9 +5,8 @@ import {
   artifactDisplayPath,
   normalizeWorkspaceArtifactRef,
 } from "@/core/artifacts/utils";
-import { getBackendBaseURL } from "@/core/config";
+import { apiFetch, failureDetail, type ApiFailure } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
-import { swallow } from "@/core/utils/log";
 import {
   getFileExtensionDisplayName,
   getFileIcon,
@@ -576,20 +575,15 @@ function ChangeRow({
     if (rejecting) return;
     setRejecting(hunk.id);
     try {
-      const base = getBackendBaseURL();
-      const response = await fetch(`${base}/api/fs/revert-diff`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await apiFetch("post", "/api/fs/revert-diff", {
+        body: {
           path: change.path,
           diff: singleHunkDiff(change.path, hunk, change.diff ?? null),
           thread_id: threadId,
           delete_empty: false,
-        }),
+        },
+        errorMessage: apiFailureMessage,
       });
-      if (!response.ok) {
-        throw new Error(await responseErrorMessage(response));
-      }
       setDecisions((prev) => ({ ...prev, [hunk.id]: "rejected" }));
       notifyWorkspaceChanged();
       toast.success(t.message.hunkReverted);
@@ -776,13 +770,16 @@ function notifyWorkspaceChanged() {
   window.dispatchEvent(new CustomEvent("echo:workspace-changed"));
 }
 
-async function responseErrorMessage(response: Response): Promise<string> {
-  try {
-    const payload = await response.json();
-    if (typeof payload?.detail === "string") return payload.detail;
-    if (payload?.detail?.error) return String(payload.detail.error);
-  } catch (e) {
-    swallow(e);
+function apiFailureMessage(failure: ApiFailure): string {
+  const detail = failureDetail(failure);
+  if (typeof detail === "string") return detail;
+  if (
+    detail &&
+    typeof detail === "object" &&
+    "error" in detail &&
+    detail.error
+  ) {
+    return String(detail.error);
   }
-  return response.statusText || `Request failed (${response.status})`;
+  return failure.statusText || `Request failed (${failure.status})`;
 }

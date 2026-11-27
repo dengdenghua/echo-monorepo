@@ -433,7 +433,7 @@ export function CoderEngineSettings({
               {!authorizationOnly && profile?.source === "follow_system"
                 ? copy.systemConnection
                 : accountQuery.isError
-                  ? (locale === "zh-CN" ? "连接异常" : "Connection unavailable")
+                  ? copy.connectionUnavailable
                   : account
                   ? copy.accountConnected
                   : loginPending
@@ -442,18 +442,7 @@ export function CoderEngineSettings({
             </span>
           </div>
           <p className="mt-0.5 max-w-3xl text-xs leading-5 text-muted-foreground">
-            {authorizationOnly
-              ? {
-                  "zh-CN":
-                    "这里只管理授权。使用账号还是系统 API，请在对话输入框中选择。",
-                  "en-US":
-                    "Manage authorization here. Choose this account or a system API in the conversation composer.",
-                  "ja-JP":
-                    "ここでは認証のみを管理します。アカウントとシステム API は入力欄で選択できます。",
-                  "ko-KR":
-                    "여기서는 인증만 관리합니다. 계정 또는 시스템 API는 대화 입력창에서 선택하세요.",
-                }[locale]
-              : copy.subtitle}
+            {authorizationOnly ? copy.authorizationOnlySubtitle : copy.subtitle}
           </p>
         </div>
         <Button
@@ -652,7 +641,7 @@ export function CoderEngineSettings({
           )}
           {showAccountPanel && accountQuery.isError && (
             <p role="alert" className="text-xs text-destructive">
-              {locale === "zh-CN" ? "Codex 连接暂时不可用。账号信息可能已过期，可重试或重新登录。" : "Codex connection is unavailable. Account details may be stale; retry or sign in again."}
+              {copy.connectionUnavailableHint}
             </p>
           )}
           {showAccountPanel ? (

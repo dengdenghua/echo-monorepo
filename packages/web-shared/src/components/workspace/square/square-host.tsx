@@ -6,6 +6,16 @@
  */
 
 import { BrandProgressLine } from "@/components/brand/brand-progress";
+import {
+  fetchCloudInstalled,
+  fetchCloudPlugins,
+  installCloudPlugin,
+  installCloudSkill,
+  type CloudInstalledStatus,
+  type CloudPluginInstallResult,
+  type CloudPluginsResponse,
+  type CloudSkillInstallResult,
+} from "@/core/agents/agent-world-api";
 import { EchoAPIError, apiGet } from "@/core/api/request";
 
 import {
@@ -73,6 +83,26 @@ export function fetchSquareMarket(
   return viaProxy(() =>
     apiGet("/api/square/market", { query: { kind, sort }, signal }),
   );
+}
+
+export function fetchSquareInstalledStatus(): Promise<CloudInstalledStatus> {
+  return viaProxy(() => fetchCloudInstalled());
+}
+
+export function fetchSquareCloudPlugins(): Promise<CloudPluginsResponse> {
+  return viaProxy(() => fetchCloudPlugins({ limit: 500 }));
+}
+
+export function installSquareSkill(
+  name: string,
+): Promise<CloudSkillInstallResult> {
+  return viaProxy(() => installCloudSkill(name));
+}
+
+export function installSquarePlugin(
+  pluginId: string,
+): Promise<CloudPluginInstallResult> {
+  return viaProxy(() => installCloudPlugin(pluginId));
 }
 
 export function SquareProgressLine({ className }: { className?: string }) {

@@ -1,55 +1,64 @@
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  PlusIcon,
-  UserRoundIcon,
-  WifiIcon,
-} from "lucide-react";
-import { useRef } from "react";
+import { PlusIcon, SparklesIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AntigravityIcon,
+  CodeBuddyIcon,
+  CodexIcon,
+  DshIcon,
+  OpenCodeIcon,
+} from "@/components/workspace/execution-engine-picker";
 import { cn } from "@/lib/utils";
 import type { ModelSettingsPageCopy } from "@/core/i18n/locales/model-settings";
-import { CodeBuddyIcon } from "@/components/workspace/execution-engine-picker";
+
+type QuickEngineId = "codebuddy" | "antigravity" | "dsh" | "codex" | "opencode";
+
+const ENGINE_QUICK_ITEMS: ReadonlyArray<{
+  id: QuickEngineId;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "codebuddy", label: "CodeBuddy", Icon: CodeBuddyIcon },
+  { id: "antigravity", label: "AGY", Icon: AntigravityIcon },
+  { id: "dsh", label: "DSH", Icon: DshIcon },
+  { id: "codex", label: "Codex", Icon: CodexIcon },
+  { id: "opencode", label: "OpenCode", Icon: OpenCodeIcon },
+];
 
 export function ModelSettingsOverview({
   copy,
   modelPicker,
   customModelCount,
   modelCount,
+  activeAccountEngine,
   gatewayStatus,
   onAddModel,
-  onScanLocal,
-  onOpenZen,
-  onOpenCodex,
-  onOpenCodeBuddy,
+  onOpenEngine,
+  onOpenEchoMedia,
 }: {
   copy: ModelSettingsPageCopy;
   modelPicker: React.ReactNode;
   customModelCount: number;
   modelCount: number;
+  activeAccountEngine?: string | null;
   gatewayStatus: "connected" | "disconnected" | "checking";
   onAddModel: () => void;
-  onScanLocal: () => void;
-  onOpenZen: () => void;
-  onOpenCodex: () => void;
-  onOpenCodeBuddy?: () => void;
+  onOpenEngine?: (engine: QuickEngineId) => void;
+  onOpenEchoMedia?: () => void;
 }) {
-  const nextFocusSelector = useRef<string | null>(null);
   const gatewayLabel =
     gatewayStatus === "connected"
       ? copy.gatewayConnected
       : gatewayStatus === "checking"
         ? copy.gatewayChecking
         : copy.gatewayDisconnected;
+
+  const summaryText =
+    customModelCount > 0
+      ? copy.configuredSummary(customModelCount, modelCount)
+      : activeAccountEngine
+        ? copy.accountActiveSummary(activeAccountEngine)
+        : copy.noCustomSummary;
 
   return (
     <section className="rounded-lg border border-border bg-card/45 p-4">
@@ -60,97 +69,57 @@ export function ModelSettingsOverview({
             {copy.overviewSubtitle}
           </p>
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="outline" className="shrink-0 gap-1.5">
-              <PlusIcon className="size-3.5" />
-              {copy.addConnection}
-              <ChevronDownIcon className="size-3 text-muted-foreground" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="w-52"
-            onCloseAutoFocus={(event) => {
-              const selector = nextFocusSelector.current;
-              nextFocusSelector.current = null;
-              if (!selector) return;
-              // These actions open a section below the trigger. Restoring
-              // focus to the trigger would undo the section's scroll.
-              event.preventDefault();
-              requestAnimationFrame(() => {
-                document
-                  .querySelector<HTMLElement>(selector)
-                  ?.focus({ preventScroll: true });
-              });
-            }}
-          >
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-              {copy.groupApiModels}
-            </DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => {
-                nextFocusSelector.current = "#add-model-provider";
-                onAddModel();
-              }}
-            >
-              <PlusIcon className="size-4" />
-              {copy.addApiModel}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-              {copy.groupLocalModels}
-            </DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => {
-                nextFocusSelector.current = "#model-settings-local button";
-                onScanLocal();
-              }}
-            >
-              <WifiIcon className="size-4" />
-              {copy.scanLocalModels}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-              {copy.groupAccounts}
-            </DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => {
-                nextFocusSelector.current = "#model-settings-codex > summary";
-                onOpenCodex();
-              }}
-            >
-              <UserRoundIcon className="size-4" />
-              ChatGPT / Codex
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                nextFocusSelector.current =
-                  "#model-settings-opencode > summary";
-                onOpenZen();
-              }}
-            >
-              <ChevronRightIcon className="size-4" />
-              OpenCode · Zen / Go
-            </DropdownMenuItem>
-            {onOpenCodeBuddy && (
-              <DropdownMenuItem
-                onSelect={() => {
-                  nextFocusSelector.current =
-                    "#model-settings-codebuddy > summary";
-                  onOpenCodeBuddy();
-                }}
-              >
-                <CodeBuddyIcon className="size-4" />
-                CodeBuddy
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          type="button"
+          size="sm"
+          onClick={onAddModel}
+          className="shrink-0 gap-1.5"
+        >
+          <PlusIcon className="size-3.5" />
+          {copy.addModel}
+        </Button>
       </div>
       <div className="mt-4">{modelPicker}</div>
+      {onOpenEngine || onOpenEchoMedia ? (
+        <div
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-2.5 py-2"
+          data-testid="model-settings-quick-strip"
+        >
+          {onOpenEngine ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">
+                {copy.quickEnginesLabel}
+              </span>
+              {ENGINE_QUICK_ITEMS.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`quick-engine-${id}`}
+                  onClick={() => onOpenEngine(id)}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border/70 bg-card/80 px-2 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Icon className="size-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {onOpenEchoMedia ? (
+            <button
+              type="button"
+              data-testid="quick-open-echo-media"
+              onClick={onOpenEchoMedia}
+              title={copy.echoMediaPluginHint}
+              className="inline-flex h-6 items-center gap-1 rounded border border-border/70 bg-card/80 px-2 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <SparklesIcon className="size-3 shrink-0" />
+              <span>{copy.echoMediaPluginAction}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>{copy.configuredSummary(customModelCount, modelCount)}</span>
+        <span>{summaryText}</span>
         {gatewayStatus !== "connected" ? (
           <div
             role="status"

@@ -35,6 +35,7 @@ import { clearPendingNewSession } from "@/core/threads/pending-new-session";
 import { suppressDesktopAutoLogin } from "@/core/auth/desktop-auto-login";
 import { clearComposerDrafts } from "@/core/threads/composer-draft";
 import { clearReplayCacheForActor } from "@/core/realtime/replay-cache";
+import { clearWorkspaceWebShortcutsForScope } from "@/core/workbench/apps";
 
 import { swallow } from "@/core/utils/log";
 import type {
@@ -532,11 +533,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearWorkbenchCacheForScope(actorScope),
       )
       .catch(() => {});
-    void import("@/core/workbench/apps")
-      .then(({ clearWorkspaceWebShortcutsForScope }) =>
-        clearWorkspaceWebShortcutsForScope(actorScope),
-      )
-      .catch(() => {});
+    clearWorkspaceWebShortcutsForScope(actorScope);
     setUser(null);
   }, [queryClient, user]);
 

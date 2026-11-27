@@ -28,6 +28,15 @@ function writeStoredWidth(key: string, px: number): void {
   }
 }
 
+function clearStoredWidth(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch (e) {
+    swallow(e, "storage");
+  }
+}
+
 function readStoredWidthInRange(
   key: string,
   minPx: number,
@@ -86,6 +95,8 @@ export interface ResizablePanelController {
   resolvedPx: number;
   handleMouseDown: (e: React.MouseEvent) => void;
   handleKeyDown: (e: React.KeyboardEvent) => void;
+  /** Clears persisted custom width and returns to the responsive default. */
+  resetWidth: () => void;
 }
 
 /** Shared drag / keyboard resize handling for horizontally-resizable panels
@@ -142,7 +153,8 @@ export function useResizablePanel({
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0 || resizeRef.current) return;
     e.preventDefault();
-    const aside = (e.target as HTMLElement).parentElement;
+    const separator = e.currentTarget ?? e.target;
+    const aside = separator instanceof HTMLElement ? separator.parentElement : null;
     if (!aside) return;
     const rect = aside.getBoundingClientRect();
     resizeRef.current = {
@@ -252,5 +264,10 @@ export function useResizablePanel({
     [clamp, resolvedPx, storageKey],
   );
 
-  return { basisPx, resolvedPx, handleMouseDown, handleKeyDown };
+  const resetWidth = useCallback(() => {
+    clearStoredWidth(storageKey);
+    setCustomWidth(null);
+  }, [storageKey]);
+
+  return { basisPx, resolvedPx, handleMouseDown, handleKeyDown, resetWidth };
 }

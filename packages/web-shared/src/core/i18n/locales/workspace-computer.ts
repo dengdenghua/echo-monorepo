@@ -59,7 +59,7 @@ export const workspaceComputerZhCN: WorkspaceComputerCopy = {
   frames: "帧",
   "Waiting for screen": "等待画面",
   "Not started": "未启动",
-  "Computer assistant": "本机助手",
+  "Computer assistant": "电脑操控调试台",
   "Let the Agent see and operate this computer. Every step is previewed before you confirm it.":
     "让 Agent 看见并操作这台电脑。每一步先预演，再由你确认。",
   "Refresh status": "刷新状态",
@@ -159,18 +159,18 @@ export const workspaceComputerZhCN: WorkspaceComputerCopy = {
   Connected: "已连接",
   "The screen can be observed and actions can run after confirmation. ":
     "可以观察当前屏幕，并在确认后执行操作。",
-  "Checking computer assistant": "正在检查本机助手",
+  "Checking computer assistant": "正在检查电脑操控调试台",
   "Required computer automation capabilities failed runtime checks.":
     "关键电脑自动化能力未通过运行时检查。",
   "pyautogui is unavailable": "pyautogui 不可用",
   Blocked: "阻塞",
-  "Computer assistant blocked": "本机助手被阻塞",
-  "Computer assistant available with limits": "本机助手降级可用",
+  "Computer assistant blocked": "电脑操控调试台被阻塞",
+  "Computer assistant available with limits": "电脑操控调试台降级可用",
   " unavailable; observation, preview, and confirmed execution still work.":
     "暂不可用；基础观察、预演和确认执行仍可继续。",
   "Some optional capabilities are unavailable. Observation, preview, and confirmed execution still work.":
     "部分非关键能力暂不可用；基础观察、预演和确认执行仍可继续。",
-  "Computer assistant ready": "本机助手已就绪",
+  "Computer assistant ready": "电脑操控调试台已就绪",
   "Required capabilities passed runtime checks. ": "关键能力已通过运行时检查。",
   "Waiting for confirmation": "等待你确认",
   "until expiry": "后过期",

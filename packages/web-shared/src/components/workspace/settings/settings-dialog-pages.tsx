@@ -19,6 +19,8 @@ const importNotification = () =>
   import("@/components/workspace/settings/notification-settings-page");
 const importModel = () =>
   import("@/components/workspace/settings/model-settings-page");
+const importHotspot = () =>
+  import("@/components/workspace/settings/hotspot-settings-page");
 const importSubscription = () =>
   import("@/components/workspace/settings/subscription-settings-page");
 const importPrivacy = () =>
@@ -43,6 +45,7 @@ export const AccountSettingsPage = lazy(importAccount);
 export const MemorySettingsPage = lazy(importMemory);
 export const NotificationSettingsPage = lazy(importNotification);
 export const ModelSettingsPage = lazy(importModel);
+export const HotspotSettingsPage = lazy(importHotspot);
 export const SubscriptionSettingsPage = lazy(importSubscription);
 export const PrivacySettingsPage = lazy(importPrivacy);
 export const AutomationSecuritySettingsPage = lazy(importAutomationSecurity);
@@ -66,6 +69,7 @@ export function preloadSettingsPages(): void {
     importMemory,
     importNotification,
     importModel,
+    importHotspot,
     importSubscription,
     importPrivacy,
     importAutomation,

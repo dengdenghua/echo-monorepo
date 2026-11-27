@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   BookOpen,
   ChevronRight,
@@ -9,6 +9,7 @@ import {
   Puzzle,
   Settings,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Tv,
   Volume2,
@@ -44,11 +45,17 @@ import { TVModelSettings } from "./model-settings";
 import { TVLibrarySettings } from "./library-settings";
 import { TVPluginSettings } from "./plugin-settings";
 import {
+  buildTVPictureFilter,
+  DEFAULT_TV_PICTURE,
+  DEFAULT_TV_WALLPAPER,
+  isDefaultTVPicture,
+  normalizeTVPicture,
   readTVPreferences,
   saveTVPreferences,
+  TV_PICTURE_PRESETS,
   TV_WALLPAPERS,
-  DEFAULT_TV_WALLPAPER,
   type TVAmbienceMode,
+  type TVPictureSettings,
   type TVPreferences,
   type TVProfileId,
 } from "@/core/tv/preferences";
@@ -663,7 +670,11 @@ function TVDeviceSettings({
         </div>
       </div>
 
-      <div className="tv-device-subsection">
+      <div
+        id="tv-smart-home-scenes"
+        data-testid="tv-smart-home-scenes"
+        className="tv-device-subsection"
+      >
         <h4>
           <Home size={16} aria-hidden="true" /> 智能家居观影场景
         </h4>
@@ -862,10 +873,53 @@ function TVDeviceSettings({
   );
 }
 
+const PICTURE_SLIDERS: ReadonlyArray<{
+  key: "brightness" | "contrast" | "saturation" | "warmth";
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+}> = [
+  {
+    key: "brightness",
+    label: "亮度",
+    min: 70,
+    max: 130,
+    step: 5,
+    format: (v) => `${v}%`,
+  },
+  {
+    key: "contrast",
+    label: "对比度",
+    min: 70,
+    max: 130,
+    step: 5,
+    format: (v) => `${v}%`,
+  },
+  {
+    key: "saturation",
+    label: "饱和度",
+    min: 50,
+    max: 150,
+    step: 5,
+    format: (v) => `${v}%`,
+  },
+  {
+    key: "warmth",
+    label: "色温",
+    min: -30,
+    max: 30,
+    step: 5,
+    format: (v) => (v > 0 ? `+${v} 暖` : v < 0 ? `${v} 冷` : "中性"),
+  },
+];
+
 export function TVSettings({
   onClose,
   initialSection = "general",
   direct = false,
+  focusTarget = null,
   onOpenPluginStore,
   onCatalogRefresh,
   onOpenRemotePair,
@@ -874,6 +928,7 @@ export function TVSettings({
   onClose: () => void;
   initialSection?: TVSettingsSection;
   direct?: boolean;
+  focusTarget?: "scenes" | "picture" | null;
   onOpenPluginStore?: () => void;
   onCatalogRefresh?: () => void;
   onOpenRemotePair?: () => void;
@@ -885,6 +940,34 @@ export function TVSettings({
   const currentLocale = i18n?.locale ?? "zh-CN";
   const [section, setSection] = useState<TVSettingsSection>(initialSection),
     [preferences, setPreferences] = useState(readTVPreferences);
+  const [overview, setOverview] = useState(
+    initialSection === "general" && !direct,
+  );
+  const [localFocusTarget, setLocalFocusTarget] = useState<
+    "scenes" | "picture" | null
+  >(focusTarget);
+  useEffect(() => {
+    setLocalFocusTarget(focusTarget);
+  }, [focusTarget]);
+  const effectiveFocusTarget = localFocusTarget ?? focusTarget;
+  useEffect(() => {
+    if (overview) return;
+    const targetId =
+      section === "device" && effectiveFocusTarget === "scenes"
+        ? "#tv-smart-home-scenes"
+        : section === "general" && effectiveFocusTarget === "picture"
+          ? "#tv-picture-grading"
+          : null;
+    if (!targetId) return;
+    const target = root.current?.querySelector<HTMLElement>(targetId);
+    if (!target) return;
+    target.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    target
+      .querySelector<HTMLElement>(
+        "[data-tv-initial]:not(:disabled), [data-tv-focus]:not(:disabled):not([aria-disabled='true'])",
+      )
+      ?.focus();
+  }, [effectiveFocusTarget, overview, section]);
   const tvGeneralOSQuery = useQuery({
     queryKey: ["tv-os-state"],
     queryFn: ({ signal }) => fetchTVOSState(signal),
@@ -953,9 +1036,6 @@ export function TVSettings({
   const [companionVisible, setCompanionVisible] = useState<boolean>(() =>
     isElectronCompanion ? true : isWebCompanionVisible(),
   );
-  const [overview, setOverview] = useState(
-    initialSection === "general" && !direct,
-  );
   useEffect(() => {
     const onShellMode = (event: Event) => {
       const next = (event as CustomEvent<{ mode?: ShellMode }>).detail?.mode;
@@ -992,18 +1072,30 @@ export function TVSettings({
   }, [isElectronCompanion]);
   const selected = sections.find((s) => s.id === section)!;
   const SectionIcon = overview ? Settings : selected.icon;
-  const openSection = (id: TVSettingsSection) => {
+  const openSection = (
+    id: TVSettingsSection,
+    target: "scenes" | "picture" | null = null,
+  ) => {
+    setLocalFocusTarget(target);
     setSection(id);
     setOverview(false);
-    requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLElement>(".tv-settings-content [data-tv-focus]")
-        ?.focus(),
-    );
+    if (!target) {
+      requestAnimationFrame(() => {
+        const content =
+          root.current?.querySelector<HTMLElement>(".tv-settings-content");
+        const candidate =
+          content?.querySelector<HTMLElement>(
+            "[data-tv-initial], [data-tv-focus]:not(:disabled):not(.tv-picture-reset)",
+          ) ??
+          content?.querySelector<HTMLElement>("[data-tv-focus]:not(:disabled)");
+        candidate?.focus();
+      });
+    }
   };
   const back = () => {
     if (overview || direct) onClose();
     else {
+      setLocalFocusTarget(null);
       setOverview(true);
       requestAnimationFrame(() =>
         root.current
@@ -1013,8 +1105,57 @@ export function TVSettings({
     }
   };
   const action = useTVAction();
+  const currentPicture = normalizeTVPicture(preferences.picture);
+  const activePresetIndex = TV_PICTURE_PRESETS.findIndex(
+    (preset) => preset.id === currentPicture.preset,
+  );
+  const activePictureLabel =
+    TV_PICTURE_PRESETS.find((preset) => preset.id === currentPicture.preset)
+      ?.label ?? "自定义";
+  const activeAmbience = preferences.ambience ?? "normal";
+  const activeAmbienceLabel =
+    AMBIENCE_OPTIONS.find((opt) => opt.id === activeAmbience)?.label ?? "标准";
+  const activeProfileLabel =
+    PROFILE_MODES.find((mode) => mode.id === (preferences.profile ?? "owner"))
+      ?.label ?? "标准模式";
+  const statusPillLabel = activeProfileLabel.includes(activePictureLabel)
+    ? activeProfileLabel
+    : `${activeProfileLabel} · ${activePictureLabel}`;
+  const cycleAmbience = () => {
+    const idx = AMBIENCE_OPTIONS.findIndex((opt) => opt.id === activeAmbience);
+    const nextOpt = AMBIENCE_OPTIONS[(idx + 1) % AMBIENCE_OPTIONS.length]!;
+    const next = { ...preferences, ambience: nextOpt.id };
+    saveTVPreferences(next);
+    setPreferences(next);
+  };
+  const toggleLargeText = () => {
+    const next = { ...preferences, largeText: !preferences.largeText };
+    saveTVPreferences(next);
+    setPreferences(next);
+  };
+  const updatePicture = (nextPicture: TVPictureSettings) => {
+    const normalized = normalizeTVPicture(nextPicture);
+    const next = { ...preferences, picture: normalized };
+    saveTVPreferences(next);
+    setPreferences(next);
+  };
+  const patchPictureField = (
+    field: "brightness" | "contrast" | "saturation" | "warmth",
+    value: number,
+  ) => {
+    updatePicture({
+      ...currentPicture,
+      [field]: value,
+      preset: "custom",
+    });
+  };
   return (
-    <div className="tv-dialog-backdrop">
+    <div
+      className="tv-dialog-backdrop tv-settings-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <section
         ref={root}
         data-tv-dialog
@@ -1026,35 +1167,293 @@ export function TVSettings({
       >
         <header className="tv-panel-header">
           <button data-tv-focus data-tv-back onClick={back}>
-            {overview || direct ? "返回娱乐模式" : "返回设置"}
+            {overview || direct ? "返回" : "返回设置"}
           </button>
+          <span className="tv-settings-status-pill">{statusPillLabel}</span>
         </header>
         <div className="tv-settings-layout">
           <div className="tv-settings-intro">
             <span className="tv-settings-symbol">
               <SectionIcon />
             </span>
-            <h2>{overview ? "设置" : selected.label}</h2>
-            <p>{overview ? "Echo OS" : selected.description}</p>
+            <div className="tv-settings-intro-copy">
+              <h2>{overview ? "设置" : selected.label}</h2>
+              <p>{overview ? "Echo OS" : selected.description}</p>
+            </div>
           </div>
-          <nav aria-label="设置分类" hidden={!overview}>
-            {sections.map((s) => (
-              <button
-                data-tv-focus
-                data-section={s.id}
-                key={s.id}
-                onClick={() => openSection(s.id)}
+          {overview && (
+            <div className="tv-settings-overview">
+              <div
+                className="tv-quick-picture"
+                data-testid="tv-quick-picture"
               >
-                <s.icon />
-                <span>{s.label}</span>
-                <ChevronRight />
-              </button>
-            ))}
-          </nav>
+                <div className="tv-quick-picture-head">
+                  <span>
+                    <SlidersHorizontal size={15} aria-hidden="true" /> 画质模式
+                  </span>
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-quick-link"
+                    onClick={() => openSection("general", "picture")}
+                  >
+                    画质精调
+                  </button>
+                </div>
+                <div
+                  className="tv-picture-presets"
+                  role="group"
+                  aria-label="快捷画质预设"
+                  data-active-index={activePresetIndex}
+                  style={{ "--preset-index": activePresetIndex } as CSSProperties}
+                >
+                  {TV_PICTURE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-tv-focus
+                      data-tv-initial={
+                        currentPicture.preset === preset.id ||
+                        (currentPicture.preset === "custom" &&
+                          preset.id === "standard")
+                          ? true
+                          : undefined
+                      }
+                      aria-pressed={currentPicture.preset === preset.id}
+                      onClick={() => updatePicture(preset.settings)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div
+                className="tv-quick-grid"
+                data-testid="tv-quick-settings"
+                role="group"
+                aria-label="快捷设置"
+              >
+                <button
+                  type="button"
+                  data-tv-focus
+                  className="tv-quick-tile"
+                  aria-label="切换客厅氛围"
+                  aria-pressed={activeAmbience !== "normal"}
+                  onClick={cycleAmbience}
+                >
+                  <strong>客厅氛围</strong>
+                  <small>{activeAmbienceLabel}</small>
+                </button>
+                <button
+                  type="button"
+                  data-tv-focus
+                  className="tv-quick-tile"
+                  aria-pressed={Boolean(preferences.largeText)}
+                  onClick={toggleLargeText}
+                >
+                  <strong>大号文字</strong>
+                  <small>{preferences.largeText ? "已开启" : "标准字号"}</small>
+                </button>
+                {onEnterScreensaver ? (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-quick-tile"
+                    onClick={() => {
+                      onClose();
+                      onEnterScreensaver();
+                    }}
+                  >
+                    <strong>艺术屏保</strong>
+                    <small>立即休眠画框</small>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-quick-tile"
+                    aria-pressed={Boolean(preferences.reduceMotion)}
+                    onClick={() => {
+                      const next = {
+                        ...preferences,
+                        reduceMotion: !preferences.reduceMotion,
+                      };
+                      saveTVPreferences(next);
+                      setPreferences(next);
+                    }}
+                  >
+                    <strong>减少动效</strong>
+                    <small>{preferences.reduceMotion ? "已开启" : "流畅动效"}</small>
+                  </button>
+                )}
+                {onOpenRemotePair ? (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-quick-tile"
+                    onClick={() => {
+                      onClose();
+                      onOpenRemotePair();
+                    }}
+                  >
+                    <strong>手机遥控</strong>
+                    <small>扫码触控与语音</small>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-tv-focus
+                    className="tv-quick-tile"
+                    aria-pressed={shellMode === "tv"}
+                    onClick={() => {
+                      const next: ShellMode =
+                        shellMode === "tv" ? "desktop" : "tv";
+                      chooseShellMode(next);
+                      setShellMode(next);
+                    }}
+                  >
+                    <strong>默认启动</strong>
+                    <small>{shellMode === "tv" ? "娱乐模式" : "工作模式"}</small>
+                  </button>
+                )}
+              </div>
+              <p className="tv-settings-group-label">全部设置</p>
+              <nav aria-label="设置分类">
+                {sections.map((s) => (
+                  <button
+                    data-tv-focus
+                    data-section={s.id}
+                    key={s.id}
+                    onClick={() => openSection(s.id)}
+                  >
+                    <s.icon />
+                    <span>{s.label}</span>
+                    <ChevronRight />
+                  </button>
+                ))}
+              </nav>
+            </div>
+          )}
           <div className="tv-settings-content" key={section} hidden={overview}>
             {section === "general" && (
               <section>
                 <h3>画面与操作</h3>
+                <div
+                  id="tv-picture-grading"
+                  data-testid="tv-picture-grading"
+                  data-filter={buildTVPictureFilter(currentPicture)}
+                  className="tv-picture-card"
+                >
+                  <div className="tv-picture-head">
+                    <h4>
+                      <SlidersHorizontal size={15} aria-hidden="true" /> 画质与调色
+                    </h4>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      className="tv-picture-reset"
+                      disabled={isDefaultTVPicture(currentPicture)}
+                      onClick={() => updatePicture(DEFAULT_TV_PICTURE)}
+                    >
+                      重置画质
+                    </button>
+                  </div>
+                  <div
+                    className="tv-picture-presets"
+                    role="group"
+                    aria-label="画质预设"
+                    data-active-index={activePresetIndex}
+                    style={{ "--preset-index": activePresetIndex } as CSSProperties}
+                  >
+                    {TV_PICTURE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-tv-focus
+                        data-tv-initial={
+                          (effectiveFocusTarget === "picture" ||
+                            section === "general") &&
+                          preset.id ===
+                            (currentPicture.preset === "custom"
+                              ? "standard"
+                              : currentPicture.preset)
+                            ? true
+                            : undefined
+                        }
+                        aria-pressed={currentPicture.preset === preset.id}
+                        onClick={() => updatePicture(preset.settings)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="tv-picture-sliders">
+                    {PICTURE_SLIDERS.map((slider) => {
+                      const val = currentPicture[slider.key];
+                      const pct =
+                        slider.max > slider.min
+                          ? Math.round(
+                              ((val - slider.min) / (slider.max - slider.min)) *
+                                100,
+                            )
+                          : 0;
+                      return (
+                        <div key={slider.key} className="tv-picture-slider-row">
+                          <div className="tv-picture-slider-meta">
+                            <span>{slider.label}</span>
+                            <output>{slider.format(val)}</output>
+                          </div>
+                          <div className="tv-picture-slider-controls">
+                            <button
+                              type="button"
+                              data-tv-focus
+                              className="tv-picture-step"
+                              aria-label={`减少${slider.label}`}
+                              disabled={val <= slider.min}
+                              onClick={() =>
+                                patchPictureField(slider.key, val - slider.step)
+                              }
+                            >
+                              -
+                            </button>
+                            <input
+                              type="range"
+                              data-tv-focus
+                              aria-label={`调整${slider.label}`}
+                              min={slider.min}
+                              max={slider.max}
+                              step={1}
+                              value={val}
+                              style={
+                                {
+                                  "--slider-pct": `${pct}%`,
+                                } as CSSProperties
+                              }
+                              onChange={(event) =>
+                                patchPictureField(
+                                  slider.key,
+                                  Number(event.currentTarget.value),
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              data-tv-focus
+                              className="tv-picture-step"
+                              aria-label={`增加${slider.label}`}
+                              disabled={val >= slider.max}
+                              onClick={() =>
+                                patchPictureField(slider.key, val + slider.step)
+                              }
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
                 <h4>壁纸</h4>
                 <div className="tv-wallpaper-picker" aria-label="选择壁纸">
                   {TV_WALLPAPERS.map((wallpaper) => (
@@ -1458,6 +1857,20 @@ export function TVSettings({
             )}
           </div>
         </div>
+        <footer className="tv-settings-footer" aria-hidden="true">
+          <span>
+            <kbd>↑↓</kbd> 移动
+          </span>
+          <span>
+            <kbd>←→</kbd> 调参
+          </span>
+          <span>
+            <kbd>确认</kbd> 选择
+          </span>
+          <span>
+            <kbd>返回</kbd> 上一层
+          </span>
+        </footer>
         {parentGateTarget && (
           <TVConfirm
             title="家长验证"

@@ -587,9 +587,9 @@ class TurnParams(BaseModel):
     model: str | None = None
     # Per-task backend preference; role identity and model selection are
     # independent. "auto" follows host defaults after explicit role routing.
-    execution_engine: Literal["auto", "echo", "codex", "opencode", "codebuddy", "dsh", "gemini"] = Field(
-        default="auto", alias="executionEngine"
-    )
+    execution_engine: Literal[
+        "auto", "echo", "codex", "opencode", "codebuddy", "antigravity", "dsh", "gemini"
+    ] = Field(default="auto", alias="executionEngine")
     effort: Literal["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] = "medium"
     summary: Literal["none", "auto", "detailed"] = "none"
     output_schema: dict[str, Any] | None = Field(default=None, alias="outputSchema")
@@ -633,7 +633,7 @@ class ExecutionSnapshot(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    engine: Literal["echo", "codex", "opencode", "codebuddy", "dsh", "gemini"]
+    engine: Literal["echo", "codex", "opencode", "codebuddy", "antigravity", "dsh", "gemini"]
     driver: str
     reason: str
     phase: Literal["primary", "steering", "verification", "repair"]

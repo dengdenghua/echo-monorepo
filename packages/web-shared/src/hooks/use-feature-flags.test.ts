@@ -61,8 +61,11 @@ describe("useFeatureFlags", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/feature-flags",
-      expect.objectContaining({ method: "GET" }),
+      expect.any(Object),
     );
+    expect(
+      (fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.method ?? "GET",
+    ).toBe("GET");
   });
 
   it("isOn returns the flag value", async () => {

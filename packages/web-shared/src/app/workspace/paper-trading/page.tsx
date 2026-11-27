@@ -187,7 +187,7 @@ export default function PaperTradingPage() {
               asChild
               className="gap-1.5 text-xs text-muted-foreground"
             >
-              <a href={openUrl} target="_blank" rel="noreferrer">
+              <a href={openUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLinkIcon className="size-3.5" />
                 新窗口打开
               </a>
@@ -197,6 +197,7 @@ export default function PaperTradingPage() {
             ref={iframeRef}
             key={tab}
             src={src}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
             onLoad={tab === "watch" ? sendQuoteConfig : undefined}
             title={tab === "watch" ? "盯盘" : t.sidebar.navPaperTrading}
             className="w-full flex-1 border-0"

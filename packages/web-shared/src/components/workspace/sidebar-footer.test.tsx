@@ -109,7 +109,7 @@ describe("AgentAvatar", () => {
     expect(screen.getByText("R")).toBeInTheDocument();
   });
 
-  it("draws the default Echo agent with the ECHO mark, not its portrait", () => {
+  it("draws the default Echo agent with the synced huibud pet portrait and falls back to the ECHO mark on error", () => {
     const agent: Agent = {
       name: "echo",
       display_name: "Echo",
@@ -121,9 +121,14 @@ describe("AgentAvatar", () => {
     };
 
     const { container } = render(<AgentAvatar agent={agent} />);
+    expect(container.querySelector('[data-echo-pet="echo-imp"]')).toBeInTheDocument();
+    const img = container.querySelector("img");
+    expect(img).toHaveAttribute("src", "/companion-assets/droplet.png?v=5");
+    expect(screen.queryByText("🤖")).not.toBeInTheDocument();
+
+    fireEvent.error(img!);
     expect(container.querySelector("img")).not.toBeInTheDocument();
     expect(container.querySelector("[data-echo-core]")).toBeInTheDocument();
-    expect(screen.queryByText("🤖")).not.toBeInTheDocument();
   });
 
   it("retries a built-in persona's own avatar route when avatar_url fails", () => {
@@ -227,10 +232,20 @@ describe("AgentFooter roster states", () => {
       { locale: "zh-CN" },
     );
     await user.click(screen.getByRole("button", { name: /当前角色/ }));
-    await user.click(screen.getByRole("menuitem", { name: "组织管理" }));
+    await user.click(screen.getByRole("menuitem", { name: "组织" }));
     expect(screen.getByTestId("route")).toHaveTextContent(
       "/workspace/organizations",
     );
+  });
+  it("omits duplicate organization item from rail account menu since left rail owns it", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AgentFooter variant="rail" />, {
+      initialRoute: "/workspace/realtime/new",
+      locale: "zh-CN",
+    });
+    await user.click(screen.getByTestId("desktop-account-menu"));
+    expect(screen.getByRole("menuitem", { name: "设置" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "组织" })).toBeNull();
   });
   it.each([undefined, 0])(
     "keeps the account entry usable with credits %s",

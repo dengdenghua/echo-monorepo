@@ -6,6 +6,7 @@ import {
   BarChartIcon,
   DnaIcon,
   Loader2Icon,
+  PlayIcon,
   RefreshCwIcon,
   ShuffleIcon,
 } from "lucide-react";
@@ -13,8 +14,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { evolutionWorkbenchCopy } from "@/core/i18n/locales/evolution-workbench";
 import {
   getRegenerationStatus,
+  runRegenerationTick,
   type RegenerationStatus,
 } from "@/core/regeneration/api";
 import { swallow } from "@/core/utils/log";
@@ -41,10 +44,12 @@ function fixed(value: unknown, digits: number): string {
 }
 
 export default function EvolutionSettingsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const e = t.settings.evolution;
+  const g = evolutionWorkbenchCopy(locale).governance;
   const [data, setData] = useState<RegenerationStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [runningTick, setRunningTick] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   async function load() {
@@ -58,6 +63,19 @@ export default function EvolutionSettingsPage() {
       setErr(er instanceof Error ? er.message : String(er));
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function triggerTick() {
+    setRunningTick(true);
+    try {
+      await runRegenerationTick();
+      await load();
+    } catch (er) {
+      swallow(er);
+      setErr(er instanceof Error ? er.message : String(er));
+    } finally {
+      setRunningTick(false);
     }
   }
 
@@ -104,31 +122,52 @@ export default function EvolutionSettingsPage() {
   if (!data) return null;
 
   const sched = data.scheduler;
+  const scopeMode = sched.learning_scope?.mode;
+  const scopeLabel =
+    scopeMode === "local_single_user"
+      ? g.learningScopeModes.local_single_user
+      : scopeMode === "explicit_tenant_scope"
+        ? g.learningScopeModes.explicit_tenant_scope
+        : scopeMode === "legacy_unscoped_only"
+          ? g.learningScopeModes.legacy_unscoped_only
+          : scopeMode;
   const rules = data.learned_rules;
   const recipes = data.recipe_scores;
   const gepa = data.gepa_proposals;
   const camouflage = data.camouflage;
 
   return (
-    <div className="space-y-6" aria-busy={loading}>
-      <div className="flex items-start justify-between gap-3">
+    <div className="space-y-6" aria-busy={loading || runningTick}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">{e.title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{e.description}</p>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={loading}
-          onClick={() => void load()}
-        >
-          <RefreshCwIcon
-            className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
-            aria-hidden="true"
-          />
-          {e.refresh}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={loading || runningTick}
+            onClick={() => void triggerTick()}
+          >
+            <PlayIcon className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            {runningTick ? g.runningCycle : g.runCycleNow}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading || runningTick}
+            onClick={() => void load()}
+          >
+            <RefreshCwIcon
+              className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            {e.refresh}
+          </Button>
+        </div>
       </div>
 
       {err ? (
@@ -154,9 +193,16 @@ export default function EvolutionSettingsPage() {
 
       {/* Scheduler */}
       <div className="rounded-lg border border-border-default bg-card/30 p-4">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <ActivityIcon className="h-4 w-4" />
-          {e.schedulerStatus}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <ActivityIcon className="h-4 w-4" />
+            {e.schedulerStatus}
+          </div>
+          {scopeLabel ? (
+            <Badge variant="outline" className="text-xs">
+              {g.learningScopeLabel}: {scopeLabel}
+            </Badge>
+          ) : null}
         </div>
         <div className="mt-3 grid grid-cols-3 gap-3 text-xs">
           <div>
@@ -186,7 +232,7 @@ export default function EvolutionSettingsPage() {
         {sched.last_summary && Object.keys(sched.last_summary).length > 0 && (
           <details className="mt-3 rounded-md border p-2">
             <summary className="cursor-pointer text-xs text-muted-foreground">
-              本次调度详情（仅描述学习指标）
+              {g.schedulerSummaryLabel}
             </summary>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {Object.entries(sched.last_summary)

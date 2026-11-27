@@ -103,6 +103,7 @@ function CapabilityIcon({
       id={capability.id}
       name={capability.name_zh || capability.name}
       category={capability.category}
+      description={capability.description_zh || capability.description}
       kind={
         capability.source === "codex_plugin"
           ? "plugin"
@@ -111,6 +112,7 @@ function CapabilityIcon({
             : "connector"
       }
       iconUrl={imageUrl}
+      appearance="rich"
       imgTestId={`capability-icon-${capability.id}`}
       size={compact ? "md" : "lg"}
     />

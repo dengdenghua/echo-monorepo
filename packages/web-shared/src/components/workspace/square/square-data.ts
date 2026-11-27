@@ -5,6 +5,8 @@
  * returns is what the desktop shows.
  */
 
+import type { SquareCopy } from "@/core/i18n/locales/square";
+
 import type {
   SquareFeed,
   SquareMarketItem,
@@ -23,6 +25,9 @@ export const SQUARE_TOPICS: readonly SquareTopicKey[] = [
 
 export const FEED_PAGE_SIZE = 20;
 
+const DUPLICATE_TITLE_PRICE_SUFFIX =
+  /\s*[·•|｜]\s*(?:免费复刻|\d+\s*积分(?:复刻)?|Free to fork|\d+\s*credits?)$/i;
+
 export function isSquareTopic(value: string): value is SquareTopicKey {
   return SQUARE_TOPICS.some((topic) => topic === value);
 }
@@ -31,15 +36,46 @@ export function isMiniAppPost(post: SquarePost): boolean {
   return post.kind === "mini-app" || post.app_kind === "mini-app";
 }
 
+/** Strip redundant trailing price badges like "· 免费复刻" from post titles. */
+export function cleanPostTitle(title: string): string {
+  const trimmed = title.trim();
+  const stripped = trimmed.replace(DUPLICATE_TITLE_PRICE_SUFFIX, "").trim();
+  return stripped || trimmed;
+}
+
 /** Images to show for a post: its gallery, else its cover. */
 export function postImages(post: SquarePost): string[] {
   if (post.images.length > 0) return post.images;
   return post.cover_url ? [post.cover_url] : [];
 }
 
-/** One line of body text for a card: whitespace collapsed. */
+/** Plain-text summary for cards: strips Markdown/HTML syntax and collapses whitespace. */
 export function excerpt(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+  return text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/^[>#*-]+\s+/gm, "")
+    .replace(/^\d+\.\s+/gm, "")
+    .replace(/[*_~]+/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function normalizeAssetKey(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:skill|plugin|codex|workbench)[/_-]/, "")
+    .replace(/[ _]+/g, "-");
+}
+
+export function localizeMarketCategory(category: string, copy: SquareCopy): string {
+  const trimmed = category.trim();
+  if (!trimmed) return "";
+  return copy.market.categoryLabels[trimmed.toLowerCase()] ?? trimmed;
 }
 
 export function formatCount(value: number, locale: string): string {
@@ -211,4 +247,45 @@ export function removeLocalDraft(id: string): SquareLocalDraft[] {
     // Storage disabled: nothing was removed, so report what is still there.
   }
   return readLocalDrafts();
+}
+
+/* ------------------------------------------------------------------ */
+/* Local Square bookmarks: lets desktop users save ideas without a     */
+/* mobile Square account.                                              */
+/* ------------------------------------------------------------------ */
+
+const SAVED_POSTS_KEY = "echo.square.saved.v1";
+
+export function readSavedPosts(): SquarePost[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_POSTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return isPostArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isPostSaved(
+  saved: readonly SquarePost[],
+  postId: string,
+): boolean {
+  return saved.some((item) => item.id === postId);
+}
+
+export function toggleSavedPost(post: SquarePost): SquarePost[] {
+  const current = readSavedPosts();
+  const exists = current.some((item) => item.id === post.id);
+  const next = exists
+    ? current.filter((item) => item.id !== post.id)
+    : [post, ...current];
+  try {
+    if (next.length === 0) window.localStorage.removeItem(SAVED_POSTS_KEY);
+    else window.localStorage.setItem(SAVED_POSTS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage disabled: return current persisted snapshot when write fails.
+    return readSavedPosts();
+  }
+  return next;
 }

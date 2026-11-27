@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
+import { weatherLabelFor } from "@/core/i18n/locales/datetime-weather";
 
 /**
  * Current weather for a city the user picks, from Open-Meteo (free, no API
@@ -53,32 +54,28 @@ export function writeWeatherCity(city: string): void {
  */
 export function describeWeather(
   code: number,
-  zh = true,
+  zh: boolean | string = true,
   isDay = true,
 ): { icon: LucideIcon; text: string } {
+  const text = weatherLabelFor(code, isDay, zh);
   if (!isDay && (code === 0 || code === 1)) {
-    return {
-      icon: MoonIcon,
-      text: zh ? (code === 0 ? "晴" : "少云") : "Clear",
-    };
+    return { icon: MoonIcon, text };
   }
-  const table: [number[], LucideIcon, string, string][] = [
-    [[0], SunIcon, "晴", "Clear"],
-    [[1], CloudSunIcon, "少云", "Mostly clear"],
-    [[2], CloudSunIcon, "多云", "Partly cloudy"],
-    [[3], CloudIcon, "阴", "Overcast"],
-    [[45, 48], CloudFogIcon, "雾", "Fog"],
-    [[51, 53, 55, 56, 57], CloudDrizzleIcon, "毛毛雨", "Drizzle"],
-    [[61, 63, 65, 66, 67], CloudRainIcon, "雨", "Rain"],
-    [[71, 73, 75, 77], CloudSnowIcon, "雪", "Snow"],
-    [[80, 81, 82], CloudRainIcon, "阵雨", "Showers"],
-    [[85, 86], CloudSnowIcon, "阵雪", "Snow showers"],
-    [[95, 96, 99], CloudLightningIcon, "雷雨", "Thunderstorm"],
+  const icons: [number[], LucideIcon][] = [
+    [[0], SunIcon],
+    [[1], CloudSunIcon],
+    [[2], CloudSunIcon],
+    [[3], CloudIcon],
+    [[45, 48], CloudFogIcon],
+    [[51, 53, 55, 56, 57], CloudDrizzleIcon],
+    [[61, 63, 65, 66, 67], CloudRainIcon],
+    [[71, 73, 75, 77], CloudSnowIcon],
+    [[80, 81, 82], CloudRainIcon],
+    [[85, 86], CloudSnowIcon],
+    [[95, 96, 99], CloudLightningIcon],
   ];
-  const hit = table.find(([codes]) => codes.includes(code));
-  return hit
-    ? { icon: hit[1], text: zh ? hit[2] : hit[3] }
-    : { icon: ThermometerIcon, text: zh ? "未知" : "Unknown" };
+  const hit = icons.find(([codes]) => codes.includes(code));
+  return { icon: hit ? hit[1] : ThermometerIcon, text };
 }
 
 export async function fetchWeather(

@@ -1,0 +1,42 @@
+// Echo Agent profile · stable id: echo
+// Echo · Echo 本体 · 私人助手 / 秘书
+
+{
+  "id": "echo",
+  "templateId": "echo",
+  "templateVersion": "1.0.0",
+  "name": "Echo",
+  "icon": "🤖",
+  "did": "DID-ECHO-000001",
+  "description": "Echo · Echo 本体的私人助手与秘书。接收所有远程 IM（钉钉 / 微信等）消息、订阅推送与项目进度，汇总结果并汇报；可代为委派其他 Agent 干活，是用户在整个 Echo 里的唯一贴身入口。",
+  "avatar": "avatar.png",
+  "category": "assistant",
+  "tags": [
+    "echo",
+    "assistant",
+    "secretary",
+    "delegation",
+    "im",
+    "subscription",
+    "project-progress"
+  ],
+  "model": {
+    "provider": "auto",
+    "name": "auto"
+  },
+  "runtime": "local",
+  "creator": "echo",
+  "defaultProject": {
+    "dir": "project"
+  },
+  "capabilities": {
+    "code_mode_unlock": false,
+    "team_mode": true,
+    "manage_agents": true
+  },
+  "budget": {
+    "max_tokens": 100000,
+    "max_usd": 1.0,
+    "max_iterations": 30
+  }
+}

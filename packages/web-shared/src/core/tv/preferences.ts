@@ -11,6 +11,134 @@ export const TV_WALLPAPERS = [
 export type TVWallpaper = (typeof TV_WALLPAPERS)[number]["id"];
 export type TVProfileId = "owner" | "elder" | "kids";
 export type TVAmbienceMode = "normal" | "cinema" | "night";
+export type TVPicturePreset = "standard" | "cinema" | "vivid" | "warm" | "custom";
+export type TVPictureSettings = {
+  preset: TVPicturePreset;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  warmth: number;
+};
+export const DEFAULT_TV_PICTURE: TVPictureSettings = {
+  preset: "standard",
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  warmth: 0,
+};
+export const TV_PICTURE_PRESETS: ReadonlyArray<{
+  id: Exclude<TVPicturePreset, "custom">;
+  label: string;
+  settings: TVPictureSettings;
+}> = [
+  { id: "standard", label: "标准", settings: DEFAULT_TV_PICTURE },
+  {
+    id: "cinema",
+    label: "电影",
+    settings: {
+      preset: "cinema",
+      brightness: 94,
+      contrast: 112,
+      saturation: 94,
+      warmth: 10,
+    },
+  },
+  {
+    id: "vivid",
+    label: "鲜艳",
+    settings: {
+      preset: "vivid",
+      brightness: 106,
+      contrast: 114,
+      saturation: 126,
+      warmth: -4,
+    },
+  },
+  {
+    id: "warm",
+    label: "暖色护眼",
+    settings: {
+      preset: "warm",
+      brightness: 95,
+      contrast: 100,
+      saturation: 92,
+      warmth: 22,
+    },
+  },
+];
+const VALID_PICTURE_PRESETS: ReadonlySet<TVPicturePreset> = new Set([
+  "standard",
+  "cinema",
+  "vivid",
+  "warm",
+  "custom",
+]);
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+export function normalizeTVPicture(
+  raw?: Partial<TVPictureSettings> | null,
+): TVPictureSettings {
+  const brightness = clampInt(raw?.brightness, DEFAULT_TV_PICTURE.brightness, 70, 130);
+  const contrast = clampInt(raw?.contrast, DEFAULT_TV_PICTURE.contrast, 70, 130);
+  const saturation = clampInt(raw?.saturation, DEFAULT_TV_PICTURE.saturation, 50, 150);
+  const warmth = clampInt(raw?.warmth, DEFAULT_TV_PICTURE.warmth, -30, 30);
+  const isDefault =
+    brightness === DEFAULT_TV_PICTURE.brightness &&
+    contrast === DEFAULT_TV_PICTURE.contrast &&
+    saturation === DEFAULT_TV_PICTURE.saturation &&
+    warmth === DEFAULT_TV_PICTURE.warmth;
+  const rawPreset = raw?.preset;
+  const preset: TVPicturePreset =
+    rawPreset && VALID_PICTURE_PRESETS.has(rawPreset)
+      ? rawPreset
+      : isDefault
+        ? "standard"
+        : "custom";
+  return { preset, brightness, contrast, saturation, warmth };
+}
+export function isDefaultTVPicture(
+  picture?: Partial<TVPictureSettings> | null,
+): boolean {
+  const p = normalizeTVPicture(picture);
+  return (
+    p.brightness === DEFAULT_TV_PICTURE.brightness &&
+    p.contrast === DEFAULT_TV_PICTURE.contrast &&
+    p.saturation === DEFAULT_TV_PICTURE.saturation &&
+    p.warmth === DEFAULT_TV_PICTURE.warmth
+  );
+}
+export function buildTVPictureFilter(
+  picture?: Partial<TVPictureSettings> | null,
+): string {
+  if (isDefaultTVPicture(picture)) return "none";
+  const p = normalizeTVPicture(picture);
+  const parts = [
+    `brightness(${(p.brightness / 100).toFixed(2)})`,
+    `contrast(${(p.contrast / 100).toFixed(2)})`,
+    `saturate(${(p.saturation / 100).toFixed(2)})`,
+  ];
+  if (p.warmth > 0) {
+    parts.push(`sepia(${Math.min(0.32, (p.warmth / 30) * 0.24).toFixed(3)})`);
+  } else if (p.warmth < 0) {
+    parts.push(`hue-rotate(${((p.warmth / 30) * 10).toFixed(1)}deg)`);
+  }
+  return parts.join(" ");
+}
+export function buildTVPictureTint(
+  picture?: Partial<TVPictureSettings> | null,
+): string {
+  const p = normalizeTVPicture(picture);
+  if (p.warmth === 0) return "transparent";
+  if (p.warmth > 0) {
+    const alpha = Math.min(0.14, (p.warmth / 30) * 0.14).toFixed(3);
+    return `rgba(255, 168, 88, ${alpha})`;
+  }
+  const alpha = Math.min(0.12, (Math.abs(p.warmth) / 30) * 0.12).toFixed(3);
+  return `rgba(110, 185, 255, ${alpha})`;
+}
 export const DEFAULT_TV_WALLPAPER: TVWallpaper = "shared";
 export type TVPreferences = {
   largeText: boolean;
@@ -24,6 +152,7 @@ export type TVPreferences = {
   autoCinemaSceneOnPlay?: boolean;
   screensaverMinutes?: number;
   pauseHalfLight?: boolean;
+  picture?: TVPictureSettings;
 };
 const VALID_PROFILES: ReadonlySet<TVProfileId> = new Set([
   "owner",
@@ -56,6 +185,7 @@ export function readTVPreferences(): TVPreferences {
         ? v.screensaverMinutes
         : 5,
       pauseHalfLight: v.pauseHalfLight !== false,
+      picture: normalizeTVPicture(v.picture),
     };
   } catch {
     return {
@@ -70,6 +200,7 @@ export function readTVPreferences(): TVPreferences {
       autoCinemaSceneOnPlay: false,
       screensaverMinutes: 5,
       pauseHalfLight: true,
+      picture: DEFAULT_TV_PICTURE,
     };
   }
 }

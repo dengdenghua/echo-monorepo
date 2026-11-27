@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.plugins.codex_discovery import discover_codex_plugins
-from runtime.safety.evolution.plugin_migration_readiness import (
+from runtime.safety.evolution.certifications.plugin_migration_readiness import (
     compute_plugin_migration_readiness,
 )
 

@@ -1,4 +1,5 @@
 import { GoogleMailboxConnect } from "./google-connect";
+import { useMailAgentCapabilities } from "./use-mail-agent-capabilities";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -24,6 +25,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SidebarCollapseButton } from "@/components/workspace/sidebar-collapse-button";
+import { useCollapsibleSidebar } from "@/hooks/use-collapsible-sidebar";
 import {
   mailboxRequest as api,
   type MailAccount,
@@ -39,6 +42,9 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "操作失败，请重试。";
 
 export default function MailPage() {
+  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
+    "echo:mail-sidebar-open.v1",
+  );
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [booting, setBooting] = useState(true);
   const [accountId, setAccountId] = useState("");
@@ -324,16 +330,65 @@ export default function MailPage() {
   );
   const busyDraft = saving || sending || aiBusy;
 
+  useMailAgentCapabilities({
+    accounts,
+    accountId,
+    folder,
+    visibleMessages: visible,
+    selected,
+    detail,
+    draft,
+    changeFolder,
+    setQuery,
+    setUnread,
+    triggerRefresh: () => setRefresh((n) => n + 1),
+    selectMessage: (message) => setSelected(message),
+    assistSummary: () => assist("summary"),
+    openDraftWithValues: ({ to, subject, body, replyTo, instruction: hint }) => {
+      const nextId = crypto.randomUUID();
+      setDraft({
+        id: nextId,
+        account_id: replyTo?.account_id || accountId || accounts[0]?.id || "",
+        to: to ?? replyTo?.reply_to ?? "",
+        subject:
+          subject ??
+          (replyTo
+            ? /^re:/i.test(replyTo.subject)
+              ? replyTo.subject
+              : `Re: ${replyTo.subject}`
+            : ""),
+        body: body ?? "",
+        reply_message_id: replyTo?.message_id || "",
+        source_id: replyTo?.id || "",
+        source_account_id: replyTo?.account_id || "",
+        source_folder: folder === "sent" ? "sent" : "inbox",
+      });
+      setSendId(nextId);
+      setInstruction(hint ?? "");
+      setDraftError("");
+    },
+    saveDraft: () => save(false),
+    sendDraft: send,
+  });
+
   return (
     <main className="mail-app">
-      <aside className="mail-sidebar">
-        <div className="mail-brand">
-          <span className="mail-logo">
-            <Mail size={19} />
-          </span>
-          <strong>邮箱</strong>
-          <span>ECHO AI</span>
-        </div>
+      {sidebarOpen && (
+        <aside className="mail-sidebar" data-testid="mail-sidebar">
+          <div className="mail-brand">
+            <span className="mail-logo">
+              <Mail size={19} />
+            </span>
+            <strong>邮箱</strong>
+            <span className="mail-brand-sub">ECHO AI</span>
+            <SidebarCollapseButton
+              open
+              onToggle={toggleSidebar}
+              sectionLabel="邮箱"
+              className="mail-sidebar-toggle"
+              testId="mail-sidebar-collapse"
+            />
+          </div>
         <button
           className="mail-primary mail-compose"
           disabled={!accounts.length}
@@ -389,8 +444,17 @@ export default function MailPage() {
           管理邮箱
         </button>
       </aside>
+      )}
       <section className={`mail-main ${selected ? "mail-has-selection" : ""}`}>
         <header className="mail-toolbar">
+          {!sidebarOpen && (
+            <SidebarCollapseButton
+              open={false}
+              onToggle={toggleSidebar}
+              sectionLabel="邮箱"
+              testId="mail-sidebar-expand"
+            />
+          )}
           <h1>
             {folder === "drafts"
               ? "草稿"

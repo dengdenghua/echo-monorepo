@@ -13,6 +13,10 @@ vi.mock("@/providers/AuthProvider", () => ({
     authStatus: null,
     isLoading: false,
   }),
+  useOptionalAuth: () => ({
+    user: null,
+    authStatus: null,
+  }),
 }));
 
 describe("SettingsDialog", () => {
@@ -32,6 +36,9 @@ describe("SettingsDialog", () => {
     expect(normalizeSettingsSection("conversation")).toBe("conversation");
     expect(normalizeSettingsSection("automation")).toBe("browserAutomation");
     expect(normalizeSettingsSection("sandbox")).toBe("automationSecurity");
+    expect(normalizeSettingsSection("modelSharing")).toBe("hotspot");
+    expect(normalizeSettingsSection("sharing")).toBe("hotspot");
+    expect(normalizeSettingsSection("hotspot")).toBe("hotspot");
     expect(normalizeSettingsSection("unknown")).toBe("appearance");
   });
 
@@ -221,5 +228,38 @@ describe("SettingsDialog", () => {
       screen.getByRole("button", { name: "打开可观测性工作台" }),
     );
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("exposes 热点 right after 模型 and opens standalone sharing settings", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SettingsDialog open defaultSection="models" onOpenChange={vi.fn()} />,
+      { locale: "zh-CN" },
+    );
+
+    const destinations = screen
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim())
+      .filter(Boolean);
+    expect(destinations.indexOf("热点")).toBe(destinations.indexOf("模型") + 1);
+
+    await user.click(screen.getByRole("button", { name: "热点" }));
+    expect(
+      await screen.findByRole("heading", { name: "热点" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /个人共享/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("matches 通用 when searching for 壁纸", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SettingsDialog open defaultSection="models" onOpenChange={vi.fn()} />,
+      { locale: "zh-CN" },
+    );
+
+    await user.type(screen.getByLabelText("搜索设置"), "壁纸");
+    expect(screen.getByRole("button", { name: "通用" })).toBeVisible();
   });
 });

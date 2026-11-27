@@ -23,7 +23,7 @@ import asyncio
 import logging
 import os
 
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _log = logging.getLogger(__name__)
 
@@ -57,9 +57,18 @@ def _is_streaming_scope(scope: Scope) -> bool:
     if scope["type"] != "http":
         return True
     path = scope.get("path") or ""
-    if "/stream" in path:
+    if (
+        "/stream" in path
+        or path.endswith(("/events", "/sse"))
+        or "/events/" in path
+        or "/mcp/sse" in path
+        or path.startswith("/v1/")
+    ):
         return True
-    return path.startswith("/v1/")
+    for name, value in scope.get("headers") or ():
+        if name.lower() == b"accept" and b"text/event-stream" in value.lower():
+            return True
+    return False
 
 
 class RequestTimeoutMiddleware:
@@ -74,8 +83,16 @@ class RequestTimeoutMiddleware:
             await self.app(scope, receive, send)
             return
 
+        response_started = False
+
+        async def _guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
         async def _app_wrapper() -> None:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, _guarded_send)
 
         try:
             await asyncio.wait_for(_app_wrapper(), timeout=self.timeout_s)
@@ -86,7 +103,8 @@ class RequestTimeoutMiddleware:
                 scope.get("method", ""),
                 scope.get("path", ""),
             )
-            await _send_simple(scope, send, 504, "request timed out")
+            if not response_started:
+                await _send_simple(scope, send, 504, "request timed out")
 
 
 class ConcurrencyCapMiddleware:

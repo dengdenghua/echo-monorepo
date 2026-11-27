@@ -101,29 +101,50 @@ export function SquareEmpty({
   );
 }
 
-/** A selectable pill (topics, market categories). */
+/** A selectable pill (topics, market categories, content-kind filters). */
 export function SquarePill({
   active,
   onClick,
   children,
+  count,
+  dimmed = false,
+  ariaLabel,
 }: {
   active: boolean;
   onClick: () => void;
   children: ReactNode;
+  count?: number;
+  dimmed?: boolean;
+  ariaLabel?: string;
 }) {
   return (
     <button
       type="button"
       aria-pressed={active}
+      aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        "shrink-0 whitespace-nowrap rounded-sm px-2.5 py-1 text-xs font-medium transition-colors duration-150",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1 text-xs font-medium transition-colors duration-150",
         active
           ? "bg-primary text-primary-foreground"
-          : "border border-border-subtle text-muted-foreground hover:bg-muted hover:text-foreground",
+          : cn(
+              "border border-border-subtle text-muted-foreground hover:bg-muted hover:text-foreground",
+              dimmed && "opacity-65",
+            ),
       )}
     >
-      {children}
+      <span>{children}</span>
+      {count !== undefined && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "font-mono text-xs tabular-nums",
+            active ? "text-primary-foreground/85" : "text-muted-foreground",
+          )}
+        >
+          {count}
+        </span>
+      )}
     </button>
   );
 }

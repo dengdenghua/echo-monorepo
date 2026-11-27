@@ -154,7 +154,7 @@ from runtime.sensing.gateway.realtime_turn_input_helpers import (
 
 def external_model_owner(params: TurnParams) -> str | None:
     """Identify model ownership for shaping input, not execution admission."""
-    if params.execution_engine in {"codex", "opencode", "codebuddy", "dsh", "gemini"}:
+    if params.execution_engine in {"codex", "opencode", "codebuddy", "antigravity", "dsh", "gemini"}:
         return params.execution_engine
     if params.execution_engine != "auto":
         return None
@@ -162,7 +162,11 @@ def external_model_owner(params: TurnParams) -> str | None:
     context = metadata.get("context")
     context = context if isinstance(context, dict) else metadata
     preview = str(context.get("execution_engine") or "").strip().lower()
-    return preview if preview in {"codex", "opencode", "codebuddy", "dsh", "gemini"} else None
+    return (
+        preview
+        if preview in {"codex", "opencode", "codebuddy", "antigravity", "dsh", "gemini"}
+        else None
+    )
 
 
 # Audit / review intent detection. "审计项目 / 审计一下 / 审查 / code review" are

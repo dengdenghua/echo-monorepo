@@ -92,6 +92,69 @@ def thread_owner_agent_id(*, thread_id: str, store: Any) -> str:
     return ""
 
 
+def _apply_mode_and_browser_fields(
+    metadata: dict[str, Any],
+    ctx: dict[str, Any],
+    stored_meta: dict[str, Any],
+    *,
+    authoritative_workspace: Path | None,
+    explicit_conversation_mode: bool,
+) -> None:
+    """Populate capability, mode, and browser policy metadata fields on a turn."""
+    for key in (
+        "capability_mode",
+        "code_mode",
+        "agent_mode",
+        "personal_mode",
+        "mode_preset",
+        "workflow_preset",
+        "skill_pack_profile",
+        "verification_policy",
+        "mode_contract",
+        "workspace_scope",
+        "personal_workspace_path",
+        "interaction_mode",
+        "tool_surface",
+        "browser_surface",
+        "browser_session_policy",
+        "browser_track_preference",
+        "browser_permission_policy",
+        "browser_evidence_policy",
+        "browser_operation_mode",
+        "chrome_operation_mode",
+    ):
+        if authoritative_workspace is not None and key == "personal_workspace_path":
+            continue
+        if explicit_conversation_mode and key in {
+            "capability_mode",
+            "code_mode",
+            "agent_mode",
+            "personal_mode",
+            "mode_preset",
+            "workflow_preset",
+            "skill_pack_profile",
+            "verification_policy",
+            "mode_contract",
+            "workspace_scope",
+            "personal_workspace_path",
+        }:
+            value = ctx.get(key)
+        else:
+            value = ctx.get(key) or stored_meta.get(key)
+        if isinstance(value, str) and value.strip():
+            metadata[key] = value.strip()
+        elif isinstance(value, bool):
+            metadata[key] = value
+    if metadata.get("agent_mode") == "uxui":
+        from runtime.core.cerebrum.design_capabilities import design_preferences
+
+        metadata["design_capabilities"] = design_preferences(
+            ctx.get("design_capabilities", stored_meta.get("design_capabilities"))
+        )
+    else:
+        metadata.pop("design_capabilities", None)
+
+
 def build_turn_metadata(
     *,
     thread_id: str,
@@ -203,58 +266,13 @@ def build_turn_metadata(
     if isinstance(sb_mode, str) and sb_mode in ("sandbox", "full"):
         metadata["sandbox_mode"] = sb_mode
 
-    for key in (
-        "capability_mode",
-        "code_mode",
-        "agent_mode",
-        "personal_mode",
-        "mode_preset",
-        "workflow_preset",
-        "skill_pack_profile",
-        "verification_policy",
-        "mode_contract",
-        "workspace_scope",
-        "personal_workspace_path",
-        "interaction_mode",
-        "tool_surface",
-        "browser_surface",
-        "browser_session_policy",
-        "browser_track_preference",
-        "browser_permission_policy",
-        "browser_evidence_policy",
-        "browser_operation_mode",
-        "chrome_operation_mode",
-    ):
-        if authoritative_workspace is not None and key == "personal_workspace_path":
-            continue
-        if explicit_conversation_mode and key in {
-            "capability_mode",
-            "code_mode",
-            "agent_mode",
-            "personal_mode",
-            "mode_preset",
-            "workflow_preset",
-            "skill_pack_profile",
-            "verification_policy",
-            "mode_contract",
-            "workspace_scope",
-            "personal_workspace_path",
-        }:
-            value = ctx.get(key)
-        else:
-            value = ctx.get(key) or stored_meta.get(key)
-        if isinstance(value, str) and value.strip():
-            metadata[key] = value.strip()
-        elif isinstance(value, bool):
-            metadata[key] = value
-    if metadata.get("agent_mode") == "uxui":
-        from runtime.core.cerebrum.design_capabilities import design_preferences
-
-        metadata["design_capabilities"] = design_preferences(
-            ctx.get("design_capabilities", stored_meta.get("design_capabilities"))
-        )
-    else:
-        metadata.pop("design_capabilities", None)
+    _apply_mode_and_browser_fields(
+        metadata,
+        ctx,
+        stored_meta,
+        authoritative_workspace=authoritative_workspace,
+        explicit_conversation_mode=explicit_conversation_mode,
+    )
     personal_instructions = ctx.get("personal_instructions")
     if personal_instructions is None and not explicit_conversation_mode:
         personal_instructions = stored_meta.get("personal_instructions")

@@ -19,8 +19,8 @@ describe("persona workbench preferences", () => {
     // product call, not a test fix.
     expect(preferredWorkbenchTab("coder", false)).toBe("agent");
     expect(preferredWorkbenchTab("desktop_operator", false)).toBe("browser");
-    expect(preferredWorkbenchTab("market_researcher", false)).toBe("workspace");
-    expect(preferredWorkbenchTab("aoi", false)).toBe("workspace");
+    expect(preferredWorkbenchTab("market_researcher", false)).toBe("agent");
+    expect(preferredWorkbenchTab("aoi", false)).toBe("agent");
   });
 
   it("resolves legacy and canonical ids to the same preference slot", () => {
@@ -43,9 +43,19 @@ describe("persona workbench preferences", () => {
     expect(rememberedWorkbenchTab("market_researcher")).toBeNull();
   });
 
-  it("ignores transient tabs that should not become persona defaults", () => {
+  it("persists operational workbench tabs and ignores transient/retired tabs", () => {
     rememberWorkbenchTab("general", "project");
-    rememberWorkbenchTab("general", "artifacts");
+    rememberWorkbenchTab("general", "workspace");
+    window.localStorage.setItem(
+      "echo.workbench.persona-tabs.v1",
+      JSON.stringify({ noah: "workspace" }),
+    );
     expect(rememberedWorkbenchTab("general")).toBeNull();
+    expect(rememberedWorkbenchTab("noah")).toBeNull();
+
+    rememberWorkbenchTab("general", "artifacts");
+    expect(rememberedWorkbenchTab("general")).toBe("artifacts");
+    rememberWorkbenchTab("general", "diff");
+    expect(rememberedWorkbenchTab("general")).toBe("diff");
   });
 });

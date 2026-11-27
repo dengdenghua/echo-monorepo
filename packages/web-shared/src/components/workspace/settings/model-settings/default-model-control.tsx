@@ -10,20 +10,11 @@ import type { PickerModel } from "@/components/workspace/model-picker";
 import { readDefaultModelRoute } from "@/core/realtime/default-model-route";
 import { useAuth } from "@/providers/AuthProvider";
 
-export function DefaultModelControl({
-  models,
-  value,
-  label,
-  onChange,
-}: {
-  models: PickerModel[];
-  value: string;
-  label: string;
-  onChange: (model: string) => void;
-}) {
-  const { user } = useAuth();
-  const principal = user?.actor_id || user?.user_id || "local";
-  const [, rerender] = useState(0);
+export function resolveDefaultModelEngine(
+  principal: string,
+  models: PickerModel[],
+  value: string,
+): ModelEngine {
   const saved = readDefaultModelRoute(principal, value);
   const native = routeNativeModels(models).find(
     (row) => row.wireModel === value,
@@ -38,6 +29,7 @@ export function DefaultModelControl({
       previous === "codex" ||
       previous === "opencode" ||
       previous === "codebuddy" ||
+      previous === "antigravity" ||
       previous === "dsh" ||
       previous === "gemini"
     )
@@ -45,25 +37,55 @@ export function DefaultModelControl({
   } catch {
     /* Optional browser storage. */
   }
-  const engine: ModelEngine =
+  return (
     saved ||
     (value.startsWith("codebuddy/")
       ? "codebuddy"
-      : value.startsWith("gemini/")
-        ? "gemini"
-        : native?.executionEngine || lastChoice || "echo");
-  const engineLabel =
-    engine === "dsh"
-      ? "DeepSeek DSH"
-      : engine === "gemini"
-        ? "Google Gemini"
-        : engine === "codebuddy"
-          ? "CodeBuddy"
-          : engine === "codex"
-            ? "Codex"
-            : engine === "opencode"
-              ? "OpenCode"
-              : "Echo";
+      : value.startsWith("antigravity/")
+        ? "antigravity"
+        : value.startsWith("dsh/")
+          ? "dsh"
+          : value.startsWith("gemini/")
+            ? "gemini"
+            : native?.executionEngine || lastChoice || "echo")
+  );
+}
+
+export function modelEngineDisplayName(engine: ModelEngine): string {
+  switch (engine) {
+    case "codebuddy":
+      return "CodeBuddy";
+    case "antigravity":
+      return "Antigravity CLI";
+    case "dsh":
+      return "DeepSeek Harness (DSH)";
+    case "gemini":
+      return "Google Gemini";
+    case "codex":
+      return "Codex";
+    case "opencode":
+      return "OpenCode";
+    default:
+      return "Echo";
+  }
+}
+
+export function DefaultModelControl({
+  models,
+  value,
+  label,
+  onChange,
+}: {
+  models: PickerModel[];
+  value: string;
+  label: string;
+  onChange: (model: string) => void;
+}) {
+  const { user } = useAuth();
+  const principal = user?.actor_id || user?.user_id || "local";
+  const [, rerender] = useState(0);
+  const engine = resolveDefaultModelEngine(principal, models, value);
+  const engineLabel = modelEngineDisplayName(engine);
   return (
     <UnifiedModelControl
       models={models}
@@ -71,6 +93,7 @@ export function DefaultModelControl({
       value={value}
       lazy
       showManageLink={false}
+      includeCustomTab
       onEngineChange={() => {
         /* The shared picker persists the default route. */
       }}

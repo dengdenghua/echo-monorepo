@@ -1,11 +1,11 @@
 import type { Element, Root, ElementContent } from "hast";
 import { useMemo } from "react";
-import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import { visit } from "unist-util-visit";
 import type { StreamdownProps } from "streamdown";
 import { parseFileReference } from "@/core/navigation/file-reference";
+import { useMathModules } from "./math-plugins";
 
 const CJK_TEXT_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
@@ -176,31 +176,31 @@ export function rehypeFileReferences() {
 }
 
 // Eager base plugins — see `streamdown/plugins.ts` for the full
-// rationale. Short version: this used to be `useState + useEffect +
-// dynamic import()`, which meant the first render ran with no
-// `rehype-raw`. Any HTML in the streamed message (e.g. the
-// `<details>` wrapper around a ReAct trace) got escaped as text.
-// Static import fixes the first-render window; packages are
-// already in the dependency bundle anyway.
+// rationale. Short version: `rehype-raw` + `rehype-sanitize` must be
+// synchronous on the first render so streamed HTML tags (e.g. `<details>`
+// around a ReAct trace) are never escaped as text and XSS vectors are
+// stripped immediately. `rehype-katex` is loaded lazily via `useMathModules`
+// so the KaTeX parser stays out of the initial bundle chunk.
 //
 // Security: rehype-sanitize removes unsafe HTML (XSS vectors) after
 // rehype-raw parses it. The default schema allows safe tags/attrs.
-const CHAT_REHYPE_BASE: StreamdownProps["rehypePlugins"] = [
+const CHAT_REHYPE_BASE: NonNullable<StreamdownProps["rehypePlugins"]> = [
   rehypeRaw,
   rehypeSanitize,
-  [rehypeKatex, { output: "html" }],
 ];
 
 export function useChatRehypePlugins({
   splitWords = true,
 }: { splitWords?: boolean } = {}): StreamdownProps["rehypePlugins"] {
+  const math = useMathModules();
   return useMemo<StreamdownProps["rehypePlugins"]>(
     () => [
-      ...(CHAT_REHYPE_BASE ?? []),
+      ...CHAT_REHYPE_BASE,
+      ...(math ? ([[math.rehypeKatex, { output: "html" }]] as NonNullable<StreamdownProps["rehypePlugins"]>) : []),
       rehypeFileReferences,
       ...(splitWords ? [rehypeSplitWordsIntoSpans] : []),
     ],
-    [splitWords],
+    [math, splitWords],
   );
 }
 

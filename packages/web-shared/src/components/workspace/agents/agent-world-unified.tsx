@@ -169,6 +169,8 @@ export function AgentWorldUnified() {
     : resolveHubOrgRedirect(location.search);
   const requestedAgentName =
     new URLSearchParams(location.search).get("agent")?.trim() || "";
+  const requestedPluginId =
+    new URLSearchParams(location.search).get("plugin")?.trim() || null;
 
   // Data
   const [agents, setAgents] = useState<AgentWorldAgent[]>([]);
@@ -437,6 +439,7 @@ export function AgentWorldUnified() {
       params.delete("talent");
       params.delete("installed");
       params.delete("view");
+      params.delete("plugin");
       if (section === "applications") params.set("tab", "applications");
       if (section === "plugins") {
         params.set("tab", "plugins");
@@ -461,6 +464,7 @@ export function AgentWorldUnified() {
       params.set("tab", "plugins");
       params.set("view", view);
       params.delete("connect");
+      params.delete("plugin");
       const query = params.toString();
       void navigate(
         preserveWorkbenchPresentation(
@@ -472,6 +476,16 @@ export function AgentWorldUnified() {
     },
     [location.search, navigate],
   );
+
+  const clearRequestedPlugin = useCallback(() => {
+    const params = new URLSearchParams(location.search);
+    if (!params.has("plugin")) return;
+    params.delete("plugin");
+    const query = params.toString();
+    void navigate(`/workspace/agents${query ? `?${query}` : ""}`, {
+      replace: true,
+    });
+  }, [location.search, navigate]);
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const workbenchRows = useMemo(
@@ -633,8 +647,9 @@ export function AgentWorldUnified() {
       ) : null}
       {/* Main Content */}
       {!hudOnly && (
-        <div className="relative flex-1 overflow-y-auto px-3 py-4 md:px-5 md:py-5">
+        <div className="relative flex-1 overflow-y-auto px-3 pb-36 md:px-5">
           <Tabs
+            className="pt-4 md:pt-5"
             value={activeMarket}
             onValueChange={(value) =>
               navigateToHubSection(value as HubMarketSection)
@@ -658,7 +673,7 @@ export function AgentWorldUnified() {
                     {totalUpdateCount > 0 ? (
                       <span
                         data-testid="hub-apps-update-badge"
-                        className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold leading-4 text-primary"
+                        className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-micro font-semibold leading-4 text-primary"
                       >
                         {totalUpdateCount}
                       </span>
@@ -841,6 +856,8 @@ export function AgentWorldUnified() {
                 view={pluginDirectoryView}
                 activeView={marketRoute.applicationView}
                 searchQuery={searchQuery}
+                initialInspectPluginId={requestedPluginId}
+                onDismissInitialPlugin={clearRequestedPlugin}
                 onViewChange={navigateToApplicationView}
               />
             </TabsContent>

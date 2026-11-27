@@ -33,7 +33,7 @@ export function useTasks(status?: "paused" | "pending" | "active" | "all") {
     queryKey: [...TASKS_KEY, statusValue],
     queryFn: ({ signal }) => listTasks(statusValue, signal),
     refetchInterval: tasksRefetchInterval,
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
     refetchOnReconnect: "always",
     refetchOnWindowFocus: "always",
     staleTime: 2000,

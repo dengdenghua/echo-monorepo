@@ -14,6 +14,10 @@ from runtime.sensing.gateway import a2a_router
 
 
 def remote_profile(agent_id: str) -> dict[str, Any]:
+    if agent_id.startswith("bot_"):
+        from runtime.sensing.gateway.bot_bridge_dispatch import bot_bridge_profile
+
+        return bot_bridge_profile(agent_id)
     entry = a2a_router._find_agent(a2a_router._load_registry()["agents"], agent_id)
     return {
         "display_name": str((entry or {}).get("name") or agent_id),
@@ -33,7 +37,9 @@ def resolve_remote_mentions(text: str, roster_ids: list[str]) -> str:
     for name, ids in names.items():
         if len(ids) == 1 and re.search(r"(?<![\w@])@" + re.escape(name) + r"(?!\w)", text, re.I):
             resolved += " @agent:" + ids[0]
-    return resolved
+    from runtime.sensing.gateway.bot_bridge_dispatch import resolve_bot_bridge_mentions
+
+    return resolve_bot_bridge_mentions(resolved, roster_ids)
 
 
 async def call_remote_group_member(
@@ -48,6 +54,19 @@ async def call_remote_group_member(
     should_cancel: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     """Never send private runtime metadata or resume a stale permission context."""
+    if agent_id.startswith("bot_"):
+        from runtime.sensing.gateway.bot_bridge_dispatch import call_webhook_bot_member
+
+        return await call_webhook_bot_member(
+            runtime,
+            turn,
+            agent_id,
+            text,
+            history=history,
+            authorization=authorization,
+            timeout_s=min(float(timeout_s), 60.0),
+            should_cancel=should_cancel,
+        )
     from a2a.types import CancelTaskRequest, GetTaskRequest, Message, Part, Role, SendMessageRequest
 
     from runtime.memory.a2a_task_store import A2ATaskStore, canonical_a2a_state

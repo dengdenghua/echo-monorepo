@@ -9,8 +9,10 @@ import { TeamGatewaySettings } from "./team-gateway-settings";
 
 export function ModelSharingSettings({
   onConnected,
+  hideHeader = false,
 }: {
   onConnected: () => void;
+  hideHeader?: boolean;
 }) {
   const [mode, setMode] = useState<"personal" | "team">("personal");
   const auth = useOptionalAuth();
@@ -22,15 +24,19 @@ export function ModelSharingSettings({
   );
   return (
     <section
-      aria-label="模型共享"
-      className="space-y-4 rounded-xl border p-4 sm:p-5"
+      aria-label={hideHeader ? "热点" : "模型共享"}
+      className={
+        hideHeader ? "space-y-4" : "space-y-4 rounded-xl border p-4 sm:p-5"
+      }
     >
-      <div>
-        <h3 className="font-medium">模型共享</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          连接同事或团队提供的模型，在自己的 ECHO AI 中使用。
-        </p>
-      </div>
+      {!hideHeader ? (
+        <div>
+          <h3 className="font-medium">模型共享</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            连接同事或团队提供的模型，在自己的 ECHO AI 中使用。
+          </p>
+        </div>
+      ) : null}
       <div
         className="grid grid-cols-1 gap-2 sm:grid-cols-2"
         aria-label="共享方式"

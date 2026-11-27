@@ -17,6 +17,19 @@ import httpx
 
 from runtime.platform.io import atomic_write_json
 from runtime.platform.io.sqlite import connect_closing
+from runtime.platform.io.sqlite_schema import Migration, migrate
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT NOT NULL UNIQUE,
+    message_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    sent_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_mx_sync_pending ON outbox(sent_at, id);
+"""
+_MIGRATIONS = (Migration(1, _SCHEMA),)
 
 
 def _b64(data: bytes) -> str:
@@ -58,18 +71,7 @@ class MXCloudSyncConnector:
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS outbox (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    fingerprint TEXT NOT NULL UNIQUE,
-                    message_json TEXT NOT NULL,
-                    created_at INTEGER NOT NULL,
-                    sent_at INTEGER
-                );
-                CREATE INDEX IF NOT EXISTS idx_mx_sync_pending ON outbox(sent_at, id);
-                """
-            )
+            migrate(conn, _MIGRATIONS, name="mx2025_cloud_sync")
 
     def _load_config(self) -> dict[str, Any]:
         try:

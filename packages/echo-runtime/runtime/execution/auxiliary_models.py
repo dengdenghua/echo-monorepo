@@ -20,7 +20,13 @@ class AuxiliaryModelRouter:
         from runtime.safety.approval.cancellation import current_cancellation_token
 
         parent = current_execution_request()
-        if parent is None or parent.task.execution_engine not in {"opencode", "codex", "codebuddy"}:
+        if parent is None or parent.task.execution_engine not in {
+            "opencode",
+            "codex",
+            "codebuddy",
+            "antigravity",
+            "dsh",
+        }:
             return self.native_router.call(request)
         session = current_session()
         task = parent.task
@@ -84,8 +90,12 @@ class AuxiliaryModelRouter:
                         if type(total.get(source)) is int and total[source] >= 0:
                             usage[target] = total[source]
 
-        if task.execution_engine in {"opencode", "codebuddy"}:
-            if task.execution_engine == "codebuddy":
+        if task.execution_engine in {"opencode", "codebuddy", "antigravity", "dsh"}:
+            if task.execution_engine == "antigravity":
+                from runtime.execution.antigravity_roles import run_role_sync
+            elif task.execution_engine == "dsh":
+                from runtime.execution.dsh_roles import run_role_sync
+            elif task.execution_engine == "codebuddy":
                 from runtime.execution.codebuddy_roles import run_role_sync
             else:
                 from runtime.execution.opencode_roles import run_role_sync

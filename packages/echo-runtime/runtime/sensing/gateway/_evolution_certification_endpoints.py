@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from runtime.safety.evolution.agent_competitor_scorecard import (
+from runtime.safety.evolution.certifications.agent_competitor_scorecard import (
     DEFAULT_TARGET_SCORE as DEFAULT_AGENT_SCORECARD_TARGET_SCORE,
 )
 
@@ -45,7 +45,7 @@ def _register_scorecard_routes(router: APIRouter) -> None:
         ),
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.agent_competitor_scorecard import (
+            from runtime.safety.evolution.certifications.agent_competitor_scorecard import (
                 compute_agent_competitor_scorecard,
             )
 
@@ -59,7 +59,7 @@ def _register_scorecard_routes(router: APIRouter) -> None:
     @router.get("/agent-benchmark")
     def get_agent_benchmark() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.agent_benchmark import (
+            from runtime.safety.evolution.certifications.agent_benchmark import (
                 compute_agent_benchmark,
             )
 
@@ -70,7 +70,7 @@ def _register_scorecard_routes(router: APIRouter) -> None:
     @router.get("/kimi-swarm-certification")
     def get_kimi_swarm_certification() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_certification import (
+            from runtime.safety.evolution.certifications.kimi_swarm_certification import (
                 compute_kimi_swarm_certification,
             )
 
@@ -88,7 +88,7 @@ def _register_scorecard_routes(router: APIRouter) -> None:
         body: KimiSwarmLoadTestBody | None = None,
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_load_test import (
+            from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
                 KimiSwarmLoadTestConfig,
                 run_kimi_swarm_load_test,
             )
@@ -128,7 +128,7 @@ def _register_scorecard_routes(router: APIRouter) -> None:
         body: KimiSwarmLoadTestBody | None = None,
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_load_test import (
+            from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
                 KimiSwarmLoadTestConfig,
                 build_kimi_swarm_load_test_preflight,
             )
@@ -172,7 +172,7 @@ def _register_swarm_plan_routes(router: APIRouter) -> None:
         body: KimiSwarmQuotaProbeBody | None = None,
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_load_test import (
+            from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
                 KimiSwarmQuotaProbeConfig,
                 run_kimi_swarm_quota_probe,
             )
@@ -198,7 +198,7 @@ def _register_swarm_plan_routes(router: APIRouter) -> None:
     @router.get("/kimi-swarm-certification/proof-bundle")
     def get_kimi_swarm_certification_proof_bundle() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_load_test import (
+            from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
                 export_kimi_swarm_proof_bundle,
             )
 
@@ -215,7 +215,7 @@ def _register_swarm_plan_routes(router: APIRouter) -> None:
         max_concurrency: int = Query(default=32, ge=1, le=256),
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_load_test import (
+            from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
                 recommend_kimi_swarm_next_stage,
             )
 
@@ -242,7 +242,7 @@ def _register_swarm_plan_routes(router: APIRouter) -> None:
         max_concurrency: int = Query(default=32, ge=1, le=256),
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.kimi_swarm_load_test import (
+            from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
                 build_kimi_swarm_resume_plan,
             )
 
@@ -264,7 +264,7 @@ def _register_swarm_plan_routes(router: APIRouter) -> None:
         target_score: int = Query(default=95, ge=1, le=100),
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.e2e_surpass_certification import (
+            from runtime.safety.evolution.certifications.e2e_surpass_certification import (
                 compute_e2e_surpass_certification,
             )
 

@@ -7,7 +7,7 @@ const css = readFileSync(
   "utf8",
 );
 const sheet = readFileSync(
-  join(process.cwd(), "src/components/ui/sheet.tsx"),
+  join(process.cwd(), "../../packages/web-shared/src/components/ui/sheet.tsx"),
   "utf8",
 );
 
@@ -104,7 +104,7 @@ describe("window scroll containment", () => {
 describe("snow menus and sliders", () => {
   it("draw text menus on an opaque film so nothing reads through them", () => {
     expect(css).toMatch(
-      /:is\(\.mac-menu-dropdown, \.mac-desktop-context-menu, \.mac-spotlight\) \{\s*background-color: var\(--liquid-custom-colour\) !important;/,
+      /:is\(\.mac-menu-dropdown, \.mac-desktop-context-menu\) \{\s*background-color: var\(--liquid-custom-colour\) !important;/,
     );
   });
 

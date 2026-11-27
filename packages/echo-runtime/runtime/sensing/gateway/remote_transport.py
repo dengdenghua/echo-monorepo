@@ -51,6 +51,7 @@ from __future__ import annotations
 import contextlib
 import json as _json
 import logging
+import os
 import re
 import shutil
 import socket
@@ -116,8 +117,14 @@ class SshTunnel:
             if (
                 host.startswith("-")
                 or re.search(r"[\s\x00-\x1f\x7f@]", host)
-                or (user is not None and re.search(r"[\s\x00-\x1f\x7f@]", user))
-                or (identity_file is not None and re.search(r"[\x00-\x1f\x7f]", identity_file))
+                or (user is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", user))
+                or (
+                    identity_file is not None
+                    and (
+                        identity_file.startswith("-")
+                        or re.search(r"[\x00-\x1f\x7f]", identity_file)
+                    )
+                )
                 or not 1 <= port <= 65535
                 or not 1 <= connect_timeout <= 120
             ):
@@ -296,6 +303,8 @@ class SshTunnelForwarder:
         self.tunnel = tunnel
         self._process: subprocess.Popen[bytes] | None = None
         self._local_port: int | None = None
+        self._stderr_buf = bytearray()
+        self._stderr_lock = threading.Lock()
 
     @staticmethod
     def _reserve_port() -> int:
@@ -332,7 +341,7 @@ class SshTunnelForwarder:
         ]
         if tunnel.identity_file:
             argv.extend(["-i", tunnel.identity_file, "-o", "IdentitiesOnly=yes"])
-        argv.extend(["-L", f"127.0.0.1:{local_port}:{forward_host}:{remote_port}", target])
+        argv.extend(["-L", f"127.0.0.1:{local_port}:{forward_host}:{remote_port}", "--", target])
         return argv
 
     def start(self) -> RemoteBackend:
@@ -341,26 +350,53 @@ class SshTunnelForwarder:
         tunnel = self.tunnel
         local_port = self._reserve_port()
         argv = self._argv(local_port)
+        popen_kwargs: dict[str, Any] = (
+            {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+            if os.name == "nt"
+            else {"start_new_session": True}
+        )
         try:
             process = subprocess.Popen(  # noqa: S603 - argv is validated and never shell-expanded
                 argv,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
-                start_new_session=True,
+                **popen_kwargs,
             )
         except OSError as exc:
             raise SshTunnelError(f"failed to start OpenSSH: {exc}") from exc
         self._process = process
         self._local_port = local_port
+        with self._stderr_lock:
+            self._stderr_buf.clear()
+
+        drain_thread: threading.Thread | None = None
+        if process.stderr is not None:
+            stderr_pipe = process.stderr
+
+            def _drain_stderr() -> None:
+                try:
+                    while True:
+                        chunk = stderr_pipe.read(1024)
+                        if not chunk or not isinstance(chunk, (bytes, bytearray)):
+                            break
+                        with self._stderr_lock:
+                            if len(self._stderr_buf) < 4096:
+                                remain = 4096 - len(self._stderr_buf)
+                                self._stderr_buf.extend(chunk[:remain])
+                except OSError:
+                    return
+
+            drain_thread = threading.Thread(target=_drain_stderr, daemon=True)
+            drain_thread.start()
 
         deadline = time.monotonic() + max(1, tunnel.connect_timeout)
         while time.monotonic() < deadline:
             if process.poll() is not None:
-                detail = ""
-                if process.stderr is not None:
-                    with contextlib.suppress(OSError):
-                        detail = process.stderr.read(4096).decode("utf-8", errors="replace").strip()
+                if drain_thread is not None:
+                    drain_thread.join(timeout=0.2)
+                with self._stderr_lock:
+                    detail = bytes(self._stderr_buf).decode("utf-8", errors="replace").strip()
                 self.close()
                 raise SshTunnelError(detail or "OpenSSH exited before forwarding")
             try:

@@ -41,6 +41,7 @@ def _register_opencode(router: Any, stack: Any) -> None:
     @router.get("/api/opencode/reasoning-variants")
     async def api_opencode_reasoning_variants(request: Request, model: str) -> dict[str, Any]:
         from runtime.execution import opencode_backend as backend
+        from runtime.execution.opencode_roles import prewarm_shared_turn
         from runtime.safety.auth.scope import scope_from_request
 
         scope = scope_from_request(request)
@@ -56,6 +57,7 @@ def _register_opencode(router: Any, stack: Any) -> None:
                 backend.server_directory(scope),
                 backend.model_key(scope, resolved),
                 resolved,
+                shared_turn=prewarm_shared_turn(stack, scope, resolved),
             ) as client:
                 variants = await backend.reasoning_variants(client, resolved)
             return {"reasoning_efforts": ["off" if v == "none" else v for v in variants]}
@@ -294,22 +296,4 @@ def _register_models(router: Any, ctx: _ConfigCtx) -> None:
                             ),
                         }
                     )
-        # Echo Mix — built-in mixture-of-agents virtual model. Selecting
-        # it routes /v1/chat/completions through proposers + aggregator
-        # (see openai_gateway/mix.py). Listed first as the echo-native
-        # flagship; degrades to a single model if no proposer pool is set.
-        from runtime.sensing.gateway.openai_gateway.mix import MIX_MODEL_ID
-
-        mix_presets = [
-            {
-                "id": MIX_MODEL_ID,
-                "name": MIX_MODEL_ID,
-                "display_name": "mix",
-                "provider": "echo",
-                "supports_thinking": True,
-                "supports_vision": False,
-                "supports_tool_use": True,
-                "reasoning_efforts": None,
-            },
-        ]
-        return {"models": mix_presets + custom}
+        return {"models": custom}

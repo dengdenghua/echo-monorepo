@@ -87,6 +87,27 @@ def create_storage_proxy_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/api/storage", tags=["storage"])
 
+    shared_client: httpx.AsyncClient | None = None
+
+    def _get_shared_client() -> httpx.AsyncClient:
+        nonlocal shared_client
+        if shared_client is None or shared_client.is_closed:
+            shared_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=3.0, read=300.0, write=30.0, pool=3.0),
+                limits=httpx.Limits(max_connections=64, max_keepalive_connections=20),
+                follow_redirects=False,
+                trust_env=False,
+            )
+        return shared_client
+
+    async def _close_shared_client() -> None:
+        nonlocal shared_client
+        if shared_client is not None and not shared_client.is_closed:
+            await shared_client.aclose()
+        shared_client = None
+
+    router.add_event_handler("shutdown", _close_shared_client)
+
     def _auth(request: Request) -> None:
         if require_auth and identity_store is None:
             raise HTTPException(401, "auth required")
@@ -126,13 +147,9 @@ def create_storage_proxy_router(
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
 
-        owns_client = http_client is None
-        client = http_client or httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=3.0, read=300.0, write=30.0, pool=3.0),
-            follow_redirects=False,
-            trust_env=False,
-        )
+        client = http_client if http_client is not None else _get_shared_client()
         url = f"{base_url.rstrip('/')}/{safe_path}"
+        upstream: httpx.Response | None = None
         try:
             upstream_request = client.build_request(
                 request.method,
@@ -142,14 +159,16 @@ def create_storage_proxy_router(
                 content=body,
             )
             upstream = await client.send(upstream_request, stream=True)
-        except httpx.HTTPError:
-            if owns_client:
-                await client.aclose()
-            return JSONResponse(
-                {"detail": "echo-storage unavailable"},
-                status_code=503,
-                headers={"Retry-After": "2"},
-            )
+        except BaseException as exc:
+            if upstream is not None:
+                await upstream.aclose()
+            if isinstance(exc, httpx.HTTPError):
+                return JSONResponse(
+                    {"detail": "echo-storage unavailable"},
+                    status_code=503,
+                    headers={"Retry-After": "2"},
+                )
+            raise
 
         async def _stream() -> AsyncIterator[bytes]:
             try:
@@ -158,8 +177,6 @@ def create_storage_proxy_router(
                         yield chunk
             finally:
                 await upstream.aclose()
-                if owns_client:
-                    await client.aclose()
 
         return StreamingResponse(
             _stream(),

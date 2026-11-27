@@ -1,11 +1,19 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 import { useGitSummary } from "@/core/workspace/use-git-summary";
+import { ChatPageLayout } from "./chat-page-layout";
+import {
+  computeSessionStatusChatReservePx,
+  SESSION_STATUS_RAIL_STORAGE_KEY,
+} from "./session-status-rail-slot";
 import { WorkspaceContextMenu } from "./workspace-context-menu";
-import type { SessionContextStatus } from "./session-status-sections";
+import type {
+  SessionContextStatus,
+  SessionEnvironment,
+} from "./session-status-sections";
 
 const artifactsState = vi.hoisted(() => ({ artifacts: [] as string[] }));
 
@@ -99,7 +107,10 @@ it("opens an observed file directly without reopening the retired overview", asy
 });
 
 describe("WorkspaceContextMenu status sections", () => {
-  function setupStatus(context: Partial<SessionContextStatus> = {}) {
+  function setupStatus(
+    context: Partial<SessionContextStatus> = {},
+    env: Partial<SessionEnvironment> = {},
+  ) {
     const onOpenFile = vi.fn();
     const onCompressContext = vi.fn();
     const onOpenAllOutputs = vi.fn();
@@ -115,6 +126,7 @@ describe("WorkspaceContextMenu status sections", () => {
           folder: "E:/projects/demo-app",
           engine: "opencode",
           modelLabel: "GPT-5.5",
+          ...env,
         }}
         context={{
           contextTokens: 20_000,
@@ -214,7 +226,10 @@ describe("WorkspaceContextMenu status sections", () => {
   it("says so when nothing has been produced", async () => {
     const { user, trigger } = setupStatus();
     await user.click(trigger);
-    expect(screen.getByRole("menu")).toHaveTextContent(
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveTextContent("Outputs");
+    expect(menu).toHaveTextContent("None");
+    expect(menu).not.toHaveTextContent(
       "No files produced in this conversation yet.",
     );
   });
@@ -240,11 +255,56 @@ describe("WorkspaceContextMenu status sections", () => {
     await user.click(trigger);
     const button = screen.getByTestId("session-status-compress");
     expect(button).toHaveAttribute("data-disabled");
+    expect(button).toHaveAttribute(
+      "title",
+      expect.stringContaining("Available after 12 turns"),
+    );
     expect(screen.getByTestId("session-status-context")).toHaveTextContent(
-      "Available after 12 turns",
+      "Turn 3/12 · Available after 12 turns",
     );
     await user.click(button);
     expect(onCompressContext).not.toHaveBeenCalled();
+  });
+
+  it("hides redundant legend rows when only one context segment exists", async () => {
+    const { user, trigger } = setupStatus({
+      contextTokens: 12,
+      maxContextTokens: 128_000,
+      contextSegments: [
+        { label: "Messages", tokens: 12, color: "bg-foreground/65" },
+      ],
+    });
+    await user.click(trigger);
+    expect(screen.getByRole("menu")).toHaveTextContent("Context12 / 128K (0%)");
+    const context = screen.getByTestId("session-status-context");
+    expect(context).not.toHaveTextContent("Free space");
+    expect(context).not.toHaveTextContent("Messages");
+  });
+
+  it("strips the redundant engine prefix from model names while keeping full title", async () => {
+    const { user, trigger } = setupStatus(
+      { modelLabel: "antigravity/gemini-4-neon" },
+      { engine: "antigravity", modelLabel: "antigravity/gemini-4-neon" },
+    );
+    await user.click(trigger);
+    expect(screen.getByText("gemini-4-neon")).toBeInTheDocument();
+    expect(
+      screen.getByTitle("antigravity/gemini-4-neon"),
+    ).toBeInTheDocument();
+  });
+
+  it("copies the workspace folder path without leaving the menu", async () => {
+    const { user, trigger } = setupStatus();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Copy path" }));
+    expect(writeText).toHaveBeenCalledWith("E:/projects/demo-app");
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
   it("marks an estimated total and hides an empty sources section", async () => {
@@ -271,6 +331,125 @@ describe("WorkspaceContextMenu status sections", () => {
     expect(screen.getByTestId("session-status-compress")).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(onCompressContext).toHaveBeenCalledOnce();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+});
+
+describe("WorkspaceContextMenu docked rail inside ChatPageLayout", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(SESSION_STATUS_RAIL_STORAGE_KEY);
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(SESSION_STATUS_RAIL_STORAGE_KEY);
+  });
+
+  function renderDocked({
+    hasSecondaryPanel = false,
+  }: { hasSecondaryPanel?: boolean } = {}) {
+    const onCompressContext = vi.fn();
+    renderWithProviders(
+      <ChatPageLayout
+        header={
+          <WorkspaceContextMenu
+            workDir={null}
+            events={[]}
+            onOpenDiff={vi.fn()}
+            onOpenFile={vi.fn()}
+            onOpenAllOutputs={vi.fn()}
+            environment={{
+              workLocation: { kind: "local" },
+              folder: "",
+              engine: "antigravity",
+              modelLabel: "antigravity/gemini-4-neon",
+            }}
+            context={{
+              contextTokens: 12,
+              maxContextTokens: 128_000,
+              contextSegments: [
+                { label: "Messages", tokens: 12, color: "bg-foreground/65" },
+              ],
+              isCompressingContext: false,
+              onCompressContext,
+              modelLabel: "antigravity/gemini-4-neon",
+              turnCount: 20,
+              measured: false,
+            }}
+          />
+        }
+        messageList={<div>Messages</div>}
+        inputArea={<div>Composer</div>}
+        secondaryPanel={hasSecondaryPanel ? <div>Workbench</div> : undefined}
+      />,
+      { locale: "en-US" },
+    );
+    return {
+      user: userEvent.setup(),
+      onCompressContext,
+      trigger: screen.getByRole("button", { name: "Session status" }),
+    };
+  }
+
+  it("renders expanded by default as a 240px floating rounded card without a rail header bar", async () => {
+    renderDocked();
+    const rail = await screen.findByLabelText("Session status", {
+      selector: "aside[data-slot='session-status-rail']",
+    });
+    expect(rail).toHaveStyle({ width: "240px" });
+    expect(rail).toHaveAttribute("data-presentation", "floating");
+    expect(rail).toHaveClass("absolute", "rounded-2xl");
+    expect(rail.querySelector("[data-session-status-rail-header]")).toBeNull();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(within(rail).getByText("Workspace")).toBeInTheDocument();
+    expect(within(rail).getByText("gemini-4-neon")).toBeInTheDocument();
+    expect(within(rail).getByText("Outputs")).toBeInTheDocument();
+    expect(within(rail).getByText("None")).toBeInTheDocument();
+  });
+
+  it("reserves right chat clearance only when container width would overlap the floating card", () => {
+    expect(computeSessionStatusChatReservePx(1344)).toBe(0);
+    expect(computeSessionStatusChatReservePx(1200)).toBe(124);
+    expect(computeSessionStatusChatReservePx(815)).toBe(272);
+    expect(computeSessionStatusChatReservePx(Number.NaN)).toBe(0);
+  });
+
+  it("toggles collapse/expand cleanly and compresses inline from the rail", async () => {
+    const { user, trigger, onCompressContext } = renderDocked();
+    const rail = await screen.findByLabelText("Session status", {
+      selector: "aside[data-slot='session-status-rail']",
+    });
+    await user.click(within(rail).getByTestId("session-status-compress"));
+    expect(onCompressContext).toHaveBeenCalledOnce();
+
+    await user.click(within(rail).getByRole("button", { name: "Close" }));
+    expect(
+      screen.queryByLabelText("Session status", {
+        selector: "aside[data-slot='session-status-rail']",
+      }),
+    ).toBeNull();
+    expect(
+      window.localStorage.getItem(SESSION_STATUS_RAIL_STORAGE_KEY),
+    ).toBe("0");
+
+    await user.click(trigger);
+    expect(
+      await screen.findByLabelText("Session status", {
+        selector: "aside[data-slot='session-status-rail']",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      window.localStorage.getItem(SESSION_STATUS_RAIL_STORAGE_KEY),
+    ).toBe("1");
+  });
+
+  it("yields to the floating menu when a right secondary panel is open", async () => {
+    const { user, trigger } = renderDocked({ hasSecondaryPanel: true });
+    expect(
+      screen.queryByLabelText("Session status", {
+        selector: "aside[data-slot='session-status-rail']",
+      }),
+    ).toBeNull();
+    await user.click(trigger);
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 });

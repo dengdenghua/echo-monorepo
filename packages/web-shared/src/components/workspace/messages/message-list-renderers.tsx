@@ -6,6 +6,11 @@
  */
 import type { ReactNode } from "react";
 
+import { isEchoAgentId } from "@/components/brand/persona-glyph";
+import {
+  getAssistantDisplayName,
+  useAssistantDisplayName,
+} from "@/core/agents/assistant-naming";
 import { builtinPersonaDisplayName } from "@/core/agents/persona-display";
 import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { isAIMessage, type AIMessage, type Message } from "@/core/api/types";
@@ -56,6 +61,10 @@ import {
 } from "./message-output-summary";
 import { ParallelSubtasksGrid } from "./parallel-subtasks-grid";
 import { SubtaskCard } from "./subtask-card";
+
+function EchoSpeakerName() {
+  return <>{useAssistantDisplayName()}</>;
+}
 
 export interface GroupRendererContext {
   t: Translations;
@@ -134,13 +143,15 @@ export function createGroupRenderers({
     children: ReactNode;
   }) => {
     const displayName =
-      builtinPersonaDisplayName(agentName) || agentName || t.message.assistant;
+      builtinPersonaDisplayName(agentName) ||
+      (isEchoAgentId(agentName) ? getAssistantDisplayName() : agentName) ||
+      t.message.assistant;
     const capabilitySummary = summarizeAgentCapabilities(agentToolGroups);
     const member = memberCardCopy(locale);
-    // In a team room, label each agent's message with its name (and 队长
-    // badge) so the thread reads like a group chat — you can see who's
-    // speaking, not just an anonymous avatar.
+    // In a team room, label each agent's message with role/reply badges;
+    // in both 1-on-1 and team views show the speaker name and inline engine badge.
     const isTeam = showSenderName;
+    const hasHeader = Boolean(displayName || executionEngine || headerMeta);
     return (
       <div key={key} className="flex w-full items-start gap-3">
         <MemberProfilePopover
@@ -157,7 +168,7 @@ export function createGroupRenderers({
           trigger={
             <button
               type="button"
-              className="mt-1 shrink-0 rounded-md outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring"
+              className="mt-0.5 shrink-0 rounded-xl outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={member.viewProfile(displayName)}
             >
               <AgentAvatar
@@ -175,17 +186,23 @@ export function createGroupRenderers({
           }
         />
         <div className="min-w-0 flex-1">
-          {isTeam && agentName && (
-            <div className="mb-0.5 flex w-full items-center gap-1.5">
-              <span className="text-sm font-semibold text-foreground">
-                {displayName}
-              </span>
-              {agentRole === "tl" && (
+          {hasHeader && (
+            <div className="mb-1 flex min-h-6 w-full flex-wrap items-center gap-1.5">
+              {displayName && (
+                <span className="text-sm font-semibold leading-5 text-foreground">
+                  {isEchoAgentId(agentName) && !builtinPersonaDisplayName(agentName) ? (
+                    <EchoSpeakerName />
+                  ) : (
+                    displayName
+                  )}
+                </span>
+              )}
+              {isTeam && agentRole === "tl" && (
                 <span className="rounded-md border border-border bg-muted/60 px-1.5 py-0 text-xs leading-4 font-medium text-muted-foreground">
                   {member.teamLead}
                 </span>
               )}
-              {replyTo && (
+              {isTeam && replyTo && (
                 <span
                   className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0 text-xs leading-4 font-medium text-primary"
                   title={replyTo}
@@ -193,6 +210,7 @@ export function createGroupRenderers({
                   {member.replyTo(replyTo)}
                 </span>
               )}
+              <ExecutionEngineBadge engine={executionEngine} />
               {headerMeta ? (
                 <span className="ml-auto flex shrink-0 items-center">
                   {headerMeta}
@@ -200,7 +218,6 @@ export function createGroupRenderers({
               ) : null}
             </div>
           )}
-          <ExecutionEngineBadge engine={executionEngine} />
           {children}
         </div>
       </div>

@@ -624,9 +624,10 @@
 .macos-desktop-root .mac-launchpad .mac-launchpad-search input {
   min-width: 0;
   flex: 1;
+  padding-left: 2px;
   color: #fff;
   font-size: 13px;
-  text-align: center;
+  text-align: left;
   background: transparent;
   outline: none;
 }
@@ -940,6 +941,204 @@
   }
 }
 
+/* Embedded Agent / Workbench windows: unify the shared workspace inside
+   Tahoe Liquid Glass without forking web-shared components (3 depth tiers:
+   frosted rail < glazed top header < high-contrast crisp main stage). */
+.macos-desktop-root
+  .mac-window.is-integrated-chrome:has([data-testid="embedded-agent-workspace"]) {
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  backdrop-filter: blur(32px) saturate(168%);
+  -webkit-backdrop-filter: blur(32px) saturate(168%);
+}
+
+.macos-desktop-root:not(.theme-white)
+  .mac-window.is-integrated-chrome:has([data-testid="embedded-agent-workspace"]) {
+  background: color-mix(in srgb, var(--background) 78%, transparent);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 28px 72px -18px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(36px) saturate(160%);
+  -webkit-backdrop-filter: blur(36px) saturate(160%);
+}
+
+.macos-desktop-root
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"],
+.macos-desktop-root
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    [data-slot="sidebar-wrapper"],
+    [data-testid="workbench-application"],
+    [data-testid="knowledge-application"]
+  ) {
+  background: transparent;
+}
+
+/* Tier 1: Frosted Tahoe glass rail for conversation, app rail, workbench & knowledge sidebars */
+.macos-desktop-root
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    .desktop-app-rail,
+    [data-slot="sidebar-inner"],
+    [data-testid="workbench-sidebar"],
+    [data-testid="knowledge-application"] > div > nav
+  ) {
+  background: color-mix(in srgb, var(--sidebar, var(--muted)) 58%, transparent);
+  border-color: var(--tahoe-toolbar-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.macos-desktop-root:not(.theme-white)
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    .desktop-app-rail,
+    [data-slot="sidebar-inner"],
+    [data-testid="workbench-sidebar"],
+    [data-testid="knowledge-application"] > div > nav
+  ) {
+  background: color-mix(in srgb, var(--sidebar, var(--muted)) 66%, transparent);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Tier 2: Subtle glazed top headers & desktop window bars inside embedded windows */
+.macos-desktop-root
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    .desktop-window-bar,
+    [data-slot="sidebar-header"],
+    [data-testid="workbench-application"] > header,
+    [data-testid="knowledge-application"] > header
+  ) {
+  background: color-mix(in srgb, var(--background) 66%, transparent);
+  border-bottom-color: var(--tahoe-toolbar-hairline);
+}
+
+.macos-desktop-root:not(.theme-white)
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    .desktop-window-bar,
+    [data-slot="sidebar-header"],
+    [data-testid="workbench-application"] > header,
+    [data-testid="knowledge-application"] > header
+  ) {
+  background: color-mix(in srgb, var(--background) 74%, transparent);
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Tier 3: Keep the main reading/chat/code pane crisp and high-contrast */
+.macos-desktop-root
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    [data-slot="sidebar-inset"],
+    [data-testid="workbench-stage"],
+    [data-testid="knowledge-application"] main
+  ) {
+  background: color-mix(in srgb, var(--background) 94%, transparent);
+}
+
+.macos-desktop-root:not(.theme-white)
+  .mac-window.is-integrated-chrome
+  [data-testid="embedded-agent-workspace"]
+  :is(
+    [data-slot="sidebar-inset"],
+    [data-testid="workbench-stage"],
+    [data-testid="knowledge-application"] main
+  ) {
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+}
+
+/* Launchpad open: ensure top menu bar stays crisp light-on-dark over the blurred
+ * veil, and tuck away the Dock & its tooltip so they don't compete underneath. */
+.macos-desktop-root[data-launchpad-open="true"] {
+  --tahoe-bar-ink: rgba(255, 255, 255, 0.94);
+  --tahoe-bar-text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  --tahoe-bar-glyph-shadow: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.macos-desktop-root[data-launchpad-open="true"] .mac-menu-bar.mac-menu-bar[data-theme] {
+  --echo-ink: #f4f7fb;
+  color: rgba(255, 255, 255, 0.94) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  background: rgba(12, 16, 26, 0.28) !important;
+  background-color: rgba(12, 16, 26, 0.28) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.macos-desktop-root[data-launchpad-open="true"]
+  .mac-menu-bar.mac-menu-bar[data-theme]
+  :is(
+    .mac-menu-logo,
+    .mac-menu-button,
+    .mac-status-icon,
+    .mac-clock,
+    .mac-menu-right > button
+  ) {
+  color: rgba(255, 255, 255, 0.94) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+}
+
+.macos-desktop-root[data-launchpad-open="true"]
+  .mac-menu-bar.mac-menu-bar[data-theme]
+  :is(
+    button[aria-label*="AI Network"],
+    button[aria-label="空间与模式控制"]
+  ) {
+  color: rgba(255, 255, 255, 0.94) !important;
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+
+.macos-desktop-root[data-launchpad-open="true"]
+  .mac-menu-bar.mac-menu-bar[data-theme]
+  :is(
+    button[aria-label*="AI Network"],
+    button[aria-label="空间与模式控制"]
+  ):hover {
+  color: #ffffff !important;
+  background-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+.macos-desktop-root[data-launchpad-open="true"]
+  .mac-menu-bar.mac-menu-bar[data-theme]
+  :is(.mac-menu-logo, .mac-status-icon, .mac-menu-right > button)
+  svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.macos-desktop-root[data-launchpad-open="true"] .mac-dock {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translate3d(-50%, calc(100% + 24px), 0) !important;
+}
+
+.macos-desktop-root[data-launchpad-open="true"]
+  .mac-dock
+  .dock-item[data-label]::before {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Focus Mode: dim/hide playful companion widgets and desktop icon clutter
+   while keeping foreground office windows, menu bar, dock, and overlays crisp. */
+html[data-echo-focus-mode="true"] [data-testid="web-companion-pet"],
+html[data-echo-focus-mode="true"] [data-testid="web-companion-wake"] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translate3d(0, 12px, 0) scale(0.94);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
 /* ==========================================================================
  * Accessibility fallbacks.
  * ========================================================================== */
@@ -1016,6 +1215,40 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+
+  .macos-desktop-root
+    .mac-window.is-integrated-chrome:has([data-testid="embedded-agent-workspace"]) {
+    background: var(--background);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .macos-desktop-root
+    .mac-window.is-integrated-chrome
+    [data-testid="embedded-agent-workspace"]
+    :is(
+      .desktop-app-rail,
+      [data-slot="sidebar-inner"],
+      [data-testid="workbench-sidebar"],
+      [data-testid="knowledge-application"] > div > nav
+    ) {
+    background: var(--sidebar, var(--muted));
+  }
+
+  .macos-desktop-root
+    .mac-window.is-integrated-chrome
+    [data-testid="embedded-agent-workspace"]
+    :is(
+      .desktop-window-bar,
+      [data-slot="sidebar-header"],
+      [data-testid="workbench-application"] > header,
+      [data-testid="knowledge-application"] > header,
+      [data-slot="sidebar-inset"],
+      [data-testid="workbench-stage"],
+      [data-testid="knowledge-application"] main
+    ) {
+    background: var(--background);
+  }
 }
 
 @media (prefers-contrast: more) {
@@ -1049,5 +1282,41 @@
 
   .macos-desktop-root .mac-finder-window .mac-finder-sidebar {
     border-color: var(--echo-line-strong) !important;
+  }
+
+  .macos-desktop-root
+    .mac-window.is-integrated-chrome:has([data-testid="embedded-agent-workspace"]) {
+    background: var(--background);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .macos-desktop-root
+    .mac-window.is-integrated-chrome
+    [data-testid="embedded-agent-workspace"]
+    :is(
+      .desktop-app-rail,
+      [data-slot="sidebar-inner"],
+      [data-testid="workbench-sidebar"],
+      [data-testid="knowledge-application"] > div > nav
+    ) {
+    background: var(--sidebar, var(--muted));
+    border-color: var(--echo-line-strong);
+  }
+
+  .macos-desktop-root
+    .mac-window.is-integrated-chrome
+    [data-testid="embedded-agent-workspace"]
+    :is(
+      .desktop-window-bar,
+      [data-slot="sidebar-header"],
+      [data-testid="workbench-application"] > header,
+      [data-testid="knowledge-application"] > header,
+      [data-slot="sidebar-inset"],
+      [data-testid="workbench-stage"],
+      [data-testid="knowledge-application"] main
+    ) {
+    background: var(--background);
+    border-color: var(--echo-line-strong);
   }
 }

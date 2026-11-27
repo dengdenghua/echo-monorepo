@@ -278,7 +278,7 @@ export function useShadowReview({
   lastMessage: Message | undefined;
   lastMessageIsLoading: boolean;
   currentAgent?: {
-    execution_engine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+    execution_engine?: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "gemini";
   } | null;
   threadId: string;
   project?: string | null;

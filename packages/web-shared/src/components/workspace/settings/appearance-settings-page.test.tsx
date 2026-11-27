@@ -74,4 +74,34 @@ describe("AppearanceSettingsPage · language selector", () => {
     expect(description).toHaveTextContent("胶囊");
     expect(description).not.toHaveTextContent(/Crisp|Pill/);
   });
+
+  it("lets users switch curated palettes, surface materials, and wallpapers", () => {
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.surfaceBg;
+    delete document.documentElement.dataset.backdropSoftness;
+
+    renderWithProviders(<AppearanceSettingsPage />, { locale: "zh-CN" });
+
+    fireEvent.click(screen.getByTestId("palette-option-ocean"));
+    expect(document.documentElement.dataset.theme).toBe("ocean");
+    expect(localStorage.getItem("echo-palette")).toBe("ocean");
+
+    fireEvent.click(screen.getByTestId("surface-bg-wallpaper"));
+    expect(document.documentElement.dataset.surfaceBg).toBe("wallpaper");
+    fireEvent.click(screen.getByTestId("backdrop-softness-soft"));
+    expect(document.documentElement.dataset.backdropSoftness).toBe("soft");
+
+    fireEvent.click(screen.getByTestId("wallpaper-option-aurora"));
+    expect(localStorage.getItem("echo.browser.start.wallpaper.v2")).toBe(
+      "aurora",
+    );
+  });
+
+  it("renders the desktop pet heading only once without repeating companion card header", () => {
+    renderWithProviders(<AppearanceSettingsPage />, { locale: "zh-CN" });
+
+    expect(screen.getAllByText("桌面宠物（小怪兽）")).toHaveLength(1);
+    expect(screen.getByTestId("companion-settings-card")).toBeInTheDocument();
+  });
 });

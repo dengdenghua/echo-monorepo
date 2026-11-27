@@ -44,6 +44,15 @@ export const MODULE_CATALOG: ModuleDescriptor[] = [
     removable: true,
   },
   {
+    // 模拟炒股(Paper Trading): 策略验证、持仓分析与模拟盘交易
+    id: "paper.trading",
+    to: "/workspace/paper-trading",
+    labelKey: "navPaperTrading",
+    group: "workspace",
+    section: "chatCapability",
+    removable: true,
+  },
+  {
     // 设计创作平台：自由画布与工作流共用节点，角色、技能、插件可视化编排。
     id: "design",
     to: "/workspace/design",
@@ -65,7 +74,7 @@ export const MODULE_CATALOG: ModuleDescriptor[] = [
   // ─── 成长与运营 ────────────────────────────────────────────
   {
     id: "evolution",
-    to: "/workspace/evolution?surface=chat",
+    to: "/workspace/evolution",
     labelKey: "navEvolution",
     group: "growth",
     section: "chatCapability",

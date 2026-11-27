@@ -25,14 +25,7 @@ import {
   nasResourceId,
   registerApplianceDirectoryFallback,
 } from "@/core/storage/api";
-import {
-  registerHubStandaloneAppsSection,
-  registerRealtimeToolEventObserver,
-  registerWorkbenchHeaderBanner,
-} from "@/core/workspace/host-extensions";
-import { StandaloneAppDirectory } from "@/components/store/standalone-app-directory";
-import { TaskApprovalBanner } from "@/components/workspace/agent-workbench-panel/task-approval-banner";
-import { useAgentPhotoResults } from "@/appliance/use-agent-photo-results";
+import { registerOsWorkspaceExtensions } from "@/appliance/register-workspace-extensions";
 
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
@@ -81,14 +74,7 @@ registerApplianceDirectoryFallback(async (path: string) => {
   }));
 });
 
-registerWorkbenchHeaderBanner(TaskApprovalBanner);
-registerHubStandaloneAppsSection(StandaloneAppDirectory);
-registerRealtimeToolEventObserver(function AgentPhotoResultsObserver({
-  events,
-}) {
-  useAgentPhotoResults(events);
-  return null;
-});
+registerOsWorkspaceExtensions();
 
 async function bootstrap() {
   if (normalizeLoopbackOrigin()) return;
@@ -131,7 +117,7 @@ async function bootstrap() {
               <BackendBootstrapOverlay />
               {/* One toaster for the whole app shell: the desktop and in-process
                   workbench routes share it, and the menu bar stays visible. */}
-              <Toaster position="top-right" offset={{ top: 40, right: 16 }} />
+              <Toaster position="bottom-center" offset={{ bottom: 24 }} />
             </AuthProvider>
           </I18nProvider>
         </ThemeProvider>

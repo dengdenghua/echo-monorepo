@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { EchoPetAvatar } from "@/components/companion/echo-pet-avatar";
 import { getBackendBaseURL } from "@/core/config";
 import { isEchoAgentId, PersonaGlyph } from "@/components/brand/persona-glyph";
 import { cn } from "@/lib/utils";
@@ -15,10 +16,10 @@ export function AgentAvatar({
   agentDisplayName,
   agentId,
   avatarUrl,
-  className = "h-6 w-6 rounded-lg",
+  className = "h-6 w-6 rounded-xl",
 }: {
   agentDisplayName: string;
-  /** Lets the default Echo agent wear the ECHO mark. */
+  /** Lets the default Echo agent wear the synced 回芽 pet portrait. */
   agentId?: string | null;
   avatarUrl?: string;
   /** Legacy emoji icon; accepted for callers but never drawn (BRAND.md). */
@@ -35,18 +36,23 @@ export function AgentAvatar({
   useEffect(() => {
     setFailedAvatarUrl(null);
   }, [fullAvatarUrl]);
+  const isEcho = isEchoAgentId(agentId);
   const showImage =
-    !isEchoAgentId(agentId) &&
-    Boolean(fullAvatarUrl && failedAvatarUrl !== fullAvatarUrl);
+    !isEcho && Boolean(fullAvatarUrl && failedAvatarUrl !== fullAvatarUrl);
 
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center justify-center overflow-hidden border border-border-default bg-muted text-xs leading-none",
+        "flex shrink-0 items-center justify-center overflow-hidden border text-xs leading-none shadow-[0_1px_2px_rgba(15,23,42,0.05)]",
+        isEcho
+          ? "border-primary/20 bg-primary/10 text-primary"
+          : "border-border-subtle bg-card text-foreground",
         className,
       )}
     >
-      {showImage && fullAvatarUrl ? (
+      {isEcho ? (
+        <EchoPetAvatar size="fill" alt={agentDisplayName} />
+      ) : showImage && fullAvatarUrl ? (
         <img
           src={fullAvatarUrl}
           alt={agentDisplayName}

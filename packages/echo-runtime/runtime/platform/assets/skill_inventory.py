@@ -13,25 +13,42 @@ from typing import Any
 
 import yaml
 
-from runtime.platform.process.paths import app_paths, resources_root
+from runtime.platform.process.paths import app_paths, bundled_market_skills_dir, resources_root
 
 _log = logging.getLogger(__name__)
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "release"}
 
 
+def _active_optional_plugin_skill_roots(store: Any = None) -> list[tuple[Path, str]]:
+    """Return skill directories for bundled optional plugins only when installed and enabled."""
+    from runtime.platform.plugins.optional_plugins import OPTIONAL_PLUGINS
+    from runtime.platform.plugins.workbench_activation import WorkbenchActivationStore
+
+    activation = store or WorkbenchActivationStore()
+    active: list[tuple[Path, str]] = []
+    for plugin_id in OPTIONAL_PLUGINS:
+        try:
+            state = activation.state(plugin_id)
+            if not (state.get("installed") and state.get("enabled")):
+                continue
+            plugin_dir = activation.factory_path(plugin_id)
+            if plugin_dir.is_dir():
+                active.append((plugin_dir, "builtin"))
+        except (OSError, KeyError, ValueError):
+            continue
+    return active
+
+
 def skill_roots() -> list[tuple[Path, str]]:
     repo = resources_root()
     return [
         (app_paths().data_dir / "skills", "local"),
-        (repo / "runtime", "builtin"),
-        (repo / "skills", "local"),
-        (repo / "extensions", "builtin"),
-        (repo / "agents", "local"),
-        (repo / ".echo", "imported"),
+        (bundled_market_skills_dir(), "builtin"),
+        (repo / "skills" / "public", "builtin"),
+        *_active_optional_plugin_skill_roots(),
         (Path.home() / ".echo" / "skills", "local"),
         (Path.home() / ".echo" / "imported", "imported"),
-        (Path.home() / ".echo" / "plugins", "imported"),
     ]
 
 

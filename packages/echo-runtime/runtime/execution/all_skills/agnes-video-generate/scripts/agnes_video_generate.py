@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
-import requests
+import httpx
 
 _LOG = logging.getLogger(__name__)
 
@@ -273,13 +273,13 @@ def generate_video(
     )
 
     try:
-        resp = requests.post(
+        resp = httpx.post(
             create_url,
             headers=headers,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             timeout=60,
         )
-    except requests.RequestException as exc:
+    except httpx.HTTPError as exc:
         raise RuntimeError(
             f"video create failed: {type(exc).__name__}: {exc}",
         ) from exc
@@ -358,8 +358,8 @@ def poll_video(
         )
     headers = {"Authorization": f"Bearer {api_key}"}
     try:
-        resp = requests.get(poll_url, headers=headers, timeout=30)
-    except requests.RequestException as exc:
+        resp = httpx.get(poll_url, headers=headers, timeout=30)
+    except httpx.HTTPError as exc:
         raise RuntimeError(
             f"video poll failed: {type(exc).__name__}: {exc}",
         ) from exc

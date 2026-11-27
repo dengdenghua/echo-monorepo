@@ -105,6 +105,27 @@ export const SKILL_INSTALL_FILTERS: ReadonlyArray<
   ["builtin", "系统内置"],
 ];
 
+export const ECHO_SKILL_SOURCE_OPTIONS: ReadonlyArray<
+  readonly [string, string]
+> = [
+  ["", "全部来源"],
+  ["echo", "echo"],
+  ["local", "本地"],
+];
+
+export const ALL_SKILL_SOURCE_OPTIONS: ReadonlyArray<
+  readonly [string, string]
+> = [
+  ["", "全部来源"],
+  ["echo", "echo"],
+  ["openai", "OpenAI"],
+  ["anthropic", "Anthropic"],
+  ["vercel", "Vercel"],
+  ["minimax-design", "MiniMax Design · 官方精选"],
+  ["skills.sh", "Skills.sh"],
+  ["local", "本地"],
+];
+
 export function isBuiltinSkillEntry(
   entry: SkillEntry,
   state?: { can_uninstall?: boolean },

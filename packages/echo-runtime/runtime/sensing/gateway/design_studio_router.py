@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
+import asyncio  # noqa: F401 - used by _design_studio_comfyui_routes & route handlers
 import hashlib
-import io
 import json
 import os
 import re
-import shutil
-import stat
 import threading
 import time
-import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,52 +16,47 @@ from typing import Any
 from urllib.parse import quote, urlparse
 from uuid import uuid4
 
-import httpx
+import httpx  # noqa: F401 - patched on module by ComfyUI tests
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from runtime.platform.plugins.bundled.comfyui_bridge.workflow_diagnostics import (
-    diagnose_workflow,
-)
 from runtime.platform.process.paths import app_paths
 from runtime.platform.process.state import SQLiteBackend, StateStore
+from runtime.sensing.gateway._design_studio_comfyui_routes import (
+    _register_comfyui_manager_routes,
+    _register_comfyui_model_routes,
+    _register_queue_routes,
+    _register_workflow_routes,
+)
 from runtime.sensing.gateway._design_studio_models import (
     _COMFY_MODEL_GROUPS,
-    _CURATED_COMFY_NODES,
     CanvasPresenceHeartbeat,
     CanvasSave,
-    ComfyCustomNodeAction,
-    ComfyCustomNodeRollback,
-    ComfyModelAction,
-    ComfyModelDownload,
-    ComfyModelRestore,
     DesignCapabilityRequest,
     PluginNodeStatePut,
-    QueueRequest,
-    WorkflowImport,
-    WorkflowSave,
 )
+from runtime.sensing.gateway._design_studio_security import extract_design_asset_pack_sync
 from runtime.sensing.gateway._untrusted_content import untrusted_file_response
 from runtime.sensing.gateway.comfyui_manager import (
-    cancel_manager_job,
-    list_managed_models,
-    list_model_backups,
-    list_node_backups,
+    cancel_manager_job,  # noqa: F401 - patched on module by tests
+    list_managed_models,  # noqa: F401 - patched on module by tests
+    list_model_backups,  # noqa: F401 - patched on module by tests
+    list_node_backups,  # noqa: F401 - patched on module by tests
     managed_home,
     manager_status,
-    remove_managed_model,
-    restore_managed_model,
-    rollback_managed_node,
-    start_manager_job,
-    uninstall_managed_node,
+    remove_managed_model,  # noqa: F401 - patched on module by tests
+    restore_managed_model,  # noqa: F401 - patched on module by tests
+    rollback_managed_node,  # noqa: F401 - patched on module by tests
+    start_manager_job,  # noqa: F401 - patched on module by tests
+    uninstall_managed_node,  # noqa: F401 - patched on module by tests
 )
 from runtime.sensing.gateway.comfyui_supervisor import (
-    process_status as comfyui_process_status,
+    process_status as comfyui_process_status,  # noqa: F401 - patched on module by tests
 )
 from runtime.sensing.gateway.comfyui_supervisor import (
     resolve_comfyui_home,
-    start_comfyui,
-    stop_comfyui,
+    start_comfyui,  # noqa: F401 - patched on module by tests
+    stop_comfyui,  # noqa: F401 - patched on module by tests
 )
 
 _SAFE_NAME = re.compile(r"[^a-zA-Z0-9._\-\u4e00-\u9fff]+")
@@ -370,6 +361,19 @@ def create_design_studio_router(
         if not callable(getter) or getter(project_id) is None:
             raise HTTPException(404, "project not found")
 
+    def _require_operator_dep(request: Request) -> None:
+        from runtime.safety.auth.principal import require_roles
+
+        require_roles(
+            request,
+            identity_store,
+            require_auth,
+            ("admin", "operator"),
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+
     router = APIRouter(
         prefix="/api/design",
         tags=["design-studio"],
@@ -384,10 +388,10 @@ def create_design_studio_router(
     _register_asset_library_routes(router)
     _register_asset_pack_routes(router)
     _register_project_asset_routes(router, _require_project, _scoped_project_store)
-    comfyui_status = _register_comfyui_manager_routes(router)
-    _register_comfyui_model_routes(router)
-    _register_workflow_routes(router)
-    _register_queue_routes(router)
+    comfyui_status = _register_comfyui_manager_routes(router, _require_operator_dep)
+    _register_comfyui_model_routes(router, _require_operator_dep)
+    _register_workflow_routes(router, _require_operator_dep)
+    _register_queue_routes(router, _require_operator_dep)
 
     return router
 
@@ -815,107 +819,19 @@ def _register_asset_pack_routes(router: APIRouter) -> None:
             if archive_size > _MAX_PROJECT_ASSET_BYTES * 2:
                 raise HTTPException(413, "asset pack is too large")
             chunks.append(chunk)
-        try:
-            archive = zipfile.ZipFile(io.BytesIO(b"".join(chunks)))
-        except zipfile.BadZipFile as exc:
-            raise HTTPException(422, "asset pack must be a valid zip archive") from exc
-        with archive:
-            infos = archive.infolist()
-            if not 1 <= len(infos) <= 220:
-                raise HTTPException(422, "asset pack entry count must be 1-220")
-            total_uncompressed = 0
-            safe_files: dict[str, zipfile.ZipInfo] = {}
-            for info in infos:
-                normalized = info.filename.replace("\\", "/").strip("/")
-                parts = [part for part in normalized.split("/") if part]
-                mode = (info.external_attr >> 16) & 0o170000
-                if (
-                    not normalized
-                    or any(part in {".", ".."} for part in parts)
-                    or info.filename.startswith(("/", "\\"))
-                    or stat.S_ISLNK(mode)
-                    or info.flag_bits & 0x1
-                ):
-                    raise HTTPException(422, "asset pack contains an unsafe entry")
-                if not info.is_dir() and normalized in safe_files:
-                    raise HTTPException(422, "asset pack contains duplicate paths")
-                total_uncompressed += int(info.file_size)
-                if total_uncompressed > _MAX_PROJECT_ASSET_BYTES * 2:
-                    raise HTTPException(413, "asset pack expands beyond the size limit")
-                if not info.is_dir():
-                    safe_files[normalized] = info
-            manifest_info = safe_files.get("manifest.json")
-            if manifest_info is None or manifest_info.file_size > 1024 * 1024:
-                raise HTTPException(422, "asset pack requires manifest.json")
-            try:
-                manifest = json.loads(archive.read(manifest_info).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise HTTPException(422, "asset pack manifest is invalid") from exc
-            entries = manifest.get("assets") if isinstance(manifest, dict) else None
-            if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
-                raise HTTPException(422, "asset pack must describe 1-100 assets")
-            owner = _asset_owner_dir(request, persona_id)
-            staging = owner / f".import-{uuid4().hex}"
-            staging.mkdir(parents=False, exist_ok=False)
-            created: list[dict[str, Any]] = []
-            try:
-                for index, entry in enumerate(entries):
-                    if not isinstance(entry, dict):
-                        raise HTTPException(422, f"asset {index + 1} metadata is invalid")
-                    source_path = str(entry.get("path") or "").replace("\\", "/").strip("/")
-                    entry_info = safe_files.get(source_path)
-                    category = str(entry.get("category") or "自定义")
-                    name = str(entry.get("name") or "").strip()
-                    if entry_info is None or source_path == "manifest.json":
-                        raise HTTPException(422, f"asset file is missing: {source_path}")
-                    if entry_info.file_size > _MAX_PROJECT_ASSET_BYTES:
-                        raise HTTPException(413, f"asset is too large: {source_path}")
-                    if category not in _ASSET_CATEGORIES or not 1 <= len(name) <= 120:
-                        raise HTTPException(422, f"asset metadata is invalid: {source_path}")
-                    original = Path(source_path).name
-                    safe_name = _SAFE_NAME.sub("-", original).strip(".-")[:180] or "asset"
-                    asset_id = f"asset-{uuid4().hex[:16]}"
-                    directory = staging / asset_id
-                    directory.mkdir()
-                    content = archive.read(entry_info)
-                    (directory / safe_name).write_bytes(content)
-                    raw_tags = entry.get("tags") or []
-                    tags = (
-                        [str(tag).strip()[:32] for tag in raw_tags]
-                        if isinstance(raw_tags, list)
-                        else []
-                    )
-                    asset: dict[str, Any] = {
-                        "id": asset_id,
-                        "name": name,
-                        "category": category,
-                        "description": str(entry.get("description") or "").strip()[:1200],
-                        "tags": list(dict.fromkeys(tag for tag in tags if tag))[:12],
-                        "kind": _asset_kind(safe_name, None),
-                        "filename": original[:240] or safe_name,
-                        "size": len(content),
-                        "created_at": datetime.now(UTC).isoformat(),
-                        "source_pack": Path(file.filename or "asset-pack.zip").name[:240],
-                        "url": (
-                            f"/api/design/assets/{asset_id}/content"
-                            + (f"?persona_id={quote(persona_id)}" if persona_id else "")
-                        ),
-                    }
-                    _write_asset_metadata(directory / "metadata.json", asset)
-                    created.append(asset)
-                committed: list[Path] = []
-                try:
-                    for asset in created:
-                        committed_asset_id = str(asset["id"])
-                        target = owner / committed_asset_id
-                        (staging / committed_asset_id).replace(target)
-                        committed.append(target)
-                except Exception:
-                    for target in committed:
-                        shutil.rmtree(target, ignore_errors=True)
-                    raise
-            finally:
-                shutil.rmtree(staging, ignore_errors=True)
+        owner = _asset_owner_dir(request, persona_id)
+        created = await asyncio.to_thread(
+            extract_design_asset_pack_sync,
+            b"".join(chunks),
+            owner_dir=owner,
+            source_pack_name=Path(file.filename or "asset-pack.zip").name,
+            persona_id=persona_id,
+            max_asset_bytes=_MAX_PROJECT_ASSET_BYTES,
+            asset_categories=_ASSET_CATEGORIES,
+            safe_name_re=_SAFE_NAME,
+            asset_kind_fn=_asset_kind,
+            write_metadata_fn=_write_asset_metadata,
+        )
         return {"ok": True, "items": created, "total": len(created)}
 
     @router.get("/assets/{asset_id}/content")
@@ -1012,547 +928,6 @@ def _register_project_asset_routes(
         if not target.is_file() or target.is_symlink():
             raise HTTPException(404, "asset not found")
         return untrusted_file_response(target)
-
-
-def _require_stopped_comfyui() -> None:
-    if comfyui_process_status().get("running"):
-        raise HTTPException(409, "stop managed ComfyUI before changing custom nodes")
-
-
-def _register_comfyui_manager_routes(router: APIRouter) -> Callable[[], Awaitable[dict[str, Any]]]:
-    """ComfyUI status, managed install / update, and custom-node lifecycle.
-
-    Returns the ``comfyui_status`` endpoint that capability resolution awaits.
-    """
-
-    @router.get("/comfyui/status")
-    async def comfyui_status() -> dict[str, Any]:
-        try:
-            base_url = _comfyui_url()
-        except RuntimeError as exc:
-            return {"online": False, "state": "invalid_config", "detail": str(exc)}
-        try:
-            async with httpx.AsyncClient(timeout=1.8) as client:
-                response = await client.get(f"{base_url}/system_stats")
-                response.raise_for_status()
-                payload = response.json()
-            return {
-                "online": True,
-                "state": "online",
-                "base_url": base_url,
-                "system": payload,
-                "process": comfyui_process_status(),
-            }
-        except (httpx.HTTPError, ValueError) as exc:
-            return {
-                "online": False,
-                "state": "offline",
-                "base_url": base_url,
-                "detail": str(exc),
-                "process": comfyui_process_status(),
-            }
-
-    @router.get("/comfyui/dependencies")
-    def comfyui_dependencies() -> dict[str, Any]:
-        return _comfyui_dependencies()
-
-    @router.get("/comfyui/manager")
-    def comfyui_manager_state() -> dict[str, Any]:
-        return manager_status()
-
-    @router.post("/comfyui/install")
-    def comfyui_install() -> dict[str, Any]:
-        status = manager_status()
-        if status.get("installed"):
-            return {"ok": True, "state": "already_installed", "manager": status}
-        state = start_manager_job("install")
-        return {
-            "ok": state in {"started", "already_running"},
-            "state": state,
-            "manager": manager_status(),
-        }
-
-    @router.post("/comfyui/update")
-    def comfyui_update() -> dict[str, Any]:
-        process = comfyui_process_status()
-        if process.get("running"):
-            raise HTTPException(409, "stop managed ComfyUI before updating")
-        state = start_manager_job("update")
-        return {
-            "ok": state in {"started", "already_running"},
-            "state": state,
-            "manager": manager_status(),
-        }
-
-    @router.post("/comfyui/manager/cancel")
-    def comfyui_manager_cancel() -> dict[str, Any]:
-        state = cancel_manager_job()
-        return {
-            "ok": state in {"cancelled", "not_running"},
-            "state": state,
-            "manager": manager_status(),
-        }
-
-    @router.get("/comfyui/custom-nodes/registry")
-    async def comfyui_custom_node_registry(
-        query: str = Query(default="", max_length=120),
-    ) -> dict[str, Any]:
-        needle = query.strip().lower()
-        ids = [needle] if re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,119}", needle) else []
-        if not ids:
-            ids = list(_CURATED_COMFY_NODES)
-        async with httpx.AsyncClient(timeout=6) as client:
-            responses = await asyncio.gather(
-                *(client.get(f"{_COMFY_REGISTRY_URL}/nodes/{node_id}") for node_id in ids),
-                return_exceptions=True,
-            )
-        items: list[dict[str, Any]] = []
-        for response in responses:
-            if isinstance(response, BaseException) or response.status_code != 200:
-                continue
-            try:
-                raw = response.json()
-            except ValueError:
-                continue
-            if not isinstance(raw, dict):
-                continue
-            latest_version = raw.get("latest_version")
-            latest: dict[str, Any] = latest_version if isinstance(latest_version, dict) else {}
-            publisher_value = raw.get("publisher")
-            publisher: dict[str, Any] = publisher_value if isinstance(publisher_value, dict) else {}
-            searchable = (
-                f"{raw.get('id', '')} {raw.get('name', '')} {raw.get('description', '')}".lower()
-            )
-            if needle and ids != [needle] and needle not in searchable:
-                continue
-            items.append(
-                {
-                    "id": str(raw.get("id") or ""),
-                    "name": str(raw.get("name") or raw.get("id") or ""),
-                    "description": str(raw.get("description") or ""),
-                    "publisher": str(publisher.get("name") or publisher.get("id") or ""),
-                    "repository": str(raw.get("repository") or ""),
-                    "downloads": int(raw.get("downloads") or 0),
-                    "stars": int(raw.get("github_stars") or 0),
-                    "version": str(latest.get("version") or ""),
-                    "dependencies": list(latest.get("dependencies") or [])[:100],
-                    "deprecated": bool(latest.get("deprecated")),
-                }
-            )
-        installed = set(_comfyui_dependencies().get("custom_nodes") or [])
-        for item in items:
-            item["installed"] = item["id"] in installed
-            item["backups"] = list_node_backups(item["id"])
-        return {"items": items, "query": needle, "source": "Comfy Registry"}
-
-    @router.post("/comfyui/custom-nodes/install")
-    def comfyui_custom_node_install(body: ComfyCustomNodeAction) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = start_manager_job("node_install", body.node_id)
-        return {
-            "ok": state in {"started", "already_running"},
-            "state": state,
-            "manager": manager_status(),
-        }
-
-    @router.post("/comfyui/custom-nodes/update")
-    def comfyui_custom_node_update(body: ComfyCustomNodeAction) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = start_manager_job("node_update", body.node_id)
-        return {
-            "ok": state in {"started", "already_running"},
-            "state": state,
-            "manager": manager_status(),
-        }
-
-    @router.delete("/comfyui/custom-nodes/{node_id}")
-    def comfyui_custom_node_uninstall(node_id: str) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = uninstall_managed_node(node_id)
-        return {
-            "ok": state == "uninstalled",
-            "state": state,
-            "backups": list_node_backups(node_id),
-        }
-
-    @router.post("/comfyui/custom-nodes/{node_id}/rollback")
-    def comfyui_custom_node_rollback(
-        node_id: str,
-        body: ComfyCustomNodeRollback,
-    ) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = rollback_managed_node(node_id, body.backup_id)
-        return {
-            "ok": state == "restored",
-            "state": state,
-            "backups": list_node_backups(node_id),
-        }
-
-    return comfyui_status
-
-
-def _register_comfyui_model_routes(router: APIRouter) -> None:
-    """Managed model files, process start / stop, and the local node catalog."""
-
-    @router.get("/comfyui/models")
-    def comfyui_models() -> dict[str, Any]:
-        return {
-            "items": list_managed_models(),
-            "backups": list_model_backups(),
-            "groups": [
-                "checkpoints",
-                "diffusion_models",
-                "loras",
-                "vae",
-                "controlnet",
-                "text_encoders",
-                "clip_vision",
-                "upscale_models",
-            ],
-        }
-
-    @router.post("/comfyui/models/download")
-    def comfyui_model_download(body: ComfyModelDownload) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = start_manager_job(
-            "model_download",
-            model_url=body.url,
-            model_group=body.group,
-        )
-        return {
-            "ok": state in {"started", "already_running"},
-            "state": state,
-            "manager": manager_status(),
-        }
-
-    @router.post("/comfyui/models/remove")
-    def comfyui_model_remove(body: ComfyModelAction) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = remove_managed_model(body.group, body.name)
-        return {
-            "ok": state == "removed",
-            "state": state,
-            "backups": list_model_backups(),
-        }
-
-    @router.post("/comfyui/models/restore")
-    def comfyui_model_restore(body: ComfyModelRestore) -> dict[str, Any]:
-        _require_stopped_comfyui()
-        state = restore_managed_model(body.backup_id)
-        return {
-            "ok": state == "restored",
-            "state": state,
-            "items": list_managed_models(),
-        }
-
-    @router.post("/comfyui/start")
-    async def comfyui_start() -> dict[str, Any]:
-        try:
-            base_url = _comfyui_url()
-            async with httpx.AsyncClient(timeout=0.7) as client:
-                response = await client.get(f"{base_url}/system_stats")
-            if response.status_code < 500:
-                return {
-                    "ok": True,
-                    "state": "already_running",
-                    "process": comfyui_process_status(),
-                }
-        except (RuntimeError, httpx.HTTPError):  # expected: start the unavailable service below
-            pass
-        state = start_comfyui()
-        return {
-            "ok": state in {"started", "already_started"},
-            "state": state,
-            "process": comfyui_process_status(),
-        }
-
-    @router.post("/comfyui/stop")
-    def comfyui_stop() -> dict[str, Any]:
-        state = stop_comfyui()
-        return {
-            "ok": state in {"stopped", "already_stopped"},
-            "state": state,
-            "process": comfyui_process_status(),
-        }
-
-    @router.get("/comfyui/object-info")
-    async def comfyui_object_info() -> dict[str, Any]:
-        """Return a compact, UI-safe view of locally installed ComfyUI nodes."""
-        try:
-            base_url = _comfyui_url()
-        except RuntimeError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        try:
-            async with httpx.AsyncClient(timeout=4) as client:
-                response = await client.get(f"{base_url}/object_info")
-                response.raise_for_status()
-                payload = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(503, "local ComfyUI node catalog is unavailable") from exc
-        if not isinstance(payload, dict):
-            raise HTTPException(502, "local ComfyUI returned an invalid node catalog")
-        nodes: list[dict[str, Any]] = []
-        for class_type, raw in list(payload.items())[:2000]:
-            if not isinstance(class_type, str) or not isinstance(raw, dict):
-                continue
-            inputs: list[dict[str, Any]] = []
-            raw_input_groups = raw.get("input")
-            input_groups = raw_input_groups if isinstance(raw_input_groups, dict) else {}
-            for group in ("required", "optional"):
-                definitions = input_groups.get(group)
-                if not isinstance(definitions, dict):
-                    continue
-                for input_name, spec in list(definitions.items())[:100]:
-                    if not isinstance(input_name, str):
-                        continue
-                    input_type: Any = spec
-                    options: dict[str, Any] = {}
-                    if isinstance(spec, list) and spec:
-                        input_type = spec[0]
-                        if len(spec) > 1 and isinstance(spec[1], dict):
-                            options = spec[1]
-                    inputs.append(
-                        {
-                            "name": input_name,
-                            "type": input_type,
-                            "optional": group == "optional",
-                            "default": options.get("default"),
-                        }
-                    )
-            nodes.append(
-                {
-                    "class_type": class_type,
-                    "title": raw.get("display_name") or raw.get("name") or class_type,
-                    "category": raw.get("category") or "其他",
-                    "inputs": inputs,
-                }
-            )
-        nodes.sort(key=lambda item: (str(item["category"]), str(item["title"])))
-        return {"online": True, "items": nodes, "total": len(nodes)}
-
-
-def _register_workflow_routes(router: APIRouter) -> None:
-    """Bundled and user ComfyUI workflows: list, read, diagnose, import, save."""
-
-    @router.get("/comfyui/workflows")
-    def list_workflows() -> dict[str, Any]:
-        indexed: dict[str, dict[str, Any]] = {}
-        for source, directory in (
-            ("bundled", _bundled_workflow_dir()),
-            ("user", _workflow_dir()),
-        ):
-            for path in sorted(directory.glob("*.json")):
-                payload = _workflow_payload(path)
-                if payload is None:
-                    continue
-                indexed[path.stem] = {
-                    "id": path.stem,
-                    "name": payload.get("name", path.stem),
-                    "description": payload.get("description", ""),
-                    "tags": payload.get("tags", []),
-                    "source": source,
-                    "revision": int(payload.get("revision") or 0),
-                }
-        items = list(indexed.values())
-        return {"items": items, "total": len(items)}
-
-    @router.get("/comfyui/workflows/{workflow_id}")
-    def get_workflow(workflow_id: str) -> dict[str, Any]:
-        safe_id = _SAFE_NAME.sub("-", workflow_id.strip()).strip("-.")[:80]
-        if not safe_id or safe_id != workflow_id:
-            raise HTTPException(404, "workflow not found")
-        for source, directory in (
-            ("user", _workflow_dir()),
-            ("bundled", _bundled_workflow_dir()),
-        ):
-            path = directory / f"{safe_id}.json"
-            payload = _workflow_payload(path)
-            if payload is not None:
-                return {"id": safe_id, "source": source, **payload}
-        raise HTTPException(404, "workflow not found")
-
-    @router.get("/comfyui/workflows/{workflow_id}/diagnostics")
-    async def diagnose_comfyui_workflow(workflow_id: str) -> dict[str, Any]:
-        safe_id = _SAFE_NAME.sub("-", workflow_id.strip()).strip("-.")[:80]
-        if not safe_id or safe_id != workflow_id:
-            raise HTTPException(404, "workflow not found")
-        source = ""
-        payload: dict[str, Any] | None = None
-        for candidate_source, directory in (
-            ("user", _workflow_dir()),
-            ("bundled", _bundled_workflow_dir()),
-        ):
-            payload = _workflow_payload(directory / f"{safe_id}.json")
-            if payload is not None:
-                source = candidate_source
-                break
-        if payload is None:
-            raise HTTPException(404, "workflow not found")
-        object_info: dict[str, Any] | None = None
-        catalog_error: str | None = None
-        try:
-            base_url = _comfyui_url()
-            async with httpx.AsyncClient(timeout=4) as client:
-                response = await client.get(f"{base_url}/object_info")
-                response.raise_for_status()
-                candidate = response.json()
-            if isinstance(candidate, dict):
-                object_info = candidate
-            else:
-                catalog_error = "local ComfyUI returned an invalid node catalog"
-        except (RuntimeError, httpx.HTTPError, ValueError) as exc:
-            catalog_error = str(exc)
-        result = diagnose_workflow(
-            payload["workflow"],
-            object_info=object_info,
-            comfy_home=_comfyui_home(),
-        )
-        return {
-            "workflowId": safe_id,
-            "source": source,
-            "nodeCatalogError": catalog_error,
-            **result,
-        }
-
-    @router.post("/comfyui/workflows/import")
-    def import_workflow(body: WorkflowImport) -> dict[str, Any]:
-        slug = _SAFE_NAME.sub("-", body.name.strip()).strip("-.")[:80]
-        if not slug:
-            raise HTTPException(400, "workflow name has no usable characters")
-        target = _workflow_dir() / f"{slug}.json"
-        temporary = target.with_suffix(".json.tmp")
-        temporary.write_text(
-            json.dumps(
-                {
-                    "name": body.name.strip(),
-                    "workflow": body.workflow,
-                    "ui": body.ui,
-                    "revision": 1,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        temporary.replace(target)
-        return {"ok": True, "id": slug, "name": body.name.strip(), "revision": 1}
-
-    @router.put("/comfyui/workflows/{workflow_id}")
-    def save_workflow(workflow_id: str, body: WorkflowSave) -> dict[str, Any]:
-        safe_id = _SAFE_NAME.sub("-", workflow_id.strip()).strip("-.")[:80]
-        if not safe_id or safe_id != workflow_id:
-            raise HTTPException(404, "workflow not found")
-        target = _workflow_dir() / f"{safe_id}.json"
-        current = _workflow_payload(target)
-        current_revision = int(current.get("revision") or 0) if isinstance(current, dict) else 0
-        if body.expected_revision != current_revision:
-            raise HTTPException(
-                409,
-                {
-                    "code": "WORKFLOW_REVISION_CONFLICT",
-                    "revision": current_revision,
-                },
-            )
-        payload = {
-            "name": body.name.strip(),
-            "workflow": body.workflow,
-            "ui": body.ui,
-            "revision": current_revision + 1,
-        }
-        temporary = target.with_suffix(".json.tmp")
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        temporary.replace(target)
-        return {"ok": True, "id": safe_id, **payload}
-
-
-def _register_queue_routes(router: APIRouter) -> None:
-    """Queue a prompt on local ComfyUI and read its history and outputs."""
-
-    @router.post("/comfyui/queue")
-    async def queue_workflow(body: QueueRequest) -> dict[str, Any]:
-        try:
-            base_url = _comfyui_url()
-        except RuntimeError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        prompt = body.prompt
-        if prompt is None and body.workflow_id:
-            safe_id = _SAFE_NAME.sub("-", body.workflow_id.strip()).strip("-.")[:80]
-            if not safe_id or safe_id != body.workflow_id:
-                raise HTTPException(404, "workflow not found")
-            for directory in (_workflow_dir(), _bundled_workflow_dir()):
-                workflow_payload = _workflow_payload(directory / f"{safe_id}.json")
-                if workflow_payload is not None:
-                    prompt = workflow_payload["workflow"]
-                    break
-        if not prompt:
-            raise HTTPException(400, "prompt or workflow_id is required")
-        payload: dict[str, Any] = {"prompt": prompt}
-        if body.client_id:
-            payload["client_id"] = body.client_id
-        try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                response = await client.post(f"{base_url}/prompt", json=payload)
-                response.raise_for_status()
-                return response.json()
-        except httpx.HTTPError as exc:
-            raise HTTPException(503, f"ComfyUI is unavailable: {exc}") from exc
-
-    @router.get("/comfyui/history/{prompt_id}")
-    async def comfyui_history(prompt_id: str) -> dict[str, Any]:
-        if not prompt_id or len(prompt_id) > 160 or "/" in prompt_id:
-            raise HTTPException(404, "prompt not found")
-        try:
-            base_url = _comfyui_url()
-        except RuntimeError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        try:
-            async with httpx.AsyncClient(timeout=5) as client:
-                response = await client.get(f"{base_url}/history/{prompt_id}")
-                response.raise_for_status()
-                history = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(503, f"ComfyUI is unavailable: {exc}") from exc
-        record = history.get(prompt_id) if isinstance(history, dict) else None
-        if not isinstance(record, dict):
-            return {"ok": True, "state": "pending", "prompt_id": prompt_id, "outputs": []}
-        outputs: list[dict[str, Any]] = []
-        for node_id, node_output in (record.get("outputs") or {}).items():
-            if not isinstance(node_output, dict):
-                continue
-            for media_type, values in node_output.items():
-                if not isinstance(values, list):
-                    continue
-                for item in values:
-                    if not isinstance(item, dict) or not item.get("filename"):
-                        continue
-                    query = httpx.QueryParams(
-                        {
-                            "filename": str(item["filename"]),
-                            "subfolder": str(item.get("subfolder") or ""),
-                            "type": str(item.get("type") or "output"),
-                        }
-                    )
-                    outputs.append(
-                        {
-                            "node_id": str(node_id),
-                            "kind": media_type,
-                            **item,
-                            "url": f"{base_url}/view?{query}",
-                        }
-                    )
-        raw_status = record.get("status")
-        status = raw_status if isinstance(raw_status, dict) else {}
-        completed = bool(status.get("completed", outputs))
-        return {
-            "ok": True,
-            "state": "completed" if completed else "running",
-            "prompt_id": prompt_id,
-            "outputs": outputs,
-            "status": status,
-        }
 
 
 __all__ = ["create_design_studio_router"]

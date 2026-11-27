@@ -30,13 +30,18 @@ from runtime.sensing.gateway._evolution_ledger_endpoints import (
 )
 from runtime.sensing.gateway._evolution_models import (
     AutomationPolicyRuleInstallBody,
+    AutoTriggerSettingsBody,
     BrowserDesktopRepairRecipeEvidenceBody,
     BrowserDesktopRepairRecipeQueueBody,
     BrowserDesktopRepairRecipeRerunBatchBody,
     BrowserDesktopRepairRecipeRerunBody,
     BrowserDesktopStaleArtifactRejectionBody,
+    CandidateApproveShadowBody,
     CandidateCanaryOutcomeBody,
+    CandidateRejectBody,
     CandidateRollbackBody,
+    DeepEvolveBody,
+    DeepReflectBody,
     DualHelixShadowRunBody,
     DualHelixShadowSettingsBody,
     KimiSwarmLoadTestBody,
@@ -52,14 +57,19 @@ from runtime.sensing.gateway._evolution_repair_endpoints import (
 )
 
 __all__ = [
+    "AutoTriggerSettingsBody",
     "AutomationPolicyRuleInstallBody",
     "BrowserDesktopRepairRecipeEvidenceBody",
     "BrowserDesktopRepairRecipeQueueBody",
     "BrowserDesktopRepairRecipeRerunBatchBody",
     "BrowserDesktopRepairRecipeRerunBody",
     "BrowserDesktopStaleArtifactRejectionBody",
+    "CandidateApproveShadowBody",
     "CandidateCanaryOutcomeBody",
+    "CandidateRejectBody",
     "CandidateRollbackBody",
+    "DeepEvolveBody",
+    "DeepReflectBody",
     "DualHelixShadowRunBody",
     "DualHelixShadowSettingsBody",
     "FASTAPI_AVAILABLE",
@@ -255,7 +265,7 @@ def _register_quality_routes(router: APIRouter) -> None:
     @router.get("/browser-desktop-quality")
     def get_browser_desktop_quality() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.browser_desktop_quality import (
+            from runtime.safety.evolution.certifications.browser_desktop_quality import (
                 compute_browser_desktop_quality,
             )
 
@@ -266,7 +276,7 @@ def _register_quality_routes(router: APIRouter) -> None:
     @router.get("/repo-context-quality")
     def get_repo_context_quality() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.repo_context_quality import (
+            from runtime.safety.evolution.certifications.repo_context_quality import (
                 compute_repo_context_quality,
             )
 
@@ -277,7 +287,7 @@ def _register_quality_routes(router: APIRouter) -> None:
     @router.get("/permission-sandbox-quality")
     def get_permission_sandbox_quality() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.permission_sandbox_quality import (
+            from runtime.safety.evolution.certifications.permission_sandbox_quality import (
                 compute_permission_sandbox_quality,
             )
 
@@ -288,7 +298,7 @@ def _register_quality_routes(router: APIRouter) -> None:
     @router.get("/product-experience-quality")
     def get_product_experience_quality() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.product_experience_quality import (
+            from runtime.safety.evolution.certifications.product_experience_quality import (
                 compute_product_experience_quality,
             )
 
@@ -299,7 +309,7 @@ def _register_quality_routes(router: APIRouter) -> None:
     @router.get("/agent-loop-quality")
     def get_agent_loop_quality() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.agent_loop_quality import (
+            from runtime.safety.evolution.certifications.agent_loop_quality import (
                 compute_agent_loop_quality,
             )
 
@@ -310,7 +320,7 @@ def _register_quality_routes(router: APIRouter) -> None:
     @router.get("/digital-employee-quality")
     def get_digital_employee_quality() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.digital_employee_quality import (
+            from runtime.safety.evolution.certifications.digital_employee_quality import (
                 compute_digital_employee_quality,
             )
 
@@ -323,7 +333,7 @@ def _register_quality_routes(router: APIRouter) -> None:
         target_score: int = Query(default=95, ge=1, le=100),
     ) -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.automation_radar import (
+            from runtime.safety.evolution.certifications.automation_radar import (
                 compute_automation_radar,
             )
 

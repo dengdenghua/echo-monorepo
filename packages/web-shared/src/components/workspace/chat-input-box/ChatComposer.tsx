@@ -4,26 +4,22 @@ import { getLocalSettings } from "@/core/settings/local";
 import { StreamingSendActions } from "./StreamingSendActions";
 import { queueFollowup } from "@/core/threads/task-interaction";
 import {
+  AtSignIcon,
   BookOpenIcon,
-  ExternalLinkIcon,
-  FileIcon,
   FlagIcon,
   TargetIcon,
-  FolderKanbanIcon,
   ImageIcon,
   ListTodoIcon,
   Loader2Icon,
+  Maximize2Icon,
+  Minimize2Icon,
   MonitorIcon,
   PuzzleIcon,
-  SearchIcon,
   ArrowUpIcon,
-  Settings2Icon,
+  SparklesIcon,
   WifiOffIcon,
-  ZapIcon,
   MapIcon,
   PaperclipIcon,
-  PlusIcon,
-  SlidersHorizontalIcon,
   SquareIcon,
   PlayIcon,
   XIcon,
@@ -48,6 +44,7 @@ import {
 } from "@/core/composer-image-inbox";
 import { useI18n } from "@/core/i18n/hooks";
 import { composerActionsCopy } from "@/core/i18n/locales/composer-actions";
+import { workbenchUxCopy } from "@/core/i18n/locales/workbench-ux";
 import { useModels } from "@/core/models/hooks";
 import { usePlugins } from "@/core/plugins/hooks";
 import { useSkills } from "@/core/skills/hooks";
@@ -61,17 +58,6 @@ import { PreviewRefreshIndicator } from "../preview-refresh-indicator";
 import { tryLocalSlash } from "../local-slash-dispatch";
 import { useSlashTypeahead } from "../use-slash-typeahead";
 import { PermissionIndicator } from "../permission-indicator";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useEvent } from "@/core/events/event-bus";
 import { normalizePermissionMode } from "@/core/permissions";
@@ -106,9 +92,8 @@ import {
 } from "./helpers";
 import { MentionPicker } from "./MentionPicker";
 import { FileAttachment } from "./FileAttachment";
+import { ComposerToolsMenu } from "./ComposerToolsMenu";
 import { ResearchSourcePicker } from "./ResearchSourcePicker";
-import { AutomationTargetControl } from "./AutomationTargetControl";
-import { FileTree } from "../file-tree";
 
 /**
  * The main chat composer card: textarea + file attachments + deep-research
@@ -145,7 +130,7 @@ export function ChatComposer({
   permissionMode,
   reasoningEffort,
   modelProfileControl = false,
-  executionEngine = "echo", onExecutionEngineChange,
+  executionEngine = "echo", executionEngineReady, onExecutionEngineChange,
   executionEngineControl,
   onPermissionModeChange,
   onReasoningEffortChange,
@@ -162,6 +147,7 @@ export function ChatComposer({
   className,
 }: ChatInputBoxProps) {
   const { t, locale } = useI18n();
+  const uxCopy = workbenchUxCopy(locale);
   const { models } = useModels();
   // Async attachment work must never outlive the conversation that started
   // it. Replace the scope during the route commit so abandoned concurrent
@@ -252,6 +238,7 @@ export function ChatComposer({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [skillSearch, setSkillSearch] = useState("");
+  const [editorExpanded, setEditorExpanded] = useState(false);
   // Images attached to the next message via paste / drop / file-picker.
   // Stored separately from research materials so they ride the
   // multimodal `images` channel into sendMessage rather than going
@@ -311,6 +298,7 @@ export function ChatComposer({
     setUploadingMaterials(false);
     setCapturingAppshot(false);
     setMaterialError(null);
+    setEditorExpanded(false);
     resetAttachmentUploads();
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (contextFileInputRef.current) contextFileInputRef.current.value = "";
@@ -723,6 +711,7 @@ export function ChatComposer({
       })
     ) {
       setDraft("");
+      setEditorExpanded(false);
       releaseSubmitLock();
       return;
     }
@@ -807,6 +796,7 @@ export function ChatComposer({
             : "",
         );
         setPendingFiles([]);
+        setEditorExpanded(false);
       }
       return;
     }
@@ -841,6 +831,7 @@ export function ChatComposer({
           })
         : "",
     );
+    setEditorExpanded(false);
     attachmentUploads.reset();
     if (pendingFiles.length > 0) {
       setPendingFiles([]);
@@ -1009,6 +1000,40 @@ export function ChatComposer({
     setDraft((current) => removeComposerCapabilityRef(current, ref));
     window.setTimeout(() => textareaRef.current?.focus(), 0);
   }, []);
+
+  const handleQuickMention = useCallback(() => {
+    setDraft((current) => {
+      const parsed = parseComposerDraft(current);
+      const body = parsed.body;
+      const nextBody = !body || /\s$/.test(body) ? `${body}@` : `${body} @`;
+      return serializeComposerDraft({ ...parsed, body: nextBody });
+    });
+    window.setTimeout(() => {
+      const input = textareaRef.current;
+      if (!input) return;
+      input.focus();
+      const len = input.value.length;
+      input.setSelectionRange(len, len);
+    }, 0);
+  }, []);
+
+  const handleQuickSlash = useCallback(() => {
+    if (visibleDraft.trim()) {
+      setToolsMenuOpen(true);
+      return;
+    }
+    setVisibleDraft("/");
+    window.setTimeout(() => {
+      const input = textareaRef.current;
+      if (!input) return;
+      input.focus();
+      const len = input.value.length;
+      input.setSelectionRange(len, len);
+    }, 0);
+  }, [setVisibleDraft, visibleDraft]);
+
+  const showExpandToggle =
+    editorExpanded || visibleDraft.length > 140 || visibleDraft.includes("\n");
 
   const openHubCatalog = useCallback(
     (tab: "plugins" | "skills", view?: "installed" | "all") => {
@@ -1441,10 +1466,10 @@ export function ChatComposer({
       data-testid="chat-composer"
       className={cn(
         "group relative",
-        "rounded-2xl border border-border bg-card shadow-[var(--shadow-xs)]",
+        "rounded-2xl border border-border/85 bg-card/90 backdrop-blur-md shadow-[0_2px_12px_-4px_rgba(0,0,0,0.06)]",
         "transition-[background-color,border-color,box-shadow] duration-base ease-out",
         "hover:border-border-default",
-        "focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15 focus-within:shadow-[var(--shadow-elevated)]",
+        "focus-within:border-primary/45 focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/15 focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.10)]",
         className,
       )}
     >
@@ -1579,6 +1604,26 @@ export function ChatComposer({
                   : "Spec"}
           </span>
         ) : null}
+        {showExpandToggle ? (
+          <button
+            type="button"
+            data-testid="composer-expand-toggle"
+            aria-pressed={editorExpanded}
+            aria-label={editorExpanded ? uxCopy.collapseEditor : uxCopy.expandEditor}
+            title={editorExpanded ? uxCopy.collapseEditor : uxCopy.expandEditor}
+            onClick={() => {
+              setEditorExpanded((prev) => !prev);
+              window.setTimeout(() => textareaRef.current?.focus(), 0);
+            }}
+            className="absolute top-2 right-2 z-10 flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            {editorExpanded ? (
+              <Minimize2Icon className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize2Icon className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
         <textarea
           key={`${activeComposerMode ?? "plain"}:${composerRefs
             .map((ref) => `${ref.type}:${ref.id}`)
@@ -1598,12 +1643,16 @@ export function ChatComposer({
           }}
           rows={1}
           className={cn(
-            "min-h-14 max-h-40 w-full resize-none overflow-y-auto bg-transparent pb-2 pt-3 text-ui-body leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60",
+            "min-h-14 w-full resize-none overflow-y-auto bg-transparent pb-2 pt-3 text-ui-body leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60",
+            editorExpanded ? "min-h-48 max-h-[45vh]" : "max-h-56",
             activeComposerMode === "project"
-              ? "pl-[7.5rem] pr-3"
+              ? "pl-[7.5rem]"
               : activeComposerMode
-                ? "pl-[5.25rem] pr-3"
-                : composerRefs.length > 0 ? "pl-1.5 pr-3" : "px-3",
+                ? "pl-[5.25rem]"
+                : composerRefs.length > 0
+                  ? "pl-1.5"
+                  : "pl-3",
+            showExpandToggle ? "pr-9" : "pr-3",
           )}
         />
       </div>
@@ -1686,363 +1735,92 @@ export function ChatComposer({
       />
       <div className="composer-footer flex min-h-10 flex-wrap items-center justify-between gap-1 px-2 pb-2 pt-1 sm:gap-2">
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5">
-          <DropdownMenu
+          <ComposerToolsMenu
             open={toolsMenuOpen}
             onOpenChange={(open) => {
               setToolsMenuOpen(open);
               if (!open) setSkillSearch("");
             }}
-          >
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                data-testid="chat-tools-trigger"
-                disabled={isBusy || status === "streaming"}
-                className="relative flex size-[42px] items-center justify-center rounded-lg text-muted-foreground outline-none transition-all duration-base hover:bg-muted/60 hover:text-foreground focus-visible:bg-muted/60 focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8 active:scale-95"
-                title={toolsMenuTitle}
-                aria-label={toolsMenuLabel}
-              >
-                <PlusIcon className="size-4" />
-                {automationTarget ? (
-                  <span
-                    data-testid="automation-target-active-indicator"
-                    className="absolute top-1 right-1 size-1.5 rounded-full bg-primary ring-2 ring-background sm:top-0.5 sm:right-0.5"
-                  />
-                ) : null}
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              data-testid="chat-tools-menu"
-              align="start"
-              side="top"
-              sideOffset={8}
-              aria-label={toolsMenuLabel}
-              className="w-60 rounded-lg border-border-default p-1.5 shadow-[var(--shadow-xs)]"
+            disabled={isBusy || status === "streaming"}
+            toolsMenuTitle={toolsMenuTitle}
+            toolsMenuLabel={toolsMenuLabel}
+            automationTarget={automationTarget}
+            onAutomationTargetChange={onAutomationTargetChange}
+            capturingAppshot={capturingAppshot}
+            onAddCurrentWindowAppshot={() => void addCurrentWindowAppshot()}
+            onTriggerUploadImages={() => imageInputRef.current?.click()}
+            onTriggerUploadDeviceFiles={() => contextFileInputRef.current?.click()}
+            workDir={workDir}
+            workspaceLabel={workspaceLabel}
+            threadId={threadId}
+            onSelectWorkspaceFile={addPendingWorkspaceFile}
+            onInsertCommandMode={insertCommandModeMarker}
+            onInsertBrowserSurface={insertBrowserSurface}
+            onInsertChromeSurface={insertChromeSurface}
+            pluginsLoading={pluginsLoading}
+            pluginsError={pluginsError}
+            enabledPlugins={enabledPlugins}
+            skillsLoading={skillsLoading}
+            skillsError={skillsError}
+            enabledSkills={enabledSkills}
+            skillSearch={skillSearch}
+            onSkillSearchChange={setSkillSearch}
+            onInsertCapabilityRef={insertCapabilityRef}
+            onOpenHubCatalog={openHubCatalog}
+            isGroupConversation={isGroupConversation}
+            projectCapabilityEnabled={projectCapabilityEnabled}
+            onProjectCapabilityAction={onProjectCapabilityAction}
+            groupTaskStrategy={groupTaskStrategy}
+            onClearGroupTaskStrategy={() => onGroupTaskStrategyChange?.("auto")}
+            canUseDeepResearch={canUseDeepResearch}
+            onToggleResearchConfig={() => setResearchConfigOpen((open) => !open)}
+          />
+          <div className="composer-footer__secondary contents">
+            <button
+              type="button"
+              data-testid="composer-quick-attach"
+              disabled={isBusy || status === "streaming"}
+              onClick={() => contextFileInputRef.current?.click()}
+              title={uxCopy.quickAttachFile}
+              aria-label={uxCopy.quickAttachFile}
+              className="flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8"
             >
-              <DropdownMenuItem
-                data-testid="chat-upload-images"
-                onSelect={() => imageInputRef.current?.click()}
-                className="gap-2 rounded-lg text-sm"
-              >
-                <ImageIcon className="size-4" />
-                {t.chatInputBox.uploadImages}
-              </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger
-                  data-testid="chat-project-files-submenu"
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <FileIcon className="size-4" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {workspaceLabel
-                      ? t.chatInputBox.workspaceFiles(workspaceLabel)
-                      : t.chatInputBox.projectFiles}
-                  </span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-80 overflow-hidden p-1.5">
-                  {workDir?.trim() ? (
-                    <>
-                      <DropdownMenuLabel className="px-2 py-1 text-xs text-muted-foreground">
-                        {workspaceLabel}
-                      </DropdownMenuLabel>
-                      <FileTree
-                        workDir={workDir.trim()}
-                        threadId={threadId}
-                        className="max-h-72 overflow-y-auto rounded-lg border border-border-subtle bg-muted/10"
-                        onFileClick={(path) => {
-                          addPendingWorkspaceFile({
-                            path,
-                            workDir: workDir.trim(),
-                            threadId,
-                            sourceLabel: workspaceLabel,
-                          });
-                          setToolsMenuOpen(false);
-                        }}
-                      />
-                      <DropdownMenuSeparator />
-                    </>
-                  ) : (
-                    <DropdownMenuLabel className="px-2 py-2 text-xs font-normal text-muted-foreground">
-                      {t.chatInputBox.noWorkspaceFiles}
-                    </DropdownMenuLabel>
-                  )}
-                  <DropdownMenuItem
-                    data-testid="chat-upload-device-files"
-                    onSelect={() => contextFileInputRef.current?.click()}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <PaperclipIcon className="size-4" />
-                    {t.chatInputBox.uploadDeviceFiles}
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              {onAutomationTargetChange ? (
-                <AutomationTargetControl
-                  placement="submenu"
-                  value={automationTarget}
-                  onChange={onAutomationTargetChange}
-                  onAddCurrentWindow={() => void addCurrentWindowAppshot()}
-                  capturingCurrentWindow={capturingAppshot}
-                  disabled={isBusy || status === "streaming"}
-                />
-              ) : (
-                <DropdownMenuItem
-                  data-testid="chat-add-appshot"
-                  disabled={capturingAppshot}
-                  onSelect={() => void addCurrentWindowAppshot()}
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  {capturingAppshot ? (
-                    <Loader2Icon className="size-4 animate-spin" />
-                  ) : (
-                    <MonitorIcon className="size-4" />
-                  )}
-                  {capturingAppshot
-                    ? t.chatInputBox.capturingAppshot
-                    : t.chatInputBox.addAppshot}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger
-                  data-testid="chat-commands-submenu"
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <ZapIcon className="size-4" />
-                  {t.chatInputBox.commands}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-56 p-1.5">
-                  <DropdownMenuItem
-                    data-testid="chat-insert-codex-spec"
-                    onSelect={() => insertCommandModeMarker("spec")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <ListTodoIcon className="size-4" />
-                    Spec
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="chat-insert-codex-plan"
-                    onSelect={() => insertCommandModeMarker("plan")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <MapIcon className="size-4" />
-                    Plan
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="chat-insert-codex-goal"
-                    onSelect={() => insertCommandModeMarker("goal")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <TargetIcon className="size-4 opacity-70" aria-hidden="true" />
-                    Goal
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="chat-insert-project-mode"
-                    onSelect={() => insertCommandModeMarker("project")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <FlagIcon className="size-4" />
-                    Milestone
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="chat-insert-browser-surface"
-                    onSelect={insertBrowserSurface}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <MonitorIcon className="size-4" />
-                    Browser
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="chat-insert-chrome-surface"
-                    onSelect={insertChromeSurface}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <MonitorIcon className="size-4" />
-                    Chrome
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger
-                  data-testid="chat-plugins-submenu"
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <PuzzleIcon className="size-4" />
-                  {t.chatInputBox.plugins}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="max-h-[min(70vh,32rem)] w-80 overflow-y-auto p-1.5">
-                  <DropdownMenuLabel className="px-2 py-1 text-xs text-muted-foreground">
-                    {t.chatInputBox.availablePlugins}
-                  </DropdownMenuLabel>
-                  {pluginsLoading ? (
-                    <DropdownMenuItem disabled>
-                      <Loader2Icon className="size-4 animate-spin" />
-                      {t.common.loading}
-                    </DropdownMenuItem>
-                  ) : pluginsError ? (
-                    <DropdownMenuItem disabled>
-                      {t.chatInputBox.capabilityLoadFailed}
-                    </DropdownMenuItem>
-                  ) : enabledPlugins.length === 0 ? (
-                    <DropdownMenuItem disabled>
-                      {t.chatInputBox.noAvailablePlugins}
-                    </DropdownMenuItem>
-                  ) : (
-                    enabledPlugins.map((plugin) => (
-                      <DropdownMenuItem
-                        key={plugin.id}
-                        data-testid={`chat-plugin-${plugin.id}`}
-                        onSelect={() =>
-                          insertCapabilityRef({
-                            type: "plugin",
-                            id: plugin.id,
-                          })
-                        }
-                        className="items-start gap-2 rounded-lg py-2 text-sm"
-                      >
-                        <PuzzleIcon className="mt-0.5 size-4 text-muted-foreground" />
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium">
-                            {plugin.name}
-                          </span>
-                          {plugin.description ? (
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {plugin.description}
-                            </span>
-                          ) : null}
-                        </span>
-                      </DropdownMenuItem>
-                    ))
-                  )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    data-testid="chat-manage-plugins"
-                    onSelect={() => openHubCatalog("plugins", "installed")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <Settings2Icon className="size-4" />
-                    {t.chatInputBox.managePlugins}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="chat-explore-plugins"
-                    onSelect={() => openHubCatalog("plugins", "all")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <ExternalLinkIcon className="size-4" />
-                    {t.chatInputBox.explorePlugins}
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger
-                  data-testid="chat-skills-submenu"
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <BookOpenIcon className="size-4" />
-                  {t.chatInputBox.skills}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="max-h-[min(72vh,36rem)] w-96 overflow-y-auto p-1.5">
-                  <div className="sticky top-0 z-10 bg-popover px-1 pb-1">
-                    <div className="flex h-9 items-center gap-2 rounded-lg border border-border-default bg-background px-2">
-                      <SearchIcon className="size-4 text-muted-foreground" />
-                      <input
-                        data-testid="chat-skill-search"
-                        value={skillSearch}
-                        onChange={(event) => setSkillSearch(event.target.value)}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        placeholder={t.chatInputBox.searchSkills}
-                        aria-label={t.chatInputBox.searchSkills}
-                        className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                      />
-                    </div>
-                  </div>
-                  {skillsLoading ? (
-                    <DropdownMenuItem disabled>
-                      <Loader2Icon className="size-4 animate-spin" />
-                      {t.common.loading}
-                    </DropdownMenuItem>
-                  ) : skillsError ? (
-                    <DropdownMenuItem disabled>
-                      {t.chatInputBox.capabilityLoadFailed}
-                    </DropdownMenuItem>
-                  ) : enabledSkills.length === 0 ? (
-                    <DropdownMenuItem disabled>
-                      {t.chatInputBox.noAvailableSkills}
-                    </DropdownMenuItem>
-                  ) : (
-                    enabledSkills.map((skill) => (
-                      <DropdownMenuItem
-                        key={skill.name}
-                        data-testid={`chat-skill-${skill.name}`}
-                        onSelect={() =>
-                          insertCapabilityRef({
-                            type: "skill",
-                            id: skill.name,
-                          })
-                        }
-                        className="items-start gap-2 rounded-lg py-2 text-sm"
-                      >
-                        <BookOpenIcon className="mt-0.5 size-4 text-muted-foreground" />
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium">
-                            {skill.name}
-                          </span>
-                          {skill.description ? (
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {skill.description}
-                            </span>
-                          ) : null}
-                        </span>
-                      </DropdownMenuItem>
-                    ))
-                  )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    data-testid="chat-manage-skills"
-                    onSelect={() => openHubCatalog("skills")}
-                    className="gap-2 rounded-lg text-sm"
-                  >
-                    <Settings2Icon className="size-4" />
-                    {t.chatInputBox.manageSkills}
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              {(isGroupConversation || canUseDeepResearch) && (
-                <DropdownMenuSeparator />
-              )}
-              {isGroupConversation && onProjectCapabilityAction ? (
-                <DropdownMenuItem
-                  data-testid="group-project-capability-action"
-                  onSelect={onProjectCapabilityAction}
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <FolderKanbanIcon className="size-4" />
-                  {projectCapabilityEnabled
-                    ? t.projectCapability.openWorkbench
-                    : t.projectCapability.startPlan}
-                </DropdownMenuItem>
-              ) : null}
-              {isGroupConversation && groupTaskStrategy !== "auto" ? (
-                <DropdownMenuItem
-                  data-testid="group-task-clear-action"
-                  onSelect={() => onGroupTaskStrategyChange?.("auto")}
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <ListTodoIcon className="size-4" />
-                  {t.chatInputBox.groupTaskClear}
-                </DropdownMenuItem>
-              ) : null}
-              {canUseDeepResearch && (
-                <DropdownMenuItem
-                  onSelect={() => setResearchConfigOpen((open) => !open)}
-                  className="gap-2 rounded-lg text-sm"
-                >
-                  <SlidersHorizontalIcon className="size-4" />
-                  {t.chatInputBox.deepResearchConfig}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <PaperclipIcon className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="composer-quick-image"
+              disabled={isBusy || status === "streaming"}
+              onClick={() => imageInputRef.current?.click()}
+              title={uxCopy.quickUploadImage}
+              aria-label={uxCopy.quickUploadImage}
+              className="flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8"
+            >
+              <ImageIcon className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="composer-quick-mention"
+              disabled={isBusy || status === "streaming"}
+              onClick={handleQuickMention}
+              title={uxCopy.quickMentionFile}
+              aria-label={uxCopy.quickMentionFile}
+              className="flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8"
+            >
+              <AtSignIcon className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="composer-quick-slash"
+              disabled={isBusy || status === "streaming"}
+              onClick={handleQuickSlash}
+              title={uxCopy.quickSlashSkill}
+              aria-label={uxCopy.quickSlashSkill}
+              className="flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8"
+            >
+              <SparklesIcon className="size-4" aria-hidden="true" />
+            </button>
+          </div>
           <div className="composer-footer__secondary contents">
             <PreviewRefreshIndicator />
           </div>
@@ -2094,7 +1872,7 @@ export function ChatComposer({
           <div
             data-testid="composer-runtime-controls"
             // Engine and model read as one segmented control: two "自动"s side by side looked like duplicates.
-            className={cn("flex min-w-0 max-w-[min(58vw,20rem)] items-center", executionEngineControl && "rounded-lg border border-border-default/70 bg-muted/25")}
+            className={cn("flex min-w-0 max-w-[min(66vw,26rem)] items-center", executionEngineControl && "rounded-lg border border-border-default/70 bg-muted/25")}
           >
             {executionEngineControl}
             {executionEngineControl ? (
@@ -2104,7 +1882,7 @@ export function ChatComposer({
               />
             ) : null}
             <ComposerModelControl key={threadId} onExecutionEngineChange={onExecutionEngineChange}
-              executionEngine={executionEngine} modelProfileControl={modelProfileControl}
+              executionEngine={executionEngine} executionEngineReady={executionEngineReady} modelProfileControl={modelProfileControl}
               models={pickerModels} disabled={disabled || status === "streaming"}
               modelName={modelName} selectedValue={selectedModel?.name} onModelChange={onModelChange}
               onModelSwitchNotice={onModelSwitchNotice} onNativeModelChange={applyNativeModelChange}

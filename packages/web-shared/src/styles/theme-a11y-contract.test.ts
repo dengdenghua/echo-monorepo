@@ -125,17 +125,21 @@ const SHELL_BG: Rgb = [9, 10, 12];
 const CARD_BG: Rgb = [23, 26, 31];
 
 describe("theme token contrast (WCAG AA)", () => {
-  // AI-27: ECHO is the only palette; the optional [data-theme] palettes (and
-  // the green success colour they carried) must not come back.
-  it("declares no optional [data-theme] palettes", () => {
-    expect(globalsCss).not.toMatch(/\[data-theme(=|\])/);
-  });
+  const CURATED_PALETTES = ["ocean", "forest", "amber", "violet", "rose"] as const;
 
-  it("resolves the light, dark and ECHO token blocks", () => {
+  it("resolves the light, dark, ECHO, and curated palette token blocks", () => {
     expect(lightBlock.length).toBeGreaterThan(0);
     expect(darkBlock.length).toBeGreaterThan(0);
     expect(echoSnowBlock).toContain("--echo-ground");
     expect(echoGraphiteBlock).toContain("--echo-ground");
+    for (const id of CURATED_PALETTES) {
+      expect(blockAfter(echoTokensCss, `:root[data-theme="${id}"],`)).toContain(
+        "--echo-ground",
+      );
+      expect(blockAfter(echoTokensCss, `.dark[data-theme="${id}"],`)).toContain(
+        "--echo-ground",
+      );
+    }
   });
 
   const pairs: Array<[string, string, string, number]> = [
@@ -163,6 +167,29 @@ describe("theme token contrast (WCAG AA)", () => {
       expect(b, `${bg} must be a literal hex color`).not.toBeNull();
       expect(contrast(a!, b!)).toBeGreaterThanOrEqual(min);
     });
+  }
+
+  for (const id of CURATED_PALETTES) {
+    const paletteLight = blockAfter(echoTokensCss, `:root[data-theme="${id}"],`);
+    const paletteDark = blockAfter(echoTokensCss, `.dark[data-theme="${id}"],`);
+
+    for (const [fg, bg, label, min] of pairs) {
+      it(`palette ${id} light: ${label} >= ${min}:1`, () => {
+        const a = literalColor(lightBlock, fg, paletteLight);
+        const b = literalColor(lightBlock, bg, paletteLight);
+        expect(a, `${id} light ${fg}`).not.toBeNull();
+        expect(b, `${id} light ${bg}`).not.toBeNull();
+        expect(contrast(a!, b!)).toBeGreaterThanOrEqual(min);
+      });
+
+      it(`palette ${id} dark: ${label} >= ${min}:1`, () => {
+        const a = literalColor(darkBlock, fg, paletteDark);
+        const b = literalColor(darkBlock, bg, paletteDark);
+        expect(a, `${id} dark ${fg}`).not.toBeNull();
+        expect(b, `${id} dark ${bg}`).not.toBeNull();
+        expect(contrast(a!, b!)).toBeGreaterThanOrEqual(min);
+      });
+    }
   }
 });
 

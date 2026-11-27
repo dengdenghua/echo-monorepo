@@ -1,6 +1,7 @@
 import {
   apiFetch,
   apiGet,
+  apiPost,
   failureDetail,
   untypedApi,
   type ApiFailure,
@@ -93,12 +94,10 @@ export async function loadSkills(): Promise<SkillInfo[]> {
 export async function installSkill(
   request: SkillInstallRequest,
 ): Promise<SkillInstallResponse> {
-  return untypedApi.post<SkillInstallResponse>("/api/skills/install", {
-    reason:
-      "the snapshot declares no request body for POST /api/skills/install",
+  return (await apiPost("/api/skills/install", {
     body: request,
     errorMessage: detailOr("Failed to install skill"),
-  });
+  })) as SkillInstallResponse;
 }
 
 export async function getCustomSkill(

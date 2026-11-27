@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { coderQueryKeys, getCoderModelProfile } from "@/core/coder/api";
 import { apiGet } from "@/core/api/request";
 import { parseCodeBuddyStatus } from "@/core/agents/codebuddy-status";
+import { fetchAntigravityStatus } from "@/core/agents/antigravity-status";
 import { fetchDshStatus } from "@/core/agents/dsh-status";
 import { fetchGeminiStatus } from "@/core/agents/gemini-status";
 import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
@@ -125,6 +126,12 @@ export function useExecutionEngine({
     enabled,
     staleTime: 30_000,
   });
+  const antigravity = useQuery({
+    queryKey: ["antigravity-status", principal],
+    queryFn: ({ signal }) => fetchAntigravityStatus(signal),
+    enabled,
+    staleTime: 30_000,
+  });
   const dsh = useQuery({
     queryKey: ["dsh-status", principal],
     queryFn: ({ signal }) => fetchDshStatus(signal),
@@ -155,6 +162,7 @@ export function useExecutionEngine({
       opencode.isSuccess &&
       !profile.isPending &&
       !codebuddy.isPending &&
+      !antigravity.isPending &&
       !dsh.isPending &&
       !gemini.isPending &&
       catalogKnown,
@@ -162,6 +170,7 @@ export function useExecutionEngine({
     opencodeReady: opencode.data?.available === true && opencodeHasModel,
     codexReady: codexAvailable,
     codebuddyReady: codebuddy.data?.available === true,
+    antigravityReady: antigravity.data?.available === true,
     dshReady: dsh.data?.available === true,
     geminiReady: gemini.data?.available === true,
     echoReady: !catalogKnown || hasAnsweringModel(catalog.models),
@@ -183,6 +192,7 @@ export function useExecutionEngine({
         lastChoice.key === lastChoiceKey
           ? lastChoice.value
           : readPreference(lastChoiceKey),
+      modelHint: modelName,
       readiness,
     });
   const rememberForThread = useCallback(
@@ -235,27 +245,33 @@ export function useExecutionEngine({
         ? codebuddy.isPending
           ? null
           : codebuddy.data?.available === true
-        : engine === "dsh"
-          ? dsh.isPending
+        : engine === "antigravity"
+          ? antigravity.isPending
             ? null
-            : dsh.data?.available === true
-          : engine === "gemini"
-            ? gemini.isPending
+            : antigravity.data?.available === true
+          : engine === "dsh"
+            ? dsh.isPending
               ? null
-              : gemini.data?.available === true
-            : readiness.known
-            ? canAnswerOn(engine, readiness)
-            : enabled &&
-                (opencode.isPending || profile.isPending || catalog.isLoading)
-              ? null
-              : false,
+              : dsh.data?.available === true
+            : engine === "gemini"
+              ? gemini.isPending
+                ? null
+                : gemini.data?.available === true
+              : readiness.known
+                ? canAnswerOn(engine, readiness)
+                : enabled &&
+                    (opencode.isPending || profile.isPending || catalog.isLoading)
+                  ? null
+                  : false,
     codebuddyAvailable: codebuddy.data?.available === true,
     codebuddyUnavailableReason: codebuddy.data?.reason ?? null,
     codebuddyCapabilityChecks: codebuddy.data?.capability_checks,
+    antigravityAvailable: antigravity.data?.available === true,
+    antigravityUnavailableReason: antigravity.data?.reason ?? null,
+    antigravityCapabilityChecks: antigravity.data?.capability_checks,
     dshAvailable: dsh.data?.available === true,
     dshUnavailableReason: dsh.data?.reason ?? null,
-    dshDefaultModel: dsh.data?.default_model ?? null,
-    dshProfile: dsh.data?.profile ?? "strict",
+    dshCapabilityChecks: dsh.data?.capability_checks,
     geminiAvailable: gemini.data?.available === true,
     geminiUnavailableReason: gemini.data?.reason ?? null,
     codexAvailable,
@@ -271,6 +287,7 @@ export function useExecutionEngine({
       profile.isPending ||
       opencode.isPending ||
       (engine === "codebuddy" && codebuddy.isPending) ||
+      (engine === "antigravity" && antigravity.isPending) ||
       (engine === "dsh" && dsh.isPending) ||
       (engine === "gemini" && gemini.isPending),
     codexUnavailableReason:

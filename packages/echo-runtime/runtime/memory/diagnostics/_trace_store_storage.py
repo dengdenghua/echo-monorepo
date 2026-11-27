@@ -11,6 +11,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .trace_store import AgentTraceStore
 
+from runtime.platform.io.sqlite_schema import (
+    Migration,
+    add_column,
+    has_column,
+    migrate,
+    schema_version,
+)
 from runtime.safety.auth.scope import TenantScope
 
 from ._trace_store_models import (
@@ -31,6 +38,32 @@ from ._trace_store_task_runs import _TraceStoreTaskRunMixin
 from .execution_trace import build_execution_trace
 
 TRACE_SCHEMA_VERSION = 2
+_SCOPE_TABLES = (
+    "messages",
+    "agui_events",
+    "approvals",
+    "agent_checkpoints",
+    "llm_token_usage",
+    "resume_requests",
+)
+
+
+def _apply_scope_columns(conn: sqlite3.Connection) -> None:
+    """Add additive scope columns and indexes for pre-Phase-1 trace DBs."""
+
+    for table in _SCOPE_TABLES:
+        add_column(conn, table, "tenant_id", "TEXT")
+        add_column(conn, table, "owner_actor_id", "TEXT")
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_scope "
+            f"ON {table}(tenant_id, owner_actor_id, id)"
+        )
+
+
+_MIGRATIONS = (
+    Migration(1, _SCHEMA),
+    Migration(2, _apply_scope_columns),
+)
 
 
 def _optional_str(value: Any) -> str | None:
@@ -54,35 +87,17 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
-        # Scope indexes are deliberately created only *after* the additive
-        # migration below. Older production databases have these tables but
-        # not tenant_id/owner_actor_id; putting the indexes in ``_SCHEMA``
-        # makes SQLite abort executescript before ALTER TABLE can run.
-        self._conn.executescript(_SCHEMA)
-        self._ensure_scope_columns()
-        self._conn.execute(f"PRAGMA user_version={TRACE_SCHEMA_VERSION}")
+        migrate(self._conn, _MIGRATIONS, name="agent_trace")
 
     def schema_status(self) -> dict[str, Any]:
         """Return an explicit readiness receipt for lifecycle persistence."""
 
-        required = {"tenant_id", "owner_actor_id"}
-        tables = (
-            "messages",
-            "agui_events",
-            "approvals",
-            "agent_checkpoints",
-            "llm_token_usage",
-            "resume_requests",
-        )
+        required = ("tenant_id", "owner_actor_id")
         missing: dict[str, list[str]] = {}
         with self._lock:
-            version = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
-            for table in tables:
-                columns = {
-                    str(row[1])
-                    for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
-                }
-                absent = sorted(required - columns)
+            version = schema_version(self._conn)
+            for table in _SCOPE_TABLES:
+                absent = [col for col in required if not has_column(self._conn, table, col)]
                 if absent:
                     missing[table] = absent
         return {
@@ -94,28 +109,8 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
 
     def _ensure_scope_columns(self) -> None:
         """Migrate pre-Phase-1 trace databases without rewriting history."""
-        tables = (
-            "messages",
-            "agui_events",
-            "approvals",
-            "agent_checkpoints",
-            "llm_token_usage",
-            "resume_requests",
-        )
         with self._lock:
-            for table in tables:
-                columns = {
-                    str(row[1])
-                    for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
-                }
-                if "tenant_id" not in columns:
-                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT")
-                if "owner_actor_id" not in columns:
-                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN owner_actor_id TEXT")
-                self._conn.execute(
-                    f"CREATE INDEX IF NOT EXISTS idx_{table}_scope "
-                    f"ON {table}(tenant_id, owner_actor_id, id)"
-                )
+            _apply_scope_columns(self._conn)
 
     @staticmethod
     def _scope_values(

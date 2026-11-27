@@ -4315,20 +4315,6 @@ export const enUS: Translations = {
         volcengine: "Volcano Engine · Doubao (Ark)",
       },
     },
-    echoMix: {
-      title: "Echo Mix · multi-model collaboration",
-      description:
-        "Pick 2+ models as proposers (each drafts independently, no tools), then pick one aggregator to merge their answers. Selecting “Echo Mix” in chat routes through this config; if the proposer pool is empty, the default model × count is used instead.",
-      proposersLabel: "Proposers (models that draft)",
-      noCandidates: "No models available",
-      aggregatorLabel: "Aggregator",
-      aggregatorDefault: "Default",
-      nLabel: "Count when pool is empty",
-      saveButton: "Save",
-      saveSuccess: "Echo Mix configuration saved",
-      saveFailed: (status: number) => `Save failed (${status})`,
-      saveFailedFallback: "Save failed",
-    },
     dialog: {
       dragToResize: "Drag to resize",
       searchPlaceholder: "Search settings",
@@ -7876,7 +7862,7 @@ Strategy:
     noConcurrentTasksHint:
       "After starting a task that needs parallel collaboration, sub-agent skill calls will appear here in real time.",
     nestedSseNote:
-      "Note: nested sub_tool_start events live inside the chat SSE (within a single turn). What's shown here is the global journal Step event stream.",
+      "Note: detailed nested tool calls appear inside each conversation stream; this view shows the global step timeline.",
     journalEventStream: "Journal event stream",
     // Tab names
     tabRuns: "Runs",
@@ -7950,12 +7936,21 @@ Strategy:
     runReviewMetricTraj: (count) => `${count} traj`,
     runReviewMetricRecipes: (count) => `${count} recipes`,
     // Regeneration panel
+    refresh: "Refresh",
     loading: "Loading…",
     errorPrefix: "Error:",
     crossTenantAdminRequired:
       "Cross-tenant administrator permission is required.",
     trajectoryTotal: "Total trajectories",
     failureCount: "Failure count",
+    strategyLabels: {
+      intel_scan: "Intel scan",
+      react_loop: "Reasoning loop",
+      native_tool_loop: "Native tool loop",
+      swarm: "Swarm collab",
+      computer_use: "Desktop control",
+      default: "Default",
+    },
     regenProducers: {
       skillForge: "SkillForge",
       skillForgeHint: "Reusable skills extracted from successful trajectories",
@@ -7974,7 +7969,7 @@ Strategy:
     latestCompose: "Latest compose",
     noComposeRecords: "No compose records yet",
     noComposeRecordsHint:
-      "Data will appear after planner calls ContextComposer.compose().",
+      "Budget partition usage appears here after running a conversation or task.",
     total: "Total",
     historyPrefix: "History · Last",
     hemolymphTable: {

@@ -48,14 +48,18 @@ describe("Echo app icon family", () => {
     expect(
       echoGlassIconForApp("echo:/workspace/storage?surface=company"),
     ).toEqual({ icon: "database", tone: "lagoon" });
+    expect(echoGlassIconForApp("echo:/tv")).toEqual({
+      icon: "play",
+      tone: "coral",
+    });
     expect(echoGlassIconForApp("native:org.example.app")).toBeUndefined();
     expect(echoGlassIconForApp(undefined)).toBeUndefined();
   });
 
   it("never repeats a tone between neighbouring TV tiles", () => {
     const rows = [
-      ["echo", "library", "knowledge", "apps", "computer", "settings"],
-      ["search", "file", "wallpaper", "device", "sources", "plugins"],
+      ["echo", "library", "photos", "apps", "computer", "settings"],
+      ["search", "file", "remote", "scenes", "screensaver", "sources"],
     ] as const;
     for (const row of rows) {
       for (let i = 1; i < row.length; i += 1) {

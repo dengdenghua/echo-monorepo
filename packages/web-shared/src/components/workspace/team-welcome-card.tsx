@@ -2,18 +2,18 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { AgentAvatar } from "./agent-avatar";
 import { Button } from "@/components/ui/button";
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiGet } from "@/core/api/request";
 import type { Team } from "@/core/teams/api";
 
 export function TeamWelcomeCard({ teamId, onLoaded }: { teamId: string; onLoaded?: (team: Team) => void }) {
   const query = useQuery({
     queryKey: ["team-welcome", teamId],
-    queryFn: async ({ signal }): Promise<Team> => {
-      const response = await fetch(`${getBackendBaseURL()}/api/teams/${encodeURIComponent(teamId)}`, { headers: authHeaders(), signal });
-      if (!response.ok) throw new Error("团队信息加载失败");
-      return response.json() as Promise<Team>;
-    },
+    queryFn: ({ signal }): Promise<Team> =>
+      apiGet("/api/teams/{team_id}", {
+        path: { team_id: teamId },
+        signal,
+        errorMessage: () => "团队信息加载失败",
+      }) as Promise<Team>,
     staleTime: 30_000,
     retry: false,
   });

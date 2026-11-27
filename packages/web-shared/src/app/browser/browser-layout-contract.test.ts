@@ -23,10 +23,6 @@ const homeSource = readFileSync(
   join(process.cwd(), "src/components/browser/browser-home.tsx"),
   "utf8",
 );
-const webviewSource = readFileSync(
-  join(process.cwd(), "src/components/browser/webview-tab.tsx"),
-  "utf8",
-);
 
 describe("AI browser layout hierarchy", () => {
   it("places the web stage before the right-side AI workbench", () => {
@@ -69,14 +65,9 @@ describe("AI browser layout hierarchy", () => {
     expect(homeSource).toContain(
       "window.addEventListener(BROWSER_EDIT_HOME_EVENT, enterEditMode)",
     );
-    expect(webviewSource).toContain(
-      "window.addEventListener(BROWSER_EDIT_HOME_EVENT, enterEditMode)",
-    );
 
     expect(homeSource).not.toContain("{wt.editDesktop}");
-    expect(webviewSource).not.toContain("{wt.editDesktop}");
     expect(homeSource).toContain("{wt.finishEditing}");
-    expect(webviewSource).toContain("{wt.finishEditing}");
   });
 
   it("surfaces detected localhost previews beside recent visits", () => {

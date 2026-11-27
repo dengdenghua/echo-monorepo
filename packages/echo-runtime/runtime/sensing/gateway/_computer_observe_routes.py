@@ -31,7 +31,7 @@ from .computer_lease import (
     _lease_from_body,
     _public_lease,
 )
-from .computer_router_state import ComputerRouterState
+from .computer_router_state import _PENDING_TTL_SECONDS, ComputerRouterState
 from .computer_runtime_readiness import _runtime_readiness
 
 _ScreenshotHandler = Callable[[dict[str, Any] | None], dict[str, Any]]
@@ -95,10 +95,30 @@ def _register_status_routes(router: APIRouter, state: ComputerRouterState) -> No
         limit: int = Query(default=50, ge=1, le=500),
     ) -> dict[str, Any]:
         _cleanup_pending(state)
+        now = time.time()
+        ordered_pending = sorted(
+            state.pending.values(),
+            key=lambda item: float(item.get("created_at") or 0.0),
+            reverse=True,
+        )
+        pending_actions = [
+            {
+                "action": item.get("action"),
+                "risk": item.get("risk"),
+                "created_at": float(item.get("created_at") or now),
+                "expires_in_seconds": max(
+                    0,
+                    int(_PENDING_TTL_SECONDS - (now - float(item.get("created_at") or now))),
+                ),
+                "lease_owner": item.get("lease_owner"),
+            }
+            for item in ordered_pending[:10]
+        ]
         return {
             "schema": "echo.computer_activity.v1",
             "count": len(state.activity),
             "pending_count": len(state.pending),
+            "pending_actions": pending_actions,
             "lease": _public_lease(state),
             "items": state.activity[-limit:],
         }

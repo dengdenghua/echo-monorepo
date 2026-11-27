@@ -145,9 +145,10 @@ class SkillForge:
         self.config = config or ForgeConfig()
         self._name_generator = name_generator or _default_name_for
         self.scope = scope
+        is_isolated_tenant = scope is not None and not scope.allow_cross_tenant
         self.auto_persist_dir = (
             tenant_scoped_path(auto_persist_dir, scope)
-            if auto_persist_dir is not None and scope is not None
+            if auto_persist_dir is not None and is_isolated_tenant
             else auto_persist_dir
         )
 
@@ -414,10 +415,14 @@ class SkillForge:
         candidate: ForgedSkillCandidate,
         shadow_report: SkillTestReport,
     ) -> EvolutionCandidate:
+        is_isolated_tenant = self.scope is not None and not self.scope.allow_cross_tenant
         registry_path = self.config.candidate_registry_path or app_paths().evolution_candidates_path
-        if self.scope is not None:
+        if is_isolated_tenant and self.scope is not None:
             registry_path = tenant_scoped_path(registry_path, self.scope)
-        registry = CandidateRegistry(registry_path, tenant_scope=self.scope)
+        registry = CandidateRegistry(
+            registry_path,
+            tenant_scope=self.scope if is_isolated_tenant else None,
+        )
         evolution_candidate = registry.propose(
             gene_type="skill",
             scope=f"skill.{candidate.name}",
@@ -442,8 +447,12 @@ class SkillForge:
                 "source_success_rate": candidate.source_success_rate,
                 "shadow_report": shadow_report.model_dump(mode="json"),
             },
-            tenant_id=self.scope.tenant_id if self.scope is not None else None,
-            owner_actor_id=self.scope.actor_id if self.scope is not None else None,
+            tenant_id=(
+                self.scope.tenant_id if is_isolated_tenant and self.scope is not None else None
+            ),
+            owner_actor_id=(
+                self.scope.actor_id if is_isolated_tenant and self.scope is not None else None
+            ),
         )
         gates = {
             "source_evidence": candidate.source_sample_count >= self.config.min_hits,

@@ -3,11 +3,12 @@ import { loadModels } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("lists only the LLM catalog and never asks for the official catalog", async () => {
+it("lists only the LLM catalog and filters removed virtual and official models", async () => {
   const fetchMock = vi.fn(async () => ({
     ok: true,
     json: async () => ({
       models: [
+        { id: "echo-mix", name: "echo-mix", provider: "echo" },
         { name: "qwen", entry_id: "my-api", selection_id: "api-route" },
         { name: "official/qwen", entry_id: "official" },
       ],

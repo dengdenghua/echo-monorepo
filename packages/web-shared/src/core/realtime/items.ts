@@ -385,7 +385,14 @@ export function isPrivateAgentGroundingSource(
 
 /** Host-recorded engine binding, never inferred from a persona or model. */
 export interface ExecutionSnapshot {
-  engine: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+  engine:
+    | "echo"
+    | "codex"
+    | "opencode"
+    | "codebuddy"
+    | "antigravity"
+    | "dsh"
+    | "gemini";
   driver: string;
   reason: string;
   phase: "primary" | "steering" | "verification" | "repair";
@@ -399,6 +406,7 @@ function isExecutionSnapshot(value: unknown): value is ExecutionSnapshot {
       value.engine === "codex" ||
       value.engine === "opencode" ||
       value.engine === "codebuddy" ||
+      value.engine === "antigravity" ||
       value.engine === "dsh" ||
       value.engine === "gemini") &&
     typeof value.driver === "string" &&

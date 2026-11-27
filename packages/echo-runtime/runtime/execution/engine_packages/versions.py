@@ -20,8 +20,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
-IDS = frozenset({"codex", "opencode", "codebuddy", "gemini"})
+IDS = frozenset({"codex", "opencode", "codebuddy", "antigravity", "dsh", "gemini"})
 _scope = contextvars.ContextVar("engine_task_scope", default=None)
 
 
@@ -212,11 +213,7 @@ def validate_files(folder):
                     raise ValueError("release file hash mismatch")
 
 
-@contextlib.contextmanager
-def _task_lease(engine, root=None):
-    from .store import engines_root
-
-    root = root if root is not None else engines_root()
+def _acquire_task_lease(root: Path, engine: str) -> tuple[Path, Any]:
     with locked(root, engine) as base:
         _settle(base, _read(base))
         path = base / ("task-" + uuid.uuid4().hex + ".lock")
@@ -229,15 +226,63 @@ def _task_lease(engine, root=None):
             handle.close()
             path.unlink(missing_ok=True)
             raise
+    return path, handle
+
+
+def _release_task_lease(root: Path, engine: str, path: Path, handle: Any) -> None:
+    with locked(root, engine) as base:
+        try:
+            handle.close()
+        finally:
+            path.unlink(missing_ok=True)
+            _settle(base, _read(base))
+
+
+@contextlib.contextmanager
+def _task_lease(engine, root=None):
+    from .store import engines_root
+
+    root = root if root is not None else engines_root()
+    path, handle = _acquire_task_lease(root, engine)
     try:
         yield
     finally:
-        with locked(root, engine) as base:
+        _release_task_lease(root, engine, path, handle)
+
+
+@contextlib.asynccontextmanager
+async def async_task_lease(engine, root=None):
+    from .store import engines_root
+
+    root = root if root is not None else engines_root()
+    scope = _scope.get()
+    key = (str(root.resolve()), engine)
+    try:
+        owner = asyncio.current_task()
+    except RuntimeError:
+        owner = None
+    if scope is not None and scope[3]["alive"] and owner is scope[2]:
+        need_acquire = False
+        with scope[4]:
+            if key not in scope[1]:
+                scope[1].add(key)
+                need_acquire = True
+        if need_acquire:
             try:
-                handle.close()
-            finally:
-                path.unlink(missing_ok=True)
-                _settle(base, _read(base))
+                path, handle = await asyncio.to_thread(_acquire_task_lease, root, engine)
+            except BaseException:
+                with scope[4]:
+                    scope[1].discard(key)
+                raise
+            with scope[4]:
+                scope[0].callback(_release_task_lease, root, engine, path, handle)
+        yield
+        return
+    path, handle = await asyncio.to_thread(_acquire_task_lease, root, engine)
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(_release_task_lease, root, engine, path, handle)
 
 
 @contextlib.contextmanager
@@ -287,16 +332,18 @@ def leased(engine):
 
             @functools.wraps(function)
             async def stream(*args, **kwargs):
-                with task_lease(engine):
-                    async with contextlib.aclosing(function(*args, **kwargs)) as events:
-                        async for event in events:
-                            yield event
+                async with (
+                    async_task_lease(engine),
+                    contextlib.aclosing(function(*args, **kwargs)) as events,
+                ):
+                    async for event in events:
+                        yield event
 
             return stream
 
         @functools.wraps(function)
         async def call(*args, **kwargs):
-            with task_lease(engine):
+            async with async_task_lease(engine):
                 return await function(*args, **kwargs)
 
         return call

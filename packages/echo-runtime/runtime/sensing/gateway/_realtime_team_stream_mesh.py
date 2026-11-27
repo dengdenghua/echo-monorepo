@@ -29,6 +29,7 @@ from runtime.protocol import (
 from runtime.sensing.gateway.realtime_gateway import EventEmitter
 
 _logger = logging.getLogger(__name__)
+_EXTERNAL_GRAPH_ENGINES = frozenset({"opencode", "codex", "codebuddy", "antigravity", "dsh", "gemini"})
 
 
 def _render_mesh_outputs(graph: Any, arms: list[Any], *, limit: int = 16_000) -> str:
@@ -103,6 +104,22 @@ def _graph_favors_mesh(graph: Any) -> bool:
     return widest >= 2
 
 
+async def _emit_mesh_message(turn: Turn, log: EventLog, emitter: EventEmitter, body: str) -> None:
+    item = AgentMessageItem(text=body, status=ItemStatus.COMPLETED)
+    turn.items.append(item)
+    with contextlib.suppress(Exception):
+        log.item_started(turn.thread_id, turn.id, item)
+        log.item_completed(turn.thread_id, turn.id, item)
+    payload = {
+        "threadId": turn.thread_id,
+        "turnId": turn.id,
+        "item": item.model_dump(by_alias=True, mode="json"),
+    }
+    with contextlib.suppress(Exception):
+        await emitter.notify(ServerMethod.ITEM_STARTED, payload)
+        await emitter.notify(ServerMethod.ITEM_COMPLETED, payload)
+
+
 async def _drive_swarm_mesh(
     runtime: Any,
     turn: Turn,
@@ -161,19 +178,7 @@ async def _drive_swarm_mesh(
         raise ValueError("external mesh execution requires its bound host task")
 
     async def _emit(body: str) -> None:
-        item = AgentMessageItem(text=body, status=ItemStatus.COMPLETED)
-        turn.items.append(item)
-        with contextlib.suppress(Exception):
-            log.item_started(turn.thread_id, turn.id, item)
-            log.item_completed(turn.thread_id, turn.id, item)
-        payload = {
-            "threadId": turn.thread_id,
-            "turnId": turn.id,
-            "item": item.model_dump(by_alias=True, mode="json"),
-        }
-        with contextlib.suppress(Exception):
-            await emitter.notify(ServerMethod.ITEM_STARTED, payload)
-            await emitter.notify(ServerMethod.ITEM_COMPLETED, payload)
+        await _emit_mesh_message(turn, log, emitter, body)
 
     async def _fallback_to_react() -> None:
         loop = asyncio.get_running_loop()
@@ -299,11 +304,10 @@ async def _drive_swarm_mesh(
     # Explicit sequential execution already determines the route. Do not
     # create a model-generated graph that the team driver will never consume.
     if not forced_off:
-        if host_request is not None and host_request.task.execution_engine in {
-            "opencode",
-            "codex",
-            "codebuddy",
-        }:
+        if (
+            host_request is not None
+            and host_request.task.execution_engine in _EXTERNAL_GRAPH_ENGINES
+        ):
             # A failed external model call must not acquire a native planner
             # or quietly launch a different plan through the team driver.
             graph = await asyncio.to_thread(_plan)
@@ -353,7 +357,11 @@ async def _drive_swarm_mesh(
 
 
 async def _drive_bound_chat(runtime, turn, log, emitter, intent, agent, provider, engine, text):
-    if engine == "codebuddy":
+    if engine == "antigravity":
+        from runtime.sensing.gateway.realtime_antigravity_backend import drive_antigravity as drive
+    elif engine == "dsh":
+        from runtime.sensing.gateway.realtime_dsh_backend import drive_dsh as drive
+    elif engine == "codebuddy":
         from runtime.sensing.gateway.realtime_codebuddy_backend import drive_codebuddy as drive
     elif engine == "opencode":
         from runtime.sensing.gateway.realtime_opencode_backend import drive_opencode as drive

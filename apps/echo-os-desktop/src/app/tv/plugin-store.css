@@ -1,7 +1,35 @@
+.echo-tv .tv-section.tv-library.tv-store {
+  padding: 1.25em var(--tv-safe-x) 2.2em;
+}
+
 .tv-store {
   display: flex;
   flex-direction: column;
   gap: 1.25em;
+}
+
+.tv-store [data-tv-focus] {
+  scroll-margin-top: 4.8em;
+}
+
+.echo-tv .echo-entity-icon-plate {
+  border-radius: 22.5%;
+  corner-shape: squircle;
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(238, 245, 255, 0.9) 58%,
+    rgba(214, 228, 248, 0.85) 100%
+  ) !important;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 2px rgba(15, 28, 52, 0.14),
+    0 6px 16px rgba(0, 0, 0, 0.32);
+}
+
+.echo-tv .echo-entity-icon-plate img {
+  filter: drop-shadow(0 1px 1.5px rgba(10, 20, 40, 0.14));
 }
 
 .tv-store-head {
@@ -19,9 +47,12 @@
   padding: 0.45em 0.9em;
   border-radius: 999px;
   font-size: 0.72em;
-  color: #cdd5e3;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f4;
+  background: var(--tv-lg-card);
+  backdrop-filter: var(--tv-lg-blur-card);
+  -webkit-backdrop-filter: var(--tv-lg-blur-card);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .tv-store-tabs {
@@ -61,17 +92,23 @@
 }
 
 .tv-store-hero {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 1em;
   padding: 1.45em 1.5em;
   border-radius: 1.05em;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--tv-lg-border);
   background:
-    radial-gradient(circle at 86% 18%, rgba(111, 227, 240, 0.2), transparent 55%),
-    radial-gradient(circle at 12% 88%, rgba(105, 146, 255, 0.18), transparent 52%),
-    linear-gradient(145deg, rgba(35, 44, 62, 0.88), rgba(18, 23, 34, 0.92));
+    radial-gradient(circle at 86% 18%, rgba(111, 227, 240, 0.18), transparent 55%),
+    radial-gradient(circle at 12% 88%, rgba(105, 146, 255, 0.16), transparent 52%),
+    var(--tv-lg-surface-light);
+  backdrop-filter: var(--tv-lg-blur);
+  -webkit-backdrop-filter: var(--tv-lg-blur);
+  box-shadow: var(--tv-lg-shadow);
+  text-shadow: var(--tv-lg-text-shadow);
 }
 
 .tv-store-hero-top {
@@ -147,7 +184,11 @@
   min-height: 4.35em;
   padding: 0.85em 1em;
   border-radius: 0.9em;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: var(--tv-lg-blur-card);
+  -webkit-backdrop-filter: var(--tv-lg-blur-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  text-shadow: var(--tv-lg-text-shadow);
   text-align: left;
 }
 
@@ -176,22 +217,22 @@
 }
 
 .echo-tv .tv-store-metro-blue {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.26), rgba(30, 41, 66, 0.85));
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(20, 32, 56, 0.14));
 }
 .echo-tv .tv-store-metro-cyan {
-  background: linear-gradient(135deg, rgba(20, 184, 166, 0.26), rgba(22, 42, 48, 0.85));
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.22), rgba(16, 36, 42, 0.14));
 }
 .echo-tv .tv-store-metro-violet {
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.26), rgba(37, 29, 64, 0.85));
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(28, 22, 52, 0.14));
 }
 .echo-tv .tv-store-metro-emerald {
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(20, 46, 39, 0.85));
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(16, 38, 32, 0.14));
 }
 .echo-tv .tv-store-metro-amber {
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(51, 38, 22, 0.85));
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(44, 32, 18, 0.14));
 }
 .echo-tv .tv-store-metro-rose {
-  background: linear-gradient(135deg, rgba(244, 63, 94, 0.24), rgba(53, 25, 36, 0.85));
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.22), rgba(46, 20, 30, 0.14));
 }
 
 .tv-store-section {
@@ -235,8 +276,12 @@
   min-height: 7.4em;
   padding: 0.95em 1.05em;
   border-radius: 0.9em;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--tv-lg-card);
+  backdrop-filter: var(--tv-lg-blur-card);
+  -webkit-backdrop-filter: var(--tv-lg-blur-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  text-shadow: var(--tv-lg-text-shadow);
   text-align: left;
 }
 
@@ -248,7 +293,7 @@
 
 .echo-tv .tv-store-card[data-tv-focus]:focus,
 .echo-tv .tv-store-card:focus {
-  background: linear-gradient(145deg, rgba(44, 66, 98, 0.94), rgba(22, 32, 50, 0.96));
+  background: linear-gradient(145deg, rgba(44, 72, 108, 0.62), rgba(20, 34, 54, 0.72));
   border-color: rgba(143, 211, 255, 0.88);
   color: #ffffff;
   outline: 2px solid rgba(255, 255, 255, 0.92);
@@ -299,6 +344,7 @@
   color: #c7d0df;
   font-size: 0.72em;
   line-height: 1.5;
+  min-height: 3em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -333,8 +379,11 @@
   gap: 0.35em;
   padding: 0.5em;
   border-radius: 0.9em;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--tv-lg-card);
+  backdrop-filter: var(--tv-lg-blur-card);
+  -webkit-backdrop-filter: var(--tv-lg-blur-card);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 .echo-tv .tv-store-rail button {
@@ -392,29 +441,60 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.tv-store-detail-backdrop {
+.echo-tv .tv-library:has(.tv-store-detail-backdrop, .tv-confirm-backdrop, .tv-keyboard-backdrop),
+.echo-tv .tv-store:has(.tv-store-detail-backdrop, .tv-confirm-backdrop, .tv-keyboard-backdrop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.echo-tv .tv-store-detail-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  padding: 4vh 5vw;
-  background: rgba(11, 14, 20, 0.78);
-  backdrop-filter: blur(28px);
+  z-index: 65;
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(5, 9, 18, 0.34) 0%,
+    rgba(5, 9, 18, 0.46) 55%,
+    rgba(5, 9, 18, 0.62) 100%
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .tv-store-detail {
-  width: min(46em, 92vw);
-  max-height: 84vh;
+  position: relative;
+  isolation: isolate;
+  width: clamp(420px, 42vw, 620px);
+  max-width: 100vw;
+  height: 100vh;
+  min-height: 100vh;
+  max-height: 100vh;
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: 1.05em;
-  padding: 1.5em 1.7em;
-  border-radius: 1.15em;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: linear-gradient(145deg, rgba(40, 46, 60, 0.94), rgba(22, 26, 36, 0.96));
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+  padding: var(--tv-safe-y) clamp(20px, 2.4vw, 36px) var(--tv-safe-y) 1.6em;
+  border-radius: 26px 0 0 26px;
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  background: var(--tv-lg-surface);
+  backdrop-filter: var(--tv-lg-blur-right);
+  -webkit-backdrop-filter: var(--tv-lg-blur-right);
+  box-shadow: var(--tv-lg-shadow-right);
+  text-shadow: var(--tv-lg-text-shadow);
+}
+.tv-store-detail::-webkit-scrollbar {
+  display: none;
+}
+.tv-store-detail:has(.tv-confirm-backdrop, .tv-keyboard-backdrop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .tv-store-detail-head {

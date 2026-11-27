@@ -91,4 +91,24 @@ describe("<MemoryAssetsPanel />", () => {
     expect(screen.getByText("用户确认发布前需要审核。")).toBeInTheDocument();
     expect(screen.getByText("release-agent")).toBeInTheDocument();
   });
+
+  it("uses readable L1 badge styles and provides reset filters on empty filtered results", async () => {
+    hooks.useMemoryAssets.mockImplementation(({ q }: { q?: string }) => ({
+      data: q ? { items: [], count: 0 } : { items: [asset], count: 1 },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    }));
+
+    renderWithProviders(<MemoryAssetsPanel />, { locale: "zh-CN" });
+    const l1Mark = screen.getByText("L1");
+    expect(l1Mark).toHaveClass("bg-info/10", "text-info");
+
+    const searchInput = screen.getByLabelText("搜索记忆资产");
+    fireEvent.change(searchInput, { target: { value: "nomatch-xyz" } });
+    const resetBtn = await screen.findByRole("button", { name: "重置筛选" });
+    fireEvent.click(resetBtn);
+    expect(searchInput).toHaveValue("");
+  });
 });

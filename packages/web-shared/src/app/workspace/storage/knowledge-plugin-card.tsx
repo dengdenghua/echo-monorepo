@@ -1,83 +1,88 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { DatabaseIcon } from "lucide-react";
+import { toast } from "sonner";
+
 import { Button } from "@/components/ui/button";
-import { untypedApi } from "@/core/api/request";
+import { apiPost } from "@/core/api/request";
+import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import {
   hubChangeLifecycle,
   type HubLifecycleAction,
 } from "@/core/plugins/api";
 import { startNASService } from "@/core/storage/api";
+import {
+  KNOWLEDGE_STATUS_QUERY_KEY,
+  useKnowledgeStatus,
+} from "@/core/storage/use-knowledge-status";
+import { STORAGE_SNAPSHOT_QUERY_KEY } from "@/core/storage/use-storage-snapshot";
 import { serviceErrorMessage } from "@/core/utils/service-error";
-
-interface KnowledgeStatus {
-  up: boolean;
-  installed: boolean;
-  enabled: boolean;
-  version?: string;
-  installed_version?: string;
-  error?: string | null;
-}
 
 export function KnowledgePluginCard({
   onChange,
 }: {
-  onChange: () => Promise<unknown>;
+  onChange?: () => Promise<unknown>;
 }) {
-  const [status, setStatus] = useState<KnowledgeStatus | null>(null);
+  const { locale } = useI18n();
+  const copy = knowledgeWorkspaceCopy(locale).plugin;
+  const queryClient = useQueryClient();
+  const statusQuery = useKnowledgeStatus();
+  const status = statusQuery.data ?? null;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
-    try {
-      setStatus(
-        await untypedApi.get<KnowledgeStatus>("/api/storage/status", {
-          reason: "knowledge plugin lifecycle status",
-        }),
-      );
-    } catch (err) {
-      setError(serviceErrorMessage(err));
-    }
-  }, []);
-  useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 10000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+  const [actionError, setActionError] = useState("");
+
+  const queryError = statusQuery.error
+    ? serviceErrorMessage(statusQuery.error)
+    : "";
 
   const change = async (action: HubLifecycleAction | "start" | "upgrade") => {
     setBusy(true);
-    setError("");
+    setActionError("");
     try {
-      if (action === "start") await startNASService();
-      else if (action === "upgrade")
-        await untypedApi.post(
-          "/api/plugin-hub/plugins/knowledge_storage/upgrade",
-          {
-            reason: "upgrade built-in knowledge plugin without deleting data",
-            body: {},
-          },
-        );
-      else await hubChangeLifecycle("knowledge_storage", action);
-      await refresh();
-      await onChange();
+      if (action === "start") {
+        await startNASService();
+      } else if (action === "upgrade") {
+        await apiPost("/api/plugin-hub/plugins/{name}/upgrade", {
+          path: { name: "knowledge_storage" },
+        });
+      } else {
+        await hubChangeLifecycle("knowledge_storage", action);
+      }
+      await queryClient.invalidateQueries({
+        queryKey: KNOWLEDGE_STATUS_QUERY_KEY,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: STORAGE_SNAPSHOT_QUERY_KEY,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["plugins", "hub"] });
+      toast.success(copy.actionSuccess[action]);
+      if (onChange) await onChange();
     } catch (err) {
-      setError(serviceErrorMessage(err));
+      setActionError(serviceErrorMessage(err));
     } finally {
       setBusy(false);
     }
   };
 
   const label = !status
-    ? "正在检查"
+    ? copy.checking
     : !status.installed
-      ? "未安装"
+      ? copy.notInstalled
       : !status.enabled
-        ? "已停用"
+        ? copy.disabled
         : status.up
-          ? "运行中"
-          : "已停止";
+          ? copy.running
+          : copy.stopped;
+  const isHealthyRunning = Boolean(
+    status?.installed && status?.enabled && status?.up,
+  );
+  const errorText = actionError || queryError || status?.error || "";
+
   return (
     <section
-      aria-label="知识库插件"
+      aria-label={copy.sectionLabel}
+      data-testid="knowledge-plugin-card"
       className="shrink-0 border-b border-border px-4 py-3"
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -85,15 +90,19 @@ export function KnowledgePluginCard({
           className="size-4 text-muted-foreground"
           aria-hidden="true"
         />
-        <span className="text-sm font-medium">知识库</span>
+        <span className="text-sm font-medium">{copy.title}</span>
         <span role="status" className="text-xs text-muted-foreground">
           {label}
           {status?.version ? ` · ${status.version}` : ""}
         </span>
         <div className="ml-auto flex flex-wrap gap-2">
           {!status ? (
-            <Button size="sm" variant="outline" onClick={() => void refresh()}>
-              重试
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void statusQuery.refetch()}
+            >
+              {copy.retry}
             </Button>
           ) : !status.installed ? (
             <Button
@@ -101,7 +110,7 @@ export function KnowledgePluginCard({
               disabled={busy}
               onClick={() => void change("install")}
             >
-              安装并启用
+              {copy.installAndEnable}
             </Button>
           ) : (
             <>
@@ -113,7 +122,7 @@ export function KnowledgePluginCard({
                   void change(status.enabled ? "disable" : "enable")
                 }
               >
-                {status.enabled ? "停用" : "启用"}
+                {status.enabled ? copy.disable : copy.enable}
               </Button>
               {status.enabled && !status.up && (
                 <Button
@@ -121,7 +130,7 @@ export function KnowledgePluginCard({
                   disabled={busy}
                   onClick={() => void change("start")}
                 >
-                  启动服务
+                  {copy.startService}
                 </Button>
               )}
               <Button
@@ -130,7 +139,7 @@ export function KnowledgePluginCard({
                 disabled={busy}
                 onClick={() => void change("upgrade")}
               >
-                更新组件
+                {copy.upgrade}
               </Button>
               <Button
                 size="sm"
@@ -138,20 +147,22 @@ export function KnowledgePluginCard({
                 disabled={busy}
                 onClick={() => void change("uninstall")}
               >
-                卸载并保留数据
+                {copy.uninstallKeepData}
               </Button>
             </>
           )}
         </div>
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        首次启用仅在本机建立索引；请添加授权目录。停用不删除文件，重装可恢复原知识库。
-      </p>
-      {(error || status?.error) && (
-        <p role="alert" className="mt-2 text-xs text-destructive">
-          {error || status?.error}
+      {!isHealthyRunning ? (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {copy.onboardingHint}
         </p>
-      )}
+      ) : null}
+      {errorText ? (
+        <p role="alert" className="mt-2 text-xs text-destructive">
+          {errorText}
+        </p>
+      ) : null}
     </section>
   );
 }

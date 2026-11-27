@@ -13,10 +13,14 @@ import {
 } from "@/core/utils/guards";
 import type {
   AgentBenchmarkReport,
+  AutoTriggerStatus,
   CanaryState,
+  CandidateActionResponse,
   CandidateCanaryStatus,
   CodexGapReport,
   ControlledExperimentEvidence,
+  DeepEvolveResponse,
+  DeepReflectResponse,
   DriftReport,
   DualHelixEvidence,
   DualHelixShadowStatus,
@@ -24,6 +28,7 @@ import type {
   EvolutionOverview,
   EvolutionStory,
   FitnessReport,
+  GeneLockSummary,
   LearningCurvePoint,
   LedgerRecord,
   MemoryGrowthPoint,
@@ -237,5 +242,43 @@ export function hasOk(value: unknown): value is {
     isBoolean(value.ok) &&
     isString(value.skill_name) &&
     isString(value.phase)
+  );
+}
+
+export function isCandidateActionResponse(
+  value: unknown,
+): value is CandidateActionResponse {
+  return (
+    isRecord(value) &&
+    isBoolean(value.ok) &&
+    isRecord(value.candidate) &&
+    isString(value.candidate.candidate_id)
+  );
+}
+
+export function isDeepReflectResponse(
+  value: unknown,
+): value is DeepReflectResponse {
+  return isRecord(value) && isBoolean(value.ok);
+}
+
+export function isDeepEvolveResponse(
+  value: unknown,
+): value is DeepEvolveResponse {
+  return isRecord(value) && isBoolean(value.ok);
+}
+
+export function isGeneLockSummary(value: unknown): value is GeneLockSummary {
+  return isRecord(value) && (value.maturity_level === undefined || isNumber(value.maturity_level));
+}
+
+export function isAutoTriggerStatus(
+  value: unknown,
+): value is AutoTriggerStatus {
+  return (
+    isRecord(value) &&
+    isBoolean(value.running) &&
+    isNumber(value.tick_count) &&
+    isRecord(value.config)
   );
 }

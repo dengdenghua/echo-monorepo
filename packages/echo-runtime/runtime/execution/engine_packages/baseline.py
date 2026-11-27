@@ -14,6 +14,11 @@ from . import versions
 from .lock import ENGINES, platform_key
 from .store import EXECUTABLE_ENV, MANIFEST_NAME, MANIFEST_SCHEMA
 
+_NPM_BASELINES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "codebuddy": ("codebuddy", "@tencent-ai/codebuddy-code", ("bin/codebuddy",)),
+    "dsh": ("dsh", "@deepseek-ai/dsh", ("lib/bin.js",)),
+}
+
 
 _NPM_BASELINES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "codebuddy": ("codebuddy", "@tencent-ai/codebuddy-code", ("bin/codebuddy",)),
