@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { apiGet } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -154,11 +155,10 @@ export function RuntimeSelfCheckPanel({ baseUrl }: RuntimeSelfCheckPanelProps) {
       }
       setError(null);
       try {
-        const response = await fetch(endpoint);
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const payload = (await response.json()) as RuntimeSelfCheckPayload;
+        const payload = (await apiGet("/api/runtime/self-check", {
+          baseUrl: clientBackendBaseUrl,
+          errorMessage: (f) => `HTTP ${f.status}`,
+        })) as RuntimeSelfCheckPayload;
         setData(payload);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -170,7 +170,7 @@ export function RuntimeSelfCheckPanel({ baseUrl }: RuntimeSelfCheckPanelProps) {
         }
       }
     },
-    [endpoint],
+    [clientBackendBaseUrl],
   );
 
   useEffect(() => {

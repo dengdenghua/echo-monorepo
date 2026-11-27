@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceDialogsCopy } from "@/core/i18n/locales/workspace-dialogs";
 import { listWorkspaces, type Workspace } from "@/core/workspace/api";
 import {
   attachSharedSpace,
@@ -30,7 +31,7 @@ export function SharedSpacesDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { locale } = useI18n();
-  const zh = locale.startsWith("zh");
+  const copy = workspaceDialogsCopy(locale).sharedSpaces;
   const [spaces, setSpaces] = useState<SharedSpace[]>([]);
   const [available, setAvailable] = useState<Workspace[]>([]);
   const [busy, setBusy] = useState(false);
@@ -97,19 +98,11 @@ export function SharedSpacesDialog({
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>
-              {zh ? "共享空间与同步" : "Shared spaces & sync"}
+              {copy.title}
             </DialogTitle>
-            <DialogDescription>
-              {zh
-                ? "保留当前项目目录，追加共享目录作为同步目标。先预览，再双向同步；不传播删除，冲突文件不会被覆盖。"
-                : "Keep this project's directory and attach sync destinations. Preview before two-way sync. Deletions are not propagated; conflicts are not overwritten."}
-            </DialogDescription>
+            <DialogDescription>{copy.subtitle}</DialogDescription>
           </DialogHeader>
-          <p className="text-xs text-muted-foreground">
-            {zh
-              ? "两边目录都须在当前 ECHO AI 执行设备上可访问。直接选择共享目录作为项目时，无须这一步复制同步。"
-              : "Both directories must be accessible on the connected Echo runtime. Projects opened directly on a shared mount need no copy sync."}
-          </p>
+          <p className="text-xs text-muted-foreground">{copy.runtimeNote}</p>
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -135,7 +128,7 @@ export function SharedSpacesDialog({
                     })
                   }
                 >
-                  {zh ? "预览同步" : "Preview sync"}
+                  {copy.previewSync}
                 </Button>
                 <Button
                   size="sm"
@@ -149,7 +142,7 @@ export function SharedSpacesDialog({
                     })
                   }
                 >
-                  {zh ? "移除关联" : "Detach"}
+                  {copy.detach}
                 </Button>
               </div>
             </div>
@@ -158,12 +151,8 @@ export function SharedSpacesDialog({
             <div className="space-y-2 rounded-md border p-3" aria-live="polite">
               <p className="text-sm">
                 {preview.plan.applied
-                  ? zh
-                    ? "本次同步完成"
-                    : "Sync completed"
-                  : zh
-                    ? "待同步差异"
-                    : "Pending changes"}
+                  ? copy.syncCompleted
+                  : copy.pendingChanges}
               </p>
               <p className="break-all text-xs text-muted-foreground">
                 {preview.plan.local_path} ↔ {preview.plan.shared_path}
@@ -172,35 +161,25 @@ export function SharedSpacesDialog({
                 {preview.plan.actions.map((item) => (
                   <li key={item.path}>
                     {item.direction === "push"
-                      ? zh
-                        ? "本地 → 共享"
-                        : "Local → shared"
-                      : zh
-                        ? "共享 → 本地"
-                        : "Shared → local"}
+                      ? copy.localToShared
+                      : copy.sharedToLocal}
                     : {item.path}
                   </li>
                 ))}
                 {preview.plan.conflicts.map((path) => (
                   <li key={path} className="text-warning">
-                    {zh ? "冲突，已保留" : "Conflict, preserved"}: {path}
+                    {copy.conflictPreserved}: {path}
                   </li>
                 ))}
               </ul>
               {preview.plan.actions.length === 0 && (
-                <p className="text-xs">
-                  {zh
-                    ? "没有可自动同步的改动"
-                    : "No changes eligible for automatic sync"}
-                </p>
+                <p className="text-xs">{copy.noEligibleChanges}</p>
               )}
               {preview.plan.skipped.length > 0 && (
                 <details className="text-xs">
                   <summary>
-                    {zh
-                      ? "已排除的依赖、配置和链接文件"
-                      : "Excluded dependencies, configuration and links"}{" "}
-                    ({preview.plan.skipped.length})
+                    {copy.excludedSummaryTitle} (
+                    {preview.plan.skipped.length})
                   </summary>
                   {preview.plan.skipped.map((path) => (
                     <div key={path}>{path}</div>
@@ -224,13 +203,13 @@ export function SharedSpacesDialog({
                     })
                   }
                 >
-                  {zh ? "同步无冲突文件" : "Sync non-conflicting files"}
+                  {copy.syncNonConflicting}
                 </Button>
               )}
             </div>
           )}
           <label className="space-y-1 text-sm">
-            {zh ? "追加共享空间" : "Attach shared space"}
+            {copy.attachSharedSpace}
             <select
               className="w-full rounded-md border bg-background p-2"
               value=""
@@ -246,7 +225,7 @@ export function SharedSpacesDialog({
               }}
             >
               <option value="">
-                {zh ? "选择已接入的目录…" : "Choose a connected directory…"}
+                {copy.chooseConnectedDirectory}
               </option>
               {available
                 .filter((ws) => !spaces.some((item) => item.id === ws.id))
@@ -262,10 +241,10 @@ export function SharedSpacesDialog({
             disabled={busy}
             onClick={() => setMount(true)}
           >
-            {zh ? "接入共享目录" : "Connect shared directory"}
+            {copy.connectSharedDirectory}
           </Button>
           <Button variant="outline" disabled={busy} onClick={() => setExecutionOpen(true)}>
-            {zh ? "在其他设备执行任务" : "Run a task on another device"}
+            {copy.runTaskOnAnotherDevice}
           </Button>
         </DialogContent>
       </Dialog>

@@ -46,3 +46,25 @@ export async function loadAgentWorkspaceConfig(): Promise<void> {
 }
 
 export const AGENT_WORKSPACE_WINDOW_ID = "agent-workspace";
+
+export const RELAY_CONTEXT_TO_WORKBENCH_EVENT =
+  "echo:relay-context-to-workbench";
+
+export interface RelayContextToWorkbenchPayload {
+  prompt: string;
+  agentId?: string;
+  title?: string;
+  source?: string;
+}
+
+export function emitRelayContextToWorkbench(
+  payload: RelayContextToWorkbenchPayload,
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<RelayContextToWorkbenchPayload>(
+      RELAY_CONTEXT_TO_WORKBENCH_EVENT,
+      { detail: payload },
+    ),
+  );
+}

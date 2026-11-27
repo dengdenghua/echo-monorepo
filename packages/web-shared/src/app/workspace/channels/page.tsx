@@ -1,7 +1,6 @@
 /* Implementation note. */
 import { swallow } from "@/core/utils/log";
-import { getBackendBaseURL } from "@/core/config";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
+import { apiFetch, apiGet, apiPost, untypedApi } from "@/core/api/request";
 import { requireArray, serviceErrorMessage } from "@/core/utils/service-error";
 import { MessageCircleIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -65,27 +64,30 @@ export default function ChannelsPage({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [chRes, agRes, groupRes] = await Promise.all([
-        fetch(`${getBackendBaseURL()}/api/channels`, {
-          headers: authHeaders(),
+      const [chRaw, agRaw, groupRaw] = await Promise.all([
+        apiGet("/api/channels", {
+          errorMessage: (failure) =>
+            `Failed to load channels: ${failure.status}`,
         }),
-        fetch(`${getBackendBaseURL()}/api/agents`, { headers: authHeaders() }),
-        fetch(`${getBackendBaseURL()}/api/groups`, { headers: authHeaders() }),
+        apiGet("/api/agents").catch(() => null),
+        untypedApi
+          .get<unknown>("/api/groups", {
+            reason: "GET /api/groups is not yet declared in the OpenAPI snapshot",
+          })
+          .catch(() => null),
       ]);
-      if (!chRes.ok)
-        throw new Error(`Failed to load channels: ${chRes.status}`);
-      const ch = requireArray<ChannelRow>(await chRes.json(), "渠道列表");
+      const ch = requireArray<ChannelRow>(chRaw, "渠道列表");
       setRows(ch);
-      if (agRes.ok) {
-        const ag = requireArray<AgentLite>(await agRes.json(), "角色列表");
+      if (agRaw !== null) {
+        const ag = requireArray<AgentLite>(agRaw, "角色列表");
         setAgents(
           ag
             .map((agent) => ({ ...agent, id: agent.id || agent.name || "" }))
             .filter((agent) => agent.id),
         );
       }
-      if (groupRes.ok) {
-        setGroups(requireArray<GroupLite>(await groupRes.json(), "团队列表"));
+      if (groupRaw !== null) {
+        setGroups(requireArray<GroupLite>(groupRaw, "团队列表"));
       }
       setError(null);
     } catch (e) {
@@ -111,18 +113,11 @@ export default function ChannelsPage({
 
   async function assignAgent(channelId: string, agentId: string) {
     try {
-      const r = await fetch(
-        `${getBackendBaseURL()}/api/channels/${channelId}/assistant`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({ agent_id: agentId }),
-        },
-      );
-      if (!r.ok) {
-        const detail = await r.text();
-        throw new Error(detail || r.statusText);
-      }
+      await apiPost("/api/channels/{channel_id}/assistant", {
+        path: { channel_id: channelId },
+        body: { agent_id: agentId },
+        errorMessage: (failure) => failure.text || failure.statusText,
+      });
       toast.success(t.channels.toastAgentBound);
       setAssigningId(null);
       await loadAll();
@@ -133,18 +128,11 @@ export default function ChannelsPage({
 
   async function assignGroup(channelId: string, groupId: string) {
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/channels/${channelId}/assistant`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({ group_id: groupId }),
-        },
-      );
-      if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(detail || response.statusText);
-      }
+      await apiPost("/api/channels/{channel_id}/assistant", {
+        path: { channel_id: channelId },
+        body: { group_id: groupId },
+        errorMessage: (failure) => failure.text || failure.statusText,
+      });
       toast.success(t.channels.toastTeamBound);
       setAssigningId(null);
       await loadAll();
@@ -165,11 +153,10 @@ export default function ChannelsPage({
     )
       return;
     try {
-      const r = await fetch(
-        `${getBackendBaseURL()}/api/channels/${channelId}/assistant`,
-        { method: "DELETE", headers: authHeaders() },
-      );
-      if (!r.ok) throw new Error(r.statusText);
+      await apiFetch("delete", "/api/channels/{channel_id}/assistant", {
+        path: { channel_id: channelId },
+        errorMessage: (failure) => failure.statusText,
+      });
       toast.success(t.channels.toastAgentUnbound);
       await loadAll();
     } catch (e) {
@@ -182,15 +169,13 @@ export default function ChannelsPage({
   async function probeChannel(channelId: string) {
     setProbingId(channelId);
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/channels/${channelId}/diagnostics/probe`,
-        { method: "POST", headers: authHeaders() },
-      );
-      if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(detail || response.statusText);
-      }
-      const operations = (await response.json()) as ChannelRow["operations"];
+      const operations = (await apiPost(
+        "/api/channels/{channel_id}/diagnostics/probe",
+        {
+          path: { channel_id: channelId },
+          errorMessage: (failure) => failure.text || failure.statusText,
+        },
+      )) as ChannelRow["operations"];
       setRows((current) =>
         current.map((row) =>
           row.channel_id === channelId ? { ...row, operations } : row,

@@ -8,9 +8,11 @@ import { renderWithProviders } from "@/test/harness";
 import EvolutionSettingsPage from "./evolution-settings-page";
 
 const getStatusMock = vi.hoisted(() => vi.fn());
+const runTickMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/core/regeneration/api", () => ({
   getRegenerationStatus: getStatusMock,
+  runRegenerationTick: runTickMock,
 }));
 
 const status: RegenerationStatus = {
@@ -36,6 +38,8 @@ const status: RegenerationStatus = {
 describe("EvolutionSettingsPage", () => {
   beforeEach(() => {
     getStatusMock.mockReset();
+    runTickMock.mockReset();
+    runTickMock.mockResolvedValue({ ok: true, ran: true });
   });
 
   it("recovers from an initial loading failure", async () => {
@@ -68,5 +72,26 @@ describe("EvolutionSettingsPage", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("temporary failure"),
     );
     expect(screen.getByText("调度器状态")).toBeInTheDocument();
+  });
+
+  it("triggers a manual learning cycle and reloads status", async () => {
+    const user = userEvent.setup();
+    getStatusMock.mockResolvedValue({
+      ...status,
+      scheduler: {
+        ...status.scheduler,
+        learning_scope: { mode: "local_single_user" },
+      },
+    });
+    renderWithProviders(<EvolutionSettingsPage />, { locale: "zh-CN" });
+
+    expect(
+      await screen.findByText(/单机本地全轨迹自动学习/),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "立即运行学习周期" }),
+    );
+    await waitFor(() => expect(runTickMock).toHaveBeenCalledOnce());
+    expect(getStatusMock).toHaveBeenCalledTimes(2);
   });
 });

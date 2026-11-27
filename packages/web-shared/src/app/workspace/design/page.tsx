@@ -1,259 +1,556 @@
 "use client";
+import { type DesignCapabilities } from "@/core/design/capabilities";
+import { useIsMobile } from "@/hooks/use-mobile";
+
 import {
-  ChevronDownIcon,
-  EllipsisIcon,
-  PencilIcon,
-  PlusIcon,
-  WorkflowIcon,
-} from "lucide-react";
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { useActiveAgentId } from "@/core/agents/active";
+import { DEFAULT_PRIMARY_AGENT_ID } from "@/core/agents/persona-policy";
 import {
-  toast,
-} from "sonner";
+  CREATIVE_PROJECTS_CHANGED_EVENT,
+  creativeCanvasStorageKey,
+  readLocalCreativeProjects,
+  type LocalCreativeProject,
+} from "@/core/design/local-projects";
+import { embeddedDesignChatRoute } from "@/core/design/mode-bridge";
+import { useAuth } from "@/providers/AuthProvider";
+
 import {
-  Button,
-} from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-} from "@/components/ui/dropdown-menu";
-import {
-  Input,
-} from "@/components/ui/input";
-import {
-  cn,
-} from "@/lib/utils";
-import {
+  DESIGN_CANVAS_STORAGE_KEY,
   createDramaSeriesCanvas,
+  designStageBlockers,
+  listDesignWorkflowStages,
+  parseDesignCanvas,
+  type DesignCanvasClipboard,
+  type DesignCanvasDeletionPlan,
+  type DesignCanvasDocument,
 } from "./canvas-model";
-import type {
-  WorkspaceLayout,
-} from "./design-catalog";
-import {
-  workspaceHostOrigin,
-  presenceColor,
-} from "./design-types";
-import { ChatPanel, CreativeProjectSelector } from "./design-chat-panel";
-import { DesignHomeView } from "./design-home-view";
 import { AssetsView } from "./design-assets-view";
+import { useDesignCanvasActions } from "./design-canvas-actions";
 import { CanvasAssetsPanel } from "./design-canvas-assets-panel";
+import {
+  readInitialCanvasView,
+  useDesignCanvasHistory,
+  useDesignCanvasShortcuts,
+} from "./design-canvas-history";
+import { DesignCanvasOverlays } from "./design-canvas-overlays";
+import { ChatPanel } from "./design-canvas-panels";
+import {
+  DesignCanvasStage,
+  type CanvasViewState,
+  type NodeContextMenuState,
+} from "./design-canvas-stage";
+import { useDesignCanvasSync } from "./design-canvas-sync";
+import {
+  CANVAS_BACKGROUND_TONES,
+  CANVAS_VIEW_STORAGE_KEY,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  WORKSPACE_LAYOUT_STORAGE_KEY,
+  workspaceHostOrigin,
+  workspaceShellBase,
+  type CanvasPresenceMember,
+  type CanvasSyncState,
+  type EmbeddedSurface,
+  type PendingCanvasConflict,
+  type ToolMode,
+} from "./design-canvas-types";
+import { type DesignSection, type WorkspaceLayout } from "./design-catalog";
 import { ComfyUIView } from "./design-comfyui-view";
-import { DesignCanvasStage } from "./design-canvas-stage";
-import { useDesignCanvasState } from "./use-design-canvas-state";
-import { useDesignCanvasSync } from "./use-design-canvas-sync";
-import { useDesignCanvasActions } from "./use-design-canvas-actions";
-import { useDesignCanvasStage } from "./use-design-canvas-stage";
-import { useDesignCanvasEffects } from "./use-design-canvas-effects";
+import { CreativeProjectSelector, DesignHomeView } from "./design-home-view";
+import { DesignPageHeader, isWorkspaceLayout } from "./design-page-header";
 
 export default function DesignPage({
   embeddedProject,
 }: {
   embeddedProject?: { id: string; name?: string | null };
 } = {}) {
-  const base = useDesignCanvasState(embeddedProject);
-  const sync = useDesignCanvasSync(base);
-  const actions = useDesignCanvasActions(base, sync);
-  const stage = useDesignCanvasStage(base, sync, actions);
-  useDesignCanvasEffects(base, sync, actions, stage);
-
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+  const personaId = useActiveAgentId() ?? DEFAULT_PRIMARY_AGENT_ID;
+  const [creativeProjects, setCreativeProjects] = useState<
+    LocalCreativeProject[]
+  >(() => readLocalCreativeProjects(personaId));
+  useEffect(() => {
+    const refresh = () =>
+      setCreativeProjects(readLocalCreativeProjects(personaId));
+    refresh();
+    window.addEventListener(CREATIVE_PROJECTS_CHANGED_EVENT, refresh);
+    return () =>
+      window.removeEventListener(CREATIVE_PROJECTS_CHANGED_EVENT, refresh);
+  }, [personaId]);
+  // Standalone Design mode may be opened from a project task. Keep that
+  // project identity instead of discarding it simply because this page is not
+  // mounted inside the project workbench wrapper.
+  const projectId =
+    embeddedProject?.id || searchParams.get("project")?.trim() || null;
+  const projectName =
+    embeddedProject?.name?.trim() || searchParams.get("name")?.trim() || null;
+  const sourceThreadId = searchParams.get("thread")?.trim() || null;
+  const newTaskNonce = searchParams.get("new_task")?.trim() || null;
+  // The sidebar opens the canvas itself; task deep links keep their chat layout.
+  const canvasOnly = !sourceThreadId && !newTaskNonce && !embeddedProject;
+  const creativeProjectId = embeddedProject
+    ? null
+    : searchParams.get("creative_project")?.trim() || null;
+  const currentCreativeProject = creativeProjects.find(
+    (item) => item.id === creativeProjectId,
+  );
+  const canvasScopeName =
+    projectName || currentCreativeProject?.name || "个人工作区";
+  const canvasTaskId = newTaskNonce || sourceThreadId;
+  const canvasProjectId = canvasTaskId ? null : projectId;
+  const storageKey = projectId
+    ? `${DESIGN_CANVAS_STORAGE_KEY}:project:${projectId}${canvasTaskId ? `:task:${encodeURIComponent(canvasTaskId)}` : ""}`
+    : creativeCanvasStorageKey(
+        DESIGN_CANVAS_STORAGE_KEY,
+        personaId,
+        creativeProjectId,
+        newTaskNonce || sourceThreadId,
+      );
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasFileInputRef = useRef<HTMLInputElement>(null);
+  const [section, setSection] = useState<DesignSection>(
+    canvasOnly || projectId || creativeProjectId ? "canvas" : "home",
+  );
+  const [layout, setLayout] = useState<WorkspaceLayout>(() => {
+    if (canvasOnly) return "canvas";
+    if (sourceThreadId || newTaskNonce) return "chat";
+    if (embeddedProject) return "canvas";
+    if (typeof window === "undefined") return "chat-left";
+    const saved = window.localStorage.getItem(WORKSPACE_LAYOUT_STORAGE_KEY);
+    return saved && isWorkspaceLayout(saved) ? saved : "chat-left";
+  });
+  const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
+  const [stagePlanOpen, setStagePlanOpen] = useState(false);
+  const isMobile = useIsMobile();
+  const [mobileView, setMobileView] = useState<"chat" | "canvas">("canvas");
+  const displayLayout = isMobile ? mobileView : layout;
+  const activeDesignSection =
+    section === "canvas" && displayLayout === "chat" ? "home" : section;
+  useEffect(() => {
+    window.parent.postMessage(
+      {
+        type: "echo:design-view",
+        canvasVisible: section === "canvas" && displayLayout !== "chat",
+      },
+      workspaceHostOrigin(),
+    );
+  }, [section, displayLayout]);
+  useEffect(() => {
+    if (!canvasOnly) return;
+    setSection("canvas");
+    setLayout("canvas");
+    setMobileView("canvas");
+  }, [canvasOnly]);
+  const handleCreativeProjectChange = useCallback(
+    (nextProjectId: string | null) => {
+      const next = new URLSearchParams(searchParams);
+      next.delete("project");
+      next.delete("name");
+      next.delete("workspace_path");
+      if (nextProjectId) {
+        next.set("creative_project", nextProjectId);
+      } else {
+        next.delete("creative_project");
+      }
+      setSection("canvas");
+      const query = next.toString();
+      void navigate(`/workspace/design${query ? `?${query}` : ""}`);
+    },
+    [navigate, searchParams],
+  );
+  useEffect(() => {
+    if (embeddedProject) return;
+    if (!searchParams.has("workspace_path")) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("workspace_path");
+    const query = next.toString();
+    void navigate(`/workspace/design${query ? `?${query}` : ""}`, {
+      replace: true,
+    });
+  }, [embeddedProject, navigate, searchParams]);
+  useEffect(() => {
+    if (creativeProjectId && !currentCreativeProject) {
+      handleCreativeProjectChange(null);
+    }
+  }, [creativeProjectId, currentCreativeProject, handleCreativeProjectChange]);
   const {
-    activeDesignSection,
-    assetsOpen,
-    beginCanvasTransaction,
-    canvasOnly,
-    canvasScopeName,
-    canvasSyncState,
-    creativeProjectId,
-    creativeProjects,
-    designThreadId,
-    displayLayout,
     document,
-    embeddedChatUrl,
-    embeddedSurface,
-    endCanvasTransaction,
-    handleCreativeProjectChange,
-    handleDesignFrameWindowChange,
-    isMobile,
-    layout,
-    mobileView,
-    newTaskNonce,
-    pendingCanvasConflict,
-    personaId,
-    presenceMembers,
-    projectDetailsOpen,
-    projectId,
-    projectName,
-    section,
-    setActiveDesignCapabilities,
-    setAssetsOpen,
-    setDocument,
     setDocumentState,
-    setEmbeddedChatUrl,
+    setDocument,
+    undoHistoryRef,
+    redoHistoryRef,
+    setHistoryVersion,
+    activeStorageKeyRef,
+    localCanvasWriter,
+    documentRef,
+    undoCanvas,
+    redoCanvas,
+    beginCanvasTransaction,
+    endCanvasTransaction,
+  } = useDesignCanvasHistory({
+    storageKey,
+    canvasScopeName,
+    setSection,
     setLayout,
     setMobileView,
-    setProjectDetailsOpen,
-    setSection,
-    setSelectedId,
-    setSelectedIds,
-  } = base;
-  const {
-    presenceDisplayName,
-    resolveCanvasConflict,
-  } = sync;
-  const {
-    addNode,
-    canvasAgentContext,
-    placeOrLocateArtifact,
-    runCanvas,
-    uploadHomeFiles,
-  } = actions;
-  const canvasSurface = (
-    <DesignCanvasStage base={base} sync={sync} actions={actions} stage={stage} />
+  });
+  const serverRevisionRef = useRef(0);
+  const serverReadyRef = useRef(false);
+  const activeServerProjectRef = useRef<string | null>(projectId);
+  const lastSyncedDocumentRef = useRef("");
+  const serverSaveChainRef = useRef(Promise.resolve());
+  const canvasChannelRef = useRef<BroadcastChannel | null>(null);
+  const presenceClientIdRef = useRef(
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `canvas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
   );
+  const presencePointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [presenceMembers, setPresenceMembers] = useState<
+    CanvasPresenceMember[]
+  >([]);
+  const [canvasSyncState, setCanvasSyncState] = useState<CanvasSyncState>(
+    projectId ? "loading" : "local",
+  );
+  const [pendingCanvasConflict, setPendingCanvasConflict] =
+    useState<PendingCanvasConflict | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectionRect, setSelectionRect] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [connectionSourceId, setConnectionSourceId] = useState<string | null>(
+    null,
+  );
+  const [connectionPointer, setConnectionPointer] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [canvasClipboard, setCanvasClipboard] =
+    useState<DesignCanvasClipboard | null>(null);
+  const canvasPasteCountRef = useRef(0);
+  const [nodeContextMenu, setNodeContextMenu] =
+    useState<NodeContextMenuState | null>(null);
+  const [pendingLargeDelete, setPendingLargeDelete] = useState<{
+    plan: DesignCanvasDeletionPlan;
+    snapshot: string;
+  } | null>(null);
+  const [renameNode, setRenameNode] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
+  const [tagNode, setTagNode] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
+  const [assetAction, setAssetAction] = useState<"library" | "project" | null>(
+    null,
+  );
+  const [toolMode, setToolMode] = useState<ToolMode>("select");
+  const [toolModeOpen, setToolModeOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpDialog, setHelpDialog] = useState<"tutorial" | "shortcuts" | null>(
+    null,
+  );
+  const [feedbackDialog, setFeedbackDialog] = useState<
+    "feedback" | "wish" | null
+  >(null);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackSaving, setFeedbackSaving] = useState(false);
+  const [spacePanning, setSpacePanning] = useState(false);
+  const [zoom, setZoom] = useState(0.83);
+  const [pan, setPan] = useState({ x: 80, y: 80 });
+  const [canvasView, setCanvasView] = useState<CanvasViewState>(
+    readInitialCanvasView,
+  );
+  const [canvasSettingsOpen, setCanvasSettingsOpen] = useState(false);
+  const [tidyOpen, setTidyOpen] = useState(false);
+  const [tidyGroup, setTidyGroup] = useState<"category" | "layout" | null>(
+    null,
+  );
+  const [tidySnapshot, setTidySnapshot] = useState<DesignCanvasDocument | null>(
+    null,
+  );
+  const [addOpen, setAddOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [stickerMode, setStickerMode] = useState<"follow" | "free">("follow");
+  const [clearStickersConfirmOpen, setClearStickersConfirmOpen] =
+    useState(false);
+  const [addNodePosition, setAddNodePosition] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [assetsOpen, setAssetsOpen] = useState(false);
+  const [embeddedSurface, setEmbeddedSurface] = useState<EmbeddedSurface>(null);
+  const [comfyNative, setComfyNative] = useState(false);
+  const [activeDesignCapabilities, setActiveDesignCapabilities] =
+    useState<DesignCapabilities>();
+  const [designThreadId, setDesignThreadId] = useState<string | null>(
+    sourceThreadId,
+  );
+  const designChatWindowRef = useRef<Window | null>(null);
+  const handleDesignFrameWindowChange = useCallback(
+    (frameWindow: Window | null) => {
+      designChatWindowRef.current = frameWindow;
+    },
+    [],
+  );
+  const [embeddedChatUrl, setEmbeddedChatUrl] = useState<string | null>(() => {
+    if (!sourceThreadId || typeof window === "undefined") return null;
+    const route = embeddedDesignChatRoute({
+      threadId: sourceThreadId,
+      projectId,
+      creativeProjectId,
+      creationSpace: personaId,
+      parentOrigin: window.location.origin,
+    });
+    return `${workspaceShellBase()}#${route}`;
+  });
+  const handledNewTaskNonceRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!newTaskNonce || handledNewTaskNonceRef.current === newTaskNonce)
+      return;
+    handledNewTaskNonceRef.current = newTaskNonce;
+    setDesignThreadId(null);
+    designChatWindowRef.current = null;
+    setEmbeddedChatUrl(null);
+    setEmbeddedSurface(null);
+    setSection("home");
+    setLayout("chat");
+    setMobileView("chat");
+  }, [layout, newTaskNonce]);
+  useEffect(() => {
+    if (!sourceThreadId) return;
+    const route = embeddedDesignChatRoute({
+      threadId: sourceThreadId,
+      projectId,
+      creativeProjectId,
+      creationSpace: personaId,
+      parentOrigin: window.location.origin,
+    });
+    setDesignThreadId(sourceThreadId);
+    setEmbeddedChatUrl(`${workspaceShellBase()}#${route}`);
+    setSection("canvas");
+    const saved = parseDesignCanvas(window.localStorage.getItem(storageKey));
+    setLayout(
+      window.localStorage.getItem(storageKey) && saved.nodes.length
+        ? "chat-left"
+        : "chat",
+    );
+  }, [creativeProjectId, personaId, projectId, sourceThreadId, storageKey]);
+  useEffect(() => {
+    window.localStorage.setItem(
+      CANVAS_VIEW_STORAGE_KEY,
+      JSON.stringify(canvasView),
+    );
+  }, [canvasView]);
+  useEffect(() => {
+    if (!embeddedProject)
+      window.localStorage.setItem(WORKSPACE_LAYOUT_STORAGE_KEY, layout);
+  }, [embeddedProject, layout]);
+  useEffect(() => {
+    if (document.mode !== "workflow") {
+      setConnectionSourceId(null);
+      setConnectionPointer(null);
+    }
+  }, [document.mode]);
+  useDesignCanvasShortcuts({
+    undoCanvas,
+    redoCanvas,
+    setConnectionSourceId,
+    setConnectionPointer,
+    setSelectionRect,
+    setSpacePanning,
+    setToolMode,
+  });
 
-  const designMenuTitle = activeDesignSection === "home" ? "创作空间" : document.title || "未命名作品";
+  const presenceDisplayName =
+    user?.username?.trim() || user?.actor_id?.trim() || "本地成员";
+
+  const { resolveCanvasConflict } = useDesignCanvasSync({
+    projectId,
+    canvasProjectId,
+    creativeProjectId,
+    personaId,
+    canvasScopeName,
+    storageKey,
+    section,
+    searchParams,
+    document,
+    setDocumentState,
+    setDocument,
+    documentRef,
+    localCanvasWriter,
+    activeStorageKeyRef,
+    undoHistoryRef,
+    redoHistoryRef,
+    setHistoryVersion,
+    serverRevisionRef,
+    serverReadyRef,
+    activeServerProjectRef,
+    lastSyncedDocumentRef,
+    serverSaveChainRef,
+    canvasChannelRef,
+    presenceClientIdRef,
+    presencePointerRef,
+    presenceDisplayName,
+    setPresenceMembers,
+    setCanvasSyncState,
+    pendingCanvasConflict,
+    setPendingCanvasConflict,
+    selectedId,
+    setSelectedId,
+    selectedIds,
+    setSelectedIds,
+    setCanvasClipboard,
+    setEmbeddedSurface,
+    designThreadId,
+    setDesignThreadId,
+    designChatWindowRef,
+  });
+
+  const selectedNode = document.nodes.find((node) => node.id === selectedId);
+  const actions = useDesignCanvasActions({
+    projectId,
+    creativeProjectId,
+    personaId,
+    embeddedProject,
+    stageRef,
+    document,
+    setDocumentState,
+    setDocument,
+    layout,
+    setLayout,
+    setSection,
+    canvasSyncState,
+    serverRevisionRef,
+    presencePointerRef,
+    selectedId,
+    setSelectedId,
+    selectedIds,
+    setSelectedIds,
+    selectedNode,
+    setSelectionRect,
+    connectionSourceId,
+    setConnectionSourceId,
+    setConnectionPointer,
+    canvasClipboard,
+    setCanvasClipboard,
+    canvasPasteCountRef,
+    nodeContextMenu,
+    setNodeContextMenu,
+    setPendingLargeDelete,
+    setAssetAction,
+    toolMode,
+    toolModeOpen,
+    setToolModeOpen,
+    helpOpen,
+    setHelpOpen,
+    feedbackDialog,
+    setFeedbackDialog,
+    feedbackText,
+    setFeedbackText,
+    setFeedbackSaving,
+    spacePanning,
+    zoom,
+    setZoom,
+    pan,
+    setPan,
+    setTidyOpen,
+    setTidySnapshot,
+    addOpen,
+    setAddOpen,
+    setStickerOpen,
+    stickerMode,
+    addNodePosition,
+    setAddNodePosition,
+    activeDesignCapabilities,
+    designThreadId,
+    setEmbeddedChatUrl,
+  });
+
+  const canvasTone =
+    CANVAS_BACKGROUND_TONES.find((tone) => tone.id === canvasView.tone) ??
+    CANVAS_BACKGROUND_TONES[0]!;
+  const minimapBounds = useMemo(() => {
+    if (!document.nodes.length) return null;
+    const minX = Math.min(...document.nodes.map((node) => node.x));
+    const minY = Math.min(...document.nodes.map((node) => node.y));
+    const maxX = Math.max(
+      ...document.nodes.map((node) => node.x + (node.width ?? NODE_WIDTH)),
+    );
+    const maxY = Math.max(
+      ...document.nodes.map((node) => node.y + (node.height ?? NODE_HEIGHT)),
+    );
+    return {
+      minX,
+      minY,
+      width: Math.max(1, maxX - minX),
+      height: Math.max(1, maxY - minY),
+    };
+  }, [document.nodes]);
+  const workflowStages = useMemo(
+    () => listDesignWorkflowStages(document),
+    [document],
+  );
+  const completedWorkflowStages = workflowStages.filter(
+    (stage) => stage.status === "approved" || stage.status === "skipped",
+  ).length;
+  const selectedStageBlockers = selectedNode?.stage
+    ? designStageBlockers(document, selectedNode.id)
+    : [];
+
+  const designMenuTitle =
+    activeDesignSection === "home"
+      ? "创作空间"
+      : document.title || "未命名作品";
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      <header data-testid="design-header" className="flex h-11 shrink-0 items-center gap-1 border-b border-border-subtle bg-background px-2.5">
-        <h1 className="sr-only">设计画布</h1>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" aria-label={`作品菜单：${designMenuTitle}`} className="flex h-9 min-w-0 max-w-72 items-center gap-1.5 rounded-md px-2 text-[13px] font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <span className="truncate">{designMenuTitle}</span>
-                <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
-              <DropdownMenuLabel className="truncate text-xs text-muted-foreground">{canvasScopeName}</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => setProjectDetailsOpen(true)}><PencilIcon />作品设置</DropdownMenuItem>
-              {!canvasOnly && <DropdownMenuItem onSelect={() => setSection("home")}><PlusIcon />返回创作首页</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {projectId ? (
-            <span
-              className={cn(
-                "hidden text-micro text-muted-foreground xl:inline",
-                canvasSyncState === "conflict" && "text-warning",
-                canvasSyncState === "error" && "text-breach",
-              )}
-            >
-              {canvasSyncState === "loading"
-                ? "正在载入"
-                : canvasSyncState === "saving"
-                  ? "正在保存"
-                  : canvasSyncState === "saved"
-                    ? "已同步"
-                    : canvasSyncState === "conflict"
-                      ? "版本冲突"
-                      : canvasSyncState === "error"
-                        ? "仅本地保存"
-                        : "本地画布"}
-            </span>
-          ) : null}
-          {projectId ? (
-            <div
-              className="hidden items-center -space-x-1.5 sm:flex"
-              title={`${presenceMembers.length + 1} 位成员在线`}
-            >
-              <span className="grid size-6 place-items-center rounded-full border-2 border-background bg-foreground text-micro font-semibold text-background">
-                {presenceDisplayName.slice(0, 1).toUpperCase()}
-              </span>
-              {presenceMembers.slice(0, 3).map((member) => (
-                <span
-                  key={member.id}
-                  className="grid size-6 place-items-center rounded-full border-2 border-background text-micro font-semibold text-background"
-                  style={{ backgroundColor: presenceColor(member) }}
-                  title={`${member.display_name} · ${member.section === "canvas" ? "画布" : member.section}`}
-                >
-                  {member.display_name.slice(0, 1).toUpperCase()}
-                </span>
-              ))}
-              {presenceMembers.length > 3 ? (
-                <span className="grid size-6 place-items-center rounded-full border-2 border-background bg-muted text-micro font-medium text-muted-foreground">
-                  +{presenceMembers.length - 3}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          {pendingCanvasConflict ? (
-            <span className="hidden items-center gap-1 xl:flex">
-              <button
-                type="button"
-                onClick={() => resolveCanvasConflict("merge")}
-                className="rounded-md bg-primary px-2 py-1 text-micro font-medium text-primary-foreground transition hover:bg-primary/90"
-                title={`本地优先合并 ${pendingCanvasConflict.conflicts.length} 处冲突`}
-              >
-                合并保存
-              </button>
-              <button
-                type="button"
-                onClick={() => resolveCanvasConflict("remote")}
-                className="rounded-md px-2 py-1 text-micro text-muted-foreground transition hover:bg-muted"
-              >
-                载入新版
-              </button>
-            </span>
-          ) : null}
-        </div>
-        {!canvasOnly && <nav aria-label="设计导航" className="flex h-full shrink-0 items-center gap-1 text-[13px]">
-          {([["canvas", "画布"], ["assets", "资产"]] as const).map(([id, label]) => (
-            <button key={id} type="button" aria-current={activeDesignSection === id ? "page" : undefined}
-              onClick={() => { setSection(id); if (id === "canvas" && displayLayout === "chat") { setLayout("canvas"); setMobileView("canvas"); } }}
-              className={cn("relative h-full px-2.5 text-muted-foreground", activeDesignSection === id && "font-medium text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-foreground")}
-            >{label}</button>
-          ))}
-        </nav>}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label="更多设计选项"><EllipsisIcon className="size-4" /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            {!canvasOnly && <DropdownMenuItem onSelect={() => setSection("comfyui")}><WorkflowIcon />高级工作流</DropdownMenuItem>}
-            {section === "canvas" && <>
-              {!canvasOnly && <DropdownMenuSeparator />}
-              <DropdownMenuLabel>工作区布局</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={displayLayout} onValueChange={(value) => { setLayout(value as WorkspaceLayout); if (value === "canvas" || value === "chat") setMobileView(value); }}>
-                {([
-                  ["split", "画布 + 个人工作台"], ["chat-left", "工作台在左"],
-                  ["chat", "仅个人工作台"], ["canvas", "仅画布"],
-                ] as const).filter(([id]) => !isMobile || id === "chat" || id === "canvas").map(([id, label]) => (
-                  <DropdownMenuRadioItem key={id} value={id}>{label}</DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </>}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </header>
-      <Dialog open={projectDetailsOpen} onOpenChange={setProjectDetailsOpen}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader><DialogTitle>作品设置</DialogTitle></DialogHeader>
-          <label className="space-y-2 text-sm">作品名称
-            <Input value={document.title} aria-label="画布名称" onFocus={beginCanvasTransaction} onBlur={endCanvasTransaction}
-              onChange={(event) => setDocumentState((current) => ({ ...current, title: event.target.value }))} />
-          </label>
-          <div className="space-y-1 text-sm">
-            <span>所属空间</span>
-            {projectId ? <p className="py-2 text-muted-foreground">{projectName || "当前项目"}</p> :
-              <CreativeProjectSelector personaId={personaId} projects={creativeProjects} currentProjectId={creativeProjectId}
-                onSelect={(id) => { setProjectDetailsOpen(false); handleCreativeProjectChange(id); }} />}
-          </div>
-          <DialogFooter><Button onClick={() => setProjectDetailsOpen(false)}>完成</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DesignPageHeader
+        designMenuTitle={designMenuTitle}
+        canvasScopeName={canvasScopeName}
+        canvasOnly={canvasOnly}
+        projectId={projectId}
+        projectName={projectName}
+        personaId={personaId}
+        creativeProjects={creativeProjects}
+        creativeProjectId={creativeProjectId}
+        handleCreativeProjectChange={handleCreativeProjectChange}
+        canvasSyncState={canvasSyncState}
+        presenceDisplayName={presenceDisplayName}
+        presenceMembers={presenceMembers}
+        pendingCanvasConflict={pendingCanvasConflict}
+        resolveCanvasConflict={resolveCanvasConflict}
+        section={section}
+        setSection={setSection}
+        activeDesignSection={activeDesignSection}
+        displayLayout={displayLayout}
+        setLayout={setLayout}
+        setMobileView={setMobileView}
+        isMobile={isMobile}
+        projectDetailsOpen={projectDetailsOpen}
+        setProjectDetailsOpen={setProjectDetailsOpen}
+        documentTitle={document.title}
+        setDocumentState={setDocumentState}
+        beginCanvasTransaction={beginCanvasTransaction}
+        endCanvasTransaction={endCanvasTransaction}
+      />
       {section === "canvas" && isMobile && (
         <div
           className="flex shrink-0 gap-2 border-b bg-background p-2"
@@ -287,13 +584,17 @@ export default function DesignPage({
             key={newTaskNonce || "current-design-task"}
             threadId={designThreadId ?? undefined}
             onStart={async (prompt, capabilities, files) => {
-              const artifacts = files?.length ? await uploadHomeFiles(files) : [];
+              const artifacts = files?.length
+                ? await actions.uploadHomeFiles(files)
+                : [];
               if (files?.length && !artifacts?.length) return;
-              const attachmentNote = artifacts?.length ? `\n\n参考附件：${artifacts.map((item) => item.url).join("\n")}` : "";
+              const attachmentNote = artifacts?.length
+                ? `\n\n参考附件：${artifacts.map((item) => item.url).join("\n")}`
+                : "";
               setActiveDesignCapabilities(capabilities);
-              addNode("brief", "创作需求", prompt);
+              actions.addNode("brief", "创作需求", prompt);
               setSection("canvas");
-              runCanvas(`${prompt}${attachmentNote}`, capabilities);
+              actions.runCanvas(`${prompt}${attachmentNote}`, capabilities);
             }}
             onUseTemplate={() => {
               const template = createDramaSeriesCanvas();
@@ -312,7 +613,7 @@ export default function DesignPage({
             personaId={personaId}
             projectId={projectId}
             onUseArtifact={(artifact) => {
-              placeOrLocateArtifact(artifact);
+              actions.placeOrLocateArtifact(artifact);
               setSection("canvas");
             }}
           />
@@ -320,7 +621,7 @@ export default function DesignPage({
         {section === "comfyui" ? (
           <ComfyUIView
             onUse={(id, title) => {
-              addNode(
+              actions.addNode(
                 "comfyui",
                 title,
                 "连接本机 ComfyUI，运行节点式生成工作流",
@@ -336,10 +637,10 @@ export default function DesignPage({
             {displayLayout === "chat-left" || displayLayout === "chat" ? (
               <ChatPanel
                 chatUrl={embeddedChatUrl}
-                canvasContext={canvasAgentContext}
+                canvasContext={actions.canvasAgentContext}
                 bridgeTargetOrigin={workspaceHostOrigin()}
                 onFrameWindowChange={handleDesignFrameWindowChange}
-                onRun={runCanvas}
+                onRun={actions.runCanvas}
                 onNew={() => setEmbeddedChatUrl(null)}
                 onClose={() => {
                   setLayout("canvas");
@@ -350,7 +651,140 @@ export default function DesignPage({
                 fullWidth={displayLayout === "chat"}
               />
             ) : null}
-            {displayLayout !== "chat" ? canvasSurface : null}
+            {displayLayout !== "chat" ? (
+              <DesignCanvasStage
+                stageRef={stageRef}
+                canvasFileInputRef={canvasFileInputRef}
+                presencePointerRef={presencePointerRef}
+                projectId={projectId}
+                document={document}
+                setDocument={setDocument}
+                workflowStages={workflowStages}
+                completedWorkflowStages={completedWorkflowStages}
+                stagePlanOpen={stagePlanOpen}
+                setStagePlanOpen={setStagePlanOpen}
+                selectedId={selectedId}
+                setSelectedId={setSelectedId}
+                selectedIds={selectedIds}
+                setSelectedIds={setSelectedIds}
+                selectedNode={selectedNode}
+                selectionRect={selectionRect}
+                connectionSourceId={connectionSourceId}
+                connectionPointer={connectionPointer}
+                presenceMembers={presenceMembers}
+                nodeContextMenu={nodeContextMenu}
+                setNodeContextMenu={setNodeContextMenu}
+                canvasClipboard={canvasClipboard}
+                canUndo={undoHistoryRef.current.length > 0}
+                canRedo={redoHistoryRef.current.length > 0}
+                undoCanvas={undoCanvas}
+                redoCanvas={redoCanvas}
+                pasteSelection={actions.pasteSelection}
+                duplicateSelection={actions.duplicateSelection}
+                groupSelection={actions.groupSelection}
+                ungroupSelection={actions.ungroupSelection}
+                removeSelected={actions.removeSelected}
+                selectNode={actions.selectNode}
+                moveCanvasNode={actions.moveCanvasNode}
+                patchNode={actions.patchNode}
+                beginCanvasTransaction={beginCanvasTransaction}
+                endCanvasTransaction={endCanvasTransaction}
+                startConnection={actions.startConnection}
+                completeConnection={actions.completeConnection}
+                uploadHomeFiles={actions.uploadHomeFiles}
+                downloadNodeAsset={actions.downloadNodeAsset}
+                copyNodeAssetReference={actions.copyNodeAssetReference}
+                saveNodeToLibrary={actions.saveNodeToLibrary}
+                saveNodeToProject={actions.saveNodeToProject}
+                revealNodeAsset={actions.revealNodeAsset}
+                addNodeAssetToChat={actions.addNodeAssetToChat}
+                assetAction={assetAction}
+                toolMode={toolMode}
+                spacePanning={spacePanning}
+                zoom={zoom}
+                setZoom={setZoom}
+                pan={pan}
+                canvasView={canvasView}
+                setCanvasView={setCanvasView}
+                canvasTone={canvasTone}
+                minimapBounds={minimapBounds}
+                fitCanvas={actions.fitCanvas}
+                tidyOpen={tidyOpen}
+                setTidyOpen={setTidyOpen}
+                tidyGroup={tidyGroup}
+                setTidyGroup={setTidyGroup}
+                tidySnapshot={tidySnapshot}
+                setTidySnapshot={setTidySnapshot}
+                applyTidy={actions.applyTidy}
+                canvasSettingsOpen={canvasSettingsOpen}
+                setCanvasSettingsOpen={setCanvasSettingsOpen}
+                setAddNodePosition={setAddNodePosition}
+                setAddOpen={setAddOpen}
+                setStickerOpen={setStickerOpen}
+                setRenameNode={setRenameNode}
+                setTagNode={setTagNode}
+                handleStagePointerDown={actions.handleStagePointerDown}
+                handleStagePointerMove={actions.handleStagePointerMove}
+                handleWheel={actions.handleWheel}
+              >
+                <DesignCanvasOverlays
+                  stageRef={stageRef}
+                  projectId={projectId}
+                  document={document}
+                  setDocument={setDocument}
+                  selectedNode={selectedNode}
+                  selectedStageBlockers={selectedStageBlockers}
+                  setSelectedId={setSelectedId}
+                  setSelectedIds={setSelectedIds}
+                  patchNode={actions.patchNode}
+                  beginCanvasTransaction={beginCanvasTransaction}
+                  endCanvasTransaction={endCanvasTransaction}
+                  addNode={actions.addNode}
+                  addSticker={actions.addSticker}
+                  removeSelected={actions.removeSelected}
+                  applyDeletion={actions.applyDeletion}
+                  runCanvas={actions.runCanvas}
+                  submitDesignFeedback={actions.submitDesignFeedback}
+                  pan={pan}
+                  zoom={zoom}
+                  toolMode={toolMode}
+                  setToolMode={setToolMode}
+                  toolModeOpen={toolModeOpen}
+                  setToolModeOpen={setToolModeOpen}
+                  assetsOpen={assetsOpen}
+                  setAssetsOpen={setAssetsOpen}
+                  helpOpen={helpOpen}
+                  setHelpOpen={setHelpOpen}
+                  helpDialog={helpDialog}
+                  setHelpDialog={setHelpDialog}
+                  feedbackDialog={feedbackDialog}
+                  setFeedbackDialog={setFeedbackDialog}
+                  feedbackText={feedbackText}
+                  setFeedbackText={setFeedbackText}
+                  feedbackSaving={feedbackSaving}
+                  stickerOpen={stickerOpen}
+                  setStickerOpen={setStickerOpen}
+                  stickerMode={stickerMode}
+                  setStickerMode={setStickerMode}
+                  clearStickersConfirmOpen={clearStickersConfirmOpen}
+                  setClearStickersConfirmOpen={setClearStickersConfirmOpen}
+                  addOpen={addOpen}
+                  setAddOpen={setAddOpen}
+                  addNodePosition={addNodePosition}
+                  setAddNodePosition={setAddNodePosition}
+                  renameNode={renameNode}
+                  setRenameNode={setRenameNode}
+                  tagNode={tagNode}
+                  setTagNode={setTagNode}
+                  pendingLargeDelete={pendingLargeDelete}
+                  setPendingLargeDelete={setPendingLargeDelete}
+                  embeddedSurface={embeddedSurface}
+                  setEmbeddedSurface={setEmbeddedSurface}
+                  comfyNative={comfyNative}
+                  setComfyNative={setComfyNative}
+                />
+              </DesignCanvasStage>
+            ) : null}
             {displayLayout !== "chat" && assetsOpen ? (
               <div className="absolute inset-0 z-30 bg-background md:contents">
                 <CanvasAssetsPanel
@@ -358,17 +792,17 @@ export default function DesignPage({
                   projectId={projectId}
                   document={document}
                   onClose={() => setAssetsOpen(false)}
-                  onPick={placeOrLocateArtifact}
+                  onPick={actions.placeOrLocateArtifact}
                 />
               </div>
             ) : null}
             {displayLayout === "split" ? (
               <ChatPanel
                 chatUrl={embeddedChatUrl}
-                canvasContext={canvasAgentContext}
+                canvasContext={actions.canvasAgentContext}
                 bridgeTargetOrigin={workspaceHostOrigin()}
                 onFrameWindowChange={handleDesignFrameWindowChange}
-                onRun={runCanvas}
+                onRun={actions.runCanvas}
                 onNew={() => setEmbeddedChatUrl(null)}
                 onClose={() => {
                   setLayout("canvas");

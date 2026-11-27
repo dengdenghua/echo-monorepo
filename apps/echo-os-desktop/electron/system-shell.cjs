@@ -305,11 +305,23 @@ async function launchApplicationById(appId, options = {}) {
 }
 
 /** 注册 IPC:渲染进程经 window.echo.apps.* 调用。 */
-function registerSystemShellIpc(ipcMain) {
-  ipcMain.handle("apps:list", async () => listApplications());
-  ipcMain.handle("apps:launch", async (_e, appId) =>
-    launchApplicationById(appId),
-  );
+function registerSystemShellIpc(ipcMain, options = {}) {
+  const guard = (event, channel) => {
+    if (
+      typeof options.isTrustedSender === "function" &&
+      !options.isTrustedSender(event)
+    ) {
+      throw new Error(`[echo] IPC ${channel} rejected: untrusted sender`);
+    }
+  };
+  ipcMain.handle("apps:list", async (event) => {
+    guard(event, "apps:list");
+    return listApplications();
+  });
+  ipcMain.handle("apps:launch", async (event, appId) => {
+    guard(event, "apps:launch");
+    return launchApplicationById(appId);
+  });
 }
 
 module.exports = {

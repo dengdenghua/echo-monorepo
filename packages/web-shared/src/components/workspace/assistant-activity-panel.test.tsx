@@ -496,4 +496,44 @@ describe("AssistantActivityPanel", () => {
     ).toHaveAttribute("dateTime", "2026-10-05T09:40:00.000Z");
     expect(screen.getByText("Review the change")).toBeInTheDocument();
   });
+
+  it("formats raw engine error codes into friendly copy", () => {
+    vi.mocked(useAssistantActivity).mockReturnValue(
+      result({
+        data: {
+          schema: "echo.assistant_activity.v1",
+          items: [
+            item({
+              id: "err-gemini",
+              title: "你好",
+              status: "failed",
+              state: "attention",
+              reason: "gemini_engine_error",
+            }),
+            item({
+              id: "err-buddy",
+              title: "任务2",
+              status: "failed",
+              state: "attention",
+              reason: "codebuddy_engine_error",
+            }),
+          ],
+          summary: { working: 0, attention: 2, completed: 0 },
+          has_more: false,
+        },
+      }),
+    );
+    renderWithProviders(
+      <AssistantActivityPanel open onOpenChange={vi.fn()} />,
+      { locale: "zh-CN" },
+    );
+    expect(screen.queryByText("gemini_engine_error")).not.toBeInTheDocument();
+    expect(screen.queryByText("codebuddy_engine_error")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("执行引擎调用失败，请检查模型连接后重试。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("CodeBuddy 引擎执行失败，请检查授权或积分余额。"),
+    ).toBeInTheDocument();
+  });
 });

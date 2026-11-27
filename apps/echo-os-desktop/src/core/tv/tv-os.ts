@@ -150,7 +150,9 @@ export type TVAction =
   | { type: "remote.agent_prompt"; text: string }
   | { type: "hardware.volume_delta"; delta: number }
   | { type: "hardware.brightness_delta"; delta: number }
-  | { type: "hardware.cec"; action: "power_on" | "standby" | "active_source" | "volume_up" | "volume_down" | "mute" };
+  | { type: "hardware.cec"; action: "power_on" | "standby" | "active_source" | "volume_up" | "volume_down" | "mute" }
+  | { type: "picture.preset"; presetId: "standard" | "cinema" }
+  | { type: "navigate.desktop" };
 
 export async function fetchTVOSState(signal?: AbortSignal): Promise<TVOSState> {
   return tvRequest<TVOSState>("/api/appliance/tv-os/state", "GET", undefined, signal);
@@ -559,6 +561,14 @@ export function parseTVVoiceCommand(
     return { type: "profile.switch", profileId: "owner" };
   }
 
+  // Picture presets
+  if (/(?:切换(?:到)?|开启|打开|进入|使用)?(?:影院画质|电影画质)/.test(stripped)) {
+    return { type: "picture.preset", presetId: "cinema" };
+  }
+  if (/(?:切换(?:到)?|开启|打开|恢复|使用)?(?:标准画质|正常画质|默认画质)/.test(stripped)) {
+    return { type: "picture.preset", presetId: "standard" };
+  }
+
   // Smart-home scenes
   if (/(进入|打开|开启|切换(?:到)?)(?:观影模式|电影模式|影院模式|影院氛围|拉窗帘关灯)/.test(stripped)) {
     return { type: "scene.trigger", sceneId: "cinema" };
@@ -596,6 +606,9 @@ export function parseTVVoiceCommand(
   }
 
   // Navigation
+  if (/^(?:回|回到|返回|切回|切换到|打开|进入)?(?:我的)?(?:工作桌面|电脑桌面|工作台桌面|桌面(?:模式)?)$/.test(stripped)) {
+    return { type: "navigate.desktop" };
+  }
   if (/^(?:回|返回|打开)?(?:娱乐模式)?(?:首页|主页)$/.test(stripped)) {
     return { type: "navigate.section", section: "home" };
   }
@@ -668,6 +681,8 @@ const ALLOWED_ACTION_TYPES = new Set<string>([
   "hardware.volume_delta",
   "hardware.brightness_delta",
   "hardware.cec",
+  "picture.preset",
+  "navigate.desktop",
 ]);
 
 export function validateTVActionObject(candidate: unknown): TVAction | null {
@@ -774,6 +789,10 @@ export function formatTVActionLabel(action: TVAction): string {
       return action.delta >= 0 ? "提高屏幕亮度" : "降低屏幕亮度";
     case "hardware.cec":
       return action.action === "standby" ? "电视待机 (CEC)" : "电视电源/信号控制 (CEC)";
+    case "picture.preset":
+      return action.presetId === "cinema" ? "切换影院画质预设" : "恢复标准画质预设";
+    case "navigate.desktop":
+      return "返回工作桌面";
   }
 }
 

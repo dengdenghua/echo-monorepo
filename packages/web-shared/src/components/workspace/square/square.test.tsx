@@ -1,21 +1,29 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import SquarePage from "@/app/workspace/community/page";
+import { WorkbenchShellContext } from "@/components/workspace/workbench/workbench-shell-context";
 import { squareCopy } from "@/core/i18n/locales/square";
+import { installPageAgentBridge } from "@/core/page-agent-bridge";
 import { renderWithProviders } from "@/test/harness";
 
 import {
+  cleanPostTitle,
+  excerpt,
   readCachedFeed,
   readLocalDrafts,
+  readSavedPosts,
   relativeTime,
   removeLocalDraft,
+  toggleSavedPost,
   writeCachedFeed,
 } from "./square-data";
 import { SquareInspiration } from "./square-inspiration";
 import { SquareMarket } from "./square-market";
+import { SquarePostDetail } from "./square-post-detail";
 import type { SquareMarketItem, SquarePost } from "./square-types";
 
 const host = vi.hoisted(() => ({
@@ -23,11 +31,21 @@ const host = vi.hoisted(() => ({
   fetchSquareComments: vi.fn(),
   fetchSquareUser: vi.fn(),
   fetchSquareMarket: vi.fn(),
+  fetchSquareInstalledStatus: vi.fn(),
+  fetchSquareCloudPlugins: vi.fn(),
+  installSquareSkill: vi.fn(),
+  installSquarePlugin: vi.fn(),
 }));
 
 vi.mock("./square-host", () => ({
   ...host,
   SquareProgressLine: () => <span data-testid="progress-line" />,
+}));
+
+vi.mock("@/components/ai-elements/streamdown-host", () => ({
+  LocalizedStreamdown: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="square-markdown">{children}</div>
+  ),
 }));
 
 const zh = squareCopy("zh-CN");
@@ -97,6 +115,24 @@ beforeEach(() => {
   host.fetchSquareComments.mockReset();
   host.fetchSquareUser.mockReset();
   host.fetchSquareMarket.mockReset();
+  host.fetchSquareInstalledStatus.mockReset().mockResolvedValue({
+    skills: [],
+    plugins: [],
+  });
+  host.fetchSquareCloudPlugins.mockReset().mockResolvedValue({
+    items: [],
+    total: 0,
+  });
+  host.installSquareSkill.mockReset().mockResolvedValue({
+    installed: true,
+    name: "pdf",
+    path: "/tmp/pdf",
+  });
+  host.installSquarePlugin.mockReset().mockResolvedValue({
+    installed: true,
+    plugin_id: "plugin_demo",
+    path: "/tmp/plugin",
+  });
 });
 
 describe("square data", () => {
@@ -107,6 +143,23 @@ describe("square data", () => {
     expect(readCachedFeed("recommend", "hot")).toBeNull();
     writeCachedFeed("life", "latest", { posts: [], has_more: false });
     expect(readCachedFeed("life", "latest")).toBeNull();
+  });
+
+  it("strips duplicate price suffixes from titles and Markdown from excerpts", () => {
+    expect(cleanPostTitle("番茄专注钟 · 30 积分复刻")).toBe("番茄专注钟");
+    expect(cleanPostTitle("房贷计算器 · 免费复刻")).toBe("房贷计算器");
+    expect(cleanPostTitle("免费复刻")).toBe("免费复刻");
+    expect(
+      excerpt("## 快速指南\n- **核心**：点击 [这里](https://example.com) 运行"),
+    ).toBe("快速指南 核心：点击 这里 运行");
+  });
+
+  it("persists local Square bookmarks", () => {
+    expect(readSavedPosts()).toEqual([]);
+    const item = post({ id: "fav-1", title: "番茄专注钟" });
+    expect(toggleSavedPost(item).map((p) => p.id)).toEqual(["fav-1"]);
+    expect(readSavedPosts().map((p) => p.id)).toEqual(["fav-1"]);
+    expect(toggleSavedPost(item)).toEqual([]);
   });
 
   it("reads drafts an older build kept locally and drops malformed ones", () => {
@@ -181,12 +234,49 @@ describe("SquareInspiration", () => {
     expect(screen.getByText("官方教程 · 新手上手指南")).toBeInTheDocument();
   });
 
-  it("switches sort and topic through the Square, and says when it is empty", async () => {
-    host.fetchSquareFeed.mockResolvedValue({ posts: [], has_more: false });
+  it("switches sort and topic through the Square, and filters mini-apps and saved bookmarks", async () => {
+    const miniAppPost = post({
+      id: "m1",
+      kind: "mini-app",
+      app_kind: "mini-app",
+      app_ref: "pomodoro",
+      title: "番茄专注钟 · 30 积分复刻",
+      topic: "efficiency",
+    });
+    const tutorialPost = post({
+      id: "t1",
+      title: "高效笔记流教程",
+      topic: "life",
+    });
+    host.fetchSquareFeed.mockResolvedValue({
+      posts: [miniAppPost, tutorialPost],
+      has_more: false,
+    });
     const user = userEvent.setup();
-    renderInspiration();
+    renderWithProviders(
+      <SquareInspiration
+        copy={zh}
+        locale="zh-CN"
+        query=""
+        reloadKey={0}
+        savedPosts={[miniAppPost]}
+        onOpenPost={vi.fn()}
+        onOpenAuthor={vi.fn()}
+      />,
+      { locale: "zh-CN" },
+    );
 
-    expect(await screen.findByText("这里还没有内容。")).toBeInTheDocument();
+    expect(await screen.findByText("番茄专注钟")).toBeInTheDocument();
+    expect(screen.queryByText("番茄专注钟 · 30 积分复刻")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "小程序" }));
+    expect(screen.getByText("番茄专注钟")).toBeInTheDocument();
+    expect(screen.queryByText("高效笔记流教程")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /已收藏/ }));
+    expect(screen.getByText("番茄专注钟")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "全部类型" }));
+
     await user.click(screen.getByRole("tab", { name: "热门" }));
     await user.click(screen.getByRole("button", { name: "生活" }));
     await waitFor(() =>
@@ -212,11 +302,21 @@ describe("SquareInspiration", () => {
 });
 
 describe("SquareMarket", () => {
-  it("lists desktop-ready skills and opens HUB for them", async () => {
+  it("lists desktop-ready skills, localizes categories, shows installed status, and installs directly", async () => {
+    host.fetchSquareInstalledStatus.mockResolvedValue({
+      skills: ["already-here"],
+      plugins: [],
+    });
     host.fetchSquareMarket.mockResolvedValue({
       kind: "skill",
       items: [
-        marketItem(),
+        marketItem({ category: "Business & Operations" }),
+        marketItem({
+          id: "skill/already-here",
+          slug: "already-here",
+          name: "already-here",
+          description: "**Markdown** description",
+        }),
         marketItem({
           id: "skill/phone",
           name: "phone-only",
@@ -233,9 +333,20 @@ describe("SquareMarket", () => {
     );
 
     expect(await screen.findByText("pdf")).toBeInTheDocument();
+    expect(await screen.findAllByText("商业与运营")).not.toHaveLength(0);
+    expect(screen.getByText("Markdown description")).toBeInTheDocument();
+    expect(await screen.findByText("已安装")).toBeInTheDocument();
     expect(screen.queryByText("phone-only")).toBeNull();
     expect(screen.queryByRole("button", { name: "排行" })).toBeNull();
+
     await user.click(screen.getByText("pdf"));
+    const installButton = await screen.findByRole("button", {
+      name: "一键安装技能",
+    });
+    await user.click(installButton);
+    await waitFor(() =>
+      expect(host.installSquareSkill).toHaveBeenCalledWith("pdf"),
+    );
     expect(
       await screen.findByRole("button", { name: "在 HUB 中查看技能" }),
     ).toBeInTheDocument();
@@ -251,7 +362,7 @@ describe("SquareMarket", () => {
                 marketItem({
                   id: "plugin/seed-ledger",
                   name: "极简记账本",
-                  category: "理财",
+                  category: "Finance",
                   downloads: 61,
                   platforms: ["mobile"],
                 }),
@@ -269,6 +380,7 @@ describe("SquareMarket", () => {
 
     await user.click(await screen.findByRole("tab", { name: "应用" }));
     expect(await screen.findByText("极简记账本")).toBeInTheDocument();
+    expect(screen.getAllByText("财务金融").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: "排行" }));
     await waitFor(() =>
       expect(host.fetchSquareMarket).toHaveBeenLastCalledWith(
@@ -302,12 +414,13 @@ function LocationProbe() {
 }
 
 describe("SquarePage", () => {
-  it("is called 广场 and switches between 灵感 and 市场", async () => {
+  it("is called 广场, exposes AI Copilot capabilities, and switches between 灵感 and 市场", async () => {
     host.fetchSquareFeed.mockResolvedValue({
       posts: [post()],
       has_more: false,
     });
     host.fetchSquareMarket.mockResolvedValue({ kind: "skill", items: [] });
+    installPageAgentBridge();
     const user = userEvent.setup();
     renderWithProviders(
       <>
@@ -325,14 +438,39 @@ describe("SquarePage", () => {
       "aria-selected",
       "true",
     );
+
+    const capabilityIds = window.__echoPageAgent
+      ?.snapshot()
+      .capabilities.map((cap) => cap.id);
+    expect(capabilityIds).toEqual(
+      expect.arrayContaining([
+        "square.switchView",
+        "square.search",
+        "square.filterInspiration",
+        "square.openPost",
+        "square.toggleBookmark",
+        "square.refresh",
+      ]),
+    );
+
     await user.click(within(tabs).getByRole("tab", { name: "市场" }));
     expect(screen.getByTestId("location")).toHaveTextContent("?view=market");
     expect(await screen.findByText(zh.market.empty)).toBeInTheDocument();
   });
 
-  it("opens a post read-only, with its comments", async () => {
+  it("opens a post with Markdown body, AI replicate CTA, and comments", async () => {
+    const openAssistant = vi.fn();
+    const miniApp = post({
+      id: "m1",
+      kind: "mini-app",
+      app_kind: "mini-app",
+      app_ref: "pomodoro",
+      title: "番茄专注钟 · 30 积分复刻",
+      content: "**25分钟工作** + 5分钟休息",
+    });
+    const tutorial = post({ comments_count: 1 });
     host.fetchSquareFeed.mockResolvedValue({
-      posts: [post({ comments_count: 1 })],
+      posts: [tutorial, miniApp],
       has_more: false,
     });
     host.fetchSquareComments.mockResolvedValue({
@@ -349,19 +487,102 @@ describe("SquarePage", () => {
       has_more: false,
     });
     const user = userEvent.setup();
-    renderWithProviders(<SquarePage />, {
-      locale: "zh-CN",
-      initialRoute: "/workspace/community",
-    });
+    renderWithProviders(
+      <WorkbenchShellContext.Provider
+        value={{ openWebDialog: vi.fn(), openAssistant, assistantOpen: false }}
+      >
+        <SquarePage />
+      </WorkbenchShellContext.Provider>,
+      {
+        locale: "zh-CN",
+        initialRoute: "/workspace/community",
+      },
+    );
 
     await user.click(await screen.findByText("官方教程 · 新手上手指南"));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("帖子详情")).toBeInTheDocument();
+    expect(
+      await within(dialog).findByTestId("square-markdown"),
+    ).toBeInTheDocument();
     expect(await within(dialog).findByText("收藏了")).toBeInTheDocument();
     expect(within(dialog).getByText(zh.detail.accountNote)).toBeInTheDocument();
     expect(host.fetchSquareComments).toHaveBeenCalledWith(
       "p1",
       expect.any(AbortSignal),
     );
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "交给 AI 助手拆解实战" }),
+    );
+    expect(openAssistant).toHaveBeenCalledTimes(1);
+    expect(openAssistant.mock.calls[0]?.[0]).toContain("官方教程 · 新手上手指南");
+  });
+
+  it("passes mini-app fork prompt to Workbench AI Copilot", async () => {
+    const openAssistant = vi.fn();
+    const miniApp = post({
+      id: "m1",
+      kind: "mini-app",
+      app_kind: "mini-app",
+      app_ref: "pomodoro",
+      title: "番茄专注钟 · 30 积分复刻",
+      content: "专注计时小工具",
+    });
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SquarePostDetail
+        post={miniApp}
+        copy={zh}
+        locale="zh-CN"
+        onClose={vi.fn()}
+        onOpenAuthor={vi.fn()}
+        onAskAssistant={openAssistant}
+      />,
+      { locale: "zh-CN" },
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "让 AI 复刻为桌面应用" }),
+    );
+    expect(openAssistant).toHaveBeenCalledTimes(1);
+    expect(openAssistant.mock.calls[0]?.[0]).toContain("番茄专注钟");
+  });
+
+  it("surfaces matching Market skills when searching Inspiration", async () => {
+    host.fetchSquareFeed.mockResolvedValue({
+      posts: [],
+      has_more: false,
+    });
+    host.fetchSquareMarket.mockImplementation((kind: string) =>
+      Promise.resolve({
+        kind,
+        items:
+          kind === "skill"
+            ? [
+                marketItem({
+                  id: "skill/pomodoro",
+                  slug: "pomodoro",
+                  name: "番茄钟效率技能",
+                  description: "专注计时",
+                }),
+              ]
+            : [],
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<SquarePage />, {
+      locale: "zh-CN",
+      initialRoute: "/workspace/community",
+    });
+
+    const input = await screen.findByRole("searchbox");
+    await act(async () => {
+      await user.type(input, "番茄{enter}");
+    });
+    expect(
+      await screen.findByText("市场同步匹配（1）"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("番茄钟效率技能")).toBeInTheDocument();
   });
 });

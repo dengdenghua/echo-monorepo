@@ -20,6 +20,7 @@ export interface EngineReadiness {
   /** Codex is configured and signed in. */
   codexReady: boolean;
   codebuddyReady?: boolean;
+  antigravityReady?: boolean;
   dshReady?: boolean;
   geminiReady?: boolean;
   /** Echo's own catalog lists a model that answers. */
@@ -32,6 +33,7 @@ export function canAnswerOn(
   readiness: EngineReadiness,
 ): boolean {
   if (choice === "codebuddy") return readiness.codebuddyReady === true;
+  if (choice === "antigravity") return readiness.antigravityReady === true;
   if (choice === "dsh") return readiness.dshReady === true;
   if (choice === "gemini") return readiness.geminiReady === true;
   if (choice === "codex") return readiness.codexReady;
@@ -43,24 +45,54 @@ export function canAnswerOn(
 export function defaultExecutionEngine({
   independent,
   lastChoice,
+  modelHint,
   readiness,
 }: {
   /** A single-agent task the person drives; teams and Codex roles use Auto. */
   independent: boolean;
   /** The person's last explicit pick in any conversation. */
   lastChoice: ExecutionEnginePreference | null;
+  /** Initial model pick from settings/composer to align unpicked threads. */
+  modelHint?: string | null;
   readiness: EngineReadiness;
 }): ExecutionEnginePreference {
   if (!independent) return "auto";
+  if (
+    modelHint?.startsWith("codebuddy/") &&
+    (!readiness.known || readiness.codebuddyReady === true)
+  ) {
+    return "codebuddy";
+  }
+  if (
+    modelHint?.startsWith("dsh/") &&
+    (!readiness.known || readiness.dshReady === true)
+  ) {
+    return "dsh";
+  }
+  if (
+    modelHint?.startsWith("antigravity/") &&
+    (!readiness.known || readiness.antigravityReady === true)
+  ) {
+    return "antigravity";
+  }
+  if (
+    modelHint?.startsWith("gemini/") &&
+    (!readiness.known || readiness.geminiReady === true)
+  ) {
+    return "gemini";
+  }
   // Their own earlier pick may be used before readiness arrives: waiting
   // would briefly submit something else to another provider.
   if (lastChoice && (!readiness.known || canAnswerOn(lastChoice, readiness)))
     return lastChoice;
   const initial = readiness.opencodeMissing ? "auto" : "opencode";
   if (!readiness.known || readiness.opencodeReady) return initial;
-  // The order Auto itself follows when OpenCode cannot answer: Echo's own
-  // models, then a signed-in Codex.
-  if (readiness.echoReady) return "auto";
+  // Prefer ready external general-purpose CLI engines over Echo's own chat gateway.
   if (readiness.codexReady) return "codex";
+  if (readiness.codebuddyReady) return "codebuddy";
+  if (readiness.antigravityReady) return "antigravity";
+  if (readiness.dshReady) return "dsh";
+  if (readiness.geminiReady) return "gemini";
+  if (readiness.echoReady) return "auto";
   return initial;
 }

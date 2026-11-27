@@ -3,6 +3,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from runtime.safety.auth.path_guard import (
+    resolve_canonical_path,
+    windows_ntfs_ads_violation,
+)
+
 _DENIED_WRITE_BASENAMES: frozenset[str] = frozenset(
     {
         ".env",
@@ -70,8 +75,12 @@ def check_file_write(path: str | Path) -> FileWriteVerdict:
     if not p_in:
         return FileWriteVerdict(False, p_in, "empty_path")
 
+    ads_reason = windows_ntfs_ads_violation(p_in)
+    if ads_reason:
+        return FileWriteVerdict(False, p_in, ads_reason)
+
     try:
-        resolved = Path(p_in).resolve()
+        resolved = resolve_canonical_path(p_in)
     except (OSError, RuntimeError) as exc:
         return FileWriteVerdict(False, p_in, f"resolve_error: {exc}")
 
@@ -79,8 +88,9 @@ def check_file_write(path: str | Path) -> FileWriteVerdict:
     resolved_norm = resolved_str.replace("\\", "/").lower()
 
     basename = resolved.name.lower()
-    if basename in _DENIED_WRITE_BASENAMES:
-        return FileWriteVerdict(False, p_in, f"denied_basename: {basename}")
+    win_basename = basename.rstrip(" .") if os.name == "nt" else basename
+    if basename in _DENIED_WRITE_BASENAMES or win_basename in _DENIED_WRITE_BASENAMES:
+        return FileWriteVerdict(False, p_in, f"denied_basename: {win_basename or basename}")
 
     # Denylist prefixes name canonical Unix locations (/etc/...), but on
     # macOS /etc, /var and /tmp are symlinks into /private, so the
@@ -100,7 +110,7 @@ def check_file_write(path: str | Path) -> FileWriteVerdict:
             return FileWriteVerdict(False, p_in, f"denied_abs_prefix: {prefix}")
 
     try:
-        home = Path(os.path.expanduser("~")).resolve()
+        home = resolve_canonical_path(os.path.expanduser("~"))
     except (OSError, RuntimeError):
         home = None
 

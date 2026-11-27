@@ -26,6 +26,11 @@ const PrivacyPage = lazy(() => import("@/app/privacy/page"));
 const PublicThreadSharePage = lazy(() => import("@/app/share/[token]/page"));
 const DesktopPage = lazy(() => import("@/app/desktop/page"));
 const TopBrowserPage = lazy(() => import("@/components/desktop-browser-entry"));
+const DesktopWorkspaceShell = lazy(() =>
+  import("@/components/workspace/desktop-workspace-shell").then((m) => ({
+    default: m.DesktopWorkspaceShell,
+  })),
+);
 const MediaAppPage = lazy(() => import("@/app/apps/media/page"));
 const TVPage = lazy(() => import("@/app/tv/page"));
 const SLOW_PAGE_LOADING_MS = 8_000;
@@ -146,7 +151,9 @@ export function AppRouter() {
               />
 
               <Route element={<DesktopWorkspaceEntry />}>
-                {createWorkspaceRoute()}
+                <Route element={<DesktopWorkspaceShell />}>
+                  {createWorkspaceRoute()}
+                </Route>
               </Route>
             </Route>
 

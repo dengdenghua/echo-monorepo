@@ -1,5 +1,4 @@
-import { authHeaders as authHeader } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { failureDetail, untypedApi } from "@/core/api/request";
 
 export type TaskStage = { device_id: string; task: string };
 
@@ -41,22 +40,22 @@ export async function taskWorkspaceRequest<T>(
   args: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(
-    `${getBackendBaseURL()}/api/tentacle/task-workspace/${command}`,
+  const response = await untypedApi.fetch(
+    "post",
+    `/api/tentacle/task-workspace/${command}`,
     {
-      method: "POST",
-      headers: { ...authHeader(), "Content-Type": "application/json" },
-      body: JSON.stringify(args),
+      reason: "Device task workspace command",
+      body: args,
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
         : AbortSignal.timeout(15000),
+      errorMessage: (f) => {
+        const detail = failureDetail(f);
+        return typeof detail === "string" ? detail : "任务服务暂不可用";
+      },
     },
   );
   const result = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new Error(
-      typeof result?.detail === "string" ? result.detail : "任务服务暂不可用",
-    );
   if (!result || typeof result !== "object")
     throw new Error("设备中心响应不完整");
   return result as T;

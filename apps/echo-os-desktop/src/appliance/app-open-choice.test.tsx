@@ -1,7 +1,20 @@
-import { render, screen } from "@testing-library/react";
+import { render as renderRTL, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { expect, it, vi } from "vitest";
+import { I18nProvider } from "@/core/i18n/context";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import { AppOpenChoice } from "./app-open-choice";
+
+function render(ui: ReactElement) {
+  return renderRTL(ui, {
+    wrapper: ({ children }) => (
+      <I18nProvider initialLocale="zh-CN" initialTranslations={zhCN}>
+        {children}
+      </I18nProvider>
+    ),
+  });
+}
 
 it("lets the user select a presentation without launching both", async () => {
   const standalone = vi.fn();

@@ -42,6 +42,7 @@ export function httpBody(label: string) {
 const CAPABILITY_API = "/api/capabilities";
 
 export type CapabilitySource = "connector" | "codex_plugin";
+export type CapabilitySourceFilter = CapabilitySource | "echo" | "";
 
 /** 连接器/MCP server 端点(含 url,供网页 OAuth 授权使用)。 */
 export interface MCPEndpoint {
@@ -194,7 +195,7 @@ export async function getCapabilityInstallPlan(
 export async function listCapabilities(
   opts: {
     search?: string;
-    source?: CapabilitySource | "";
+    source?: CapabilitySourceFilter;
     limit?: number;
     offset?: number;
     /** 是否包含只能手动填 token 的插件(默认 false,后端已隐藏)。 */

@@ -47,6 +47,7 @@ from runtime.memory.cowork.ids import (
     require_cowork_id,
 )
 from runtime.platform.io.sqlite import connect_closing
+from runtime.platform.io.sqlite_schema import Migration, migrate
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS group_events (
@@ -122,6 +123,15 @@ WHEN EXISTS (
 )
 BEGIN SELECT RAISE(ABORT, 'group thread is deleting'); END;
 """
+_MIGRATIONS = (Migration(1, _SCHEMA),)
+_EXPECTED_TABLES = (
+    "group_events",
+    "group_room_links",
+    "group_room_delete_claims",
+    "group_room_delete_tombstones",
+    "group_thread_delete_claims",
+    "group_thread_delete_tombstones",
+)
 
 
 class GroupStore:
@@ -159,7 +169,7 @@ class GroupStore:
         # deployments switching from older WAL workers must drain them first.
         conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA synchronous=FULL")
-        conn.executescript(_SCHEMA)
+        migrate(conn, _MIGRATIONS, name="group_events", expect_tables=_EXPECTED_TABLES)
         return conn
 
     def ensure_storage(self) -> None:

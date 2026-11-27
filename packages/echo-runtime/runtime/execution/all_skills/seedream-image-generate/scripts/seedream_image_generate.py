@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import requests
+import httpx
 
 
 @dataclass
@@ -139,7 +139,7 @@ class SeedreamImageGenerator:
         url = f"{self.config.base_url}/images/generations"
 
         try:
-            response = requests.post(
+            response = httpx.post(
                 url,
                 headers=self._get_headers(),
                 json=payload,
@@ -148,7 +148,7 @@ class SeedreamImageGenerator:
             response.raise_for_status()
             result = response.json()
 
-        except requests.exceptions.RequestException as e:
+        except httpx.HTTPError as e:
             return {
                 "success": False,
                 "error": f"API request failed: {str(e)}",
@@ -169,7 +169,7 @@ class SeedreamImageGenerator:
 
             # Download image
             try:
-                img_response = requests.get(img_url, timeout=60)
+                img_response = httpx.get(img_url, timeout=60)
                 img_response.raise_for_status()
 
                 # Save locally

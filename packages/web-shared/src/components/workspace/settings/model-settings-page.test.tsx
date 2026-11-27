@@ -41,13 +41,6 @@ vi.mock("@/providers/AuthProvider", () => ({
   }),
 }));
 
-// MixSettingsSection fetches its own /api/mix-config + model list on mount.
-// That's unrelated to the custom-model list under test here and would perturb
-// the ordered fetch mocks below — stub it out.
-vi.mock("./mix-settings-section", () => ({
-  MixSettingsSection: () => null,
-}));
-
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -189,7 +182,10 @@ describe("ModelSettingsPage · everyday model selection", () => {
     );
     await user.click(screen.getByRole("button", { name: /^对话默认模型/ }));
     expect(
-      screen.queryByRole("button", { name: "添加模型", exact: true }),
+      within(screen.getByTestId("model-picker-menu")).queryByRole("button", {
+        name: "添加模型",
+        exact: true,
+      }),
     ).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: /^Shared B/ }),
@@ -216,7 +212,7 @@ describe("ModelSettingsPage · everyday model selection", () => {
     ).toHaveTextContent("自动");
   });
 
-  it("loads optional services on demand and opens Codex account setup from Add connection", async () => {
+  it("loads optional services on demand and keeps model sharing out of model settings", async () => {
     const user = userEvent.setup();
     const initialFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
@@ -237,6 +233,9 @@ describe("ModelSettingsPage · everyday model selection", () => {
     });
     renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
     await screen.findByRole("list");
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: "我的模型" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "账号与本地" })).toBeInTheDocument();
     const initialUrls = fetchMock.mock.calls.map(([url]) => String(url));
     expect(
       initialUrls.some((url) =>
@@ -245,10 +244,14 @@ describe("ModelSettingsPage · everyday model selection", () => {
         ),
       ),
     ).toBe(false);
-    await user.click(screen.getByRole("button", { name: "添加连接" }));
-    await user.click(
-      screen.getByRole("menuitem", { name: "ChatGPT / Codex", exact: true }),
-    );
+    expect(screen.queryByText("个人共享")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "账号与本地" }));
+    expect(screen.queryByText("个人共享")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("未登录")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("Codex 授权"));
     expect(
       await screen.findByRole("button", { name: "登录 ChatGPT" }),
     ).toBeVisible();
@@ -261,13 +264,30 @@ describe("ModelSettingsPage · everyday model selection", () => {
       screen.queryByRole("button", { name: /跟随系统模型/ }),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText("OpenAI API Key")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "添加连接" }));
-    await user.click(
-      screen.getByRole("menuitem", { name: "ChatGPT / Codex", exact: true }),
-    );
+  });
+
+  it("shows active account engine summary instead of zero-model count when default runs on CodeBuddy", async () => {
+    const user = userEvent.setup();
+    const settings = getLocalSettings();
+    saveLocalSettings({
+      ...settings,
+      context: { ...settings.context, model_name: "codebuddy/hy4free" },
+    });
+    mockModelSettingsFetch({ models: [] });
+
+    renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
+
     expect(
-      await screen.findByRole("button", { name: "登录 ChatGPT" }),
-    ).toBeVisible();
+      await screen.findByText(
+        "当前由 CodeBuddy 提供默认模型 · 未添加自定义 API",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/0 个连接/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "前往账号与本地" }));
+    expect(
+      screen.getByRole("tab", { name: "账号与本地" }),
+    ).toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -306,7 +326,7 @@ describe("ModelSettingsPage · optional local vision service", () => {
         String(input).includes("/api/local-brain/storage/start"),
       ),
     ).toBe(false);
-    await user.click(screen.getByText("高级设置"));
+    await user.click(screen.getByRole("tab", { name: "账号与本地" }));
     await user.click(screen.getByText("本地图片理解", { selector: "div" }));
 
     expect(
@@ -366,7 +386,8 @@ describe("custom model selection identity", () => {
 });
 
 describe("ModelSettingsPage · custom-model list rendering", () => {
-  it("renders the full models list for an entry with multiple slots", async () => {
+  it("renders a primary model summary and expandable multi-slot details", async () => {
+    const user = userEvent.setup();
     mockModelSettingsFetch({
       models: [
         {
@@ -389,24 +410,24 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
       expect(screen.getByText("My OpenAI")).toBeInTheDocument();
     });
 
-    // The "3 models" count chip surfaces in the row.
     expect(screen.getByText("3 个模型")).toBeInTheDocument();
-    // All three model ids are visible inline.
-    expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument();
-    expect(screen.getByText("gpt-4o")).toBeInTheDocument();
-    expect(screen.getByText("gpt-4.1")).toBeInTheDocument();
-    expect(screen.getByText("选择器默认")).toBeInTheDocument();
-    expect(screen.getByText("备用")).toBeInTheDocument();
-    expect(screen.getByText("高性能档")).toBeInTheDocument();
+    expect(screen.getAllByText("gpt-4o-mini").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("1 个连接 · 3 个模型")).toBeInTheDocument();
     expect(screen.getByText(/新对话默认使用/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "已连接的服务", level: 3 }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "添加连接" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "添加模型" })).toHaveLength(1);
+
+    await user.click(screen.getByText("+2 个备选"));
+    expect(screen.getByText("gpt-4o")).toBeVisible();
+    expect(screen.getByText("gpt-4.1")).toBeVisible();
+    expect(screen.getByText("选择器默认")).toBeVisible();
+    expect(screen.getByText("备用")).toBeVisible();
+    expect(screen.getByText("高性能档")).toBeVisible();
   });
 
-  it("does not repeat an entry name and explains a single model's two roles", async () => {
+  it("does not repeat an entry name and omits single-model technical badges", async () => {
     mockModelSettingsFetch({
       models: [
         {
@@ -430,10 +451,12 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
     });
 
     expect(screen.getAllByText("Same Name")).toHaveLength(1);
-    expect(screen.getByText("默认 · 高性能")).toBeInTheDocument();
+    expect(screen.getByText("upstream-model")).toBeInTheDocument();
+    expect(screen.queryByText("默认 · 高性能")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 个模型")).not.toBeInTheDocument();
   });
 
-  it("expands the editor inside the selected connection row", async () => {
+  it("opens an editor dialog for the selected connection", async () => {
     const user = userEvent.setup();
     mockModelSettingsFetch({
       models: [
@@ -460,43 +483,26 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
 
     renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
 
-    const firstEdit = await screen.findByRole("button", {
-      name: "编辑: First connection",
-    });
-    const secondEdit = screen.getByRole("button", {
-      name: "编辑: Second connection",
-    });
-    const firstRow = firstEdit.closest("li");
-    const secondRow = secondEdit.closest("li");
+    await user.click(
+      await screen.findByRole("button", { name: "编辑: First connection" }),
+    );
 
-    expect(firstRow).not.toBeNull();
-    expect(secondRow).not.toBeNull();
-    expect(firstEdit).toHaveAttribute("aria-expanded", "false");
-
-    await user.click(firstEdit);
-
-    await waitFor(() => {
-      expect(
-        within(firstRow as HTMLLIElement).getByLabelText("显示名称"),
-      ).toHaveValue("First connection");
-    });
-    expect(firstEdit).toHaveAttribute("aria-expanded", "true");
+    const dialog1 = await screen.findByRole("dialog");
     expect(
-      within(secondRow as HTMLLIElement).queryByLabelText("显示名称"),
-    ).not.toBeInTheDocument();
+      within(dialog1).getByLabelText("显示名称"),
+    ).toHaveValue("First connection");
+    expect(within(dialog1).getByLabelText("模型列表 1")).toHaveValue(
+      "first-model",
+    );
+    await user.click(within(dialog1).getByRole("button", { name: "取消" }));
 
-    await user.click(secondEdit);
-
-    await waitFor(() => {
-      expect(
-        within(secondRow as HTMLLIElement).getByLabelText("显示名称"),
-      ).toHaveValue("Second connection");
-    });
-    expect(firstEdit).toHaveAttribute("aria-expanded", "false");
-    expect(secondEdit).toHaveAttribute("aria-expanded", "true");
+    await user.click(
+      screen.getByRole("button", { name: "编辑: Second connection" }),
+    );
+    const dialog2 = await screen.findByRole("dialog");
     expect(
-      within(firstRow as HTMLLIElement).queryByLabelText("显示名称"),
-    ).not.toBeInTheDocument();
+      within(dialog2).getByLabelText("显示名称"),
+    ).toHaveValue("Second connection");
   });
 
   it("allows changing and saving a connection display name", async () => {
@@ -567,6 +573,8 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
       screen.getByRole("button", { name: "编辑: DeepSeek Entry" }),
     );
 
+    await user.click(await screen.findByText("高级选项"));
+
     // DeepSeek only distinguishes off/high/max on the wire — the dropdown
     // should offer 跟随 / 关闭 / 高 / 最高 / 不注入, not 低/中.
     const select = await screen.findByLabelText("默认推理等级");
@@ -606,7 +614,8 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
       screen.getByRole("button", { name: "编辑: MiniMax Entry" }),
     );
 
-    await screen.findByLabelText("显示名称");
+    await user.click(await screen.findByText("高级选项"));
+    await screen.findByLabelText("基础 URL");
     expect(screen.queryByLabelText("默认推理等级")).not.toBeInTheDocument();
   });
 
@@ -676,11 +685,9 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
       expect(screen.getByText("Kimi Code")).toBeInTheDocument();
     });
 
-    const advancedTitle = screen.getByText("高级设置");
+    expect(screen.queryByText(/Echo Mix/)).not.toBeInTheDocument();
     expect(screen.queryByText("兼容诊断")).not.toBeInTheDocument();
-    await user.click(advancedTitle);
-    expect(screen.queryByText("兼容诊断")).not.toBeInTheDocument();
-    await user.click(screen.getByText("连接与网关诊断"));
+    await user.click(screen.getByRole("button", { name: "网关与兼容诊断" }));
 
     await waitFor(() => {
       expect(screen.getByText("兼容诊断")).toBeVisible();
@@ -697,7 +704,7 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders the built-in OpenAI-compatible provider matrix", async () => {
+  it("renders the built-in OpenAI-compatible provider matrix inside diagnostics dialog", async () => {
     const user = userEvent.setup();
     mockModelSettingsFetch({
       models: [],
@@ -752,17 +759,13 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
 
     renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
 
+    expect(screen.queryByText(/Echo Mix/)).not.toBeInTheDocument();
     expect(screen.queryByText("OpenAI 兼容配置矩阵")).not.toBeInTheDocument();
-    await user.click(screen.getByText("高级设置"));
-    expect(screen.queryByText("OpenAI 兼容配置矩阵")).not.toBeInTheDocument();
-    await user.click(screen.getByText("提供方兼容矩阵"));
+
+    await user.click(screen.getByRole("button", { name: "网关与兼容诊断" }));
+    expect(await screen.findByDisplayValue("同源代理")).toBeInTheDocument();
     expect(await screen.findByText("OpenAI 兼容配置矩阵")).toBeVisible();
     expect(await screen.findByText("2 个配置")).toBeInTheDocument();
-    expect(screen.getByText("高级设置")).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("同源代理")).not.toBeInTheDocument();
-    await user.click(screen.getByText("连接与网关诊断"));
-    expect(screen.getByDisplayValue("同源代理")).toBeInTheDocument();
-    expect(screen.queryByText("Advanced")).not.toBeInTheDocument();
     expect(await screen.findByText(/无需配置 API Key/)).toBeInTheDocument();
     expect(await screen.findByText("Kimi Coding")).toBeInTheDocument();
     expect(await screen.findByText("kimi-k2.7-code")).toBeInTheDocument();
@@ -783,7 +786,7 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
     expect((await screen.findAllByText(/重试：/)).length).toBeGreaterThan(1);
   });
 
-  it("renders a single-model entry without a trailing junk chip", async () => {
+  it("renders a clean single-model entry without redundant slot chrome", async () => {
     mockModelSettingsFetch({
       models: [
         {
@@ -806,9 +809,9 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
       expect(screen.getByText("Single")).toBeInTheDocument();
     });
 
-    // Singular "1 model" form is rendered.
-    expect(screen.getByText("1 个模型")).toBeInTheDocument();
     expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument();
+    expect(screen.queryByText("1 个模型")).not.toBeInTheDocument();
+    expect(screen.queryByText("默认 · 高性能")).not.toBeInTheDocument();
   });
 
   it("deletes a custom model after confirmation and refreshes the list", async () => {
@@ -1126,78 +1129,98 @@ describe("ModelSettingsPage · custom-model list rendering", () => {
   });
 });
 
-describe("ModelSettingsPage · add-model form · open-ended list", () => {
-  it("renders the model list with an add button and a remove control on each row", async () => {
+describe("ModelSettingsPage · add-model dialog · streamlined form", () => {
+  it("keeps the quick flow to 3 fields for presets, shows Base URL for Custom, and supports fallback slots in Advanced", async () => {
     const user = userEvent.setup();
     renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
 
-    await user.click(await screen.findByRole("button", { name: "添加连接" }));
-    await user.click(screen.getByRole("menuitem", { name: "接入 API 模型" }));
+    await user.click(await screen.findByRole("button", { name: "添加模型" }));
 
-    // Label and hint are both visible, anchoring the new shape.
-    expect(screen.getByText("模型列表")).toBeInTheDocument();
-    expect(screen.getByText(/首项作为默认模型/)).toBeInTheDocument();
-    const apiKeyInput = screen.getByPlaceholderText("请输入 API Key");
+    const dialog = await screen.findByRole("dialog", { name: "接入 API 模型" });
+    expect(within(dialog).getByLabelText("模型列表 1")).toBeVisible();
+    expect(
+      within(dialog).getByText(/默认地址：https:\/\/api\.openai\.com\/v1/),
+    ).toBeVisible();
+    expect(within(dialog).queryByLabelText(/基础 URL/)).not.toBeInTheDocument();
+
+    const apiKeyInput = within(dialog).getByPlaceholderText("请输入 API Key");
     expect(apiKeyInput).toHaveValue("");
     expect(apiKeyInput).toHaveAttribute("type", "password");
     expect(apiKeyInput).toHaveAttribute("autocomplete", "new-password");
     expect(apiKeyInput).toHaveAttribute("data-1p-ignore", "true");
-    await waitFor(() =>
-      expect(
-        screen.getByLabelText(/提供方/, { selector: "select" }),
-      ).toHaveFocus(),
-    );
+    const providerSelect = within(dialog).getByLabelText(/提供方/, {
+      selector: "select",
+    });
+    await waitFor(() => expect(providerSelect).toHaveFocus());
+
+    await user.selectOptions(providerSelect, "custom");
+    expect(within(dialog).getByLabelText(/基础 URL/)).toBeVisible();
+    await user.selectOptions(providerSelect, "openai");
+    expect(within(dialog).queryByLabelText(/基础 URL/)).not.toBeInTheDocument();
+
     expect(
-      screen.queryByPlaceholderText("例如：我的模型"),
+      within(dialog).queryByPlaceholderText("例如：我的模型"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("switch", { name: "思考" }),
+      within(dialog).queryByRole("switch", { name: "思考" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "显示 API Key" }),
+      within(dialog).getByRole("button", { name: "显示 API Key" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "测试连接" }),
+      within(dialog).getByRole("button", { name: "测试连接" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "取消" })).toHaveLength(1);
+    expect(
+      within(dialog).getAllByRole("button", { name: "取消" }),
+    ).toHaveLength(1);
     const addForm = apiKeyInput.closest("form");
     expect(addForm).not.toBeNull();
     expect(
       within(addForm as HTMLFormElement).getByRole("status"),
     ).toHaveTextContent("尚未测试连接");
-    await user.click(screen.getByText("高级选项"));
-    expect(screen.getByPlaceholderText("例如：我的模型")).toHaveValue("");
-    expect(screen.getByRole("switch", { name: "思考" })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: "视觉" })).not.toBeChecked();
+
+    await user.click(within(dialog).getByText("高级选项"));
+    expect(within(dialog).getByLabelText("基础 URL")).toBeVisible();
+    expect(within(dialog).getByLabelText("自定义 HTTP 头（可选）")).toBeVisible();
+    expect(within(dialog).getByPlaceholderText("例如：我的模型")).toHaveValue(
+      "",
+    );
+    expect(
+      within(dialog).getByRole("switch", { name: "思考" }),
+    ).not.toBeChecked();
+    expect(
+      within(dialog).getByRole("switch", { name: "视觉" }),
+    ).not.toBeChecked();
 
     await user.type(apiKeyInput, "draft-only-test-key");
     await user.type(
-      screen.getByPlaceholderText("例如：我的模型"),
+      within(dialog).getByPlaceholderText("例如：我的模型"),
       "My connection",
     );
-    await user.click(screen.getByText("高级选项"));
-    await user.click(screen.getByText("高级选项"));
+    await user.click(within(dialog).getByText("高级选项"));
+    await user.click(within(dialog).getByText("高级选项"));
     expect(apiKeyInput).toHaveValue("draft-only-test-key");
-    expect(screen.getByPlaceholderText("例如：我的模型")).toHaveValue(
+    expect(within(dialog).getByPlaceholderText("例如：我的模型")).toHaveValue(
       "My connection",
     );
 
-    // The initial row + the "add model id" button are present.
     expect(
-      screen.getByRole("button", { name: /添加模型 ID/ }),
+      within(dialog).getByRole("button", { name: /添加模型 ID/ }),
     ).toBeInTheDocument();
 
-    // Clicking "+ Add model ID" appends a new input row. Each new row
-    // exposes a remove control with the documented tooltip.
-    await user.click(screen.getByRole("button", { name: /添加模型 ID/ }));
-    const removeButtons = screen.getAllByRole("button", {
-      name: "删除该模型 ID",
-    });
-    expect(removeButtons.length).toBeGreaterThanOrEqual(2);
-    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: /添加模型 ID/ }),
+    );
     expect(
-      screen.queryByPlaceholderText("请输入 API Key"),
-    ).not.toBeInTheDocument();
+      within(dialog).getAllByRole("button", { name: "删除该模型 ID" }),
+    ).toHaveLength(1);
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByPlaceholderText("请输入 API Key"),
+      ).not.toBeInTheDocument(),
+    );
     expect(
       fetchMock.mock.calls.some(
         ([, init]) => init?.method && init.method !== "GET",
@@ -1207,14 +1230,8 @@ describe("ModelSettingsPage · add-model form · open-ended list", () => {
 });
 
 describe("ModelSettingsPage · local-model one-click import", () => {
-  it("renders the scan button, runs the scan, and shows discovered services", async () => {
+  it("renders the scan button on the Accounts & local tab, runs the scan, and shows discovered services", async () => {
     const user = userEvent.setup();
-    // URL-aware mock: the scan endpoint returns a discovered
-    // service, everything else falls back to the empty default.
-    // We can't rely on mockResolvedValueOnce here because the
-    // settings page kicks off a handful of fetches in parallel
-    // on mount (custom-models list, gateway status, llm-models)
-    // and we don't want to count them precisely per test.
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("/api/config/local-models/scan")) {
@@ -1235,23 +1252,14 @@ describe("ModelSettingsPage · local-model one-click import", () => {
 
     renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
 
-    // The section title is rendered on first paint.
-    await waitFor(() => {
-      expect(screen.getByText("本地模型")).toBeInTheDocument();
-    });
+    await user.click(await screen.findByRole("tab", { name: "账号与本地" }));
+    expect(screen.getByText("本地模型")).toBeVisible();
 
-    // The scan button starts in idle state — clicking it dispatches
-    // the GET /scan request, then the section re-renders with the
-    // discovered service list and its import buttons.
-    await user.click(screen.getByRole("button", { name: "添加连接" }));
-    await user.click(screen.getByRole("menuitem", { name: "扫描本地模型" }));
+    await user.click(screen.getByRole("button", { name: "扫描本地服务" }));
 
-    // The scan response surfaces the base_url and the model-count
-    // subtitle for the discovered service.
     await waitFor(() => {
       expect(screen.getByText("http://127.0.0.1:11434/v1")).toBeInTheDocument();
     });
-    // Import button is present for the discovered service.
     const importButtons = screen.getAllByRole("button", { name: "一键导入" });
     expect(importButtons.length).toBe(1);
   });
@@ -1268,14 +1276,9 @@ describe("ModelSettingsPage · local-model one-click import", () => {
 
     renderWithProviders(<ModelSettingsPage />, { locale: "zh-CN" });
 
-    await waitFor(() => {
-      expect(screen.getByText("本地模型")).toBeInTheDocument();
-    });
+    await user.click(await screen.findByRole("tab", { name: "账号与本地" }));
+    await user.click(screen.getByRole("button", { name: "扫描本地服务" }));
 
-    await user.click(screen.getByRole("button", { name: "添加连接" }));
-    await user.click(screen.getByRole("menuitem", { name: "扫描本地模型" }));
-
-    // Empty-state hint guides the operator toward starting a service.
     await waitFor(() => {
       expect(
         screen.getByText(/请先启动 Ollama \/ LM Studio/),

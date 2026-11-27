@@ -290,6 +290,7 @@ _RULES: tuple[dict[str, Any], ...] = (
         "skills": (
             "generate_image",
             "generate_video",
+            "poll_video",
         ),
     },
     {
@@ -655,6 +656,24 @@ def _skill_available(registry: Any, name: str) -> bool:
         return True
 
 
+def _expand_pinned_packs(pinned_packs: tuple[str, ...]) -> list[str]:
+    """Expand ``@pack`` mentions into skill IDs using the dynamic skill pack registry."""
+    if not pinned_packs:
+        return []
+    expanded: list[str] = []
+    try:
+        from runtime.execution.suckers.delegation_skills import _DYNAMIC_SKILL_PACKS
+
+        for pack_name in pinned_packs:
+            expanded.extend(_DYNAMIC_SKILL_PACKS.get(pack_name.strip().lower(), ()))
+    except (
+        ImportError,
+        AttributeError,
+    ):  # best-effort · unknown pack names already handled above
+        pass
+    return expanded
+
+
 def activate_capabilities(
     goal: str = "",
     *,
@@ -690,26 +709,7 @@ def activate_capabilities(
     except (ImportError, AttributeError):  # best-effort · no @mentions pinned this turn
         pass
 
-    # Expand @pack mentions into their constituent skills using the
-    # dynamic skill pack registry. Unknown pack names are silently
-    # ignored — the prompt hint still tells the model the pack name.
-    if pinned_packs:
-        try:
-            from runtime.execution.suckers.delegation_skills import (
-                _DYNAMIC_SKILL_PACKS,
-            )
-
-            for pack_name in pinned_packs:
-                pack_skills = _DYNAMIC_SKILL_PACKS.get(
-                    pack_name.strip().lower(),
-                    (),
-                )
-                pack_expanded_skills.extend(pack_skills)
-        except (
-            ImportError,
-            AttributeError,
-        ):  # best-effort · unknown pack names already handled above
-            pass
+    pack_expanded_skills = _expand_pinned_packs(pinned_packs)
 
     for rule in _RULES:
         mode_hit = bool(mode and mode in rule["modes"])

@@ -7,7 +7,8 @@ import {
 } from "react";
 
 import { swallow } from "@/core/utils/log";
-import { authHeaders, getToken } from "@/core/auth/api";
+import { untypedApi } from "@/core/api/request";
+import { getToken } from "@/core/auth/api";
 import { getBackendTransportBaseURL } from "@/core/config";
 
 interface AuthenticatedImageProps extends Omit<
@@ -126,13 +127,12 @@ export function AuthenticatedImage({
 
     async function loadProtectedImage() {
       try {
-        const res = await fetch(normalizedSrc, {
-          headers: authHeaders(),
+        const res = await untypedApi.fetch("get", normalizedSrc, {
+          reason: "Fetch authenticated image blob",
+          baseUrl: "",
           cache: "no-store",
+          errorMessage: (f) => `Failed to load image: ${f.status}`,
         });
-        if (!res.ok) {
-          throw new Error(`Failed to load image: ${res.status}`);
-        }
         const blob = await res.blob();
         if (cancelled) return;
         revokedUrl = URL.createObjectURL(blob);

@@ -36,6 +36,8 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
             "opencode_server",
             "codex_app_server",
             "codebuddy_cli",
+            "antigravity_cli",
+            "dsh_acp",
             "custom_acp",
             "native",
             "echo",
@@ -43,23 +45,21 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
             raise ValueError(f"unsupported member execution backend: {explicit}")
         return "native" if explicit == "echo" else explicit
     bound = current_execution_request()
-    if bound is not None and bound.task.execution_engine == "codebuddy":
-        return "codebuddy_cli"
-    if bound is not None and bound.task.execution_engine == "acp":
-        return "custom_acp"
     session = current_session()
-    if (
-        bound is not None
-        and session is not None
-        and session.metadata.get("_parent_execution_engine") == "codebuddy"
+    for engine_candidate in (
+        bound.task.execution_engine if bound is not None else None,
+        session.metadata.get("_parent_execution_engine")
+        if bound is not None and session is not None
+        else None,
     ):
-        return "codebuddy_cli"
-    if (
-        bound is not None
-        and session is not None
-        and session.metadata.get("_parent_execution_engine") == "acp"
-    ):
-        return "custom_acp"
+        if engine_candidate == "codebuddy":
+            return "codebuddy_cli"
+        if engine_candidate == "antigravity":
+            return "antigravity_cli"
+        if engine_candidate == "dsh":
+            return "dsh_acp"
+        if engine_candidate == "acp":
+            return "custom_acp"
     execution = getattr(getattr(stack, "config", None), "execution", None)
     # Legacy embedded hosts have no AgentConfig. Standard application stacks
     # consume the validated default from ExecutionConfig.
@@ -72,6 +72,10 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
 def _external_role_runner(backend):
     if backend == "codebuddy_cli":
         from runtime.execution.codebuddy_roles import run_role_sync
+    elif backend == "antigravity_cli":
+        from runtime.execution.antigravity_roles import run_role_sync
+    elif backend == "dsh_acp":
+        from runtime.execution.dsh_roles import run_role_sync
     elif backend == "custom_acp":
         from runtime.execution.acp_custom_roles import run_role_sync
     else:
@@ -296,7 +300,7 @@ def make_stack_subagent_runner(
                 model = getattr(agent, "model", None)
 
         backend = member_execution_backend(stack, agent)
-        if backend in {"opencode_server", "codebuddy_cli"}:
+        if backend in {"opencode_server", "codebuddy_cli", "antigravity_cli", "dsh_acp"}:
             if agent is None:
                 raise ValueError("OpenCode member requires a registered role with a tool policy")
             run_role_sync = _external_role_runner(backend)

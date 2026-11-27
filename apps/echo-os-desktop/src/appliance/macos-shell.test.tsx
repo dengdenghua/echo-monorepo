@@ -468,6 +468,66 @@ describe("Echo desktop shell", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("prioritizes instant OS commands in MacSpotlight and triggers onExecuteInstantAction", () => {
+    const onExecuteInstantAction = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <MacSpotlight
+        open
+        query="深色模式"
+        apps={apps}
+        onQueryChange={vi.fn()}
+        onClose={onClose}
+        onSubmit={vi.fn()}
+        onExecuteInstantAction={onExecuteInstantAction}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("spotlight-instant-result"),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(
+      screen.getByPlaceholderText("搜索应用、系统指令或直接交代 Echo 任务…"),
+      { key: "Enter" },
+    );
+
+    expect(onExecuteInstantAction).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "theme-dark" }),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("dispatches unmatched natural language Spotlight queries to Echo Agent", () => {
+    const onDispatchIntent = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <MacSpotlight
+        open
+        query="帮我整理本周财报"
+        apps={apps}
+        onQueryChange={vi.fn()}
+        onClose={onClose}
+        onSubmit={vi.fn()}
+        onDispatchIntent={onDispatchIntent}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("spotlight-agent-fallback"),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(
+      screen.getByPlaceholderText("搜索应用、系统指令或直接交代 Echo 任务…"),
+      { key: "Enter" },
+    );
+
+    expect(onDispatchIntent).toHaveBeenCalledWith("帮我整理本周财报");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("filters Launchpad applications", async () => {
     const user = userEvent.setup();
 
@@ -751,6 +811,7 @@ describe("Echo desktop shell", () => {
     render(
       <MacMenuBar
         showBattery
+        showWifi
         controlCenterOpen={false}
         notificationsOpen={false}
         liquidGlassOpen={false}
@@ -782,8 +843,8 @@ describe("Echo desktop shell", () => {
     expect(onToggleControlCenter).toHaveBeenCalledTimes(2);
   });
 
-  it("hides battery icon by default on desktop/NAS when showBattery is omitted", () => {
-    render(
+  it("hides battery and Wi-Fi icons by default outside native shell", () => {
+    const { rerender } = render(
       <MacMenuBar
         controlCenterOpen={false}
         notificationsOpen={false}
@@ -811,7 +872,46 @@ describe("Echo desktop shell", () => {
     expect(
       screen.queryByRole("button", { name: "电池" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Wi-Fi" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Wi-Fi" }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <MacMenuBar
+        controlCenterOpen={false}
+        notificationsOpen={false}
+        liquidGlassOpen={false}
+        onOpenSpotlight={vi.fn()}
+        onToggleControlCenter={vi.fn()}
+        onToggleNotifications={vi.fn()}
+        onOpenAbout={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenSettings={vi.fn()}
+        appStoreAvailable={false}
+        onOpenAppStore={vi.fn()}
+        onOpenLaunchpad={vi.fn()}
+        systemCapabilities={{
+          lock: false,
+          logout: false,
+          restart: false,
+          shutdown: false,
+        }}
+        systemControls={{
+          nativeShell: true,
+          battery: { present: false, percentage: null, charging: false },
+          wifi: { enabled: true, connection: "Echo Lab" },
+          bluetooth: { enabled: true },
+          display: { available: true, brightness: 80 },
+          audio: { available: true, volume: 60, muted: false },
+        }}
+        onLockScreen={vi.fn()}
+        onSystemAction={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Wi-Fi Echo Lab" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps the active application name distinct from the File menu", () => {
@@ -850,7 +950,7 @@ describe("Echo desktop shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows menu items with nothing to run as disabled and labels in Chinese", async () => {
+  it("exposes functional ECHO OS menus without dead shell placeholders", async () => {
     const user = userEvent.setup();
     render(
       <MacMenuBar
@@ -880,16 +980,27 @@ describe("Echo desktop shell", () => {
       />,
     );
 
+    expect(
+      screen.queryByRole("button", { name: "帮助", exact: true }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "全局搜索" })).toHaveAttribute(
+      "title",
+      expect.stringContaining("全局指挥中心"),
+    );
+
     await user.click(screen.getByRole("button", { name: "照片", exact: true }));
-    expect(screen.getByRole("button", { name: /隐藏 照片/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /隐藏其他/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "关于 照片" })).toBeEnabled();
     expect(screen.getByRole("button", { name: /设置…/ })).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /隐藏 照片/ }),
+    ).not.toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "显示", exact: true }));
     expect(screen.getByRole("button", { name: /^调度中心/ })).toHaveTextContent(
       /^调度中心F3$/,
     );
+    expect(screen.getByRole("button", { name: "切换全屏显示" })).toBeEnabled();
   });
 
   it("lets the keyboard reach and walk the menu-bar menus", async () => {
@@ -1260,45 +1371,138 @@ describe("Echo desktop shell", () => {
   it("renders collapsed workspace capsule and toggles options via dropdown", async () => {
     const user = userEvent.setup();
     const onToggleMode = vi.fn();
-    const onSelectRoom = vi.fn();
 
     const { rerender } = render(
       <MacWorkspaceDropdown
         desktopMode="workspace"
         onToggleMode={onToggleMode}
-        activeRoom="researcher"
-        onSelectRoom={onSelectRoom}
       />,
     );
 
     const trigger = screen.getByRole("button", { name: "空间与模式控制" });
     expect(trigger).toBeVisible();
-    expect(trigger).toHaveTextContent("调研室");
+    expect(trigger).toHaveTextContent("多窗口工作台");
     // One line at any width; at phone width the label is screen-reader only.
     expect(trigger).toHaveClass("whitespace-nowrap", "shrink-0");
-    expect(screen.getByText("调研室")).toHaveClass("max-sm:sr-only");
+    expect(screen.getByText("多窗口工作台")).toHaveClass("max-sm:sr-only");
 
     // Open dropdown
     await user.click(trigger);
     expect(screen.getByText("桌面模式")).toBeVisible();
-    expect(screen.getByText("协作空间")).toBeVisible();
+    expect(screen.queryByText("协作空间")).not.toBeInTheDocument();
 
-    // Select a room
-    const builderBtn = screen.getByRole("button", { name: /工坊/ });
-    await user.click(builderBtn);
-    expect(onSelectRoom).toHaveBeenCalledWith("builder");
+    // Switch to pure mode
+    await user.click(screen.getByRole("button", { name: /意图纯净态/ }));
+    expect(onToggleMode).toHaveBeenCalledOnce();
 
     // Re-render in pure mode
     rerender(
       <MacWorkspaceDropdown
         desktopMode="pure"
         onToggleMode={onToggleMode}
-        activeRoom="all"
-        onSelectRoom={onSelectRoom}
       />,
     );
     expect(
       screen.getByRole("button", { name: "空间与模式控制" }),
     ).toHaveTextContent("意图纯净态");
+  });
+
+  it("navigates Command Hub sections via keyboard ArrowDown/Enter and triggers focus/layout presets", async () => {
+    const user = userEvent.setup();
+    const onFocusWindow = vi.fn();
+    const onRunCommand = vi.fn();
+    const onSelectAgent = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <MacSpotlight
+        open
+        query=""
+        apps={apps}
+        windows={[
+          {
+            id: "w-1",
+            title: "工作台 · 新对话",
+            subtitle: "/workspace/realtime/new",
+            focused: true,
+            onFocus: onFocusWindow,
+          },
+        ]}
+        quickCommands={[
+          {
+            id: "cmd-coding",
+            label: "编程双栏（工作台 + 浏览器）",
+            shortcut: "布局",
+            onRun: onRunCommand,
+          },
+        ]}
+        agents={[
+          {
+            id: "eve",
+            name: "Eve",
+            avatarUrl: "https://cdn.example.invalid/eve.png",
+            description: "私人秘书",
+            onSelect: onSelectAgent,
+          },
+        ]}
+        recentTasks={[
+          {
+            id: "t-1",
+            title: "周报总结",
+            statusLabel: "进行中",
+            agentName: "Eve",
+            onOpen: vi.fn(),
+          },
+        ]}
+        onQueryChange={vi.fn()}
+        onClose={onClose}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const hub = screen.getByTestId("spotlight-command-hub");
+    expect(hub).toHaveTextContent("已打开窗口");
+    expect(hub).toHaveTextContent("办公快捷命令");
+    expect(hub).toHaveTextContent("Agent 团队");
+    expect(hub).toHaveTextContent("最近任务");
+
+    const input =
+      screen.getByPlaceholderText("搜索应用、系统指令或直接交代 Echo 任务…");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onRunCommand).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+
+    const onToggleFocusMode = vi.fn();
+    const onApplyLayoutPreset = vi.fn();
+    render(
+      <MacWorkspaceDropdown
+        desktopMode="workspace"
+        onToggleMode={vi.fn()}
+        focusMode
+        onToggleFocusMode={onToggleFocusMode}
+        onApplyLayoutPreset={onApplyLayoutPreset}
+      />,
+    );
+    expect(screen.getByTestId("workspace-focus-badge")).toHaveTextContent(
+      "专注",
+    );
+    await user.click(screen.getByRole("button", { name: "空间与模式控制" }));
+    await user.click(screen.getByTestId("workspace-focus-toggle"));
+    expect(onToggleFocusMode).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "空间与模式控制" }));
+    expect(screen.getByText("桌面模式")).toBeVisible();
+    expect(screen.queryByText("协作空间")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("workspace-preset-coding"));
+    expect(onApplyLayoutPreset).toHaveBeenCalledWith("coding");
+
+    await user.click(screen.getByRole("button", { name: "空间与模式控制" }));
+    await user.click(screen.getByTestId("workspace-preset-research"));
+    expect(onApplyLayoutPreset).toHaveBeenCalledWith("research");
+
+    await user.click(screen.getByRole("button", { name: "空间与模式控制" }));
+    await user.click(screen.getByTestId("workspace-preset-focus"));
+    expect(onApplyLayoutPreset).toHaveBeenCalledWith("focus");
   });
 });

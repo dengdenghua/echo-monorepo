@@ -12,16 +12,29 @@ export type WindowGeometry = {
   maximized?: boolean;
 };
 
+export type PersistedDesktopWindowRef =
+  | { kind: "workspace"; route: string; title: string }
+  | {
+      kind: "system";
+      app:
+        | "browser"
+        | "files"
+        | "photos"
+        | "task-space"
+        | "hub"
+        | "storage-center"
+        | "activity-monitor";
+    };
+
 export type DesktopSessionSnapshot = {
   version: 1;
   geometries: Record<string, WindowGeometry>;
+  openWindows?: PersistedDesktopWindowRef[];
 };
 
 const DESKTOP_SESSION_PREFIX = "echo-desktop-session";
 
-function loadSessionSnapshot(
-  actor: string,
-): Record<string, WindowGeometry> | null {
+function readSessionRecord(actor: string): DesktopSessionSnapshot | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(
@@ -29,13 +42,20 @@ function loadSessionSnapshot(
     );
     if (!raw) return null;
     const data = JSON.parse(raw) as DesktopSessionSnapshot;
-    if (data && data.version === 1 && data.geometries) {
-      return data.geometries;
+    if (data && data.version === 1) {
+      return data;
     }
   } catch {
     // 存储解析失败时忽略
   }
   return null;
+}
+
+function loadSessionSnapshot(
+  actor: string,
+): Record<string, WindowGeometry> | null {
+  const data = readSessionRecord(actor);
+  return data?.geometries ?? null;
 }
 
 function persistSessionSnapshot(
@@ -44,9 +64,39 @@ function persistSessionSnapshot(
 ) {
   if (typeof window === "undefined") return;
   try {
+    const existing = readSessionRecord(actor);
     const snapshot: DesktopSessionSnapshot = {
       version: 1,
       geometries,
+      ...(existing?.openWindows ? { openWindows: existing.openWindows } : {}),
+    };
+    window.localStorage.setItem(
+      actorScopedStorageKey(DESKTOP_SESSION_PREFIX, actor),
+      JSON.stringify(snapshot),
+    );
+  } catch {
+    // 存储不可用时静默降级
+  }
+}
+
+export function loadPersistedOpenWindows(
+  actor: string,
+): PersistedDesktopWindowRef[] {
+  const data = readSessionRecord(actor);
+  return Array.isArray(data?.openWindows) ? data.openWindows : [];
+}
+
+export function persistOpenWindows(
+  actor: string,
+  openWindows: PersistedDesktopWindowRef[],
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = readSessionRecord(actor);
+    const snapshot: DesktopSessionSnapshot = {
+      version: 1,
+      geometries: existing?.geometries ?? {},
+      openWindows,
     };
     window.localStorage.setItem(
       actorScopedStorageKey(DESKTOP_SESSION_PREFIX, actor),

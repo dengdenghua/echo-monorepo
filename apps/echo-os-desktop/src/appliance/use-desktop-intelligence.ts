@@ -1,0 +1,193 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+
+import type { ServiceHealthStatus } from "@/appliance/diagnostics";
+import {
+  dismissEphemeralResult,
+  isEphemeralResultDismissed,
+  parseEphemeralResult,
+  selectReadyEphemeralTask,
+} from "@/appliance/ephemeral-result-parser";
+import { fetchStorageUsage, type StorageUsage } from "@/appliance/files";
+import {
+  dismissProactiveSignal,
+  selectTopProactiveWhisper,
+  type ProactiveWhisper,
+} from "@/appliance/proactive-ambient-engine";
+import type { EchoTaskProjection } from "@/appliance/task-space";
+import type { CrossScreenHandoff } from "@/core/ambient";
+import {
+  getBrowserRelayStatus,
+  subscribeBrowserRelayStatus,
+  type BrowserRelayStatus,
+} from "@/core/settings/automation-status-api";
+import type { AmbientSuggestion } from "@/hooks/use-ambient-suggestions";
+
+export interface UseDesktopIntelligenceOptions {
+  actor: string;
+  tasks: readonly EchoTaskProjection[] | undefined;
+  failedCount: number;
+  incomingTvHandoffs: readonly CrossScreenHandoff[];
+  serviceHealth: ServiceHealthStatus | null;
+  trashCount: number;
+  ambientSuggestions: readonly AmbientSuggestion[] | undefined;
+  dismissAmbientSuggestion: (ambientId: string) => Promise<unknown>;
+  refreshAmbientSuggestions: () => Promise<unknown>;
+}
+
+export function useDesktopIntelligence({
+  actor,
+  tasks,
+  failedCount,
+  incomingTvHandoffs,
+  serviceHealth,
+  trashCount,
+  ambientSuggestions,
+  dismissAmbientSuggestion,
+  refreshAmbientSuggestions,
+}: UseDesktopIntelligenceOptions) {
+  const [ephemeralResultTask, setEphemeralResultTask] =
+    useState<EchoTaskProjection | null>(null);
+  const [proactiveRevision, setProactiveRevision] = useState(0);
+  const [refreshingInsights, setRefreshingInsights] = useState(false);
+  const [storageUsage, setStorageUsage] = useState<StorageUsage | null>(null);
+  const [relayStatusSnapshot, setRelayStatusSnapshot] =
+    useState<BrowserRelayStatus | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchStorageUsage(false)
+      .then((usage) => {
+        if (alive) setStorageUsage(usage);
+      })
+      .catch(() => {
+        // Storage inspection is optional in degraded environments.
+      });
+    getBrowserRelayStatus()
+      .then((status) => {
+        if (alive) setRelayStatusSnapshot(status);
+      })
+      .catch(() => {
+        // Browser relay is optional when Chromium extension is absent.
+      });
+    const unsubscribeRelay = subscribeBrowserRelayStatus((status) => {
+      if (alive) setRelayStatusSnapshot(status);
+    });
+    return () => {
+      alive = false;
+      unsubscribeRelay();
+    };
+  }, []);
+
+  const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
+  const hasSeededTaskStatusesRef = useRef(false);
+  useEffect(() => {
+    if (!tasks) return;
+    if (!hasSeededTaskStatusesRef.current) {
+      hasSeededTaskStatusesRef.current = true;
+      prevTaskStatusesRef.current = new Map(
+        tasks.map((task) => [task.id, task.displayStatus]),
+      );
+      return;
+    }
+    const prevMap = prevTaskStatusesRef.current;
+    let newlyCompleted: EchoTaskProjection | null = null;
+    for (const task of tasks) {
+      const prevStatus = prevMap.get(task.id);
+      if (
+        prevStatus &&
+        prevStatus !== "completed" &&
+        task.displayStatus === "completed" &&
+        !isEphemeralResultDismissed(actor, task.id) &&
+        parseEphemeralResult(task)
+      ) {
+        newlyCompleted = task;
+        break;
+      }
+    }
+    prevTaskStatusesRef.current = new Map(
+      tasks.map((task) => [task.id, task.displayStatus]),
+    );
+    if (newlyCompleted) {
+      setEphemeralResultTask(newlyCompleted);
+    }
+  }, [actor, tasks]);
+
+  const ephemeralReadyTask = useMemo(
+    () => selectReadyEphemeralTask(tasks ?? [], actor),
+    [actor, proactiveRevision, tasks],
+  );
+
+  const handleDismissEphemeralTask = useCallback(
+    (taskId: string) => {
+      dismissEphemeralResult(actor, taskId);
+      setEphemeralResultTask((current) =>
+        current?.id === taskId ? null : current,
+      );
+      setProactiveRevision((prev) => prev + 1);
+    },
+    [actor],
+  );
+
+  const proactiveWhisper = useMemo(
+    () =>
+      selectTopProactiveWhisper(
+        {
+          incomingTvHandoffs,
+          serviceHealth,
+          failedCount,
+          storageUsage,
+          trashCount,
+          trashBytes: storageUsage?.trash.bytes ?? 0,
+          pendingAmbientSuggestions: ambientSuggestions ?? [],
+          relayHumanActivity: relayStatusSnapshot?.recent_human_activity,
+        },
+        actor,
+      ),
+    [
+      actor,
+      ambientSuggestions,
+      failedCount,
+      incomingTvHandoffs,
+      proactiveRevision,
+      relayStatusSnapshot?.recent_human_activity,
+      serviceHealth,
+      storageUsage,
+      trashCount,
+    ],
+  );
+
+  const handleDismissProactiveWhisper = useCallback(
+    (whisper: ProactiveWhisper) => {
+      if (whisper.ambientId) {
+        void dismissAmbientSuggestion(whisper.ambientId).catch(() => {});
+      }
+      dismissProactiveSignal(actor, whisper.id);
+      setProactiveRevision((prev) => prev + 1);
+    },
+    [actor, dismissAmbientSuggestion],
+  );
+
+  const handleRefreshProactiveInsights = useCallback(() => {
+    setRefreshingInsights(true);
+    void refreshAmbientSuggestions()
+      .catch(() => {
+        toast.info("暂时无法生成新洞察，请确认后端 AI 服务在线");
+      })
+      .finally(() => {
+        setRefreshingInsights(false);
+        setProactiveRevision((prev) => prev + 1);
+      });
+  }, [refreshAmbientSuggestions]);
+
+  return {
+    ephemeralResultTask,
+    setEphemeralResultTask,
+    ephemeralReadyTask,
+    proactiveWhisper,
+    refreshingInsights,
+    handleDismissEphemeralTask,
+    handleDismissProactiveWhisper,
+    handleRefreshProactiveInsights,
+  };
+}

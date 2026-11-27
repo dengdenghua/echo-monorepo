@@ -19,9 +19,15 @@ try:
 except ImportError:  # pragma: no cover - create_evolution_router returns early
     FASTAPI_AVAILABLE = False
 
+from runtime.safety.evolution.candidate_registry import CandidateStatus
 from runtime.sensing.gateway._evolution_models import (
+    AutoTriggerSettingsBody,
+    CandidateApproveShadowBody,
     CandidateCanaryOutcomeBody,
+    CandidateRejectBody,
     CandidateRollbackBody,
+    DeepEvolveBody,
+    DeepReflectBody,
     DualHelixShadowRunBody,
     DualHelixShadowSettingsBody,
 )
@@ -48,7 +54,7 @@ def _register_evidence_routes(router: APIRouter, d: EvolutionRouterDeps) -> None
     @router.get("/codex-gap")
     def get_codex_gap() -> dict[str, Any]:
         try:
-            from runtime.safety.evolution.codex_gap import compute_codex_gap_report
+            from runtime.safety.evolution.certifications.codex_gap import compute_codex_gap_report
 
             return {"ok": True, **compute_codex_gap_report()}
         except Exception as exc:
@@ -199,6 +205,106 @@ def _register_candidate_routes(router: APIRouter, d: EvolutionRouterDeps) -> Non
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
 
+    @router.post("/candidates/{candidate_id}/approve-shadow")
+    def approve_candidate_shadow(
+        request: Request,
+        candidate_id: str,
+        body: CandidateApproveShadowBody | None = None,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        payload = body or CandidateApproveShadowBody()
+        try:
+            scope = _candidate_scope(request, cross_tenant=cross_tenant)
+            registry, _manager = _service_for_candidate(scope, candidate_id)
+            candidate = registry.get(candidate_id)
+            if candidate is None:
+                raise HTTPException(404, f"unknown evolution candidate: {candidate_id}")
+            if candidate.status not in {CandidateStatus.PROPOSED, CandidateStatus.VALIDATED}:
+                raise HTTPException(
+                    409,
+                    "only proposed or validated candidates can be approved for shadow review",
+                )
+            try:
+                CandidateRuntimeSelector.validate_materializable(candidate)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from None
+            if any(not bool(passed) for passed in candidate.hard_gate_results.values()):
+                raise HTTPException(409, "cannot approve candidate with failed hard gates")
+            gates = {**candidate.hard_gate_results, "operator_review": True}
+            note = payload.note.strip() or "operator approved for shadow review"
+            meta = {"operator_review_note": note}
+            updated = candidate
+            if updated.status == CandidateStatus.PROPOSED:
+                updated = registry.transition(
+                    candidate_id,
+                    CandidateStatus.VALIDATED,
+                    hard_gate_results=gates,
+                    metadata=meta,
+                )
+            updated = registry.transition(
+                candidate_id,
+                CandidateStatus.SHADOW,
+                hard_gate_results=gates,
+                metadata=meta,
+            )
+            return {
+                "ok": True,
+                "schema": "echo.evolution.candidate_action.v1",
+                "candidate": updated.to_wire(),
+                "runtime_consumer_ready": True,
+            }
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    _register_candidate_action_routes(router, d)
+
+
+def _register_candidate_action_routes(router: APIRouter, d: EvolutionRouterDeps) -> None:
+    """Candidate rejection/rollback plus deep reflection & evolution triggers."""
+    _candidate_scope = d.candidate_scope
+    _services_for_scope = d.services_for_scope
+    _service_for_candidate = d.service_for_candidate
+
+    @router.post("/candidates/{candidate_id}/reject")
+    def reject_candidate(
+        request: Request,
+        candidate_id: str,
+        body: CandidateRejectBody | None = None,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        payload = body or CandidateRejectBody()
+        try:
+            scope = _candidate_scope(request, cross_tenant=cross_tenant)
+            registry, _manager = _service_for_candidate(scope, candidate_id)
+            candidate = registry.get(candidate_id)
+            if candidate is None:
+                raise HTTPException(404, f"unknown evolution candidate: {candidate_id}")
+            if candidate.status not in {
+                CandidateStatus.PROPOSED,
+                CandidateStatus.VALIDATED,
+                CandidateStatus.SHADOW,
+            }:
+                raise HTTPException(
+                    409,
+                    "only pending or shadow candidates can be rejected",
+                )
+            updated = registry.transition(
+                candidate_id,
+                CandidateStatus.REJECTED,
+                metadata={"reject_reason": payload.reason.strip()},
+            )
+            return {
+                "ok": True,
+                "schema": "echo.evolution.candidate_action.v1",
+                "candidate": updated.to_wire(),
+            }
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @router.post("/candidates/{candidate_id}/rollback")
     def rollback_candidate(
         request: Request,
@@ -214,6 +320,50 @@ def _register_candidate_routes(router: APIRouter, d: EvolutionRouterDeps) -> Non
             raise HTTPException(404, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
+
+    @router.post("/deep-reflect")
+    def run_deep_reflect_endpoint(
+        request: Request,
+        body: DeepReflectBody | None = None,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        from runtime.memory.learning.deep_evolution import deep_reflect
+
+        payload = body or DeepReflectBody()
+        scope = _candidate_scope(request, cross_tenant=cross_tenant)
+        result = deep_reflect(
+            agent_id=payload.agent_id,
+            window=payload.window,
+            scope=scope,
+        )
+        if result.get("error") == "unsafe_agent_id":
+            raise HTTPException(400, "unsafe_agent_id")
+        return result
+
+    @router.post("/deep-evolve")
+    def run_deep_evolve_endpoint(
+        request: Request,
+        body: DeepEvolveBody | None = None,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        from runtime.memory.learning.deep_evolution import deep_evolve
+
+        payload = body or DeepEvolveBody()
+        scope = _candidate_scope(request, cross_tenant=cross_tenant)
+        services = _services_for_scope(scope)
+        registry_path = services[0][0].path if services else d.paths.evolution_candidates_path
+        result = deep_evolve(
+            agent_id=payload.agent_id,
+            window=payload.window,
+            max_rounds=payload.max_rounds,
+            candidates_per_round=payload.candidates_per_round,
+            dry_run=payload.dry_run,
+            candidate_registry_path=registry_path,
+            scope=scope,
+        )
+        if result.get("error") == "unsafe_agent_id":
+            raise HTTPException(400, "unsafe_agent_id")
+        return result
 
 
 def _register_shadow_routes(router: APIRouter, d: EvolutionRouterDeps) -> None:
@@ -358,3 +508,61 @@ def _register_fitness_routes(router: APIRouter, d: EvolutionRouterDeps) -> None:
             }
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
+
+    def _require_global_auto_trigger_control(request: Request, *, cross_tenant: bool) -> Any:
+        scope = _candidate_scope(request, cross_tenant=cross_tenant)
+        if scope is not None and not scope.allow_cross_tenant:
+            raise HTTPException(
+                403,
+                "global operator permission required for auto-trigger controls",
+            )
+        return scope
+
+    @router.get("/auto-trigger/status")
+    def get_auto_trigger_status() -> dict[str, Any]:
+        from runtime.safety.evolution.auto_trigger import get_auto_trigger
+
+        return {
+            "ok": True,
+            "schema": "echo.evolution.auto_trigger.v1",
+            **get_auto_trigger().status(),
+        }
+
+    @router.post("/auto-trigger/settings")
+    def update_auto_trigger_settings(
+        request: Request,
+        body: AutoTriggerSettingsBody,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        _require_global_auto_trigger_control(request, cross_tenant=cross_tenant)
+        from runtime.safety.evolution.auto_trigger import get_auto_trigger
+
+        status = get_auto_trigger().update_settings(
+            enabled=body.enabled,
+            auto_propose_candidates=body.auto_propose_candidates,
+            fitness_threshold=body.fitness_threshold,
+            check_interval_sec=body.check_interval_sec,
+        )
+        return {
+            "ok": True,
+            "schema": "echo.evolution.auto_trigger.v1",
+            **status,
+        }
+
+    @router.post("/auto-trigger/tick")
+    def run_auto_trigger_tick(
+        request: Request,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        _require_global_auto_trigger_control(request, cross_tenant=cross_tenant)
+        from runtime.safety.evolution.auto_trigger import get_auto_trigger
+
+        result = get_auto_trigger().run_tick_now()
+        status = dict(result.get("status") or {})
+        return {
+            "ok": True,
+            "schema": "echo.evolution.auto_trigger.v1",
+            "ran": bool(result.get("ran", False)),
+            "reason": result.get("reason"),
+            **status,
+        }

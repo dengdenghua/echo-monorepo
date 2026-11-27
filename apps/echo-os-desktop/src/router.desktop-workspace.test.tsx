@@ -18,6 +18,11 @@ vi.mock("@/components/electron-title-bar", () => ({
   ElectronTitleBar: () => null,
   ElectronTitleBarProvider: ({ children }: { children: React.ReactNode }) =>
     children,
+  useElectronTitleBar: () => ({
+    titleBarHeight: 0,
+    contentTopInset: "0px",
+    controlsSafeInset: "0px",
+  }),
 }));
 vi.mock("@/app/workspace/workspace-routes", () => ({
   createWorkspaceRoute: () => (

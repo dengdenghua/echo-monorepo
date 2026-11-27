@@ -38,6 +38,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.io.sqlite import connect_wal
+
 from ._image_analysis import (
     _person_paths as _person_paths,
 )
@@ -327,7 +329,7 @@ def face_capable() -> bool:
 
 def _open(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = connect_wal(str(path))
     conn.execute(
         "CREATE TABLE IF NOT EXISTS image_clip (path TEXT PRIMARY KEY, clip_embedding BLOB)"
     )
@@ -483,7 +485,7 @@ def _load_clip_rows(
     if not db_path.exists():
         return []
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = connect_wal(str(db_path))
         try:
             if allowed_paths is None:
                 rows = conn.execute("SELECT path, clip_embedding FROM image_clip").fetchall()
@@ -729,7 +731,7 @@ def search_face(
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             rows = conn.execute(
                 "SELECT path, face_embedding FROM image_faces ORDER BY path"
@@ -789,7 +791,7 @@ def _read_db(db_path, *, table: str, columns: str):
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             return conn.execute(query).fetchall()
         finally:

@@ -263,7 +263,15 @@ def _web_fetch(
     from runtime.execution.request import current_execution_request
 
     request = current_execution_request()
-    if request is not None and request.task.execution_engine in {"codex", "opencode", "codebuddy"}:
+    if request is not None and request.task.execution_engine in {
+        "codex",
+        "opencode",
+        "codebuddy",
+        "antigravity",
+        "dsh",
+        "acp",
+        "gemini",
+    }:
         return {
             "ok": True,
             "url": final_url,

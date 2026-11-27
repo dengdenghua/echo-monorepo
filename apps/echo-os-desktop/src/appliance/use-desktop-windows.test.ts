@@ -1,6 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useDesktopWindows } from "./use-desktop-windows";
+import {
+  loadPersistedOpenWindows,
+  persistOpenWindows,
+  useDesktopWindows,
+} from "./use-desktop-windows";
 
 const actor = vi.hoisted(() => ({ value: "one" }));
 vi.mock("@/core/auth/api", () => ({
@@ -139,6 +143,15 @@ it("persists window geometry and restores snapshot across sessions", () => {
     h: 600,
     maximized: true,
   });
+
+  // Persist open windows alongside geometries without clobbering geometries
+  persistOpenWindows("one", [
+    { kind: "workspace", route: "/workspace/realtime/new", title: "工作台" },
+    { kind: "system", app: "browser" },
+  ]);
+  expect(loadPersistedOpenWindows("one")).toHaveLength(2);
+  const { result: restoredWithOpen } = renderHook(useDesktopWindows);
+  expect(restoredWithOpen.current.geometries["win-1"]?.w).toBe(900);
 });
 
 it("restores a minimized window into focus", () => {

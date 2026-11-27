@@ -11,9 +11,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
-import { getBackendBaseURL } from "@/core/config";
-import { jsonAuthHeaders } from "@/core/auth/api";
+import { apiDelete, apiGet, apiPost, apiPut } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { cn } from "@/lib/utils";
 import { ReachControl } from "@/components/workspace/reach-control";
 import { useNavigate } from "react-router-dom";
@@ -53,6 +53,7 @@ import { SettingsStateNotice } from "./privacy-settings/settings-state-notice";
 export default function PrivacySettingsPage() {
   const { t, locale } = useI18n();
   const copy = getSettingsUxCopy(locale).privacy;
+  const advancedCopy = settingsPagesCopy(locale).privacy;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<LockStatus | null>(null);
@@ -88,11 +89,9 @@ export default function PrivacySettingsPage() {
   const fetchIdentityLock = useCallback(async () => {
     setStatusLoadState("loading");
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/identity-lock`,
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next = (await res.json()) as LockStatus;
+      const next = (await apiGet(
+        "/api/config/identity-lock",
+      )) as LockStatus;
       if (
         typeof next?.locked !== "boolean" ||
         !["runtime", "env", "default"].includes(next?.source)
@@ -110,11 +109,9 @@ export default function PrivacySettingsPage() {
   const fetchProfile = useCallback(async () => {
     setProfileLoadState("loading");
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/safety/constitution-profile`,
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next = (await res.json()) as ConstitutionProfileStatus;
+      const next = (await apiGet(
+        "/api/safety/constitution-profile",
+      )) as ConstitutionProfileStatus;
       if (!isConstitutionProfileStatus(next)) throw new Error("invalid data");
       setProfile(next);
       setProfileLoadState("ready");
@@ -127,9 +124,7 @@ export default function PrivacySettingsPage() {
   const fetchJudge = useCallback(async () => {
     setJudgeLoadState("loading");
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/safety/llm-judge`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next = (await res.json()) as JudgeStatus;
+      const next = (await apiGet("/api/safety/llm-judge")) as JudgeStatus;
       if (
         typeof next?.enabled !== "boolean" ||
         typeof next?.available !== "boolean"
@@ -147,9 +142,7 @@ export default function PrivacySettingsPage() {
   const fetchAiMode = useCallback(async () => {
     setAiModeLoadState("loading");
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/ai-mode`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as AiModeStatus;
+      const data = (await apiGet("/api/ai-mode")) as AiModeStatus;
       if (
         (data?.mode !== "efficiency" && data?.mode !== "privacy") ||
         (data?.recommended !== "efficiency" &&
@@ -171,9 +164,7 @@ export default function PrivacySettingsPage() {
   const fetchDenylist = useCallback(async () => {
     setDenylistLoadState("loading");
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/path-denylist`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as PathDenylistStatus;
+      const data = (await apiGet("/api/path-denylist")) as PathDenylistStatus;
       if (!isPathList(data?.paths)) throw new Error("invalid data");
       setDenylist({ paths: data.paths });
       setDenylistLoadState("ready");
@@ -199,13 +190,9 @@ export default function PrivacySettingsPage() {
     setAiMode({ ...aiMode, mode });
     setAiModeBusy(true);
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/ai-mode`, {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({ mode }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = (await res.json()) as Partial<AiModeStatus>;
+      const payload = (await apiPost("/api/ai-mode", {
+        body: { mode },
+      })) as Partial<AiModeStatus>;
       const resolvedMode =
         payload.mode === "efficiency" || payload.mode === "privacy"
           ? payload.mode
@@ -240,13 +227,9 @@ export default function PrivacySettingsPage() {
     }
     setDenylistBusy(true);
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/path-denylist`, {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({ path }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = (await res.json()) as Partial<PathDenylistStatus>;
+      const payload = (await apiPost("/api/path-denylist", {
+        body: { path },
+      })) as Partial<PathDenylistStatus>;
       if (isPathList(payload.paths)) {
         setDenylist({ paths: payload.paths });
       } else {
@@ -265,13 +248,9 @@ export default function PrivacySettingsPage() {
   async function removeDenylistPath(path: string): Promise<boolean> {
     setDenylistBusy(true);
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/path-denylist`, {
-        method: "DELETE",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({ path }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = (await res.json()) as Partial<PathDenylistStatus>;
+      const payload = (await apiDelete("/api/path-denylist", {
+        body: { path },
+      })) as Partial<PathDenylistStatus>;
       if (isPathList(payload.paths)) {
         setDenylist({ paths: payload.paths });
       } else {
@@ -290,16 +269,9 @@ export default function PrivacySettingsPage() {
   async function setConstitutionProfile(name: ConstitutionProfile) {
     setProfileBusy(true);
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/safety/constitution-profile`,
-        {
-          method: "PUT",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({ profile: name }),
-        },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next: ConstitutionProfileStatus = await res.json();
+      const next = (await apiPut("/api/safety/constitution-profile", {
+        body: { profile: name },
+      })) as ConstitutionProfileStatus;
       if (!isConstitutionProfileStatus(next)) throw new Error("invalid data");
       setProfile(next);
       setProfileLoadState("ready");
@@ -315,13 +287,9 @@ export default function PrivacySettingsPage() {
     if (judgeBusy) return;
     setJudgeBusy(true);
     try {
-      const res = await fetch(`${getBackendBaseURL()}/api/safety/llm-judge`, {
-        method: "PUT",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({ enabled }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next: JudgeStatus = await res.json();
+      const next = (await apiPut("/api/safety/llm-judge", {
+        body: { enabled },
+      })) as JudgeStatus;
       if (
         typeof next?.enabled !== "boolean" ||
         typeof next?.available !== "boolean"
@@ -345,16 +313,9 @@ export default function PrivacySettingsPage() {
   async function toggle(newLocked: boolean | null) {
     setBusy(true);
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/identity-lock`,
-        {
-          method: "PUT",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({ locked: newLocked }),
-        },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next: LockStatus = await res.json();
+      const next = (await apiPut("/api/config/identity-lock", {
+        body: { locked: newLocked },
+      })) as LockStatus;
       if (
         typeof next?.locked !== "boolean" ||
         !["runtime", "env", "default"].includes(next?.source)
@@ -384,19 +345,12 @@ export default function PrivacySettingsPage() {
     }
     setFactoryResetPending(true);
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/system/factory-reset`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
-            confirm: "RESET ECHO",
-            clear_user_install_state: true,
-          }),
+      const result = (await apiPost("/api/system/factory-reset", {
+        body: {
+          confirm: "RESET ECHO",
+          clear_user_install_state: true,
         },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const result = (await res.json()) as FactoryResetResult;
+      })) as FactoryResetResult;
       if (result?.ok !== true) throw new Error("factory reset incomplete");
       clearEchoBrowserState();
       queryClient.removeQueries({ queryKey: ["threads"] });
@@ -609,22 +563,10 @@ export default function PrivacySettingsPage() {
           <span className="flex items-center justify-between gap-4">
             <span>
               <span className="block text-sm font-semibold text-foreground">
-                {locale.startsWith("zh")
-                  ? "高级隐私与安全"
-                  : locale.startsWith("ja")
-                    ? "高度なプライバシーと安全性"
-                    : locale.startsWith("ko")
-                      ? "고급 개인정보 보호 및 보안"
-                      : "Advanced privacy & safety"}
+                {advancedCopy.advancedHeading}
               </span>
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                {locale.startsWith("zh")
-                  ? "目录隔离、外发规则、语义审查与私有搜索。"
-                  : locale.startsWith("ja")
-                    ? "フォルダー分離、送信ルール、意味審査、プライベート検索。"
-                    : locale.startsWith("ko")
-                      ? "폴더 격리, 전송 규칙, 의미 검사 및 비공개 검색."
-                      : "Folder isolation, outbound rules, semantic review, and private search."}
+                {advancedCopy.advancedDescription}
               </span>
             </span>
             <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />

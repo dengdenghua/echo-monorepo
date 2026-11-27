@@ -187,6 +187,7 @@ describe("RuntimeSelfCheckPanel", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/api/runtime/self-check",
+      expect.any(Object),
     );
     expect(screen.getAllByText("0.2.0").length).toBeGreaterThan(0);
     expect(screen.getAllByText("http://127.0.0.1:8000").length).toBeGreaterThan(
@@ -266,7 +267,10 @@ describe("RuntimeSelfCheckPanel", () => {
       expect(screen.getByText("Runtime Self-Check")).toBeInTheDocument();
     });
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/runtime/self-check");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/runtime/self-check",
+      expect.any(Object),
+    );
     expect(screen.getByText("same-origin / Vite proxy")).toBeInTheDocument();
     expect(screen.getByText("/api/runtime/self-check")).toBeInTheDocument();
   });

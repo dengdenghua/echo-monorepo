@@ -114,6 +114,36 @@ describe("Dock", () => {
     fireEvent.pointerUp(item);
     expect(item).not.toHaveAttribute("data-dock-pressed");
   });
+
+  it("shows semantic file drop hint on DockItem drag and invokes onFileDrop", () => {
+    const onFileDrop = vi.fn();
+    render(
+      <Dock className="mac-dock">
+        <DockItem
+          title="照片"
+          fileDropLabel="识别并归档到家庭相册"
+          onFileDrop={onFileDrop}
+        >
+          照片
+        </DockItem>
+      </Dock>,
+    );
+
+    const item = screen.getByRole("button", { name: "照片" });
+    fireEvent.dragEnter(item, {
+      dataTransfer: { types: ["Files"], files: [] },
+    });
+    expect(screen.getByTestId("dock-file-drop-hint")).toHaveTextContent(
+      "识别并归档到家庭相册",
+    );
+
+    const file = new File(["img"], "vacation.jpg", { type: "image/jpeg" });
+    fireEvent.drop(item, {
+      dataTransfer: { types: ["Files"], files: [file] },
+    });
+    expect(onFileDrop).toHaveBeenCalledWith([file]);
+    expect(screen.queryByTestId("dock-file-drop-hint")).toBeNull();
+  });
 });
 
 describe("Dock at phone width", () => {

@@ -24,6 +24,7 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { getBrowserConfig, updateBrowserConfig } from "@/core/browser/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { automationSettingsCopy } from "@/core/i18n/locales/automation-settings";
 import {
   getLinkOpenTarget,
   setLinkOpenTarget,
@@ -185,13 +186,9 @@ function StatusRow({
   );
 }
 
-function useChineseCopy() {
-  const { locale } = useI18n();
-  return locale.toLowerCase().startsWith("zh");
-}
-
 export function BrowserAutomationSettingsPage() {
-  const zh = useChineseCopy();
+  const { locale } = useI18n();
+  const copy = automationSettingsCopy(locale).capability;
   const queryClient = useQueryClient();
   const { query, mutation, setCapability } = useCapabilitySettings();
   const relay = useQuery({
@@ -222,7 +219,7 @@ export function BrowserAutomationSettingsPage() {
     mutationFn: updateBrowserConfig,
     onSuccess: (result) => {
       void policy.refetch();
-      toast.success(zh ? "网站权限已保存" : "Site permissions saved");
+      toast.success(copy.sitePermissionsSaved);
       return result;
     },
   });
@@ -249,14 +246,10 @@ export function BrowserAutomationSettingsPage() {
         ? "warning"
         : "danger";
   const relayVersion = relay.data?.extension_version
-    ? `${zh ? "扩展版本" : "Extension version"} ${relay.data.extension_version}`
+    ? `${copy.extensionVersion} ${relay.data.extension_version}`
     : "";
   const relayReconnectHelp =
-    relayState === "offline"
-      ? zh
-        ? "打开 Chrome 扩展页，确认 Echo Browser Relay 已启用；再打开扩展侧栏重连。"
-        : "Enable Echo Browser Relay in Chrome extensions, then open its side panel to reconnect."
-      : "";
+    relayState === "offline" ? copy.relayReconnectHelp : "";
   const relayDetail = [relayVersion, relayReconnectHelp]
     .filter(Boolean)
     .join(" · ");
@@ -264,54 +257,33 @@ export function BrowserAutomationSettingsPage() {
   const toggle = async (enabled: boolean) => {
     try {
       const result = await setCapability("browser_automation", enabled);
-      toast.success(
-        zh ? "浏览器自动化设置已保存" : "Browser automation setting saved",
-        {
-          description: result?.restart_required
-            ? zh
-              ? "设置已保存；重启后端后刷新工具目录"
-              : "Saved; restart the backend to refresh the tool catalog"
-            : zh
-              ? enabled
-                ? "已立即加入后续对话的工具目录"
-                : "已立即阻止调用并从后续工具目录移除"
-              : enabled
-                ? "Added to the tool catalog for subsequent conversations"
-                : "Calls are blocked and removed from subsequent tool catalogs",
-        },
-      );
+      toast.success(copy.browserSettingSaved, {
+        description: result?.restart_required
+          ? copy.savedRestartCatalog
+          : enabled
+            ? copy.savedAddedToCatalog
+            : copy.savedRemovedFromCatalog,
+      });
     } catch {
-      toast.error(zh ? "保存失败" : "Could not save setting");
+      toast.error(copy.couldNotSave);
     }
   };
 
   if (query.isLoading) {
-    return (
-      <LoadingState
-        label={zh ? "正在读取浏览器能力…" : "Loading browser capability…"}
-      />
-    );
+    return <LoadingState label={copy.loadingBrowser} />;
   }
 
   return (
     <div className="space-y-6">
       <SettingsHeading
         icon={<Globe2Icon className="size-5" />}
-        title={zh ? "浏览器自动化" : "Browser automation"}
-        description={
-          zh
-            ? "让 Echo 在你授权的浏览器标签页中查看、点击和输入。连接状态和开关都在这里集中管理。"
-            : "Let Echo inspect, click, and type in browser tabs you authorize. Manage access and connection status here."
-        }
+        title={copy.browserTitle}
+        description={copy.browserDescription}
       />
       <AutomationPluginCard pluginId="browser_control" />
       <CapabilitySwitchCard
-        title={zh ? "允许浏览器操作" : "Allow browser actions"}
-        description={
-          zh
-            ? "关闭后，浏览器与 live_browser 工具不会进入智能体的可用工具目录。"
-            : "When off, browser and live_browser tools are removed from the agent tool catalog."
-        }
+        title={copy.allowBrowserActions}
+        description={copy.allowBrowserDescription}
         checked={query.data?.browser_automation === true}
         disabled={mutation.isPending || !query.data}
         onCheckedChange={(value) => void toggle(value)}
@@ -320,13 +292,9 @@ export function BrowserAutomationSettingsPage() {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold">
-              {zh ? "浏览器扩展连接" : "Browser extension connection"}
-            </h3>
+            <h3 className="text-sm font-semibold">{copy.extensionConnection}</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              {zh
-                ? "状态每 2 秒自动更新；断开后 10 秒内会变为离线。"
-                : "Refreshes every 2 seconds and turns offline within 10 seconds of disconnecting."}
+              {copy.extensionConnectionDesc}
             </p>
           </div>
           {relayState !== "online" ? (
@@ -343,24 +311,18 @@ export function BrowserAutomationSettingsPage() {
                   relay.isFetching && "animate-spin",
                 )}
               />
-              {zh ? "重新连接浏览器扩展" : "Reconnect browser extension"}
+              {copy.reconnectExtension}
             </Button>
           ) : null}
         </div>
         <StatusRow
-          label={zh ? "Relay" : "Relay"}
+          label={copy.relayLabel}
           value={
             relayState === "online"
-              ? zh
-                ? "在线"
-                : "Online"
+              ? copy.online
               : relayState === "reconnecting"
-                ? zh
-                  ? "重连中"
-                  : "Reconnecting"
-                : zh
-                  ? "离线"
-                  : "Offline"
+                ? copy.reconnecting
+                : copy.offline
           }
           tone={relayTone}
           detail={relayDetail || undefined}
@@ -370,51 +332,41 @@ export function BrowserAutomationSettingsPage() {
       <section className="space-y-3">
         <div>
           <h3 className="text-sm font-semibold">
-            {zh ? "网站权限记忆" : "Remember site permissions"}
+            {copy.rememberSitePermissions}
           </h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            {zh
-              ? "把授权限定在网站范围。阻止列表始终优先；开启白名单后，未列出的网站不会被自动操作。支持 example.com 与 *.example.com。"
-              : "Scope automation permission to websites. The block list always wins; allowlist mode prevents automation on unlisted sites. Supports example.com and *.example.com."}
+            {copy.rememberSitePermissionsDesc}
           </p>
         </div>
         <div className="flex items-start justify-between gap-4 rounded-lg border border-border-subtle px-3 py-2.5">
           <div>
-            <div className="text-sm font-medium">
-              {zh ? "只操作允许的网站" : "Only automate allowed sites"}
-            </div>
+            <div className="text-sm font-medium">{copy.onlyAllowlisted}</div>
             <div className="mt-0.5 text-xs text-muted-foreground">
-              {zh
-                ? "关闭时采用全局允许，并继续遵守阻止列表。"
-                : "When off, global access is allowed except for blocked sites."}
+              {copy.onlyAllowlistedDesc}
             </div>
           </div>
           <Switch
             checked={requireAllowlist}
             onCheckedChange={setRequireAllowlist}
-            aria-label={zh ? "只操作允许的网站" : "Only automate allowed sites"}
+            aria-label={copy.onlyAllowlisted}
           />
         </div>
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium">
-            {zh ? "允许的网站" : "Allowed sites"}
-          </span>
+          <span className="text-xs font-medium">{copy.allowedSites}</span>
           <Input
             value={allowedHosts}
             onChange={(event) => setAllowedHosts(event.target.value)}
             placeholder="example.com, *.example.com"
-            aria-label={zh ? "允许的网站" : "Allowed sites"}
+            aria-label={copy.allowedSites}
           />
         </label>
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium">
-            {zh ? "始终阻止的网站" : "Always blocked sites"}
-          </span>
+          <span className="text-xs font-medium">{copy.blockedSites}</span>
           <Input
             value={blockedHosts}
             onChange={(event) => setBlockedHosts(event.target.value)}
             placeholder="accounts.example.com"
-            aria-label={zh ? "始终阻止的网站" : "Always blocked sites"}
+            aria-label={copy.blockedSites}
           />
         </label>
         <Button
@@ -429,25 +381,15 @@ export function BrowserAutomationSettingsPage() {
             })
           }
         >
-          {policyMutation.isPending
-            ? zh
-              ? "保存中…"
-              : "Saving…"
-            : zh
-              ? "保存网站权限"
-              : "Save site permissions"}
+          {policyMutation.isPending ? copy.saving : copy.saveSitePermissions}
         </Button>
       </section>
 
       <section className="space-y-3">
         <div>
-          <h3 className="text-sm font-semibold">
-            {zh ? "链接打开方式" : "Open links in"}
-          </h3>
+          <h3 className="text-sm font-semibold">{copy.openLinksIn}</h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            {zh
-              ? "用于对话和资料里的普通网页链接；明确标注“外部打开”的按钮不受影响。"
-              : "Applies to regular web links in conversations and sources. Explicit external-open actions are unchanged."}
+            {copy.openLinksInDesc}
           </p>
         </div>
         <Select
@@ -459,26 +401,18 @@ export function BrowserAutomationSettingsPage() {
         >
           <SelectTrigger
             className="w-full sm:w-64"
-            aria-label={zh ? "链接打开方式" : "Link open target"}
+            aria-label={copy.linkOpenTargetAria}
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="external">
-              {zh ? "外部浏览器" : "External browser"}
-            </SelectItem>
-            <SelectItem value="in_app">
-              {zh ? "ECHO AI 应用内" : "Inside ECHO AI"}
-            </SelectItem>
+            <SelectItem value="external">{copy.externalBrowser}</SelectItem>
+            <SelectItem value="in_app">{copy.insideEcho}</SelectItem>
           </SelectContent>
         </Select>
-        <h3 className="text-sm font-semibold">
-          {zh ? "本地网址打开方式" : "Local URL target"}
-        </h3>
+        <h3 className="text-sm font-semibold">{copy.localUrlTarget}</h3>
         <p className="text-xs text-muted-foreground">
-          {zh
-            ? "适用于 localhost、127.0.0.1 和 IPv6 回环地址。"
-            : "Applies to localhost and loopback addresses."}
+          {copy.localUrlTargetDesc}
         </p>
         <Select
           value={localTarget}
@@ -489,17 +423,13 @@ export function BrowserAutomationSettingsPage() {
         >
           <SelectTrigger
             className="w-full sm:w-64"
-            aria-label={zh ? "本地网址打开方式" : "Local URL target"}
+            aria-label={copy.localUrlTarget}
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="external">
-              {zh ? "外部浏览器" : "External browser"}
-            </SelectItem>
-            <SelectItem value="in_app">
-              {zh ? "ECHO AI 应用内" : "Inside ECHO AI"}
-            </SelectItem>
+            <SelectItem value="external">{copy.externalBrowser}</SelectItem>
+            <SelectItem value="in_app">{copy.insideEcho}</SelectItem>
           </SelectContent>
         </Select>
       </section>
@@ -508,7 +438,8 @@ export function BrowserAutomationSettingsPage() {
 }
 
 export function DesktopAutomationSettingsPage() {
-  const zh = useChineseCopy();
+  const { locale } = useI18n();
+  const copy = automationSettingsCopy(locale).capability;
   const { query, mutation, setCapability } = useCapabilitySettings();
   const permissions = useQuery({
     queryKey: DESKTOP_PERMISSIONS_QUERY_KEY,
@@ -521,67 +452,40 @@ export function DesktopAutomationSettingsPage() {
   const toggle = async (enabled: boolean) => {
     try {
       const result = await setCapability("desktop_automation", enabled);
-      toast.success(
-        zh ? "桌面自动化设置已保存" : "Desktop automation setting saved",
-        {
-          description: result?.restart_required
-            ? zh
-              ? "设置已保存；重启后端后刷新工具目录"
-              : "Saved; restart the backend to refresh the tool catalog"
-            : zh
-              ? enabled
-                ? "已立即加入后续对话的工具目录"
-                : "已立即阻止调用并从后续工具目录移除"
-              : enabled
-                ? "Added to the tool catalog for subsequent conversations"
-                : "Calls are blocked and removed from subsequent tool catalogs",
-        },
-      );
+      toast.success(copy.desktopSettingSaved, {
+        description: result?.restart_required
+          ? copy.savedRestartCatalog
+          : enabled
+            ? copy.savedAddedToCatalog
+            : copy.savedRemovedFromCatalog,
+      });
     } catch {
-      toast.error(zh ? "保存失败" : "Could not save setting");
+      toast.error(copy.couldNotSave);
     }
   };
 
   if (query.isLoading) {
-    return (
-      <LoadingState
-        label={zh ? "正在读取桌面能力…" : "Loading desktop capability…"}
-      />
-    );
+    return <LoadingState label={copy.loadingDesktop} />;
   }
 
   const permissionValue = (value: string) =>
     value === "granted"
-      ? zh
-        ? "已允许"
-        : "Allowed"
+      ? copy.permAllowed
       : value === "denied" || value === "restricted"
-        ? zh
-          ? "未允许"
-          : "Not allowed"
-        : zh
-          ? "仅桌面端可检测"
-          : "Desktop app only";
+        ? copy.permNotAllowed
+        : copy.permDesktopOnly;
 
   return (
     <div className="space-y-6">
       <SettingsHeading
         icon={<MonitorIcon className="size-5" />}
-        title={zh ? "桌面自动化" : "Desktop automation"}
-        description={
-          zh
-            ? "让 Echo 读取屏幕并操作本机应用。网页展示连接状态；操作由已连接的桌面执行端完成。"
-            : "Let Echo read the screen and operate local apps. The connected desktop executor performs native permission checks."
-        }
+        title={copy.desktopTitle}
+        description={copy.desktopDescription}
       />
       <AutomationPluginCard pluginId="computer_control" />
       <CapabilitySwitchCard
-        title={zh ? "允许桌面操作" : "Allow desktop actions"}
-        description={
-          zh
-            ? "关闭后，电脑操控工具不会进入智能体的可用工具目录。长任务豁免和现有审批规则保持不变。"
-            : "When off, computer-use tools are removed from the agent tool catalog. Existing approvals remain unchanged."
-        }
+        title={copy.allowDesktopActions}
+        description={copy.allowDesktopDescription}
         checked={query.data?.desktop_automation === true}
         disabled={mutation.isPending || !query.data}
         onCheckedChange={(value) => void toggle(value)}
@@ -590,26 +494,16 @@ export function DesktopAutomationSettingsPage() {
       <section className="space-y-3">
         <div>
           <h3 className="text-sm font-semibold">
-            {isMacHost
-              ? zh
-                ? "macOS 系统权限"
-                : "macOS permissions"
-              : zh
-                ? "桌面执行端权限"
-                : "Desktop executor permissions"}
+            {isMacHost ? copy.macPermissions : copy.desktopExecutorPermissions}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
             {data?.supported
-              ? zh
-                ? "权限改变后会自动刷新。"
-                : "Permission changes refresh automatically."
-              : zh
-                ? "当前页面无法检测系统权限。请先连接当前机器的桌面执行端，再按该执行端的系统指引授权。"
-                : "Connect this machine’s desktop executor to inspect its native permissions."}
+              ? copy.permissionsAutoRefresh
+              : copy.permissionsConnectExecutor}
           </p>
         </div>
         <StatusRow
-          label={zh ? "屏幕录制" : "Screen recording"}
+          label={copy.screenRecording}
           value={permissionValue(data?.screenRecording ?? "unknown")}
           tone={
             data?.screenRecording === "granted"
@@ -622,13 +516,13 @@ export function DesktopAutomationSettingsPage() {
             data?.supported && data.screenRecording !== "granted" ? (
               <PermissionButton
                 permission="screen-recording"
-                label={zh ? "打开设置" : "Open settings"}
+                label={copy.openSettings}
               />
             ) : undefined
           }
         />
         <StatusRow
-          label={zh ? "辅助功能" : "Accessibility"}
+          label={copy.accessibility}
           value={permissionValue(data?.accessibility ?? "unknown")}
           tone={
             data?.accessibility === "granted"
@@ -641,7 +535,7 @@ export function DesktopAutomationSettingsPage() {
             data?.supported && data.accessibility !== "granted" ? (
               <PermissionButton
                 permission="accessibility"
-                label={zh ? "打开设置" : "Open settings"}
+                label={copy.openSettings}
               />
             ) : undefined
           }
@@ -654,13 +548,12 @@ export function DesktopAutomationSettingsPage() {
         ) : (
           <CircleHelpIcon className="mt-0.5 size-4 shrink-0" />
         )}
-        <span>
-          {zh
-            ? "系统权限与 ECHO AI 总开关是两层控制：两者都就绪时桌面操控才可用。"
-            : "System permissions and the Echo capability switch are separate gates; both must be ready."}
-        </span>
+        <span>{copy.twoGatesHint}</span>
       </div>
-      <DesktopOrganizerPage embedded />
+      {(typeof document === "undefined" ||
+        document.documentElement.dataset.echoBrand !== "ECHO OS") && (
+        <DesktopOrganizerPage embedded />
+      )}
     </div>
   );
 }

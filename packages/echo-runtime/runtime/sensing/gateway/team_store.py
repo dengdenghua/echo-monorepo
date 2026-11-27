@@ -8,7 +8,22 @@ import time
 
 from fastapi import HTTPException
 
+from runtime.platform.io.sqlite_schema import Migration, migrate
+
 from .hotspot_store import HotspotStore
+
+_TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS team_models(
+    id TEXT PRIMARY KEY, config TEXT NOT NULL,
+    version INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS team_access(
+    member TEXT PRIMARY KEY, code TEXT UNIQUE, redeemed INTEGER DEFAULT 0,
+    models TEXT NOT NULL, concurrency INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS team_exchanges(
+    code TEXT PRIMARY KEY, proof TEXT NOT NULL, nonce TEXT NOT NULL,
+    member TEXT NOT NULL);
+"""
+_TEAM_MIGRATIONS = (Migration(1, _TEAM_SCHEMA),)
 
 
 def digest(value):
@@ -19,17 +34,7 @@ class TeamStore(HotspotStore):
     def __init__(self, root):
         super().__init__(root)
         with self.connect() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS team_models(
-                    id TEXT PRIMARY KEY, config TEXT NOT NULL,
-                    version INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 0);
-                CREATE TABLE IF NOT EXISTS team_access(
-                    member TEXT PRIMARY KEY, code TEXT UNIQUE, redeemed INTEGER DEFAULT 0,
-                    models TEXT NOT NULL, concurrency INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS team_exchanges(
-                    code TEXT PRIMARY KEY, proof TEXT NOT NULL, nonce TEXT NOT NULL,
-                    member TEXT NOT NULL);
-            """)
+            migrate(db, _TEAM_MIGRATIONS, name="team_gateway", shared=True)
 
     def models(self, *, private=False):
         with self.connect() as db:

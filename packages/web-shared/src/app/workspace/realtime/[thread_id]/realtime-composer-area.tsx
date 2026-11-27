@@ -4,6 +4,7 @@ import { XIcon } from "lucide-react";
 import { AutomationControlDock } from "@/components/workspace/automation-control-dock";
 import { CollaborationCoordination } from "@/components/workspace/collaboration-coordination";
 import { ComposerStepProgress } from "@/components/workspace/composer-step-progress";
+import { GroupQuickTemplates } from "@/components/workspace/collab";
 import { RealtimeApprovalPrompt } from "@/components/workspace/realtime-approval-toasts";
 import { TaskFollowups } from "@/components/workspace/task-followups";
 import { TaskSideQuestion } from "@/components/workspace/task-side-question";
@@ -55,10 +56,13 @@ export interface RealtimeComposerAreaProps {
     | "codex"
     | "opencode"
     | "codebuddy"
+    | "antigravity"
     | "dsh"
+    | "acp"
     | "gemini";
   isStopping: boolean;
   handleSubmit: (message: { text: string }) => void | boolean;
+  onPrefillTemplate?: (text: string) => void;
   /** The composer itself (see RealtimeChatInput). */
   chatInput: ReactNode;
 }
@@ -97,6 +101,7 @@ export function RealtimeComposerArea({
   selectedExecutionEngine,
   isStopping,
   handleSubmit,
+  onPrefillTemplate,
   chatInput,
 }: RealtimeComposerAreaProps) {
   const { locale } = useI18n();
@@ -166,6 +171,13 @@ export function RealtimeComposerArea({
             ) : null}
             <TaskSideQuestion threadId={threadId} model={modelName} engine={selectedExecutionEngine} />
             <TaskFollowups threadId={threadId} running={thread.isLoading} ready={thread.readyForMutations} failed={Boolean(thread.error) || isStopping || thread.lastTurnStatus === "interrupted" || thread.lastTurnStatus === "failed"} onSend={handleSubmit} />
+            {(selectedCollaborators.length > 0 ||
+              hasPersistedCollaboration ||
+              Boolean(welcomeTeamId)) &&
+            !thread.isLoading &&
+            onPrefillTemplate ? (
+              <GroupQuickTemplates onSelect={onPrefillTemplate} />
+            ) : null}
             {chatInput}
           </div>
         </div>

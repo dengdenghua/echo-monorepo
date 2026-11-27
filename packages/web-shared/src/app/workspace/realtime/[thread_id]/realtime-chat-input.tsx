@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+
 import {
   ChatInputBox,
   type ChatInputBoxProps,
@@ -151,6 +153,74 @@ export function RealtimeChatInput({
     canWriteConversation,
   );
   useCodexPrewarm(selectedExecutionEngine, canWriteConversation);
+
+  const onProjectCapabilityAction = useMemo<
+    ChatInputBoxProps["onProjectCapabilityAction"]
+  >(() => {
+    if (projectCapabilityAction === "open") {
+      return () => openProjectWorkbenchForEntity();
+    }
+    if (projectCapabilityAction === "create") {
+      return () => setPromoteGroupDialogOpen(true);
+    }
+    return undefined;
+  }, [
+    projectCapabilityAction,
+    openProjectWorkbenchForEntity,
+    setPromoteGroupDialogOpen,
+  ]);
+
+  const onSwitchPanel = useMemo<ChatInputBoxProps["onSwitchPanel"]>(() => {
+    if (!recorderPluginEnabled) return undefined;
+    return (panel) => {
+      if (panel === "teach-repeat") {
+        openTeachRepeatPanel();
+      }
+    };
+  }, [recorderPluginEnabled, openTeachRepeatPanel]);
+
+  const workLocationProp = useMemo<ChatInputBoxProps["workLocation"]>(() => {
+    if (embeddedDesignChat || isGroupConversation) return undefined;
+    return { value: workLocation, onChange: setWorkLocation };
+  }, [embeddedDesignChat, isGroupConversation, workLocation, setWorkLocation]);
+
+  const responseModeControl = useMemo<
+    ChatInputBoxProps["responseModeControl"]
+  >(() => {
+    if (
+      embeddedDesignChat ||
+      !isGroupConversation ||
+      visibleCollaboratorCount <= 1
+    ) {
+      return undefined;
+    }
+    return (
+      <RealtimeResponseModeControl
+        t={t}
+        teamModeIntent={teamModeIntent}
+        onChange={handleTeamModeIntentChange}
+        disabled={thread.isLoading || isSavingRoster}
+        visibleCollaboratorCount={visibleCollaboratorCount}
+      />
+    );
+  }, [
+    embeddedDesignChat,
+    isGroupConversation,
+    visibleCollaboratorCount,
+    t,
+    teamModeIntent,
+    handleTeamModeIntentChange,
+    thread.isLoading,
+    isSavingRoster,
+  ]);
+
+  const statusTrailing = useMemo<ChatInputBoxProps["statusTrailing"]>(() => {
+    if (!embeddedDesignChat) return undefined;
+    return (
+      <DesignCanvasContextStatus embeddedDesignContext={embeddedDesignContext} />
+    );
+  }, [embeddedDesignChat, embeddedDesignContext]);
+
   return (
     <ChatInputBox
       {...forwarded}
@@ -185,53 +255,17 @@ export function RealtimeChatInput({
       }
       isGroupConversation={isGroupConversation}
       projectCapabilityEnabled={hasBoundProject}
-      onProjectCapabilityAction={
-        projectCapabilityAction === "open"
-          ? () => openProjectWorkbenchForEntity()
-          : projectCapabilityAction === "create"
-            ? () => setPromoteGroupDialogOpen(true)
-            : undefined
-      }
-      onSwitchPanel={
-        recorderPluginEnabled
-          ? (panel) => {
-              if (panel === "teach-repeat") {
-                openTeachRepeatPanel();
-              }
-            }
-          : undefined
-      }
-      responseModeControl={
-        !embeddedDesignChat &&
-        isGroupConversation &&
-        visibleCollaboratorCount > 1 ? (
-          <RealtimeResponseModeControl
-            t={t}
-            teamModeIntent={teamModeIntent}
-            onChange={handleTeamModeIntentChange}
-            disabled={thread.isLoading || isSavingRoster}
-            visibleCollaboratorCount={visibleCollaboratorCount}
-          />
-        ) : undefined
-      }
-      statusTrailing={
-        embeddedDesignChat ? (
-          <DesignCanvasContextStatus
-            embeddedDesignContext={embeddedDesignContext}
-          />
-        ) : undefined
-      }
+      onProjectCapabilityAction={onProjectCapabilityAction}
+      onSwitchPanel={onSwitchPanel}
+      responseModeControl={responseModeControl}
+      statusTrailing={statusTrailing}
       automationTarget={embeddedDesignChat ? null : automationTarget}
       onAutomationTargetChange={
         embeddedDesignChat ? undefined : handleAutomationTargetChange
       }
       disabled={researchLoading || !canWriteConversation}
       showWorkDirSelector={!embeddedDesignChat}
-      workLocation={
-        !embeddedDesignChat && !isGroupConversation
-          ? { value: workLocation, onChange: setWorkLocation }
-          : undefined
-      }
+      workLocation={workLocationProp}
       showModeSelector
       lockWorkDirToThread={!isNewThread}
       // The embedded Design Canvas is a distinct surface,

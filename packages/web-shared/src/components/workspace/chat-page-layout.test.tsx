@@ -163,7 +163,7 @@ describe("ChatPageLayout", () => {
       configurable: true,
       value: 1440,
     });
-    layoutWidth = 900;
+    layoutWidth = 740;
 
     const onSecondaryClose = vi.fn();
     const { container } = renderWithProviders(
@@ -206,7 +206,7 @@ describe("ChatPageLayout", () => {
       configurable: true,
       value: 1440,
     });
-    layoutWidth = 900;
+    layoutWidth = 740;
 
     const { container } = renderWithProviders(<OverlayLifecycleHarness />);
     const opener = screen.getByRole("button", { name: "Open workbench" });
@@ -242,7 +242,7 @@ describe("ChatPageLayout", () => {
   });
 
   test("returns to the composer when a responsive transition lost the opener", () => {
-    layoutWidth = 900;
+    layoutWidth = 740;
     const content = {
       header: <div>Header</div>,
       messageList: <div>Messages</div>,
@@ -263,7 +263,7 @@ describe("ChatPageLayout", () => {
       configurable: true,
       value: 1440,
     });
-    layoutWidth = 900;
+    layoutWidth = 740;
     const onSecondaryClose = vi.fn();
 
     renderWithProviders(
@@ -328,7 +328,7 @@ describe("ChatPageLayout", () => {
       configurable: true,
       value: 1440,
     });
-    layoutWidth = 900;
+    layoutWidth = 740;
 
     renderWithProviders(<OverlayRecoveryHarness />);
     const dialog = screen.getByRole("dialog", { name: "Agent workbench" });
@@ -422,7 +422,7 @@ describe("ChatPageLayout", () => {
     expect(workbench).toHaveStyle({ width: "360px" });
     expect(workbench.querySelector('[role="separator"]')).toHaveAttribute(
       "aria-valuemin",
-      "360",
+      "320",
     );
     expect(workbench.querySelector('[role="separator"]')).toHaveAttribute(
       "aria-valuemax",
@@ -522,7 +522,7 @@ describe("ChatPageLayout", () => {
       screen.getByRole("complementary", { name: "Agent workbench" }),
     ).not.toHaveClass("fixed");
 
-    layoutWidth = 900;
+    layoutWidth = 740;
     act(() => resizeCallbacks.forEach((notify) => notify()));
 
     expect(
@@ -552,7 +552,7 @@ describe("ChatPageLayout", () => {
     });
     expect(workbench).toHaveStyle({ width: "500px" });
 
-    layoutWidth = 1050;
+    layoutWidth = 890;
     fireEvent(window, new Event("resize"));
     expect(workbench).toHaveStyle({ width: "430px" });
     expect(window.localStorage.getItem("echo:chatSecondaryPanelWidth")).toBe(
@@ -564,12 +564,12 @@ describe("ChatPageLayout", () => {
     expect(workbench).toHaveStyle({ width: "500px" });
   });
 
-  test("clamps two inline panels to preserve a 620px conversation column", () => {
+  test("clamps two inline panels to preserve a 460px conversation column", () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       value: 1440,
     });
-    layoutWidth = 1300;
+    layoutWidth = 1140;
 
     renderWithProviders(
       <ChatPageLayout
@@ -785,5 +785,58 @@ describe("ChatPageLayout", () => {
     ).toHaveAttribute("data-secondary-panel-presentation", "full");
     expect(screen.getByRole("textbox", { name: "Draft" })).toBe(editor);
     expect(editor).toHaveValue("Keep");
+  });
+
+  test("keeps the workbench inline at 840px container width and publishes companion right inset", () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 1121,
+    });
+    layoutWidth = 840;
+    const { rerender, unmount } = renderWithProviders(
+      <ChatPageLayout
+        header={<div>Header</div>}
+        messageList={<div>Messages</div>}
+        inputArea={<div>Composer</div>}
+        secondaryPanel={<div>Workbench</div>}
+      />,
+    );
+    const panel = screen.getByRole("complementary", { name: "Agent workbench" });
+    expect(panel).toHaveAttribute("data-secondary-panel-presentation", "inline");
+    expect(Number(document.documentElement.dataset.companionRightInset)).toBeGreaterThan(0);
+
+    rerender(
+      <ChatPageLayout
+        header={<div>Header</div>}
+        messageList={<div>Messages</div>}
+        inputArea={<div>Composer</div>}
+      />,
+    );
+    expect(document.documentElement.dataset.companionRightInset).toBeUndefined();
+    unmount();
+  });
+
+  test("resets stored workbench width when double-clicking its resize separator", () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 1440,
+    });
+    window.localStorage.setItem("echo:chatSecondaryPanelWidth", "540");
+    renderWithProviders(
+      <ChatPageLayout
+        header={<div>Header</div>}
+        messageList={<div>Messages</div>}
+        inputArea={<div>Composer</div>}
+        secondaryPanel={<div>Workbench</div>}
+      />,
+    );
+    const panel = screen.getByRole("complementary", { name: "Agent workbench" });
+    expect(panel).toHaveStyle({ width: "540px" });
+
+    fireEvent.doubleClick(
+      screen.getByRole("separator", { name: "Resize agent workbench width" }),
+    );
+    expect(window.localStorage.getItem("echo:chatSecondaryPanelWidth")).toBeNull();
+    expect(panel).toHaveStyle({ width: "420px" });
   });
 });

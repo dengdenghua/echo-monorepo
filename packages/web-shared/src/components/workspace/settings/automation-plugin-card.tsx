@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { automationSettingsCopy } from "@/core/i18n/locales/automation-settings";
 import {
   hubChangeLifecycle,
   hubListPlugins,
@@ -16,7 +17,7 @@ export function AutomationPluginCard({
   pluginId: "computer_control" | "browser_control";
 }) {
   const { locale } = useI18n();
-  const zh = locale.startsWith("zh");
+  const copy = automationSettingsCopy(locale).pluginCard;
   const client = useQueryClient();
   const query = useQuery({
     queryKey: AUTOMATION_PLUGINS_QUERY_KEY,
@@ -43,57 +44,31 @@ export function AutomationPluginCard({
     : running
       ? "disable"
       : "enable";
-  const labels = zh
-    ? {
-        install: "安装并启用",
-        enable: "启用插件",
-        disable: "停用插件",
-        uninstall: "卸载插件",
-      }
-    : {
-        install: "Install and enable",
-        enable: "Enable plugin",
-        disable: "Disable plugin",
-        uninstall: "Uninstall plugin",
-      };
+  const labels = copy.actions;
   const status = !plugin
-    ? zh
-      ? "不可用"
-      : "Unavailable"
+    ? copy.statuses.unavailable
     : !installed
-      ? zh
-        ? "未安装"
-        : "Not installed"
+      ? copy.statuses.notInstalled
       : running
-        ? zh
-          ? "已启用"
-          : "Enabled"
+        ? copy.statuses.enabled
         : plugin.enabled
-          ? zh
-            ? "等待运行条件"
-            : "Waiting for host availability"
-          : zh
-            ? "已停用"
-            : "Disabled";
+          ? copy.statuses.waitingHost
+          : copy.statuses.disabled;
 
   return (
     <section
       className="space-y-3 rounded-xl border p-4"
-      aria-label={zh ? "自动化插件" : "Automation plugin"}
+      aria-label={copy.ariaLabel}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">
             {pluginId === "computer_control"
-              ? zh
-                ? "电脑控制插件"
-                : "Computer control plugin"
-              : zh
-                ? "浏览器控制插件"
-                : "Browser control plugin"}
+              ? copy.computerControlTitle
+              : copy.browserControlTitle}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            {query.isPending ? (zh ? "加载中…" : "Loading…") : status}
+            {query.isPending ? copy.loading : status}
             {plugin ? ` · v${plugin.version}` : ""}
           </p>
         </div>
@@ -119,9 +94,7 @@ export function AutomationPluginCard({
         </div>
       </div>
       <p className="text-xs leading-5 text-muted-foreground">
-        {zh
-          ? "停用会撤销新的自动化调用。卸载保留个人数据，可重新安装；启用仍需满足下方授权与连接条件。"
-          : "Disabling revokes new automation calls. Uninstall keeps personal data for reinstall. Access and connection requirements below still apply."}
+        {copy.footerHint}
       </p>
       {(query.error || mutation.error) && (
         <p role="alert" className="text-xs text-destructive">

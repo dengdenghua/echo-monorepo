@@ -23,6 +23,7 @@ const message = {
 };
 const calls = () => api.mock.calls.map(([path]) => path);
 beforeEach(() => {
+  localStorage.clear();
   api.mockReset();
   api.mockImplementation(async (path) => {
     if (path === "/google/config") return { configured: false, local: true };
@@ -110,4 +111,21 @@ it("retains other accounts' mail when one account fails", async () => {
     await screen.findByRole("button", { name: /Meeting agenda/ }),
   ).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("two@gmail.com");
+});
+
+it("collapses and re-expands the mail folder sidebar", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<MailPage />, { locale: "zh-CN" });
+
+  expect(await screen.findByTestId("mail-sidebar")).toBeVisible();
+  expect(screen.queryByTestId("mail-sidebar-expand")).toBeNull();
+
+  await user.click(screen.getByTestId("mail-sidebar-collapse"));
+  expect(screen.queryByTestId("mail-sidebar")).toBeNull();
+  const expandBtn = screen.getByTestId("mail-sidebar-expand");
+  expect(expandBtn).toHaveAccessibleName("展开邮箱");
+
+  await user.click(expandBtn);
+  expect(screen.getByTestId("mail-sidebar")).toBeVisible();
+  expect(screen.queryByTestId("mail-sidebar-expand")).toBeNull();
 });

@@ -36,6 +36,13 @@ export type PetEventName =
   | "success"
   | "error";
 
+export const PET_AGENT_MOOD_EVENT = "echo:pet-agent-mood";
+
+export type PetAgentMoodDetail = {
+  mood: PetMood;
+  event: PetEventName;
+};
+
 function petEventFor(input: PetAgentInput): PetEventName | null {
   // A failed run trumps everything so the pet reacts before the state resets.
   if (input.failed) return "error";
@@ -48,17 +55,39 @@ function petEventFor(input: PetAgentInput): PetEventName | null {
 }
 
 export function usePetAgentEvents(input: PetAgentInput): PetMood {
-  // Remember the last event so we only fire on real transitions.
+  // Remember the last event so we only fire on real transitions, and never
+  // celebrate an already-settled historical thread on initial mount.
   const lastRef = useRef<PetEventName | null>(null);
+  const sawActiveRunRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !window.echo?.isElectron) return;
-    if (!window.echo.pet?.sendEvent) return;
+    if (
+      input.runState === "running" ||
+      input.runState === "waiting" ||
+      input.streaming
+    ) {
+      sawActiveRunRef.current = true;
+    }
 
-    const event = petEventFor(input);
-    if (!event || event === lastRef.current) return;
+    const rawEvent = petEventFor(input);
+    if (!rawEvent) return;
+    const event: PetEventName =
+      (rawEvent === "success" || rawEvent === "error") &&
+      !sawActiveRunRef.current
+        ? "idle"
+        : rawEvent;
+    if (event === lastRef.current) return;
     lastRef.current = event;
 
+    if (typeof window === "undefined") return;
+    const mood: PetMood = event === "waiting_user" ? "waiting" : event;
+    window.dispatchEvent(
+      new CustomEvent<PetAgentMoodDetail>(PET_AGENT_MOOD_EVENT, {
+        detail: { mood, event },
+      }),
+    );
+
+    if (!window.echo?.isElectron || !window.echo.pet?.sendEvent) return;
     void window.echo.pet.sendEvent(event).catch(() => {
       /* pet sidecar may be unavailable — non-fatal */
     });

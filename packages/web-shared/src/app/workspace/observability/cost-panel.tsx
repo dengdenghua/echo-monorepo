@@ -57,7 +57,13 @@ export function CostPanelView({
             <CardTitle className="text-sm font-semibold">
               {t.observabilityPage.taskGroupingPrefix} {data.tasks.length}
             </CardTitle>
-            <Button size="sm" variant="ghost" onClick={refresh}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t.observabilityPage.refresh}
+              title={t.observabilityPage.refresh}
+              onClick={refresh}
+            >
               <RefreshCwIcon className="size-3" />
             </Button>
           </div>

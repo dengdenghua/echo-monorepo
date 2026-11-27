@@ -93,6 +93,7 @@ class JoinInviteRequest(BaseModel):
 
     display_name: str | None = None
     participant_id: str | None = None
+    bring_agents: list[TeamMemberWire] = Field(default_factory=list, max_length=5)
 
 
 class CreateTeamInviteRequest(BaseModel):

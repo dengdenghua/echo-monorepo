@@ -16,7 +16,12 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiGet,
+  apiPost,
+  apiPut,
+  isApiErrorStatus,
+} from "@/core/api/request";
 import { cn } from "@/lib/utils";
 
 type WorkflowNode = {
@@ -142,26 +147,36 @@ export function ComfyWorkflowEditor({
   useEffect(() => {
     const controller = new AbortController();
     setState("loading");
-    fetch(
-      `${getBackendBaseURL()}/api/design/comfyui/workflows/${encodeURIComponent(workflowId)}`,
-      { signal: controller.signal },
+    void (
+      apiGet("/api/design/comfyui/workflows/{workflow_id}", {
+        path: { workflow_id: workflowId },
+        signal: controller.signal,
+      }) as Promise<{
+        name?: string;
+        workflow?: Workflow;
+        revision?: number;
+        ui?: { positions?: Record<string, Position> };
+      }>
     )
-      .then(async (response) => {
-        if (response.status === 404)
-          return {
-            name: workflowId === "blank" ? "空白工作流" : workflowId,
-            workflow: {},
-            revision: 0,
-            ui: {},
-          };
-        if (!response.ok) throw new Error(`load failed: ${response.status}`);
-        return (await response.json()) as {
+      .catch(
+        (
+          error: unknown,
+        ): {
           name?: string;
           workflow?: Workflow;
           revision?: number;
           ui?: { positions?: Record<string, Position> };
-        };
-      })
+        } => {
+          if (isApiErrorStatus(error, 404)) {
+            return {
+              name: workflowId === "blank" ? "空白工作流" : workflowId,
+              workflow: {},
+              revision: 0,
+            };
+          }
+          throw error;
+        },
+      )
       .then((payload) => {
         if (controller.signal.aborted) return;
         const next = payload.workflow ?? {};
@@ -181,19 +196,17 @@ export function ComfyWorkflowEditor({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${getBackendBaseURL()}/api/design/comfyui/object-info`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return (await response.json()) as { items?: NodeSpec[] };
-      })
+    void (
+      apiGet("/api/design/comfyui/object-info", {
+        signal: controller.signal,
+      }) as Promise<{ items?: NodeSpec[] }>
+    )
+      .catch(() => null)
       .then((payload) => {
         if (!controller.signal.aborted && payload?.items?.length) {
           setNodeSpecs(payload.items);
         }
-      })
-      .catch(() => undefined);
+      });
     return () => controller.abort();
   }, []);
 
@@ -253,28 +266,25 @@ export function ComfyWorkflowEditor({
   const save = async () => {
     setState("saving");
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/design/comfyui/workflows/${encodeURIComponent(workflowId)}`,
+      const payload = (await apiPut(
+        "/api/design/comfyui/workflows/{workflow_id}",
         {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          path: { workflow_id: workflowId },
+          body: {
             name,
             workflow,
             ui: { positions },
             expected_revision: revision,
-          }),
+          },
         },
-      );
-      if (response.status === 409) {
+      )) as { revision?: number };
+      setRevision(payload.revision ?? revision + 1);
+      setState("saved");
+    } catch (error) {
+      if (isApiErrorStatus(error, 409)) {
         setState("conflict");
         return;
       }
-      if (!response.ok) throw new Error(`save failed: ${response.status}`);
-      const payload = (await response.json()) as { revision?: number };
-      setRevision(payload.revision ?? revision + 1);
-      setState("saved");
-    } catch {
       setState("error");
     }
   };
@@ -282,16 +292,9 @@ export function ComfyWorkflowEditor({
   const run = async () => {
     setRunState("正在提交");
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/design/comfyui/queue`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: workflow }),
-        },
-      );
-      if (!response.ok) throw new Error(`queue failed: ${response.status}`);
-      const payload = (await response.json()) as { prompt_id?: string };
+      const payload = (await apiPost("/api/design/comfyui/queue", {
+        body: { prompt: workflow },
+      })) as { prompt_id?: string };
       setRunState(
         payload.prompt_id
           ? `已排队 · ${payload.prompt_id.slice(0, 8)}`

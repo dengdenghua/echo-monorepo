@@ -494,12 +494,14 @@ export function FileManager({
                 void onUpload(Array.from(event.currentTarget.files ?? []))
               }
             />
+            <span className="mac-finder-toolbar-divider" aria-hidden="true" />
             <button type="button" aria-label="图标显示">
               <Grid2X2Icon />
             </button>
             <button type="button" aria-label="列表显示" className="is-active">
               <ListIcon />
             </button>
+            <span className="mac-finder-toolbar-divider" aria-hidden="true" />
             <button
               type="button"
               onClick={() => {

@@ -24,7 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCreateTeamTask } from "@/core/team-tasks";
 import type { TaskAssignee } from "@/core/team-tasks";
 import type { Team } from "@/core/teams";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
@@ -63,10 +63,10 @@ export function CreateTaskDialog({
     if (!open) return;
     let cancelled = false;
     setPacksLoading(true);
-    fetch(`${getBackendBaseURL()}/api/meta-skills`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`meta-skills ${res.status}`);
-        return (await res.json()) as { packs?: MetaSkillSummary[] };
+    untypedApi
+      .get<{ packs?: MetaSkillSummary[] }>("/api/meta-skills", {
+        reason: "Fetch meta-skill SOP templates",
+        errorMessage: (f) => `meta-skills ${f.status}`,
       })
       .then((data) => {
         if (!cancelled) setPacks(data.packs ?? []);

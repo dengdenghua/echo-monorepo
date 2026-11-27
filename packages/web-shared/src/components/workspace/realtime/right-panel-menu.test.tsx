@@ -108,4 +108,27 @@ describe("RightPanelMenu header toggle", () => {
     await userEvent.setup().click(screen.getByRole("button"));
     expect(props.onOpenAgent).toHaveBeenCalledOnce();
   });
+
+  it("shows artifact badge or activity dot while keeping accessible toggle name", () => {
+    const props = restorableProps();
+    const { rerender } = renderWithProviders(
+      <RightPanelMenu {...props} activePage={null} artifactCount={3} />,
+      { locale: "zh-CN" },
+    );
+    expect(screen.getByRole("button", { name: "打开右侧窗口" })).toBeInTheDocument();
+    expect(screen.getByTestId("right-panel-badge")).toHaveTextContent("3");
+
+    rerender(<RightPanelMenu {...props} activePage="agent" artifactCount={3} />);
+    expect(screen.queryByTestId("right-panel-badge")).not.toBeInTheDocument();
+
+    rerender(
+      <RightPanelMenu
+        {...props}
+        activePage={null}
+        artifactCount={0}
+        hasPreview
+      />,
+    );
+    expect(screen.getByTestId("right-panel-indicator")).toBeInTheDocument();
+  });
 });

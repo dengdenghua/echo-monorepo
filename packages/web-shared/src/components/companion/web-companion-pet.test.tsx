@@ -15,6 +15,7 @@ import {
   resetWebCompanionPositions,
   setWebCompanionVisible,
 } from "./companion-preferences";
+import { clearCompanionFiles } from "./companion-file-queue";
 import { WebCompanionPet } from "./web-companion-pet";
 
 function RouteSwitcher() {
@@ -30,12 +31,14 @@ describe("WebCompanionPet", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    clearCompanionFiles();
     Reflect.deleteProperty(window, "__ECHO_DESKTOP__");
     Reflect.deleteProperty(window, "echo");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
   });
 
   afterEach(() => {
+    clearCompanionFiles();
     delete document.documentElement.dataset.tvOverlayOpen;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -478,5 +481,114 @@ describe("WebCompanionPet", () => {
       window.dispatchEvent(new CustomEvent("echo:tv-overlay-change"));
     });
     expect(screen.getByTestId("web-companion-pet")).toBeInTheDocument();
+  });
+
+  it("shows tactile file drop hint on drag and forwards dropped files via echo:companion-file-drop", () => {
+    const dispatched: File[] = [];
+    const listener = (event: Event) => {
+      const files = (event as CustomEvent<{ files?: File[] }>).detail?.files ?? [];
+      dispatched.push(...files);
+    };
+    window.addEventListener("echo:companion-file-drop", listener);
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/desktop"]}>
+          <WebCompanionPet brand="Echo OS" forceVisible />
+        </MemoryRouter>,
+      );
+
+      const pet = screen.getByTestId("web-companion-pet");
+      const noteFile = new File(["hello"], "meeting-notes.md", {
+        type: "text/markdown",
+      });
+
+      fireEvent.dragEnter(pet, { dataTransfer: { files: [noteFile] } });
+      expect(
+        screen.getByTestId("web-companion-file-drop-hint"),
+      ).toHaveTextContent("松手喂给回芽处理");
+      expect(pet).toHaveAttribute("data-file-drop", "true");
+
+      fireEvent.drop(pet, { dataTransfer: { files: [noteFile] } });
+      expect(
+        screen.queryByTestId("web-companion-file-drop-hint"),
+      ).not.toBeInTheDocument();
+      expect(dispatched).toEqual([noteFile]);
+    } finally {
+      window.removeEventListener("echo:companion-file-drop", listener);
+    }
+  });
+
+  it("queues unclaimed cross-route dropped files and navigates back to /desktop on click", () => {
+    render(
+      <MemoryRouter initialEntries={["/tv"]}>
+        <Routes>
+          <Route path="/tv" element={<div data-testid="tv-marker">TV</div>} />
+          <Route
+            path="/desktop"
+            element={<div data-testid="desktop-marker">Desktop</div>}
+          />
+        </Routes>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    const pet = screen.getByTestId("web-companion-pet");
+    const pdfFile = new File(["pdf"], "living-room-manual.pdf", {
+      type: "application/pdf",
+    });
+
+    fireEvent.drop(pet, { dataTransfer: { files: [pdfFile] } });
+    const handoffCard = screen.getByTestId("web-companion-handoff-card");
+    expect(handoffCard).toHaveTextContent("已暂存 1 个文件");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "带回意图桌面" }),
+    );
+    expect(screen.getByTestId("desktop-marker")).toBeInTheDocument();
+  });
+
+  it("renders a 1-click action micro-card when a task needs attention", async () => {
+    sessionStorage.setItem("echo_user", JSON.stringify({ actor_id: "user-1" }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/task-runs")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                task_run: {
+                  task_id: "t-wait",
+                  thread_id: "th-wait",
+                  status: "waiting_approval",
+                  title: "发送周报邮件",
+                  updated_at: new Date().toISOString(),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/desktop"]}>
+        <Routes>
+          <Route path="/desktop" element={<div />} />
+          <Route
+            path="/workspace/realtime/:threadId"
+            element={<div data-testid="thread-marker">Opened</div>}
+          />
+        </Routes>
+        <WebCompanionPet brand="Echo OS" forceVisible />
+      </MemoryRouter>,
+    );
+
+    const actionCard = await screen.findByTestId("web-companion-action-card");
+    expect(actionCard).toHaveTextContent("立即处理");
+    fireEvent.click(actionCard);
+    expect(screen.getByTestId("thread-marker")).toBeInTheDocument();
   });
 });

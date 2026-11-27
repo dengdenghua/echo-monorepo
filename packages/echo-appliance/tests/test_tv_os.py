@@ -6,16 +6,15 @@ import asyncio
 import base64
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import httpx
 import pytest
-
 from appliance.capabilities import build_builtin_registry
 from appliance.cinema import CinemaLibraryService, CinemaStateStore, create_cinema_router
 from appliance.cinema.parser import parse_ass_styled_events
 from appliance.data_access import DataAccessScope
 from appliance.tv_os import TVOSService, create_tv_os_router
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class _StubAuth:
@@ -73,7 +72,7 @@ Dialogue: 0,0:00:01.00,0:00:04.50,Default,,0,0,0,,{\\an8\\pos(640,120)\\c&H00000
     assert ev["fade_out_ms"] == 300
     assert ev["fontsize"] == 56
     assert "{" not in ev["text"]
-    assert "第一行\n斜体特写" == ev["text"]
+    assert ev["text"] == "第一行\n斜体特写"
 
 
 def test_cinema_subtitle_ass_json_endpoint_and_rejects_non_ass(tmp_path: Path) -> None:
@@ -393,3 +392,86 @@ def test_tv_os_pin_automations_ha_remote_voice_and_sse(
     assert extract_res.status_code == 200
     assert extract_res.json()["ok"] is False
     assert extract_res.json()["available"] is False
+
+
+def test_tv_os_r3_parental_lock_ha_token_isolation_and_dns_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    service = TVOSService(tmp_path)
+    app = FastAPI()
+    app.include_router(
+        create_tv_os_router(service=service, authenticator=_StubAuth())  # type: ignore[arg-type]
+    )
+    client = TestClient(app)
+
+    # Set parent PIN and enter kids profile
+    assert client.put("/api/appliance/tv-os/profile/pin", json={"pin": "1357"}).status_code == 200
+    assert client.put("/api/appliance/tv-os/profile", json={"profile_id": "kids"}).status_code == 200
+
+    # Exiting kids profile or modifying automations without valid PIN must fail with 403
+    no_pin = client.put("/api/appliance/tv-os/profile", json={"profile_id": "owner"})
+    assert no_pin.status_code == 403
+    no_pin_auto = client.put(
+        "/api/appliance/tv-os/automations", json={"kids_watch_limit_minutes": 240}
+    )
+    assert no_pin_auto.status_code == 403
+
+    # Exiting kids profile with valid PIN succeeds
+    ok_exit = client.put(
+        "/api/appliance/tv-os/profile", json={"profile_id": "owner", "pin": "1357"}
+    )
+    assert ok_exit.status_code == 200
+    assert ok_exit.json()["active_profile"] == "owner"
+
+    # Brute-force rate limit on verify-parent (5 wrong attempts -> 429)
+    for _ in range(5):
+        r = client.post("/api/appliance/tv-os/profile/verify-parent", json={"pin": "9999"})
+        assert r.status_code == 200
+        assert r.json()["verified"] is False
+    locked_res = client.post("/api/appliance/tv-os/profile/verify-parent", json={"pin": "1357"})
+    assert locked_res.status_code == 429
+
+    # Remote HTML sets Content-Security-Policy
+    sess = client.post("/api/appliance/tv-os/remote/session", json={"port": 13000}).json()["session"]
+    remote_html = client.get(sess["remote_path"])
+    assert "content-security-policy" in {k.lower() for k in remote_html.headers}
+
+    # Stored HA token is never sent to a custom/overridden ha_url or unconfigured candidate
+    service.update_ha_config(ha_url="http://192.168.1.50:8123", ha_token="stored-ha-secret")
+    seen_auth: dict[str, str | None] = {}
+
+    def _spy(req: httpx.Request) -> httpx.Response:
+        seen_auth[f"{req.url.host}:{req.url.port}{req.url.path}"] = req.headers.get("authorization")
+        return httpx.Response(200, json=[])
+
+    spy_client = httpx.AsyncClient(transport=httpx.MockTransport(_spy))
+    try:
+        with pytest.raises(ValueError, match="Token"):
+            asyncio.run(
+                service.list_home_assistant_entities(
+                    ha_url="http://192.168.1.99:8123", client=spy_client
+                )
+            )
+        asyncio.run(
+            service.discover_home_assistant(
+                candidates=["http://192.168.1.99:8123"], client=spy_client
+            )
+        )
+    finally:
+        asyncio.run(spy_client.aclose())
+    assert seen_auth.get("192.168.1.99:8123/api/") is None
+    assert seen_auth.get("192.168.1.50:8123/api/") == "Bearer stored-ha-secret"
+
+    # DNS resolution failure fails closed instead of allowing unresolvable hosts
+    def _fail_dns(*_args: object, **_kwargs: object) -> object:
+        raise socket.gaierror("DNS lookup failed")
+
+    monkeypatch.setattr("appliance.tv_os.service.socket.getaddrinfo", _fail_dns)
+    dns_fail = client.put(
+        "/api/appliance/tv-os/scenes/cinema",
+        json={"webhook_url": "https://attacker-rebind.example.com/hook"},
+    )
+    assert dns_fail.status_code == 400

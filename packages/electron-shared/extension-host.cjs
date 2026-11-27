@@ -111,6 +111,42 @@ function createExtensionHost({
   // Extensions pass page paths relative to their own root.
   const extensionUrl = (id, value) =>
     new URL(String(value ?? ""), extensionBase(id)).href;
+  const safeExtensionNavigationUrl = (id, value) => {
+    const resolved = extensionUrl(id, value);
+    const parsed = new URL(resolved);
+    if (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.href === "about:blank" ||
+      (parsed.protocol === "chrome-extension:" && parsed.hostname === id)
+    ) {
+      return parsed.href;
+    }
+    throw new Error(`Unsupported extension navigation URL scheme: ${parsed.protocol}`);
+  };
+  const safeExtensionDownloadUrl = (id, value) => {
+    const resolved = extensionUrl(id, value);
+    const parsed = new URL(resolved);
+    if (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "data:" ||
+      parsed.protocol === "blob:" ||
+      (parsed.protocol === "chrome-extension:" && parsed.hostname === id)
+    ) {
+      return parsed.href;
+    }
+    throw new Error(`Unsupported extension download URL scheme: ${parsed.protocol}`);
+  };
+  const hasExtensionPermission = (id, ...wanted) => {
+    const ext = getExtension(id);
+    const manifest = ext?.manifest || {};
+    const perms = new Set([
+      ...(Array.isArray(manifest.permissions) ? manifest.permissions : []),
+      ...(Array.isArray(manifest.host_permissions) ? manifest.host_permissions : []),
+    ]);
+    return wanted.some((p) => perms.has(p));
+  };
   /** A file inside the extension's folder, never outside it. */
   const extensionFile = (ext, relative) => {
     if (!ext || typeof relative !== "string") return null;
@@ -635,7 +671,7 @@ function createExtensionHost({
   function createWindow(id, data = {}) {
     const urls = (Array.isArray(data.url) ? data.url : [data.url])
       .filter(Boolean)
-      .map((url) => extensionUrl(id, url));
+      .map((url) => safeExtensionNavigationUrl(id, url));
     if (data.type !== "popup" && data.type !== "panel") {
       for (const url of urls) openUrlInTab(url);
       if (!urls.length) openUrlInTab("echo://home");
@@ -735,7 +771,7 @@ function createExtensionHost({
       ctx.contents && isBrowserTab(ctx.contents) ? tabById(ctx.contents.id) : undefined,
     "tabs.create": (id, _ctx, args) => {
       const props = details(args);
-      const url = props.url ? extensionUrl(id, props.url) : "echo://home";
+      const url = props.url ? safeExtensionNavigationUrl(id, props.url) : "echo://home";
       const main = mainWindow();
       const attached = new Promise((resolve) => {
         if (!main) return resolve(null);
@@ -757,7 +793,10 @@ function createExtensionHost({
         typeof args[0] === "number" ? args : [undefined, args[0]];
       const contents = tabContents(tabId);
       if (!contents) throw new Error("No tab to update.");
-      if (props.url) contents.loadURL(extensionUrl(id, props.url)).catch(() => {});
+      if (props.url) {
+        const nextUrl = safeExtensionNavigationUrl(id, props.url);
+        contents.loadURL(nextUrl).catch(() => {});
+      }
       if (typeof props.muted === "boolean") contents.setAudioMuted(props.muted);
       if (props.active || props.highlighted)
         sendToRenderer("browser:focus-webcontents", contents.id);
@@ -771,7 +810,20 @@ function createExtensionHost({
       const contents = tabContents(args[0]);
       if (contents) openUrlInTab(contents.getURL());
     },
-    "tabs.captureVisibleTab": async (_id, _ctx, args) => {
+    "tabs.captureVisibleTab": async (id, _ctx, args) => {
+      if (
+        !hasExtensionPermission(
+          id,
+          "tabs",
+          "activeTab",
+          "<all_urls>",
+          "http://*/*",
+          "https://*/*",
+          "*://*/*",
+        )
+      ) {
+        throw new Error("Either the '<all_urls>' or 'activeTab' permission is required.");
+      }
       const options = args.find((a) => a && typeof a === "object") || {};
       const contents = tabContents();
       if (!contents) throw new Error("No active tab.");
@@ -931,7 +983,10 @@ function createExtensionHost({
     "sidePanel.close": (id) => embeddedPanel.close(id),
 
     "downloads.download": (id, _ctx, args) => {
-      session.downloadURL(extensionUrl(id, details(args).url));
+      if (!hasExtensionPermission(id, "downloads")) {
+        throw new Error("The 'downloads' permission is required.");
+      }
+      session.downloadURL(safeExtensionDownloadUrl(id, details(args).url));
       return ++downloadSeq;
     },
     "runtime.openOptionsPage": (id) => void openOptions(id),

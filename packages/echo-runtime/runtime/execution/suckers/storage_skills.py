@@ -48,13 +48,18 @@ def _storage_token() -> str | None:
     raw = (os.environ.get("ECHO_STORAGE_TOKEN") or "").strip()
     if raw:
         return raw
-    try:
-        token = (
-            (Path.home() / ".echo" / "storage" / "api_token").read_text(encoding="utf-8").strip()
-        )
-        return token or None
-    except OSError:
-        return None
+    home = Path.home()
+    for token_path in (
+        home / ".echo" / "storage" / "api_token",
+        home / ".octopus" / "storage" / "api_token",
+    ):
+        try:
+            token = token_path.read_text(encoding="utf-8").strip()
+            if token:
+                return token
+        except OSError:
+            continue
+    return None
 
 
 def _request(

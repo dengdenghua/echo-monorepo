@@ -15,9 +15,9 @@ import {
 import { createPortal } from "react-dom";
 
 import { swallow } from "@/core/utils/log";
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceControlsCopy } from "@/core/i18n/locales/workspace-controls";
 import {
   listWorkspaces,
   getWorkspaceExecutionDirectory,
@@ -88,55 +88,12 @@ interface WorkDirSelectorProps {
   location?: WorkLocationBinding;
 }
 
-// Kept self-contained (not in the shared i18n bundle) so this touch-up stays
-// decoupled from concurrently-edited locale files.
-const WEB_PICKER_HINT: Record<"zh" | "en" | "ja" | "ko", string> = {
-  zh: "未能打开系统文件夹选择器。你仍可选择最近使用的工作区，或在下方粘贴完整路径。",
-  en: "The system folder picker could not be opened. Choose a recent workspace or paste its full path below.",
-  ja: "システムのフォルダ選択を開けませんでした。最近のワークスペースを選ぶか、完全なパスを貼り付けてください。",
-  ko: "시스템 폴더 선택기를 열 수 없습니다. 최근 작업 공간을 선택하거나 전체 경로를 붙여넣으세요.",
-};
-
-const LOCKED_WORKDIR_TEXT: Record<
-  "zh" | "en" | "ja" | "ko",
-  { triggerTitle: string; hint: string; openFolder: string }
-> = {
-  zh: {
-    triggerTitle: "当前任务已绑定工作区",
-    hint: "当前对话已绑定这个工作区。选择其他工作区会打开一个新任务，避免上下文和权限混在一起。",
-    openFolder: "在新任务打开其他工作区",
-  },
-  en: {
-    triggerTitle: "Current task is bound to this workspace",
-    hint: "This conversation is bound to its workspace. Choosing another workspace opens a new task so context and permissions stay separate.",
-    openFolder: "Open another workspace in a new task",
-  },
-  ja: {
-    triggerTitle: "このタスクは現在のワークスペースに固定されています",
-    hint: "この会話は現在のワークスペースに固定されています。別のワークスペースは新しいタスクで開き、文脈と権限を分けます。",
-    openFolder: "別のワークスペースを新しいタスクで開く",
-  },
-  ko: {
-    triggerTitle: "현재 작업은 이 작업 공간에 고정되어 있습니다",
-    hint: "이 대화는 현재 작업 공간에 고정되어 있습니다. 다른 작업 공간은 새 작업으로 열어 컨텍스트와 권한을 분리합니다.",
-    openFolder: "다른 작업 공간을 새 작업으로 열기",
-  },
-};
-
 function webPickerHint(locale: string): string {
-  const lang = (locale || "en").slice(0, 2).toLowerCase();
-  if (lang === "zh") return WEB_PICKER_HINT.zh;
-  if (lang === "ja") return WEB_PICKER_HINT.ja;
-  if (lang === "ko") return WEB_PICKER_HINT.ko;
-  return WEB_PICKER_HINT.en;
+  return workspaceControlsCopy(locale).workdir.webPickerHint;
 }
 
 function lockedWorkdirText(locale: string) {
-  const lang = (locale || "en").slice(0, 2).toLowerCase();
-  if (lang === "zh") return LOCKED_WORKDIR_TEXT.zh;
-  if (lang === "ja") return LOCKED_WORKDIR_TEXT.ja;
-  if (lang === "ko") return LOCKED_WORKDIR_TEXT.ko;
-  return LOCKED_WORKDIR_TEXT.en;
+  return workspaceControlsCopy(locale).workdir.locked;
 }
 
 export function WorkDirSelector({
@@ -156,10 +113,9 @@ export function WorkDirSelector({
 }: WorkDirSelectorProps) {
   const isMutedVariant = variant === "muted";
   const { t, locale } = useI18n();
+  const workdirCopy = workspaceControlsCopy(locale).workdir;
   const personalSpaceLabel = designSpace
-    ? locale.toLowerCase().startsWith("zh")
-      ? "创作空间"
-      : "Creative space"
+    ? workdirCopy.creativeSpace
     : t.codeMode.personalSpace;
   const { authStatus, isAuthenticated, isLoading: authLoading } = useAuth();
   const featureFlags = useFeatureFlags();
@@ -228,7 +184,7 @@ export function WorkDirSelector({
   const manualInputRef = useRef<HTMLInputElement>(null);
   const pendingBrowserPickedNameRef = useRef("");
   const { data: projects = [] } = useProjects(Boolean(managedWorkdirThreadId(workDir)) && !authLoading && (isAuthenticated || authStatus?.enabled === false));
-  const managedLabel = locale.startsWith("zh") ? "任务工作区" : locale.startsWith("ja") ? "タスクのワークスペース" : locale.startsWith("ko") ? "작업 공간" : "Task workspace";
+  const managedLabel = workdirCopy.taskWorkspace;
   const folderName = useMemo(
     () => workdirDisplayName(workDir, projects, managedLabel),
     [workDir, projects, managedLabel],
@@ -300,47 +256,23 @@ export function WorkDirSelector({
   }, [onWorkDirChange]);
 
   const loadDirectories = useCallback(async (path: string) => {
-    if (!path) {
-      setBrowseLoading(true);
-      try {
-        const res = await fetch(`${getBackendBaseURL()}/api/fs/roots`, {
-          headers: authHeaders(),
-        });
-        const data = await res.json();
-        const entries = Array.isArray(data?.entries)
-          ? data.entries
-          : Array.isArray(data)
-            ? data
-            : [];
-        setBrowseEntries(
-          dedupeDirEntries(
-            entries.filter((entry: FsTreeEntry) => entry.type === "dir"),
-          ),
-        );
-      } catch (e) {
-        swallow(e);
-        setBrowseEntries([]);
-      } finally {
-        setBrowseLoading(false);
-      }
-      return;
-    }
     setBrowseLoading(true);
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/fs/tree?path=${encodeURIComponent(path)}&depth=1`,
-        { headers: authHeaders() },
-      );
-      const data = await res.json();
-      const entries = Array.isArray(data?.entries)
-        ? data.entries
-        : Array.isArray(data)
-          ? data
+      const data = await untypedApi.get<
+        FsTreeEntry[] | { entries?: FsTreeEntry[] }
+      >(path ? "/api/fs/tree" : "/api/fs/roots", {
+        reason: path
+          ? "List directory entries for folder browser"
+          : "List filesystem root directories",
+        ...(path ? { query: { path, depth: "1" } } : {}),
+      });
+      const entries = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.entries)
+          ? data.entries
           : [];
       setBrowseEntries(
-        dedupeDirEntries(
-          entries.filter((entry: FsTreeEntry) => entry.type === "dir"),
-        ),
+        dedupeDirEntries(entries.filter((entry) => entry.type === "dir")),
       );
     } catch (e) {
       swallow(e);

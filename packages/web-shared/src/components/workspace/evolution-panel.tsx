@@ -3,6 +3,7 @@ import {
   BookOpenTextIcon,
   BrainCircuitIcon,
   CheckCircle2Icon,
+  ExternalLinkIcon,
   HistoryIcon,
   RefreshCcwIcon,
   ShieldAlertIcon,
@@ -10,6 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
@@ -27,6 +29,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useI18n } from "@/core/i18n/hooks";
+import { evolutionWorkbenchCopy } from "@/core/i18n/locales/evolution-workbench";
 import {
   forgetMemory,
   forgetRule,
@@ -44,8 +47,33 @@ interface EvolutionPanelProps {
 
 type EvolutionView = "rules" | "memories" | "history" | "react";
 
+function OpenWorkbenchButton({
+  label,
+  onOpen,
+}: {
+  label: string;
+  onOpen: () => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onOpen();
+        void navigate("/workspace/evolution");
+      }}
+      className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted/50"
+    >
+      <ExternalLinkIcon className="size-3.5" />
+      {label}
+    </button>
+  );
+}
+
 export function EvolutionPanel({ status, trigger }: EvolutionPanelProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const companion = evolutionWorkbenchCopy(locale).companion;
+  const inRouter = useInRouterContext();
   const [open, setOpen] = useState(false);
   const [activeView, setActiveView] = useState<EvolutionView>("rules");
   const qc = useQueryClient();
@@ -62,6 +90,8 @@ export function EvolutionPanel({ status, trigger }: EvolutionPanelProps) {
       }
       // Implementation note.
       void qc.invalidateQueries({ queryKey: ["evolution", "status"] });
+      void qc.invalidateQueries({ queryKey: ["evolution", "overview"] });
+      void qc.invalidateQueries({ queryKey: ["evolution", "candidates"] });
     },
     onError: (e) => toast.error(t.evolutionPanel.toastReflectFailed(e.message)),
   });
@@ -137,26 +167,34 @@ export function EvolutionPanel({ status, trigger }: EvolutionPanelProps) {
                 <span className="sr-only">{health}</span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => reflectMutation.mutate()}
-              disabled={reflectMutation.isPending}
-              className={cn(
-                "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium",
-                "bg-foreground text-background transition-colors hover:bg-foreground/90",
-                "disabled:opacity-50 disabled:cursor-not-allowed",
-              )}
-            >
-              <RefreshCcwIcon
+            <div className="flex flex-wrap items-center gap-2">
+              {inRouter ? (
+                <OpenWorkbenchButton
+                  label={companion.openWorkbench}
+                  onOpen={() => setOpen(false)}
+                />
+              ) : null}
+              <button
+                type="button"
+                onClick={() => reflectMutation.mutate()}
+                disabled={reflectMutation.isPending}
                 className={cn(
-                  "size-3.5",
-                  reflectMutation.isPending && "animate-spin",
+                  "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium",
+                  "bg-foreground text-background transition-colors hover:bg-foreground/90",
+                  "disabled:opacity-50 disabled:cursor-not-allowed",
                 )}
-              />
-              {reflectMutation.isPending
-                ? t.evolutionPanel.reflectingButton
-                : t.evolutionPanel.reflectButton}
-            </button>
+              >
+                <RefreshCcwIcon
+                  className={cn(
+                    "size-3.5",
+                    reflectMutation.isPending && "animate-spin",
+                  )}
+                />
+                {reflectMutation.isPending
+                  ? t.evolutionPanel.reflectingButton
+                  : t.evolutionPanel.reflectButton}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">

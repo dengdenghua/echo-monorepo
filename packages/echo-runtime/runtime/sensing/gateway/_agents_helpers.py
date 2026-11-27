@@ -207,16 +207,51 @@ def _agent_visual_urls_for(agent_id: str) -> dict[str, str]:
     return urls
 
 
-def _identity_metadata_for(agent_id: str) -> tuple[str | None, dict[str, Any]]:
-    """Read public identity metadata without adding it to the runtime Agent."""
+def _read_profile_doc(agent_id: str) -> dict[str, Any]:
+    """Read raw ``profile.jsonc`` metadata for ``agent_id`` (best-effort)."""
     from runtime.execution.agents.loader import default_agents_root
     from runtime.platform.process.utils import parse_jsonc
 
-    profile_path = default_agents_root() / agent_id / "profile.jsonc"
     try:
-        profile = parse_jsonc(profile_path.read_text(encoding="utf-8"))
+        profile_path = default_agents_root() / agent_id / "profile.jsonc"
+        data = parse_jsonc(profile_path.read_text(encoding="utf-8"))
+        return dict(data) if isinstance(data, dict) else {}
     except (OSError, ValueError, TypeError):
-        profile = {}
+        return {}
+
+
+def _profile_extras_for(
+    profile: dict[str, Any],
+    *,
+    include_character_profile: bool,
+) -> tuple[str | None, list[str], dict[str, Any] | None]:
+    raw_category = profile.get("category")
+    category = (
+        str(raw_category).strip()
+        if isinstance(raw_category, str) and raw_category.strip()
+        else None
+    )
+    raw_tags = profile.get("tags")
+    tags = (
+        [str(tag).strip() for tag in raw_tags if str(tag).strip()]
+        if isinstance(raw_tags, list)
+        else []
+    )
+    char_profile: dict[str, Any] | None = None
+    if include_character_profile:
+        raw_char = profile.get("character_profile")
+        if isinstance(raw_char, dict):
+            char_profile = dict(raw_char)
+    return category, tags, char_profile
+
+
+def _identity_metadata_for(
+    agent_id: str,
+    profile: dict[str, Any] | None = None,
+) -> tuple[str | None, dict[str, Any]]:
+    """Read public identity metadata without adding it to the runtime Agent."""
+    if profile is None:
+        profile = _read_profile_doc(agent_id)
     identity = profile.get("identity")
     identity_profile = dict(identity) if isinstance(identity, dict) else {}
     code = str(
@@ -245,7 +280,12 @@ def _to_wire(agent: Any, *, include_visuals: bool = True) -> AgentWire:
         if include_visuals
         else f"/api/agents/{agent.agent_id}/avatar"
     )
-    identity_code, identity_profile = _identity_metadata_for(agent.agent_id)
+    profile = _read_profile_doc(agent.agent_id)
+    identity_code, identity_profile = _identity_metadata_for(agent.agent_id, profile=profile)
+    category, tags, character_profile = _profile_extras_for(
+        profile,
+        include_character_profile=include_visuals,
+    )
     return AgentWire(
         name=agent.agent_id,
         display_name=agent.display_name or None,
@@ -259,6 +299,9 @@ def _to_wire(agent: Any, *, include_visuals: bool = True) -> AgentWire:
         capabilities=dict(getattr(agent, "capabilities", {}) or {}),
         identity_code=identity_code,
         identity_profile=identity_profile,
+        category=category,
+        tags=tags,
+        character_profile=character_profile,
     )
 
 
@@ -287,7 +330,12 @@ def _to_detail_wire(agent: Any) -> AgentDetailWire:
         )
         for arm in agent.arms
     ]
-    identity_code, identity_profile = _identity_metadata_for(agent.agent_id)
+    profile = _read_profile_doc(agent.agent_id)
+    identity_code, identity_profile = _identity_metadata_for(agent.agent_id, profile=profile)
+    category, tags, character_profile = _profile_extras_for(
+        profile,
+        include_character_profile=True,
+    )
     return AgentDetailWire(
         name=agent.agent_id,
         display_name=agent.display_name or None,
@@ -306,6 +354,9 @@ def _to_detail_wire(agent: Any) -> AgentDetailWire:
         budget=dict(getattr(agent, "budget", {}) or {}),
         identity_code=identity_code,
         identity_profile=identity_profile,
+        category=category,
+        tags=tags,
+        character_profile=character_profile,
     )
 
 

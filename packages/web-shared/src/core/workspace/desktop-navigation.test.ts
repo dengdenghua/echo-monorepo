@@ -6,12 +6,12 @@ import {
 } from "./desktop-navigation";
 
 describe("saved desktop navigation", () => {
-  it("offers six defaults without replacing saved choices or sharing mutable defaults", () => {
-    expect(parseDesktopPins(null)).toEqual(["chat", "projects", "local-knowledge", "library.docs", "assistant", "intelligence"]);
+  it("offers four defaults without replacing saved choices or sharing mutable defaults", () => {
+    expect(parseDesktopPins(null)).toEqual(["chat", "local-knowledge", "hr", "assistant"]);
     expect(parseDesktopPins('["hr"]')).toEqual(["hr"]);
     const first = parseDesktopPins(null);
     first.pop();
-    expect(parseDesktopPins(null)).toHaveLength(6);
+    expect(parseDesktopPins(null)).toHaveLength(4);
     expect(toggleDesktopPin(parseDesktopPins(null), "chat")).not.toContain("chat");
   });
   it("recovers from corrupt preferences but preserves an intentionally empty rail", () => {

@@ -6,7 +6,6 @@ import {
   apiPost,
   apiPut,
   isApiErrorStatus,
-  untypedApi,
   type ApiFailure,
 } from "@/core/api/request";
 import { eventBus } from "@/core/events";
@@ -169,6 +168,7 @@ export interface TeamInvitePreview {
 export interface JoinTeamInviteInput {
   display_name?: string;
   participant_id?: string;
+  bring_agents?: Agent[];
 }
 
 export interface JoinedTeamInviteResult {
@@ -178,6 +178,7 @@ export interface JoinedTeamInviteResult {
   participant: TeamParticipant;
   invite?: TeamInvitePreview["invite"];
   thread_id?: string | null;
+  brought_agents?: string[];
 }
 
 export interface PendingTeamInviteResult {
@@ -352,14 +353,16 @@ export async function approveTeamJoinRequest(
     join_request: TeamJoinRequest;
   }
 > {
-  return untypedApi.post(
-    `/api/teams/${encodeURIComponent(teamId)}/join-requests/${encodeURIComponent(requestId)}/approve`,
+  return (await apiPost(
+    "/api/teams/{team_id}/join-requests/{request_id}/approve",
     {
-      reason: "the snapshot declares no body, but the client sends {}",
-      body: {},
+      path: { team_id: teamId, request_id: requestId },
       errorMessage: teamError,
     },
-  );
+  )) as JoinedTeamInviteResult & {
+    changed?: boolean;
+    join_request: TeamJoinRequest;
+  };
 }
 
 export async function rejectTeamJoinRequest(
@@ -408,11 +411,14 @@ export async function joinTeamInvite(
   token: string,
   input: JoinTeamInviteInput,
 ): Promise<JoinTeamInviteResult> {
-  return looseBody(await apiPost("/api/team-invites/{token}/join", {
-    path: { token },
-    body: input,
-    errorMessage: teamError,
-  }), isJoinTeamInviteResult);
+  return looseBody(
+    await apiPost("/api/team-invites/{token}/join", {
+      path: { token },
+      body: input,
+      errorMessage: teamError,
+    }),
+    isJoinTeamInviteResult,
+  );
 }
 
 export async function getOwnTeamJoinRequest(

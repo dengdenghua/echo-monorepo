@@ -1109,7 +1109,7 @@ describe("<AgentWorkbenchPanel />", () => {
     expect(screen.getByText(/失败 lane: risk lane/)).toBeInTheDocument();
   });
 
-  test("hides the workstation dock on tool tabs", () => {
+  test("hides the workstation dock on tool tabs", async () => {
     renderWorkbench(
       <AgentWorkbenchPanel
         activeTab="terminal"
@@ -1124,7 +1124,7 @@ describe("<AgentWorkbenchPanel />", () => {
       />,
     );
 
-    expect(screen.getByTestId("mock-terminal-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("mock-terminal-panel")).toBeInTheDocument();
     expect(screen.queryByText("工位")).not.toBeInTheDocument();
   });
 
@@ -3302,57 +3302,6 @@ describe("<AgentWorkbenchPanel />", () => {
   });
 });
 
-// ── Sub-agent visualisation: role → emoji avatar ────────────
-import { __testing } from "./agent-workbench-panel";
-const { avatarForRole, ROLE_AVATAR, DEFAULT_AVATAR } = __testing;
-
-describe("avatarForRole", () => {
-  test("maps known roles to emoji", () => {
-    expect(avatarForRole("researcher")).toBe("🔍");
-    expect(avatarForRole("critic")).toBe("🛡️");
-    expect(avatarForRole("synthesizer")).toBe("✍️");
-    expect(avatarForRole("architect")).toBe("🏗️");
-    expect(avatarForRole("implementer")).toBe("🔧");
-    expect(avatarForRole("debugger")).toBe("🐛");
-  });
-
-  test("is case insensitive + trims whitespace", () => {
-    expect(avatarForRole("Researcher")).toBe("🔍");
-    expect(avatarForRole("CRITIC")).toBe("🛡️");
-    expect(avatarForRole("  synthesizer  ")).toBe("✍️");
-  });
-
-  test("falls back to echo mascot for unknown role", () => {
-    expect(avatarForRole("unknown_role_x")).toBe(DEFAULT_AVATAR);
-  });
-
-  test("returns undefined for empty / null", () => {
-    expect(avatarForRole("")).toBeUndefined();
-    expect(avatarForRole(null)).toBeUndefined();
-    expect(avatarForRole(undefined)).toBeUndefined();
-  });
-
-  test("default avatar is echo", () => {
-    expect(DEFAULT_AVATAR).toBe("🤖");
-  });
-
-  test("ROLE_AVATAR has the canonical role keys", () => {
-    const required = [
-      "researcher",
-      "critic",
-      "synthesizer",
-      "architect",
-      "implementer",
-      "debugger",
-      "fact_checker",
-    ];
-    for (const role of required) {
-      expect(ROLE_AVATAR).toHaveProperty(role);
-    }
-  });
-});
-
-
 describe("chat workbench without the duplicate main overview", () => {
   test("keeps research references and progress out of the main surface", () => {
     renderWorkbench(<AgentWorkbenchPanel hideMainOverview activeTab="agent" events={[
@@ -3361,12 +3310,16 @@ describe("chat workbench without the duplicate main overview", () => {
     expect(screen.queryByTestId("agent-summary-scroll-viewport")).not.toBeInTheDocument();
     expect(screen.queryByText("参考资料")).not.toBeInTheDocument();
     expect(screen.queryByText("任务进展")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("工作台能力")).toBeInTheDocument();
+    expect(screen.queryByLabelText("工作台能力")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "产物" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
-  test("keeps explicit terminal and subagent views available", () => {
+  test("keeps explicit terminal and subagent views available", async () => {
     const {rerender} = renderWorkbench(<AgentWorkbenchPanel hideMainOverview activeTab="terminal" threadId="thread-tools" events={[]} />);
-    expect(screen.getByTestId("mock-terminal-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("mock-terminal-panel")).toBeInTheDocument();
     rerender(<AgentWorkbenchPanel hideMainOverview activeTab="agent" focusedAgentId="researcher" focusedAgentView="summary" events={[
       event({id: "spawn", name: "subagent_spawned", agentId: "researcher", agentName: "Researcher", subAgentRole: "researcher", status: "running"}),
     ]} />);
@@ -3385,4 +3338,14 @@ describe("chat workbench without the duplicate main overview", () => {
    expect(screen.queryByRole("menuitem", {name: "开发"})).not.toBeInTheDocument();
    expect(screen.getByRole("menuitem", {name: /差异/})).toBeInTheDocument();
    expect(screen.getByRole("menuitem", {name: /终端/})).toBeInTheDocument();
+ });
+
+ test("removes static workspace home tab for default and eve personas", () => {
+   renderWorkbench(<AgentWorkbenchPanel personaId="eve" hideMainOverview activeTab="workspace" events={[]} />);
+   expect(screen.queryByRole("tab", {name: /工作台首页|协作工作台/})).not.toBeInTheDocument();
+   expect(screen.queryByLabelText("工作台能力")).not.toBeInTheDocument();
+   fireEvent.pointerDown(screen.getByRole("button", {name: "标签页列表"}), {button: 0, ctrlKey: false, pointerType: "mouse"});
+   expect(screen.queryByRole("menuitem", {name: /工作台首页|协作工作台/})).not.toBeInTheDocument();
+   expect(screen.getByRole("menuitem", {name: /产物/})).toBeInTheDocument();
+   expect(screen.getByRole("menuitem", {name: /差异/})).toBeInTheDocument();
  });

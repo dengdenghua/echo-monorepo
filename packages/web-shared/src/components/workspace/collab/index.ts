@@ -13,6 +13,14 @@ export {
 } from "./collaboration-realtime-bridge";
 export { InviteDialog, type InviteDialogProps } from "./invite-dialog";
 export {
+  ExternalBotBridgeDialog,
+  type ExternalBotBridgeDialogProps,
+} from "./external-bot-bridge-dialog";
+export {
+  GroupQuickTemplates,
+  type GroupQuickTemplatesProps,
+} from "./group-quick-templates";
+export {
   GroupHumanInviteButton,
   type GroupHumanInviteButtonProps,
 } from "./group-human-invite-button";

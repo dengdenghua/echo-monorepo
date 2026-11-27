@@ -85,6 +85,33 @@ except ImportError:  # pragma: no cover
 from runtime.sensing._fastapi_guard import require_fastapi  # noqa: E402, I001 — after FASTAPI_AVAILABLE flag
 
 
+def _attach_room_transcript(
+    *,
+    router: Any,
+    ws_ctx: TeamRoomWsContext,
+    state_path: Path | None,
+    collaboration_store: Any,
+    room_message_store: Any,
+    room_message_provider: Any,
+    room_message_projection: Any,
+    room_receipt_projection: Any,
+    require_member: Any,
+) -> None:
+    from ._team_room_transcript import register_team_transcript
+
+    register_team_transcript(
+        router,
+        ws_ctx,
+        state_path=state_path,
+        canonical_store=collaboration_store,
+        legacy_store=room_message_store,
+        provider=room_message_provider,
+        message_projection=room_message_projection,
+        receipt_projection=room_receipt_projection,
+        require_member=require_member,
+    )
+
+
 def create_team_rooms_router(
     *,
     state_path: Path | None = None,
@@ -858,6 +885,7 @@ def create_team_rooms_router(
         join_policy_for=_join_policy_for_room,
         project_id_for=_project_id_for_room,
         refresh_rooms=_refresh_state,
+        group_store=lambda: group_store_holder.get("store"),
     )
     _ws_ctx = TeamRoomWsContext(
         teams=teams,
@@ -877,17 +905,15 @@ def create_team_rooms_router(
         twin_responder=twin_responder,
     )
 
-    from ._team_room_transcript import register_team_transcript
-
-    register_team_transcript(
-        router,
-        _ws_ctx,
+    _attach_room_transcript(
+        router=router,
+        ws_ctx=_ws_ctx,
         state_path=state_path,
-        canonical_store=collaboration_store,
-        legacy_store=room_message_store,
-        provider=room_message_provider,
-        message_projection=room_message_projection,
-        receipt_projection=room_receipt_projection,
+        collaboration_store=collaboration_store,
+        room_message_store=room_message_store,
+        room_message_provider=room_message_provider,
+        room_message_projection=room_message_projection,
+        room_receipt_projection=room_receipt_projection,
         require_member=_require_member,
     )
 

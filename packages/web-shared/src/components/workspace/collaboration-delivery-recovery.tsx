@@ -6,8 +6,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiGet, untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
@@ -70,16 +69,11 @@ function DeliveryRecovery({
   const load = useCallback(async () => {
     const request = ++generation.current;
     try {
-      const params = new URLSearchParams({
-        status: RECOVERABLE_STATUSES,
-        limit: "50",
-      });
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/deliveries?${params}`,
-        { headers: authHeaders() },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as DeliveryListResponse;
+      const payload = (await apiGet("/api/collab/{thread_id}/deliveries", {
+        path: { thread_id: threadId },
+        query: { status: RECOVERABLE_STATUSES, limit: 50 },
+        errorMessage: (f) => `HTTP ${f.status}`,
+      })) as DeliveryListResponse;
       if (generation.current !== request) return;
       const next = Array.isArray(payload.deliveries) ? payload.deliveries : [];
       setDeliveries(next);
@@ -125,11 +119,14 @@ function DeliveryRecovery({
       setBusyId(deliveryId);
       setActionError("");
       try {
-        const response = await fetch(
-          `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/deliveries/${encodeURIComponent(deliveryId)}/${action}`,
-          { method: "POST", headers: jsonAuthHeaders() },
+        await untypedApi.fetch(
+          "post",
+          `/api/collab/${encodeURIComponent(threadId)}/deliveries/${encodeURIComponent(deliveryId)}/${action}`,
+          {
+            reason: "Retry or dismiss collaboration delivery",
+            errorMessage: (f) => `HTTP ${f.status}`,
+          },
         );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         await load();
       } catch {
         setActionError("操作未完成，原记录已保留，请重试。");

@@ -119,11 +119,22 @@ function extractZip(zip, destDir) {
       30 +
       zip.readUInt16LE(localOffset + 26) +
       zip.readUInt16LE(localOffset + 28);
+    if (size > MAX_UNPACKED_BYTES || written + size > MAX_UNPACKED_BYTES)
+      throw new Error("extension package is too large");
     const data = zip.subarray(dataStart, dataStart + compressedSize);
     let content;
     if (method === 0) content = data;
-    else if (method === 8) content = zlib.inflateRawSync(data);
-    else throw new Error(`unsupported compression in ${name}`);
+    else if (method === 8) {
+      try {
+        content = zlib.inflateRawSync(data, {
+          maxOutputLength: Math.max(1, MAX_UNPACKED_BYTES - written),
+        });
+      } catch (err) {
+        if (err && err.code === "ERR_BUFFER_TOO_LARGE")
+          throw new Error("extension package is too large");
+        throw err;
+      }
+    } else throw new Error(`unsupported compression in ${name}`);
     if (content.length !== size) throw new Error(`damaged file ${name}`);
     written += content.length;
     if (written > MAX_UNPACKED_BYTES)

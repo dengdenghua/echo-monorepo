@@ -5,7 +5,7 @@ import {
   listCapabilities,
   type CapabilityInfo,
   type CapabilityListResponse,
-  type CapabilitySource,
+  type CapabilitySourceFilter,
 } from "@/core/agents/agent-world-api";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 
@@ -19,7 +19,7 @@ export function useCapabilityMarketCatalog({
   isAccountFree,
 }: {
   view: "featured" | "all" | "installed";
-  source: CapabilitySource | "";
+  source: CapabilitySourceFilter;
   showManual: boolean;
   serverQuery: string;
   isAccountFree: boolean;

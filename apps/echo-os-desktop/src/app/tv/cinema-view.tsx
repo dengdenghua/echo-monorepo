@@ -236,7 +236,7 @@ function ContinueCard({
           <i style={{ width: `${pct}%` }} />
         </span>
       </div>
-      <span>{item.title}</span>
+      <strong className="tv-media-title">{item.title}</strong>
       <span className="tv-media-sub">
         继续播放 · {formatCinemaTime(item.resume_seconds)} /{" "}
         {formatCinemaTime(item.duration_seconds)}

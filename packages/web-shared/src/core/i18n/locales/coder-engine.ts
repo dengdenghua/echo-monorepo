@@ -106,6 +106,11 @@ const COPY = {
     openSettings: "管理登录与模型",
     activeSummary: (model: string) => `已选模型 · ${model}`,
     technicalDetails: "配置详情",
+    connectionUnavailable: "连接异常",
+    connectionUnavailableHint:
+      "Codex 连接暂时不可用。账号信息可能已过期，可重试或重新登录。",
+    authorizationOnlySubtitle:
+      "这里只管理授权。使用账号还是系统 API，请在对话输入框中选择。",
   },
   en: {
     triggerFallback: "Coder model",
@@ -215,6 +220,11 @@ const COPY = {
     openSettings: "Manage sign-in and models",
     activeSummary: (model: string) => `Selected model · ${model}`,
     technicalDetails: "Configuration details",
+    connectionUnavailable: "Connection unavailable",
+    connectionUnavailableHint:
+      "Codex connection is unavailable. Account details may be stale; retry or sign in again.",
+    authorizationOnlySubtitle:
+      "Manage authorization here. Choose this account or a system API in the conversation composer.",
   },
 };
 
@@ -323,6 +333,11 @@ const COPY_JA: typeof COPY.en = {
   openSettings: "ログインとモデルを管理",
   activeSummary: (model) => `選択中のモデル · ${model}`,
   technicalDetails: "設定の詳細",
+  connectionUnavailable: "接続エラー",
+  connectionUnavailableHint:
+    "Codex 接続を利用できません。アカウント情報が古い可能性があるため、再試行または再ログインしてください。",
+  authorizationOnlySubtitle:
+    "ここでは認証のみを管理します。アカウントとシステム API は入力欄で選択できます。",
 };
 
 const COPY_KO: typeof COPY.en = {
@@ -431,6 +446,11 @@ const COPY_KO: typeof COPY.en = {
   openSettings: "로그인 및 모델 관리",
   activeSummary: (model) => `선택한 모델 · ${model}`,
   technicalDetails: "설정 상세",
+  connectionUnavailable: "연결 오류",
+  connectionUnavailableHint:
+    "Codex 연결을 사용할 수 없습니다. 계정 정보가 오래되었을 수 있으니 다시 시도하거나 로그인하세요.",
+  authorizationOnlySubtitle:
+    "여기에서는 인증만 관리합니다. 이 계정 또는 시스템 API 선택은 대화 입력창에서 하세요.",
 };
 
 export type CoderEngineCopy = typeof COPY.en;

@@ -119,7 +119,7 @@ describe("ChatsDrawer", () => {
     );
     expect(screen.getByRole("link", { name: "自进化" })).toHaveAttribute(
       "href",
-      "/workspace/evolution?surface=chat",
+      "/workspace/evolution",
     );
     expect(screen.getByRole("link", { name: "资料库" })).toHaveAttribute(
       "href",

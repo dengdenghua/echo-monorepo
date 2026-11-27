@@ -4,6 +4,7 @@ import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import {
   ECHO_GLASS_ICON_IDS,
   TV_TILE_ICONS,
+  echoGlassIconForApp,
 } from "@/core/icons/echo-glass-icons";
 import { renderWithProviders } from "@/test/harness";
 import TVPage from "./page";
@@ -76,17 +77,62 @@ describe("Echo Liquid Glass icon suite", () => {
     expect(new Set(topStops).size).toBe(orderedKeys.length);
   });
 
-  it("clips monitor waves, TV picture scene, and desktop flower card with <clipPath>", () => {
-    for (const id of ["monitor", "picture", "flower"] as const) {
+  it("renders pure-vector Liquid Glass artwork with real 3-layer geometry for every home icon across Desktop and TV", () => {
+    const tvKeys = Object.keys(TV_TILE_ICONS) as Array<
+      keyof typeof TV_TILE_ICONS
+    >;
+    for (const key of tvKeys) {
       const { container } = render(
-        <EchoAppIcon
-          icon={id}
-          variant={id === "flower" ? "square" : "tv"}
-        />,
+        <EchoAppIcon icon={TV_TILE_ICONS[key].icon} variant="tv" />,
       );
+      const svg = container.querySelector("svg[data-art='liquid-glass']");
+      expect(svg, key).toBeInTheDocument();
+      expect(container.querySelector("image"), key).toBeNull();
+      expect(container.querySelector("filter, feGaussianBlur"), key).toBeNull();
       expect(
-        container.querySelectorAll('clipPath[id*="-xc"]').length,
-      ).toBeGreaterThan(0);
+        container.querySelector(
+          "g.tv-layer-back path, g.tv-layer-back circle, g.tv-layer-back ellipse, g.tv-layer-back rect, g.tv-layer-back use",
+        ),
+        `${key} back layer`,
+      ).toBeInTheDocument();
+      expect(
+        container.querySelector(
+          "g.tv-layer-mid path, g.tv-layer-mid circle, g.tv-layer-mid ellipse, g.tv-layer-mid rect, g.tv-layer-mid use",
+        ),
+        `${key} mid layer`,
+      ).toBeInTheDocument();
+      expect(
+        container.querySelector(
+          "g.tv-layer-front path, g.tv-layer-front circle, g.tv-layer-front ellipse, g.tv-layer-front rect, g.tv-layer-front use",
+        ),
+        `${key} front layer`,
+      ).toBeInTheDocument();
+    }
+
+    const desktopHomeIcons = [
+      "folder",
+      "grid",
+      "echo-brand",
+      "globe",
+      "flower",
+      "bag",
+      "gear",
+      "database",
+      "book",
+      "mail",
+      "checklist",
+      "link",
+      "drive",
+      "terminal",
+      "trash",
+      "trash-full",
+    ] as const;
+    for (const id of desktopHomeIcons) {
+      const { container } = render(<EchoAppIcon icon={id} variant="square" />);
+      const svg = container.querySelector("svg[data-art='liquid-glass']");
+      expect(svg, id).toBeInTheDocument();
+      expect(container.querySelector("image"), id).toBeNull();
+      expect(container.querySelector("filter, feGaussianBlur"), id).toBeNull();
     }
   });
 
@@ -103,5 +149,39 @@ describe("Echo Liquid Glass icon suite", () => {
         card.querySelector('.tv-app-card-icon svg[data-plate="squircle"]'),
       ).toBeInTheDocument();
     }
+  });
+
+  it("unifies Work Mode workbench with Echo brand emblem and removes misaligned SVG squircle rims", () => {
+    expect(echoGlassIconForApp("echo:/workspace/realtime/new")?.icon).toBe(
+      "echo-brand",
+    );
+
+    const dockIcons = [
+      "folder",
+      "grid",
+      "echo-brand",
+      "globe",
+      "flower",
+      "bag",
+      "gear",
+    ] as const;
+    const dockTopStops: string[] = [];
+
+    for (const id of dockIcons) {
+      const { container } = render(<EchoAppIcon icon={id} variant="square" />);
+      expect(container.querySelector('path[stroke*="re)"]')).toBeNull();
+      const firstStop = container
+        .querySelector('linearGradient[id$="-bg"] stop')
+        ?.getAttribute("stop-color");
+      expect(firstStop).toBeTruthy();
+      dockTopStops.push(firstStop!);
+    }
+    expect(new Set(dockTopStops).size).toBe(dockIcons.length);
+
+    const db = render(<EchoAppIcon icon="database" variant="square" />);
+    const dbFirstStop = db.container
+      .querySelector('linearGradient[id$="-bg"] stop')
+      ?.getAttribute("stop-color");
+    expect(dbFirstStop?.toUpperCase()).not.toBe("#FFFFFF");
   });
 });

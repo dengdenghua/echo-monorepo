@@ -37,8 +37,13 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiGet,
+  EchoAPIError,
+  isApiErrorStatus,
+  untypedApi,
+  type HttpMethod,
+} from "@/core/api/request";
 import { THREAD_MAP_QUERY_KEY, fetchThreadMap } from "@/core/projects/hooks";
 import { ProjectIcon } from "@/core/projects/project-icons";
 import { cn } from "@/lib/utils";
@@ -130,13 +135,15 @@ export function useBoundProjectState(threadId: string | undefined | null) {
       ) {
         return null;
       }
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/projects/by-thread/${threadId}`,
-        { headers: authHeaders() },
-      );
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`Failed to load project: ${res.status}`);
-      return (await res.json()) as ProjectFullState;
+      try {
+        return (await apiGet("/api/projects/by-thread/{thread_id}", {
+          path: { thread_id: threadId! },
+          errorMessage: (f) => `Failed to load project: ${f.status}`,
+        })) as ProjectFullState;
+      } catch (err) {
+        if (isApiErrorStatus(err, 404)) return null;
+        throw err;
+      }
     },
     enabled: !!threadId,
     retry: false,
@@ -462,19 +469,27 @@ export function ProjectOsTab({
       }
       if (!spec.api) return;
       setPendingAction(actionKey);
+      const methodMap: Record<string, HttpMethod> = {
+        get: "get",
+        post: "post",
+        put: "put",
+        patch: "patch",
+        delete: "delete",
+      };
+      const httpMethod = methodMap[spec.api.method.toLowerCase()] ?? "post";
       try {
-        const res = await fetch(spec.api.path, {
-          method: spec.api.method,
-          headers: jsonAuthHeaders(),
-          body: spec.api.body ? JSON.stringify(spec.api.body) : undefined,
+        await untypedApi.fetch(httpMethod, spec.api.path, {
+          reason: "Execute project workbench action",
+          baseUrl: spec.api.path.startsWith("http") ? "" : undefined,
+          body: spec.api.body ?? undefined,
         });
-        if (!res.ok) {
+        toast.success(`${displayActionLabel(spec, task)}已执行`);
+        await onRefetch?.();
+      } catch (err) {
+        if (err instanceof EchoAPIError) {
           toast.error("操作未完成，请稍后重试");
           return;
         }
-        toast.success(`${displayActionLabel(spec, task)}已执行`);
-        await onRefetch?.();
-      } catch {
         toast.error("操作未完成，请检查连接后重试");
       } finally {
         setPendingAction(null);

@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 
 import { EchoOrbGlyph } from "@/components/brand/echo-brand-mark";
 import { useI18n } from "@/core/i18n/hooks";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   BROWSER_WORKSPACE_ROUTE,
   workspaceAgentReturnRoute,
@@ -77,7 +78,7 @@ export function WorkspaceSurfaceSwitch({
 
   const items = [
     {
-      to: agentReturnRoute,
+      to: preserveWorkbenchPresentation(agentReturnRoute, location.search),
       label: t.desktop.header.brand,
       value: "agent" as const,
     },

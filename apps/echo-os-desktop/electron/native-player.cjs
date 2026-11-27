@@ -305,6 +305,22 @@ function createNativePlayerController(deps = {}) {
     } catch {
       /* ignore already-exited child */
     }
+    if (
+      deps.platform === "win32" &&
+      typeof child.pid === "number" &&
+      child.pid > 0
+    ) {
+      try {
+        const killer = spawnImpl(
+          "taskkill",
+          ["/PID", String(child.pid), "/T", "/F"],
+          { stdio: "ignore", windowsHide: true, shell: false },
+        );
+        killer?.on?.("error", () => {});
+      } catch {
+        /* ignore cleanup error */
+      }
+    }
     if (ipcPath && !ipcPath.startsWith("\\\\.\\pipe\\")) {
       try {
         if (fs.existsSync(ipcPath)) fs.unlinkSync(ipcPath);

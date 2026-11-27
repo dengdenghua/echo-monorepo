@@ -28,6 +28,7 @@ _SEMVER_RE = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?\s*$")
 _VERSION_FIND_RE = re.compile(r"(?<![\d.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)")
 _NPM_PACKAGES: dict[str, str] = {
     "codebuddy": "@tencent-ai/codebuddy-code",
+    "dsh": "@deepseek-ai/dsh",
     "gemini": "@google/gemini-cli",
 }
 
@@ -42,12 +43,30 @@ def parse_semver(version: str | None) -> tuple[int, int, int, int, str] | None:
     return (int(major), int(minor), int(patch), 1 if prerelease is None else 0, prerelease or "")
 
 
+def _prerelease_key(prerelease: str) -> tuple[tuple[int, int, str], ...]:
+    if not prerelease:
+        return ()
+    parts: list[tuple[int, int, str]] = []
+    for item in prerelease.split("."):
+        if item.isdigit():
+            parts.append((0, int(item), ""))
+        else:
+            parts.append((1, 0, item))
+    return tuple(parts)
+
+
 def is_newer_version(candidate: str | None, current: str | None) -> bool:
     parsed_candidate = parse_semver(candidate)
     parsed_current = parse_semver(current)
     if parsed_candidate is None or parsed_current is None:
         return False
-    return parsed_candidate > parsed_current
+    return (
+        parsed_candidate[:4],
+        _prerelease_key(parsed_candidate[4]),
+    ) > (
+        parsed_current[:4],
+        _prerelease_key(parsed_current[4]),
+    )
 
 
 def _read_npm_package_version(manifest: Path, package: str) -> str | None:

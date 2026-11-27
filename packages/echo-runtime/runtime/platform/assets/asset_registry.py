@@ -31,6 +31,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.plugins.codex_exclusions import is_superseded_codex_plugin
 from runtime.platform.process.paths import extensions_root
 
 REPO = extensions_root()
@@ -128,7 +129,7 @@ def _codex_plugins() -> list[dict[str, Any]]:
         return out
     for plugin_json in sorted(plugin_root.glob("*/.codex-plugin/plugin.json")):
         meta = _read_json(plugin_json)
-        if not meta or not meta.get("name"):
+        if not meta or not meta.get("name") or is_superseded_codex_plugin(meta.get("name")):
             continue
         root = plugin_json.parent.parent
         iface = meta.get("interface") or {}

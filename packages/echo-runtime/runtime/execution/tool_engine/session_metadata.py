@@ -46,6 +46,7 @@ _NESTED_CONTEXT_KEYS = (
     "browser_permission_policy",
     "browser_evidence_policy",
     "automation_target",
+    "ephemeral_ui_supported",
     "allowed_write_paths",
     "sandbox_policy",
     # Prompt-injection taint must survive the projection. Producers put it on the
@@ -95,6 +96,7 @@ _FLAT_CONTEXT_KEYS = (
     "browser_permission_policy",
     "browser_evidence_policy",
     "automation_target",
+    "ephemeral_ui_supported",
     "allowed_write_paths",
     "sandbox_policy",
     # See the note on the nested tuple: taint must cross the projection boundary

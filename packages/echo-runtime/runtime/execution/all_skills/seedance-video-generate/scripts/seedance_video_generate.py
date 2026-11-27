@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import requests
+import httpx
 
 
 @dataclass
@@ -69,7 +69,7 @@ class SeedanceVideoGenerator:
 
         for _ in range(60):  # Max 5 minutes
             try:
-                response = requests.get(url, headers=self._get_headers(), timeout=30)
+                response = httpx.get(url, headers=self._get_headers(), timeout=30)
                 response.raise_for_status()
                 result = response.json()
 
@@ -164,7 +164,7 @@ class SeedanceVideoGenerator:
         url = f"{self.config.base_url}/videos/generations"
 
         try:
-            response = requests.post(
+            response = httpx.post(
                 url,
                 headers=self._get_headers(),
                 json=payload,
@@ -173,7 +173,7 @@ class SeedanceVideoGenerator:
             response.raise_for_status()
             result = response.json()
 
-        except requests.exceptions.RequestException as e:
+        except httpx.HTTPError as e:
             return {
                 "success": False,
                 "error": f"API request failed: {str(e)}",
@@ -212,7 +212,7 @@ class SeedanceVideoGenerator:
         local_path = output_path / filename
 
         try:
-            video_response = requests.get(video_url, timeout=120)
+            video_response = httpx.get(video_url, timeout=120)
             video_response.raise_for_status()
             local_path.write_bytes(video_response.content)
         except Exception as e:
@@ -277,7 +277,7 @@ class SeedanceVideoGenerator:
         url = f"{self.config.base_url}/videos/extend"
 
         try:
-            response = requests.post(
+            response = httpx.post(
                 url,
                 headers=self._get_headers(),
                 json=payload,
@@ -285,7 +285,7 @@ class SeedanceVideoGenerator:
             )
             response.raise_for_status()
             result = response.json()
-        except requests.exceptions.RequestException as e:
+        except httpx.HTTPError as e:
             return {
                 "success": False,
                 "error": f"API request failed: {str(e)}",

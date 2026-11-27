@@ -8,8 +8,8 @@
   --echo-glass-plate-fill: transparent;
   --echo-glass-plate-blur: none;
   --echo-glass-plate-shadow:
-    0 0.5px 1px rgb(0 0 0 / 0.12), 0 2px 4px -1px rgb(0 0 0 / 0.14),
-    0 8px 16px -8px rgb(0 0 0 / 0.4);
+    0 1px 2px rgb(0 0 0 / 0.16), 0 4px 10px -2px rgb(0 0 0 / 0.22),
+    0 12px 24px -10px rgb(0 0 0 / 0.42);
   --echo-glass-symbol-shadow: none;
 }
 
@@ -20,13 +20,33 @@
 
 .macos-desktop-root
   .mac-app-icon.echo-app-tile[data-icon-source="glass"]
+  .mac-app-icon-specular {
+  border-radius: inherit;
+  corner-shape: inherit;
+  opacity: 1 !important;
+  mix-blend-mode: normal;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    transparent 30%,
+    transparent 84%,
+    rgba(15, 23, 42, 0.05) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.1);
+}
+
+.macos-desktop-root
+  .mac-app-icon.echo-app-tile[data-icon-source="glass"]
   .mac-app-icon-art-svg {
   position: relative;
   z-index: 3;
   display: block;
   width: 100% !important;
   height: 100% !important;
-  border-radius: inherit;
+  border-radius: 0;
 }
 
 /* Dock utilities: Downloads is a squircle app tile, Trash a free object. */
@@ -59,5 +79,5 @@
 }
 
 .mac-dock-glass-plate[data-plate-kind="object"] > svg.mac-dock-app-svg {
-  filter: none !important;
+  filter: drop-shadow(0 4px 8px rgb(0 0 0 / 0.28)) !important;
 }

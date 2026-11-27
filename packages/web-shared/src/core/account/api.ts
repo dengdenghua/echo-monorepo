@@ -6,6 +6,7 @@
 
 import { apiClient } from "@/core/api";
 import { untypedApi } from "@/core/api/request";
+import type { ExecutionEngine } from "@/core/realtime/execution-policy";
 
 import type {
   AccountOverview,
@@ -21,6 +22,39 @@ import type {
   UserProfile,
   UserSubscription,
 } from "./types";
+
+export interface EngineUsageBucket {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  requests: number;
+  cost_usd: string;
+}
+
+export interface EngineUsageSummary {
+  engine: ExecutionEngine;
+  today: EngineUsageBucket;
+  last_5h?: EngineUsageBucket;
+  last_7d?: EngineUsageBucket;
+  thread: EngineUsageBucket;
+}
+
+interface EnvelopePayload<T> {
+  success?: boolean;
+  data?: T;
+}
+
+function unwrapEnvelope<T>(payload: T | EnvelopePayload<T>): T {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "data" in payload &&
+    payload.data !== undefined
+  ) {
+    return payload.data;
+  }
+  return payload as T;
+}
 
 export const accountApi = {
   // Profile
@@ -109,6 +143,23 @@ export const accountApi = {
   getUsageSummary: (period?: string) => {
     const query = period ? `?period=${encodeURIComponent(period)}` : "";
     return apiClient.get<UsageSummary>(`/api/account/usage/summary${query}`);
+  },
+
+  getEngineUsageSummary: async (
+    engine: ExecutionEngine,
+    threadId?: string,
+    signal?: AbortSignal,
+  ): Promise<EngineUsageSummary> => {
+    const params = new URLSearchParams({ engine });
+    if (threadId) params.set("thread_id", threadId);
+    const payload = await untypedApi.get<
+      EngineUsageSummary | EnvelopePayload<EngineUsageSummary>
+    >(`/api/account/usage/engine-summary?${params.toString()}`, {
+      reason:
+        "Engine usage summary route is newer than the frozen OpenAPI snapshot",
+      signal,
+    });
+    return unwrapEnvelope(payload);
   },
 
   // Billing

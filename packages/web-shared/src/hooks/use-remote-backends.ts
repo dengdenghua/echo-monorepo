@@ -8,7 +8,12 @@
  */
 
 import { swallow } from "@/core/utils/log";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
+import {
+  apiFetch,
+  apiGet,
+  apiPost,
+  EchoAPIError,
+} from "@/core/api/request";
 import { useCallback, useEffect, useState } from "react";
 
 export interface RemoteSshTunnel {
@@ -75,11 +80,10 @@ export function useRemoteBackends(
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch(`${baseUrl}/api/remote-backends`, {
-        headers: authHeaders(),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const body = (await resp.json()) as {
+      const body = (await apiGet("/api/remote-backends", {
+        baseUrl,
+        errorMessage: (f) => `HTTP ${f.status}`,
+      })) as {
         enabled: boolean;
         backends: RemoteBackend[];
       };
@@ -102,25 +106,16 @@ export function useRemoteBackends(
       authToken?: string;
     }) => {
       try {
-        const resp = await fetch(`${baseUrl}/api/remote-backends`, {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
+        const body = (await apiPost("/api/remote-backends", {
+          baseUrl,
+          body: {
             name: input.name,
             url: input.url,
             ssh: input.ssh ?? null,
             auth_token: input.authToken || undefined,
-          }),
-        });
-        if (!resp.ok) {
-          const text = await resp.text();
-          return {
-            ok: false,
-            error: text || `HTTP ${resp.status}`,
-            backend: null,
-          };
-        }
-        const body = await resp.json();
+          },
+          errorMessage: (f) => f.text || `HTTP ${f.status}`,
+        })) as { backend?: RemoteBackend | null };
         await refresh();
         return { ok: true, error: null, backend: body.backend ?? null };
       } catch (exc) {
@@ -137,11 +132,17 @@ export function useRemoteBackends(
 
   const remove = useCallback(
     async (id: string) => {
-      const resp = await fetch(
-        `${baseUrl}/api/remote-backends/${encodeURIComponent(id)}`,
-        { method: "DELETE", headers: authHeaders() },
-      );
-      const ok = resp.ok;
+      let ok = false;
+      try {
+        await apiFetch("delete", "/api/remote-backends/{backend_id}", {
+          path: { backend_id: id },
+          baseUrl,
+        });
+        ok = true;
+      } catch (exc) {
+        if (!(exc instanceof EchoAPIError)) throw exc;
+        ok = false;
+      }
       await refresh();
       return ok;
     },
@@ -150,19 +151,25 @@ export function useRemoteBackends(
 
   const ping = useCallback(
     async (id: string) => {
-      const resp = await fetch(
-        `${baseUrl}/api/remote-backends/${encodeURIComponent(id)}/health`,
-        { method: "POST", headers: authHeaders() },
-      );
-      if (!resp.ok) {
-        return { status: "error", detail: `HTTP ${resp.status}` };
+      try {
+        const body = (await apiPost("/api/remote-backends/{backend_id}/health", {
+          path: { backend_id: id },
+          baseUrl,
+        })) as {
+          status?: unknown;
+          detail?: string | null;
+        };
+        await refresh();
+        return {
+          status: String(body.status ?? "unknown"),
+          detail: body.detail ?? null,
+        };
+      } catch (exc) {
+        if (exc instanceof EchoAPIError) {
+          return { status: "error", detail: `HTTP ${exc.status}` };
+        }
+        throw exc;
       }
-      const body = await resp.json();
-      await refresh();
-      return {
-        status: String(body.status ?? "unknown"),
-        detail: body.detail ?? null,
-      };
     },
     [baseUrl, refresh],
   );

@@ -84,8 +84,8 @@ export function useOctLink() {
       }
     },
     staleTime: 30_000,
-    refetchInterval: 60_000,
-    refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.data ? 60_000 : false),
+    refetchOnWindowFocus: (query) => Boolean(query.state.data),
   });
 }
 

@@ -48,13 +48,14 @@ describe("built-in workbench apps", () => {
       "utf8",
     );
     const hub = readFileSync(
-      resolve("src/components/workspace/agents/agent-world-unified.tsx"),
+      resolve("src/components/workspace/agents/hub-workbench-section.tsx"),
       "utf8",
     );
 
     expect(sidebar).toContain("narrative: BookOpenIcon");
     expect(browserHome).toContain("WORKBENCH_APP_ICONS[app.icon]");
-    expect(hub).toContain("WORKBENCH_APP_ICONS[app.icon]");
+    expect(hub).toContain("EchoEntityIcon");
+    expect(hub).toContain("iconKey={app.icon}");
     expect(browserTab).toContain("<RemoteWorkbenchSurface");
     expect(browserTab).not.toContain(
       'import("@/app/workspace/narrative/page")',

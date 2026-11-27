@@ -200,29 +200,34 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
     update_available: true,
     can_uninstall: true,
   });
-  const missingGemini = engine({
-    id: "gemini",
-    name: "Gemini CLI",
-    version: "0.1.0",
+  const missingAntigravity = engine({
+    id: "antigravity",
+    name: "Antigravity CLI",
+    version: "1.5.15",
     download_size: null,
     state: "not_installed",
-    latest_version: "0.20.0",
+    latest_version: "1.5.16",
     update_available: false,
   });
   vi.mocked(apiGet).mockResolvedValue({
-    engines: [readyOutdatedCodex, missingGemini],
+    engines: [readyOutdatedCodex, missingAntigravity],
     checking_updates: false,
     updates_checked_at: 1_700_000_000,
   });
-  vi.mocked(apiPost).mockResolvedValue({
-    ...readyOutdatedCodex,
-    state: "installing",
-  });
-  vi.mocked(untypedApi.post).mockResolvedValue({
-    engines: [readyOutdatedCodex, missingGemini],
-    checking_updates: false,
-    updates_checked_at: 1_700_000_100,
-  });
+  vi.mocked(apiPost)
+    .mockResolvedValueOnce({
+      ...readyOutdatedCodex,
+      state: "installing",
+    })
+    .mockResolvedValueOnce({
+      ...readyOutdatedCodex,
+      state: "installing",
+    })
+    .mockResolvedValueOnce({
+      engines: [readyOutdatedCodex, missingAntigravity],
+      checking_updates: false,
+      updates_checked_at: 1_700_000_100,
+    });
 
   const view = renderWithProviders(<EngineStoreSection />);
   expect(await screen.findByTestId("engine-updates-badge")).toHaveTextContent(
@@ -234,10 +239,10 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
   expect(screen.getByTestId("engine-codex")).toHaveTextContent(
     "Update available: v0.165.0 (current v0.162.0)",
   );
-  expect(screen.getByTestId("engine-gemini")).toHaveTextContent(
-    "Not installed · v0.20.0",
+  expect(screen.getByTestId("engine-antigravity")).toHaveTextContent(
+    "Not installed · v1.5.16",
   );
-  expect(screen.getByTestId("engine-gemini")).not.toHaveTextContent("1 MB");
+  expect(screen.getByTestId("engine-antigravity")).not.toHaveTextContent("1 MB");
 
   await user.click(screen.getByRole("button", { name: "Update Codex" }));
   expect(apiPost).toHaveBeenCalledWith("/api/engines/{engine_id}/update", {
@@ -248,9 +253,8 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
   expect(apiPost).toHaveBeenCalledTimes(2);
 
   await user.click(screen.getByTestId("engine-check-updates"));
-  expect(untypedApi.post).toHaveBeenCalledWith("/api/engines/check-updates", {
+  expect(apiPost).toHaveBeenCalledWith("/api/engines/check-updates", {
     body: { force: true },
-    reason: expect.any(String),
   });
 
   view.unmount();
@@ -282,7 +286,7 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
   view.unmount();
 
   vi.mocked(apiGet).mockResolvedValue({
-    engines: [readyOutdatedCodex, missingGemini],
+    engines: [readyOutdatedCodex, missingAntigravity],
     checking_updates: false,
     updates_checked_at: 1_700_000_300,
   });
@@ -290,7 +294,7 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
     <EngineStoreSection statusFilter="updatable" />,
   );
   expect(await screen.findByTestId("engine-codex")).toBeVisible();
-  expect(screen.queryByTestId("engine-gemini")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("engine-antigravity")).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "View Codex details" }));
   const dialog = await screen.findByTestId("hub-asset-detail-dialog");
@@ -303,5 +307,5 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
 
   renderWithProviders(<EngineStoreSection statusFilter="installed" />);
   expect(await screen.findByTestId("engine-codex")).toBeVisible();
-  expect(screen.queryByTestId("engine-gemini")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("engine-antigravity")).not.toBeInTheDocument();
 });

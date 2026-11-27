@@ -1,6 +1,6 @@
-# iOS 自动化
+# iOS 控制
 
-按需启用 13 项iOS 自动化接口：截图、点击、输入和设备操作。
+按需启用 13 项 iOS 控制接口：截图、点击、输入和设备操作。
 
 需要已配置 WebDriverAgent 的 iPhone/iPad；安装此插件不会自动安装 WebDriverAgent。
 

@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/select";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { coworkQueryKeys } from "@/core/cowork";
+import { groupBotBridgeCopy } from "@/core/i18n/locales/group-bot-bridge";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   createTeamInvite,
@@ -434,6 +435,14 @@ export function InviteDialog({
                   );
                 })}
               </div>
+              {role === "member" ? (
+                <p
+                  data-testid="invite-bring-agent-hint"
+                  className="mt-1.5 text-xs text-muted-foreground"
+                >
+                  {groupBotBridgeCopy(locale).inviteBringAgentHint}
+                </p>
+              ) : null}
             </fieldset>
 
             <div className="space-y-2">

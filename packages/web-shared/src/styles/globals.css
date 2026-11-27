@@ -1,7 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* ECHO family tokens (--echo-*): Snow on :root, Graphite on .dark. Copied
+   from the ECHO brand kit; the shadcn variables below map onto them. */
 @import "./echo-tokens.css";
 @import "./echo-fonts.css";
+@import "./liquid-glass.css";
+@import "./desktop-workspace.css";
 @source "../";
 @source "../../../../apps/echo-os-desktop/src";
 @source "../../../../apps/echo-ai-web/src";
@@ -63,11 +67,12 @@
 @source inline("whitespace-pre-wrap");
 
 @source inline("text-{foreground,muted-foreground,primary,secondary,accent}");
-@source inline("text-{2xs,3xs}");
+@source inline("text-{2xs,3xs,micro,mini}");
 /* Streamdown code blocks toggle light/dark Shiki output with these classes
    from node_modules, which Tailwind does not scan. */
 @source inline("dark:{hidden,block}");
 @source inline("bg-{background,muted,primary,secondary,accent}");
+@source inline("bg-{destructive,primary,accent,secondary,ring,chart-3}/10");
 @source inline("border-{border,input}");
 
 @custom-variant dark (&:is(.dark *));
@@ -78,12 +83,17 @@
 @custom-variant apple (&:is(.apple *));
 
 @theme {
+  /* ECHO type: sans = Inter with a CJK stack (PingFang / Microsoft YaHei /
+     Noto Sans SC); mono = JetBrains Mono for telemetry and code; display =
+     Michroma, only for short uppercase English phrases. */
   --font-sans:
-    "Inter", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei",
-    "Noto Sans SC", ui-sans-serif, system-ui, sans-serif, "Noto Color Emoji",
-    "Segoe UI Emoji", "Segoe UI Symbol";
+    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", ui-sans-serif,
+    system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+    "Segoe UI Symbol", "Noto Color Emoji";
   --font-mono:
-    "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+    "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular,
+    Menlo, monospace;
   --font-display:
     "Michroma", "Eurostile Extended", "Microsoft YaHei", sans-serif;
 
@@ -114,6 +124,33 @@
     to {
       opacity: 0.1;
       transform: translateY(-8px);
+    }
+  }
+
+  /* ChatGPT-style smooth message entrance: subtle slide-up with fade.
+     Applied to new message groups (not streaming tokens within a group).
+     Uses ChatGPT's exact easing: cubic-bezier(0.33, 1, 0.68, 1) */
+  @keyframes message-entrance {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  --animate-community-pop: community-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  @keyframes community-pop {
+    0% {
+      transform: scale(1);
+    }
+    40% {
+      transform: scale(1.45);
+    }
+    100% {
+      transform: scale(1);
     }
   }
 
@@ -163,13 +200,13 @@
     25% {
       transform: scale(1.12);
       filter: drop-shadow(
-        0 0 8px color-mix(in oklch, var(--primary) 60%, transparent)
+        0 0 8px color-mix(in oklab, var(--primary) 60%, transparent)
       );
     }
     60% {
       transform: scale(0.96);
       filter: drop-shadow(
-        0 0 4px color-mix(in oklch, var(--primary) 30%, transparent)
+        0 0 4px color-mix(in oklab, var(--primary) 30%, transparent)
       );
     }
     100% {
@@ -253,13 +290,13 @@
     }
   }
 
-  --animate-shimmer: shimmer 2s linear infinite;
+  --animate-shimmer: shimmer 2.4s ease-in-out infinite;
   @keyframes shimmer {
-    from {
-      background-position: -200% 0;
+    0% {
+      background-position: 140% 0;
     }
-    to {
-      background-position: 200% 0;
+    100% {
+      background-position: -140% 0;
     }
   }
 
@@ -303,6 +340,7 @@
      Also exposed as the animate-codex-shimmer utility for custom elements. */
   --animate-codex-shimmer: codex-shimmer 2.2s cubic-bezier(0.4, 0, 0.2, 1)
     infinite;
+  /* Shared diagonal shimmer sweep (used by the loading skeleton). */
   @keyframes codex-shimmer {
     0% {
       background-position: 140% 0;
@@ -313,25 +351,111 @@
   }
 }
 
-@theme inline {
-  /* Small type tiers. Tailwind v4 reads font sizes from --text-*; the old
-     --font-size-* keys generated nothing, so every text-micro/mini/caption/
-     2xs/3xs class was a no-op. All five sit on the 12px brand floor for
-     Chinese (0.8rem at the 15px root). Register new names in lib/utils.ts
-     too, or tailwind-merge drops them as colours. */
-  /* text-xs is 0.75rem in Tailwind, 11.25px at this 15px root; lift it to
-     the same 12px floor. Line height keeps the default 1/0.75 ratio. max()
-     holds the floor when the compact density drops the root to 14px. */
-  --text-xs: max(12px, 0.8rem);
-  --text-micro: max(12px, 0.8rem);
-  --text-mini: max(12px, 0.8rem);
-  --text-caption: max(12px, 0.8rem);
-  --text-2xs: max(12px, 0.8rem);
-  --text-3xs: max(12px, 0.8rem);
+.text-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s ease-in-out infinite;
+}
 
-  /* Letter-spacing tiers for Latin uppercase eyebrows (never on Chinese). */
+/* Persona accents remain available for illustrations and subtle atmosphere.
+   Shared controls use the user's application palette on every surface. */
+.persona-shell[data-persona-theme="eve"] {
+  --persona-primary: oklch(0.62 0.18 304);
+  --persona-companion: oklch(0.7 0.13 205);
+}
+.persona-shell[data-persona-theme="kane"] {
+  --persona-primary: oklch(0.58 0.2 292);
+  --persona-companion: oklch(0.66 0.15 275);
+}
+.persona-shell[data-persona-theme="raven"] {
+  --persona-primary: oklch(0.69 0.16 78);
+  --persona-companion: oklch(0.62 0.13 62);
+}
+.persona-shell[data-persona-theme="luna"] {
+  --persona-primary: oklch(0.7 0.16 350);
+  --persona-companion: oklch(0.76 0.11 10);
+}
+.persona-shell[data-persona-theme="shion"] {
+  --persona-primary: oklch(0.57 0.19 292);
+  --persona-companion: oklch(0.65 0.14 315);
+}
+.persona-shell[data-persona-theme="noah"] {
+  --persona-primary: oklch(0.7 0.16 76);
+  --persona-companion: oklch(0.65 0.13 55);
+}
+.persona-shell[data-persona-theme="zero"] {
+  --persona-primary: oklch(0.72 0.14 345);
+  --persona-companion: oklch(0.76 0.1 320);
+}
+
+/* Character color belongs to character content. Shared actions inherit the
+   user's application palette, including dialogs rendered through portals. */
+.persona-shell[data-persona-theme] {
+  --persona-wash: color-mix(in oklab, var(--persona-companion) 9%, transparent);
+}
+
+.dark .persona-shell[data-persona-theme] {
+  --persona-wash: color-mix(
+    in oklch,
+    var(--persona-companion) 12%,
+    transparent
+  );
+}
+
+@theme inline {
+  /* Common UI text keeps a readable floor when density reduces rem sizing.
+     Content typography and the user's density preference remain independent. */
+  --text-ui: max(13px, 0.875rem);
+  --text-ui--line-height: 1.5;
+  --text-ui-caption: max(12px, 0.8rem);
+  --text-ui-caption--line-height: 1.5;
+  --text-ui-body: max(14px, 0.9375rem);
+  --text-ui-body--line-height: 1.6;
+  --text-ui-title: max(20px, 1.375rem);
+  --text-ui-title--line-height: 1.35;
+
+  /* Micro typography ladder. Font-size theme keys live in the
+     ``--text-*`` namespace in Tailwind v4 (``--font-size-*`` is silently
+     ignored — an earlier iteration of this block used it and the classes
+     never generated). ECHO type floor (BRAND.md): Chinese is never set
+     below 12px, so every rung of this ladder resolves to at least 12px
+     whatever the density preference does to the root size. The names
+     stay so existing call sites keep compiling; they are registered with
+     tailwind-merge in ``lib/utils.ts``. No line-height is paired on
+     purpose: leading keeps inheriting from the surrounding text. */
+  /* text-xs is 0.75rem in Tailwind: 11.25px at the default 15px root and
+     9.4px under the ultradense density. Lift it to the same floor (0.8rem
+     is 12px at 15px); line height keeps Tailwind's 1/0.75 ratio. Sub-12px
+     text stays only for numerals in tiny badges, kbd hints and mono
+     telemetry (ratchet in styles/theme-a11y-contract.test.ts). */
+  --text-xs: max(12px, 0.8rem);
+  --text-micro: 12px;
+  --text-mini: 12px;
+  /* Dialog descriptions / compact buttons: a hair above the floor. */
+  --text-caption: max(12px, 0.8125rem);
+  --text-2xs: 12px;
+  --text-3xs: 12px;
+
+  /* Letter-spacing tiers for uppercase eyebrow/label text — replaces the
+     tracking-[0.12em]/[0.14em]/[0.16em]/[0.18em] arbitrary-value spread. */
   --tracking-caps: 0.12em;
   --tracking-eyebrow: 0.16em;
+
+  /* duration-* utility namespace: Tailwind v4 resolves named durations from
+     ``--transition-duration-*`` theme keys. The runtime values stay in
+     ``:root`` as --motion-duration-* — keep the two in sync. */
+  --transition-duration-instant: 100ms;
+  --transition-duration-fast: 150ms;
+  --transition-duration-base: 200ms;
+  --transition-duration-slow: 300ms;
 
   --radius-sm: calc((var(--radius) - 4px) * var(--corner-radius-scale, 1));
   --radius-md: calc((var(--radius) - 2px) * var(--corner-radius-scale, 1));
@@ -355,7 +479,14 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
+  /* Border tiers (subtle/default/strong, defined with the ECHO mapping):
+     ~760 border-border-* / bg-border-subtle uses compiled to nothing without
+     these, falling back to line-strong or drawing no divider at all. */
+  --color-border-subtle: var(--border-subtle);
+  --color-border-default: var(--border-default);
+  --color-border-strong: var(--border-strong);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);
@@ -363,21 +494,23 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-  /* Hairline aliases used across the workspace (border-border-default/subtle). */
-  --color-border-default: var(--echo-line-strong);
-  --color-border-subtle: var(--echo-line);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+  /* Status colors — semantic states (success / warning / info). Errors
+     already have ``--color-destructive``. Values switch per color scheme.
+     ECHO has no green: ``success`` is the core "stable sync" colour, so
+     ``text-success`` and ``text-core`` render the same. */
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  /* Echo Core light language (BRAND.md): core = focus/selection/success,
+     signal = info/telemetry, resonance = agent persona/memory, nano =
+     anomalous agent activity, breach = errors/destructive. State only,
+     never decoration. ``warning`` above already resolves to echo-warning. */
   --color-core: var(--echo-core);
   --color-signal: var(--echo-signal);
   --color-resonance: var(--echo-resonance);
-  --color-warning: var(--echo-warning);
   --color-nano: var(--echo-nano);
   --color-breach: var(--echo-breach);
   /* Categorical ramp: data categories only (see --cat-* below). */
@@ -387,10 +520,36 @@
   --color-cat-4: var(--cat-4);
   --color-cat-5: var(--cat-5);
   --color-cat-6: var(--cat-6);
-  /* success is the Echo Core cyan (ECHO has no green); info is signal blue. */
-  --color-success: var(--echo-core);
-  --color-info: var(--echo-signal);
-  --color-scrim: var(--echo-scrim);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Dialog and panel widths — semantic tokens for consistent sizing */
+  --dialog-sm: 360px;
+  --dialog-md: 425px;
+  --dialog-lg: 480px;
+  --dialog-xl: 520px;
+  --dialog-2xl: 768px;
+
+  /* Panel and container heights — common fixed heights */
+  --panel-height-sm: 220px;
+  --panel-height-md: 320px;
+  --panel-height-lg: 400px;
+  --panel-height-xl: 560px;
+  --panel-height-2xl: 720px;
+
+  /* Max widths for truncated text — common truncation widths */
+  --text-truncate-sm: 112px;
+  --text-truncate-md: 140px;
+  --text-truncate-lg: 180px;
+  --text-truncate-xl: 220px;
+  --text-truncate-2xl: 320px;
+
   --animate-aurora: aurora 8s ease-in-out infinite alternate;
   @keyframes aurora {
     0% {
@@ -429,44 +588,25 @@
 }
 
 :root {
-  /* Dialog veils and scrims dim with the graphite ground on both themes
-     (bg-scrim/NN, or var(--echo-scrim) in CSS); never a navy slate. */
-  --echo-scrim: #090a0c;
-  /* Shared size tokens consumed as var(--dialog-*) etc. in arbitrary values;
-     the same scale as echo-ai. */
-  --dialog-sm: 360px;
-  --dialog-md: 425px;
-  --dialog-lg: 480px;
-  --dialog-xl: 520px;
-  --dialog-2xl: 768px;
-  --panel-height-sm: 220px;
-  --panel-height-md: 320px;
-  --panel-height-lg: 400px;
-  --panel-height-xl: 560px;
-  --panel-height-2xl: 720px;
-  --text-truncate-sm: 112px;
-  --text-truncate-md: 140px;
-  --text-truncate-lg: 180px;
-  --text-truncate-xl: 220px;
-  --text-truncate-2xl: 320px;
-
   /* Global corner-radius scale. Values:
        1     = default rounded
        0.5   = crisp
        1.5   = pill / friendly
      Controlled at runtime via <html data-corner-scale="…">. */
   --corner-radius-scale: 1;
-  /* Appearance aliases are consumed by controls that must share the same
-     radius scale outside Tailwind's generated rounded-* utilities. */
-  --appearance-radius-control: calc(
-    var(--radius) * var(--corner-radius-scale, 1)
-  );
-  --appearance-radius-lg: calc(
-    (var(--radius) + 4px) * var(--corner-radius-scale, 1)
-  );
-  --appearance-radius-2xl: calc(
-    (var(--radius) + 8px) * var(--corner-radius-scale, 1)
-  );
+  /* ECHO radius ladder at scale 1: xs 3 (tags), sm/control 6 (buttons,
+     inputs, menu items), md 10 (cards), xl 10 (menus), lg/2xl/panel 14
+     (dialogs, floating panels), 3xl 20 (windows). */
+  --appearance-radius-xs: calc(0.1875rem * var(--corner-radius-scale, 1));
+  --appearance-radius-sm: calc(0.375rem * var(--corner-radius-scale, 1));
+  --appearance-radius-md: calc(0.625rem * var(--corner-radius-scale, 1));
+  --appearance-radius-lg: calc(0.875rem * var(--corner-radius-scale, 1));
+  --appearance-radius-xl: calc(0.625rem * var(--corner-radius-scale, 1));
+  --appearance-radius-2xl: calc(0.875rem * var(--corner-radius-scale, 1));
+  --appearance-radius-3xl: calc(1.25rem * var(--corner-radius-scale, 1));
+  --appearance-radius-panel: calc(0.875rem * var(--corner-radius-scale, 1));
+  --appearance-radius-control: calc(0.375rem * var(--corner-radius-scale, 1));
+  --appearance-radius-pill: calc(999px * var(--corner-radius-scale, 1));
 
   /* Semantic design tokens. These map to existing theme vars
      but give components a stable surface to consume, so the
@@ -503,8 +643,7 @@
     var(--foreground) 25%
   );
 
-  /* Compact density switch (Codex uses a tighter 14px base).
-     Apply via <html data-density="compact">. */
+  /* Density scale. Apply via <html data-density="...">. */
   --density-base-font-size: 15px;
   --density-row-padding-y: calc(var(--spacing) * 1.5);
   --density-row-padding-x: calc(var(--spacing) * 2.5);
@@ -515,24 +654,62 @@
   --density-header-padding-x: calc(var(--spacing) * 5);
   --density-card-min-height: 184px;
 
-  --radius: 0.5rem;
+  /* Shadow scale — four tiers matching common UI patterns */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm:
+    0 1px 2px rgba(15, 23, 42, 0.06), 0 2px 4px rgba(15, 23, 42, 0.04);
+  /* md/lg/xl and the semantic aliases live in the ECHO mapping block below,
+     so they resolve per scheme scope. */
 
-  /* Tokens components reference but no layer used to define. */
-  --shadow-xs: 0 1px 2px rgba(17, 19, 23, 0.06);
-  --motion-duration-fast: var(--echo-duration-fast);
-  --motion-ease-out: var(--echo-ease);
+  /* Motion scale — duration & easing for consistent transitions */
+  --motion-duration-instant: 100ms;
+  --motion-duration-fast: 150ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-slow: 300ms;
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-ease-out-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* 6px base: rounded-lg = 6 (controls), rounded-xl = 10 (cards, menus),
+     rounded-2xl = 14 (dialogs), matching the ECHO radius ladder. */
+  --radius: 0.375rem;
 
   --container-width-xs: calc(var(--spacing) * 72);
   --container-width-sm: calc(var(--spacing) * 144);
   --container-width-md: calc(var(--spacing) * 204);
   --container-width-lg: calc(var(--spacing) * 256);
+
+  /* Reading measure for the conversation column (message list + composer +
+     loading skeleton, which must stay the same width or the composer visibly
+     steps out of the text axis).
+     Narrow windows keep 720px - 32px (px-4, border-box) - 44px (ml-11, the
+     avatar gutter: size-8 + gap-3) = 644px of assistant body text, i.e.
+     ~40 CJK characters or ~80 Latin characters per line. Typography's
+     comfortable measure tops out around 40 CJK / 75-80 Latin.
+     On ≥1024px viewports the column widens to 960px (body ≈ 884px, ~55 CJK):
+     wide windows read as "narrow centered strip with dead margins" at 720px,
+     and the layout spends the extra width on the content axis instead of
+     more side panels. */
+  --conversation-column: calc(var(--spacing) * 180);
 }
 
-/*
- * Theme vars → ECHO tokens. Declared on every theme scope (not only :root) so a
- * nested .dark / [data-echo-theme] subtree re-resolves them against its own
- * --echo-* values; a var() declared once on :root would freeze the light value.
- */
+@media (min-width: 1024px) {
+  :root {
+    --conversation-column: calc(var(--spacing) * 240);
+  }
+}
+
+/* ECHO is the default palette. Every color maps onto the family tokens in
+   echo-tokens.css (Snow on :root, Graphite on .dark / [data-echo-theme=
+   "graphite"], Snow again on [data-echo-theme="snow"]). The mapping is
+   declared on every scheme scope, not only :root: a custom property that
+   references var() is resolved where it is declared and then inherited as a
+   fixed value, so a nested .dark or [data-echo-theme] subtree must re-declare
+   it to flip. Window chrome sits on `surface`, the sidebar frame on
+   `ground`, cards and menus on `surface-raised`. Primary actions are
+   monochrome (`action`); the cyan `core` is reserved for focus,
+   selection, links, progress and success. The pre-ECHO "rouge" base lives on
+   below as a selectable palette. */
 :root,
 .dark,
 [data-echo-theme] {
@@ -548,35 +725,70 @@
   --secondary-foreground: var(--echo-ink);
   --muted: var(--echo-surface-sunken);
   --muted-foreground: var(--echo-ink-muted);
-  --accent: var(--echo-line);
+  --accent: var(--echo-core-soft);
   --accent-foreground: var(--echo-ink);
   --destructive: var(--echo-breach);
-  --destructive-foreground: var(--echo-on-action);
-  --border: var(--echo-line);
+  --border: var(--echo-line-strong);
   --input: var(--echo-line-strong);
-  --ring: var(--echo-focus);
+  --ring: var(--echo-core);
+  /* Charts draw from the Echo Core status palette; the last two stay
+     monochrome so categorical icons never invent new hues. */
   --chart-1: var(--echo-core);
   --chart-2: var(--echo-signal);
   --chart-3: var(--echo-resonance);
   --chart-4: var(--echo-warning);
-  --chart-5: var(--echo-nano);
+  --chart-5: var(--echo-breach);
+  --chart-6: var(--echo-nano);
+  --chart-7: var(--echo-ink-muted);
+  --chart-8: var(--echo-ink);
+  /* Status colors: there is no green in ECHO, success is the stable core. */
+  --success: var(--echo-core);
+  --warning: var(--echo-warning);
+  --info: var(--echo-signal);
   --sidebar: var(--echo-ground);
   --sidebar-foreground: var(--echo-ink);
   --sidebar-primary: var(--echo-action);
   --sidebar-primary-foreground: var(--echo-on-action);
-  --sidebar-accent: var(--echo-line);
+  --sidebar-accent: var(--echo-core-soft);
   --sidebar-accent-foreground: var(--echo-ink);
-  --sidebar-border: var(--echo-line);
-  --sidebar-ring: var(--echo-focus);
+  --sidebar-border: var(--echo-line-strong);
+  --sidebar-ring: var(--echo-core);
+
+  /* md/lg: cards and menus (ECHO shadow-raised); xl: windows and dialogs
+     (ECHO shadow-window). */
+  --shadow-md: var(--echo-shadow-raised);
+  --shadow-lg: var(--echo-shadow-raised);
+  --shadow-xl: var(--echo-shadow-window);
+  --shadow-card: var(--shadow-xs);
+  --shadow-elevated: var(--shadow-sm);
+  --shadow-floating: var(--shadow-md);
+  --shadow-modal: var(--shadow-xl);
+
+  /* Border opacity tiers — subtle to prominent */
+  --border-subtle: color-mix(in oklab, var(--border) 30%, transparent);
+  --border-default: color-mix(in oklab, var(--border) 60%, transparent);
+  --border-strong: color-mix(in oklab, var(--border) 85%, transparent);
 }
 
+/* Single ECHO palette (AI-27): the optional rouge/steel/apricot/mint/…
+   data-theme palettes brought back off-brand hues (and a green success),
+   so they were removed; stored ids migrate to ECHO in use-appearance.ts. */
+
+/* Graphite: the colors come from the shared ECHO mapping block above. */
 .dark {
-  --shadow-xs: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
-/* Categorical ramp, shared with ECHO AI: the one palette for data that has
-   no other channel (the AI browser's tab-group colours, collaborator
-   cursors). Core, signal, resonance and nano at low chroma and equal
+/* Streamdown draws blockquotes italic. Chinese has no italic face, so the
+   browser slants the glyphs; a quote keeps its rule and tint instead.
+   Unlayered on purpose: it must win over the library's `italic` utility. */
+[data-streamdown="blockquote"] {
+  font-style: normal;
+}
+
+/* Categorical ramp (AI-45): the one palette for data that has no other
+   channel (knowledge-graph entity types, collaborator cursors, user-picked
+   group colours). Core, signal, resonance and nano at low chroma and equal
    lightness, then graphite and a deep core, so no category shouts. Chrome
    never uses it: modules and kinds are told apart by icon and label.
    Literal hex so canvas/WebGL can read them with getPropertyValue
@@ -600,22 +812,38 @@
   --cat-6: #6394a8;
 }
 
-.apple {
-  color-scheme: light;
-  --corner-radius-scale: 1;
-  font-family: var(--echo-font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  letter-spacing: 0;
-  --shadow-card: var(--echo-shadow-raised);
-  --shadow-elevated: var(--echo-shadow-raised);
-  --shadow-floating: var(--echo-shadow-window);
-  --shadow-modal: var(--echo-shadow-window);
+/* 浏览器首页「跟随配色」默认背景。
+   由 --primary / --background 等语义变量驱动，随浅/深色实时同步。 */
+.browser-backdrop-palette {
+  background-image:
+    radial-gradient(
+      circle at 22% 14%,
+      color-mix(in oklab, var(--primary) 22%, transparent),
+      transparent 30%
+    ),
+    radial-gradient(
+      circle at 78% 18%,
+      color-mix(in oklab, var(--primary) 12%, transparent),
+      transparent 28%
+    ),
+    radial-gradient(
+      circle at 70% 88%,
+      color-mix(in oklab, var(--primary) 16%, transparent),
+      transparent 35%
+    ),
+    linear-gradient(
+      145deg,
+      var(--background) 0%,
+      color-mix(in oklab, var(--background) 55%, var(--muted)) 50%,
+      var(--background) 100%
+    );
 }
-
-.dark.apple {
-  color-scheme: dark;
+.browser-backdrop-palette-swatch {
+  background-image: linear-gradient(
+    145deg,
+    var(--primary) 0%,
+    var(--background) 100%
+  );
 }
 
 @layer base {
@@ -624,115 +852,42 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+    /* Smooth theme transitions for color properties.
+       Exclude transform/opacity to avoid interference with component animations.
+       Users with prefers-reduced-motion will skip this via the rule below. */
+    transition:
+      background-color 200ms ease-out,
+      color 200ms ease-out,
+      border-color 200ms ease-out;
+  }
+
+  /* Smooth transitions for all color-based CSS variables during theme switch */
+  :root,
+  .dark {
+    transition:
+      background-color 200ms ease-out,
+      color 200ms ease-out,
+      border-color 200ms ease-out;
+  }
+
+  /* Consistent focus-visible ring for all interactive elements.
+     Individual components (Button, Input, etc.) define their own
+     focus styles, but this provides a baseline for custom elements
+     that use tabIndex or are natively focusable (a, button, etc.). */
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
   }
 
   .desktop-overlay,
   .desktop-overlay body,
   .desktop-overlay #root {
     background: transparent;
-  }
-
-  /* The AppKit wallpaper and framed NSGlassEffectViews live below Chromium.
-     These document layers become transparent only after native installation
-     succeeds, so startup and every fallback path retain an opaque scene. */
-  html.native-liquid-glass,
-  body.native-liquid-glass,
-  body.native-liquid-glass #root {
-    background: transparent;
-  }
-
-  /* Echo OS 桌面壁纸 — 原创极光网格渐变(非任何专有资源)。
-     深色twilight底,多个柔和光晕叠加出景深;顶部留亮、四周压暗成晕影,
-     让白色毛玻璃 Dock / 卡片浮起来。Electron 叠加模式下隐藏以保留穿透。 */
-  .desktop-wallpaper {
-    background-color: #0b1020;
-    background-image:
-      radial-gradient(
-        120% 80% at 12% 8%,
-        rgba(94, 132, 255, 0.42) 0%,
-        transparent 55%
-      ),
-      radial-gradient(
-        110% 75% at 88% 14%,
-        rgba(180, 110, 255, 0.36) 0%,
-        transparent 52%
-      ),
-      radial-gradient(
-        90% 70% at 76% 88%,
-        rgba(60, 200, 210, 0.3) 0%,
-        transparent 55%
-      ),
-      radial-gradient(
-        80% 60% at 22% 92%,
-        rgba(255, 130, 170, 0.22) 0%,
-        transparent 55%
-      ),
-      linear-gradient(160deg, #131a33 0%, #0b1020 50%, #090d1a 100%);
-    background-size:
-      200% 200%,
-      200% 200%,
-      200% 200%,
-      200% 200%,
-      100% 100%;
-    animation: desktop-aurora 38s ease-in-out infinite alternate;
-  }
-  .desktop-wallpaper::after {
-    /* 四周晕影,聚焦中心、压暗边缘。 */
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(
-      120% 120% at 50% 45%,
-      transparent 58%,
-      rgba(0, 0, 0, 0.34) 100%
-    );
-  }
-  @keyframes desktop-aurora {
-    0% {
-      background-position:
-        0% 0%,
-        100% 0%,
-        100% 100%,
-        0% 100%,
-        0% 0%;
-    }
-    100% {
-      background-position:
-        30% 20%,
-        70% 18%,
-        64% 78%,
-        26% 82%,
-        0% 0%;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .desktop-wallpaper {
-      animation: none;
-    }
-  }
-
-  /* Dock 邻近缩放:--dock-s 由 dock.tsx 每帧写入(静息 1,峰值约 1.44)。
-     按钮宽高随之放大,内层 .dock-item-inner 继承同一变量同步缩放内容,
-     缓动用 macOS 风格的 ease-out 贝塞尔。 */
-  .dock-item {
-    display: grid;
-    place-items: center;
-    width: calc(54px * var(--dock-s, 1));
-    height: calc(54px * var(--dock-s, 1));
-    transition:
-      width 170ms cubic-bezier(0.22, 1, 0.36, 1),
-      height 170ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .dock-item-inner {
-    transform: scale(var(--dock-s, 1));
-    transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .dock-item,
-    .dock-item-inner {
-      transition: none;
-    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -750,23 +905,29 @@
     .workspace-panel,
     .workspace-panel-subtle,
     .dark .workspace-panel,
-    .dark .workspace-panel-subtle,
-    .apple .workspace-panel,
-    .apple .workspace-panel-subtle {
+    .dark .workspace-panel-subtle {
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
     }
   }
 
-  /* Base font size */
   html {
-    font-size: 15px;
+    font-size: var(--density-base-font-size);
   }
 
-  /* Density switch: tight 14px base for info-dense Codex feel.
-     Opt in with <html data-density="compact"> or on a subtree. */
+  [data-density="relaxed"] {
+    --density-base-font-size: 16px;
+    --density-row-padding-y: calc(var(--spacing) * 1.75);
+    --density-row-padding-x: calc(var(--spacing) * 3);
+    --density-gap: calc(var(--spacing) * 5);
+    --density-page-padding: calc(var(--spacing) * 5);
+    --density-panel-padding: calc(var(--spacing) * 5);
+    --density-header-padding-y: calc(var(--spacing) * 3.5);
+    --density-header-padding-x: calc(var(--spacing) * 5.5);
+    --density-card-min-height: 204px;
+  }
+
   [data-density="compact"] {
-    font-size: 14px;
     --density-base-font-size: 14px;
     --density-row-padding-y: calc(var(--spacing) * 1.25);
     --density-row-padding-x: calc(var(--spacing) * 2);
@@ -777,7 +938,38 @@
     --density-header-padding-x: calc(var(--spacing) * 4);
     --density-card-min-height: 168px;
   }
+
+  [data-density="dense"] {
+    --density-base-font-size: 13px;
+    --density-row-padding-y: calc(var(--spacing) * 1);
+    --density-row-padding-x: calc(var(--spacing) * 1.75);
+    --density-gap: calc(var(--spacing) * 2.5);
+    --density-page-padding: calc(var(--spacing) * 3);
+    --density-panel-padding: calc(var(--spacing) * 3);
+    --density-header-padding-y: calc(var(--spacing) * 2);
+    --density-header-padding-x: calc(var(--spacing) * 3.5);
+    --density-card-min-height: 152px;
+  }
+
+  [data-density="ultradense"] {
+    --density-base-font-size: 12.5px;
+    --density-row-padding-y: calc(var(--spacing) * 0.75);
+    --density-row-padding-x: calc(var(--spacing) * 1.5);
+    --density-gap: calc(var(--spacing) * 2);
+    --density-page-padding: calc(var(--spacing) * 2.5);
+    --density-panel-padding: calc(var(--spacing) * 2.5);
+    --density-header-padding-y: calc(var(--spacing) * 1.75);
+    --density-header-padding-x: calc(var(--spacing) * 3);
+    --density-card-min-height: 136px;
+  }
+
   [data-density="compact"] .ui-dense-row {
+    padding-block: var(--density-row-padding-y);
+    padding-inline: var(--density-row-padding-x);
+  }
+  [data-density="relaxed"] .ui-dense-row,
+  [data-density="dense"] .ui-dense-row,
+  [data-density="ultradense"] .ui-dense-row {
     padding-block: var(--density-row-padding-y);
     padding-inline: var(--density-row-padding-x);
   }
@@ -841,40 +1033,57 @@
     min-height: var(--density-card-min-height);
   }
 
-  /* Codex shimmer text: a gradient sweep across foreground text.
-     Use instead of a plain "thinking…" string while streaming. */
-  .codex-shimmer-text {
-    color: color-mix(in oklch, var(--foreground) 45%, transparent);
-    background: linear-gradient(
-      112deg,
-      transparent 22%,
-      color-mix(in oklch, var(--foreground) 8%, transparent) 38%,
-      color-mix(in oklch, var(--foreground) 85%, transparent) 49%,
-      color-mix(in oklch, var(--foreground) 12%, transparent) 56%,
-      transparent 74%
-    );
-    background-position: 140% 0;
-    background-repeat: no-repeat;
-    background-size: 220% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: var(--animate-codex-shimmer);
+  /* Kimi-style semantic stream tail. The cursor is attached to the final
+     rendered text block, so it stays beside the newest character instead of
+     dropping onto a new line after Streamdown's block-level root. */
+  @keyframes kimi-stream-tail-pulse {
+    0%,
+    100% {
+      opacity: 0.34;
+      transform: scale(0.86);
+    }
+    50% {
+      opacity: 0.72;
+      transform: scale(1);
+    }
+  }
+
+  .kimi-streaming-tail > :where(p, h1, h2, h3, h4, h5, h6):last-child::after,
+  .kimi-streaming-tail > :where(ul, ol):last-child > li:last-child::after,
+  .kimi-streaming-tail > blockquote:last-child > p:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-left: 0.2rem;
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--muted-foreground) 62%, transparent);
+    vertical-align: 0.06em;
+    animation: kimi-stream-tail-pulse 1.05s ease-in-out infinite;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .codex-shimmer-text {
+    .kimi-streaming-tail > :where(p, h1, h2, h3, h4, h5, h6):last-child::after,
+    .kimi-streaming-tail > :where(ul, ol):last-child > li:last-child::after,
+    .kimi-streaming-tail > blockquote:last-child > p:last-child::after {
       animation: none;
-      color: var(--muted-foreground);
-      -webkit-text-fill-color: currentColor;
+      opacity: 0.55;
     }
+  }
+
+  /* Completed chat turns remain in normal flow and in the accessibility tree,
+     but the browser can skip off-screen style/layout/paint work. The newest
+     turn deliberately omits this class so streaming growth is never locked. */
+  .message-turn-history {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 20rem;
   }
 
   /* Skeleton: muted base with a diagonal shimmer band. */
   .codex-skeleton {
     position: relative;
-    overflow: hidden;
-    background: color-mix(in oklch, var(--muted) 65%, transparent);
+    overflow: visible;
+    background: color-mix(in oklab, var(--muted) 65%, transparent);
   }
   .codex-skeleton::before {
     content: "";
@@ -883,9 +1092,9 @@
     background-image: linear-gradient(
       112deg,
       transparent 22%,
-      color-mix(in oklch, var(--foreground) 5%, transparent) 38%,
-      color-mix(in oklch, var(--foreground) 14%, transparent) 49%,
-      color-mix(in oklch, var(--foreground) 5%, transparent) 56%,
+      color-mix(in oklab, var(--foreground) 5%, transparent) 38%,
+      color-mix(in oklab, var(--foreground) 14%, transparent) 49%,
+      color-mix(in oklab, var(--foreground) 5%, transparent) 56%,
       transparent 74%
     );
     background-position: 140% 0;
@@ -906,54 +1115,26 @@
   /* Frosted command palette surface. Radix Dialog sets the
      positioning; we just tune the glass, border radius, and item feel. */
   .codex-command-surface {
-    background-color: color-mix(in oklch, var(--popover) 90%, transparent);
-    border: 1px solid color-mix(in oklch, var(--border) 75%, transparent);
+    background-color: color-mix(in oklab, var(--popover) 90%, transparent);
+    border: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
     border-radius: var(--radius-3xl);
-    backdrop-filter: blur(14px) saturate(1.6);
-    -webkit-backdrop-filter: blur(14px) saturate(1.6);
     box-shadow:
       0 16px 32px -8px rgba(0, 0, 0, 0.28),
       0 2px 6px -2px rgba(0, 0, 0, 0.12);
   }
   .dark .codex-command-surface {
-    background-color: color-mix(in oklch, var(--popover) 80%, transparent);
+    background-color: color-mix(in oklab, var(--popover) 80%, transparent);
     box-shadow:
       0 16px 40px -8px rgba(0, 0, 0, 0.55),
       0 2px 6px -2px rgba(0, 0, 0, 0.3);
   }
 
-  .glass {
-    background: rgba(255, 255, 255, 0.6);
-    backdrop-filter: blur(20px) saturate(1.8);
-    -webkit-backdrop-filter: blur(20px) saturate(1.8);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-  }
-
-  .dark .glass {
-    background: rgba(10, 10, 20, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .apple .glass {
-    background: rgba(255, 255, 255, 0.72);
-    backdrop-filter: blur(20px) saturate(1.8);
-    -webkit-backdrop-filter: blur(20px) saturate(1.8);
-    border: 1px solid rgba(0, 0, 0, 0.08);
-  }
-
-  .dark.apple .glass {
-    background: rgba(28, 28, 30, 0.72);
-    backdrop-filter: blur(20px) saturate(1.8);
-    -webkit-backdrop-filter: blur(20px) saturate(1.8);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
+  /* ECHO has no colored gradients: a quiet ink-to-muted sweep. */
   .gradient-text {
     background: linear-gradient(
       135deg,
-      var(--primary) 0%,
-      oklch(0.58 0.22 280) 50%,
-      oklch(0.62 0.24 320) 100%
+      var(--foreground) 0%,
+      var(--muted-foreground) 100%
     );
     -webkit-background-clip: text;
     background-clip: text;
@@ -965,13 +1146,7 @@
     border: none;
     background:
       linear-gradient(var(--card), var(--card)) padding-box,
-      linear-gradient(
-          135deg,
-          var(--primary),
-          oklch(0.55 0.22 280),
-          oklch(0.6 0.24 320)
-        )
-        border-box;
+      linear-gradient(135deg, var(--ring), var(--border)) border-box;
     border-radius: var(--radius-lg);
     border: 2px solid transparent;
   }
@@ -988,15 +1163,12 @@
   .dark .hover-lift:hover {
     box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.35);
   }
-  .apple .hover-lift:hover {
-    box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.06);
-  }
 
   .skeleton {
     background: linear-gradient(
       90deg,
       var(--muted) 25%,
-      var(--muted-foreground) / 10 50%,
+      color-mix(in oklab, var(--muted-foreground) 10%, transparent) 50%,
       var(--muted) 75%
     );
     background-size: 200% 100%;
@@ -1016,15 +1188,16 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--muted-foreground) / 20;
+    background: color-mix(in oklab, var(--muted-foreground) 20%, transparent);
     border-radius: 8px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: var(--muted-foreground) / 40;
+    background: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
   }
 
+  /* Selection is a core (ring) state; legacy palettes keep ring = primary. */
   ::selection {
-    background: color-mix(in oklch, var(--primary) 28%, transparent);
+    background: color-mix(in oklab, var(--ring) 28%, transparent);
     color: var(--foreground);
   }
 
@@ -1064,28 +1237,6 @@
     }
   }
 
-  /* A submenu opens beside its trigger. On a phone neither side has room for
-     it (the composer's 技能 list is 24rem), and Radix only shifts a popper
-     along its cross axis, so it ran off the right edge. There it becomes a
-     sheet across the viewport, above the Dock. */
-  @media (max-width: 640px) {
-    [data-radix-popper-content-wrapper]:has(
-      > [data-slot="dropdown-menu-sub-content"]
-    ) {
-      left: 8px !important;
-      right: 8px !important;
-      top: auto !important;
-      bottom: 88px !important;
-      transform: none !important;
-      min-width: 0 !important;
-    }
-    [data-slot="dropdown-menu-sub-content"] {
-      width: auto !important;
-      max-width: none !important;
-      max-height: min(60vh, 28rem) !important;
-    }
-  }
-
   .container-md {
     width: 100%;
     @media (width >= 40rem) {
@@ -1100,14 +1251,6 @@
     @media (width >= 80rem) {
       max-width: 80rem;
     }
-  }
-
-  .golden-text {
-    background: linear-gradient(135deg, #d19e1d 0%, #e9c665 50%, #e3a812 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    text-fill-color: transparent;
   }
 
   .css-starfield {
@@ -1181,415 +1324,537 @@
     background:
       linear-gradient(
         180deg,
-        color-mix(in oklch, var(--background) 94%, white 6%),
+        color-mix(in oklab, var(--background) 94%, white 6%),
         var(--background) 28rem
       ),
       var(--background);
   }
 
-  .dark:not(.apple) .workspace-shell {
+  .dark .workspace-shell {
     background:
       linear-gradient(
         180deg,
-        color-mix(in oklch, var(--background) 90%, white 3%),
+        color-mix(in oklab, var(--background) 90%, white 3%),
         var(--background) 28rem
       ),
       var(--background);
   }
 
   .workspace-panel {
-    border: 1px solid color-mix(in oklch, var(--border) 88%, transparent);
-    background: color-mix(in oklch, var(--card) 92%, var(--background) 8%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    box-shadow:
-      0 1px 2px rgba(15, 23, 42, 0.04),
-      0 8px 22px rgba(15, 23, 42, 0.05);
+    border: 1px solid color-mix(in oklab, var(--border) 88%, transparent);
+    border-radius: var(--appearance-radius-panel);
+    background: color-mix(in oklab, var(--card) 92%, var(--background) 8%);
     transition:
-      box-shadow 0.2s ease,
+      background 0.2s ease,
       border-color 0.2s ease;
   }
 
   .workspace-panel:hover {
-    border-color: color-mix(in oklch, var(--border) 76%, var(--primary) 24%);
-    box-shadow:
-      0 2px 4px rgba(15, 23, 42, 0.05),
-      0 12px 28px rgba(15, 23, 42, 0.08);
+    border-color: color-mix(in oklab, var(--border) 76%, var(--primary) 24%);
+    background: color-mix(in oklab, var(--card) 96%, var(--background) 4%);
   }
 
   .workspace-panel-subtle {
-    border: 1px solid color-mix(in oklch, var(--border) 84%, transparent);
-    background: color-mix(in oklch, var(--card) 84%, var(--background) 16%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid color-mix(in oklab, var(--border) 84%, transparent);
+    border-radius: var(--appearance-radius-2xl);
+    background: color-mix(in oklab, var(--card) 84%, var(--background) 16%);
     transition:
       background 0.2s ease,
-      border-color 0.2s ease,
-      box-shadow 0.2s ease;
+      border-color 0.2s ease;
   }
 
   .workspace-panel-subtle:hover {
-    border-color: color-mix(in oklch, var(--border) 72%, var(--primary) 28%);
-    box-shadow: 0 1px 8px rgba(15, 23, 42, 0.06);
+    border-color: color-mix(in oklab, var(--border) 72%, var(--primary) 28%);
+    background: color-mix(in oklab, var(--card) 92%, var(--background) 8%);
   }
 
   .dark .workspace-panel {
-    border-color: color-mix(in oklch, var(--border) 86%, transparent);
-    background: color-mix(in oklch, var(--card) 90%, var(--background) 10%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.28),
-      0 10px 28px rgba(0, 0, 0, 0.22);
+    border-color: color-mix(in oklab, var(--border) 86%, transparent);
+    background: color-mix(in oklab, var(--card) 90%, var(--background) 10%);
     transition:
-      box-shadow 0.2s ease,
+      background 0.2s ease,
       border-color 0.2s ease;
   }
 
   .dark .workspace-panel:hover {
-    border-color: color-mix(in oklch, var(--border) 70%, var(--primary) 30%);
-    box-shadow:
-      0 2px 8px rgba(0, 0, 0, 0.3),
-      0 16px 34px rgba(0, 0, 0, 0.28);
+    border-color: color-mix(in oklab, var(--border) 70%, var(--primary) 30%);
+    background: color-mix(in oklab, var(--card) 94%, var(--background) 6%);
   }
 
   .dark .workspace-panel-subtle {
-    border-color: color-mix(in oklch, var(--border) 78%, transparent);
-    background: color-mix(in oklch, var(--card) 80%, var(--background) 20%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    border-color: color-mix(in oklab, var(--border) 78%, transparent);
+    background: color-mix(in oklab, var(--card) 80%, var(--background) 20%);
     transition:
       background 0.2s ease,
-      border-color 0.2s ease,
-      box-shadow 0.2s ease;
+      border-color 0.2s ease;
   }
 
   .dark .workspace-panel-subtle:hover {
-    border-color: color-mix(in oklch, var(--border) 64%, var(--primary) 36%);
-    box-shadow: 0 1px 10px rgba(0, 0, 0, 0.24);
+    border-color: color-mix(in oklab, var(--border) 64%, var(--primary) 36%);
+    background: color-mix(in oklab, var(--card) 88%, var(--background) 12%);
   }
 
-  :root:not(.apple) [data-slot="input"],
-  :root:not(.apple) [data-slot="textarea"],
-  :root:not(.apple) [data-slot="select-trigger"] {
-    background: color-mix(in oklch, var(--card) 82%, var(--background) 18%);
-    border-color: color-mix(in oklch, var(--input) 88%, transparent);
+  :root [data-slot="input"],
+  :root [data-slot="textarea"],
+  :root [data-slot="select-trigger"] {
+    background: color-mix(in oklab, var(--card) 82%, var(--background) 18%);
+    border-color: color-mix(in oklab, var(--input) 88%, transparent);
   }
 
-  .dark:not(.apple) [data-slot="input"],
-  .dark:not(.apple) [data-slot="textarea"],
-  .dark:not(.apple) [data-slot="select-trigger"] {
-    background: color-mix(in oklch, var(--input) 68%, transparent);
-    border-color: color-mix(in oklch, var(--border) 92%, transparent);
+  .dark [data-slot="input"],
+  .dark [data-slot="textarea"],
+  .dark [data-slot="select-trigger"] {
+    background: color-mix(in oklab, var(--input) 68%, transparent);
+    border-color: color-mix(in oklab, var(--border) 92%, transparent);
   }
 
-  :root:not(.apple) [data-slot="input"]:focus,
-  :root:not(.apple) [data-slot="textarea"]:focus,
-  :root:not(.apple) [data-slot="select-trigger"]:focus {
+  :root [data-slot="input"]:focus,
+  :root [data-slot="textarea"]:focus,
+  :root [data-slot="select-trigger"]:focus {
     background: var(--card);
-    border-color: color-mix(in oklch, var(--ring) 48%, var(--border) 52%);
+    border-color: color-mix(in oklab, var(--ring) 48%, var(--border) 52%);
   }
 
-  :root:not(.apple) [data-slot="button"][data-variant="default"] {
-    box-shadow: 0 1px 2px color-mix(in oklch, var(--primary) 14%, transparent);
+  :root [data-slot="button"][data-variant="default"] {
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--primary) 14%, transparent);
   }
 
-  :root:not(.apple) [data-slot="button"][data-variant="outline"],
-  :root:not(.apple) [data-slot="button"][data-variant="secondary"] {
-    border-color: color-mix(in oklch, var(--border) 88%, transparent);
+  :root [data-slot="button"][data-variant="outline"],
+  :root [data-slot="button"][data-variant="secondary"] {
+    border-color: color-mix(in oklab, var(--border) 88%, transparent);
   }
 
-  .apple body {
-    background:
-      linear-gradient(
-        180deg,
-        color-mix(in oklch, var(--background) 88%, white 12%),
-        var(--background) 34rem
-      ),
-      radial-gradient(
-        circle at 24% -10%,
-        color-mix(in oklch, var(--primary) 12%, transparent),
-        transparent 32rem
-      );
+  :root :is(.workspace-panel, .workspace-panel-subtle) {
+    border-radius: var(--appearance-radius-panel) !important;
   }
 
-  .apple .workspace-shell {
-    background:
-      linear-gradient(
-        180deg,
-        color-mix(in oklch, var(--background) 82%, white 18%),
-        var(--background) 38rem
-      ),
-      radial-gradient(
-        circle at 18% 0%,
-        color-mix(in oklch, var(--primary) 10%, transparent),
-        transparent 30rem
-      );
+  /* Cards and alerts sit one step below dialogs on the ECHO ladder. */
+  :root :is([data-slot="card"], [data-slot="alert"]) {
+    border-radius: var(--appearance-radius-md) !important;
   }
 
-  .dark.apple body,
-  .dark.apple .workspace-shell {
-    background:
-      linear-gradient(
-        180deg,
-        color-mix(in oklch, var(--background) 82%, white 3%),
-        var(--background) 36rem
-      ),
-      radial-gradient(
-        circle at 22% -8%,
-        color-mix(in oklch, var(--primary) 16%, transparent),
-        transparent 32rem
-      );
+  :root [data-slot="dialog-content"] {
+    border-radius: var(--appearance-radius-2xl) !important;
   }
 
-  .apple .workspace-panel {
-    border-color: color-mix(in oklch, var(--border) 86%, transparent);
-    background: color-mix(in oklch, var(--card) 72%, transparent);
-    backdrop-filter: blur(24px) saturate(1.7);
-    -webkit-backdrop-filter: blur(24px) saturate(1.7);
-    box-shadow: var(--shadow-card);
-    border-radius: calc(var(--radius) * 1.35);
+  /* Structural workspace chrome must keep hard edges. These are layout
+     boundaries, not cards, so they should not inherit the global radius
+     slider defaults. */
+  :root
+    :is(
+      [data-slot="sidebar-container"],
+      [data-slot="sidebar-inner"],
+      [data-slot="sidebar-inset"]
+    ) {
+    border-radius: 0 !important;
   }
 
-  .apple .workspace-panel:hover {
-    border-color: color-mix(in oklch, var(--border) 72%, var(--primary) 28%);
-    box-shadow: var(--shadow-elevated);
+  :root
+    :is(
+      [data-slot="dropdown-menu-content"],
+      [data-slot="select-content"],
+      [data-slot="popover-content"],
+      [data-slot="hover-card-content"],
+      [data-slot="segmented-control"]
+    ) {
+    border-radius: var(--appearance-radius-xl) !important;
   }
 
-  .apple .workspace-panel-subtle {
-    border-color: color-mix(in oklch, var(--border) 82%, transparent);
-    background: color-mix(in oklch, var(--card) 62%, transparent);
-    backdrop-filter: blur(22px) saturate(1.55);
-    -webkit-backdrop-filter: blur(22px) saturate(1.55);
-    border-radius: calc(var(--radius) * 1.2);
+  :root
+    :is(
+      [data-slot="button"],
+      [data-slot="input"],
+      [data-slot="textarea"],
+      [data-slot="select-trigger"],
+      [data-slot="dropdown-menu-item"],
+      [data-slot="dropdown-menu-checkbox-item"],
+      [data-slot="dropdown-menu-radio-item"],
+      [data-slot="select-item"],
+      [data-slot="segmented-control-item"],
+      [data-slot="tabs-list"]
+    ) {
+    border-radius: var(--appearance-radius-control) !important;
   }
 
-  .dark.apple .workspace-panel {
-    border-color: color-mix(in oklch, var(--border) 74%, transparent);
-    background: color-mix(in oklch, var(--card) 68%, transparent);
-    backdrop-filter: blur(24px) saturate(1.55);
-    -webkit-backdrop-filter: blur(24px) saturate(1.55);
-    box-shadow: var(--shadow-card);
+  :root [data-slot="switch"] {
+    border-radius: var(--appearance-radius-pill) !important;
   }
 
-  .dark.apple .workspace-panel:hover {
-    border-color: color-mix(in oklch, var(--border) 70%, var(--primary) 30%);
-    box-shadow: var(--shadow-elevated);
+  /* Switches are round (ECHO radius-full), track and thumb alike. */
+  :root [data-slot="switch-thumb"] {
+    border-radius: var(--appearance-radius-pill) !important;
   }
 
-  .dark.apple .workspace-panel-subtle {
-    border-color: color-mix(in oklch, var(--border) 68%, transparent);
-    background: color-mix(in oklch, var(--card) 58%, transparent);
-    backdrop-filter: blur(22px) saturate(1.45);
-    -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  :root
+    :is(
+      [data-slot="button"],
+      [data-slot="input"],
+      [data-slot="textarea"],
+      [data-slot="select-trigger"],
+      [data-slot="card"],
+      [data-slot="badge"],
+      [data-slot="tabs-trigger"],
+      [data-slot="switch"]
+    ) {
+    /* Never let the shared motion token silently animate layout geometry.
+       A duration without an explicit property falls back to `all`, which made
+       streaming height changes and scrollbar appearance look like an
+       accordion. Keep the useful visual feedback while width, height, gap,
+       padding and position update synchronously. */
+    transition-property:
+      color, background-color, border-color, text-decoration-color, fill,
+      stroke, opacity, box-shadow, transform !important;
+    transition-duration: var(--motion-duration-fast) !important;
+    transition-timing-function: var(--motion-ease-out) !important;
+  }
+}
+
+@layer components {
+  /* Long answers keep the conversation column calm while wide technical
+     content manages its own width. Streamdown already supplies the semantic
+     table and controls; these rules make that boundary reliable inside the
+     timeline's overflow-clipped viewport and remove the heavy card look. */
+  .chat-markdown {
+    min-width: 0;
+    max-width: 100%;
   }
 
-  .apple .hover-lift:hover {
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-elevated);
+  /* The user's own messages render in a neutral --muted bubble, so body
+     text stays --foreground and the default --primary-tinted links read
+     correctly against it. Only inline code needs a nudge: its own
+     `--primary 12%` tint sits at nearly the same value as the grey bubble,
+     so the chip loses its edge. Lift it onto the lighter card surface.
+     Scoped to .is-user so the assistant stream is untouched. */
+  .is-user :where(code):not(pre code) {
+    background: color-mix(in oklab, var(--card) 70%, transparent);
+    border: 1px solid var(--border);
   }
 
-  .dark.apple .hover-lift:hover {
-    box-shadow: var(--shadow-elevated);
+  /* Public progress is conversation, not telemetry. Keep it on the same
+     reading axis as the answer and reserve icons/muted type for actual tool
+     actions. This mirrors a person saying what they are doing between steps. */
+  .narrative-progress-row {
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.75;
   }
 
-  .apple button,
-  .apple [role="button"] {
-    border-radius: calc(var(--radius) * 1.05);
-    transition:
-      transform 0.15s cubic-bezier(0.4, 0, 0.2, 1),
-      box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1),
-      background-color 0.15s ease,
-      border-color 0.15s ease;
+  .narrative-progress-copy {
+    color: inherit;
+    font-size: inherit;
+    line-height: inherit;
   }
 
-  .apple [data-slot="button"] {
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  .narrative-progress-copy :where(p) {
+    margin-block: 0;
   }
 
-  .apple [data-slot="button"][data-variant="default"] {
-    background: linear-gradient(
-      180deg,
-      color-mix(in oklch, var(--primary) 94%, white 6%),
-      var(--primary)
-    );
-    box-shadow:
-      0 1px 2px color-mix(in oklch, var(--primary) 22%, transparent),
-      0 8px 18px color-mix(in oklch, var(--primary) 16%, transparent);
+  .narrative-process-flow > :where(* + *) {
+    margin-top: 0.15rem;
   }
 
-  .apple [data-slot="button"][data-variant="outline"],
-  .apple [data-slot="button"][data-variant="secondary"] {
-    background: color-mix(in oklch, var(--card) 72%, transparent);
-    border-color: color-mix(in oklch, var(--border) 80%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
-    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  /* Keep the transcript width fixed when its vertical scrollbar appears and
+     contain wheel momentum inside the conversation. Without this, streaming
+     height changes can shift the entire text column by a few pixels. */
+  .message-list-scroll-viewport {
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    transition: none;
   }
 
-  .apple button:active,
-  .apple [role="button"]:active {
-    transform: scale(0.97);
+  /* Streaming and expandable panels must not animate their scroll geometry.
+     Reserving the gutter also prevents the content column from shifting when
+     a list becomes scrollable. */
+  .stable-scroll-viewport {
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    transition: none;
   }
 
-  .apple [data-slot="input"],
-  .apple [data-slot="textarea"],
-  .apple [data-slot="select-trigger"] {
-    border-color: color-mix(in oklch, var(--border) 82%, transparent);
-    background: color-mix(in oklch, var(--card) 62%, transparent);
-    border-radius: calc(var(--radius) * 1.05);
-    box-shadow: inset 0 1px 0 color-mix(in oklch, white 70%, transparent);
-    backdrop-filter: blur(14px) saturate(1.35);
-    -webkit-backdrop-filter: blur(14px) saturate(1.35);
-    transition:
-      box-shadow 0.2s ease,
-      border-color 0.2s ease,
-      background-color 0.2s ease;
+  /* The collapsed workbench drawer can leave less than 100px for its empty
+     state after the tab header and machine rail are accounted for. Keep the
+     compact state readable instead of letting its description clip below the
+     drawer edge; larger workbench surfaces retain the full explanation. */
+  .workbench-empty-page {
+    container: workbench-empty / size;
   }
 
-  .dark.apple [data-slot="input"],
-  .dark.apple [data-slot="textarea"],
-  .dark.apple [data-slot="select-trigger"] {
-    box-shadow: inset 0 1px 0 color-mix(in oklch, white 7%, transparent);
+  @container workbench-empty (max-height: 140px) {
+    .workbench-empty-page {
+      padding: 0.75rem;
+    }
+
+    .workbench-empty-page-content {
+      gap: 0.5rem;
+    }
+
+    .workbench-empty-page-icon > div {
+      width: 2rem;
+      height: 2rem;
+    }
+
+    .workbench-empty-page-icon svg {
+      width: 1rem;
+      height: 1rem;
+    }
+
+    .workbench-empty-page-description {
+      display: none;
+    }
   }
 
-  .apple [data-slot="input"]:focus,
-  .apple [data-slot="textarea"]:focus,
-  .apple [data-slot="select-trigger"]:focus {
-    border-color: color-mix(in oklch, var(--ring) 62%, var(--border) 38%);
-    box-shadow:
-      inset 0 1px 0 color-mix(in oklch, white 55%, transparent),
-      0 0 0 4px color-mix(in oklch, var(--ring) 18%, transparent);
+  /* Live private reasoning uses its content height until it reaches the
+     waterfall cap. Once the reader browses history, the component freezes its
+     last outer height so incoming tokens cannot move the historical viewport. */
+  .live-thinking-window {
+    min-width: 0;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
 
-  .apple [data-slot="card"],
-  .apple [data-slot="dialog-content"],
-  .apple [data-slot="dropdown-menu-content"],
-  .apple [data-slot="select-content"],
-  .apple [data-slot="popover-content"] {
-    border-color: color-mix(in oklch, var(--border) 78%, transparent);
-    background: color-mix(in oklch, var(--card) 80%, transparent);
-    backdrop-filter: blur(24px) saturate(1.65);
-    -webkit-backdrop-filter: blur(24px) saturate(1.65);
-    border-radius: calc(var(--radius) * 1.35);
-    box-shadow: var(--shadow-card);
+  @media (max-width: 640px) {
+    .narrative-progress-row {
+      font-size: 0.9375rem;
+      line-height: 1.7;
+    }
   }
 
-  .apple [data-slot="dialog-content"] {
-    box-shadow: var(--shadow-modal);
+  .chat-markdown :where(p, li, blockquote) {
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
 
-  .apple [data-slot="dropdown-menu-content"],
-  .apple [data-slot="select-content"],
-  .apple [data-slot="popover-content"] {
-    box-shadow: var(--shadow-floating);
+  .chat-markdown :where(h1, h2, h3, h4, h5, h6) {
+    overflow-wrap: anywhere;
+    text-wrap: balance;
   }
 
-  .apple [data-slot="dialog-overlay"] {
-    background: color-mix(in oklch, black 28%, transparent);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+  .chat-markdown [data-streamdown="table-wrapper"] {
+    min-width: 0;
+    max-width: 100%;
+    margin-block: 1.1rem;
+    gap: 0.15rem;
   }
 
-  .apple .nav-bar {
-    background: color-mix(in oklch, var(--background) 68%, transparent);
-    backdrop-filter: blur(24px) saturate(1.75);
-    -webkit-backdrop-filter: blur(24px) saturate(1.75);
-    border-bottom: 0.5px solid
-      color-mix(in oklch, var(--border) 50%, transparent);
+  .chat-markdown [data-streamdown="table-wrapper"] > div:last-child {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    padding-bottom: 0.25rem;
+    scrollbar-gutter: stable;
   }
 
-  .dark.apple .nav-bar {
-    background: color-mix(in oklch, var(--background) 60%, transparent);
-    border-bottom: 0.5px solid
-      color-mix(in oklch, var(--border) 30%, transparent);
+  .chat-markdown [data-streamdown="table"] {
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+    border-width: 0 !important;
+    background: transparent !important;
   }
 
-  .apple [data-slot="segmented-control"] {
-    background: color-mix(in oklch, var(--muted) 86%, transparent);
-    border: 1px solid color-mix(in oklch, var(--border) 66%, transparent);
-    border-radius: calc(var(--radius) * 1.05);
-    padding: 3px;
+  .chat-markdown [data-streamdown="table-header"],
+  .chat-markdown [data-streamdown="table-body"] {
+    background: transparent !important;
   }
 
-  .apple [data-slot="segmented-control-item"][data-state="active"] {
-    background: color-mix(in oklch, var(--card) 88%, transparent);
-    box-shadow: var(--shadow-card);
-    border-radius: calc(var(--radius) * 0.85);
+  .chat-markdown [data-streamdown="table-row"] {
+    border-color: color-mix(in oklab, var(--border) 55%, transparent);
   }
 
-  .apple ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  .chat-markdown [data-streamdown="table-header-cell"] {
+    min-width: 8.5rem;
+    padding: 0.45rem 0.75rem;
+    border-bottom: 1px solid
+      color-mix(in oklab, var(--foreground) 20%, transparent);
+    color: color-mix(in oklab, var(--primary) 72%, var(--foreground));
+    font-size: 0.82em;
   }
 
-  .apple ::-webkit-scrollbar-track {
+  .chat-markdown [data-streamdown="table-cell"] {
+    min-width: 10rem;
+    max-width: min(32rem, 72vw);
+    padding: 0.58rem 0.75rem;
+    vertical-align: top;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-markdown
+    [data-streamdown="table-wrapper"]
+    > div:first-child:has(button) {
+    min-height: 1.25rem;
+    opacity: 1;
+    transition: opacity 120ms ease;
+  }
+
+  .chat-markdown
+    [data-streamdown="table-wrapper"]:hover
+    > div:first-child:has(button),
+  .chat-markdown
+    [data-streamdown="table-wrapper"]:focus-within
+    > div:first-child:has(button) {
+    opacity: 1;
+  }
+
+  @media (max-width: 640px) {
+    .chat-markdown [data-streamdown="table-header-cell"] {
+      min-width: 7.5rem;
+      padding-inline: 0.625rem;
+    }
+
+    .chat-markdown [data-streamdown="table-cell"] {
+      min-width: 9rem;
+      max-width: 82vw;
+      padding-inline: 0.625rem;
+    }
+  }
+
+  /* ─── Claude-style colored markdown ───────────────────────────────
+     Accent-driven rendering so the chat reads like Claude's: headings,
+     inline code, blockquotes, list markers, HRs and table headers all
+     pick up the brand accent (--primary) instead of staying flat
+     black/white. Everything is mixed from theme CSS variables, so the
+     light/dark modes and brand variants (default orange, steel blue)
+     adapt automatically. Shiki-highlighted code blocks are untouched
+     (inline `code` only; `:not(pre code)` guard). */
+  .chat-markdown :where(h1, h2, h3, h4) {
+    color: color-mix(in oklab, var(--foreground) 82%, var(--primary));
+  }
+
+  .chat-markdown :where(h1) {
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid
+      color-mix(in oklab, var(--primary) 26%, transparent);
+  }
+
+  .chat-markdown :where(code):not(pre code) {
+    background: color-mix(in oklab, var(--primary) 12%, transparent);
+    color: color-mix(in oklab, var(--foreground) 78%, var(--primary));
+    border-radius: 0.3rem;
+    padding: 0.14em 0.36em;
+    font-size: 0.875em;
+    font-weight: 500;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+
+  .chat-markdown :where(blockquote) {
+    border-left: 3px solid var(--primary);
+    background: color-mix(in oklab, var(--primary) 7%, transparent);
+    padding: 0.4rem 0.9rem;
+    border-radius: 0 0.5rem 0.5rem 0;
+  }
+
+  .chat-markdown :where(ul li)::marker,
+  .chat-markdown :where(ol li)::marker {
+    color: var(--primary);
+  }
+
+  .chat-markdown :where(hr) {
+    border-color: color-mix(in oklab, var(--primary) 32%, transparent);
+  }
+
+  .chat-markdown :where(strong) {
+    color: color-mix(in oklab, var(--foreground) 90%, var(--primary));
+  }
+
+  /* Heading sizes in em so they scale with the prose size steps
+     (prose-sm/base/lg) instead of relying on UA defaults, where h5/h6
+     render smaller than body text and h2 balloons to 1.5em. Moved to
+     @layer base so they override Streamdown's @layer utilities classes. */
+  .chat-markdown :where(h1) {
+    font-size: 1.5em;
+    font-weight: 700;
+  }
+  .chat-markdown :where(h2) {
+    font-size: 1.3em;
+    font-weight: 700;
+  }
+  .chat-markdown :where(h3) {
+    font-size: 1.15em;
+    font-weight: 600;
+  }
+  .chat-markdown :where(h4) {
+    font-size: 1em;
+    font-weight: 600;
+  }
+  .chat-markdown :where(h5) {
+    font-size: 0.95em;
+    font-weight: 600;
+  }
+  .chat-markdown :where(h6) {
+    font-size: 0.9em;
+    font-weight: 600;
+  }
+
+  .octo-appearance-step-slider {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 14px;
+    margin: 0;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--muted) 72%, transparent);
+    outline: none;
+  }
+
+  .octo-appearance-step-slider::-webkit-slider-runnable-track {
+    height: 14px;
+    border-radius: 999px;
     background: transparent;
   }
 
-  .apple ::-webkit-scrollbar-thumb {
-    background: color-mix(in oklch, var(--muted-foreground) 25%, transparent);
-    border-radius: 10px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
+  .octo-appearance-step-slider::-webkit-slider-thumb {
+    width: 24px;
+    height: 24px;
+    margin-top: -6px;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1px solid color-mix(in oklab, white 70%, var(--primary) 30%);
+    border-radius: 999px;
+    background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in oklab, white 96%, transparent),
+      color-mix(in oklab, white 64%, var(--primary) 24%) 58%,
+      color-mix(in oklab, var(--primary) 60%, white 24%)
+    );
+    box-shadow:
+      inset 0 1px 0 color-mix(in oklab, white 82%, transparent),
+      0 7px 18px color-mix(in oklab, var(--primary) 22%, transparent);
   }
 
-  .apple ::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in oklch, var(--muted-foreground) 40%, transparent);
-    border: 2px solid transparent;
-    background-clip: padding-box;
+  .octo-appearance-step-slider::-moz-range-track {
+    height: 14px;
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  .octo-appearance-step-slider::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+    border: 1px solid color-mix(in oklab, white 70%, var(--primary) 30%);
+    border-radius: 999px;
+    background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in oklab, white 96%, transparent),
+      color-mix(in oklab, white 64%, var(--primary) 24%) 58%,
+      color-mix(in oklab, var(--primary) 60%, white 24%)
+    );
+    box-shadow:
+      inset 0 1px 0 color-mix(in oklab, white 82%, transparent),
+      0 7px 18px color-mix(in oklab, var(--primary) 22%, transparent);
+  }
+
+  .octo-appearance-step-slider:focus-visible {
+    box-shadow:
+      0 0 0 4px color-mix(in oklab, var(--ring) 18%, transparent),
+      0 10px 26px rgb(15 23 42 / 0.08);
   }
 }
-
-/* Unified Agent/OS appearance contract. Structural shell boundaries remain
-   square while content surfaces follow the user-selected radius scale. */
-:root
-  :is([data-slot="card"], [data-slot="dialog-content"], [data-slot="alert"]) {
-  border-radius: var(--appearance-radius-2xl) !important;
-}
-
-:root
-  :is(
-    [data-slot="sidebar-container"],
-    [data-slot="sidebar-inner"],
-    [data-slot="sidebar-inset"]
-  ) {
-  border-radius: 0 !important;
-}
-
-:root
-  :is(
-    [data-slot="button"],
-    [data-slot="input"],
-    [data-slot="textarea"],
-    [data-slot="select-trigger"],
-    [data-slot="card"],
-    [data-slot="badge"],
-    [data-slot="tabs-trigger"],
-    [data-slot="switch"]
-  ) {
-  transition-property:
-    color, background-color, border-color, text-decoration-color, fill, stroke,
-    opacity, box-shadow, transform !important;
-  transition-duration: var(--motion-duration-fast) !important;
-  transition-timing-function: var(--motion-ease-out) !important;
-}
-
-.message-list-scroll-viewport {
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  transition: none;
-}
-
-.stable-scroll-viewport {
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  transition: none;
-}
-
-/* Persona scope shared by the Agent workspace and the top-level AI browser
-   shell. `core` is the only accent, so a persona never recolours primary,
-   ring or the sidebar: its identity lives in its avatar and name. The
-   `data-persona-theme` attribute stays as a hook for persona illustration. */
 
 @layer base {
   .page-header-icon {
@@ -1622,7 +1887,7 @@
     border-radius: inherit;
     background: radial-gradient(
       circle at top right,
-      var(--primary) / 5,
+      color-mix(in oklab, var(--primary) 5%, transparent),
       transparent 60%
     );
     pointer-events: none;
@@ -1631,16 +1896,97 @@
   /* Codex composer footer: responsive atoms via container queries.
      Apply .composer-footer to the footer row; children use the
      .composer-footer__* classes to collapse at narrow widths. */
+  /* The full-workbench composer starts as one row, growing with text or attachments. */
+  [data-composer-placement="floating"] [data-composer-root] {
+    translate: none;
+    transform: none;
+  }
+  [data-composer-placement="floating"] [data-composer-welcome] {
+    display: none;
+  }
+  [data-composer-placement="floating"] [data-testid="chat-composer"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 4px 8px;
+    border-radius: 24px !important;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 3%);
+  }
+  [data-composer-placement="floating"] [data-testid="chat-composer"] > * {
+    grid-column: 1 / -1;
+  }
+  [data-composer-placement="floating"] .composer-editor {
+    grid-column: 2;
+    grid-row: 20;
+    min-width: 0;
+  }
+  [data-composer-placement="floating"] .composer-editor textarea {
+    display: block;
+    min-height: 36px !important;
+    padding-top: 7px !important;
+    padding-bottom: 7px !important;
+    font-size: 13px;
+    line-height: 22px;
+  }
+  [data-composer-placement="floating"] .composer-footer {
+    display: contents !important;
+    container-type: normal;
+  }
+  [data-composer-placement="floating"] .composer-footer > :first-child {
+    grid-column: 1;
+    grid-row: 20;
+    flex-wrap: nowrap;
+  }
+  [data-composer-placement="floating"] .composer-footer > :last-child {
+    grid-column: 3;
+    grid-row: 20;
+    max-width: 260px;
+  }
+  [data-composer-placement="floating"] [data-testid="permission-mode-trigger"] {
+    width: 28px;
+    height: 28px;
+    justify-content: center;
+    padding: 0;
+  }
+  [data-composer-placement="floating"]
+    [data-testid="permission-mode-trigger"]
+    > span,
+  [data-composer-placement="floating"]
+    [data-testid="permission-mode-trigger"]
+    > svg:last-child {
+    display: none;
+  }
+  [data-composer-placement="floating"] [data-testid="chat-tools-trigger"] {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+  }
   .composer-footer {
     container: composer-footer / inline-size;
+  }
+  .composer-footer__model [data-testid="model-picker-trigger"] {
+    max-width: 9rem;
   }
   @container composer-footer (width <= 440px) {
     .composer-footer__label--sm {
       display: none;
     }
+    .composer-footer__secondary {
+      display: none;
+    }
+    .composer-footer__model [data-testid="model-picker-trigger"] {
+      max-width: 6.5rem;
+      padding-inline: 0.375rem;
+    }
   }
   @container composer-footer (width <= 320px) {
     .composer-footer__label--xs {
+      display: none;
+    }
+    .composer-footer__model {
+      display: none;
+    }
+    .composer-footer__response [data-testid="team-mode-picker"] span {
       display: none;
     }
   }
@@ -1654,4 +2000,305 @@
       display: none;
     }
   }
+
+  /* 对话区 ↔ 侧边栏 双向联动高亮：弱显示原则下的一次性提示（≤2s），
+     仅 CSS transition，无循环动画。class 由共享 linkage store 的消费
+     组件按 2s 生命周期添加/移除；transition 挂在定位属性基座上，保证
+     高亮出现与消退都平滑。视觉聚焦 = 底色 + 左侧强调条 + 描边 + 轻微
+     缩放（transform 不引发布局抖动）。 */
+  [data-timeline-item-id] {
+    transition:
+      background-color var(--motion-duration-slow, 300ms) ease-out,
+      box-shadow var(--motion-duration-slow, 300ms) ease-out,
+      outline-color var(--motion-duration-slow, 300ms) ease-out,
+      transform var(--motion-duration-slow, 300ms) ease-out;
+  }
+
+  .timeline-item-linkage-highlight {
+    background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+    border-radius: var(--radius-md, 6px);
+    outline: 1.5px solid color-mix(in oklab, var(--primary) 55%, transparent);
+    outline-offset: 1px;
+    box-shadow: inset 2px 0 0
+      color-mix(in oklab, var(--primary) 60%, transparent);
+    transform: scale(1.02);
+  }
+
+  /* reduced-motion 下保留边框/底色提示，去掉缩放的位移动感 */
+  @media (prefers-reduced-motion: reduce) {
+    .timeline-item-linkage-highlight {
+      transform: none;
+    }
+  }
+}
+
+/* Realtime chat header descendant rules need utility-layer precedence so
+   viewport utilities such as `sm:inline` cannot override the chat column's
+   own container query. Wrapper-level collapse rules live beside the JSX as
+   named-container variants. */
+@layer utilities {
+  /* Chat typography must win over Streamdown's per-element utilities.
+     Keep the selected prose font size; use a restrained heading scale and
+     one spacing rhythm instead of stacking space-y and paragraph margins. */
+  .chat-markdown {
+    line-height: 1.65;
+  }
+  .chat-markdown > * {
+    margin-block: 0.75em 0;
+  }
+  .chat-markdown > :first-child {
+    margin-top: 0;
+  }
+  .chat-markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .chat-markdown :where(p, ul, ol, blockquote) {
+    line-height: inherit;
+  }
+  .chat-markdown :where(li) > p {
+    margin-block: 0.35em;
+  }
+  .chat-markdown h1,
+  .chat-markdown h2,
+  .chat-markdown h3,
+  .chat-markdown h4,
+  .chat-markdown h5,
+  .chat-markdown h6 {
+    margin-block: 1.2em 0.4em;
+    padding: 0;
+    border: 0;
+    color: var(--foreground);
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .chat-markdown h1 {
+    font-size: 1.35em;
+  }
+  .chat-markdown h2 {
+    font-size: 1.2em;
+  }
+  .chat-markdown h3 {
+    font-size: 1.1em;
+  }
+  .chat-markdown h4,
+  .chat-markdown h5,
+  .chat-markdown h6 {
+    font-size: 1em;
+  }
+
+  /* Icon-only header buttons are 32px tall on desktop (sm:h-8) so the row
+     stays dense. A 32px target is below the 44px touch guideline, so the
+     clickable area is extended vertically only: the header is 44px tall, and
+     a vertical extension cannot overlap the 2px gap between neighbours.
+     The visual box (border, background, icon) is untouched. */
+  .header-icon-hit-area {
+    position: relative;
+  }
+
+  .header-icon-hit-area::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+
+  @container realtime-header (width <= 600px) {
+    .realtime-group-header__members [data-slot="task-collaborator-label"] {
+      display: none;
+    }
+
+    .realtime-group-header__members [data-slot="task-collaborator-trigger"] {
+      max-width: 4.75rem;
+      gap: 0.25rem;
+      padding-inline: 0.375rem;
+    }
+  }
+
+  @container realtime-header (width <= 580px) {
+    .realtime-group-header__project [data-slot="project-capability-label"],
+    .realtime-group-header__project [data-slot="project-capability-separator"] {
+      display: none;
+    }
+
+    .realtime-group-header__project [data-slot="project-capability-button"] {
+      max-width: 7rem;
+      gap: 0.375rem;
+      padding-inline: 0.375rem;
+    }
+  }
+
+  @container realtime-header (width <= 420px) {
+    .realtime-group-header__project [data-slot="project-capability-icon"] {
+      display: none;
+    }
+  }
+}
+
+/* Shared starting position in the content area below either 44px header. */
+.workspace-start-position,
+[data-workspace-start="true"] {
+  position: absolute;
+  inset-inline: 0;
+  top: clamp(48px, 40%, 360px);
+  bottom: auto;
+  padding-top: 0;
+  background: none;
+}
+.workspace-start-composer {
+  width: 100%;
+  /* Same measure as the started-thread composer (--conversation-column):
+       the first message flips the thread state without a width jump. */
+  max-width: var(--conversation-column);
+  translate: none;
+  transform: none;
+}
+.workspace-start-heading {
+  /* Grows with the starter chips instead of spilling under the composer. */
+  min-height: 80px;
+  max-width: var(--conversation-column);
+  padding: 0;
+  justify-content: flex-start;
+}
+/* Holds the location/address chip: sized by its label (a folder, or an
+     SSH / WSL / node name), truncating long ones. */
+.composer-workspace-control {
+  display: flex;
+  width: auto;
+  max-width: 160px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.composer-workspace-control > * {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Touch screens: composer controls are rem-sized and shrink with the density
+   scale (32px became 30px), well under the 44px touch target. */
+@media (pointer: coarse) {
+  [data-composer-root] .composer-footer button,
+  [data-composer-root] [data-composer-context-strip] button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Native single-value selects: one look everywhere (no OS chrome, the
+   same thin chevron as our Select trigger in a mid grey that reads on
+   light and dark, room for it on the right, a visible keyboard focus
+   ring). Unlayered on purpose so it wins over per-call `px-*` /
+   `outline-none`; sizing, border and background stay with each call site. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding-inline-end: 1.75rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8b94' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 0.5rem center;
+  background-size: 0.875rem;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+select:not([multiple]):not([size])::picker-icon {
+  display: none;
+}
+select:not([multiple]):not([size]):disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+:where(select):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* Disclosure marker: one lucide chevron-right for every <details> (app
+   panels and Streamdown markdown alike) instead of the browser's filled
+   triangle; it turns down when open. Summaries that draw their own icon
+   carry `list-none` and are left alone. Sized in em so it tracks the
+   summary's text; inline in list-item summaries, a fixed item in flex ones.
+   In @layer base so a utility on a summary still wins. */
+@layer base {
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(.list-none)::before {
+    content: "";
+    display: inline-block;
+    flex: none;
+    width: 1em;
+    height: 1em;
+    margin-inline-end: 0.375em;
+    vertical-align: -0.125em;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    transition: transform var(--echo-duration-fast, 120ms)
+      var(--echo-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  }
+  details[open] > summary:not(.list-none)::before {
+    transform: rotate(90deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    summary:not(.list-none)::before {
+      transition: none;
+    }
+  }
+}
+
+/* ECHO type rule (BRAND.md): CJK text is never letter-spaced. Eyebrows,
+   caps labels and headings take their text from the locale, so in a
+   Chinese, Japanese or Korean UI every tracking tier, wide or tight, falls
+   back to normal spacing; command-palette group headings get theirs from a
+   parent variant. Unlayered so it wins over the utility layer. Matched per
+   element, so a Latin-only eyebrow or telemetry label keeps its spacing by
+   marking itself `lang="en"` (font-mono is no proxy: several mono
+   eyebrows carry locale text). */
+:is(:lang(zh), :lang(ja), :lang(ko)):is(
+  .tracking-eyebrow,
+  .tracking-caps,
+  .tracking-tighter,
+  .tracking-tight,
+  .tracking-wide,
+  .tracking-wider,
+  .tracking-widest,
+  [class*="tracking-["],
+  [cmdk-group-heading]
+) {
+  letter-spacing: normal;
+}
+
+/* ECHO loading line (components/brand/brand-progress.tsx): one 40% core
+   segment sweeping the 2px track. Reduced motion stops it (motion-reduce). */
+@keyframes echo-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+/* Electron (frameless window): the top title-bar band is a window drag region,
+   and anything inside a drag region swallows clicks unless it opts out. Keep
+   every control clickable wherever a page places it; empty space still drags. */
+:where(
+  button,
+  a[href],
+  input,
+  textarea,
+  select,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [contenteditable="true"]
+) {
+  -webkit-app-region: no-drag;
 }

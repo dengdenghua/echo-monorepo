@@ -1,226 +1,230 @@
-import {
-  useDesktopWorkspaces,
-} from "@/appliance/use-desktop-workspaces";
-import {
-  useDesktopWorkspaceRequest,
-} from "@/appliance/use-desktop-workspace-request";
-import {
-  useDesktopBrowserRequest,
-} from "@/appliance/use-desktop-browser-request";
-import {
-  BROWSER_OPEN_URL_REQUEST_EVENT,
-} from "@/components/browser/browser-store";
-import type {
-  BrowserSearchRequest,
-} from "@/app/browser/page";
-import {
-  useDesktopAction,
-} from "@/appliance/use-desktop-action";
-import {
-  revealFileRequest,
-} from "@/appliance/desktop-actions";
-import {
-  findWorkbenchApp,
-  isLocalDatabaseRoute,
-  workbenchRoutePath,
-} from "@/core/workbench/apps";
-import {
-  LocalDatabaseApp,
-} from "@/appliance/local-database-app";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import {
-  toast,
-} from "sonner";
-import type {
-  ApplianceApp,
-} from "@/appliance/apps";
-import {
-  useSystemUpdates,
-} from "@/appliance/use-system-updates";
-import {
-  findNativeSystemSettingsApp,
-} from "@/appliance/apps-native";
-import {
-  ApplianceAuthStatusError,
-  fetchApplianceAuthStatus,
-} from "@/appliance/auth";
-import type {
-  AccountSecuritySection,
-} from "@/appliance/account-security-panel";
-import type {
-  OsAgentSettingsSection,
-} from "@/components/workspace/settings/system-agent-settings-content";
-import {
-  normalizeSettingsSection,
-} from "@/components/workspace/settings/settings-sections";
-import {
-  resolveSystemSettingsSurface,
-} from "@/appliance/system-settings-surface";
-import {
-  useSystemAppWindow,
-  type SystemAppId,
-} from "@/appliance/system-app-window";
-import {
-  loadAgentWorkspaceConfig,
-  resolveAgentAppUrl,
-} from "@/appliance/agent-workspace";
-import type {
-  LinkedDevice,
-} from "@/appliance/device-link";
-import {
-  PhoneMirrorApp,
-} from "@/appliance/phone-mirror-app";
-import {
-  type DesktopApp,
-  OPERATOR_ONLY_APP_ROUTES,
-  IS_NATIVE_DESKTOP,
-} from "@/app/desktop/desktop-catalog";
-import type { DesktopCoreState } from "@/app/desktop/use-desktop-core";
+import { useDesktopWorkspaceRequest } from "@/appliance/use-desktop-workspace-request";
+import { useDesktopBrowserRequest } from "@/appliance/use-desktop-browser-request";
+import { BROWSER_OPEN_URL_REQUEST_EVENT } from "@/components/browser/browser-store";
+import { useDesktopAction } from "@/appliance/use-desktop-action";
+import { revealFileRequest } from "@/appliance/desktop-actions";
+import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import { DEFAULT_INTENT_SUGGESTIONS, type IntentSuggestion } from "@/appliance/intent-desktop-surface";
+import { resolveEchoEntityIcon } from "@/core/icons/echo-entity-icon";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { toast } from "sonner";
+import { type ApprovalConsent } from "@/appliance/task-approval-consent";
+import { useDesktopIntelligence } from "@/appliance/use-desktop-intelligence";
+import { type ApplianceApp } from "@/appliance/apps";
+import { useDesktopAppearance } from "@/appliance/use-desktop-appearance";
+import { useLiquidGlassPointer } from "@/appliance/use-liquid-glass-pointer";
+import { useSystemControls } from "@/appliance/use-system-controls";
+import { useSystemUpdates } from "@/appliance/use-system-updates";
+import { findNativeSystemSettingsApp } from "@/appliance/apps-native";
+import type { AccountSecuritySection } from "@/appliance/account-security-panel";
+import type { OsAgentSettingsSection } from "@/components/workspace/settings/system-agent-settings-content";
+import { normalizeSettingsSection } from "@/components/workspace/settings/settings-sections";
+import { listTrash } from "@/appliance/files";
+import { resolveSystemSettingsSurface } from "@/appliance/system-settings-surface";
+import { systemAppForWindow, useSystemAppWindow } from "@/appliance/system-app-window";
+import { dispatchWindowTile } from "@/appliance/app-window";
+import { loadAgentWorkspaceConfig, RELAY_CONTEXT_TO_WORKBENCH_EVENT, type RelayContextToWorkbenchPayload } from "@/appliance/agent-workspace";
+import { eventBus } from "@/core/events";
+import type { LinkedDevice } from "@/appliance/device-link";
+const PhoneMirrorApp = lazy(() =>
+  import("@/appliance/phone-mirror-app").then((m) => ({
+    default: m.PhoneMirrorApp,
+  })),
+);
+import { playSystemSound } from "@/appliance/desktop-audio-feedback";
+import { IS_NATIVE_DESKTOP } from "./desktop-catalog";
 
-export function useDesktopWindows(core: DesktopCoreState) {
+import type { DesktopCoreState } from "./use-desktop-core";
+
+export function useDesktopWindows(prev: DesktopCoreState) {
+  const { authStatus, authError, isAuthenticated, authLoading, logoutSession, onSignedOut, spotlightOpen, notificationsOpen, aboutOpen, setOverlay, toggleOverlay, closeTransient, query, setNativeNotifications, setNotificationServiceAvailable, accountSecuritySection, setAccountSecuritySection, setAgentSettingsSection, setDesktopDrawerOpen, isElectronShell, isDeviceOperator, taskProjection, desktopAgents, actor, desktopMode, setDesktopMode, toggleFocusMode, windows, minimized, focusedWin, geometries, openWindow, closeWindow, minimizeWindow, restoreWindow, openWorkspace, closeSystemAppRef, switcherState, setSwitcherState, buildWindowSwitcherItems, fileManagerOpen, setFileManagerOpen, setPhotosOpen, accountSecurityOpen, setAccountSecurityOpen, openBrowser, setPhotoSearchRequest, setFileOpenRequest, fileOpenTrash, setFileOpenTrash, trashEntries, setTrashEntries, linkedDevices, serviceHealth, incomingTvHandoffs, ambientBucket, setAmbientSuggestionStatus, generateAmbientSuggestions } = prev;
+const desktopSuggestions = useMemo(() => {
+    const contextual: IntentSuggestion[] = [];
+    if (incomingTvHandoffs.length > 0) {
+      const handoff = incomingTvHandoffs[0]!;
+      contextual.push({
+        label: `接力客厅任务 · ${handoff.title}`,
+        prompt:
+          handoff.prompt ||
+          `继续处理从客厅大屏接力过来的任务：${handoff.title}${handoff.summary ? `（${handoff.summary}）` : ""}`,
+        icon: { icon: "monitor", tone: "lagoon" },
+      });
+    }
+    if (
+      serviceHealth &&
+      (serviceHealth.state === "warning" ||
+        serviceHealth.state === "critical" ||
+        serviceHealth.alerts.total > 0)
+    ) {
+      contextual.push({
+        label: `排查系统服务告警 (${serviceHealth.alerts.total})`,
+        prompt: `帮我检查系统服务健康告警（共 ${serviceHealth.alerts.total} 项${serviceHealth.alerts.codes.length > 0 ? `：${serviceHealth.alerts.codes.join(", ")}` : ""}），解释原因并给出恢复建议`,
+        icon: { icon: "shield", tone: "amber" },
+      });
+    }
+    if (trashEntries.length > 0) {
+      contextual.push({
+        label: `清理废纸篓 (${trashEntries.length})`,
+        prompt: `帮我检查废纸篓里的 ${trashEntries.length} 个项目，确认哪些可以安全清理`,
+        icon: { icon: "trash-full", tone: "graphite" },
+      });
+    }
+    const onlineDevice =
+      linkedDevices.find((device) => device.online) ?? linkedDevices[0];
+    if (onlineDevice) {
+      const deviceName =
+        [onlineDevice.brand, onlineDevice.model].filter(Boolean).join(" ") ||
+        onlineDevice.id;
+      contextual.push({
+        label: `协同 ${deviceName}`,
+        prompt: `查看已连接设备 ${deviceName} 的状态，并检查最近可同步的照片或文件`,
+        icon: { icon: "phone", tone: "ocean" },
+      });
+    }
+    const failedCount = taskProjection?.counts.failed ?? 0;
+    if (failedCount > 0) {
+      contextual.push({
+        label: `排查 ${failedCount} 个失败任务`,
+        prompt: `帮我检查最近失败的 ${failedCount} 个任务，总结原因并给出恢复建议`,
+        icon: { icon: "pulse", tone: "coral" },
+      });
+    }
+    const ambientSuggestions: IntentSuggestion[] = (
+      ambientBucket?.suggestions ?? []
+    )
+      .filter((item) => item.status === "pending")
+      .slice(0, 2)
+      .map((item) => ({
+        label: item.title,
+        prompt: item.prompt,
+        icon: resolveEchoEntityIcon({
+          id: item.id,
+          name: item.title,
+          kind: "skill",
+        }),
+        badge: "AI 提案",
+        source: "ambient" as const,
+        ambientId: item.id,
+      }));
+    return [
+      ...contextual,
+      ...ambientSuggestions,
+      ...DEFAULT_INTENT_SUGGESTIONS,
+    ];
+  }, [
+    ambientBucket?.suggestions,
+    incomingTvHandoffs,
+    linkedDevices,
+    serviceHealth,
+    taskProjection?.counts.failed,
+    trashEntries.length,
+  ]);
+
+  const dismissAmbientSuggestion = useCallback(
+    (ambientId: string) => setAmbientSuggestionStatus(ambientId, "dismissed"),
+    [setAmbientSuggestionStatus],
+  );
+  const refreshAmbientSuggestions = useCallback(
+    () =>
+      generateAmbientSuggestions(desktopAgents[0]?.id ?? "general", {
+        locale: "zh-CN",
+      }),
+    [desktopAgents, generateAmbientSuggestions],
+  );
   const {
-    aboutOpen,
-    accountSecuritySection,
-    applianceAuthProbe,
-    applianceAuthRequired,
-    applianceAuthed,
-    authError,
-    authLoading,
-    authStatus,
-    isAuthenticated,
-    isDeviceOperator,
-    isElectronShell,
-    navigate,
-    setAccountSecuritySection,
-    setAgentSettingsSection,
-    setApplianceAuthError,
-    setApplianceAuthRequired,
-    setApplianceAuthed,
-    setApplianceRole,
-    setDesktopDrawerOpen,
-    setDesktopMode,
-    setOverlay,
-    systemControls,
-    toggleOverlay,
-    workbenchAvailability,
-  } = core;
-  const [query, setQuery] = useState("");
+    ephemeralResultTask,
+    setEphemeralResultTask,
+    ephemeralReadyTask,
+    proactiveWhisper,
+    refreshingInsights,
+    handleDismissEphemeralTask,
+    handleDismissProactiveWhisper,
+    handleRefreshProactiveInsights,
+  } = useDesktopIntelligence({
+    actor,
+    tasks: taskProjection?.tasks,
+    failedCount: taskProjection?.counts.failed ?? 0,
+    incomingTvHandoffs,
+    serviceHealth,
+    trashCount: trashEntries.length,
+    ambientSuggestions: ambientBucket?.suggestions,
+    dismissAmbientSuggestion,
+    refreshAmbientSuggestions,
+  });
 
-  const [appOpenChoice, setAppOpenChoice] = useState<DesktopApp | null>(null);
+  const [desktopApprovalConsent, setDesktopApprovalConsent] =
+    useState<ApprovalConsent | null>(null);
+  const [desktopApprovalBusy, setDesktopApprovalBusy] = useState(false);
+  const desktopApprovalBusyRef = useRef(false);
+  const desktopMountedRef = useRef(true);
+  useEffect(() => {
+    desktopMountedRef.current = true;
+    return () => {
+      desktopMountedRef.current = false;
+    };
+  }, []);
 
-  const {
-    windows,
-    minimized,
-    focusedWin,
-    geometries,
-    stack: windowStack,
-    openWindow,
-    closeWindow,
-    minimizeWindow,
-    restoreWindow,
-    focusWindow,
-    openWorkspace,
-    updateWindowGeometry,
-  } = useDesktopWorkspaces(useCallback(() => setDesktopMode("workspace"), []));
-
-  const [fileManagerOpen, setFileManagerOpen] = useSystemAppWindow(
-    "files",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [photosOpen, setPhotosOpen] = useSystemAppWindow(
-    "photos",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [taskSpaceOpen, setTaskSpaceOpen] = useSystemAppWindow(
-    "task-space",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [decisionInboxOpen, setDecisionInboxOpen] = useSystemAppWindow(
-    "decision-inbox",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [showWidget, setShowWidget] = useSystemAppWindow(
-    "activity-monitor",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [accountSecurityOpen, setAccountSecurityOpen] = useSystemAppWindow(
-    "settings",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [settingsBusy, setSettingsBusy] = useState(false);
+  const refreshTrashEntries = useCallback(() => {
+    listTrash()
+      .then((res) => setTrashEntries(res?.entries || []))
+      .catch(() => setTrashEntries([]));
+  }, []);
 
   useEffect(() => {
-    if (
-      !isDeviceOperator &&
-      !["appearance", "wallpaper", "models", "agent"].includes(
-        accountSecuritySection,
-      )
-    ) {
-      setAccountSecuritySection("appearance");
+    refreshTrashEntries();
+    const timer = window.setInterval(refreshTrashEntries, 20_000);
+    return () => window.clearInterval(timer);
+  }, [refreshTrashEntries]);
+
+  // 文件窗口常驻，"打开废纸篓"是一次性请求：交给已挂载的文件窗口后立即复位，
+  // 下一次点击废纸篓才能再次触发。
+  useEffect(() => {
+    if (!fileOpenTrash || !fileManagerOpen) return;
+    const timer = window.setTimeout(() => setFileOpenTrash(false), 0);
+    return () => window.clearTimeout(timer);
+  }, [fileManagerOpen, fileOpenTrash]);
+
+  const handleOpenTrash = useCallback(() => {
+    setFileOpenTrash(true);
+    setFileManagerOpen(true);
+    playSystemSound("pop");
+  }, [setFileManagerOpen]);
+
+  const handleEmptyTrash = useCallback(() => {
+    if (trashEntries.length === 0) {
+      toast.info("废纸篓已是空的");
+      return;
     }
-  }, [accountSecuritySection, isDeviceOperator]);
+    setFileOpenTrash(true);
+    setFileManagerOpen(true);
+  }, [setFileManagerOpen, trashEntries.length]);
 
-  const [browserOpen, setBrowserOpen] = useSystemAppWindow(
-    "browser",
-    windows,
-    openWindow,
-    closeWindow,
-  );
-
-  const [browserSearchRequest, setBrowserSearchRequest] =
-    useState<BrowserSearchRequest | null>(null);
-
-  const browserSearchRevision = useRef(0);
-
-  const openBrowser = useCallback(
-    (query?: string) => {
-      if (query?.trim()) {
-        setBrowserSearchRequest({
-          query: query.trim(),
-          revision: ++browserSearchRevision.current,
-        });
-      }
-      setBrowserOpen(true);
-    },
-    [setBrowserOpen],
-  );
-
-  const [photoSearchRequest, setPhotoSearchRequest] = useState<{
-    query: string;
-    selectedPath?: string;
-  } | null>(null);
-
-  const [fileOpenRequest, setFileOpenRequest] = useState<{
-    path: string;
-    selectedPath?: string;
-  } | null>(null);
-
-  const [fileOpenTrash, setFileOpenTrash] = useState(false);
-
-  useDesktopAction(applianceAuthed === true, (action) => {
+  const {
+    theme: desktopTheme,
+    setTheme: handleSelectDesktopTheme,
+    toggleTheme: handleToggleDesktopTheme,
+    liquidGlassStyle,
+    liquidGlassIntensity,
+    liquidGlassTuning,
+    setLiquidGlassStyle,
+    setLiquidGlassIntensity,
+    patchLiquidGlassTuning,
+    wallpaper,
+    setWallpaper,
+    cycleWallpaper: cycleWallpaperAppearance,
+    resetLiquidGlass,
+    liquidGlassVariables,
+    liquidGlassUsesNativeDefaults,
+  } = useDesktopAppearance();
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.echoDesktopTheme = desktopTheme;
+    return () => {
+      delete document.documentElement.dataset.echoDesktopTheme;
+    };
+  }, [desktopTheme]);
+  const liquidGlassPointer = useLiquidGlassPointer();
+  useDesktopAction(true, (action) => {
     if (action.type === "photos.search" || action.type === "photos.reveal") {
       setPhotoSearchRequest({
         query: action.query,
@@ -238,43 +242,39 @@ export function useDesktopWindows(core: DesktopCoreState) {
       setFileManagerOpen(true);
     }
   });
-
   const [storageCenterOpen, setStorageCenterOpen] = useSystemAppWindow(
     "storage-center",
     windows,
     openWindow,
     closeWindow,
   );
-
   const [deviceLinkOpen, setDeviceLinkOpen] = useSystemAppWindow(
     "device-link",
     windows,
     openWindow,
     closeWindow,
   );
-
+  // 从「手机镜像」进入时，设备连接先说明有没有可镜像的手机。
   const [deviceLinkIntent, setDeviceLinkIntent] = useState<
     "devices" | "phone-mirror"
   >("devices");
-
   const [hubOpen, setHubOpen] = useSystemAppWindow(
     "hub",
     windows,
     openWindow,
     closeWindow,
   );
-
   const [pendingAppControl, setPendingAppControl] = useState<{
     operation: "start" | "stop";
     app: ApplianceApp;
   } | null>(null);
-
   const openFiles = () => {
     if (IS_NATIVE_DESKTOP) setFileManagerOpen(true);
     else if (isElectronShell) setDesktopDrawerOpen(true);
     else setFileManagerOpen(true);
   };
-
+  // useCallback：本函数被窗口快捷键 effect 依赖，且作为 onOpenSpotlight 下传。
+  // 记忆化后引用稳定，effect 不会每次渲染都重挂监听，子组件也不会被无谓刷新。
   const openSpotlight = useCallback(() => {
     setOverlay("controlCenter", false);
     setOverlay("notifications", false);
@@ -282,28 +282,25 @@ export function useDesktopWindows(core: DesktopCoreState) {
     setOverlay("launchpad", false);
     setOverlay("spotlight", true);
   }, [setOverlay]);
-
   const toggleControlCenter = () => {
     setOverlay("notifications", false);
     setOverlay("spotlight", false);
     setOverlay("liquidGlass", false);
     toggleOverlay("controlCenter");
   };
-
   const toggleNotifications = () => {
     setOverlay("controlCenter", false);
     setOverlay("spotlight", false);
     setOverlay("liquidGlass", false);
     toggleOverlay("notifications");
   };
-
+  // 打开流光玻璃面板前先收起其他浮层，避免出现多层浮层叠加。
   const openLiquidGlass = () => {
     setOverlay("controlCenter", false);
     setOverlay("notifications", false);
     setOverlay("spotlight", false);
     setOverlay("liquidGlass", true);
   };
-
   const openSystemSettingsSection = (section: AccountSecuritySection) => {
     const personalSections = new Set<AccountSecuritySection>([
       "appearance",
@@ -352,12 +349,9 @@ export function useDesktopWindows(core: DesktopCoreState) {
     }
     openEchoSettings();
   };
-
   const openSystemSettings = () =>
     openSystemSettingsSection(isDeviceOperator ? "account" : "appearance");
-
   const openStorageSettings = () => openSystemSettingsSection("storage");
-
   const openSystemAgentSettings = useCallback(
     (section: OsAgentSettingsSection = "models") => {
       setAgentSettingsSection(section);
@@ -397,22 +391,36 @@ export function useDesktopWindows(core: DesktopCoreState) {
     return () => window.removeEventListener("echo:open-system-settings", open);
   }, [isDeviceOperator, openSystemAgentSettings, setAccountSecurityOpen]);
 
+  const [missionControlOpen, setMissionControlOpen] = useState(false);
+
+  // 触控板多指捏合 (Pinch) 与两指滚动快速唤起调度中心
+  const handleDesktopWheel = useCallback(
+    (e: React.WheelEvent<HTMLElement>) => {
+      if ((e.target as HTMLElement).closest("[data-desktop-interactive]"))
+        return;
+      if (e.ctrlKey) {
+        if (e.deltaY < -12 && !missionControlOpen) {
+          setMissionControlOpen(true);
+          playSystemSound("whoosh");
+        } else if (e.deltaY > 12 && missionControlOpen) {
+          setMissionControlOpen(false);
+          playSystemSound("whoosh");
+        }
+      }
+    },
+    [missionControlOpen],
+  );
   useDesktopWorkspaceRequest({
     ready:
-      applianceAuthed === true &&
       !authLoading &&
       (authStatus?.enabled === false || isAuthenticated),
     onOpen: openWorkspace,
   });
-
   const browserSessionReady =
     !authLoading &&
     !authError &&
-    (authStatus?.enabled === false || isAuthenticated) &&
-    applianceAuthed === true;
-
+    (authStatus?.enabled === false || isAuthenticated);
   useDesktopBrowserRequest({ ready: browserSessionReady, onOpen: openBrowser });
-
   useEffect(() => {
     if (!browserSessionReady) return;
     const open = () => openBrowser();
@@ -422,57 +430,32 @@ export function useDesktopWindows(core: DesktopCoreState) {
   }, [browserSessionReady, openBrowser]);
 
   useEffect(() => {
-    if (authLoading || authError) {
-      setApplianceAuthRequired(null);
-      setApplianceAuthed(null);
-      setApplianceRole(null);
-      setApplianceAuthError(null);
-      return;
-    }
-
-    let alive = true;
-    fetchApplianceAuthStatus()
-      .then((s) => {
-        if (alive) {
-          setApplianceAuthRequired(s.authRequired);
-          setApplianceAuthed(!s.authRequired || s.authenticated);
-          setApplianceRole(s.role);
-          setApplianceAuthError(null);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!alive) return;
-        // 非 appliance 的开发母体没有此接口；仅明确的 404 可以放行。
-        if (error instanceof ApplianceAuthStatusError && error.status === 404) {
-          setApplianceAuthRequired(false);
-          setApplianceAuthed(true);
-          setApplianceRole("operator");
-          setApplianceAuthError(null);
-          return;
-        }
-        setApplianceAuthRequired(null);
-        setApplianceAuthed(null);
-        setApplianceRole(null);
-        setApplianceAuthError(
-          error instanceof Error ? error : new Error("无法确认 appliance 会话"),
-        );
-      });
-    return () => {
-      alive = false;
-    };
-  }, [applianceAuthProbe, authError, authLoading]);
-
-  useEffect(() => {
     // 只读取同源存储配置；Agent 工作台本身已经内建。
     void loadAgentWorkspaceConfig();
   }, []);
 
-  useEffect(() => {
-    if (authLoading || applianceAuthRequired !== true || !authStatus?.enabled)
-      return;
-    setApplianceAuthed(isAuthenticated);
-  }, [applianceAuthRequired, authLoading, authStatus?.enabled, isAuthenticated]);
-
+  const {
+    systemControls,
+    availableSystemActions,
+    pendingSystemAction,
+    systemActionBusy,
+    systemActionError,
+    applySystemControl,
+    lockScreen,
+    requestSystemAction,
+    cancelSystemAction,
+    confirmSystemAction,
+    webSession,
+  } = useSystemControls({
+    webLogout: async () => {
+      await logoutSession();
+      onSignedOut();
+      toast.success("已退出登录");
+    },
+    closeTransientPanels: () => {
+      closeTransient();
+    },
+  });
   const {
     capabilities: systemUpdateCapabilities,
     status: systemUpdateStatus,
@@ -485,6 +468,343 @@ export function useDesktopWindows(core: DesktopCoreState) {
       (accountSecurityOpen && accountSecuritySection === "general"),
   });
 
+  const refreshNativeNotifications = useCallback(async () => {
+    const notifications = window.echo?.notifications;
+    if (!notifications) {
+      setNotificationServiceAvailable(false);
+      setNativeNotifications([]);
+      return;
+    }
+    try {
+      const result = await notifications.list();
+      setNotificationServiceAvailable(result.ok);
+      if (result.ok) setNativeNotifications(result.notifications);
+    } catch (error) {
+      setNotificationServiceAvailable(false);
+      console.warn("[echo] native notification refresh failed", error);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!window.echo?.notifications) return;
+    void refreshNativeNotifications();
+    const tick = () => {
+      // 页面不可见时暂停轮询，回到前台立即补一次，避免后台空转
+      if (document.hidden) return;
+      void refreshNativeNotifications();
+    };
+    const timer = window.setInterval(tick, notificationsOpen ? 1_500 : 5_000);
+    return () => window.clearInterval(timer);
+  }, [notificationsOpen, refreshNativeNotifications]);
+
+  const dismissNativeNotification = async (notificationId: number) => {
+    const notifications = window.echo?.notifications;
+    if (!notifications) return;
+    const result = await notifications.close(notificationId).catch(() => ({
+      ok: false,
+      error: "系统通知服务不可用",
+    }));
+    if (!result.ok) {
+      toast.error(result.error || "通知清除失败");
+      return;
+    }
+    setNativeNotifications((current) =>
+      current.filter((notification) => notification.id !== notificationId),
+    );
+  };
+
+  const clearNativeNotifications = async () => {
+    const notifications = window.echo?.notifications;
+    if (!notifications) return;
+    const result = await notifications.clear().catch(() => ({
+      ok: false,
+      error: "系统通知服务不可用",
+    }));
+    if (!result.ok) {
+      toast.error(result.error || "通知清除失败");
+      return;
+    }
+    setNativeNotifications([]);
+  };
+
+  const relayContextToWorkbench = useCallback(
+    (payload: RelayContextToWorkbenchPayload) => {
+      const prompt = payload.prompt?.trim();
+      if (!prompt) return;
+      setDesktopMode("workspace");
+      const existing = windows.find((entry) =>
+        Boolean(entry.workspaceRoute?.startsWith("/workspace/realtime")),
+      );
+      if (existing) {
+        restoreWindow(existing.id);
+        eventBus.emit("composer:insert-mention", { text: prompt });
+        playSystemSound("snap");
+        toast.success("已带入工作台输入框");
+        return;
+      }
+      openWorkspace(
+        taskWorkspaceRoute({
+          prompt,
+          agentId: payload.agentId,
+        }),
+        { title: payload.title ?? "工作台" },
+      );
+      playSystemSound("snap");
+      toast.success("已在工作台打开上下文草稿");
+    },
+    [openWorkspace, restoreWindow, windows],
+  );
+
+  useEffect(() => {
+    const onRelayContext = (event: Event) => {
+      const detail = (
+        event as CustomEvent<RelayContextToWorkbenchPayload>
+      ).detail;
+      if (detail) relayContextToWorkbench(detail);
+    };
+    window.addEventListener(RELAY_CONTEXT_TO_WORKBENCH_EVENT, onRelayContext);
+    return () =>
+      window.removeEventListener(
+        RELAY_CONTEXT_TO_WORKBENCH_EVENT,
+        onRelayContext,
+      );
+  }, [relayContextToWorkbench]);
+
+  useEffect(() => {
+    const onCommandPalette = () => {
+      if (spotlightOpen) {
+        setOverlay("spotlight", false);
+      } else {
+        openSpotlight();
+      }
+    };
+    window.addEventListener("echo:command-palette", onCommandPalette);
+    return () =>
+      window.removeEventListener("echo:command-palette", onCommandPalette);
+  }, [openSpotlight, setOverlay, spotlightOpen]);
+
+  useEffect(() => {
+    if (!switcherState.open) return;
+    const commitSwitcher = () => {
+      const selected = switcherState.items[switcherState.selectedIndex];
+      setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+      if (selected) {
+        restoreWindow(selected.id);
+        playSystemSound("snap");
+      }
+    };
+    const onKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Alt") {
+        commitSwitcher();
+      }
+    };
+    const onBlur = () => {
+      setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+    };
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [restoreWindow, switcherState]);
+
+  useEffect(() => {
+    const onSystemShortcut = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (switcherState.open) {
+        const len = switcherState.items.length;
+        if (event.code === "Tab" || event.key === "ArrowRight" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          if (len === 0) return;
+          const step = event.shiftKey || event.key === "ArrowLeft" ? -1 : 1;
+          setSwitcherState((prev) => ({
+            ...prev,
+            selectedIndex: (prev.selectedIndex + step + prev.items.length) % prev.items.length,
+          }));
+          return;
+        }
+        if (event.key === "Enter") {
+          event.preventDefault();
+          const selected = switcherState.items[switcherState.selectedIndex];
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+          if (selected) {
+            restoreWindow(selected.id);
+            playSystemSound("snap");
+          }
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+          return;
+        }
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [aria-modal="true"]',
+        )
+      )
+        return;
+      const targetEl = event.target as HTMLElement | null;
+      const isEditableTarget = Boolean(
+        targetEl &&
+          (targetEl.tagName === "INPUT" ||
+            targetEl.tagName === "TEXTAREA" ||
+            targetEl.tagName === "SELECT" ||
+            targetEl.isContentEditable),
+      );
+      if (
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === "KeyF"
+      ) {
+        event.preventDefault();
+        toggleFocusMode();
+        return;
+      }
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.code === "Tab" &&
+        windows.length > 0
+      ) {
+        event.preventDefault();
+        const items = buildWindowSwitcherItems();
+        if (items.length > 0) {
+          const initialIndex =
+            items.length > 1 ? (event.shiftKey ? items.length - 1 : 1) : 0;
+          setSwitcherState({
+            open: true,
+            items,
+            selectedIndex: initialIndex,
+          });
+        }
+        return;
+      }
+      if (
+        event.altKey &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !isEditableTarget &&
+        desktopMode === "workspace" &&
+        focusedWin
+      ) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          dispatchWindowTile(focusedWin, "left");
+          playSystemSound("snap");
+          return;
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          dispatchWindowTile(focusedWin, "right");
+          playSystemSound("snap");
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          dispatchWindowTile(focusedWin, "maximize");
+          playSystemSound("snap");
+          return;
+        }
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          if (geometries?.[focusedWin]?.maximized) {
+            dispatchWindowTile(focusedWin, "restore");
+            playSystemSound("snap");
+          } else {
+            minimizeWindow(focusedWin);
+            playSystemSound("whoosh");
+          }
+          return;
+        }
+        if (event.code === "KeyW") {
+          event.preventDefault();
+          const sys = systemAppForWindow(focusedWin);
+          if (sys) closeSystemAppRef.current(sys);
+          else closeWindow(focusedWin);
+          playSystemSound("toggle");
+          return;
+        }
+      }
+      if ((event.metaKey || event.ctrlKey) && event.code === "Space") {
+        event.preventDefault();
+        if (spotlightOpen) setOverlay("spotlight", false);
+        else openSpotlight();
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.code === "KeyK"
+      ) {
+        event.preventDefault();
+        if (spotlightOpen) {
+          setOverlay("spotlight", false);
+          return;
+        }
+        const hasCoveringWindow =
+          desktopMode === "workspace" &&
+          windows.some((win) => !minimized.has(win.id));
+        const intentInput = document.querySelector<HTMLElement>(
+          '[data-testid="desktop-intent-input"]',
+        );
+        if (
+          !hasCoveringWindow &&
+          intentInput &&
+          document.activeElement !== intentInput
+        ) {
+          intentInput.focus();
+          return;
+        }
+        openSpotlight();
+        return;
+      }
+      if (
+        event.ctrlKey &&
+        (event.metaKey || event.altKey) &&
+        event.code === "KeyQ"
+      ) {
+        event.preventDefault();
+        void lockScreen();
+        return;
+      }
+      if (event.key === "F3" || (event.ctrlKey && event.key === "ArrowUp")) {
+        event.preventDefault();
+        setMissionControlOpen((prev) => !prev);
+        return;
+      }
+      if (event.key !== "Escape") return;
+      setMissionControlOpen(false);
+      closeTransient();
+    };
+    window.addEventListener("keydown", onSystemShortcut);
+    return () => window.removeEventListener("keydown", onSystemShortcut);
+  }, [
+    buildWindowSwitcherItems,
+    closeTransient,
+    closeWindow,
+    desktopMode,
+    focusedWin,
+    geometries,
+    lockScreen,
+    minimizeWindow,
+    minimized,
+    openSpotlight,
+    restoreWindow,
+    setOverlay,
+    spotlightOpen,
+    switcherState,
+    toggleFocusMode,
+    windows,
+  ]);
+
   const openPhoneMirror = (device: LinkedDevice) => {
     if (!isDeviceOperator || !device.online || device.platform !== "android")
       return;
@@ -496,197 +816,12 @@ export function useDesktopWindows(core: DesktopCoreState) {
       url: "/phone-mirror",
       integratedChrome: true,
       content: (
-        <PhoneMirrorApp deviceId={device.id} onClose={() => closeWindow(id)} />
+        <Suspense fallback={null}>
+          <PhoneMirrorApp deviceId={device.id} onClose={() => closeWindow(id)} />
+        </Suspense>
       ),
     });
   };
-
-  const openApp = (app: DesktopApp, routeOverride?: string) => {
-    const registeredApp = findWorkbenchApp(app.route);
-    if (
-      registeredApp?.delivery === "remote" &&
-      workbenchAvailability?.get(registeredApp.moduleId) !== true
-    ) {
-      toast.info("应用尚未安装、已停用或状态未确认，请在应用中心查看。");
-      return;
-    }
-    if (
-      !isDeviceOperator &&
-      OPERATOR_ONLY_APP_ROUTES.has(workbenchRoutePath(app.route))
-    ) {
-      toast.info("家庭成员不能打开设备级管理工具");
-      return;
-    }
-    if (app.route === "/browser") {
-      openBrowser();
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    if (app.route === "/photos") {
-      setPhotosOpen(true);
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    if (app.route === "/storage-center") {
-      setStorageCenterOpen(true);
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    if (app.route === "/phone-mirror") {
-      setDeviceLinkIntent("phone-mirror");
-      setDeviceLinkOpen(true);
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    if (app.route === "/device-link") {
-      setDeviceLinkIntent("devices");
-      setDeviceLinkOpen(true);
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    if (app.route === "/hub") {
-      setHubOpen(true);
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    if (workbenchRoutePath(app.route) === "/workspace") {
-      openSystemSettings();
-      return;
-    }
-    if (isLocalDatabaseRoute(app.route)) {
-      const route = routeOverride || app.route;
-      openWindow({
-        id: `agent-app:${route}`,
-        title: app.name,
-        url: resolveAgentAppUrl(route),
-        content: (
-          <LocalDatabaseApp
-            initialRoute={route}
-            onOpenWorkbench={openWorkspace}
-          />
-        ),
-      });
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    // Agent 工作台类应用直接作为 React 内容开进桌面窗口。
-    if (app.windowed) {
-      openWorkspace(routeOverride || app.route, { title: app.name });
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      return;
-    }
-    navigate(app.route);
-  };
-
-  const chooseAppPresentation = (app: DesktopApp) => {
-    if (findWorkbenchApp(app.route)) {
-      setOverlay("launchpad", false);
-      setOverlay("spotlight", false);
-      setAppOpenChoice(app);
-    } else openApp(app);
-  };
-
-  const closeFilesApp = () => {
-    setFileManagerOpen(false);
-    setFileOpenTrash(false);
-  };
-
-  const closePhotosApp = () => {
-    setPhotosOpen(false);
-    setPhotoSearchRequest(null);
-  };
-
-  const closeSystemApp = (app: SystemAppId) => {
-    if (app === "files") closeFilesApp();
-    else if (app === "photos") closePhotosApp();
-    else if (app === "hub") setHubOpen(false);
-    else if (app === "storage-center") setStorageCenterOpen(false);
-    else if (app === "device-link") setDeviceLinkOpen(false);
-    else if (app === "activity-monitor") setShowWidget(false);
-    else if (app === "decision-inbox") setDecisionInboxOpen(false);
-    else if (app === "settings") {
-      if (settingsBusy) return;
-      setAccountSecurityOpen(false);
-    } else if (app === "browser") {
-      setBrowserSearchRequest(null);
-      setBrowserOpen(false);
-    } else setTaskSpaceOpen(false);
-  };
-
-  return {
-    accountSecurityOpen,
-    appOpenChoice,
-    applySystemUpdate,
-    browserOpen,
-    browserSearchRequest,
-    chooseAppPresentation,
-    closeFilesApp,
-    closePhotosApp,
-    closeSystemApp,
-    closeWindow,
-    decisionInboxOpen,
-    deviceLinkIntent,
-    deviceLinkOpen,
-    fileManagerOpen,
-    fileOpenRequest,
-    fileOpenTrash,
-    focusWindow,
-    focusedWin,
-    geometries,
-    hubOpen,
-    minimizeWindow,
-    minimized,
-    openApp,
-    openBrowser,
-    openFiles,
-    openLiquidGlass,
-    openPhoneMirror,
-    openSpotlight,
-    openStorageSettings,
-    openSystemAgentSettings,
-    openSystemSettings,
-    openSystemSettingsSection,
-    openWindow,
-    openWorkspace,
-    pendingAppControl,
-    photoSearchRequest,
-    photosOpen,
-    query,
-    refreshSystemUpdate,
-    restoreWindow,
-    setAccountSecurityOpen,
-    setAppOpenChoice,
-    setDecisionInboxOpen,
-    setDeviceLinkOpen,
-    setFileManagerOpen,
-    setFileOpenTrash,
-    setHubOpen,
-    setPendingAppControl,
-    setQuery,
-    setSettingsBusy,
-    setShowWidget,
-    setStorageCenterOpen,
-    setTaskSpaceOpen,
-    showWidget,
-    storageCenterOpen,
-    systemUpdateBusy,
-    systemUpdateCapabilities,
-    systemUpdateStatus,
-    taskSpaceOpen,
-    toggleControlCenter,
-    toggleNotifications,
-    updateWindowGeometry,
-    windowStack,
-    windows,
-  };
+  return { ...prev, desktopSuggestions, dismissAmbientSuggestion, refreshAmbientSuggestions, ephemeralResultTask, setEphemeralResultTask, ephemeralReadyTask, proactiveWhisper, refreshingInsights, handleDismissEphemeralTask, handleDismissProactiveWhisper, handleRefreshProactiveInsights, desktopApprovalConsent, setDesktopApprovalConsent, desktopApprovalBusy, setDesktopApprovalBusy, desktopApprovalBusyRef, desktopMountedRef, refreshTrashEntries, handleOpenTrash, handleEmptyTrash, desktopTheme, handleSelectDesktopTheme, handleToggleDesktopTheme, liquidGlassStyle, liquidGlassIntensity, liquidGlassTuning, setLiquidGlassStyle, setLiquidGlassIntensity, patchLiquidGlassTuning, wallpaper, setWallpaper, cycleWallpaperAppearance, resetLiquidGlass, liquidGlassVariables, liquidGlassUsesNativeDefaults, liquidGlassPointer, storageCenterOpen, setStorageCenterOpen, deviceLinkOpen, setDeviceLinkOpen, deviceLinkIntent, setDeviceLinkIntent, hubOpen, setHubOpen, pendingAppControl, setPendingAppControl, openFiles, openSpotlight, toggleControlCenter, toggleNotifications, openLiquidGlass, openSystemSettingsSection, openSystemSettings, openStorageSettings, openSystemAgentSettings, missionControlOpen, setMissionControlOpen, handleDesktopWheel, browserSessionReady, systemControls, availableSystemActions, pendingSystemAction, systemActionBusy, systemActionError, applySystemControl, lockScreen, requestSystemAction, cancelSystemAction, confirmSystemAction, webSession, systemUpdateCapabilities, systemUpdateStatus, systemUpdateBusy, refreshSystemUpdate, applySystemUpdate, refreshNativeNotifications, dismissNativeNotification, clearNativeNotifications, relayContextToWorkbench, openPhoneMirror };
 }
-
 export type DesktopWindowsState = ReturnType<typeof useDesktopWindows>;

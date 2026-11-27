@@ -92,6 +92,7 @@ export function ProjectSwitcher({
 
   return (
     <aside
+      data-testid="project-switcher"
       className={`flex min-h-0 flex-col border-b border-border/60 md:w-64 md:border-b-0 md:border-r ${className}`}
       aria-label="项目列表"
     >
@@ -195,7 +196,7 @@ export function ProjectSwitcher({
                     style={{ width: `${pct}%` }}
                   />
                 </div>
-                <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                <span className="shrink-0 text-micro tabular-nums text-muted-foreground">
                   {pct}%
                 </span>
               </div>

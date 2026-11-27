@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from functools import lru_cache
 from pathlib import Path
@@ -119,16 +121,48 @@ def _catalog_signature(binary: str) -> tuple:
     return tuple(signature)
 
 
-@lru_cache(maxsize=4)
+_CAPABILITIES_CACHE_LOCK = threading.Lock()
+_CAPABILITIES_CACHE: OrderedDict[tuple[Any, ...], dict[str, bool]] = OrderedDict()
+
+
+def _clear_capabilities_cache() -> None:
+    with _CAPABILITIES_CACHE_LOCK:
+        _CAPABILITIES_CACHE.clear()
+
+
 def _control_capabilities(binary: str, signature: tuple) -> dict:
+    cache_key = (binary, signature)
+    with _CAPABILITIES_CACHE_LOCK:
+        cached = _CAPABILITIES_CACHE.get(cache_key)
+        if cached is not None:
+            _CAPABILITIES_CACHE.move_to_end(cache_key)
+            return dict(cached)
     try:
-        result = subprocess.run(command(binary) + ["--help"], env=child_environment(),
-            capture_output=True, text=True, encoding="utf8", errors="replace", timeout=10,
-            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
-        help_text = result.stdout if result.returncode == 0 else ""
-        return {"effort": "--effort <" in help_text, "autocompact": "--autocompact <" in help_text}
+        result = subprocess.run(
+            command(binary) + ["--help"],
+            env=child_environment(),
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            errors="replace",
+            timeout=10,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+        )
+        if result.returncode != 0:
+            return {"effort": False, "autocompact": False}
+        help_text = result.stdout
+        caps = {"effort": "--effort <" in help_text, "autocompact": "--autocompact <" in help_text}
     except (OSError, subprocess.SubprocessError, CodeBuddyError):
         return {"effort": False, "autocompact": False}
+    with _CAPABILITIES_CACHE_LOCK:
+        _CAPABILITIES_CACHE[cache_key] = caps
+        _CAPABILITIES_CACHE.move_to_end(cache_key)
+        while len(_CAPABILITIES_CACHE) > 4:
+            _CAPABILITIES_CACHE.popitem(last=False)
+    return dict(caps)
+
+
+_control_capabilities.cache_clear = _clear_capabilities_cache  # type: ignore[attr-defined]
 
 
 def control_capabilities() -> dict:

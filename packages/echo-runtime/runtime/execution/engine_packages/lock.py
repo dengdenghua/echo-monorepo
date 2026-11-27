@@ -208,3 +208,17 @@ ENGINES["gemini"] = EngineSpec(
     license="Apache-2.0",
     homepage="https://github.com/google-gemini/gemini-cli",
 )
+ENGINES["antigravity"] = EngineSpec(
+    id="antigravity",
+    name="Antigravity CLI",
+    version="1.5.15",
+    license="Proprietary",
+    homepage="https://antigravity.google/docs/cli/reference",
+)
+ENGINES["dsh"] = EngineSpec(
+    id="dsh",
+    name="DeepSeek Harness (DSH)",
+    version="0.2.2-rc.5",
+    license="MIT",
+    homepage="https://github.com/deepseek-ai/deepseek-harness",
+)

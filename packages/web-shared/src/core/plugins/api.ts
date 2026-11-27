@@ -68,11 +68,10 @@ export async function getPlugin(pluginId: string): Promise<PluginInfo> {
 export async function listCapabilities(
   type?: string,
 ): Promise<CapabilityInfo[]> {
-  return untypedApi.get<CapabilityInfo[]>("/api/plugins/capabilities", {
-    reason: "the `type` filter is read from the raw query, not declared",
+  return (await apiGet("/api/plugins/capabilities", {
     query: { type: type || undefined },
     errorMessage: failed("Failed to list capabilities"),
-  });
+  })) as CapabilityInfo[];
 }
 
 export async function fetchPluginSmokeSummary(): Promise<PluginSmokeSummary> {
@@ -332,5 +331,28 @@ export async function hubGetPlugin(name: string): Promise<HubPluginInfo> {
       errorMessage: failed("Failed to get plugin detail"),
     }),
     isHubPluginInfo,
+  );
+}
+
+export interface EchoMediaTestResult {
+  ok: boolean;
+  provider?: string;
+  status_code?: number | null;
+  latency_ms?: number;
+  models_found?: number;
+  message?: string;
+}
+
+/** Test Echo Media Studio endpoint connectivity & credentials (non-billed). */
+export async function hubTestEchoMedia(
+  payload?: Record<string, unknown>,
+): Promise<EchoMediaTestResult> {
+  return untypedApi.post<EchoMediaTestResult>(
+    "/api/plugins/echo-media/test",
+    {
+      reason: "Plugin endpoint is not in the generated OpenAPI schema",
+      body: payload ?? {},
+      errorMessage: failed("Failed to test Echo Media connection"),
+    },
   );
 }

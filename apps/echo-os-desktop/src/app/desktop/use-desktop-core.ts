@@ -1,127 +1,69 @@
-import {
-  workbenchRoutePath,
-} from "@/core/workbench/apps";
-import {
-  availableDesktopWorkbenchApps,
-} from "@/core/workbench/desktop-apps";
-import {
-  useModuleAvailabilitySnapshot,
-} from "@/core/modules/enabled-modules";
-import {
-  useWorkbenchAvailabilitySync,
-} from "@/core/workbench/availability";
-import {
-  readPersistedDesktopMode,
-  type DesktopMode,
-  type OpenRoomType,
-} from "@/appliance/intent-desktop-surface";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  useNavigate,
-  useSearchParams,
-} from "react-router-dom";
-import {
-  AppWindowIcon,
-  DatabaseIcon,
-} from "lucide-react";
-import {
-  toast,
-} from "sonner";
-import {
-  pendingApprovalCount,
-  type ApprovalConsent,
-} from "@/appliance/task-approval-consent";
-import {
-  fetchServiceHealth,
-  type ServiceHealthStatus,
-} from "@/appliance/diagnostics";
-import {
-  useDeviceDirectory,
-} from "@/appliance/device-directory";
-import {
-  dismissCrossScreenHandoff,
-  pushCrossScreenHandoff,
-  useCrossScreenHandoffs,
-} from "@/core/ambient";
-import {
-  currentActorId,
-} from "@/core/auth/api";
-import {
-  loadMCPConfig,
-} from "@/core/mcp/api";
-import {
-  useAuth,
-} from "@/providers/AuthProvider";
-import type {
-  NativeNotification,
-} from "@/types/electron";
-import {
-  useDesktopAppearance,
-} from "@/appliance/use-desktop-appearance";
-import {
-  useLiquidGlassPointer,
-} from "@/appliance/use-liquid-glass-pointer";
-import {
-  useSystemControls,
-} from "@/appliance/use-system-controls";
-import {
-  useDesktopOverlays,
-} from "@/appliance/use-desktop-overlays";
-import {
-  hasDeviceOperatorAccess,
-  type ApplianceAuthStatus,
-} from "@/appliance/auth";
-import {
-  useAgentDesktopHealth,
-} from "@/appliance/agent-health";
-import type {
-  AccountSecuritySection,
-} from "@/appliance/account-security-panel";
-import type {
-  OsAgentSettingsSection,
-} from "@/components/workspace/settings/system-agent-settings-content";
-import {
-  listTrash,
-  type TrashEntry,
-} from "@/appliance/files";
-import {
-  useAgents,
-} from "@/core/agents/hooks";
-import {
-  useEchoTaskProjection,
-  type EchoTaskProjection,
-} from "@/appliance/task-space";
-import {
-  type DesktopApp,
-  DESKTOP_APPS,
-  OPERATOR_ONLY_APP_ROUTES,
-  countActiveMcpServers,
-} from "@/app/desktop/desktop-catalog";
+import { useDesktopWorkspaces } from "@/appliance/use-desktop-workspaces";
+import { type WindowGeometry } from "@/appliance/use-desktop-windows";
+import type { BrowserSearchRequest } from "@/app/browser/page";
+import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import { useModuleAvailabilitySnapshot } from "@/core/modules/enabled-modules";
+import { useWorkbenchAvailabilitySync } from "@/core/workbench/availability";
+import { readPersistedDesktopMode, type DesktopMode, type IntentSuggestion } from "@/appliance/intent-desktop-surface";
+import { useAmbientSuggestions } from "@/hooks/use-ambient-suggestions";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { pendingApprovalCount } from "@/appliance/task-approval-consent";
+import { type DesktopAutomationBinding } from "@/appliance/desktop-automation-target-picker";
+import { loadAutomationTarget, saveAutomationTarget } from "@/core/automation/target";
+import { fetchServiceHealth, type ServiceHealthStatus } from "@/appliance/diagnostics";
+import { useDeviceDirectory } from "@/appliance/device-directory";
+import { dismissCrossScreenHandoff, pushCrossScreenHandoff, useCrossScreenHandoffs } from "@/core/ambient";
+import { currentActorId } from "@/core/auth/api";
+import { actorScopedStorageKey, readActorScopedStorageValue } from "@/core/auth/scoped-storage";
+import { loadMCPConfig } from "@/core/mcp/api";
+import { useAuth } from "@/providers/AuthProvider";
+import { useDebounce } from "@/hooks";
+import type { NativeDesktopItem, NativeNotification, NativeWindow } from "@/types/electron";
+import { useDesktopOverlays } from "@/appliance/use-desktop-overlays";
+import { hasDeviceOperatorAccess } from "@/appliance/auth";
+import { useAgentDesktopHealth } from "@/appliance/agent-health";
+import type { AccountSecuritySection } from "@/appliance/account-security-panel";
+import type { OsAgentSettingsSection } from "@/components/workspace/settings/system-agent-settings-content";
+import { type TrashEntry } from "@/appliance/files";
+import { useAgents } from "@/core/agents/hooks";
+import { canonicalAgentId } from "@/core/agents/aliases";
+import { WHITE_GHOST_AGENT_ORDER } from "@/core/agents/persona-policy";
+import { useEchoTaskProjection, type EchoTaskProjection } from "@/appliance/task-space";
+import { systemAppForWindow, systemAppWindow, useSystemAppWindow, type SystemAppId } from "@/appliance/system-app-window";
+import { computeWindowPresetGeometry } from "@/appliance/app-window";
+import { type WindowSwitcherItem } from "@/appliance/window-switcher-hud";
+import { type OfficeLayoutPreset } from "@/appliance/macos-shell";
+import { type DesktopApp, type DesktopCategory, filterVisibleDesktopApps, countActiveMcpServers } from "./desktop-catalog";
 
-export function useDesktopCore() {
-  const navigate = useNavigate();
+export type AuthSnapshot = ReturnType<typeof useAuth>;
+export interface AuthenticatedDesktopShellProps {
+  authStatus: AuthSnapshot["authStatus"];
+  authError: AuthSnapshot["authError"];
+  user: AuthSnapshot["user"];
+  isAuthenticated: boolean;
+  authLoading: boolean;
+  logoutSession: AuthSnapshot["logout"];
+  applianceAuthRequired: boolean | null;
+  applianceRole: "operator" | "member" | null;
+  onSignedOut: () => void;
+}
 
+export function useDesktopCore({
+  authStatus,
+  authError,
+  user,
+  isAuthenticated,
+  authLoading,
+  logoutSession,
+  applianceAuthRequired,
+  applianceRole,
+  onSignedOut,
+}: AuthenticatedDesktopShellProps) {
+const navigate = useNavigate();
   const [desktopSearchParams] = useSearchParams();
-
   const isTvPreview = desktopSearchParams.get("tv_preview") === "1";
-
-  const {
-    authStatus,
-    authError,
-    user,
-    isAuthenticated,
-    isLoading: authLoading,
-    isBackendStarting,
-    retryAuth,
-    logout: logoutSession,
-  } = useAuth();
-
   const {
     spotlightOpen,
     launchpadOpen,
@@ -133,75 +75,67 @@ export function useDesktopCore() {
     toggleOverlay,
     closeTransient,
   } = useDesktopOverlays();
-
+  const [query, setQuery] = useState("");
+  const [appOpenChoice, setAppOpenChoice] = useState<DesktopApp | null>(null);
   const [nativeNotifications, setNativeNotifications] = useState<
     NativeNotification[]
   >([]);
-
   const [notificationServiceAvailable, setNotificationServiceAvailable] =
     useState(false);
-
   const [accountSecuritySection, setAccountSecuritySection] =
     useState<AccountSecuritySection>("account");
-
   const [agentSettingsSection, setAgentSettingsSection] =
     useState<OsAgentSettingsSection>("models");
-
+  const [desktopMenu, setDesktopMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [nativeWindowMenu, setNativeWindowMenu] = useState<{
+    x: number;
+    y: number;
+    appName: string;
+    window: NativeWindow;
+  } | null>(null);
+  const [nativeDesktopItems, setNativeDesktopItems] = useState<
+    NativeDesktopItem[]
+  >([]);
   const [desktopDrawerOpen, setDesktopDrawerOpen] = useState(false);
+  const [desktopCategory, setDesktopCategory] =
+    useState<DesktopCategory["key"]>("all");
+  const [desktopSearch, setDesktopSearch] = useState("");
+  const organizerEnabled = true;
+  const [dragOverCategory, setDragOverCategory] = useState<string | null>(null);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [itemsError, setItemsError] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: NativeDesktopItem;
+  } | null>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const mousePassthroughRef = useRef(false);
 
+  const debouncedSearch = useDebounce(desktopSearch, 200);
+
+  // Electron 外壳:桌面透明穿透模式(显示真实系统桌面);
+  // 非 Electron(浏览器 / NAS)则铺自有极光壁纸。
   const isElectronShell =
     typeof window !== "undefined" && !!window.echo?.isElectron;
 
-  const [applianceAuthed, setApplianceAuthed] = useState<boolean | null>(null);
-
-  const [applianceAuthRequired, setApplianceAuthRequired] = useState<
-    boolean | null
-  >(null);
-
-  const [applianceRole, setApplianceRole] =
-    useState<ApplianceAuthStatus["role"]>(null);
-
-  const [applianceAuthError, setApplianceAuthError] = useState<Error | null>(
-    null,
-  );
-
-  const [applianceAuthProbe, setApplianceAuthProbe] = useState(0);
-
   const isDeviceOperator = hasDeviceOperatorAccess(
     applianceAuthRequired,
-    applianceAuthed,
+    true,
     applianceRole,
   );
-
-  useWorkbenchAvailabilitySync(applianceAuthed === true);
-
+  // 挂载 AuthenticatedDesktopShell 时系统会话已通过校验。
+  useWorkbenchAvailabilitySync(true);
   const workbenchAvailability = useModuleAvailabilitySnapshot();
-
   const visibleDesktopApps = useMemo(
-    () =>
-      [
-        ...DESKTOP_APPS,
-        ...availableDesktopWorkbenchApps(workbenchAvailability).map(
-          (app): DesktopApp => ({
-            name: app.name,
-            subtitle: app.description,
-            route: app.workspaceRoute,
-            icon: app.icon === "database" ? DatabaseIcon : AppWindowIcon,
-            color: "linear-gradient(145deg, #555d68, #1e232b)",
-            windowed: true,
-            dock: app.dock,
-          }),
-        ),
-      ].filter(
-        (app) =>
-          isDeviceOperator ||
-          !OPERATOR_ONLY_APP_ROUTES.has(workbenchRoutePath(app.route)),
-      ),
+    () => filterVisibleDesktopApps(isDeviceOperator, workbenchAvailability),
     [isDeviceOperator, workbenchAvailability],
   );
-
-  const agentDesktopHealth = useAgentDesktopHealth(applianceAuthed === true);
-
+  const agentDesktopHealth = useAgentDesktopHealth(true);
   const {
     projection: taskProjection,
     loading: taskProjectionLoading,
@@ -211,41 +145,96 @@ export function useDesktopCore() {
     resumeExecution: resumeTaskProjection,
     decideApproval: decideTaskApproval,
     rerun: rerunTaskProjection,
-  } = useEchoTaskProjection(applianceAuthed === true);
-
+  } = useEchoTaskProjection(true);
+  // 桌面意图面只用后端的 Agent 名册，不在前端预置 Agent。
   const { agents: agentRoster } = useAgents({
-    enabled: applianceAuthed === true,
+    enabled: true,
   });
-
-  const desktopAgents = useMemo(
-    () =>
-      agentRoster.map((agent) => ({
+  const desktopAgents = useMemo(() => {
+    const order = WHITE_GHOST_AGENT_ORDER as readonly string[];
+    return [...agentRoster]
+      .sort((a, b) => {
+        const ai = order.indexOf(canonicalAgentId(a.name));
+        const bi = order.indexOf(canonicalAgentId(b.name));
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      })
+      .map((agent) => ({
         id: agent.name,
         name: agent.display_name || agent.name,
         icon: agent.icon,
+        avatarUrl: agent.avatar_url ?? undefined,
         description: agent.description,
-      })),
-    [agentRoster],
-  );
-
+      }));
+  }, [agentRoster]);
+  // 从桌面任务卡片打开任务空间时，要展开的那个任务。
   const [taskSpaceFocus, setTaskSpaceFocus] = useState<{
     taskId: string;
   } | null>(null);
-
   const actor = currentActorId();
-
+  const [desktopAutomationBinding, setDesktopAutomationBinding] =
+    useState<DesktopAutomationBinding>(() => {
+      const saved = loadAutomationTarget("new");
+      return saved ? { kind: "target", target: saved } : null;
+    });
+  const [operatorPipOpen, setOperatorPipOpen] = useState(false);
+  const [automationSetupOpen, setAutomationSetupOpen] = useState(false);
+  const [activeAutomationThreadId, setActiveAutomationThreadId] = useState<
+    string | null
+  >(null);
+  const handleAutomationBindingChange = useCallback(
+    (next: DesktopAutomationBinding) => {
+      setDesktopAutomationBinding(next);
+      saveAutomationTarget(
+        "new",
+        next?.kind === "target" ? next.target : null,
+      );
+    },
+    [],
+  );
   const [desktopMode, setDesktopMode] = useState<DesktopMode>(
     () => readPersistedDesktopMode() ?? "pure",
   );
-
+  const [focusMode, setFocusMode] = useState<boolean>(
+    () =>
+      readActorScopedStorageValue("echo:desktop-focus-mode:v1", actor) ===
+      "true",
+  );
   const desktopModeActorRef = useRef(actor);
-
   useEffect(() => {
     if (desktopModeActorRef.current === actor) return;
     desktopModeActorRef.current = actor;
     setDesktopMode(readPersistedDesktopMode() ?? "pure");
+    setFocusMode(
+      readActorScopedStorageValue("echo:desktop-focus-mode:v1", actor) ===
+        "true",
+    );
   }, [actor]);
-
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        actorScopedStorageKey("echo:desktop-focus-mode:v1", actor),
+        focusMode ? "true" : "false",
+      );
+    } catch {
+      // ignore storage quota / private mode failures
+    }
+    document.documentElement.dataset.echoFocusMode = focusMode ? "true" : "false";
+    return () => {
+      delete document.documentElement.dataset.echoFocusMode;
+    };
+  }, [actor, focusMode]);
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev;
+      toast.info(next ? "已开启专注办公模式" : "已退出专注办公模式", {
+        description: next
+          ? "已自动隐藏桌面图标、背景卡片与桌宠 (⌥⇧F)"
+          : "已恢复桌面图标与桌宠显示 (⌥⇧F)",
+      });
+      return next;
+    });
+  }, []);
   useEffect(() => {
     if (!taskProjection || readPersistedDesktopMode() !== null) return;
     if (
@@ -255,18 +244,284 @@ export function useDesktopCore() {
       setDesktopMode("workspace");
     }
   }, [taskProjection]);
-
-  const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
-
-  const { status: deviceDirectoryStatus } = useDeviceDirectory(
-    applianceAuthed === true && isDeviceOperator,
+  // 桌面窗口:系统应用直接渲染 React 内容，第三方应用才使用 iframe。
+  const {
+    windows,
+    minimized,
+    focusedWin,
+    geometries,
+    stack: windowStack,
+    openWindow,
+    closeWindow,
+    minimizeWindow,
+    restoreWindow,
+    focusWindow,
+    openWorkspace,
+    updateWindowGeometry,
+  } = useDesktopWorkspaces(useCallback(() => setDesktopMode("workspace"), []));
+  const hasForegroundWindow = useMemo(
+    () => windows.some((win) => !minimized.has(win.id)),
+    [minimized, windows],
   );
+  const ensureWorkbenchWindow = useCallback(
+    (geometry: WindowGeometry) => {
+      const existing = windows.find((entry) => Boolean(entry.workspaceRoute));
+      if (existing) {
+        focusWindow(existing.id);
+        updateWindowGeometry(existing.id, geometry);
+        return existing.id;
+      }
+      openWorkspace(taskWorkspaceRoute({}), {
+        title: "工作台",
+        geometry,
+      });
+      return null;
+    },
+    [focusWindow, openWorkspace, updateWindowGeometry, windows],
+  );
+  const applyOfficeLayoutPreset = useCallback(
+    (preset: OfficeLayoutPreset) => {
+      setDesktopMode("workspace");
+      if (preset === "coding") {
+        const leftGeom = computeWindowPresetGeometry("left");
+        const rightGeom = computeWindowPresetGeometry("right");
+        ensureWorkbenchWindow(leftGeom);
+        openWindow(systemAppWindow("browser"), rightGeom);
+        toast.info("已切换：编程双栏（工作台 + 浏览器）");
+        return;
+      }
+      if (preset === "research") {
+        const leftGeom = computeWindowPresetGeometry("left");
+        const rightGeom = computeWindowPresetGeometry("right");
+        ensureWorkbenchWindow(leftGeom);
+        openWindow(systemAppWindow("files"), rightGeom);
+        toast.info("已切换：调研双栏（工作台 + 文件）");
+        return;
+      }
+      setFocusMode(true);
+      const maxGeom = computeWindowPresetGeometry("maximize");
+      ensureWorkbenchWindow(maxGeom);
+      toast.info("已切换：极简专注（全屏工作台）");
+    },
+    [ensureWorkbenchWindow, openWindow],
+  );
+  const closeSystemAppRef = useRef<(app: SystemAppId) => void>(() => {});
+  const [switcherState, setSwitcherState] = useState<{
+    open: boolean;
+    items: WindowSwitcherItem[];
+    selectedIndex: number;
+  }>({
+    open: false,
+    items: [],
+    selectedIndex: 0,
+  });
+  const describeWindowSubtitle = useCallback(
+    (
+      win: (typeof windows)[number],
+      sys: ReturnType<typeof systemAppForWindow>,
+    ): string => {
+      if (win.workspaceRoute) {
+        if (win.workspaceRoute.startsWith("/workspace/realtime/new")) {
+          return "新对话 · AI 工作台";
+        }
+        if (win.workspaceRoute.startsWith("/workspace/realtime/")) {
+          return "进行中对话 · AI 工作台";
+        }
+        if (win.workspaceRoute.startsWith("/workspace/settings")) {
+          return "工作台设置";
+        }
+        return "AI 工作台";
+      }
+      if (sys === "browser") return "AI 浏览器";
+      if (sys === "files") return "文件管理器";
+      if (sys === "photos") return "本地照片";
+      if (sys === "settings") return "系统设置";
+      if (sys === "task-space") return "任务空间";
+      if (sys === "hub") return "应用中心";
+      if (sys === "storage-center") return "存储中心";
+      if (sys === "device-link") return "设备互联";
+      if (sys === "activity-monitor") return "活动监视器";
+      if (sys === "decision-inbox") return "审批收件箱";
+      if (/^https?:\/\//i.test(win.url)) {
+        try {
+          return new URL(win.url).hostname;
+        } catch {
+          return "网页应用";
+        }
+      }
+      return "应用窗口";
+    },
+    [],
+  );
+  const buildWindowSwitcherItems = useCallback((): WindowSwitcherItem[] => {
+    const byId = new Map(windows.map((entry) => [entry.id, entry]));
+    const orderedIds = [
+      ...[...windowStack].reverse().filter((id) => byId.has(id)),
+      ...windows
+        .map((entry) => entry.id)
+        .filter((id) => !windowStack.includes(id)),
+    ];
+    const visibleFirst = [
+      ...orderedIds.filter((id) => !minimized.has(id)),
+      ...orderedIds.filter((id) => minimized.has(id)),
+    ];
+    return visibleFirst.map((id) => {
+      const win = byId.get(id)!;
+      const sys = systemAppForWindow(win.id);
+      const kind: WindowSwitcherItem["kind"] = win.workspaceRoute
+        ? "workspace"
+        : sys === "browser"
+          ? "browser"
+          : sys === "files"
+            ? "files"
+            : "app";
+      return {
+        id: win.id,
+        title: win.title,
+        subtitle: describeWindowSubtitle(win, sys),
+        kind,
+        minimized: minimized.has(win.id),
+        active: focusedWin === win.id && !minimized.has(win.id),
+      };
+    });
+  }, [describeWindowSubtitle, focusedWin, minimized, windowStack, windows]);
 
+  // 系统应用（文件、照片、Hub……）都是桌面窗口：开关读写的是窗口管理器，
+  // 打开即创建或唤起窗口，关闭即关窗，不再是互斥的全屏面板。
+  // NAS 文件管理器(原生路线;Electron 寄生模式仍用透明桌面整理抽屉)。
+  const [fileManagerOpen, setFileManagerOpen] = useSystemAppWindow(
+    "files",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [photosOpen, setPhotosOpen] = useSystemAppWindow(
+    "photos",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [taskSpaceOpen, setTaskSpaceOpen] = useSystemAppWindow(
+    "task-space",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [decisionInboxOpen, setDecisionInboxOpen] = useSystemAppWindow(
+    "decision-inbox",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [showWidget, setShowWidget] = useSystemAppWindow(
+    "activity-monitor",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [accountSecurityOpen, setAccountSecurityOpen] = useSystemAppWindow(
+    "settings",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  useEffect(() => {
+    if (
+      !isDeviceOperator &&
+      !["appearance", "wallpaper", "models", "agent"].includes(
+        accountSecuritySection,
+      )
+    ) {
+      setAccountSecuritySection("appearance");
+    }
+  }, [accountSecuritySection, isDeviceOperator]);
+  const [browserOpen, setBrowserOpen] = useSystemAppWindow(
+    "browser",
+    windows,
+    openWindow,
+    closeWindow,
+  );
+  const [browserSearchRequest, setBrowserSearchRequest] =
+    useState<BrowserSearchRequest | null>(null);
+  const browserSearchRevision = useRef(0);
+  const openBrowser = useCallback(
+    (query?: string) => {
+      if (query?.trim()) {
+        setBrowserSearchRequest({
+          query: query.trim(),
+          revision: ++browserSearchRevision.current,
+        });
+      }
+      setBrowserOpen(true);
+    },
+    [setBrowserOpen],
+  );
+  const [photoSearchRequest, setPhotoSearchRequest] = useState<{
+    query: string;
+    selectedPath?: string;
+  } | null>(null);
+  const [fileOpenRequest, setFileOpenRequest] = useState<{
+    path: string;
+    selectedPath?: string;
+  } | null>(null);
+  const [fileOpenTrash, setFileOpenTrash] = useState(false);
+  const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
+  const [trashMenu, setTrashMenu] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+  const [dockHover, setDockHover] = useState(false);
+  const dockHideTimerRef = useRef<number | null>(null);
+  const dockContainerRef = useRef<HTMLDivElement>(null);
+
+  const revealDock = useCallback(() => {
+    if (dockHideTimerRef.current !== null) {
+      window.clearTimeout(dockHideTimerRef.current);
+      dockHideTimerRef.current = null;
+    }
+    setDockHover(true);
+  }, []);
+
+  const scheduleHideDock = useCallback(() => {
+    if (dockHideTimerRef.current !== null) {
+      window.clearTimeout(dockHideTimerRef.current);
+    }
+    dockHideTimerRef.current = window.setTimeout(() => {
+      dockHideTimerRef.current = null;
+      setDockHover(false);
+    }, 280);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dockHideTimerRef.current !== null) {
+        window.clearTimeout(dockHideTimerRef.current);
+      }
+    };
+  }, []);
+
+  const dockRevealed =
+    dockHover ||
+    launchpadOpen ||
+    trashMenu !== null ||
+    nativeWindowMenu !== null;
+
+  useLayoutEffect(() => {
+    const nav =
+      dockContainerRef.current?.querySelector<HTMLElement>(".mac-dock");
+    if (!nav) return;
+    if (dockRevealed) {
+      nav.dataset.dockRevealed = "true";
+    } else {
+      delete nav.dataset.dockRevealed;
+    }
+  }, [authLoading, dockRevealed]);
+
+  const { status: deviceDirectoryStatus } = useDeviceDirectory(isDeviceOperator);
   const linkedDevices = useMemo(
     () => deviceDirectoryStatus?.devices ?? [],
     [deviceDirectoryStatus],
   );
-
   const onlineAndroidDeviceCount = useMemo(
     () =>
       linkedDevices.filter(
@@ -277,9 +532,8 @@ export function useDesktopCore() {
 
   const [serviceHealth, setServiceHealth] =
     useState<ServiceHealthStatus | null>(null);
-
   useEffect(() => {
-    if (applianceAuthed !== true || !isDeviceOperator) {
+    if (!isDeviceOperator) {
       setServiceHealth(null);
       return;
     }
@@ -299,15 +553,10 @@ export function useDesktopCore() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [applianceAuthed, isDeviceOperator]);
+  }, [isDeviceOperator]);
 
   const [trustedMcpCount, setTrustedMcpCount] = useState(0);
-
   useEffect(() => {
-    if (applianceAuthed !== true) {
-      setTrustedMcpCount(0);
-      return;
-    }
     let alive = true;
     loadMCPConfig()
       .then((config) => {
@@ -319,12 +568,10 @@ export function useDesktopCore() {
     return () => {
       alive = false;
     };
-  }, [applianceAuthed]);
+  }, []);
 
   const incomingTvHandoffs = useCrossScreenHandoffs("tv-to-desktop", actor);
-
   const [memorySentinelOpen, setMemorySentinelOpen] = useState(false);
-
   const intentInsertTextRef = useRef<((snippet: string) => void) | null>(null);
 
   const handleHandoffTaskToTV = useCallback(
@@ -351,258 +598,37 @@ export function useDesktopCore() {
     [actor],
   );
 
-  const [desktopApprovalConsent, setDesktopApprovalConsent] =
-    useState<ApprovalConsent | null>(null);
-
-  const [desktopApprovalBusy, setDesktopApprovalBusy] = useState(false);
-
-  const desktopApprovalBusyRef = useRef(false);
-
-  const desktopMountedRef = useRef(true);
-
-  useEffect(() => {
-    desktopMountedRef.current = true;
-    return () => {
-      desktopMountedRef.current = false;
-    };
-  }, []);
-
-  const refreshTrashEntries = useCallback(() => {
-    listTrash()
-      .then((res) => setTrashEntries(res?.entries || []))
-      .catch(() => setTrashEntries([]));
-  }, []);
-
-  useEffect(() => {
-    // The lock screen has no session yet; polling would only collect 401s.
-    if (applianceAuthed !== true) return;
-    refreshTrashEntries();
-    const timer = window.setInterval(refreshTrashEntries, 20_000);
-    return () => window.clearInterval(timer);
-  }, [applianceAuthed, refreshTrashEntries]);
-
-  const [desktopActiveRoom, setDesktopActiveRoom] =
-    useState<OpenRoomType>("all");
-
   const {
-    theme: desktopTheme,
-    setTheme: handleSelectDesktopTheme,
-    toggleTheme: handleToggleDesktopTheme,
-    liquidGlassStyle,
-    liquidGlassIntensity,
-    liquidGlassTuning,
-    setLiquidGlassStyle,
-    setLiquidGlassIntensity,
-    patchLiquidGlassTuning,
-    wallpaper,
-    setWallpaper,
-    cycleWallpaper: cycleWallpaperAppearance,
-    resetLiquidGlass,
-    liquidGlassVariables,
-    liquidGlassUsesNativeDefaults,
-  } = useDesktopAppearance();
-
-  const liquidGlassPointer = useLiquidGlassPointer();
-
-  const [missionControlOpen, setMissionControlOpen] = useState(false);
-
-  const {
-    systemControls,
-    availableSystemActions,
-    pendingSystemAction,
-    systemActionBusy,
-    systemActionError,
-    applySystemControl,
-    lockScreen,
-    requestSystemAction,
-    cancelSystemAction,
-    confirmSystemAction,
-    webSession,
-  } = useSystemControls({
-    webLogout: async () => {
-      await logoutSession();
-      setApplianceRole(null);
-      setApplianceAuthed(false);
-      toast.success("已退出登录");
-    },
-    closeTransientPanels: () => {
-      closeTransient();
-    },
+    bucket: ambientBucket,
+    setStatus: setAmbientSuggestionStatus,
+    generate: generateAmbientSuggestions,
+  } = useAmbientSuggestions(".", {
+    locale: "zh-CN",
   });
 
-  const refreshNativeNotifications = useCallback(async () => {
-    const notifications = window.echo?.notifications;
-    if (!notifications) {
-      setNotificationServiceAvailable(false);
-      setNativeNotifications([]);
-      return;
-    }
-    try {
-      const result = await notifications.list();
-      setNotificationServiceAvailable(result.ok);
-      if (result.ok) setNativeNotifications(result.notifications);
-    } catch (error) {
-      setNotificationServiceAvailable(false);
-      console.warn("[echo] native notification refresh failed", error);
-    }
-  }, []);
+  const handleAcceptDesktopSuggestion = useCallback(
+    (suggestion: IntentSuggestion) => {
+      if (suggestion.ambientId) {
+        void setAmbientSuggestionStatus(
+          suggestion.ambientId,
+          "accepted",
+        ).catch(() => {});
+      }
+    },
+    [setAmbientSuggestionStatus],
+  );
 
-  useEffect(() => {
-    if (!window.echo?.notifications) return;
-    void refreshNativeNotifications();
-    const tick = () => {
-      // 页面不可见时暂停轮询，回到前台立即补一次，避免后台空转
-      if (document.hidden) return;
-      void refreshNativeNotifications();
-    };
-    const timer = window.setInterval(tick, notificationsOpen ? 1_500 : 5_000);
-    return () => window.clearInterval(timer);
-  }, [notificationsOpen, refreshNativeNotifications]);
-
-  const dismissNativeNotification = async (notificationId: number) => {
-    const notifications = window.echo?.notifications;
-    if (!notifications) return;
-    const result = await notifications.close(notificationId).catch(() => ({
-      ok: false,
-      error: "系统通知服务不可用",
-    }));
-    if (!result.ok) {
-      toast.error(result.error || "通知清除失败");
-      return;
-    }
-    setNativeNotifications((current) =>
-      current.filter((notification) => notification.id !== notificationId),
-    );
-  };
-
-  const clearNativeNotifications = async () => {
-    const notifications = window.echo?.notifications;
-    if (!notifications) return;
-    const result = await notifications.clear().catch(() => ({
-      ok: false,
-      error: "系统通知服务不可用",
-    }));
-    if (!result.ok) {
-      toast.error(result.error || "通知清除失败");
-      return;
-    }
-    setNativeNotifications([]);
-  };
-
-  const retryDesktopAuth = () => {
-    setApplianceAuthError(null);
-    setApplianceAuthed(null);
-    void retryAuth().finally(() => {
-      setApplianceAuthProbe((current) => current + 1);
-    });
-  };
-
-  return {
-    aboutOpen,
-    accountSecuritySection,
-    actor,
-    agentDesktopHealth,
-    agentSettingsSection,
-    applianceAuthError,
-    applianceAuthProbe,
-    applianceAuthRequired,
-    applianceAuthed,
-    applySystemControl,
-    authError,
-    authLoading,
-    authStatus,
-    availableSystemActions,
-    cancelSystemAction,
-    clearNativeNotifications,
-    closeTransient,
-    confirmSystemAction,
-    controlCenterOpen,
-    cycleWallpaperAppearance,
-    decideTaskApproval,
-    desktopActiveRoom,
-    desktopAgents,
-    desktopApprovalBusy,
-    desktopApprovalBusyRef,
-    desktopApprovalConsent,
-    desktopDrawerOpen,
-    desktopMode,
-    desktopMountedRef,
-    desktopTheme,
-    dismissNativeNotification,
-    handleDismissTvHandoff,
-    handleHandoffTaskToTV,
-    handleSelectDesktopTheme,
-    handleToggleDesktopTheme,
-    incomingTvHandoffs,
-    intentInsertTextRef,
-    isAuthenticated,
-    isBackendStarting,
-    isDeviceOperator,
-    isElectronShell,
-    isTvPreview,
-    launchpadOpen,
-    linkedDevices,
-    liquidGlassIntensity,
-    liquidGlassOpen,
-    liquidGlassPointer,
-    liquidGlassStyle,
-    liquidGlassTuning,
-    liquidGlassUsesNativeDefaults,
-    liquidGlassVariables,
-    lockScreen,
-    memorySentinelOpen,
-    missionControlOpen,
-    nativeNotifications,
-    navigate,
-    notificationServiceAvailable,
-    notificationsOpen,
-    onlineAndroidDeviceCount,
-    patchLiquidGlassTuning,
-    pendingSystemAction,
-    refreshTaskProjection,
-    requestSystemAction,
-    rerunTaskProjection,
-    resetLiquidGlass,
-    resumeTaskProjection,
-    retryAuth,
-    retryDesktopAuth,
-    serviceHealth,
-    setAccountSecuritySection,
-    setAgentSettingsSection,
-    setApplianceAuthError,
-    setApplianceAuthRequired,
-    setApplianceAuthed,
-    setApplianceRole,
-    setDesktopActiveRoom,
-    setDesktopApprovalBusy,
-    setDesktopApprovalConsent,
-    setDesktopDrawerOpen,
-    setDesktopMode,
-    setLiquidGlassIntensity,
-    setLiquidGlassStyle,
-    setMemorySentinelOpen,
-    setMissionControlOpen,
-    setOverlay,
-    setTaskSpaceFocus,
-    setWallpaper,
-    spotlightOpen,
-    systemActionBusy,
-    systemActionError,
-    systemControls,
-    takeoverTaskProjection,
-    taskProjection,
-    taskProjectionError,
-    taskProjectionLoading,
-    taskSpaceFocus,
-    toggleOverlay,
-    trashEntries,
-    trustedMcpCount,
-    user,
-    visibleDesktopApps,
-    wallpaper,
-    webSession,
-    workbenchAvailability,
-  };
+  const handleDismissDesktopSuggestion = useCallback(
+    (suggestion: IntentSuggestion) => {
+      if (suggestion.ambientId) {
+        void setAmbientSuggestionStatus(
+          suggestion.ambientId,
+          "dismissed",
+        ).catch(() => {});
+      }
+    },
+    [setAmbientSuggestionStatus],
+  );
+  return { authStatus, authError, user, isAuthenticated, authLoading, logoutSession, applianceAuthRequired, applianceRole, onSignedOut, navigate, desktopSearchParams, isTvPreview, spotlightOpen, launchpadOpen, controlCenterOpen, notificationsOpen, liquidGlassOpen, aboutOpen, setOverlay, toggleOverlay, closeTransient, query, setQuery, appOpenChoice, setAppOpenChoice, nativeNotifications, setNativeNotifications, notificationServiceAvailable, setNotificationServiceAvailable, accountSecuritySection, setAccountSecuritySection, agentSettingsSection, setAgentSettingsSection, desktopMenu, setDesktopMenu, nativeWindowMenu, setNativeWindowMenu, nativeDesktopItems, setNativeDesktopItems, desktopDrawerOpen, setDesktopDrawerOpen, desktopCategory, setDesktopCategory, desktopSearch, setDesktopSearch, organizerEnabled, dragOverCategory, setDragOverCategory, loadingItems, setLoadingItems, itemsError, setItemsError, contextMenu, setContextMenu, drawerRef, closeButtonRef, mousePassthroughRef, debouncedSearch, isElectronShell, isDeviceOperator, workbenchAvailability, visibleDesktopApps, agentDesktopHealth, taskProjection, taskProjectionLoading, taskProjectionError, refreshTaskProjection, takeoverTaskProjection, resumeTaskProjection, decideTaskApproval, rerunTaskProjection, agentRoster, desktopAgents, taskSpaceFocus, setTaskSpaceFocus, actor, desktopAutomationBinding, setDesktopAutomationBinding, operatorPipOpen, setOperatorPipOpen, automationSetupOpen, setAutomationSetupOpen, activeAutomationThreadId, setActiveAutomationThreadId, handleAutomationBindingChange, desktopMode, setDesktopMode, focusMode, setFocusMode, desktopModeActorRef, toggleFocusMode, windows, minimized, focusedWin, geometries, windowStack, openWindow, closeWindow, minimizeWindow, restoreWindow, focusWindow, openWorkspace, updateWindowGeometry, hasForegroundWindow, ensureWorkbenchWindow, applyOfficeLayoutPreset, closeSystemAppRef, switcherState, setSwitcherState, describeWindowSubtitle, buildWindowSwitcherItems, fileManagerOpen, setFileManagerOpen, photosOpen, setPhotosOpen, taskSpaceOpen, setTaskSpaceOpen, decisionInboxOpen, setDecisionInboxOpen, showWidget, setShowWidget, accountSecurityOpen, setAccountSecurityOpen, settingsBusy, setSettingsBusy, browserOpen, setBrowserOpen, browserSearchRequest, setBrowserSearchRequest, browserSearchRevision, openBrowser, photoSearchRequest, setPhotoSearchRequest, fileOpenRequest, setFileOpenRequest, fileOpenTrash, setFileOpenTrash, trashEntries, setTrashEntries, trashMenu, setTrashMenu, dockHover, setDockHover, dockHideTimerRef, dockContainerRef, revealDock, scheduleHideDock, dockRevealed, deviceDirectoryStatus, linkedDevices, onlineAndroidDeviceCount, serviceHealth, setServiceHealth, trustedMcpCount, setTrustedMcpCount, incomingTvHandoffs, memorySentinelOpen, setMemorySentinelOpen, intentInsertTextRef, handleHandoffTaskToTV, handleDismissTvHandoff, ambientBucket, setAmbientSuggestionStatus, generateAmbientSuggestions, handleAcceptDesktopSuggestion, handleDismissDesktopSuggestion };
 }
-
 export type DesktopCoreState = ReturnType<typeof useDesktopCore>;

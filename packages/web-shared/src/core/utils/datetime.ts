@@ -4,6 +4,7 @@ import { zhCN as dateFnsZhCN } from "date-fns/locale/zh-CN";
 
 import { getLocaleFromCookie } from "@/core/i18n/cookies";
 import { detectLocale, type Locale } from "@/core/i18n/locale";
+import { datetimeWeatherCopy } from "@/core/i18n/locales/datetime-weather";
 
 /**
  * Server timestamps are part of the live-stream surface and may briefly be
@@ -49,10 +50,7 @@ export function formatDate(
   const effectiveLocale =
     locale ?? (getLocaleFromCookie() as Locale | null) ?? detectLocale();
 
-  if (effectiveLocale === "zh-CN") {
-    return format(d, "yyyy年MM月dd日");
-  }
-  return format(d, "MMM d, yyyy");
+  return format(d, datetimeWeatherCopy(effectiveLocale).datetime.dateFormat);
 }
 
 /* Implementation note. */
@@ -66,17 +64,15 @@ export function formatRelativeTimestamp(
     locale ?? (getLocaleFromCookie() as Locale | null) ?? detectLocale();
 
   const deltaSec = Math.max(0, (Date.now() - d.getTime()) / 1000);
-  const isZh = effectiveLocale === "zh-CN";
+  const dtCopy = datetimeWeatherCopy(effectiveLocale).datetime;
 
   // Under a minute stays "just now" so the label never reads "0 分钟前".
-  if (deltaSec < 60) return isZh ? "刚刚" : "just now";
+  if (deltaSec < 60) return dtCopy.justNow;
   if (deltaSec < 3600) {
-    const m = Math.floor(deltaSec / 60);
-    return isZh ? `${m} 分钟前` : `${m}m ago`;
+    return dtCopy.minutesAgo(Math.floor(deltaSec / 60));
   }
   if (deltaSec < 86400) {
-    const h = Math.floor(deltaSec / 3600);
-    return isZh ? `${h} 小时前` : `${h}h ago`;
+    return dtCopy.hoursAgo(Math.floor(deltaSec / 3600));
   }
   if (deltaSec < 7 * 86400) {
     return format(d, "EEE", { locale: getDateFnsLocale(effectiveLocale) });
@@ -113,10 +109,10 @@ export function formatCompactRelativeTimestamp(
     locale ?? (getLocaleFromCookie() as Locale | null) ?? detectLocale();
 
   const deltaSec = Math.max(0, (Date.now() - d.getTime()) / 1000);
-  const isZh = effectiveLocale === "zh-CN";
+  const dtCopy = datetimeWeatherCopy(effectiveLocale).datetime;
 
   // Under a minute stays "now"; 30–59 s used to render as "0m".
-  if (deltaSec < 60) return isZh ? "刚刚" : "now";
+  if (deltaSec < 60) return dtCopy.now;
   if (deltaSec < 3600) {
     return compactUnit(Math.floor(deltaSec / 60), "minute", effectiveLocale);
   }
@@ -153,7 +149,7 @@ export function formatCurrency(
     locale ?? (getLocaleFromCookie() as Locale | null) ?? detectLocale();
 
   return new Intl.NumberFormat(
-    effectiveLocale === "zh-CN" ? "zh-CN" : "en-US",
+    datetimeWeatherCopy(effectiveLocale).datetime.numberLocale,
     {
       style: "currency",
       currency,

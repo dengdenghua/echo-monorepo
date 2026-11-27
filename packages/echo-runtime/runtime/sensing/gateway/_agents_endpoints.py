@@ -40,6 +40,7 @@ from ._agents_endpoints_conversations import _register_conversations
 from ._agents_endpoints_crud import _register_agents_crud
 from ._agents_endpoints_groups import _register_groups
 from ._agents_endpoints_shared import _AuthActions
+from ._agents_endpoints_social import _register_agents_social
 from ._agents_endpoints_system import _register_system
 from ._agents_endpoints_tasks import _register_tasks
 from ._agents_endpoints_tools import _register_agents_tools
@@ -232,3 +233,4 @@ def _build_endpoints(ctx: _AgentsCtx) -> None:
     _register_system(router, ctx, auth)
     _register_conversations(router, ctx, auth)
     _register_groups(router, ctx, auth)
+    _register_agents_social(router, ctx, auth)

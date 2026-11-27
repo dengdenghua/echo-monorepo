@@ -13,8 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiGet, apiPost, isApiErrorStatus } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
@@ -231,12 +230,10 @@ export function CollaborationCollectorPanel({
   const loadAttempts = useCallback(
     async (signal?: AbortSignal) => {
       if (!threadId || !coordinate) return;
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(coordinate.runId)}/collector/attempts`,
-        { headers: authHeaders(), signal },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as AttemptsResponse;
+      const payload = (await apiGet(
+        "/api/collab/{thread_id}/runs/{run_id}/collector/attempts",
+        { path: { thread_id: threadId, run_id: coordinate.runId }, signal },
+      )) as AttemptsResponse;
       setAttempts(Array.isArray(payload.attempts) ? payload.attempts : []);
     },
     [coordinate, threadId],
@@ -245,12 +242,11 @@ export function CollaborationCollectorPanel({
   const loadOperations = useCallback(
     async (signal?: AbortSignal) => {
       if (!threadId) return;
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/collectors?limit=100`,
-        { headers: authHeaders(), signal },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as CollectorOperationsResponse;
+      const payload = (await apiGet("/api/collab/{thread_id}/collectors", {
+        path: { thread_id: threadId },
+        query: { limit: 100 },
+        signal,
+      })) as CollectorOperationsResponse;
       const items = payload.collectors ?? [];
       setRetryableRunIds(
         items
@@ -288,16 +284,14 @@ export function CollaborationCollectorPanel({
       let waitMs = 0;
       try {
         while (active) {
-          const params = new URLSearchParams({
-            after_revision: String(revision),
-            wait_ms: String(waitMs),
-          });
-          const response = await fetch(
-            `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(coordinate.runId)}/collector?${params}`,
-            { headers: authHeaders(), signal: controller.signal },
-          );
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const payload = (await response.json()) as CollectorResponse;
+          const payload = (await apiGet(
+            "/api/collab/{thread_id}/runs/{run_id}/collector",
+            {
+              path: { thread_id: threadId, run_id: coordinate.runId },
+              query: { after_revision: revision, wait_ms: waitMs },
+              signal: controller.signal,
+            },
+          )) as CollectorResponse;
           if (!payload.collector) throw new Error("collector missing");
           setCollector(payload.collector);
           setError(null);
@@ -349,25 +343,22 @@ export function CollaborationCollectorPanel({
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(coordinate.runId)}/collector/retry`,
+      const payload = (await apiPost(
+        "/api/collab/{thread_id}/runs/{run_id}/collector/retry",
         {
-          body: JSON.stringify({ child_ids: retryableIds }),
-          headers: jsonAuthHeaders(),
-          method: "POST",
+          path: { thread_id: threadId, run_id: coordinate.runId },
+          body: { child_ids: retryableIds },
         },
-      );
-      if (response.status === 429) {
-        setError("queue");
-        return;
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as CollectorResponse;
+      )) as CollectorResponse;
       if (payload.collector) setCollector(payload.collector);
       await loadAttempts();
       await loadOperations().catch(() => undefined);
       setMonitorGeneration((value) => value + 1);
-    } catch {
+    } catch (error) {
+      if (isApiErrorStatus(error, 429)) {
+        setError("queue");
+        return;
+      }
       setError("retry");
     } finally {
       setBusy(false);
@@ -379,20 +370,10 @@ export function CollaborationCollectorPanel({
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/collectors/retry`,
-        {
-          body: JSON.stringify({ run_ids: retryableRunIds }),
-          headers: jsonAuthHeaders(),
-          method: "POST",
-        },
-      );
-      if (response.status === 429) {
-        setError("queue");
-        return;
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as {
+      const payload = (await apiPost("/api/collab/{thread_id}/collectors/retry", {
+        path: { thread_id: threadId },
+        body: { run_ids: retryableRunIds },
+      })) as {
         collectors?: CollectorSnapshot[];
       };
       const currentIndex = retryableRunIds.indexOf(coordinate?.runId ?? "");
@@ -402,7 +383,11 @@ export function CollaborationCollectorPanel({
       await loadAttempts();
       await loadOperations().catch(() => undefined);
       setMonitorGeneration((value) => value + 1);
-    } catch {
+    } catch (error) {
+      if (isApiErrorStatus(error, 429)) {
+        setError("queue");
+        return;
+      }
       setError("retry");
     } finally {
       setBusy(false);
@@ -414,16 +399,10 @@ export function CollaborationCollectorPanel({
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/collectors/cancel`,
-        {
-          body: JSON.stringify({ run_ids: activeRunIds }),
-          headers: jsonAuthHeaders(),
-          method: "POST",
-        },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as {
+      const payload = (await apiPost("/api/collab/{thread_id}/collectors/cancel", {
+        path: { thread_id: threadId },
+        body: { run_ids: activeRunIds },
+      })) as {
         collectors?: Array<{
           collector?: CollectorSnapshot;
           run_id?: string;
@@ -450,16 +429,17 @@ export function CollaborationCollectorPanel({
       setSteeringBusyChildId(childId);
       setError(null);
       try {
-        const response = await fetch(
-          `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(coordinate.runId)}/collector/${encodeURIComponent(childId)}/steer`,
+        const payload = (await apiPost(
+          "/api/collab/{thread_id}/runs/{run_id}/collector/{child_id}/steer",
           {
-            body: JSON.stringify({ text }),
-            headers: jsonAuthHeaders(),
-            method: "POST",
+            path: {
+              thread_id: threadId,
+              run_id: coordinate.runId,
+              child_id: childId,
+            },
+            body: { text },
           },
-        );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = (await response.json()) as CollectorResponse;
+        )) as CollectorResponse;
         if (payload.collector) setCollector(payload.collector);
         setSteeringChildId(null);
         setSteeringText("");
@@ -479,16 +459,17 @@ export function CollaborationCollectorPanel({
       setStoppingChildId(childId);
       setError(null);
       try {
-        const response = await fetch(
-          `${getBackendBaseURL()}/api/collab/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(coordinate.runId)}/collector/${encodeURIComponent(childId)}/cancel`,
+        const payload = (await apiPost(
+          "/api/collab/{thread_id}/runs/{run_id}/collector/{child_id}/cancel",
           {
-            body: JSON.stringify({}),
-            headers: jsonAuthHeaders(),
-            method: "POST",
+            path: {
+              thread_id: threadId,
+              run_id: coordinate.runId,
+              child_id: childId,
+            },
+            body: {},
           },
-        );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = (await response.json()) as CollectorResponse;
+        )) as CollectorResponse;
         if (payload.collector) setCollector(payload.collector);
         if (steeringChildId === childId) {
           setSteeringChildId(null);

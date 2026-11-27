@@ -15,15 +15,20 @@ async function openLocalPath(
   } = {},
 ) {
   try {
+    if (
+      typeof target !== "string" ||
+      !target.trim() ||
+      target.includes("\0") ||
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(target) ||
+      /^\\\\(?![?.]\\)/.test(target)
+    ) {
+      return { ok: false, error: "请选择有效的本机路径" };
+    }
     if (platform !== "linux") {
       const error = await openPath(target);
       return error ? { ok: false, error } : { ok: true };
     }
-    if (
-      typeof target !== "string" ||
-      !path.posix.isAbsolute(target) ||
-      target.includes("\0")
-    ) {
+    if (!path.posix.isAbsolute(target)) {
       return { ok: false, error: "请选择有效的本机绝对路径" };
     }
     const item = await stat(target);

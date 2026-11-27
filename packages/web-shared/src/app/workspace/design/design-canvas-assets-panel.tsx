@@ -1,11 +1,4 @@
-"use client";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveIcon,
   CirclePlayIcon,
@@ -17,32 +10,19 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { apiGet, apiPost } from "@/core/api/request";
+import { cn } from "@/lib/utils";
+
+import { type DesignCanvasDocument } from "./canvas-model";
 import {
-  toast,
-} from "sonner";
-import {
-  Button,
-} from "@/components/ui/button";
-import {
-  Input,
-} from "@/components/ui/input";
-import {
-  authHeaders,
-} from "@/core/auth/api";
-import {
-  getBackendBaseURL,
-} from "@/core/config";
-import {
-  cn,
-} from "@/lib/utils";
-import type {
-  DesignCanvasDocument,
-} from "./canvas-model";
-import {
-  type ProjectArtifact,
-  type DesignLibraryAsset,
   artifactNodeKind,
-} from "./design-types";
+  type DesignLibraryAsset,
+  type ProjectArtifact,
+} from "./design-canvas-types";
 
 export function CanvasAssetsPanel({
   personaId,
@@ -67,33 +47,29 @@ export function CanvasAssetsPanel({
   const [libraryAssets, setLibraryAssets] = useState<DesignLibraryAsset[]>([]);
   const [loading, setLoading] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [libraryResponse, projectResponse] = await Promise.all([
-        fetch(
-          `${getBackendBaseURL()}/api/design/assets?persona_id=${encodeURIComponent(personaId)}`,
-          { headers: authHeaders() },
-        ),
+      const [libraryResult, projectResult] = await Promise.all([
+        (
+          apiGet("/api/design/assets", {
+            query: { persona_id: personaId },
+          }) as Promise<{ items?: DesignLibraryAsset[] }>
+        ).catch(() => null),
         projectId
-          ? fetch(
-              `${getBackendBaseURL()}/api/projects/${encodeURIComponent(projectId)}`,
-              {
-                headers: authHeaders(),
-              },
-            )
+          ? (
+              apiGet("/api/projects/{project_id}", {
+                path: { project_id: projectId },
+              }) as Promise<{ artifacts?: ProjectArtifact[] }>
+            ).catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (libraryResponse.ok) {
-        const payload = (await libraryResponse.json()) as {
-          items?: DesignLibraryAsset[];
-        };
-        setLibraryAssets(payload.items ?? []);
+      if (libraryResult) {
+        setLibraryAssets(libraryResult.items ?? []);
       }
-      if (projectResponse?.ok) {
-        const payload = (await projectResponse.json()) as {
-          artifacts?: ProjectArtifact[];
-        };
+      if (projectResult) {
+        const payload = projectResult;
         setProjectArtifacts(payload.artifacts ?? []);
       } else if (!projectId) {
         setProjectArtifacts([]);
@@ -102,9 +78,11 @@ export function CanvasAssetsPanel({
       setLoading(false);
     }
   }, [personaId, projectId]);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
   const canvasAssets = useMemo(() => {
     const byId = new Map<string, ProjectArtifact>();
     for (const artifact of projectArtifacts) byId.set(artifact.id, artifact);
@@ -121,6 +99,7 @@ export function CanvasAssetsPanel({
     }
     return [...byId.values()];
   }, [document.nodes, projectArtifacts]);
+
   const source: ProjectArtifact[] =
     tab === "canvas" ? canvasAssets : libraryAssets;
   const needle = query.trim().toLowerCase();
@@ -133,6 +112,7 @@ export function CanvasAssetsPanel({
         .includes(needle)
     );
   });
+
   const uploadProjectFiles = async (files: FileList) => {
     if (!projectId) {
       toast.info("当前画布尚未绑定项目");
@@ -144,12 +124,10 @@ export function CanvasAssetsPanel({
       .forEach((file) => body.append("files", file));
     setLoading(true);
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/design/projects/${encodeURIComponent(projectId)}/assets`,
-        { method: "POST", headers: authHeaders(), body },
-      );
-      if (!response.ok) throw new Error("project upload failed");
-      const payload = (await response.json()) as { items?: ProjectArtifact[] };
+      const payload = (await apiPost("/api/design/projects/{project_id}/assets", {
+        path: { project_id: projectId },
+        body,
+      })) as { items?: ProjectArtifact[] };
       setProjectArtifacts((current) => [
         ...(payload.items ?? []),
         ...current.filter(
@@ -164,6 +142,7 @@ export function CanvasAssetsPanel({
       setLoading(false);
     }
   };
+
   return (
     <aside className="flex h-full w-full md:w-[280px] shrink-0 flex-col border-l border-border-subtle bg-background">
       <div className="flex h-11 items-center border-b border-border-subtle px-2">

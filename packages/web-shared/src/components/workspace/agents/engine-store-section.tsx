@@ -17,8 +17,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import {
+  AntigravityIcon,
   CodexIcon,
   CodeBuddyIcon,
+  DshIcon,
   GeminiIcon,
   OpenCodeIcon,
 } from "@/components/workspace/execution-engine-picker";
@@ -61,6 +63,10 @@ const STATUS_LINE = "mt-0.5 block text-micro";
 function engineIcon(id: string) {
   return id === "codebuddy" ? (
     <CodeBuddyIcon className="size-[18px]" />
+  ) : id === "antigravity" ? (
+    <AntigravityIcon className="size-[18px]" />
+  ) : id === "dsh" ? (
+    <DshIcon className="size-[18px]" />
   ) : id === "gemini" ? (
     <GeminiIcon className="size-[18px]" />
   ) : id === "opencode" ? (
@@ -74,6 +80,8 @@ function engineDescriptionKey(
   id: string,
 ): keyof EngineStoreCopy["descriptions"] {
   if (id === "codebuddy") return "codebuddy";
+  if (id === "antigravity") return "antigravity";
+  if (id === "dsh") return "dsh";
   if (id === "gemini") return "gemini";
   if (id === "opencode") return "opencode";
   return "codex";

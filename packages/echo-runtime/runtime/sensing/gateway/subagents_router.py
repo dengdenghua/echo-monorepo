@@ -6,6 +6,7 @@ endpoint. It deliberately does not touch the SkillRegistry.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from typing import Any
 from uuid import uuid4
@@ -362,28 +363,6 @@ def create_subagents_router(
 
         return get_subagent_registry()
 
-    def _with_market_identity(item: dict[str, Any]) -> dict[str, Any]:
-        """给子 agent 条目补上角色市场的职位与头像（不另造身份）。"""
-        if item.get("display_name") and item.get("avatar_url"):
-            item.setdefault("identity_source", "definition")
-            return item
-        try:
-            from runtime.execution.subagents.market_bridge import (
-                resolve_market_identity,
-            )
-
-            identity = resolve_market_identity(str(item.get("name") or ""))
-        except Exception:  # noqa: BLE001 — identity is best-effort decoration
-            return item
-        if identity is None:
-            item.setdefault("identity_source", "builtin")
-            return item
-        item.setdefault("display_name", identity.display_name)
-        item.setdefault("avatar_url", identity.avatar_url)
-        item["market_agent_id"] = identity.agent_id
-        item["identity_source"] = "agent-market"
-        return item
-
     @router.get("/api/subagents")
     def list_subagents(request: Request) -> dict[str, Any]:
         _auth(request)  # AUTH-OK: actor-agnostic — subagent definitions are global
@@ -518,7 +497,7 @@ def create_subagents_router(
         return result
 
     @router.post("/api/subagents/dispatch/stream")
-    def dispatch_subagent_stream(
+    async def dispatch_subagent_stream(
         request: Request,
         body: SubagentDispatchRequest,
     ) -> Any:
@@ -548,7 +527,6 @@ def create_subagents_router(
             raise HTTPException(400, "prompt is required")
 
         import json
-        import queue
         import threading
 
         from runtime.execution.subagents import call_subagent
@@ -561,15 +539,27 @@ def create_subagents_router(
             principal=principal,
         )
 
-        event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue(
+        loop = asyncio.get_running_loop()
+        event_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(
             maxsize=1024,
         )
 
+        def _put_event(item: dict[str, Any] | None, priority: bool) -> None:
+            if priority and event_queue.full():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    event_queue.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
+                event_queue.put_nowait(item)
+
+        def _enqueue(item: dict[str, Any] | None, *, priority: bool = False) -> None:
+            if loop.is_closed():
+                return
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_put_event, item, priority)
+
         def _emitter(event: dict[str, Any]) -> None:
-            with contextlib.suppress(queue.Full):
-                # Drop on flood — preserves liveness over completeness.
-                # Producer (subagent loop) must never block on the queue.
-                event_queue.put_nowait(event)
+            # Drop on flood — preserves liveness over completeness.
+            _enqueue(event, priority=False)
 
         def _runner() -> None:
             try:
@@ -590,18 +580,19 @@ def create_subagents_router(
                     requires_capabilities=body.requires_capabilities,
                     continue_session_id=body.continue_session_id,
                 )
-                event_queue.put({"type": "result", **result})
+                _enqueue({"type": "result", **result}, priority=True)
             except Exception as exc:  # noqa: BLE001 — surface as terminal event
-                event_queue.put(
+                _enqueue(
                     {
                         "type": "result",
                         "success": False,
                         "error": f"{type(exc).__name__}: {exc}",
                         "agent_id": target,
-                    }
+                    },
+                    priority=True,
                 )
             finally:
-                event_queue.put(None)  # sentinel: stream done
+                _enqueue(None, priority=True)  # sentinel: stream done
 
         worker = threading.Thread(
             target=_runner,
@@ -610,12 +601,18 @@ def create_subagents_router(
         )
         worker.start()
 
-        def _sse_iter() -> Any:
+        async def _sse_iter() -> Any:
             """SSE event generator. Each event is one ``data: <json>\\n\\n`` block."""
             while True:
-                # Block on the queue rather than busy-loop. Worker pushes
-                # None on completion which terminates this iterator.
-                event = event_queue.get()
+                if await request.is_disconnected():
+                    return
+                try:
+                    event = await asyncio.wait_for(event_queue.get(), timeout=15.0)
+                except TimeoutError:
+                    if await request.is_disconnected():
+                        return
+                    yield ": keepalive\n\n"
+                    continue
                 if event is None:
                     yield 'data: {"type":"done"}\n\n'
                     return
@@ -659,6 +656,29 @@ def create_subagents_router(
         return _subagent_bus_endpoint(root_thread_id, after_seq, limit)
 
     return router
+
+
+def _with_market_identity(item: dict[str, Any]) -> dict[str, Any]:
+    """给子 agent 条目补上角色市场的职位与头像（不另造身份）。"""
+    if item.get("display_name") and item.get("avatar_url"):
+        item.setdefault("identity_source", "definition")
+        return item
+    try:
+        from runtime.execution.subagents.market_bridge import (
+            resolve_market_identity,
+        )
+
+        identity = resolve_market_identity(str(item.get("name") or ""))
+    except Exception:  # noqa: BLE001 — identity is best-effort decoration
+        return item
+    if identity is None:
+        item.setdefault("identity_source", "builtin")
+        return item
+    item.setdefault("display_name", identity.display_name)
+    item.setdefault("avatar_url", identity.avatar_url)
+    item["market_agent_id"] = identity.agent_id
+    item["identity_source"] = "agent-market"
+    return item
 
 
 async def _subagent_bus_sse(

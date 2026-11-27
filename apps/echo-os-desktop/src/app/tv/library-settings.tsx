@@ -132,19 +132,79 @@ export function TVLibrarySettings({
   return (
     <section>
       <h3>资料与媒体来源</h3>
-      <p>
-        知识库：
-        {!status.data
-          ? "正在检查"
-          : !status.data.installed
-            ? "未安装"
-            : !status.data.enabled
-              ? "已停用"
-              : status.data.up
-                ? "运行中"
-                : "已停止"}{" "}
-        {status.data?.version || status.data?.installed_version}
-      </p>
+      <div className="tv-knowledge-bar">
+        <p className="tv-knowledge-bar-status">
+          知识库：
+          {!status.data
+            ? "正在检查"
+            : !status.data.installed
+              ? "未安装"
+              : !status.data.enabled
+                ? "已停用"
+                : status.data.up
+                  ? "运行中"
+                  : "已停止"}{" "}
+          {status.data?.version || status.data?.installed_version}
+        </p>
+        <div className="tv-actions">
+          {status.data &&
+            (!status.data.installed ? (
+              <button
+                data-tv-focus
+                disabled={action.busy}
+                onClick={() =>
+                  void action.run(() => lifecycle("install"), "知识库已安装")
+                }
+              >
+                安装知识库
+              </button>
+            ) : (
+              <>
+                <button
+                  data-tv-focus
+                  disabled={action.busy}
+                  onClick={() =>
+                    void action.run(
+                      () =>
+                        lifecycle(
+                          status.data!.enabled && status.data!.up
+                            ? "disable"
+                            : "enable",
+                        ),
+                      "知识库状态已更新",
+                    )
+                  }
+                >
+                  {status.data.enabled && status.data.up
+                    ? "停用知识库"
+                    : "启用知识库"}
+                </button>
+                <button
+                  data-tv-focus
+                  disabled={action.busy}
+                  onClick={() =>
+                    void action.run(() => lifecycle("upgrade"), "知识库已更新")
+                  }
+                >
+                  更新组件
+                </button>
+                <button
+                  data-tv-focus
+                  disabled={action.busy}
+                  onClick={() =>
+                    setConfirm({
+                      title: "卸载知识库",
+                      text: "卸载插件并保留索引、授权目录和资料数据，重新安装后可以恢复使用。",
+                      run: () => lifecycle("uninstall"),
+                    })
+                  }
+                >
+                  卸载并保留数据
+                </button>
+              </>
+            ))}
+        </div>
+      </div>
       {status.isError && (
         <p role="alert">
           无法读取知识库状态
@@ -153,64 +213,6 @@ export function TVLibrarySettings({
           </button>
         </p>
       )}
-      <div className="tv-actions">
-        {status.data &&
-          (!status.data.installed ? (
-            <button
-              data-tv-focus
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(() => lifecycle("install"), "知识库已安装")
-              }
-            >
-              安装知识库
-            </button>
-          ) : (
-            <>
-              <button
-                data-tv-focus
-                disabled={action.busy}
-                onClick={() =>
-                  void action.run(
-                    () =>
-                      lifecycle(
-                        status.data!.enabled && status.data!.up
-                          ? "disable"
-                          : "enable",
-                      ),
-                    "知识库状态已更新",
-                  )
-                }
-              >
-                {status.data.enabled && status.data.up
-                  ? "停用知识库"
-                  : "启用知识库"}
-              </button>
-              <button
-                data-tv-focus
-                disabled={action.busy}
-                onClick={() =>
-                  void action.run(() => lifecycle("upgrade"), "知识库已更新")
-                }
-              >
-                更新组件
-              </button>
-              <button
-                data-tv-focus
-                disabled={action.busy}
-                onClick={() =>
-                  setConfirm({
-                    title: "卸载知识库",
-                    text: "卸载插件并保留索引、授权目录和资料数据，重新安装后可以恢复使用。",
-                    run: () => lifecycle("uninstall"),
-                  })
-                }
-              >
-                卸载并保留数据
-              </button>
-            </>
-          ))}
-      </div>
       {status.data?.up && (
         <>
           <h3>授权目录</h3>

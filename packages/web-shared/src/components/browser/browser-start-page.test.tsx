@@ -142,3 +142,17 @@ it("rejects oversized uploads without changing the wallpaper", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("图片不能超过 2 MB");
   expect(localStorage.getItem("echo.browser.start.custom-wallpaper.v1")).toBeNull();
 });
+
+it("adapts start page theme attribute for light and theme-following wallpapers", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<Home />, { locale: "zh-CN" });
+  const section = screen.getByRole("region", { name: "浏览器主页" });
+  expect(section).toHaveAttribute("data-echo-theme", "graphite");
+
+  await user.click(screen.getByRole("button", { name: "主页外观" }));
+  await user.click(screen.getByTestId("wallpaper-option-sky"));
+  expect(section).toHaveAttribute("data-echo-theme", "snow");
+
+  await user.click(screen.getByTestId("wallpaper-option-theme-minimal"));
+  expect(section).not.toHaveAttribute("data-echo-theme");
+});

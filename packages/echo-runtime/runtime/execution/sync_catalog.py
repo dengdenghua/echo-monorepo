@@ -32,7 +32,9 @@ _ENGINE_DISPLAY_NAMES: dict[str, str] = {
     "codex": "Codex",
     "opencode": "OpenCode",
     "codebuddy": "CodeBuddy",
+    "antigravity": "Antigravity",
     "dsh": "DeepSeek DSH",
+    "acp": "Custom ACP",
     "gemini": "Google Gemini",
 }
 
@@ -130,19 +132,50 @@ def _probe_engine_entry(
             base["default_model"] = models[0] if models else None
             return base
 
+        if engine_id is EngineId.ANTIGRAVITY:
+            from runtime.execution.antigravity_backend import (
+                inspect_readiness,
+                model_catalog,
+            )
+
+            ready = inspect_readiness(scope)
+            models = list(model_catalog()) if ready.get("available") else []
+            base["available"] = bool(ready.get("available"))
+            base["reason_code"] = ready.get("reason_code")
+            base["reason"] = ready.get("reason")
+            base["models"] = models
+            base["default_model"] = models[0] if models else None
+            return base
+
         if engine_id is EngineId.DSH:
             from runtime.execution.dsh_backend import (
                 DSH_DEFAULT_MODELS,
                 inspect_readiness,
+                model_catalog,
             )
 
             ready = inspect_readiness(scope)
+            models = list(model_catalog()) if ready.get("available") else list(DSH_DEFAULT_MODELS)
             base["available"] = bool(ready.get("available"))
             base["reason_code"] = ready.get("reason_code")
             base["reason"] = ready.get("reason")
-            base["models"] = list(ready.get("models") or DSH_DEFAULT_MODELS)
-            base["default_model"] = base["models"][0] if base["models"] else None
-            base["profile"] = ready.get("profile") or "strict"
+            base["models"] = models
+            base["default_model"] = models[0] if models else None
+            return base
+
+        if engine_id is EngineId.ACP:
+            from runtime.execution.acp_custom_backend import (
+                inspect_readiness,
+                model_catalog,
+            )
+
+            ready = inspect_readiness(scope)
+            models = list(model_catalog()) if ready.get("available") else []
+            base["available"] = bool(ready.get("available"))
+            base["reason_code"] = ready.get("reason_code")
+            base["reason"] = ready.get("reason")
+            base["models"] = models
+            base["default_model"] = models[0] if models else None
             return base
 
         if engine_id is EngineId.GEMINI:
@@ -178,6 +211,7 @@ def build_engine_catalog(scope: Any = None) -> dict[str, Any]:
             EngineId.OPENCODE,
             EngineId.CODEX,
             EngineId.CODEBUDDY,
+            EngineId.ANTIGRAVITY,
             EngineId.DSH,
             EngineId.GEMINI,
             EngineId.ECHO,

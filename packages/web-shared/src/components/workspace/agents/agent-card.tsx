@@ -29,7 +29,9 @@ import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { useDeleteAgent } from "@/core/agents";
 import type { Agent } from "@/core/agents";
 import { isEchoAgentId, PersonaGlyph } from "@/components/brand/persona-glyph";
+import { EchoPetAvatar } from "@/components/companion/echo-pet-avatar";
 import { useI18n } from "@/core/i18n/hooks";
+import { roleDiagnosticsCopy } from "@/core/i18n/locales/role-diagnostics";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import {
   DEFAULT_PRIMARY_AGENT_ID,
@@ -49,16 +51,6 @@ interface AgentCardProps {
   isPrimaryIdentity?: boolean;
   onSelect?: (agent: Agent) => void;
 }
-
-const ZH_TALENT_CAPABILITY_LABELS: Record<string, string> = {
-  web_read: "网页研究",
-  browser_read: "浏览分析",
-  browser_interact: "网页操作",
-  fs_writer: "文档交付",
-  git: "代码协作",
-  shell: "自动化",
-  computer: "桌面操作",
-};
 
 export function AgentCard({
   agent,
@@ -100,14 +92,13 @@ export function AgentCard({
   }
 
   const displayName = agent.display_name ?? agent.name;
+  const capabilityLabels = roleDiagnosticsCopy(locale).agentCard.capabilityLabels;
   const talentTags = Array.from(
     new Set(
       [...(agent.tool_groups ?? []), agent.model]
         .filter((tag): tag is string => Boolean(tag?.trim()))
         .map((tag) => tag.trim())
-        .map((tag) =>
-          locale === "zh-CN" ? (ZH_TALENT_CAPABILITY_LABELS[tag] ?? tag) : tag,
-        ),
+        .map((tag) => capabilityLabels[tag] ?? tag),
     ),
   ).slice(0, 3);
 
@@ -124,7 +115,9 @@ export function AgentCard({
           <CardHeader className="px-4 pb-2 pt-3.5">
             <div className="flex items-start gap-3">
               <div className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-muted text-base leading-none">
-                {agent.avatar_url && !isEchoAgentId(agent.name) ? (
+                {isEchoAgentId(agent.name) ? (
+                  <EchoPetAvatar size="fill" alt={displayName} />
+                ) : agent.avatar_url ? (
                   <AuthenticatedImage
                     src={withAgentAvatarVersion(agent.avatar_url)}
                     alt={displayName}

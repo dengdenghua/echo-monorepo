@@ -1,83 +1,243 @@
-"use client";
+/** Primary interactive stage, nodes/edges, context menu, minimap, zoom toolbar, and settings panel for ``DesignPage``. */
+
 import {
   ChevronDownIcon,
+  Grid2X2Icon,
+  MinusIcon,
+  PlusIcon,
+  Settings2Icon,
+  WorkflowIcon,
 } from "lucide-react";
-import {
-  cn,
-} from "@/lib/utils";
+import type {
+  Dispatch,
+  MutableRefObject,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+  RefObject,
+  SetStateAction,
+  WheelEvent as ReactWheelEvent,
+} from "react";
+
+import { cn } from "@/lib/utils";
+
 import {
   fitDesignMediaNodeDimensions,
+  type DesignCanvasClipboard,
+  type DesignCanvasDocument,
+  type DesignCanvasNode,
+  type DesignCanvasTidyMode,
+  type listDesignWorkflowStages,
 } from "./canvas-model";
 import {
+  DesignCanvasContextMenu,
+  DesignCanvasTidyAndSettingsPopovers,
+} from "./design-canvas-menus";
+import { CanvasNode, EdgeLayer } from "./design-canvas-node";
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  STAGE_STATUS_STYLE,
   canvasToneStyle,
   presenceColor,
-  NODE_WIDTH,
-  NODE_HEIGHT,
-  STAGE_STATUS_STYLE,
-} from "./design-types";
-import { EdgeLayer, CanvasNode } from "./design-canvas-node";
-import { DesignCanvasContextMenu } from "./design-canvas-context-menu";
-import { DesignCanvasToolbars } from "./design-canvas-toolbars";
-import { DesignCanvasDialogs } from "./design-canvas-dialogs";
-import type { DesignCanvasBaseState } from "./use-design-canvas-state";
-import type { DesignCanvasSyncState } from "./use-design-canvas-sync";
-import type { DesignCanvasActionsState } from "./use-design-canvas-actions";
-import type { DesignCanvasStageState } from "./use-design-canvas-stage";
+  type CANVAS_BACKGROUND_TONES,
+  type CanvasBackgroundPattern,
+  type CanvasBackgroundTone,
+  type CanvasPresenceMember,
+  type ToolMode,
+} from "./design-canvas-types";
+
+export interface CanvasViewState {
+  pattern: CanvasBackgroundPattern;
+  tone: CanvasBackgroundTone;
+  showEdges: boolean;
+  showMinimap: boolean;
+}
+
+export interface NodeContextMenuState {
+  x: number;
+  y: number;
+  target: "node" | "pane";
+  flowX: number;
+  flowY: number;
+}
 
 export function DesignCanvasStage({
-  base,
-  sync,
-  actions,
-  stage,
+  stageRef,
+  canvasFileInputRef,
+  presencePointerRef,
+  projectId,
+  document,
+  setDocument,
+  workflowStages,
+  completedWorkflowStages,
+  stagePlanOpen,
+  setStagePlanOpen,
+  selectedId,
+  setSelectedId,
+  selectedIds,
+  setSelectedIds,
+  selectedNode,
+  selectionRect,
+  connectionSourceId,
+  connectionPointer,
+  presenceMembers,
+  nodeContextMenu,
+  setNodeContextMenu,
+  canvasClipboard,
+  canUndo,
+  canRedo,
+  undoCanvas,
+  redoCanvas,
+  pasteSelection,
+  duplicateSelection,
+  groupSelection,
+  ungroupSelection,
+  removeSelected,
+  selectNode,
+  moveCanvasNode,
+  patchNode,
+  beginCanvasTransaction,
+  endCanvasTransaction,
+  startConnection,
+  completeConnection,
+  uploadHomeFiles,
+  downloadNodeAsset,
+  copyNodeAssetReference,
+  saveNodeToLibrary,
+  saveNodeToProject,
+  revealNodeAsset,
+  addNodeAssetToChat,
+  assetAction,
+  toolMode,
+  spacePanning,
+  zoom,
+  setZoom,
+  pan,
+  canvasView,
+  setCanvasView,
+  canvasTone,
+  minimapBounds,
+  fitCanvas,
+  tidyOpen,
+  setTidyOpen,
+  tidyGroup,
+  setTidyGroup,
+  tidySnapshot,
+  setTidySnapshot,
+  applyTidy,
+  canvasSettingsOpen,
+  setCanvasSettingsOpen,
+  setAddNodePosition,
+  setAddOpen,
+  setStickerOpen,
+  setRenameNode,
+  setTagNode,
+  handleStagePointerDown,
+  handleStagePointerMove,
+  handleWheel,
+  children,
 }: {
-  base: DesignCanvasBaseState;
-  sync: DesignCanvasSyncState;
-  actions: DesignCanvasActionsState;
-  stage: DesignCanvasStageState;
+  stageRef: RefObject<HTMLDivElement | null>;
+  canvasFileInputRef: RefObject<HTMLInputElement | null>;
+  presencePointerRef: MutableRefObject<{ x: number; y: number } | null>;
+  projectId: string | null;
+  document: DesignCanvasDocument;
+  setDocument: (action: SetStateAction<DesignCanvasDocument>) => void;
+  workflowStages: ReturnType<typeof listDesignWorkflowStages>;
+  completedWorkflowStages: number;
+  stagePlanOpen: boolean;
+  setStagePlanOpen: Dispatch<SetStateAction<boolean>>;
+  selectedId: string | null;
+  setSelectedId: Dispatch<SetStateAction<string | null>>;
+  selectedIds: string[];
+  setSelectedIds: Dispatch<SetStateAction<string[]>>;
+  selectedNode: DesignCanvasNode | undefined;
+  selectionRect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null;
+  connectionSourceId: string | null;
+  connectionPointer: { x: number; y: number } | null;
+  presenceMembers: CanvasPresenceMember[];
+  nodeContextMenu: NodeContextMenuState | null;
+  setNodeContextMenu: Dispatch<SetStateAction<NodeContextMenuState | null>>;
+  canvasClipboard: DesignCanvasClipboard | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoCanvas: () => void;
+  redoCanvas: () => void;
+  pasteSelection: (
+    clipboard?: DesignCanvasClipboard | null,
+    targetCenter?: { x: number; y: number },
+  ) => void;
+  duplicateSelection: () => void;
+  groupSelection: () => void;
+  ungroupSelection: () => void;
+  removeSelected: () => void;
+  selectNode: (id: string, additive: boolean) => void;
+  moveCanvasNode: (id: string, x: number, y: number) => void;
+  patchNode: (
+    id: string,
+    patch: Partial<DesignCanvasNode>,
+    record?: boolean,
+  ) => void;
+  beginCanvasTransaction: () => void;
+  endCanvasTransaction: () => void;
+  startConnection: (
+    sourceId: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => void;
+  completeConnection: (targetId: string) => void;
+  uploadHomeFiles: (files: FileList | File[]) => Promise<unknown>;
+  downloadNodeAsset: (node: DesignCanvasNode) => Promise<void>;
+  copyNodeAssetReference: (node: DesignCanvasNode) => Promise<void>;
+  saveNodeToLibrary: (node: DesignCanvasNode) => Promise<void>;
+  saveNodeToProject: (node: DesignCanvasNode) => Promise<void>;
+  revealNodeAsset: (node: DesignCanvasNode) => Promise<void>;
+  addNodeAssetToChat: (node: DesignCanvasNode) => void;
+  assetAction: "library" | "project" | null;
+  toolMode: ToolMode;
+  spacePanning: boolean;
+  zoom: number;
+  setZoom: Dispatch<SetStateAction<number>>;
+  pan: { x: number; y: number };
+  canvasView: CanvasViewState;
+  setCanvasView: Dispatch<SetStateAction<CanvasViewState>>;
+  canvasTone: (typeof CANVAS_BACKGROUND_TONES)[number];
+  minimapBounds: {
+    minX: number;
+    minY: number;
+    width: number;
+    height: number;
+  } | null;
+  fitCanvas: () => void;
+  tidyOpen: boolean;
+  setTidyOpen: Dispatch<SetStateAction<boolean>>;
+  tidyGroup: "category" | "layout" | null;
+  setTidyGroup: Dispatch<SetStateAction<"category" | "layout" | null>>;
+  tidySnapshot: DesignCanvasDocument | null;
+  setTidySnapshot: Dispatch<SetStateAction<DesignCanvasDocument | null>>;
+  applyTidy: (mode: DesignCanvasTidyMode) => void;
+  canvasSettingsOpen: boolean;
+  setCanvasSettingsOpen: Dispatch<SetStateAction<boolean>>;
+  setAddNodePosition: Dispatch<
+    SetStateAction<{ x: number; y: number } | null>
+  >;
+  setAddOpen: Dispatch<SetStateAction<boolean>>;
+  setStickerOpen: Dispatch<SetStateAction<boolean>>;
+  setRenameNode: Dispatch<
+    SetStateAction<{ id: string; value: string } | null>
+  >;
+  setTagNode: Dispatch<SetStateAction<{ id: string; value: string } | null>>;
+  handleStagePointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  handleStagePointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  handleWheel: (event: ReactWheelEvent<HTMLDivElement>) => void;
+  children?: ReactNode;
 }) {
-  const {
-    beginCanvasTransaction,
-    canvasFileInputRef,
-    canvasView,
-    connectionPointer,
-    connectionSourceId,
-    document,
-    endCanvasTransaction,
-    pan,
-    presenceMembers,
-    presencePointerRef,
-    selectedId,
-    selectedIds,
-    selectionRect,
-    setAddNodePosition,
-    setAddOpen,
-    setNodeContextMenu,
-    setSelectedId,
-    setSelectedIds,
-    setStagePlanOpen,
-    spacePanning,
-    stagePlanOpen,
-    stageRef,
-    toolMode,
-    zoom,
-  } = base;
-  const {
-    completeConnection,
-    downloadNodeAsset,
-    moveCanvasNode,
-    patchNode,
-    selectNode,
-    startConnection,
-    uploadHomeFiles,
-  } = actions;
-  const {
-    canvasTone,
-    completedWorkflowStages,
-    handleStagePointerDown,
-    handleStagePointerMove,
-    handleWheel,
-    workflowStages,
-  } = stage;
   return (
     <main
       ref={stageRef}
@@ -144,12 +304,23 @@ export function DesignCanvasStage({
             "absolute left-3 top-14 z-20 rounded-[14px] border border-black/[0.08] bg-popover/92 p-2.5 shadow-[0_8px_24px_-18px_rgba(0,0,0,.45)] backdrop-blur dark:border-white/10",
           )}
         >
-          <button type="button" onClick={() => setStagePlanOpen((open) => !open)} aria-expanded={stagePlanOpen} aria-controls="design-stage-list" className="flex w-full items-center gap-2 px-1">
+          <button
+            type="button"
+            onClick={() => setStagePlanOpen((open) => !open)}
+            aria-expanded={stagePlanOpen}
+            aria-controls="design-stage-list"
+            className="flex w-full items-center gap-2 px-1"
+          >
             <span className="text-xs font-semibold">进度</span>
             <span className="text-micro text-muted-foreground">
               {completedWorkflowStages}/{workflowStages.length}
             </span>
-            <ChevronDownIcon className={cn("size-3 transition-transform", stagePlanOpen && "rotate-180")} />
+            <ChevronDownIcon
+              className={cn(
+                "size-3 transition-transform",
+                stagePlanOpen && "rotate-180",
+              )}
+            />
             <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
               <span
                 className="block h-full rounded-full bg-core transition-all"
@@ -159,7 +330,14 @@ export function DesignCanvasStage({
               />
             </span>
           </button>
-          <div id="design-stage-list" hidden={!stagePlanOpen} className={cn("mt-2 gap-1 overflow-x-auto pb-0.5", stagePlanOpen && "flex")}>
+          <div
+            id="design-stage-list"
+            hidden={!stagePlanOpen}
+            className={cn(
+              "mt-2 gap-1 overflow-x-auto pb-0.5",
+              stagePlanOpen && "flex",
+            )}
+          >
             {workflowStages.map((stage) => {
               const status = STAGE_STATUS_STYLE[stage.status];
               return (
@@ -337,9 +515,163 @@ export function DesignCanvasStage({
             </span>
           </div>
         ))}
-      <DesignCanvasContextMenu base={base} sync={sync} actions={actions} stage={stage} />
-      <DesignCanvasToolbars base={base} sync={sync} actions={actions} stage={stage} />
-      <DesignCanvasDialogs base={base} sync={sync} actions={actions} stage={stage} />
+      {nodeContextMenu ? (
+        <DesignCanvasContextMenu
+          nodeContextMenu={nodeContextMenu}
+          setNodeContextMenu={setNodeContextMenu}
+          canvasFileInputRef={canvasFileInputRef}
+          projectId={projectId}
+          selectedIds={selectedIds}
+          selectedNode={selectedNode}
+          canvasClipboard={canvasClipboard}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undoCanvas={undoCanvas}
+          redoCanvas={redoCanvas}
+          pasteSelection={pasteSelection}
+          duplicateSelection={duplicateSelection}
+          groupSelection={groupSelection}
+          ungroupSelection={ungroupSelection}
+          removeSelected={removeSelected}
+          downloadNodeAsset={downloadNodeAsset}
+          copyNodeAssetReference={copyNodeAssetReference}
+          saveNodeToLibrary={saveNodeToLibrary}
+          saveNodeToProject={saveNodeToProject}
+          revealNodeAsset={revealNodeAsset}
+          addNodeAssetToChat={addNodeAssetToChat}
+          assetAction={assetAction}
+          setAddNodePosition={setAddNodePosition}
+          setAddOpen={setAddOpen}
+          setStickerOpen={setStickerOpen}
+          setRenameNode={setRenameNode}
+          setTagNode={setTagNode}
+        />
+      ) : null}
+      {canvasView.showMinimap && minimapBounds ? (
+        <button
+          type="button"
+          onClick={fitCanvas}
+          aria-label="小地图，点击适配全部内容"
+          className="absolute bottom-16 right-3 z-20 h-28 w-40 overflow-hidden rounded-[12px] border border-black/[0.08] bg-white/88 shadow-[0_8px_24px_-16px_rgba(0,0,0,.4)] backdrop-blur dark:border-white/10 dark:bg-black/70"
+        >
+          <span className="absolute left-2 top-1.5 text-micro font-medium text-muted-foreground">
+            小地图
+          </span>
+          <span className="absolute inset-x-2 bottom-2 top-6 rounded-lg bg-black/[0.035] dark:bg-white/[0.05]">
+            {document.nodes.map((node) => (
+              <span
+                key={node.id}
+                className={cn(
+                  "absolute min-h-1 min-w-1 rounded-[2px] border border-black/10 bg-foreground/35",
+                  node.id === selectedId && "bg-core/80",
+                )}
+                style={{
+                  left: `${((node.x - minimapBounds.minX) / minimapBounds.width) * 100}%`,
+                  top: `${((node.y - minimapBounds.minY) / minimapBounds.height) * 100}%`,
+                  width: `${Math.max(4, ((node.width ?? NODE_WIDTH) / minimapBounds.width) * 100)}%`,
+                  height: `${Math.max(4, ((node.height ?? NODE_HEIGHT) / minimapBounds.height) * 100)}%`,
+                }}
+              />
+            ))}
+          </span>
+        </button>
+      ) : null}
+      <div
+        aria-label="画布缩放与视图工具"
+        className="absolute left-1/2 top-3 z-20 flex h-9 -translate-x-1/2 items-center gap-0.5 rounded-[12px] border border-border/60 bg-popover/90 px-1 shadow-[0_2px_5px_rgba(0,0,0,.08)] backdrop-blur"
+      >
+        <button
+          data-add-node-trigger
+          onClick={() => {
+            setTidyOpen((value) => !value);
+            setTidyGroup(null);
+            setCanvasSettingsOpen(false);
+          }}
+          className="grid size-7 place-items-center rounded-lg hover:bg-muted"
+          title="整理"
+        >
+          <Grid2X2Icon className="size-3.5" />
+        </button>
+        <button
+          onClick={() => setZoom((value) => Math.max(MIN_ZOOM, value - 0.1))}
+          className="grid size-7 place-items-center rounded-lg hover:bg-muted"
+          title="缩小"
+        >
+          <MinusIcon className="size-3.5" />
+        </button>
+        <button
+          onClick={fitCanvas}
+          className="min-w-10 px-1 text-[10px] text-muted-foreground"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          onClick={() => setZoom((value) => Math.min(MAX_ZOOM, value + 0.1))}
+          className="grid size-7 place-items-center rounded-lg hover:bg-muted"
+          title="放大"
+        >
+          <PlusIcon className="size-3.5" />
+        </button>
+        <button
+          onClick={() => setCanvasSettingsOpen((value) => !value)}
+          className={cn(
+            "grid size-7 place-items-center rounded-lg hover:bg-muted",
+            canvasSettingsOpen && "bg-muted",
+          )}
+          title="画布设置"
+        >
+          <Settings2Icon className="size-3.5" />
+        </button>
+        <button
+          onClick={() =>
+            setCanvasView((current) => ({
+              ...current,
+              showEdges: !current.showEdges,
+            }))
+          }
+          className={cn(
+            "grid size-7 place-items-center rounded-lg hover:bg-muted",
+            !canvasView.showEdges && "bg-muted",
+          )}
+          title={canvasView.showEdges ? "隐藏连线" : "显示连线"}
+        >
+          <WorkflowIcon className="size-3.5" />
+        </button>
+        <button
+          onClick={() =>
+            setCanvasView((current) => ({
+              ...current,
+              showMinimap: !current.showMinimap,
+            }))
+          }
+          className={cn(
+            "grid size-7 place-items-center rounded-lg hover:bg-muted",
+            canvasView.showMinimap && "bg-muted",
+          )}
+          title={canvasView.showMinimap ? "关闭小地图" : "小地图"}
+        >
+          <Grid2X2Icon className="size-3.5" />
+        </button>
+      </div>
+      <DesignCanvasTidyAndSettingsPopovers
+        document={document}
+        setDocument={setDocument}
+        canvasView={canvasView}
+        setCanvasView={setCanvasView}
+        tidyOpen={tidyOpen}
+        tidyGroup={tidyGroup}
+        setTidyGroup={setTidyGroup}
+        tidySnapshot={tidySnapshot}
+        setTidySnapshot={setTidySnapshot}
+        applyTidy={applyTidy}
+        canvasSettingsOpen={canvasSettingsOpen}
+      />
+      {connectionSourceId ? (
+        <div className="absolute bottom-[68px] left-1/2 z-30 -translate-x-1/2 rounded-full border border-border bg-background/92 px-3 py-1.5 text-micro font-medium text-foreground shadow-sm backdrop-blur">
+          拖到目标端口完成连接 · 落到空白处新建并连接 · Esc 取消
+        </div>
+      ) : null}
+      {children}
     </main>
   );
 }

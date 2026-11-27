@@ -54,6 +54,7 @@ export function AutomationTargetControl({
   const [relay, setRelay] = useState<RelayStatus | null>(null);
   const [desktopTargets, setDesktopTargets] = useState<AutomationTarget[]>([]);
   const [loading, setLoading] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -69,10 +70,14 @@ export function AutomationTargetControl({
   }, []);
 
   useEffect(() => {
+    if (!menuOpen) return;
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 3000);
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refresh();
+    }, 3000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [menuOpen, refresh]);
 
   const browserTarget = useMemo<AutomationTarget | null>(() => {
     const tab = relay?.active_tab;
@@ -206,7 +211,7 @@ export function AutomationTargetControl({
 
   if (placement === "submenu") {
     return (
-      <DropdownMenuSub>
+      <DropdownMenuSub open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuSubTrigger
           data-testid="automation-target-submenu-trigger"
           disabled={disabled}
@@ -232,7 +237,7 @@ export function AutomationTargetControl({
   }
 
   return (
-    <DropdownMenu onOpenChange={(open) => open && void refresh()}>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"

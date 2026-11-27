@@ -13,14 +13,14 @@ export function MediaModelSelectors({ value, onChange }: { value: DesignCapabili
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
   }, [revision]);
-  return <div className="flex items-center gap-2">
+  return <div className="flex flex-wrap items-center gap-2">
     {(["image", "video"] as const).map(kind => {
       const key = `${kind}_model` as const;
       const label = kind === "image" ? "图片" : "视频";
       const entry = catalog?.[kind];
-      return <label key={kind} className="flex h-8 items-center gap-1 text-xs text-muted-foreground">
+      return <label key={kind} className="flex h-8 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/40">
         <span>{label}</span>
-        <select aria-label={`${label}生成模型`} className="h-8 max-w-40 rounded-md bg-transparent px-1 text-foreground focus-visible:ring-2 focus-visible:ring-ring" value={value[key] ?? ""} onChange={event => onChange({ ...value, [key]: event.target.value || undefined })}>
+        <select aria-label={`${label}生成模型`} className="h-7 max-w-40 rounded-md bg-transparent px-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={value[key] ?? ""} onChange={event => onChange({ ...value, [key]: event.target.value || undefined })}>
           <option value="">自动{entry?.default ? ` · ${entry.default}` : ""}</option>
           {value[key] && !entry?.models.includes(value[key]) && <option value={value[key]} disabled>{value[key]}（不可用）</option>}
           {entry?.models.map(id => <option key={id} value={id} disabled={!entry.available}>{id}{!entry.available ? "（未配置）" : ""}</option>)}
@@ -28,6 +28,18 @@ export function MediaModelSelectors({ value, onChange }: { value: DesignCapabili
         </select>
       </label>;
     })}
+    {!error && catalog && !catalog.image.available && !catalog.video.available && (
+      <button
+        type="button"
+        data-testid="design-open-echo-media-plugin"
+        className="inline-flex h-7 items-center rounded-md border border-border/70 bg-background/80 px-2 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => {
+          window.location.hash = "#/workspace/agents?tab=plugins&plugin=echo_media";
+        }}
+      >
+        配置 Echo 视觉创作
+      </button>
+    )}
     {error && <button type="button" className="text-xs underline" onClick={() => setRevision(n => n + 1)}>重新读取模型</button>}
   </div>;
 }

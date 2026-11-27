@@ -1,9 +1,13 @@
 import {
+  CheckCircle2Icon,
   DownloadIcon,
+  ExternalLinkIcon,
   LayoutGridIcon,
+  Loader2Icon,
   PuzzleIcon,
   SearchIcon,
   SmartphoneIcon,
+  SparklesIcon,
   ZapIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentType } from "react";
@@ -16,11 +20,26 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import type { CloudPluginItem } from "@/core/agents/agent-world-api";
 import type { SquareCopy } from "@/core/i18n/locales/square";
 import { cn } from "@/lib/utils";
 
-import { fitsDesktop, formatCount, marketCategories } from "./square-data";
-import { fetchSquareMarket } from "./square-host";
+import {
+  excerpt,
+  fitsDesktop,
+  formatCount,
+  localizeMarketCategory,
+  marketCategories,
+  normalizeAssetKey,
+} from "./square-data";
+import {
+  fetchSquareCloudPlugins,
+  fetchSquareInstalledStatus,
+  fetchSquareMarket,
+  installSquarePlugin,
+  installSquareSkill,
+} from "./square-host";
+import { SquareMarkdown } from "./square-markdown";
 import {
   SquareEmpty,
   SquareLoading,
@@ -60,26 +79,81 @@ type MarketState =
   | { status: "ready"; items: SquareMarketItem[] };
 
 /**
- * 广场 · 市场: the phone's shelf of skills, plugins and apps, read from the
- * same catalogs. Installing happens where it always has: skills and plugins
- * in HUB, phone apps on the phone.
+ * 广场 · 市场: skills, plugins & apps with localized categories, local installed state,
+ * 1-click skill/plugin install, and AI Copilot adaptation actions.
  */
 export function SquareMarket({
   copy,
   locale,
   reloadKey,
+  kind: controlledKind,
+  onKindChange,
+  externalQuery,
+  onAskAssistant,
 }: {
   copy: SquareCopy;
   locale: string;
   reloadKey: number;
+  kind?: SquareMarketKindKey;
+  onKindChange?: (next: SquareMarketKindKey) => void;
+  externalQuery?: string;
+  onAskAssistant?: (prompt: string) => void;
 }) {
-  const [kind, setKind] = useState<SquareMarketKindKey>("skill");
+  const [internalKind, setInternalKind] =
+    useState<SquareMarketKindKey>("skill");
+  const kind = controlledKind ?? internalKind;
+  const setKind = onKindChange ?? setInternalKind;
+
   const [sort, setSort] = useState<SquareMarketSortKey>("latest");
   const [category, setCategory] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<MarketState>({ status: "loading" });
   const [selected, setSelected] = useState<SquareMarketItem | null>(null);
+  const [installedSkills, setInstalledSkills] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [installedPlugins, setInstalledPlugins] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [cloudPlugins, setCloudPlugins] = useState<readonly CloudPluginItem[]>(
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      Promise.resolve(fetchSquareInstalledStatus()).catch(() => null),
+      Promise.resolve(fetchSquareCloudPlugins()).catch(() => null),
+    ]).then(([installed, pluginsResp]) => {
+      if (!active) return;
+      if (installed) {
+        const nextSkills = new Set<string>();
+        for (const name of installed.skills ?? []) {
+          const key = normalizeAssetKey(name);
+          if (key) nextSkills.add(key);
+        }
+        for (const local of installed.local_skills ?? []) {
+          const key = normalizeAssetKey(local.name || local.id);
+          if (key) nextSkills.add(key);
+        }
+        setInstalledSkills(nextSkills);
+
+        const nextPlugins = new Set<string>();
+        for (const name of installed.plugins ?? []) {
+          const key = normalizeAssetKey(name);
+          if (key) nextPlugins.add(key);
+        }
+        setInstalledPlugins(nextPlugins);
+      }
+      if (pluginsResp && Array.isArray(pluginsResp.items)) {
+        setCloudPlugins(pluginsResp.items);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,26 +171,105 @@ export function SquareMarket({
     return () => controller.abort();
   }, [kind, sort, attempt, reloadKey]);
 
+  useEffect(() => {
+    setSelected(null);
+    setSort("latest");
+    setCategory(null);
+  }, [kind]);
+
+  const cloudPluginMap = useMemo(() => {
+    const map = new Map<string, CloudPluginItem>();
+    for (const item of cloudPlugins) {
+      for (const candidate of [
+        item.plugin,
+        item.id,
+        item.name,
+        item.name_zh,
+      ]) {
+        const key = candidate ? normalizeAssetKey(candidate) : "";
+        if (key && !map.has(key)) map.set(key, item);
+      }
+    }
+    return map;
+  }, [cloudPlugins]);
+
+  const isItemInstalled = (
+    item: SquareMarketItem,
+    itemKind: SquareMarketKindKey,
+  ) => {
+    if (itemKind === "app") return false;
+    const keys = [
+      normalizeAssetKey(item.slug),
+      normalizeAssetKey(item.name),
+      normalizeAssetKey(item.id),
+    ].filter(Boolean);
+    const targetSet =
+      itemKind === "skill" ? installedSkills : installedPlugins;
+    return keys.some((key) => targetSet.has(key));
+  };
+
+  const resolveCloudPlugin = (
+    item: SquareMarketItem,
+  ): CloudPluginItem | null => {
+    for (const candidate of [item.slug, item.name, item.id]) {
+      const match = cloudPluginMap.get(normalizeAssetKey(candidate));
+      if (match) return match;
+    }
+    return null;
+  };
+
   const items = useMemo(
     () => (state.status === "ready" ? state.items : []),
     [state],
   );
   const categories = useMemo(() => marketCategories(items), [items]);
-  const needle = filter.trim().toLowerCase();
-  const shown = items.filter(
-    (item) =>
-      (category === null || item.category === category) &&
-      (!needle ||
-        item.name.toLowerCase().includes(needle) ||
-        item.description.toLowerCase().includes(needle)),
-  );
+  const activeQuery = externalQuery !== undefined ? externalQuery : filter;
+  const needle = activeQuery.trim().toLowerCase();
+  const shown = items.filter((item) => {
+    if (category !== null && item.category !== category) return false;
+    if (!needle) return true;
+    const localizedCat = localizeMarketCategory(item.category, copy);
+    return (
+      item.name.toLowerCase().includes(needle) ||
+      item.slug.toLowerCase().includes(needle) ||
+      item.description.toLowerCase().includes(needle) ||
+      item.category.toLowerCase().includes(needle) ||
+      localizedCat.toLowerCase().includes(needle)
+    );
+  });
 
   const switchKind = (next: SquareMarketKindKey) => {
     setKind(next);
     setSelected(null);
     setSort("latest");
     setCategory(null);
-    setFilter("");
+    if (externalQuery === undefined) setFilter("");
+  };
+
+  const handleMarkedInstalled = (
+    item: SquareMarketItem,
+    installedKind: "skill" | "plugin",
+    resolvedPlugin?: string,
+  ) => {
+    const keys = [
+      normalizeAssetKey(item.slug),
+      normalizeAssetKey(item.name),
+      normalizeAssetKey(item.id),
+      resolvedPlugin ? normalizeAssetKey(resolvedPlugin) : "",
+    ].filter(Boolean);
+    if (installedKind === "skill") {
+      setInstalledSkills((prev) => {
+        const next = new Set(prev);
+        for (const key of keys) next.add(key);
+        return next;
+      });
+    } else {
+      setInstalledPlugins((prev) => {
+        const next = new Set(prev);
+        for (const key of keys) next.add(key);
+        return next;
+      });
+    }
   };
 
   return (
@@ -144,21 +297,23 @@ export function SquareMarket({
             {copy.market.kinds[key]}
           </button>
         ))}
-        <label className="relative ml-auto w-full sm:w-56">
-          <span className="sr-only">{copy.market.filterPlaceholder}</span>
-          <SearchIcon
-            aria-hidden="true"
-            strokeWidth={1.5}
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <input
-            type="search"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder={copy.market.filterPlaceholder}
-            className="w-full rounded-sm border border-border-default bg-background py-1.5 pl-8 pr-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-core/60"
-          />
-        </label>
+        {externalQuery === undefined && (
+          <label className="relative ml-auto w-full sm:w-56">
+            <span className="sr-only">{copy.market.filterPlaceholder}</span>
+            <SearchIcon
+              aria-hidden="true"
+              strokeWidth={1.5}
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            />
+            <input
+              type="search"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder={copy.market.filterPlaceholder}
+              className="w-full rounded-sm border border-border-default bg-background py-1.5 pl-8 pr-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-core/60 [&::-webkit-search-cancel-button]:hidden"
+            />
+          </label>
+        )}
       </div>
 
       {kind === "app" && (
@@ -204,7 +359,7 @@ export function SquareMarket({
               active={category === name}
               onClick={() => setCategory(name)}
             >
-              {name}
+              {localizeMarketCategory(name, copy)}
             </SquarePill>
           ))}
         </div>
@@ -223,7 +378,7 @@ export function SquareMarket({
         (shown.length === 0 ? (
           <SquareEmpty>{copy.market.empty}</SquareEmpty>
         ) : (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2">
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2.5">
             {shown.map((item) => (
               <li key={item.id}>
                 <MarketCard
@@ -231,6 +386,7 @@ export function SquareMarket({
                   kind={kind}
                   copy={copy}
                   locale={locale}
+                  installed={isItemInstalled(item, kind)}
                   onOpen={setSelected}
                 />
               </li>
@@ -239,10 +395,17 @@ export function SquareMarket({
         ))}
 
       <MarketDetail
+        key={selected ? `${kind}:${selected.id}` : "closed"}
         item={selected}
         kind={kind}
         copy={copy}
         locale={locale}
+        installed={selected ? isItemInstalled(selected, kind) : false}
+        matchedCloudPlugin={
+          selected && kind === "plugin" ? resolveCloudPlugin(selected) : null
+        }
+        onMarkedInstalled={handleMarkedInstalled}
+        onAskAssistant={onAskAssistant}
         onClose={() => setSelected(null)}
       />
     </div>
@@ -258,21 +421,26 @@ function MarketCard({
   kind,
   copy,
   locale,
+  installed,
   onOpen,
 }: {
   item: SquareMarketItem;
   kind: SquareMarketKindKey;
   copy: SquareCopy;
   locale: string;
+  installed: boolean;
   onOpen: (item: SquareMarketItem) => void;
 }) {
   const Icon = kindIcon(kind);
-  const meta = [item.category].filter(Boolean);
+  const localizedCategory = localizeMarketCategory(item.category, copy);
+  const cleanDescription = excerpt(item.description);
+  const meta = [localizedCategory].filter(Boolean);
+
   return (
     <button
       type="button"
       onClick={() => onOpen(item)}
-      className="flex h-full w-full items-start gap-3 rounded-md border border-border-subtle bg-card p-3 text-left transition-colors duration-150 hover:border-border-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-core/60"
+      className="flex h-full w-full items-start gap-3 rounded-lg border border-border-subtle bg-card p-3 text-left transition-colors duration-150 hover:border-border-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-core/60"
     >
       <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted">
         <Icon
@@ -282,15 +450,27 @@ function MarketCard({
         />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-foreground">
-          {item.name || item.slug}
+        <span className="flex items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+            {item.name || item.slug}
+          </span>
+          {installed && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-emerald-500/12 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2Icon
+                aria-hidden="true"
+                strokeWidth={1.7}
+                className="size-3"
+              />
+              {copy.market.installed}
+            </span>
+          )}
         </span>
-        {item.description && (
+        {cleanDescription && (
           <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-            {item.description}
+            {cleanDescription}
           </span>
         )}
-        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+        <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           {meta.map((part) => (
             <span key={part} className="truncate">
               {part}
@@ -320,20 +500,43 @@ function MarketDetail({
   kind,
   copy,
   locale,
+  installed,
+  matchedCloudPlugin,
+  onMarkedInstalled,
+  onAskAssistant,
   onClose,
 }: {
   item: SquareMarketItem | null;
   kind: SquareMarketKindKey;
   copy: SquareCopy;
   locale: string;
+  installed: boolean;
+  matchedCloudPlugin: CloudPluginItem | null;
+  onMarkedInstalled: (
+    item: SquareMarketItem,
+    kind: "skill" | "plugin",
+    resolvedPlugin?: string,
+  ) => void;
+  onAskAssistant?: (prompt: string) => void;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const [installing, setInstalling] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+
   const Icon = kindIcon(kind);
+  const displayName = item ? item.name || item.slug : "";
+  const localizedCategory = item
+    ? localizeMarketCategory(item.category, copy)
+    : "";
+
   const rows: Array<[string, string]> = item
     ? [
         [copy.market.details.type, copy.market.kinds[kind]],
-        [copy.market.details.category, item.category],
+        [copy.market.details.category, localizedCategory],
         [copy.market.details.version, item.version],
         [copy.market.details.author, item.author],
         [
@@ -349,6 +552,36 @@ function MarketDetail({
       ]
     : [];
 
+  const handleInstall = async () => {
+    if (!item || installing || installed) return;
+    setInstalling(true);
+    setFeedback(null);
+    try {
+      if (kind === "skill") {
+        await installSquareSkill(item.slug || item.name);
+        onMarkedInstalled(item, "skill");
+      } else if (kind === "plugin" && matchedCloudPlugin) {
+        await installSquarePlugin(matchedCloudPlugin.id);
+        onMarkedInstalled(item, "plugin", matchedCloudPlugin.plugin);
+      }
+      setFeedback({
+        tone: "success",
+        text: copy.market.installSuccess(displayName),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      setFeedback({
+        tone: "error",
+        text: copy.market.installFailed(reason),
+      });
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const canDirectInstall =
+    kind === "skill" || (kind === "plugin" && matchedCloudPlugin !== null);
+
   return (
     <Sheet open={item !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-md">
@@ -358,9 +591,9 @@ function MarketDetail({
               <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted">
                 <Icon aria-hidden="true" strokeWidth={1.5} className="size-4" />
               </span>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <SheetTitle className="truncate text-sm">
-                  {item.name || item.slug}
+                  {displayName}
                 </SheetTitle>
                 <SheetDescription className="truncate font-mono text-xs">
                   {item.id}
@@ -369,9 +602,7 @@ function MarketDetail({
             </SheetHeader>
             <div className="space-y-4 overflow-y-auto px-5 py-4">
               {item.description && (
-                <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
-                  {item.description}
-                </p>
+                <SquareMarkdown content={item.description} />
               )}
               <dl className="divide-y divide-border-subtle rounded-md border border-border-subtle">
                 {rows
@@ -388,26 +619,138 @@ function MarketDetail({
                     </div>
                   ))}
               </dl>
-              {kind === "app" ? (
-                <p className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
-                  <SmartphoneIcon
-                    aria-hidden="true"
-                    strokeWidth={1.5}
-                    className="mt-0.5 size-3.5 shrink-0"
-                  />
-                  {copy.market.phoneInstallNote}
-                </p>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    void navigate(HUB_TABS[kind]);
-                  }}
-                  className="w-full rounded-sm bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90"
+
+              {feedback && (
+                <p
+                  role="status"
+                  className={cn(
+                    "rounded-sm border px-3 py-2 text-xs",
+                    feedback.tone === "success"
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-destructive/30 bg-destructive/10 text-destructive",
+                  )}
                 >
-                  {copy.market.openInHub(copy.market.kinds[kind])}
-                </button>
+                  {feedback.text}
+                </p>
+              )}
+
+              {kind === "app" ? (
+                <div className="space-y-3">
+                  <p className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
+                    <SmartphoneIcon
+                      aria-hidden="true"
+                      strokeWidth={1.5}
+                      className="mt-0.5 size-3.5 shrink-0"
+                    />
+                    {copy.market.phoneInstallNote}
+                  </p>
+                  {onAskAssistant && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAskAssistant(
+                          copy.market.aiBuildAppPrompt(
+                            displayName,
+                            item.description,
+                          ),
+                        );
+                        onClose();
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-sm bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90"
+                    >
+                      <SparklesIcon
+                        aria-hidden="true"
+                        strokeWidth={1.6}
+                        className="size-4 shrink-0"
+                      />
+                      {copy.market.aiBuildApp}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {installed ? (
+                    <div className="inline-flex w-full items-center justify-center gap-1.5 rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2Icon
+                        aria-hidden="true"
+                        strokeWidth={1.6}
+                        className="size-4"
+                      />
+                      {copy.market.installed}
+                    </div>
+                  ) : (
+                    canDirectInstall && (
+                      <button
+                        type="button"
+                        disabled={installing}
+                        onClick={() => void handleInstall()}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-sm bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90 disabled:opacity-60"
+                      >
+                        {installing ? (
+                          <Loader2Icon
+                            aria-hidden="true"
+                            strokeWidth={1.6}
+                            className="size-4 animate-spin"
+                          />
+                        ) : (
+                          <DownloadIcon
+                            aria-hidden="true"
+                            strokeWidth={1.6}
+                            className="size-4"
+                          />
+                        )}
+                        {installing
+                          ? copy.market.installing
+                          : copy.market.install(copy.market.kinds[kind])}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      void navigate(HUB_TABS[kind]);
+                    }}
+                    className={cn(
+                      "inline-flex w-full items-center justify-center gap-1.5 rounded-sm px-3 py-2 text-sm font-medium transition-colors duration-150",
+                      installed || canDirectInstall
+                        ? "border border-border-default text-foreground hover:bg-muted"
+                        : "bg-primary text-primary-foreground hover:bg-primary/90",
+                    )}
+                  >
+                    <ExternalLinkIcon
+                      aria-hidden="true"
+                      strokeWidth={1.5}
+                      className="size-3.5"
+                    />
+                    {copy.market.openInHub(copy.market.kinds[kind])}
+                  </button>
+
+                  {onAskAssistant && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAskAssistant(
+                          copy.market.aiEvaluatePrompt(
+                            copy.market.kinds[kind],
+                            displayName,
+                            item.description,
+                          ),
+                        );
+                        onClose();
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-sm border border-border-default px-3 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                    >
+                      <SparklesIcon
+                        aria-hidden="true"
+                        strokeWidth={1.5}
+                        className="size-3.5"
+                      />
+                      {copy.market.aiEvaluateItem}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>

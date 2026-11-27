@@ -14,7 +14,10 @@ export type EngineInstallErrorCode =
 export interface EngineStoreCopy {
   sectionTitle: string;
   sectionHint: string;
-  descriptions: Record<"codex" | "opencode" | "codebuddy" | "gemini", string>;
+  descriptions: Record<
+    "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "gemini",
+    string
+  >;
   checking: string;
   checkUpdatesNow: string;
   checkingUpdates: string;
@@ -86,9 +89,11 @@ const zhCN: EngineStoreCopy = {
     version ? `回退到 v${version}` : "回退（暂无上一版本）",
   sectionTitle: "执行引擎",
   sectionHint:
-    "Codex、OpenCode、CodeBuddy 和 Gemini CLI 可独立升级与回退。新版本校验通过后，等待当前任务结束再切换，并自动刷新模型列表。",
+    "Codex、OpenCode、CodeBuddy、Antigravity CLI、DeepSeek Harness 与 Gemini CLI 可独立升级与回退。新版本校验通过后，等待当前任务结束再切换，并自动刷新模型列表。",
   descriptions: {
     codebuddy: "腾讯官方 CLI · HY4 与官方模型目录",
+    antigravity: "Google 官方 Antigravity CLI (agy) · Gemini 4 / 3.8 模型与原生能力",
+    dsh: "DeepSeek 官方 Harness CLI (dsh) · ACP 内核与 DeepSeek V4 / V3.2",
     gemini: "Google 官方 Gemini CLI · Gemini 2.5 模型与官方账号",
     codex: "OpenAI 的编程智能体，擅长改代码、跑命令",
     opencode:
@@ -156,9 +161,11 @@ const enUS: EngineStoreCopy = {
     version ? `Roll back to v${version}` : "Rollback unavailable",
   sectionTitle: "Execution engines",
   sectionHint:
-    "Update or roll back Codex, OpenCode, CodeBuddy, and Gemini CLI independently. Verified releases activate after current tasks finish, then refresh the model catalog.",
+    "Update or roll back Codex, OpenCode, CodeBuddy, Antigravity CLI, DeepSeek Harness, and Gemini CLI independently. Verified releases activate after current tasks finish, then refresh the model catalog.",
   descriptions: {
     codebuddy: "Official Tencent CLI · HY4 and official model catalog",
+    antigravity: "Official Google Antigravity CLI (agy) · Gemini 4 / 3.8 models & reasoning",
+    dsh: "Official DeepSeek Harness CLI (dsh) · ACP kernel with DeepSeek V4 / V3.2",
     gemini: "Official Google Gemini CLI · Gemini 2.5 models and Google auth",
     codex: "OpenAI's coding agent for editing code and running commands",
     opencode:
@@ -228,9 +235,11 @@ const jaJP: EngineStoreCopy = {
     version ? `v${version} に戻す` : "戻せるバージョンなし",
   sectionTitle: "実行エンジン",
   sectionHint:
-    "Codex、OpenCode、CodeBuddy、Gemini CLI は個別に更新・ロールバックできます。検証済みリリースの適用後、モデル一覧を自動更新します。",
+    "Codex、OpenCode、CodeBuddy、Antigravity CLI、DeepSeek Harness、Gemini CLI は個別に更新・ロールバックできます。検証済みリリースの適用後、モデル一覧を自動更新します。",
   descriptions: {
     codebuddy: "Tencent 公式 CLI · HY4 と公式モデル一覧",
+    antigravity: "Google 公式 Antigravity CLI (agy) · Gemini 4 / 3.8 モデル対応",
+    dsh: "DeepSeek 公式 Harness CLI (dsh) · ACP カーネルと DeepSeek モデル",
     gemini: "Google 公式 Gemini CLI · Gemini 2.5 モデルと Google 認証",
     codex:
       "コードの編集やコマンド実行が得意な OpenAI のコーディングエージェント",
@@ -302,9 +311,11 @@ const koKR: EngineStoreCopy = {
     version ? `v${version}로 되돌리기` : "이전 버전 없음",
   sectionTitle: "실행 엔진",
   sectionHint:
-    "Codex, OpenCode, CodeBuddy, Gemini CLI를 독립적으로 업데이트하거나 되돌릴 수 있습니다. 검증이 끝나면 모델 목록을 자동으로 새로고침합니다.",
+    "Codex, OpenCode, CodeBuddy, Antigravity CLI, DeepSeek Harness, Gemini CLI를 독립적으로 업데이트하거나 되돌릴 수 있습니다. 검증이 끝나면 모델 목록을 자동으로 새로고침합니다.",
   descriptions: {
     codebuddy: "Tencent 공식 CLI · HY4 및 공식 모델 목록",
+    antigravity: "Google 공식 Antigravity CLI (agy) · Gemini 4 / 3.8 모델 및 추론 강도",
+    dsh: "DeepSeek 공식 Harness CLI (dsh) · ACP 커널 및 DeepSeek V4 / V3.2",
     gemini: "Google 공식 Gemini CLI · Gemini 2.5 모델 및 Google 인증",
     codex: "코드 수정과 명령 실행에 강한 OpenAI의 코딩 에이전트",
     opencode:

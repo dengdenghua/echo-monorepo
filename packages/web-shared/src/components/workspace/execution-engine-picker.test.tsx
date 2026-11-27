@@ -265,7 +265,41 @@ it("explains a missing CodeBuddy CLI without starting an unrelated download", as
   expect(apiPost).not.toHaveBeenCalled();
 });
 
-it("selects DeepSeek DSH and renders its historical badge", async () => {
+it("selects a local Antigravity CLI engine and preserves its history badge", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const { rerender } = renderWithProviders(
+    <ExecutionEnginePicker
+      value="auto"
+      codexAvailable
+      antigravityAvailable
+      onChange={onChange}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /Execution engine:/ }));
+  await user.click(screen.getByRole("menuitem", { name: /Antigravity CLI/ }));
+  expect(onChange).toHaveBeenCalledWith("antigravity");
+
+  rerender(
+    <ExecutionEnginePicker
+      value="antigravity"
+      codexAvailable
+      antigravityAvailable
+      onChange={onChange}
+    />,
+  );
+  const trigger = screen.getByRole("button", {
+    name: "Execution engine: Antigravity CLI",
+  });
+  expect(
+    trigger.querySelector('[data-testid="antigravity-logo"]'),
+  ).toBeInTheDocument();
+
+  renderWithProviders(<ExecutionEngineBadge engine="antigravity" />);
+  expect(screen.getByTitle("Executed by Antigravity CLI")).toBeVisible();
+});
+
+it("selects a local DeepSeek Harness (DSH) engine and preserves its history badge", async () => {
   const user = userEvent.setup();
   const onChange = vi.fn();
   const { rerender } = renderWithProviders(
@@ -277,11 +311,26 @@ it("selects DeepSeek DSH and renders its historical badge", async () => {
     />,
   );
   await user.click(screen.getByRole("button", { name: /Execution engine:/ }));
-  await user.click(screen.getByRole("menuitem", { name: /DeepSeek DSH/ }));
+  await user.click(
+    screen.getByRole("menuitem", { name: /DeepSeek Harness \(DSH\)/ }),
+  );
   expect(onChange).toHaveBeenCalledWith("dsh");
-  rerender(<ExecutionEngineBadge engine="dsh" />);
-  expect(screen.getByTitle("Executed by DeepSeek DSH")).toBeVisible();
-  expect(screen.getByTestId("dsh-logo")).toBeInTheDocument();
+
+  rerender(
+    <ExecutionEnginePicker
+      value="dsh"
+      codexAvailable
+      dshAvailable
+      onChange={onChange}
+    />,
+  );
+  const trigger = screen.getByRole("button", {
+    name: "Execution engine: DeepSeek Harness (DSH)",
+  });
+  expect(trigger.querySelector('[data-testid="dsh-logo"]')).toBeInTheDocument();
+
+  renderWithProviders(<ExecutionEngineBadge engine="dsh" />);
+  expect(screen.getByTitle("Executed by DeepSeek Harness")).toBeVisible();
 });
 
 it("flags unavailable DSH CLI without triggering an install action", async () => {
@@ -296,11 +345,13 @@ it("flags unavailable DSH CLI without triggering an install action", async () =>
     />,
   );
   expect(
-    screen.getByRole("button", { name: /DeepSeek DSH.*unavailable/i }),
+    screen.getByRole("button", { name: /DeepSeek Harness \(DSH\).*unavailable/i }),
   ).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /DeepSeek DSH/ }));
+  await user.click(
+    screen.getByRole("button", { name: /DeepSeek Harness \(DSH\)/ }),
+  );
   expect(
-    screen.getByRole("menuitem", { name: /DeepSeek DSH/ }),
+    screen.getByRole("menuitem", { name: /DeepSeek Harness \(DSH\)/ }),
   ).toHaveAttribute("aria-disabled", "true");
   expect(apiPost).not.toHaveBeenCalled();
 });
@@ -322,4 +373,43 @@ it("selects Google Gemini and renders its historical badge", async () => {
   rerender(<ExecutionEngineBadge engine="gemini" />);
   expect(screen.getByTitle("Executed by Google Gemini")).toBeVisible();
   expect(screen.getByTestId("gemini-logo")).toBeInTheDocument();
+});
+
+it("shows an update hint inside the engine menu when a ready engine has a newer official release", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiGet).mockResolvedValue({
+    engines: [
+      {
+        id: "codex",
+        name: "Codex",
+        version: "0.162.0",
+        license: "Apache-2.0",
+        homepage: "https://github.com/openai/codex",
+        supported: true,
+        download_size: 165_147_932,
+        state: "ready",
+        source: "installed",
+        installed_version: "0.162.0",
+        detected_version: "0.162.0",
+        latest_version: "0.165.0",
+        installed_size: null,
+        update_available: true,
+        can_uninstall: true,
+        job: null,
+      },
+    ],
+  });
+  renderWithProviders(
+    <ExecutionEnginePicker
+      value="codex"
+      codexAvailable
+      onChange={vi.fn()}
+    />,
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Execution engine: Codex" }),
+  );
+  expect(
+    await screen.findByText(/Update v0\.165\.0 available in HUB Execution Engines/),
+  ).toBeVisible();
 });

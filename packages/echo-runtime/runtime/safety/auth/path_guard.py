@@ -140,16 +140,21 @@ def check_path(
     if not p_in:
         return PathVerdict(False, p_in, reason="empty_path")
 
-    if sys.platform == "win32" and _has_dos_device(p_in):
+    ads_reason = windows_ntfs_ads_violation(p_in)
+    if ads_reason:
+        return PathVerdict(False, p_in, reason=ads_reason)
+
+    if (sys.platform == "win32" or os.name == "nt") and _has_dos_device(p_in):
         return PathVerdict(False, p_in, reason="dos_device_name")
 
+    p_clean = normalize_windows_path_str(p_in)
     try:
-        if sandbox_dir is not None and not Path(p_in).is_absolute():
-            base = Path(sandbox_dir).resolve()
-            normalized = normalize_scoped_relative_path(p_in, base)
-            resolved = (base / normalized).resolve()
+        if sandbox_dir is not None and not Path(p_clean).is_absolute():
+            base = resolve_canonical_path(sandbox_dir)
+            normalized = normalize_scoped_relative_path(p_clean, base)
+            resolved = resolve_canonical_path(base / normalized)
         else:
-            resolved = Path(p_in).resolve()
+            resolved = resolve_canonical_path(p_clean)
     except (OSError, RuntimeError) as e:
         return PathVerdict(False, p_in, reason=f"resolve_error: {e}")
 
@@ -157,7 +162,7 @@ def check_path(
 
     if sandbox_dir is not None:
         try:
-            base = Path(sandbox_dir).resolve()
+            base = resolve_canonical_path(sandbox_dir)
             resolved.relative_to(base)
         except ValueError:
             return PathVerdict(
@@ -239,11 +244,11 @@ def is_safe_path(
 
 
 def _has_dos_device(path_str: str) -> bool:
-    normalized = path_str.replace("\\", "/").lower()
+    normalized = normalize_windows_path_str(path_str).replace("\\", "/").lower()
     for part in normalized.split("/"):
         if not part:
             continue
-        stem = part.split(".")[0]  # con.txt → con
+        stem = part.split(":", 1)[0].split(".", 1)[0].strip()  # con.txt / con::$data → con
         if stem in _DOS_DEVICE_NAMES:
             return True
     return False
@@ -279,7 +284,7 @@ def _check_sensitive(resolved: Path, original: str = "") -> str:
                 return f"sensitive_abs_path: {pref}"
 
     try:
-        home = Path(os.path.expanduser("~")).resolve()
+        home = resolve_canonical_path(os.path.expanduser("~"))
     except (OSError, RuntimeError):
         home = None
 

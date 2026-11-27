@@ -15,9 +15,16 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { swallow } from "@/core/utils/log";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiFetch,
+  apiGet,
+  EchoAPIError,
+  failureDetail,
+} from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
+import { modelSettingsPageCopy } from "@/core/i18n/locales/model-settings";
+
+import { AdvancedDisclosure } from "./advanced-disclosure";
 
 import {
   parseHeadersText,
@@ -57,12 +64,15 @@ export function EditModelForm({
   modelName,
   onCancel,
   onSaved,
+  embedded = false,
 }: {
   modelName: string;
   onCancel: () => void;
   onSaved: () => void;
+  embedded?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const pageCopy = modelSettingsPageCopy(locale);
   const [displayName, setDisplayName] = useState("");
   // Open-ended list of upstream model ids this entry can dispatch
   // to. Index 0 is the picker default, index -1 is the strongest
@@ -89,7 +99,7 @@ export function EditModelForm({
   const [millionContext, setMillionContext] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [headersText, setHeadersText] = useState("");
-  const [showHeaders, setShowHeaders] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   // Provider is derived from the Base URL — no manual entry. Anthropic
   // base URLs need their own protocol; everything else speaks
@@ -118,12 +128,12 @@ export function EditModelForm({
       try {
         // Backend doesn't return api_key (stays on server). List
         // endpoint gives us everything else; we look up this model id.
-        const res = await fetch(
-          `${getBackendBaseURL()}/api/config/custom-models`,
-          { headers: authHeaders() },
-        );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const list: EditableCustomModel[] = (await res.json()).models;
+        const data = (await apiGet("/api/config/custom-models", {
+          errorMessage: (f) => `HTTP ${f.status}`,
+        })) as { models?: EditableCustomModel[] };
+        const list: EditableCustomModel[] = Array.isArray(data.models)
+          ? data.models
+          : [];
         const d: EditableCustomModel =
           list.find((m) => m.id === modelName) ?? {};
         if (cancelled) return;
@@ -132,7 +142,8 @@ export function EditModelForm({
         const normalised = rawModels
           .map((m) => (typeof m === "string" ? m.trim() : ""))
           .filter((m) => m.length > 0);
-        setModels(normalised.length > 0 ? normalised : [""]);
+        const nextModels = normalised.length > 0 ? normalised : [""];
+        setModels(nextModels);
         setBaseUrl(d.base_url || "");
         setThinking(!!d.supports_thinking);
         setDefaultReasoningEffort(d.default_reasoning_effort ?? undefined);
@@ -145,7 +156,7 @@ export function EditModelForm({
             Number(d.context_window || 0) >= 1_000_000,
         );
         setHeadersText("");
-        setShowHeaders(false);
+        setAdvancedOpen(nextModels.length > 1);
         setApiKeyPlaceholder(
           d.has_api_key
             ? `••• · ${t.settings.model.keepApiKeyHint}`
@@ -231,19 +242,16 @@ export function EditModelForm({
     body.default_headers = parseHeadersText(headersText);
 
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models/${encodeURIComponent(modelName)}`,
-        {
-          method: "PUT",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify(body),
+      await apiFetch("put", "/api/config/custom-models/{model_id}", {
+        path: { model_id: modelName },
+        body,
+        errorMessage: (f) => {
+          const detail = failureDetail(f);
+          return typeof detail === "string" && detail
+            ? detail
+            : t.settings.model.updateFailed;
         },
-      );
-      if (!res.ok) {
-        const data = await res.json();
-        setError(data.detail || t.settings.model.updateFailed);
-        return;
-      }
+      });
       toast.success(t.settings.model.saveSuccess);
       onSaved();
     } catch (e: unknown) {
@@ -277,30 +285,41 @@ export function EditModelForm({
     const firstModel =
       models.map((m) => m.trim()).find((m) => m.length > 0) || modelName;
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models/test`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
-            id: modelName,
-            base_url: baseUrl,
-            api_key: apiKey || undefined,
-            model: firstModel,
-            provider: baseUrl.includes("anthropic.com")
-              ? "anthropic"
-              : undefined,
-            default_headers: parseHeadersText(headersText),
-          }),
-          // Test runs a text ping + a vision canary; give both probes
-          // room even on slow reasoning models.
-          signal: AbortSignal.timeout(20000),
+      const res = await apiFetch("post", "/api/config/custom-models/test", {
+        body: {
+          id: modelName,
+          base_url: baseUrl,
+          api_key: apiKey || undefined,
+          model: firstModel,
+          provider: baseUrl.includes("anthropic.com")
+            ? "anthropic"
+            : undefined,
+          default_headers: parseHeadersText(headersText),
         },
-      );
+        // Test runs a text ping + a vision canary; give both probes
+        // room even on slow reasoning models.
+        signal: AbortSignal.timeout(20000),
+        errorMessage: (f) => {
+          const payload = f.payload;
+          const errMsg =
+            payload &&
+            typeof payload === "object" &&
+            "error" in payload &&
+            typeof (payload as { error?: unknown }).error === "string"
+              ? (payload as { error: string }).error
+              : "";
+          return errMsg || `HTTP ${f.status}`;
+        },
+      });
       const latency = Math.round(performance.now() - started);
       setTestLatency(latency);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        supports_vision?: boolean;
+        message?: string;
+      };
+      if (!data.ok) {
         const msg = data.error || `HTTP ${res.status}`;
         setTestStatus("fail");
         setTestMessage(msg);
@@ -330,6 +349,9 @@ export function EditModelForm({
         return null;
       }
     } catch (e: unknown) {
+      if (e instanceof EchoAPIError) {
+        setTestLatency(Math.round(performance.now() - started));
+      }
       const msg =
         e instanceof Error ? e.message : t.settings.model.networkError;
       setTestStatus("fail");
@@ -338,11 +360,20 @@ export function EditModelForm({
     }
   };
 
+  const extraModels = models.slice(1);
+
   return (
-    <div className="rounded-lg border border-border p-4 space-y-3">
-      <div className="text-sm font-medium">
-        {t.settings.model.editModelTitle(modelName)}
-      </div>
+    <div
+      className={cn(
+        "space-y-4",
+        !embedded && "rounded-lg border border-border p-4",
+      )}
+    >
+      {!embedded ? (
+        <div className="text-sm font-medium">
+          {t.settings.model.editModelTitle(modelName)}
+        </div>
+      ) : null}
       {loading ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2Icon className="size-3.5 animate-spin" />
@@ -351,12 +382,20 @@ export function EditModelForm({
       ) : (
         <>
           <div>
-            <label
-              htmlFor="edit-model-display-name"
-              className="text-xs text-muted-foreground"
-            >
-              {t.settings.model.displayName}
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="edit-model-display-name"
+                className="text-sm font-medium"
+              >
+                {t.settings.model.displayName}
+              </label>
+              <span
+                className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+                title={t.settings.model.providerAutoHint}
+              >
+                {detectedProvider}
+              </span>
+            </div>
             <Input
               id="edit-model-display-name"
               name="echo-edit-model-display-name"
@@ -370,212 +409,226 @@ export function EditModelForm({
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-muted-foreground">
-                {t.settings.model.providerLabel}
-              </label>
-              <div className="flex h-9 items-center rounded-md border border-input bg-muted/40 px-3 text-sm">
-                <span className="font-mono">{detectedProvider}</span>
-                <span className="ml-2 text-xs text-muted-foreground">
-                  {t.settings.model.providerAutoHint}
-                </span>
-              </div>
-            </div>
-            <div>
-              <label
-                htmlFor="edit-model-api-key"
-                className="text-xs text-muted-foreground"
+
+          <div>
+            <label
+              htmlFor="edit-model-api-key"
+              className="text-sm font-medium"
+            >
+              {t.settings.model.keepApiKeyHint}
+            </label>
+            <div className="relative mt-1">
+              <Input
+                id="edit-model-api-key"
+                name="echo-edit-model-api-key"
+                className="pr-10"
+                type={showKey ? "text" : "password"}
+                autoComplete="new-password"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-form-type="other"
+                spellCheck={false}
+                placeholder={apiKeyPlaceholder}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+              <button
+                type="button"
+                aria-label={
+                  showKey
+                    ? t.settings.model.hideApiKey
+                    : t.settings.model.showApiKey
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                onClick={() => setShowKey(!showKey)}
               >
-                {t.settings.model.keepApiKeyHint}
-              </label>
-              <div className="relative">
-                <Input
-                  id="edit-model-api-key"
-                  name="echo-edit-model-api-key"
-                  className="pr-10"
-                  type={showKey ? "text" : "password"}
-                  autoComplete="new-password"
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  data-form-type="other"
-                  spellCheck={false}
-                  placeholder={apiKeyPlaceholder}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-                <button
-                  type="button"
-                  aria-label={
-                    showKey
-                      ? t.settings.model.hideApiKey
-                      : t.settings.model.showApiKey
-                  }
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  onClick={() => setShowKey(!showKey)}
-                >
-                  {showKey ? (
-                    <EyeOffIcon className="size-4" />
-                  ) : (
-                    <EyeIcon className="size-4" />
-                  )}
-                </button>
-              </div>
+                {showKey ? (
+                  <EyeOffIcon className="size-4" />
+                ) : (
+                  <EyeIcon className="size-4" />
+                )}
+              </button>
             </div>
           </div>
+
           <div>
-            <label className="text-xs text-muted-foreground">
-              {t.settings.model.baseUrlLabel}
+            <label
+              htmlFor="edit-model-primary-id"
+              className="text-sm font-medium"
+            >
+              {pageCopy.primaryModelLabel}
             </label>
             <Input
-              placeholder={t.settings.model.baseUrlPlaceholder}
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              id="edit-model-primary-id"
+              aria-label={`${t.settings.model.modelList.label} 1`}
+              className="mt-1 font-mono text-xs"
+              placeholder={t.settings.model.modelList.label}
+              value={models[0] ?? ""}
+              onChange={(e) => handleModelChange(0, e.target.value)}
+              disabled={loading}
             />
           </div>
 
-          <div>
-            <div className="mb-1.5 flex items-baseline justify-between">
-              <label className="text-xs text-muted-foreground">
-                {t.settings.model.modelList.label}
-              </label>
-              <span className="text-xs text-muted-foreground">
-                {t.settings.model.modelList.hint}
-              </span>
-            </div>
-            <ul className="space-y-1.5">
-              {models.map((id, idx) => (
-                <li
-                  key={`edit-model-${idx}`}
-                  className="flex items-center gap-1.5"
+          <AdvancedDisclosure
+            title={pageCopy.formAdvancedTitle}
+            description={pageCopy.formAdvancedSubtitle}
+            open={advancedOpen}
+            onOpenChange={setAdvancedOpen}
+          >
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="edit-model-base-url"
+                  className="text-sm font-medium"
                 >
-                  <span
-                    className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums"
-                    title={
-                      idx === 0
-                        ? t.settings.model.modelList.label
-                        : idx === models.length - 1
-                          ? t.settings.model.modelList.label
-                          : ""
-                    }
-                  >
-                    {idx === 0 ? "★" : idx === models.length - 1 ? "▴" : "·"}
-                  </span>
-                  <Input
-                    className="flex-1 font-mono text-xs"
-                    placeholder={t.settings.model.modelList.label}
-                    value={id}
-                    onChange={(e) => handleModelChange(idx, e.target.value)}
-                    disabled={loading}
-                  />
-                  <button
-                    type="button"
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-default text-muted-foreground transition-colors",
-                      "hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive",
-                      "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-border-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground",
-                    )}
-                    onClick={() => handleModelRemove(idx)}
-                    disabled={loading || models.length <= 1}
-                    title={t.settings.model.modelList.removeTooltip}
-                    aria-label={t.settings.model.modelList.removeTooltip}
-                  >
-                    <XCircleIcon className="size-4" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-2 w-full border-dashed"
-              onClick={handleModelAdd}
-              disabled={loading}
-            >
-              <PlusIcon className="mr-1 h-3 w-3" />{" "}
-              {t.settings.model.modelList.addButton}
-            </Button>
-          </div>
+                  {t.settings.model.baseUrlLabel}
+                </label>
+                <Input
+                  id="edit-model-base-url"
+                  className="mt-1"
+                  placeholder={t.settings.model.baseUrlPlaceholder}
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                />
+              </div>
 
-          <div className="rounded-lg border border-border-default bg-muted/20">
-            <button
-              type="button"
-              aria-expanded={showHeaders}
-              onClick={() => setShowHeaders((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium hover:bg-muted/40"
-            >
-              <span>
-                {t.settings.model.extraHeadersTitle}
-                {(() => {
-                  const n = Object.keys(parseHeadersText(headersText)).length;
-                  return n > 0 ? ` (${n})` : "";
-                })()}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {showHeaders ? "▾" : "▸"}
-              </span>
-            </button>
-            {showHeaders && (
-              <div className="space-y-2 border-t border-border-default px-3 py-3">
+              <div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm font-medium">
+                    {pageCopy.extraModelsTitle}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {pageCopy.extraModelsHint}
+                  </span>
+                </div>
+                {extraModels.length > 0 ? (
+                  <ul className="mt-2 space-y-1.5">
+                    {extraModels.map((id, offset) => {
+                      const idx = offset + 1;
+                      return (
+                        <li
+                          key={`edit-model-${idx}`}
+                          className="flex items-center gap-1.5"
+                        >
+                          <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                            {idx === models.length - 1 ? "▴" : "·"}
+                          </span>
+                          <Input
+                            aria-label={`${t.settings.model.modelList.label} ${idx + 1}`}
+                            className="flex-1 font-mono text-xs"
+                            placeholder={t.settings.model.modelList.label}
+                            value={id}
+                            onChange={(e) =>
+                              handleModelChange(idx, e.target.value)
+                            }
+                            disabled={loading}
+                          />
+                          <button
+                            type="button"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-default text-muted-foreground transition-colors hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40"
+                            onClick={() => handleModelRemove(idx)}
+                            disabled={loading || models.length <= 1}
+                            title={t.settings.model.modelList.removeTooltip}
+                            aria-label={
+                              t.settings.model.modelList.removeTooltip
+                            }
+                          >
+                            <XCircleIcon className="size-4" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 w-full border-dashed"
+                  onClick={handleModelAdd}
+                  disabled={loading}
+                >
+                  <PlusIcon className="mr-1 h-3 w-3" />{" "}
+                  {t.settings.model.modelList.addButton}
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    aria-label={t.settings.model.thinkingLabel}
+                    checked={thinking}
+                    onCheckedChange={setThinking}
+                  />{" "}
+                  <span className="text-sm">
+                    {t.settings.model.thinkingLabel}
+                  </span>
+                </div>
+                <div className="flex flex-col items-start gap-1">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      aria-label={t.settings.model.visionLabel}
+                      checked={vision}
+                      onCheckedChange={setVision}
+                      disabled={visionLocked}
+                    />{" "}
+                    <span className="text-sm">
+                      {t.settings.model.visionLabel}
+                    </span>
+                  </div>
+                  {visionLocked && (
+                    <span
+                      className="text-xs leading-tight text-muted-foreground"
+                      role="status"
+                    >
+                      {t.settings.model.visionNotSupported}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    aria-label={t.settings.model.millionContextLabel}
+                    checked={millionContext}
+                    onCheckedChange={setMillionContext}
+                  />{" "}
+                  <span className="text-sm">
+                    {t.settings.model.millionContextLabel}
+                  </span>
+                </div>
+              </div>
+
+              <DefaultEffortSelect
+                value={defaultReasoningEffort}
+                reasoningEfforts={reasoningEfforts}
+                onChange={setDefaultReasoningEffort}
+              />
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-model-extra-headers"
+                  className="text-sm font-medium"
+                >
+                  {t.settings.model.extraHeadersTitle}
+                </label>
                 <textarea
+                  id="edit-model-extra-headers"
                   value={headersText}
                   onChange={(e) => setHeadersText(e.target.value)}
                   placeholder={t.settings.model.extraHeadersPlaceholder}
                   spellCheck={false}
-                  rows={3}
+                  rows={2}
                   className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 />
                 <p className="text-xs text-muted-foreground">
                   {t.settings.model.extraHeadersHint}
                 </p>
               </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div className="flex items-center gap-2 pt-5">
-              <Switch checked={thinking} onCheckedChange={setThinking} />{" "}
-              <span className="text-xs">{t.settings.model.thinkingLabel}</span>
             </div>
-            <div className="flex flex-col items-start gap-1 pt-5">
-              <div className="flex items-center gap-2">
-                <Switch
-                  checked={vision}
-                  onCheckedChange={setVision}
-                  disabled={visionLocked}
-                />{" "}
-                <span className="text-xs">{t.settings.model.visionLabel}</span>
-              </div>
-              {visionLocked && (
-                <span
-                  className="text-xs leading-tight text-muted-foreground"
-                  role="status"
-                >
-                  {t.settings.model.visionNotSupported}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 pt-5">
-              <Switch
-                checked={millionContext}
-                onCheckedChange={setMillionContext}
-              />{" "}
-              <span className="text-xs">
-                {t.settings.model.millionContextLabel}
-              </span>
-            </div>
-          </div>
-
-          <DefaultEffortSelect
-            value={defaultReasoningEffort}
-            reasoningEfforts={reasoningEfforts}
-            onChange={setDefaultReasoningEffort}
-          />
+          </AdvancedDisclosure>
 
           {/* Test status + buttons */}
-          <div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
-            <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-col gap-3 rounded-lg border border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               {testStatus === "idle" && (
                 <>
                   <div className="h-2.5 w-2.5 rounded-lg bg-muted-foreground/40" />
@@ -611,6 +664,7 @@ export function EditModelForm({
             </div>
             <div className="flex gap-2">
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={handleTest}

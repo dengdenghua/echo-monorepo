@@ -496,14 +496,27 @@ async function runNativeWindowAction(action, windowId, options = {}) {
 
 function registerNativeWindowsIpc(ipcMain, options = {}) {
   const runtime = () => ({ ...options, nativeShell: options.nativeShell });
-  ipcMain.handle("windows:getCapabilities", async () =>
-    getNativeWindowCapabilities(runtime()),
-  );
-  ipcMain.handle("windows:list", async () => listNativeWindows(runtime()));
+  const guard = (event, channel) => {
+    if (
+      typeof options.isTrustedSender === "function" &&
+      !options.isTrustedSender(event)
+    ) {
+      throw new Error(`[echo] IPC ${channel} rejected: untrusted sender`);
+    }
+  };
+  ipcMain.handle("windows:getCapabilities", async (event) => {
+    guard(event, "windows:getCapabilities");
+    return getNativeWindowCapabilities(runtime());
+  });
+  ipcMain.handle("windows:list", async (event) => {
+    guard(event, "windows:list");
+    return listNativeWindows(runtime());
+  });
   for (const action of ["focus", "minimize", "close"]) {
-    ipcMain.handle(`windows:${action}`, async (_event, windowId) =>
-      runNativeWindowAction(action, windowId, runtime()),
-    );
+    ipcMain.handle(`windows:${action}`, async (event, windowId) => {
+      guard(event, `windows:${action}`);
+      return runNativeWindowAction(action, windowId, runtime());
+    });
   }
 }
 

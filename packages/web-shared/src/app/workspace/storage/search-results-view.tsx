@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { FileSearchIcon, MessageSquarePlusIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import type { NASManifest, NASSearchHit } from "@/core/storage/api";
 import { basename } from "@/lib/path-utils";
 import { cn } from "@/lib/utils";
@@ -30,13 +33,24 @@ export function SearchResultsView({
   libraryLabel: string;
   onBack: () => void;
 }) {
+  const { locale } = useI18n();
+  const wsCopy = knowledgeWorkspaceCopy(locale).storage;
+  const navigate = useNavigate();
   const hasHits = hits.length > 0;
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   useEffect(() => setSelectedPaths(new Set()), [hits]);
+  const allSelected = hits.length > 0 && selectedPaths.size === hits.length;
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedPaths(new Set());
+    } else {
+      setSelectedPaths(new Set(hits.map((hit) => hit.path)));
+    }
+  };
   const quoteSelected = () => {
     const selectedHits = hits.filter((hit) => selectedPaths.has(hit.path));
     if (selectedHits.length === 0) return;
-    window.location.hash = "/workspace/realtime/echo-assistant?agent=echo";
+    void navigate("/workspace/realtime/echo-assistant?agent=echo");
     window.setTimeout(() => {
       selectedHits.forEach((hit) => {
         window.dispatchEvent(
@@ -79,6 +93,16 @@ export function SearchResultsView({
             isSearching={isSearching}
             manifest={manifest}
           />
+          {hits.length > 1 ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 shrink-0 rounded-lg px-3"
+              onClick={toggleSelectAll}
+            >
+              {allSelected ? wsCopy.clearSelection : wsCopy.selectAll}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             className="h-9 shrink-0 rounded-lg bg-primary px-3 text-primary-foreground hover:bg-primary/90"
@@ -162,10 +186,11 @@ export function SearchResultsView({
                 size="sm"
                 variant="secondary"
                 className="rounded-lg bg-muted"
-                onClick={() => {
-                  window.location.hash =
-                    "/workspace/storage?surface=company&library=sources";
-                }}
+                onClick={() =>
+                  void navigate(
+                    "/workspace/storage?surface=company&library=sources",
+                  )
+                }
               >
                 查看授权目录
               </Button>

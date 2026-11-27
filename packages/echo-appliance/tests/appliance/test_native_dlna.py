@@ -243,7 +243,10 @@ def test_service_start_preflight_revalidates_live_mount_and_firewall(managed, mo
 
 
 def test_service_unit_hides_all_nas_roots_and_has_no_write_capability() -> None:
-    text = Path("deploy/media/echo-dlna.service").read_text(encoding="utf-8")
+    unit_path = Path("deploy/media/echo-dlna.service")
+    if not unit_path.exists():
+        unit_path = Path(__file__).resolve().parents[2] / "deploy" / "media" / "echo-dlna.service"
+    text = unit_path.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert "User=minidlna" in text
     assert "SupplementaryGroups=users" in text
     assert "CapabilityBoundingSet=\n" in text

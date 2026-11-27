@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { SquareCopy } from "@/core/i18n/locales/square";
 
+import { isPostSaved } from "./square-data";
 import { fetchSquareUser } from "./square-host";
 import { SquareAvatar, SquarePostCard } from "./square-post-card";
 import { SquareEmpty, SquareLoading, SquareOffline } from "./square-states";
@@ -24,6 +25,8 @@ export function SquareProfile({
   fallbackName,
   copy,
   locale,
+  savedPosts = [],
+  onToggleSave,
   onBack,
   onOpenPost,
 }: {
@@ -31,6 +34,8 @@ export function SquareProfile({
   fallbackName: string;
   copy: SquareCopy;
   locale: string;
+  savedPosts?: readonly SquarePost[];
+  onToggleSave?: (post: SquarePost) => void;
   onBack: () => void;
   onOpenPost: (post: SquarePost) => void;
 }) {
@@ -121,7 +126,9 @@ export function SquareProfile({
                 post={post}
                 copy={copy}
                 locale={locale}
+                saved={isPostSaved(savedPosts, post.id)}
                 onOpen={onOpenPost}
+                onToggleSave={onToggleSave}
               />
             ))}
           </div>

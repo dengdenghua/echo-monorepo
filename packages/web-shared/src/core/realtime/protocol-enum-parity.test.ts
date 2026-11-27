@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../../",
+  "../../../../../",
 );
 const REPO_PYTHON = resolve(
   REPO_ROOT,

@@ -111,9 +111,19 @@ def _register_system(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
         import json as _json
         from pathlib import Path as _Path
 
-        from runtime.execution.agents.loader import default_agents_root
+        from runtime.platform.process.paths import app_paths
 
-        data_dir = _Path(default_agents_root()).parent / "data"
+        data_dir = app_paths().data_dir
+        try:
+            from runtime.safety.recovery.scheduler import get_scheduler
+
+            configured_out = getattr(getattr(get_scheduler(), "_config", None), "output_dir", None)
+            if configured_out:
+                candidate_dir = _Path(configured_out)
+                if candidate_dir.is_absolute():
+                    data_dir = candidate_dir
+        except Exception:  # noqa: BLE001 — fallback to app_paths().data_dir
+            pass
         files = {
             "learned_rules": "learned_rules.json",
             "learned_memories": "learned_memories.json",
@@ -132,6 +142,16 @@ def _register_system(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
             else:
                 out[key] = None
         return out
+
+    @router.post("/api/regeneration/tick")
+    def trigger_regeneration_tick(request: Request) -> dict[str, Any]:
+        _require_admin(request)
+        try:
+            from runtime.safety.recovery.scheduler import get_scheduler
+        except (ImportError, AttributeError) as exc:
+            raise HTTPException(503, f"regeneration scheduler unavailable: {exc}") from None
+        result = get_scheduler().run_tick_now()
+        return {"ok": True, **result}
 
     @router.get("/api/settings/capabilities")
     def get_capabilities(request: Request) -> CapabilitiesWire:

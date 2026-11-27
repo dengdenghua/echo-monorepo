@@ -1,30 +1,25 @@
-import { calculateAbilityScores } from "@/components/workspace/evolution-dashboard/ability-radar-chart";
-import { transformToSkills } from "@/components/workspace/evolution-dashboard/game-data-transformer";
-import type { TimelineEvent } from "@/components/workspace/evolution-dashboard/growth-timeline";
+import type { RadarDataPoint } from "@/components/workspace/evolution-dashboard/ability-radar-chart";
+import type { AgentSocialMetrics } from "@/core/agents/social-api";
 import type { AgentWorldAgent } from "@/core/agents/types";
-import type {
-  EvolutionOverview,
-  EvolutionStory,
-  EvolutionStoryChange,
-  SkillPerformance,
-} from "@/core/evolution/api";
+import type { FitnessReport } from "@/core/evolution/api";
+import type { AgentSocialCopy } from "@/core/i18n/locales/agent-social";
 import type { Translations } from "@/core/i18n/locales/types";
 
 export type EditableAgentConfig = {
   description: string;
   model: string;
   soul: string;
-  arms: string[];
-  extraAffinity: string;
-  privateSkills: string;
 };
 
 export function makeCodeName(agent: AgentWorldAgent): string {
-  return agent.name
-    .split(/[-_\s]+/)
-    .filter(Boolean)
-    .map((part) => part.slice(0, 3).toUpperCase())
-    .join("-");
+  const explicit = agent.character_profile?.codename?.trim();
+  if (explicit) return explicit;
+  const parts = agent.name.split(/[-_\s]+/).filter(Boolean);
+  const first = parts[0];
+  if (parts.length === 1 && first && first.length <= 10) {
+    return first.toUpperCase();
+  }
+  return parts.map((part) => part.slice(0, 4).toUpperCase()).join("-");
 }
 
 export function makeUid(agent: AgentWorldAgent): string {
@@ -32,7 +27,12 @@ export function makeUid(agent: AgentWorldAgent): string {
     (sum, char) => sum + char.charCodeAt(0),
     0,
   );
-  return `${makeCodeName(agent).slice(0, 3) || "AGT"}-${String(seed % 90_000).padStart(5, "0")}`;
+  const prefix =
+    agent.name
+      .replace(/[^A-Za-z0-9]/g, "")
+      .slice(0, 3)
+      .toUpperCase() || "AGT";
+  return `${prefix}-${String(seed % 90_000).padStart(5, "0")}`;
 }
 
 export function parseList(value: string): string[] {
@@ -65,6 +65,9 @@ export type AgentCharacterProfile = {
   temperament: string;
   currentState: string;
   visualKeywords: string[];
+  likes: string[];
+  quirks: string[];
+  interaction: string[];
   prompt: string;
 };
 
@@ -286,6 +289,9 @@ export function buildCharacterProfile(
         "",
       currentState: custom.current_state?.[0] ?? "",
       visualKeywords,
+      likes: custom.likes ?? [],
+      quirks: custom.quirks ?? [],
+      interaction: custom.interaction ?? [],
       prompt: [
         `character name: ${agent.display_name}`,
         custom.gender ? `gender: ${custom.gender}` : "",
@@ -384,6 +390,9 @@ export function buildCharacterProfile(
     temperament,
     currentState: "",
     visualKeywords,
+    likes: [],
+    quirks: [],
+    interaction: [],
     prompt,
   };
 }
@@ -404,46 +413,113 @@ function descriptionOrFallback(description: string, fallback: string): string {
   return trimmed;
 }
 
-/** View model for the growth, radar and skill-tree tabs of the profile. */
-export function buildEvolutionTabData(
-  evolutionData: EvolutionOverview | null,
-  skillPerformances: SkillPerformance[] | null,
-  evolutionStory: EvolutionStory | null,
-) {
-  if (!evolutionData || !skillPerformances) return null;
+export function calculatePerAgentLevel(
+  metrics: AgentSocialMetrics | null | undefined,
+): number {
+  if (!metrics) return 1;
+  const points =
+    metrics.turns_total * 2 +
+    metrics.journal_count * 3 +
+    metrics.moments_count * 2 +
+    metrics.sessions_count;
+  return 1 + Math.floor(points / 6);
+}
 
-  const skills = transformToSkills(skillPerformances);
-  const abilityScores = calculateAbilityScores(
-    evolutionData,
-    skillPerformances,
-    "general",
+export function buildPerAgentRadarScores(
+  metrics: AgentSocialMetrics | null | undefined,
+  fitness: FitnessReport | null | undefined,
+  copy: AgentSocialCopy,
+): RadarDataPoint[] {
+  const safe = metrics ?? {
+    followers_count: 0,
+    moments_count: 0,
+    journal_count: 0,
+    diary_count: 0,
+    equipped_skills_count: 0,
+    sessions_count: 0,
+    turns_total: 0,
+    success_rate: null,
+    avg_rounds: 0,
+  };
+  const reliability =
+    safe.success_rate !== null
+      ? Math.round(safe.success_rate * 100)
+      : fitness?.l1?.success_rate !== undefined
+        ? Math.round(fitness.l1.success_rate * 100)
+        : 0;
+  const execution =
+    fitness?.combined !== undefined
+      ? Math.min(100, Math.round(fitness.combined * 100))
+      : Math.min(100, safe.turns_total * 5);
+  const skillBreadth =
+    safe.equipped_skills_count > 0
+      ? Math.min(100, Math.round(18 + Math.sqrt(safe.equipped_skills_count) * 6))
+      : 0;
+  const reflection = Math.min(
+    100,
+    safe.journal_count * 12 + safe.diary_count * 10,
+  );
+  const socialPresence = Math.min(
+    100,
+    safe.moments_count * 15 + safe.followers_count * 20,
+  );
+  const experience = Math.min(
+    100,
+    safe.turns_total * 5 + safe.sessions_count * 8,
   );
 
-  // Generate timeline events from evolution story
-  const timelineEvents: TimelineEvent[] = [];
+  return [
+    {
+      dimension: copy.journal.radarDimensions.reliability,
+      value: reliability,
+      maxValue: 100,
+    },
+    {
+      dimension: copy.journal.radarDimensions.execution,
+      value: execution,
+      maxValue: 100,
+    },
+    {
+      dimension: copy.journal.radarDimensions.skillBreadth,
+      value: skillBreadth,
+      maxValue: 100,
+    },
+    {
+      dimension: copy.journal.radarDimensions.reflection,
+      value: reflection,
+      maxValue: 100,
+    },
+    {
+      dimension: copy.journal.radarDimensions.socialPresence,
+      value: socialPresence,
+      maxValue: 100,
+    },
+    {
+      dimension: copy.journal.radarDimensions.experience,
+      value: experience,
+      maxValue: 100,
+    },
+  ];
+}
 
-  if (evolutionStory?.changes) {
-    evolutionStory.changes
-      .slice(0, 10)
-      .forEach((change: EvolutionStoryChange, idx: number) => {
-        timelineEvents.push({
-          id: `event-${idx}`,
-          type:
-            change.kind === "skill"
-              ? "skill"
-              : change.kind === "rule"
-                ? "rule"
-                : "achievement",
-          timestamp: new Date(Date.now() - idx * 86400000).toISOString(),
-          title: change.title || "未知事件",
-          description: change.content || change.kind,
-        });
-      });
+export function formatSocialTimestamp(
+  timestamp: string,
+  copy: AgentSocialCopy,
+  locale: string,
+): string {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const diffMs = Date.now() - date.getTime();
+  if (diffMs < 0) {
+    return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
   }
-
-  return {
-    skills,
-    abilityScores,
-    timelineEvents,
-  };
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return copy.time.justNow;
+  if (mins < 60) return copy.time.minutesAgo(mins);
+  const hours = Math.floor(diffMs / 3_600_000);
+  if (hours < 24) return copy.time.hoursAgo(hours);
+  const days = Math.floor(diffMs / 86_400_000);
+  if (days < 7) return copy.time.daysAgo(days);
+  return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
 }

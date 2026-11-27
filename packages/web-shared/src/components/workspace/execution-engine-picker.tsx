@@ -84,22 +84,18 @@ export function CodeBuddyIcon({ className }: { className?: string }) {
   );
 }
 
-/** DeepSeek Harness (DSH) inline geometric prism mark. */
-export function DshIcon({ className }: { className?: string }) {
+/** Official mark from antigravity.google; see brands/README.md. */
+export function AntigravityIcon({ className }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      className={className}
-      data-testid="dsh-logo"
+    <img
+      src="/brands/antigravity.png"
+      width={276}
+      height={276}
+      alt=""
       aria-hidden="true"
-    >
-      <rect width="24" height="24" rx="5" fill="#1D4ED8" />
-      <path
-        d="M7 16.5L12 6.5L17 16.5H14.2L12 11.8L9.8 16.5H7Z"
-        fill="#FFFFFF"
-      />
-    </svg>
+      data-testid="antigravity-logo"
+      className={className ? `object-contain ${className}` : "object-contain"}
+    />
   );
 }
 
@@ -135,6 +131,25 @@ export function GeminiIcon({ className }: { className?: string }) {
   );
 }
 
+/** DeepSeek Harness (dsh) emblem using DeepSeek brand accent indigo. */
+export function DshIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      className={className}
+      data-testid="dsh-logo"
+      aria-hidden="true"
+    >
+      <rect width="64" height="64" rx="14" fill="#4D6BFE" />
+      <path
+        d="M21 20h12c7.732 0 14 5.373 14 12s-6.268 12-14 12H21V20zm7 6.5v11h5c4.142 0 7.5-2.462 7.5-5.5S37.142 26.5 33 26.5h-5z"
+        fill="#FFFFFF"
+      />
+      <circle cx="20" cy="48" r="3" fill="#FFFFFF" opacity="0.85" />
+    </svg>
+  );
+}
+
 export function ExecutionEnginePicker({
   value,
   resolvedEngine,
@@ -147,8 +162,12 @@ export function ExecutionEnginePicker({
   opencodeCapabilityChecks,
   codebuddyAvailable = false,
   codebuddyUnavailableReason,
+  antigravityAvailable = false,
+  antigravityUnavailableReason,
+  antigravityCapabilityChecks,
   dshAvailable = false,
   dshUnavailableReason,
+  dshCapabilityChecks,
   geminiAvailable = false,
   geminiUnavailableReason,
   disabled,
@@ -167,8 +186,12 @@ export function ExecutionEnginePicker({
   opencodeCapabilityChecks?: EngineCapabilityChecks;
   codebuddyAvailable?: boolean;
   codebuddyUnavailableReason?: string | null;
+  antigravityAvailable?: boolean;
+  antigravityUnavailableReason?: string | null;
+  antigravityCapabilityChecks?: EngineCapabilityChecks;
   dshAvailable?: boolean;
   dshUnavailableReason?: string | null;
+  dshCapabilityChecks?: EngineCapabilityChecks;
   geminiAvailable?: boolean;
   geminiUnavailableReason?: string | null;
   disabled?: boolean;
@@ -187,7 +210,9 @@ export function ExecutionEnginePicker({
     codex: "Codex",
     opencode: "OpenCode",
     codebuddy: "CodeBuddy",
-    dsh: "DeepSeek DSH",
+    antigravity: "Antigravity CLI",
+    dsh: "DeepSeek Harness (DSH)",
+    acp: "ACP Harness",
     gemini: "Google Gemini",
   };
   // Auto on Echo's own models (no OpenCode installed yet) reads as "Echo",
@@ -210,6 +235,8 @@ export function ExecutionEnginePicker({
       ? unavailable
       : value === "codebuddy" && !codebuddyAvailable
         ? codebuddyUnavailableReason || copy.codebuddyCheckSetup
+      : value === "antigravity" && !antigravityAvailable
+        ? antigravityUnavailableReason || copy.antigravityCheckSetup
       : value === "dsh" && !dshAvailable
         ? dshUnavailableReason || copy.dshCheckSetup
       : value === "gemini" && !geminiAvailable
@@ -226,16 +253,26 @@ export function ExecutionEnginePicker({
   // stray click (or one meant to pick the engine) only asks.
   const [armedInstall, setArmedInstall] = useState<string | null>(null);
   const installable = (
-    engine: "auto" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini",
+    engine:
+      | "auto"
+      | "codex"
+      | "opencode"
+      | "codebuddy"
+      | "antigravity"
+      | "dsh"
+      | "gemini",
   ): EngineStatus | undefined => {
-    if (
-      engine === "auto" ||
-      engine === "codebuddy" ||
-      engine === "dsh" ||
-      engine === "gemini"
-    )
+    if (engine === "auto" || engine === "codebuddy" || engine === "gemini")
       return undefined;
-    if (engine === "codex" ? codexAvailable : opencodeAvailable)
+    if (
+      engine === "codex"
+        ? codexAvailable
+        : engine === "antigravity"
+          ? antigravityAvailable
+          : engine === "dsh"
+            ? dshAvailable
+            : opencodeAvailable
+    )
       return undefined;
     const status = engines.data?.engines.find((item) => item.id === engine);
     return status?.state === "installing" || engineNeedsInstall(status)
@@ -268,6 +305,8 @@ export function ExecutionEnginePicker({
             <OpenCodeIcon className="size-3.5 shrink-0" />
           ) : visibleEngine === "codebuddy" ? (
             <CodeBuddyIcon className="size-4 shrink-0" />
+          ) : visibleEngine === "antigravity" ? (
+            <AntigravityIcon className="size-3.5 shrink-0" />
           ) : visibleEngine === "dsh" ? (
             <DshIcon className="size-3.5 shrink-0" />
           ) : visibleEngine === "gemini" ? (
@@ -301,101 +340,125 @@ export function ExecutionEnginePicker({
             {copy.legacyNotice}
           </p>
         ) : null}
-        {(
-          ["auto", "opencode", "codex", "codebuddy", "dsh", "gemini"] as const
-        ).map(
-          (engine) => {
-            const missing = installable(engine);
-            return (
-              <DropdownMenuItem
-                key={engine}
-                disabled={
-                  !missing &&
-                  ((engine === "codex" && !codexSelectable) ||
-                    (engine === "opencode" && !opencodeAvailable) ||
-                    (engine === "codebuddy" && !codebuddyAvailable) ||
-                    (engine === "dsh" && !dshAvailable) ||
-                    (engine === "gemini" && !geminiAvailable))
+        {(["auto", "opencode", "codex", "codebuddy", "antigravity", "dsh", "gemini"] as const).map((engine) => {
+          const missing = installable(engine);
+          const storeEngine =
+            engine === "auto"
+              ? undefined
+              : engines.data?.engines.find((item) => item.id === engine);
+          const readyUpdateVersion =
+            !missing &&
+            storeEngine?.supported &&
+            storeEngine.state === "ready" &&
+            storeEngine.update_available &&
+            storeEngine.latest_version
+              ? storeEngine.latest_version
+              : null;
+          return (
+            <DropdownMenuItem
+              key={engine}
+              disabled={
+                !missing &&
+                ((engine === "codex" && !codexSelectable) ||
+                  (engine === "opencode" && !opencodeAvailable) ||
+                  (engine === "codebuddy" && !codebuddyAvailable) ||
+                  (engine === "antigravity" && !antigravityAvailable) ||
+                  (engine === "dsh" && !dshAvailable) ||
+                  (engine === "gemini" && !geminiAvailable))
+              }
+              onSelect={(event) => {
+                if (!missing) return onChange(engine);
+                // Stay open so the row can show the download's progress.
+                event.preventDefault();
+                if (missing.state === "installing") return;
+                if (armedInstall !== missing.id) {
+                  setArmedInstall(missing.id);
+                  return;
                 }
-                onSelect={(event) => {
-                  if (!missing) return onChange(engine);
-                  // Stay open so the row can show the download's progress.
-                  event.preventDefault();
-                  if (missing.state === "installing") return;
-                  if (armedInstall !== missing.id) {
-                    setArmedInstall(missing.id);
-                    return;
-                  }
-                  setArmedInstall(null);
-                  engineAction.mutate(
-                    { id: missing.id, action: "install" },
-                    {
-                      onError: (error) =>
-                        toast.error(workbenchActionErrorMessage(error)),
-                    },
-                  );
-                }}
-                className={`items-start gap-2.5 py-2 ${value === engine ? "bg-accent" : ""}`}
-              >
-                {engine === "auto" ? (
-                  <SparklesIcon className="mt-0.5 size-4 shrink-0" />
-                ) : engine === "opencode" ? (
-                  <OpenCodeIcon className="mt-0.5 size-4 shrink-0" />
-                ) : engine === "codebuddy" ? (
-                  <CodeBuddyIcon className="mt-0.5 size-4 shrink-0" />
-                ) : engine === "dsh" ? (
-                  <DshIcon className="mt-0.5 size-4 shrink-0" />
-                ) : engine === "gemini" ? (
-                  <GeminiIcon className="mt-0.5 size-4 shrink-0" />
-                ) : (
-                  <CodexIcon className="mt-0.5 size-4 shrink-0" />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium">{labels[engine]}</span>
-                  <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
-                    {missing
-                      ? installText(missing)
-                      : engine === "auto"
-                        ? copy.autoDescription(resolvedLabel)
-                        : engine === "opencode"
-                          ? !opencodeAvailable
-                            ? opencodeUnavailableReason || copy.opencodeCheckSetup
-                            : copy.opencodeDescription
-                          : engine === "codebuddy"
-                            ? codebuddyAvailable
-                              ? copy.codebuddyDescription
-                              : codebuddyUnavailableReason ||
-                                copy.codebuddyCheckSetup
-                            : engine === "dsh"
-                              ? dshAvailable
-                                ? copy.dshDescription
-                                : dshUnavailableReason || copy.dshCheckSetup
-                              : engine === "gemini"
-                                ? geminiAvailable
-                                  ? copy.geminiDescription
-                                  : geminiUnavailableReason ||
-                                    copy.geminiCheckSetup
-                                : (unavailable ?? copy.codexDescription)}
-                  </span>
-                  {(engine === "codex" && codexAvailable) ||
-                  (engine === "opencode" && opencodeAvailable) ? (
-                    <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
-                      {engineVerificationLabel(
-                        engine === "codex"
-                          ? codexCapabilityChecks
-                          : opencodeCapabilityChecks,
-                        locale,
-                      )}
-                    </span>
-                  ) : null}
+                setArmedInstall(null);
+                engineAction.mutate(
+                  { id: missing.id, action: "install" },
+                  {
+                    onError: (error) =>
+                      toast.error(workbenchActionErrorMessage(error)),
+                  },
+                );
+              }}
+              className={`items-start gap-2.5 py-2 ${value === engine ? "bg-accent" : ""}`}
+            >
+              {engine === "auto" ? (
+                <SparklesIcon className="mt-0.5 size-4 shrink-0" />
+              ) : engine === "opencode" ? (
+                <OpenCodeIcon className="mt-0.5 size-4 shrink-0" />
+              ) : engine === "codebuddy" ? (
+                <CodeBuddyIcon className="mt-0.5 size-4 shrink-0" />
+              ) : engine === "antigravity" ? (
+                <AntigravityIcon className="mt-0.5 size-4 shrink-0" />
+              ) : engine === "dsh" ? (
+                <DshIcon className="mt-0.5 size-4 shrink-0" />
+              ) : engine === "gemini" ? (
+                <GeminiIcon className="mt-0.5 size-4 shrink-0" />
+              ) : (
+                <CodexIcon className="mt-0.5 size-4 shrink-0" />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{labels[engine]}</span>
+                <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
+                  {missing
+                    ? installText(missing)
+                    : engine === "auto"
+                      ? copy.autoDescription(resolvedLabel)
+                      : engine === "opencode"
+                        ? !opencodeAvailable
+                          ? opencodeUnavailableReason || copy.opencodeCheckSetup
+                          : copy.opencodeDescription
+                        : engine === "codebuddy"
+                          ? codebuddyAvailable
+                            ? copy.codebuddyDescription
+                            : codebuddyUnavailableReason || copy.codebuddyCheckSetup
+                        : engine === "antigravity"
+                          ? antigravityAvailable
+                            ? copy.antigravityDescription
+                            : antigravityUnavailableReason || copy.antigravityCheckSetup
+                        : engine === "dsh"
+                          ? dshAvailable
+                            ? copy.dshDescription
+                            : dshUnavailableReason || copy.dshCheckSetup
+                        : engine === "gemini"
+                          ? geminiAvailable
+                            ? copy.geminiDescription
+                            : geminiUnavailableReason || copy.geminiCheckSetup
+                        : (unavailable ?? copy.codexDescription)}
                 </span>
-                {value === engine ? (
-                  <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+                {(engine === "codex" && codexAvailable) ||
+                (engine === "opencode" && opencodeAvailable) ||
+                (engine === "antigravity" && antigravityAvailable) ||
+                (engine === "dsh" && dshAvailable) ? (
+                  <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
+                    {engineVerificationLabel(
+                      engine === "codex"
+                        ? codexCapabilityChecks
+                        : engine === "antigravity"
+                          ? antigravityCapabilityChecks
+                          : engine === "dsh"
+                            ? dshCapabilityChecks
+                            : opencodeCapabilityChecks,
+                      locale,
+                    )}
+                  </span>
                 ) : null}
-              </DropdownMenuItem>
-            );
-          },
-        )}
+                {readyUpdateVersion ? (
+                  <span className="mt-0.5 block text-ui leading-relaxed text-primary">
+                    {store.menuUpdateHint(readyUpdateVersion)}
+                  </span>
+                ) : null}
+              </span>
+              {value === engine ? (
+                <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+              ) : null}
+            </DropdownMenuItem>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -409,40 +472,45 @@ export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
     engine !== "echo" &&
     engine !== "opencode" &&
     engine !== "codebuddy" &&
+    engine !== "antigravity" &&
     engine !== "dsh" &&
     engine !== "gemini"
   )
     return null;
   const name =
-    engine === "dsh"
-      ? "DeepSeek DSH"
-      : engine === "gemini"
-        ? "Google Gemini"
-        : engine === "codebuddy"
-          ? "CodeBuddy"
-          : engine === "opencode"
-            ? "OpenCode"
-            : engine === "codex"
-              ? "Codex"
-              : "Echo";
+    engine === "codebuddy"
+      ? "CodeBuddy"
+      : engine === "antigravity"
+        ? "Antigravity CLI"
+        : engine === "dsh"
+          ? "DeepSeek Harness"
+          : engine === "gemini"
+            ? "Google Gemini"
+            : engine === "opencode"
+              ? "OpenCode"
+              : engine === "codex"
+                ? "Codex"
+                : "Echo";
   const Icon =
     engine === "opencode"
       ? OpenCodeIcon
       : engine === "codebuddy"
         ? CodeBuddyIcon
-        : engine === "dsh"
-          ? DshIcon
-          : engine === "gemini"
-            ? GeminiIcon
-            : engine === "codex"
-              ? CodexIcon
-              : SparklesIcon;
+        : engine === "antigravity"
+          ? AntigravityIcon
+          : engine === "dsh"
+            ? DshIcon
+            : engine === "gemini"
+              ? GeminiIcon
+              : engine === "codex"
+                ? CodexIcon
+                : SparklesIcon;
   const copy = executionEngineCopy(locale);
-  // A quiet meta line with the engine's mark: as a bordered chip beside the
-  // avatar it read like the speaker's name.
+  // Compact inline meta pill sitting beside the speaker name cleanly without
+  // overwhelming the assistant header.
   return (
     <span
-      className="mb-1 inline-flex items-center gap-1 text-xs leading-4 text-muted-foreground"
+      className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-muted/55 px-2 py-0.5 text-xs font-medium leading-4 text-muted-foreground"
       title={copy.executedBy(name)}
       data-execution-engine={engine}
     >

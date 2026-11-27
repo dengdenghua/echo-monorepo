@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   BrainCircuitIcon,
+  ExternalLinkIcon,
   TrendingUpIcon,
   ActivityIcon,
   DatabaseIcon,
@@ -10,6 +11,7 @@ import {
   RefreshCwIcon,
   ChevronDownIcon,
 } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 
 import {
   useEvolutionOverview,
@@ -27,6 +29,7 @@ import type {
   EvolutionStory,
 } from "@/core/evolution/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { evolutionWorkbenchCopy } from "@/core/i18n/locales/evolution-workbench";
 import { cn } from "@/lib/utils";
 import { GeneLockControlCard } from "@/components/workspace/gene-lock-badge";
 import { Button } from "@/components/ui/button";
@@ -47,8 +50,25 @@ function successRateClass(rate: number): string {
   return "text-destructive";
 }
 
+function CompanionWorkbenchBanner() {
+  const { locale } = useI18n();
+  const companion = evolutionWorkbenchCopy(locale).companion;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/25 px-3.5 py-2.5 text-xs">
+      <span className="text-muted-foreground">{companion.growthBanner}</span>
+      <Button type="button" size="sm" variant="outline" asChild>
+        <Link to="/workspace/evolution">
+          <ExternalLinkIcon className="mr-1.5 size-3.5" />
+          {companion.openWorkbench}
+        </Link>
+      </Button>
+    </div>
+  );
+}
+
 export function EvolutionDashboard({ className }: { className?: string }) {
   const { t } = useI18n();
+  const inRouter = useInRouterContext();
   const overviewQ = useEvolutionOverview();
   const learningCurveQ = useLearningCurve();
   const skillPerformanceQ = useSkillPerformance();
@@ -181,6 +201,7 @@ export function EvolutionDashboard({ className }: { className?: string }) {
 
   return (
     <div className={cn("space-y-5", className)}>
+      {inRouter ? <CompanionWorkbenchBanner /> : null}
       <GrowthStoryHero
         overview={overview}
         story={story}

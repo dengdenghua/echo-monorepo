@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceDialogsCopy } from "@/core/i18n/locales/workspace-dialogs";
 import {
   executionRequest,
   downloadNodeArtifact,
@@ -27,7 +28,7 @@ export function ExecutionNodesDialog({
   spaces: Workspace[];
 }) {
   const { locale } = useI18n();
-  const zh = locale.startsWith("zh");
+  const copy = workspaceDialogsCopy(locale).executionNodes;
   const [workspace, setWorkspace] = useState("");
   const [nodes, setNodes] = useState<ExecutionNode[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -44,17 +45,7 @@ export function ExecutionNodesDialog({
     .reduce<
       string[]
     >((all, node, index) => (index === 0 ? node.roles : all.filter((r) => node.roles.includes(r))), []);
-  const statuses: Record<string, string> = zh
-    ? {
-        queued: "排队",
-        running: "执行中",
-        waiting: "已暂停",
-        interrupted: "等待接续",
-        completed: "已交付",
-        failed: "失败",
-        cancelled: "已取消",
-      }
-    : {};
+  const statuses = copy.statuses;
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -115,19 +106,11 @@ export function ExecutionNodesDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            {zh ? "设备上的后台任务" : "Background tasks on devices"}
+            {copy.title}
           </DialogTitle>
-          <DialogDescription>
-            {zh
-              ? "选择已接入的 ECHO AI 设备处理项目文件。任务保存在服务端，关闭窗口不会取消；选多台设备可在掉线后接续。"
-              : "Process project files on connected Echo devices. Closing this window keeps tasks running. Select multiple devices for recovery."}
-          </DialogDescription>
+          <DialogDescription>{copy.subtitle}</DialogDescription>
         </DialogHeader>
-        <p className="text-xs text-muted-foreground">
-          {zh
-            ? "当前入口用于文件读取、生成与编辑。提交会固定控制端项目文件的当前版本，接管和重试继续使用此版本；之后的修改需另建任务。控制端须能访问项目目录，并与至少一台执行设备保持在线。交付可下载或应用，原文件已改变时会保留冲突。"
-            : "For file reading, generation and editing. Submission freezes the controller's current project files; recovery uses that same version. Later edits need a new task. The controller must have project access and stay online with an execution device. Download or apply deliveries; changed originals are preserved."}
-        </p>
+        <p className="text-xs text-muted-foreground">{copy.scopeNote}</p>
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -139,9 +122,9 @@ export function ExecutionNodesDialog({
           </p>
         )}
         <label className="text-sm">
-          {zh ? "共享项目" : "Shared project"}
+          {copy.sharedProjectLabel}
           <select
-            aria-label={zh ? "共享项目" : "Shared project"}
+            aria-label={copy.sharedProjectLabel}
             className="w-full rounded border bg-background p-2"
             value={workspace}
             disabled={busy}
@@ -150,7 +133,7 @@ export function ExecutionNodesDialog({
               setRequestId(crypto.randomUUID());
             }}
           >
-            <option value="">{zh ? "选择项目" : "Choose project"}</option>
+            <option value="">{copy.chooseProject}</option>
             {spaces.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -160,9 +143,7 @@ export function ExecutionNodesDialog({
         </label>
         {workspace && nodes.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            {zh
-              ? "暂无设备提供这个项目。请在运行 ECHO AI 的设备上配置执行节点及该项目目录映射。"
-              : "No device offers this project. Configure an execution node with this workspace mapping."}
+            {copy.noDeviceForProject}
           </p>
         )}
         {nodes.map((node) => (
@@ -182,17 +163,11 @@ export function ExecutionNodesDialog({
               }}
             />
             {node.label} ·{" "}
-            {node.online
-              ? zh
-                ? "在线"
-                : "Online"
-              : zh
-                ? "离线，可排队"
-                : "Offline, queue available"}
+            {node.online ? copy.online : copy.offlineQueueAvailable}
           </label>
         ))}
         <label className="text-sm">
-          {zh ? "执行角色" : "Role"}
+          {copy.roleLabel}
           <select
             className="w-full rounded border bg-background p-2"
             value={role}
@@ -203,7 +178,7 @@ export function ExecutionNodesDialog({
             }}
           >
             <option value="">
-              {zh ? "选择共同可用的角色" : "Choose an available role"}
+              {copy.chooseAvailableRole}
             </option>
             {roles.map((r) => (
               <option key={r} value={r}>
@@ -213,15 +188,11 @@ export function ExecutionNodesDialog({
           </select>
         </label>
         <textarea
-          aria-label={zh ? "任务要求" : "Task instructions"}
+          aria-label={copy.taskInstructionsLabel}
           className="min-h-24 rounded border bg-background p-2 text-sm"
           value={goal}
           disabled={busy}
-          placeholder={
-            zh
-              ? "要处理哪些文件，交付什么结果…"
-              : "Files to process and expected output…"
-          }
+          placeholder={copy.taskInstructionsPlaceholder}
           onChange={(e) => {
             setGoal(e.target.value);
             setRequestId(crypto.randomUUID());
@@ -246,15 +217,11 @@ export function ExecutionNodesDialog({
               ]);
               setGoal("");
               setRequestId(crypto.randomUUID());
-              setNotice(
-                zh
-                  ? "任务已保存，可关闭窗口。执行设备会领取并返回交付。"
-                  : "Task saved. You can close this window; a device will claim it.",
-              );
+              setNotice(copy.taskSavedNote);
             })
           }
         >
-          {zh ? "提交后台任务" : "Submit background task"}
+          {copy.submitBackgroundTask}
         </Button>
         {tasks
           .filter((t) => !workspace || t.input.workspace_id === workspace)
@@ -266,18 +233,16 @@ export function ExecutionNodesDialog({
               <div className="font-medium">{task.input.goal}</div>
               {task.input.input_snapshot && (
                 <p className="text-xs text-muted-foreground">
-                  {zh
-                    ? `已固定提交时的 ${task.input.input_snapshot.file_count} 个文件；接管继续使用此版本。`
-                    : `Pinned ${task.input.input_snapshot.file_count} submitted files; recovery uses the same version.`}
+                  {copy.pinnedFiles(task.input.input_snapshot.file_count)}
                   {task.input.input_snapshot.skipped_count > 0 &&
-                    (zh
-                      ? ` ${task.input.input_snapshot.skipped_count} 项凭证、依赖或链接等已排除。`
-                      : ` ${task.input.input_snapshot.skipped_count} credential, dependency or linked entries excluded.`)}
+                    copy.excludedEntries(
+                      task.input.input_snapshot.skipped_count,
+                    )}
                 </p>
               )}
               <p>
                 {statuses[task.status] || task.status} ·{" "}
-                {zh ? "执行次数" : "Attempts"} {task.attempt}
+                {copy.attempts} {task.attempt}
                 {task.lease_owner ? ` · ${task.lease_owner.split(":")[0]}` : ""}
               </p>
               {task.error && <p className="text-destructive">{task.error}</p>}
@@ -312,13 +277,7 @@ export function ExecutionNodesDialog({
                         })
                       }
                     >
-                      {task.status === "waiting"
-                        ? zh
-                          ? "接续"
-                          : "Resume"
-                        : zh
-                          ? "暂停"
-                          : "Pause"}
+                      {task.status === "waiting" ? copy.resume : copy.pause}
                     </Button>
                     <Button
                       size="sm"
@@ -338,7 +297,7 @@ export function ExecutionNodesDialog({
                         })
                       }
                     >
-                      {zh ? "取消任务" : "Cancel task"}
+                      {copy.cancelTask}
                     </Button>
                   </>
                 )}
@@ -353,7 +312,7 @@ export function ExecutionNodesDialog({
                       )
                     }
                   >
-                    {zh ? "下载" : "Download"} {artifact.path}
+                    {copy.download} {artifact.path}
                   </Button>
                 ))}
                 {!!task.result?.artifacts.length && (
@@ -366,15 +325,11 @@ export function ExecutionNodesDialog({
                           `/tasks/${task.run_id}/actions`,
                           { action: "apply" },
                         );
-                        setNotice(
-                          zh
-                            ? "交付已应用到共享项目。"
-                            : "Delivery applied to the shared project.",
-                        );
+                        setNotice(copy.deliveryApplied);
                       })
                     }
                   >
-                    {zh ? "应用交付到项目" : "Apply delivery to project"}
+                    {copy.applyDeliveryToProject}
                   </Button>
                 )}
               </div>
@@ -382,13 +337,11 @@ export function ExecutionNodesDialog({
           ))}
         <details className="rounded border p-3 text-sm">
           <summary className="cursor-pointer">
-            {zh ? "各引擎执行记录" : "Engine execution history"} (
+            {copy.engineHistoryTitle} (
             {invocations.length})
           </summary>
           <p className="my-2 text-xs text-muted-foreground">
-            {zh
-              ? "记录本地与设备上的引擎调用。执行结束只表示调用完成，交付是否合格仍需核验。"
-              : "Engine invocations on this service. A finished invocation does not certify its deliverables."}
+            {copy.engineHistoryDesc}
           </p>
           {invocations.map((run) => (
             <div key={run.run_id} className="my-2 border-t pt-2">
@@ -396,9 +349,7 @@ export function ExecutionNodesDialog({
               <p className="text-xs text-muted-foreground">
                 {run.input.engine} · {run.input.device_id} ·{" "}
                 {run.status === "completed"
-                  ? zh
-                    ? "执行结束"
-                    : "Finished"
+                  ? copy.finished
                   : statuses[run.status] || run.status}
               </p>
               {run.error && <p className="text-destructive">{run.error}</p>}
@@ -421,7 +372,7 @@ export function ExecutionNodesDialog({
                     })
                   }
                 >
-                  {zh ? "停止执行" : "Stop execution"}
+                  {copy.stopExecution}
                 </Button>
               )}
             </div>

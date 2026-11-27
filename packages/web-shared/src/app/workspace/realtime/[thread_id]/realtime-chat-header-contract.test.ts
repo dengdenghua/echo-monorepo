@@ -101,4 +101,12 @@ describe("realtime compact chat header contract", () => {
     expect(actions).toContain("iconOnly");
     expect(actions).not.toContain("RealtimeChatHeaderOverflowMenu");
   });
+
+  it("keeps WorkspaceContextMenu and RightPanelMenu keys distinct and syncs Echo Assistant title", () => {
+    expect(headerSource).toContain('key={`workspace-context:${threadId}`}');
+    expect(pageSource).toContain('key={`right-panel:${threadId}`}');
+    expect(headerSource).toContain(
+      'document.title = `${assistantTitle} - ${t.pages.appName}`',
+    );
+  });
 });

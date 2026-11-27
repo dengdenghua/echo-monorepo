@@ -137,4 +137,39 @@ describe("MessageListItem streaming isolation", () => {
 
     expect(renderTracker.markdown).toHaveBeenCalledTimes(initialRenderCount);
   });
+
+  it("keeps the latest settled AI action bar calmly visible while older turns stay hover-revealed", () => {
+    const queryClient = new QueryClient();
+    const settledReply: Message = {
+      id: "latest-1",
+      type: "ai",
+      content: "ready",
+      additional_kwargs: {},
+    };
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <MessageListItem
+            message={settledReply}
+            isLoading={false}
+            isLastMessage={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("message-actions")).toHaveClass("opacity-75");
+
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <MessageListItem
+            message={settledReply}
+            isLoading={false}
+            isLastMessage={false}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("message-actions")).toHaveClass("opacity-0");
+  });
 });

@@ -33,6 +33,7 @@ Protocol (JSON over WebSocket):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -127,6 +128,13 @@ class ShellSession:
         self._byte_buffer = ByteStreamBuffer(max_bytes=max_output_bytes)
         self._line_buffer = LineBuffer(max_lines=max_output_lines)
 
+    def _enqueue_output(self, msg: dict[str, Any]) -> None:
+        if self._output_queue.full():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                self._output_queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            self._output_queue.put_nowait(msg)
+
     async def start(self) -> None:
         if self.process and self.process.returncode is None:
             return
@@ -146,7 +154,7 @@ class ShellSession:
             **_subprocess_platform_kwargs(),
         )
         self._alive = True
-        await self._output_queue.put(
+        self._enqueue_output(
             {
                 "type": "output",
                 "data": _initial_terminal_text(self.cwd),
@@ -184,14 +192,14 @@ class ShellSession:
                 clean_data = self._state_mgr.extract_clean_output(decoded)
 
                 # Send output to queue
-                await self._output_queue.put(
+                self._enqueue_output(
                     {
                         "type": "output",
                         "data": clean_data,
                     }
                 )
                 if new_state:
-                    await self._output_queue.put(
+                    self._enqueue_output(
                         {
                             "type": "output",
                             "data": _prompt_for_cwd(new_state.cwd),
@@ -211,7 +219,7 @@ class ShellSession:
         finally:
             code = self.process.returncode if self.process else -1
             self._alive = False
-            await self._output_queue.put({"type": "exit", "code": code})
+            self._enqueue_output({"type": "exit", "code": code})
 
     async def write(self, data: str) -> None:
         self.last_activity = time.monotonic()
@@ -254,14 +262,30 @@ class ShellSession:
 
     async def kill(self) -> None:
         if self.process and self.process.returncode is None:
-            self.process.terminate()
+            with contextlib.suppress(ProcessLookupError):
+                self.process.terminate()
             try:
                 await asyncio.wait_for(self.process.wait(), timeout=3.0)
             except TimeoutError:
-                self.process.kill()
+                if os.name == "nt" and self.process.pid:
+                    with contextlib.suppress(OSError):
+                        await asyncio.to_thread(
+                            subprocess.run,
+                            ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            check=False,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                with contextlib.suppress(ProcessLookupError):
+                    self.process.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    await self.process.wait()
         self._alive = False
         if self._reader_task:
             self._reader_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._reader_task
 
 
 def _default_shell() -> list[str]:
@@ -332,6 +356,11 @@ async def kill_session(session_id: str) -> None:
         await session.kill()
 
 
+async def kill_all_sessions() -> None:
+    for sid in list(_sessions):
+        await kill_session(sid)
+
+
 async def reap_sessions(*, exclude_id: str | None = None) -> None:
     """Drop dead/idle terminal sessions to bound ``_sessions`` growth.
 
@@ -385,11 +414,10 @@ async def _stop_reaper() -> None:
     global _reaper_task
     task, _reaper_task = _reaper_task, None
     if task is not None and not task.done():
-        from contextlib import suppress
-
         task.cancel()
-        with suppress(asyncio.CancelledError):
+        with contextlib.suppress(asyncio.CancelledError):
             await task
+    await kill_all_sessions()
 
 
 # ── FastAPI WebSocket route ────────────────────────────────────

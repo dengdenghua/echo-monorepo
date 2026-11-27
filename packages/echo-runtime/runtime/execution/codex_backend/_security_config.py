@@ -1,21 +1,13 @@
-"""Environment construction and TOML config rendering for the Codex sidecar."""
+"""TOML configuration rendering helpers for isolated Codex App Server sidecars."""
 
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import TYPE_CHECKING
-
-from .executable_policy import skills_toml
 
 if TYPE_CHECKING:
     from .security import CodexSidecarContext
-
-APPROVAL_POLICY = "on-request"
-PERMISSION_PROFILE = "echo-sidecar"
-_PROTECTED_WORKSPACE_SUBPATHS = (".git", ".agents", ".codex")
 
 
 def _toml_string(value: str) -> str:
@@ -23,96 +15,21 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _build_launch_env(
-    host_env: Mapping[str, str],
+def render_codex_config(
+    context: CodexSidecarContext,
     *,
-    allowlist: Sequence[str],
-    codex_home: Path,
-    app_home: Path,
-    app_tmp: Path,
-    sensitive_check,
-) -> dict[str, str]:
-    allowed = {name.upper() for name in allowlist}
-    result: dict[str, str] = {}
-    for raw_name, raw_value in host_env.items():
-        name = str(raw_name)
-        upper = name.upper()
-        if upper not in allowed or sensitive_check(upper):
-            continue
-        result[upper] = str(raw_value)
-
-    if not any(name.upper() == "PATH" for name in result):
-        result["PATH"] = os.defpath
-
-    result.update(
-        {
-            "CODEX_HOME": str(codex_home),
-            "HOME": str(app_home),
-            "USERPROFILE": str(app_home),
-            "TMPDIR": str(app_tmp),
-            "TMP": str(app_tmp),
-            "TEMP": str(app_tmp),
-            "XDG_CACHE_HOME": str(app_home / "cache"),
-            "XDG_CONFIG_HOME": str(app_home / "config"),
-            "XDG_DATA_HOME": str(app_home / "data"),
-            "NO_PROXY": "127.0.0.1,localhost,::1",
-            "no_proxy": "127.0.0.1,localhost,::1",
-        }
-    )
-    if os.name == "nt":
-        system_root = result.get("SYSTEMROOT") or result.get("WINDIR")
-        if system_root:
-            result["SYSTEMDRIVE"] = os.path.splitdrive(system_root)[0]
-        local_data = app_home / "local-app-data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        result["LOCALAPPDATA"] = str(local_data)
-    return result
-
-
-def _tool_environment(context: CodexSidecarContext) -> dict[str, str]:
-    launch_env = context._launch_env
-    path_value = next(
-        (value for name, value in launch_env.items() if name.upper() == "PATH"), os.defpath
-    )
-    tool_env = {
-        "PATH": path_value,
-        "HOME": str(context.tool_home),
-        "USERPROFILE": str(context.tool_home),
-        **({"LOCALAPPDATA": str(context.tool_home)} if os.name == "nt" else {}),
-        "TMPDIR": str(context.tool_tmp),
-        "TMP": str(context.tool_tmp),
-        "TEMP": str(context.tool_tmp),
-        "XDG_CACHE_HOME": str(context.tool_home / ".cache"),
-        "XDG_CONFIG_HOME": str(context.tool_home / ".config"),
-        "XDG_DATA_HOME": str(context.tool_home / ".local" / "share"),
-    }
-    for name, value in launch_env.items():
-        upper = name.upper()
-        if upper in {
-            "LANG",
-            "LANGUAGE",
-            "LC_ALL",
-            "LC_CTYPE",
-            "TZ",
-            "TERM",
-            "COLORTERM",
-            "SYSTEMROOT",
-            "SYSTEMDRIVE",
-            "COMSPEC",
-            "PATHEXT",
-            "WINDIR",
-        }:
-            tool_env[name] = value
-    return tool_env
-
-
-def _render_codex_config(context: CodexSidecarContext) -> str:
-    tool_env = _tool_environment(context)
+    tool_env: Mapping[str, str],
+    approval_policy: str,
+    permission_profile: str,
+    protected_workspace_subpaths: Sequence[str],
+    skills_section: str,
+) -> str:
+    """Render the managed ``config.toml`` for an isolated Codex sidecar."""
     lines = [
         "# Managed by Echo. Do not merge ambient user/project configuration.",
-        f"approval_policy = {_toml_string(APPROVAL_POLICY)}",
+        f"approval_policy = {_toml_string(approval_policy)}",
         f"approvals_reviewer = {_toml_string(context.approval_reviewer)}",
-        f"default_permissions = {_toml_string(PERMISSION_PROFILE)}",
+        f"default_permissions = {_toml_string(permission_profile)}",
         "allow_login_shell = false",
         'web_search = "disabled"',
         "check_for_update_on_startup = false",
@@ -123,7 +40,7 @@ def _render_codex_config(context: CodexSidecarContext) -> str:
         "mcp_servers = {}",
         "plugins = {}",
         "marketplaces = {}",
-        skills_toml(context.host_skills_isolated),
+        skills_section,
         "agents = { enabled = false }",
         "tool_suggest = { discoverables = [], disabled_tools = [] }",
         "",
@@ -187,10 +104,10 @@ def _render_codex_config(context: CodexSidecarContext) -> str:
                 for name in context.locked_off_features
             ],
             "",
-            f"[permissions.{PERMISSION_PROFILE}]",
+            f"[permissions.{permission_profile}]",
             'description = "Echo brokered Codex sidecar permissions."',
             "",
-            f"[permissions.{PERMISSION_PROFILE}.workspace_roots]",
+            f"[permissions.{permission_profile}.workspace_roots]",
             f"{_toml_string(str(context.workspace))} = true",
             f"{_toml_string(str(context.scratch_root))} = true",
             "",
@@ -224,7 +141,7 @@ def _render_codex_config(context: CodexSidecarContext) -> str:
             f'{_toml_string(str(context.scratch_root))} = "write"',
             *(
                 f'{_toml_string(str(context.workspace / subpath))} = "read"'
-                for subpath in _PROTECTED_WORKSPACE_SUBPATHS
+                for subpath in protected_workspace_subpaths
             ),
             '":tmpdir" = "deny"',
             '":slash_tmp" = "deny"',
@@ -233,10 +150,10 @@ def _render_codex_config(context: CodexSidecarContext) -> str:
     )
     lines.extend(
         [
-            f"[permissions.{PERMISSION_PROFILE}.filesystem]",
+            f"[permissions.{permission_profile}.filesystem]",
             *filesystem_lines,
             "",
-            f"[permissions.{PERMISSION_PROFILE}.network]",
+            f"[permissions.{permission_profile}.network]",
             f"enabled = {str(full_access).lower()}",
             "",
             f"[projects.{_toml_string(str(context.workspace))}]",

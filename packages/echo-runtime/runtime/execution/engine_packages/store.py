@@ -34,8 +34,16 @@ EXECUTABLE_ENV = {
     "opencode": "ECHO_OPENCODE_BIN",
     "codebuddy": "ECHO_CODEBUDDY_BIN",
     "gemini": "ECHO_GEMINI_BIN",
+    "antigravity": "ECHO_ANTIGRAVITY_BIN",
+    "dsh": "ECHO_DSH_BIN",
+    "claude-code": "ECHO_CLAUDE_ACP_BIN",
+    "qwen-code": "ECHO_QWEN_CODE_BIN",
+    "kimi-code": "ECHO_KIMI_CODE_BIN",
+    "pi": "ECHO_PI_ACP_BIN",
+    "zcode": "ECHO_ZCODE_ACP_BIN",
+    "hermes": "ECHO_HERMES_BIN",
 }
-_MANIFEST_LIMIT = 8 * 1024 * 1024
+_MANIFEST_LIMIT = 32 * 1024 * 1024
 
 
 @lru_cache(maxsize=8)

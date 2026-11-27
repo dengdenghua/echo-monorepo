@@ -1,158 +1,22 @@
-import {
-  DesktopStartGuide,
-} from "@/appliance/desktop-start-guide";
-import {
-  taskWorkspaceRoute,
-} from "@/core/router/task-workspace-route";
-import {
-  isLocalDatabaseRoute,
-} from "@/core/workbench/apps";
-import {
-  IntentDesktopSurface,
-} from "@/appliance/intent-desktop-surface";
-import {
-  AppWindowIcon,
-  ArchiveIcon,
-  ExternalLinkIcon,
-  FileTextIcon,
-  FolderIcon,
-  FolderInputIcon,
-  ImageIcon,
-  Loader2Icon,
-  RotateCcwIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
-import {
-  toast,
-} from "sonner";
-import {
-  OrganizerResult,
-} from "./organizer-result";
-import {
-  dismissCrossScreenHandoff,
-  type CrossScreenHandoff,
-} from "@/core/ambient";
-import {
-  uploadFiles,
-} from "@/core/uploads/api";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  startEchoTask,
-} from "@/appliance/task-space";
-import {
-  MacDesktopIcon,
-} from "@/appliance/macos-shell";
-import {
-  DESKTOP_WORKBENCH_APP,
-  ARCHIVE_FOLDER_MAP,
-  DESKTOP_CATEGORIES,
-  getDesktopItemCategory,
-  stageWorkbenchComposerFiles,
-} from "@/app/desktop/desktop-catalog";
-import type { DesktopCoreState } from "@/app/desktop/use-desktop-core";
-import type { DesktopWindowsState } from "@/app/desktop/use-desktop-windows";
-import type { DesktopAppsAndApprovalsState } from "@/app/desktop/use-desktop-apps-and-approvals";
-import type { DesktopItemsAndDockState } from "@/app/desktop/use-desktop-items-and-dock";
+import { DesktopStartGuide } from "@/appliance/desktop-start-guide";
+import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import { isLocalDatabaseRoute } from "@/core/workbench/apps";
+import { IntentDesktopSurface, persistDesktopMode } from "@/appliance/intent-desktop-surface";
+import { AppWindowIcon, ArchiveIcon, ExternalLinkIcon, FileTextIcon, FolderIcon, FolderInputIcon, ImageIcon, Loader2Icon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
+import { OrganizerResult } from "./organizer-result";
+import { saveAutomationTarget } from "@/core/automation/target";
+import { dismissCrossScreenHandoff, type CrossScreenHandoff } from "@/core/ambient";
+import { cn } from "@/lib/utils";
+import { MacDesktopIcon } from "@/appliance/macos-shell";
+import { DESKTOP_WORKBENCH_APP, DESKTOP_CATEGORIES, ARCHIVE_FOLDER_MAP, getDesktopItemCategory, stageWorkbenchComposerFiles } from "./desktop-catalog";
 
-export function DesktopStageWorkspace({
-  core,
-  wins,
-  apps,
-  items,
-}: {
-  core: DesktopCoreState;
-  wins: DesktopWindowsState;
-  apps: DesktopAppsAndApprovalsState;
-  items: DesktopItemsAndDockState;
-}) {
-  const {
-    actor,
-    desktopActiveRoom,
-    desktopAgents,
-    desktopDrawerOpen,
-    desktopMode,
-    desktopTheme,
-    handleDismissTvHandoff,
-    handleHandoffTaskToTV,
-    handleSelectDesktopTheme,
-    incomingTvHandoffs,
-    intentInsertTextRef,
-    isTvPreview,
-    liquidGlassStyle,
-    onlineAndroidDeviceCount,
-    refreshTaskProjection,
-    setDesktopActiveRoom,
-    setDesktopDrawerOpen,
-    setDesktopMode,
-    setMemorySentinelOpen,
-    setOverlay,
-    taskProjection,
-    taskProjectionError,
-    trashEntries,
-    trustedMcpCount,
-    user,
-    visibleDesktopApps,
-  } = core;
-  const {
-    openApp,
-    openLiquidGlass,
-    openPhoneMirror,
-    openSystemAgentSettings,
-    openSystemSettingsSection,
-    openWorkspace,
-    setTaskSpaceOpen,
-  } = wins;
-  const {
-    closeNativeWindow,
-    desktopShortcuts,
-    desktopSuggestions,
-    focusNativeWindow,
-    handleRequestDesktopApprovalDecision,
-    minimizeNativeWindow,
-    openAppStore,
-    openTaskSpace,
-    openTaskThread,
-  } = apps;
-  const {
-    archiveDesktopFile,
-    archiving,
-    closeButtonRef,
-    contextMenu,
-    cycleWallpaper,
-    desktopCategory,
-    desktopMenu,
-    desktopSearch,
-    dragOverCategory,
-    drawerRef,
-    filteredDesktopItems,
-    groupedDesktopItems,
-    handleAutoArchive,
-    handleContextMenuAction,
-    handleEmptyTrash,
-    handleOpenTrash,
-    handleUndo,
-    itemsError,
-    loadingItems,
-    nativeDesktopItems,
-    nativeWindowMenu,
-    openDesktopFile,
-    organizer,
-    refreshDesktopItems,
-    setContextMenu,
-    setDesktopCategory,
-    setDesktopMenu,
-    setDesktopSearch,
-    setDragOverCategory,
-    setNativeWindowMenu,
-    setTrashMenu,
-    trashMenu,
-    undoing,
-  } = items;
+import type { DesktopShellState } from "./use-desktop-items-and-dock";
+
+export function DesktopStageWorkspace({ state }: { state: DesktopShellState }) {
+  const { user, isTvPreview, setOverlay, desktopMenu, setDesktopMenu, nativeWindowMenu, setNativeWindowMenu, nativeDesktopItems, desktopDrawerOpen, setDesktopDrawerOpen, desktopCategory, setDesktopCategory, desktopSearch, setDesktopSearch, dragOverCategory, setDragOverCategory, loadingItems, itemsError, contextMenu, setContextMenu, drawerRef, closeButtonRef, visibleDesktopApps, taskProjection, taskProjectionError, desktopAgents, actor, desktopAutomationBinding, setOperatorPipOpen, setAutomationSetupOpen, handleAutomationBindingChange, desktopMode, setDesktopMode, focusMode, openWorkspace, hasForegroundWindow, applyOfficeLayoutPreset, setTaskSpaceOpen, openBrowser, trashEntries, trashMenu, setTrashMenu, onlineAndroidDeviceCount, trustedMcpCount, incomingTvHandoffs, setMemorySentinelOpen, intentInsertTextRef, handleHandoffTaskToTV, handleDismissTvHandoff, handleAcceptDesktopSuggestion, handleDismissDesktopSuggestion, desktopSuggestions, setEphemeralResultTask, ephemeralReadyTask, proactiveWhisper, refreshingInsights, handleDismissEphemeralTask, handleDismissProactiveWhisper, handleRefreshProactiveInsights, handleOpenTrash, handleEmptyTrash, desktopTheme, handleSelectDesktopTheme, liquidGlassStyle, openLiquidGlass, openSystemSettingsSection, openSystemAgentSettings, openPhoneMirror, openApp, focusNativeWindow, minimizeNativeWindow, closeNativeWindow, openAppStore, executeInstantDesktopAction, desktopShortcuts, cycleWallpaper, filteredDesktopItems, groupedDesktopItems, openDesktopFile, refreshDesktopItems, organizer, archiving, undoing, archiveDesktopFile, handleAutoArchive, handleUndo, handleContextMenuAction, openTaskSpace, handleRequestDesktopApprovalDecision, openTaskThread, boundAutomationTarget, dispatchDesktopIntent, handleExecuteProactiveWhisper } = state;
   return (
     <>
+      {/* 桌面内容（意图面、任务卡、桌面图标）自成一层，整体位于窗口之下。 */}
         <div className="relative z-10 min-h-0 flex-1 pt-[25px]">
           <IntentDesktopSurface
             onOpenPhoneMirror={openPhoneMirror}
@@ -160,9 +24,11 @@ export function DesktopStageWorkspace({
             onModeChange={setDesktopMode}
             theme={desktopTheme}
             onThemeChange={handleSelectDesktopTheme}
-            activeRoom={desktopActiveRoom}
-            onActiveRoomChange={setDesktopActiveRoom}
             hideTopControlBar={true}
+            suppressBackgroundSurface={
+              desktopMode === "workspace" && (hasForegroundWindow || focusMode)
+            }
+            onQuickOfficeLayout={applyOfficeLayoutPreset}
             tasks={
               taskProjection?.tasks ?? (taskProjectionError ? [] : undefined)
             }
@@ -171,6 +37,9 @@ export function DesktopStageWorkspace({
             }
             agents={desktopAgents}
             suggestions={desktopSuggestions}
+            onExecuteInstantAction={executeInstantDesktopAction}
+            onAcceptSuggestion={handleAcceptDesktopSuggestion}
+            onDismissSuggestion={handleDismissDesktopSuggestion}
             trustedMcpCount={trustedMcpCount}
             onlineAndroidDeviceCount={onlineAndroidDeviceCount}
             onOpenMemorySentinel={() => setMemorySentinelOpen(true)}
@@ -200,6 +69,7 @@ export function DesktopStageWorkspace({
             onOpenTaskSpace={openTaskSpace}
             onRequestApprovalDecision={handleRequestDesktopApprovalDecision}
             onOpenWorkbench={(prompt, agentId, files) => {
+              saveAutomationTarget("new", boundAutomationTarget);
               if (files && files.length > 0) {
                 void stageWorkbenchComposerFiles(files).finally(() => {
                   openApp(
@@ -214,41 +84,23 @@ export function DesktopStageWorkspace({
                 taskWorkspaceRoute({ prompt, agentId }),
               );
             }}
-            onDispatchIntent={(prompt, agentId, files) =>
-              // 后台启动，不开工作台窗口。需要授权的操作由服务端挂起，停在
-              // 任务空间等用户决定，不会因为没人看着而被超时拒绝。
-              startEchoTask(prompt, agentId).then(
-                async (result) => {
-                  if (files && files.length > 0) {
-                    try {
-                      await uploadFiles(result.thread_id, files);
-                    } catch {
-                      toast.warning("任务已启动，但部分附件上传失败");
-                    }
-                  }
-                  // 任务登记后尽快出现在桌面和任务轨上，不必等下一轮轮询。
-                  refreshTaskProjection();
-                  window.setTimeout(refreshTaskProjection, 2_000);
-                  return true;
-                },
-                async (error: unknown) => {
-                  toast.error(
-                    error instanceof Error ? error.message : "无法启动任务",
-                    {
-                      description: "已在工作台里保留草稿，检查后可以手动发送。",
-                    },
-                  );
-                  if (files && files.length > 0) {
-                    await stageWorkbenchComposerFiles(files);
-                  }
-                  openApp(
-                    DESKTOP_WORKBENCH_APP,
-                    taskWorkspaceRoute({ prompt, agentId }),
-                  );
-                  return false;
-                },
-              )
-            }
+            onDispatchIntent={dispatchDesktopIntent}
+            automationBinding={desktopAutomationBinding}
+            onAutomationBindingChange={handleAutomationBindingChange}
+            onOpenOperatorPip={() => setOperatorPipOpen(true)}
+            onOpenAutomationSetup={() => setAutomationSetupOpen(true)}
+            proactiveWhisper={proactiveWhisper}
+            proactiveInsightsRefreshing={refreshingInsights}
+            onExecuteProactiveWhisper={handleExecuteProactiveWhisper}
+            onDismissProactiveWhisper={handleDismissProactiveWhisper}
+            onRefreshProactiveInsights={handleRefreshProactiveInsights}
+            ephemeralReadyTask={ephemeralReadyTask}
+            onOpenEphemeralResult={(task) => setEphemeralResultTask(task)}
+            onDismissEphemeralResult={handleDismissEphemeralTask}
+            onOpenBrowser={() => {
+              setDesktopMode("workspace");
+              openBrowser();
+            }}
             onOpenApp={(appId) => {
               const app = visibleDesktopApps.find(
                 (entry) => entry.route === appId,
@@ -278,7 +130,7 @@ export function DesktopStageWorkspace({
                 onApps={openAppStore}
               />
             )}
-            {desktopMode !== "pure" && (
+            {desktopMode !== "pure" && !focusMode && (
               <div className="mac-desktop-icons">
                 {desktopShortcuts.map((app) => (
                   <MacDesktopIcon key={app.id} app={app} />
@@ -287,6 +139,7 @@ export function DesktopStageWorkspace({
             )}
           </IntentDesktopSurface>
         </div>
+
         {window.echo?.desktop && (
           <div
             aria-hidden={!desktopDrawerOpen}
@@ -568,6 +421,7 @@ export function DesktopStageWorkspace({
             </section>
           </div>
         )}
+
         {desktopMenu && (
           <div
             data-desktop-interactive
@@ -584,9 +438,27 @@ export function DesktopStageWorkspace({
           >
             <button
               type="button"
-              onClick={() => toast.info("请在文件管理器中创建新文件夹")}
+              onClick={() => {
+                const heroInput = document.querySelector<
+                  HTMLInputElement | HTMLTextAreaElement
+                >('[data-testid="desktop-intent-input"]');
+                heroInput?.focus();
+              }}
             >
-              新建文件夹<span>Ctrl+Shift+N</span>
+              聚焦意图框<span>Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopMode((prev) => {
+                  const next = prev === "pure" ? "workspace" : "pure";
+                  persistDesktopMode(next);
+                  return next;
+                });
+              }}
+            >
+              {desktopMode === "pure" ? "展开多窗口工作台" : "收起到纯净态"}
+              <span>Alt+D</span>
             </button>
             <div />
             <button type="button" onClick={() => setOverlay("about", true)}>
@@ -624,6 +496,7 @@ export function DesktopStageWorkspace({
             </button>
           </div>
         )}
+
         {nativeWindowMenu && (
           <div
             data-desktop-interactive
@@ -665,6 +538,7 @@ export function DesktopStageWorkspace({
             </button>
           </div>
         )}
+
         {trashMenu && (
           <div
             data-desktop-interactive
@@ -698,6 +572,7 @@ export function DesktopStageWorkspace({
             </button>
           </div>
         )}
+
         {contextMenu && (
           <div
             data-desktop-interactive

@@ -35,10 +35,10 @@ from runtime.platform.plugins.publisher_trust import (
     rotate_publisher_key,
 )
 from runtime.platform.process.paths import app_paths
-from runtime.safety.evolution.governance_audit import append_governance_audit_event
-from runtime.safety.evolution.plugin_migration_readiness import (
+from runtime.safety.evolution.certifications.plugin_migration_readiness import (
     compute_plugin_migration_readiness,
 )
+from runtime.safety.evolution.governance_audit import append_governance_audit_event
 from runtime.safety.evolution.policy_review_rules import (
     build_plugin_permission_rule_drafts,
     install_policy_review_rule_draft,

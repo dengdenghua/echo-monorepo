@@ -1,6 +1,11 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  desktopDockTabsStorageKey,
+  resetDesktopDockTabsCache,
+  type DesktopDockTab,
+} from "@/core/workspace/desktop-tabs";
 import { renderWithProviders } from "@/test/harness";
 
 import { BROWSER_HOME_URL, BrowserStoreProvider } from "./browser-store";
@@ -47,6 +52,7 @@ function seedCrowdedSession() {
 describe("browser multi-tab bar", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetDesktopDockTabsCache();
     seedCrowdedSession();
   });
 
@@ -90,5 +96,59 @@ describe("browser multi-tab bar", () => {
       "data-active",
       "true",
     );
+  });
+
+  it("provides reload, duplicate, pin to left dock, close other, and close right actions in tab context menu", () => {
+    const onReloadTab = vi.fn();
+    renderWithProviders(
+      <BrowserStoreProvider>
+        <TabBar onReloadTab={onReloadTab} />
+      </BrowserStoreProvider>,
+      { locale: "zh-CN" },
+    );
+
+    const targetTab = screen.getByRole("button", { name: "项目页面 2" });
+    fireEvent.contextMenu(targetTab);
+
+    const menu = screen.getByRole("menu", { name: "标签页操作" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "重新加载" }));
+    expect(onReloadTab).toHaveBeenCalledWith("page-2");
+
+    fireEvent.contextMenu(targetTab);
+    fireEvent.click(
+      within(screen.getByRole("menu", { name: "标签页操作" })).getByRole(
+        "menuitem",
+        { name: "固定到左侧加载区" },
+      ),
+    );
+    const storedTabs = JSON.parse(
+      window.localStorage.getItem(desktopDockTabsStorageKey()) || "[]",
+    ) as DesktopDockTab[];
+    const docked = storedTabs.find(
+      (item) => item.id === "web:https://example.com/page-2",
+    );
+    expect(docked?.pinned).toBe(true);
+
+    const countBeforeDuplicate =
+      screen.getAllByTestId("browser-page-tab").length;
+    fireEvent.contextMenu(targetTab);
+    fireEvent.click(
+      within(screen.getByRole("menu", { name: "标签页操作" })).getByRole(
+        "menuitem",
+        { name: "复制标签页" },
+      ),
+    );
+    expect(screen.getAllByTestId("browser-page-tab")).toHaveLength(
+      countBeforeDuplicate + 1,
+    );
+
+    fireEvent.contextMenu(screen.getAllByRole("button", { name: "项目页面 2" })[0]!);
+    fireEvent.click(
+      within(screen.getByRole("menu", { name: "标签页操作" })).getByRole(
+        "menuitem",
+        { name: "关闭右侧标签页" },
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "项目页面 6" })).toBeNull();
   });
 });

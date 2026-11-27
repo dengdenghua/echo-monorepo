@@ -15,8 +15,11 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
 import { cn } from "@/lib/utils";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiFetch,
+  EchoAPIError,
+  failureDetail,
+} from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { modelSettingsPageCopy } from "@/core/i18n/locales/model-settings";
 
@@ -37,9 +40,11 @@ import { PROTOCOLS, PROVIDERS } from "./providers";
 export function AddModelForm({
   onCancel,
   onSaved,
+  embedded = false,
 }: {
   onCancel: () => void;
   onSaved: () => void;
+  embedded?: boolean;
 }) {
   const { t, locale } = useI18n();
   const pageCopy = modelSettingsPageCopy(locale);
@@ -85,7 +90,6 @@ export function AddModelForm({
   // Extra HTTP headers. Stored as freeform text so users can paste
   // multiple lines; parsed into a dict only when submitting.
   const [headersText, setHeadersText] = useState("");
-  const [showHeaders, setShowHeaders] = useState(false);
 
   const handleProviderChange = (value: string) => {
     setProvider(value);
@@ -133,27 +137,38 @@ export function AddModelForm({
     setTestLatency(null);
     const started = performance.now();
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models/test`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
-            provider: protocol === "anthropic" ? "anthropic" : "openai",
-            base_url: baseUrl,
-            api_key: apiKey,
-            model: firstModel,
-            default_headers: parseHeadersText(headersText),
-          }),
-          // Test runs a text ping + a vision canary; give both probes
-          // room even on slow reasoning models.
-          signal: AbortSignal.timeout(20000),
+      const res = await apiFetch("post", "/api/config/custom-models/test", {
+        body: {
+          provider: protocol === "anthropic" ? "anthropic" : "openai",
+          base_url: baseUrl,
+          api_key: apiKey,
+          model: firstModel,
+          default_headers: parseHeadersText(headersText),
         },
-      );
+        // Test runs a text ping + a vision canary; give both probes
+        // room even on slow reasoning models.
+        signal: AbortSignal.timeout(20000),
+        errorMessage: (f) => {
+          const payload = f.payload;
+          const errMsg =
+            payload &&
+            typeof payload === "object" &&
+            "error" in payload &&
+            typeof (payload as { error?: unknown }).error === "string"
+              ? (payload as { error: string }).error
+              : "";
+          return errMsg || `HTTP ${f.status}`;
+        },
+      });
       const latency = Math.round(performance.now() - started);
       setTestLatency(latency);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        supports_vision?: boolean;
+        message?: string;
+      };
+      if (!data.ok) {
         const msg = data.error || `HTTP ${res.status}`;
         setTestStatus("fail");
         setTestMessage(msg);
@@ -183,6 +198,9 @@ export function AddModelForm({
         return null;
       }
     } catch (e: unknown) {
+      if (e instanceof EchoAPIError) {
+        setTestLatency(Math.round(performance.now() - started));
+      }
       const msg =
         e instanceof Error ? e.message : t.settings.model.networkError;
       setTestStatus("fail");
@@ -228,32 +246,29 @@ export function AddModelForm({
     const firstModel = cleanedModels[0] ?? "";
     const id = firstModel.replace(/[^a-zA-Z0-9._-]/g, "-");
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models/${encodeURIComponent(id)}`,
-        {
-          method: "PUT",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
-            name: id,
-            display_name: displayName || firstModel,
-            provider: protocol === "anthropic" ? "anthropic" : "openai",
-            base_url: baseUrl,
-            api_key: apiKey,
-            models: cleanedModels,
-            supports_thinking: thinking,
-            default_reasoning_effort: defaultReasoningEffort ?? null,
-            supports_vision: vision,
-            context_window: 256_000,
-            enable_1m_context: millionContext,
-            default_headers: parseHeadersText(headersText),
-          }),
+      await apiFetch("put", "/api/config/custom-models/{model_id}", {
+        path: { model_id: id },
+        body: {
+          name: id,
+          display_name: displayName || firstModel,
+          provider: protocol === "anthropic" ? "anthropic" : "openai",
+          base_url: baseUrl,
+          api_key: apiKey,
+          models: cleanedModels,
+          supports_thinking: thinking,
+          default_reasoning_effort: defaultReasoningEffort ?? null,
+          supports_vision: vision,
+          context_window: 256_000,
+          enable_1m_context: millionContext,
+          default_headers: parseHeadersText(headersText),
         },
-      );
-      if (!res.ok) {
-        const data = await res.json();
-        setError(data.detail || t.settings.model.updateFailed);
-        return;
-      }
+        errorMessage: (f) => {
+          const detail = failureDetail(f);
+          return typeof detail === "string" && detail
+            ? detail
+            : t.settings.model.updateFailed;
+        },
+      });
       toast.success(t.settings.model.saveSuccess);
       onSaved();
     } catch (e: unknown) {
@@ -263,16 +278,24 @@ export function AddModelForm({
     }
   };
 
+  const selectedPreset = PROVIDERS.find((p) => p.value === provider);
+  const extraModels = models.slice(1);
+
   return (
     <form
-      className="space-y-3 rounded-lg border border-border p-4 sm:p-5"
+      className={cn(
+        "space-y-4",
+        !embedded && "rounded-lg border border-border p-4 sm:p-5",
+      )}
       autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault();
         void handleSave();
       }}
     >
-      <h3 className="text-sm font-semibold">{pageCopy.addApiModel}</h3>
+      {!embedded && (
+        <h3 className="text-sm font-semibold">{pageCopy.addApiModel}</h3>
+      )}
 
       <div>
         <label htmlFor="add-model-provider" className="text-sm font-medium">
@@ -282,6 +305,7 @@ export function AddModelForm({
         <select
           id="add-model-provider"
           name="echo-model-provider"
+          autoFocus
           className="mt-1 flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           value={provider}
           onChange={(e) => handleProviderChange(e.target.value)}
@@ -292,87 +316,11 @@ export function AddModelForm({
             </option>
           ))}
         </select>
-      </div>
-
-      <div>
-        <label className="text-sm font-medium">
-          <span className="text-destructive">*</span>{" "}
-          {t.settings.model.modelList.label}
-        </label>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {t.settings.model.modelList.hint}
-        </p>
-        <ul className="mt-2 space-y-1.5">
-          {models.map((id, idx) => (
-            <li key={`add-model-${idx}`} className="flex items-center gap-1.5">
-              <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                {idx === 0 ? "★" : idx === models.length - 1 ? "▴" : "·"}
-              </span>
-              <Input
-                name={`echo-model-id-${idx}`}
-                autoComplete="off"
-                data-1p-ignore="true"
-                data-lpignore="true"
-                aria-label={`${t.settings.model.modelList.label} ${idx + 1}`}
-                className="flex-1 font-mono text-xs"
-                placeholder={
-                  idx === 0
-                    ? t.settings.model.modelIdPlaceholder
-                    : t.settings.model.modelIdPlaceholder
-                }
-                value={id}
-                onChange={(e) => handleModelChange(idx, e.target.value)}
-              />
-              <button
-                type="button"
-                className={cn(
-                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-default text-muted-foreground transition-colors",
-                  "hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive",
-                  "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-border-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground",
-                )}
-                onClick={() => handleModelRemove(idx)}
-                disabled={models.length <= 1}
-                title={t.settings.model.modelList.removeTooltip}
-                aria-label={t.settings.model.modelList.removeTooltip}
-              >
-                <XCircleIcon className="size-4" />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="mt-2 w-full border-dashed"
-          onClick={handleModelAdd}
-        >
-          <PlusIcon className="mr-1 h-3 w-3" />{" "}
-          {t.settings.model.modelList.addButton}
-        </Button>
-        {/* Click-to-fill suggested model IDs · lets users skip
-            "go look up the exact model name" · each chip populates
-            the FIRST row of the models list. Renders only when the
-            current preset ships a suggestion list. */}
-        {(() => {
-          const preset = PROVIDERS.find((p) => p.value === provider);
-          if (!preset?.suggestedModels?.length) return null;
-          return (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {preset.suggestedModels.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => handleModelChange(0, m)}
-                  className="rounded-md border border-border-default bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  title={t.settings.model.fillModelId ?? "Fill this model ID"}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          );
-        })()}
+        {provider !== "custom" && baseUrl ? (
+          <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+            {pageCopy.presetEndpointHint(baseUrl)}
+          </p>
+        ) : null}
       </div>
 
       <div>
@@ -382,22 +330,15 @@ export function AddModelForm({
             {getProviderLabel(provider) || t.settings.model.provider}{" "}
             {t.settings.model.apiKey}
           </label>
-          {/* Console link · opens the provider's dashboard in a
-                new tab so users don't have to hunt for the API
-                key page. Renders only when the preset carries one. */}
-          {(() => {
-            const preset = PROVIDERS.find((p) => p.value === provider);
-            if (!preset?.consoleUrl) return null;
-            return (
-              <RoutedWebLink
-                href={preset.consoleUrl}
-                openTargetSource="model-provider-console"
-                className="text-xs text-primary hover:underline font-normal"
-              >
-                {t.settings.model.getApiKey}
-              </RoutedWebLink>
-            );
-          })()}
+          {selectedPreset?.consoleUrl ? (
+            <RoutedWebLink
+              href={selectedPreset.consoleUrl}
+              openTargetSource="model-provider-console"
+              className="text-xs font-normal text-primary hover:underline"
+            >
+              {t.settings.model.getApiKey}
+            </RoutedWebLink>
+          ) : null}
         </div>
         <div className="relative mt-1">
           <Input
@@ -434,101 +375,185 @@ export function AddModelForm({
       </div>
 
       <div>
-        <label htmlFor="add-model-base-url" className="text-sm font-medium">
+        <label htmlFor="add-model-primary-id" className="text-sm font-medium">
           <span className="text-destructive">*</span>{" "}
-          {t.settings.model.baseUrlLabel}
+          {pageCopy.primaryModelLabel}
         </label>
         <Input
-          id="add-model-base-url"
-          name="echo-model-base-url"
-          autoComplete="url"
-          className="mt-1"
-          placeholder={t.settings.model.baseUrlPlaceholder}
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
+          id="add-model-primary-id"
+          name="echo-model-id-0"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          aria-label={`${t.settings.model.modelList.label} 1`}
+          className="mt-1 font-mono text-xs"
+          placeholder={t.settings.model.modelIdPlaceholder}
+          value={models[0] ?? ""}
+          onChange={(e) => handleModelChange(0, e.target.value)}
         />
+        {selectedPreset?.suggestedModels?.length ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {selectedPreset.suggestedModels.map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => handleModelChange(0, m)}
+                className="rounded-md border border-border-default bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                title={t.settings.model.fillModelId ?? "Fill this model ID"}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
+
+      {provider === "custom" ? (
+        <div>
+          <label htmlFor="add-model-base-url" className="text-sm font-medium">
+            <span className="text-destructive">*</span>{" "}
+            {t.settings.model.baseUrlLabel}
+          </label>
+          <Input
+            id="add-model-base-url"
+            name="echo-model-base-url"
+            autoComplete="url"
+            className="mt-1"
+            placeholder={t.settings.model.baseUrlPlaceholder}
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+          />
+        </div>
+      ) : null}
 
       <AdvancedDisclosure
         title={pageCopy.formAdvancedTitle}
         description={pageCopy.formAdvancedSubtitle}
       >
         <div className="space-y-4">
-          <div>
-            <label
-              htmlFor="add-model-display-name"
-              className="text-sm font-medium"
-            >
-              {t.settings.model.displayName}
-            </label>
-            <Input
-              id="add-model-display-name"
-              name="echo-model-display-name"
-              autoComplete="off"
-              data-1p-ignore="true"
-              data-lpignore="true"
-              data-form-type="other"
-              className="mt-1"
-              placeholder={t.settings.model.displayNamePlaceholder}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
+          {provider !== "custom" ? (
+            <div>
+              <label
+                htmlFor="add-model-base-url"
+                className="text-sm font-medium"
+              >
+                {t.settings.model.baseUrlLabel}
+              </label>
+              <Input
+                id="add-model-base-url"
+                name="echo-model-base-url"
+                autoComplete="url"
+                className="mt-1"
+                placeholder={t.settings.model.baseUrlPlaceholder}
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="add-model-display-name"
+                className="text-sm font-medium"
+              >
+                {t.settings.model.displayName}
+              </label>
+              <Input
+                id="add-model-display-name"
+                name="echo-model-display-name"
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-form-type="other"
+                className="mt-1"
+                placeholder={t.settings.model.displayNamePlaceholder}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="add-model-protocol"
+                className="text-sm font-medium"
+              >
+                {t.settings.model.apiProtocol}
+              </label>
+              <select
+                id="add-model-protocol"
+                name="echo-model-protocol"
+                className="mt-1 flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value)}
+              >
+                {PROTOCOLS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
-            <label htmlFor="add-model-protocol" className="text-sm font-medium">
-              {t.settings.model.apiProtocol}
-            </label>
-            <select
-              id="add-model-protocol"
-              name="echo-model-protocol"
-              className="mt-1 flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              value={protocol}
-              onChange={(e) => setProtocol(e.target.value)}
-            >
-              {PROTOCOLS.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          {/* Extra HTTP headers — collapsed by default to keep the form
-          uncluttered for the 95% case. Needed for APIs that gate on
-          User-Agent (Kimi Coding) or require custom routing headers. */}
-          <div className="rounded-lg border border-border-default bg-muted/20">
-            <button
-              type="button"
-              aria-expanded={showHeaders}
-              onClick={() => setShowHeaders((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium hover:bg-muted/40"
-            >
-              <span>
-                {t.settings.model.extraHeadersTitle}
-                {(() => {
-                  const n = Object.keys(parseHeadersText(headersText)).length;
-                  return n > 0 ? ` (${n})` : "";
-                })()}
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-medium">
+                {pageCopy.extraModelsTitle}
               </span>
               <span className="text-xs text-muted-foreground">
-                {showHeaders ? "▾" : "▸"}
+                {pageCopy.extraModelsHint}
               </span>
-            </button>
-            {showHeaders && (
-              <div className="space-y-2 border-t border-border-default px-3 py-3">
-                <textarea
-                  value={headersText}
-                  onChange={(e) => setHeadersText(e.target.value)}
-                  placeholder={t.settings.model.extraHeadersPlaceholder}
-                  spellCheck={false}
-                  rows={3}
-                  className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t.settings.model.extraHeadersHint}
-                </p>
-              </div>
-            )}
+            </div>
+            {extraModels.length > 0 ? (
+              <ul className="mt-2 space-y-1.5">
+                {extraModels.map((id, offset) => {
+                  const idx = offset + 1;
+                  return (
+                    <li
+                      key={`add-model-${idx}`}
+                      className="flex items-center gap-1.5"
+                    >
+                      <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                        {idx === models.length - 1 ? "▴" : "·"}
+                      </span>
+                      <Input
+                        name={`echo-model-id-${idx}`}
+                        autoComplete="off"
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        aria-label={`${t.settings.model.modelList.label} ${idx + 1}`}
+                        className="flex-1 font-mono text-xs"
+                        placeholder={t.settings.model.modelIdPlaceholder}
+                        value={id}
+                        onChange={(e) =>
+                          handleModelChange(idx, e.target.value)
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-default text-muted-foreground transition-colors hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => handleModelRemove(idx)}
+                        title={t.settings.model.modelList.removeTooltip}
+                        aria-label={t.settings.model.modelList.removeTooltip}
+                      >
+                        <XCircleIcon className="size-4" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2 w-full border-dashed"
+              onClick={handleModelAdd}
+            >
+              <PlusIcon className="mr-1 h-3 w-3" />{" "}
+              {t.settings.model.modelList.addButton}
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -579,6 +604,27 @@ export function AddModelForm({
             )}
             onChange={setDefaultReasoningEffort}
           />
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="add-model-extra-headers"
+              className="text-sm font-medium"
+            >
+              {t.settings.model.extraHeadersTitle}
+            </label>
+            <textarea
+              id="add-model-extra-headers"
+              value={headersText}
+              onChange={(e) => setHeadersText(e.target.value)}
+              placeholder={t.settings.model.extraHeadersPlaceholder}
+              spellCheck={false}
+              rows={2}
+              className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            />
+            <p className="text-xs text-muted-foreground">
+              {t.settings.model.extraHeadersHint}
+            </p>
+          </div>
         </div>
       </AdvancedDisclosure>
 

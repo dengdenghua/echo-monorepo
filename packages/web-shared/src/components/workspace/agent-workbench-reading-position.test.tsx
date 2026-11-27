@@ -69,7 +69,7 @@ test("restores member reading state after changing tabs without sharing it acros
 
   view.rerender(panel("terminal"));
   expect(screen.queryByTestId("member-process-scroll")).not.toBeInTheDocument();
-  expect(screen.getByTestId("mock-terminal-panel")).toBeInTheDocument();
+  expect(await screen.findByTestId("mock-terminal-panel")).toBeInTheDocument();
   view.rerender(panel("agent"));
   expect(screen.getByTestId("member-process-scroll").scrollTop).toBe(230);
   expect(screen.getByText("任务说明").closest("details")).toHaveAttribute("open");

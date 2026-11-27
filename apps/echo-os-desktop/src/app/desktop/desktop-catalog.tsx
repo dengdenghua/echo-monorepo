@@ -1,26 +1,11 @@
-import {
-  FolderIcon,
-  GlobeIcon,
-  HardDriveIcon,
-  ImageIcon,
-  MonitorIcon,
-  SettingsIcon,
-  ShoppingBagIcon,
-  SmartphoneIcon,
-  TerminalSquareIcon,
-} from "lucide-react";
-import type {
-  LucideIcon,
-} from "lucide-react";
-import {
-  queueComposerFiles,
-} from "@/core/composer-file-inbox";
-import {
-  queueComposerImageEntry,
-} from "@/core/composer-image-inbox";
-import type {
-  NativeDesktopItem,
-} from "@/types/electron";
+import { findWorkbenchApp, supportsPresentation, workbenchRoutePath } from "@/core/workbench/apps";
+import { availableDesktopWorkbenchApps } from "@/core/workbench/desktop-apps";
+import { AppWindowIcon, DatabaseIcon, FolderIcon, GlobeIcon, HardDriveIcon, ImageIcon, MonitorIcon, SettingsIcon, ShoppingBagIcon, SmartphoneIcon, TerminalSquareIcon, TvIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { queueComposerFiles } from "@/core/composer-file-inbox";
+import { queueComposerImageEntry } from "@/core/composer-image-inbox";
+import type { NativeDesktopItem } from "@/types/electron";
+import { type MacShellApp } from "@/appliance/macos-shell";
 
 export type DesktopApp = {
   name: string;
@@ -47,6 +32,7 @@ export const DESKTOP_APPS: DesktopApp[] = [
     icon: MonitorIcon,
     color: "linear-gradient(145deg, #141820, #020409)",
     windowed: true,
+    dock: true,
   },
   {
     name: "AI 浏览器",
@@ -65,26 +51,11 @@ export const DESKTOP_APPS: DesktopApp[] = [
     dock: true,
   },
   {
-    name: "存储中心",
-    subtitle: "容量、磁盘与共享",
-    route: "/storage-center",
-    icon: HardDriveIcon,
-    color: "linear-gradient(150deg, #38bdf8 0%, #0284c7 50%, #0369a1 100%)",
-  },
-  {
-    name: "设备连接",
-    subtitle: "手机、终端与远程访问",
-    route: "/device-link",
-    icon: SmartphoneIcon,
-    color: "linear-gradient(145deg, #7f9cff, #4455d8)",
-  },
-  {
-    name: "手机镜像",
-    subtitle: "多屏协同与手机投屏",
-    route: "/phone-mirror",
-    icon: SmartphoneIcon,
-    color: "linear-gradient(150deg, #6fe3f0 0%, #08788a 60%, #043c45 100%)",
-    dock: true,
+    name: "娱乐模式",
+    subtitle: "客厅影视库与大屏控制",
+    route: "/tv",
+    icon: TvIcon,
+    color: "linear-gradient(145deg, #ff6272, #df1e3e)",
   },
   {
     name: "知识库",
@@ -92,6 +63,7 @@ export const DESKTOP_APPS: DesktopApp[] = [
     route: "/workspace/knowledge",
     icon: FolderIcon,
     color: "linear-gradient(145deg, #ffd65d, #e58a18)",
+    windowed: true,
   },
   {
     name: "ECHO Hub",
@@ -99,6 +71,21 @@ export const DESKTOP_APPS: DesktopApp[] = [
     route: "/hub",
     icon: ShoppingBagIcon,
     color: "linear-gradient(145deg, #72b9ff, #3158d8)",
+    dock: true,
+  },
+  {
+    name: "设备协同",
+    subtitle: "手机镜像、配对与远程访问",
+    route: "/device-link",
+    icon: SmartphoneIcon,
+    color: "linear-gradient(145deg, #7f9cff, #4455d8)",
+  },
+  {
+    name: "存储中心",
+    subtitle: "容量、磁盘与共享",
+    route: "/storage-center",
+    icon: HardDriveIcon,
+    color: "linear-gradient(150deg, #38bdf8 0%, #0284c7 50%, #0369a1 100%)",
   },
   {
     name: "终端日志",
@@ -123,21 +110,55 @@ export const DESKTOP_WORKBENCH_APP = DESKTOP_APPS.find(
 
 export const ECHO_APP_STORE_ID = "echo-app-store";
 
-/** Essential human anchors that permanently stay on the ambient Dock. */
-export const CORE_DOCK_APP_ROUTES = new Set([
-  "/workspace/realtime/new",
-  "/browser",
-  "/photos",
-]);
+export const CORE_DOCK_APP_ROUTES = new Set(
+  DESKTOP_APPS.filter((app) => app.dock).map((app) => app.route),
+);
 
-// Agent 工作台在桌面上由左侧 Echo Agent 状态卡作为唯一主入口。
-// Dock placement is declared on each app entry so route aliases cannot drift.
 export const OPERATOR_ONLY_APP_ROUTES = new Set([
   "/storage-center",
   "/device-link",
+  "/phone-mirror",
   "/workspace/observability",
-  "/workspace",
 ]);
+
+export function filterVisibleDesktopApps(
+  isDeviceOperator: boolean,
+  workbenchAvailability: ReadonlyMap<string, boolean> | null,
+): DesktopApp[] {
+  return [
+    ...DESKTOP_APPS,
+    ...availableDesktopWorkbenchApps(workbenchAvailability).map(
+      (app): DesktopApp => ({
+        name: app.name,
+        subtitle: app.description,
+        route: app.workspaceRoute,
+        icon: app.icon === "database" ? DatabaseIcon : AppWindowIcon,
+        color: "linear-gradient(145deg, #555d68, #1e232b)",
+        windowed: true,
+        dock: false,
+      }),
+    ),
+  ].filter(
+    (app) =>
+      isDeviceOperator ||
+      !OPERATOR_ONLY_APP_ROUTES.has(workbenchRoutePath(app.route)),
+  );
+}
+
+export function shouldShowDecisionInboxApp(
+  decidableApprovalCount: number,
+  decisionInboxOpen: boolean,
+): boolean {
+  return decidableApprovalCount > 0 || decisionInboxOpen;
+}
+
+export function shouldShowActivityMonitorApp(
+  hasNativeSystemInfo: boolean,
+  activityMonitorOpen: boolean,
+): boolean {
+  return hasNativeSystemInfo || activityMonitorOpen;
+}
+
 export const DESKTOP_CATEGORIES: DesktopCategory[] = [
   { key: "all", label: "全部" },
   { key: "folder", label: "文件夹" },
@@ -148,7 +169,7 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
   { key: "other", label: "其他" },
 ];
 
-const IMAGE_EXTENSIONS = new Set([
+export const IMAGE_EXTENSIONS = new Set([
   "png",
   "jpg",
   "jpeg",
@@ -158,7 +179,8 @@ const IMAGE_EXTENSIONS = new Set([
   "svg",
   "ico",
 ]);
-const DOCUMENT_EXTENSIONS = new Set([
+
+export const DOCUMENT_EXTENSIONS = new Set([
   "txt",
   "md",
   "pdf",
@@ -170,7 +192,8 @@ const DOCUMENT_EXTENSIONS = new Set([
   "pptx",
   "csv",
 ]);
-const PACKAGE_EXTENSIONS = new Set([
+
+export const PACKAGE_EXTENSIONS = new Set([
   "zip",
   "rar",
   "7z",
@@ -181,6 +204,7 @@ const PACKAGE_EXTENSIONS = new Set([
   "dmg",
   "pkg",
 ]);
+
 export const ARCHIVE_FOLDER_MAP: Record<string, string> = {
   image: "图片",
   document: "文档",
@@ -188,10 +212,6 @@ export const ARCHIVE_FOLDER_MAP: Record<string, string> = {
   other: "其他",
 };
 
-// Echo OS 原生路线:桌面即系统主页 —— 默认进入、不透明、自带壁纸+启动器。
-// 母体 echo-agent 走寄生路线(透明叠加真实桌面的整理工具,类比腾讯/360
-// 桌面助手),那里此常量为 false:保留 opt-in 门、desktop-overlay 透明类与
-// 鼠标穿透。把差异收敛到这一个常量,从母体合并更新时冲突面最小。
 export const IS_NATIVE_DESKTOP = true;
 
 export function getDesktopItemCategory(
@@ -277,7 +297,6 @@ export async function stageWorkbenchComposerFiles(files?: File[]): Promise<void>
   }
 }
 
-/** Dock 图标右上角的待审批数。 */
 export function ApprovalCountBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
@@ -285,4 +304,75 @@ export function ApprovalCountBadge({ count }: { count: number }) {
       {Math.min(count, 99)}
     </span>
   );
+}
+
+export function buildOrderedDesktopShellApps({
+  desktopShellApps,
+  filesApp,
+  tasksApp,
+  decisionInboxApp,
+  activityMonitorApp,
+  showDecisionInbox,
+  showActivityMonitor,
+  containerApps = [],
+  nativeApps = [],
+}: {
+  desktopShellApps: readonly MacShellApp[];
+  filesApp: MacShellApp;
+  tasksApp: MacShellApp;
+  decisionInboxApp: MacShellApp;
+  activityMonitorApp: MacShellApp;
+  showDecisionInbox: boolean;
+  showActivityMonitor: boolean;
+  containerApps?: readonly MacShellApp[];
+  nativeApps?: readonly MacShellApp[];
+}): MacShellApp[] {
+  const byId = new Map(desktopShellApps.map((app) => [app.id, app]));
+  const pickDesktop = (route: string) => {
+    const item = byId.get(`echo:${route}`);
+    return item ? [item] : [];
+  };
+  const categorizedIds = new Set([
+    "echo:/workspace/realtime/new",
+    "echo:/browser",
+    "echo:/photos",
+    "echo:/tv",
+    "echo:/workspace/knowledge",
+    "echo:/hub",
+    "echo:/device-link",
+    "echo:/storage-center",
+    "echo:/workspace/observability",
+    "echo:/workspace",
+  ]);
+  const workbenchApps = desktopShellApps.filter(
+    (app) => !categorizedIds.has(app.id),
+  );
+  return [
+    ...pickDesktop("/workspace/realtime/new"),
+    ...pickDesktop("/browser"),
+    filesApp,
+    ...pickDesktop("/photos"),
+    ...pickDesktop("/tv"),
+    ...pickDesktop("/workspace/knowledge"),
+    ...pickDesktop("/hub"),
+    ...workbenchApps,
+    tasksApp,
+    ...(showDecisionInbox ? [decisionInboxApp] : []),
+    ...pickDesktop("/device-link"),
+    ...pickDesktop("/storage-center"),
+    ...pickDesktop("/workspace/observability"),
+    ...(showActivityMonitor ? [activityMonitorApp] : []),
+    ...pickDesktop("/workspace"),
+    ...containerApps,
+    ...nativeApps,
+  ];
+}
+
+export function shouldOpenDesktopAppDirectly(
+  route: string,
+  options?: { ask?: boolean },
+): boolean {
+  const registered = findWorkbenchApp(route);
+  if (!registered) return true;
+  return !options?.ask && supportsPresentation(registered, "standalone");
 }

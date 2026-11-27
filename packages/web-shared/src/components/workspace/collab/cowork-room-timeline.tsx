@@ -601,7 +601,7 @@ function CoworkRoomTimelineEntryContent({
                 type="button"
                 aria-label={`查看 ${annotationCount} 条批注`}
                 onClick={() => setShowAnnotations((current) => !current)}
-                className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/15"
+                className="rounded-full bg-primary/10 px-1.5 py-0.5 text-micro font-medium text-primary hover:bg-primary/15"
               >
                 {annotationCount}
               </button>

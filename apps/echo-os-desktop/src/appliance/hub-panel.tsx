@@ -44,7 +44,170 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
+import type { EchoGlassIconId } from "@/core/icons/echo-glass-icons";
+
+function matchAgentSemanticGlassIcon(text: string): EchoGlassIconId | null {
+  if (!text) return null;
+  if (/\bmail|gmail|outlook.*(mail|email)|imap|smtp|邮件|邮箱/i.test(text)) {
+    return "mail";
+  }
+  if (/calendar|schedule|todo|task|checklist|kanban|linear|jira|日程|日历|任务|待办|看板/i.test(text)) {
+    return "checklist";
+  }
+  if (/\brec\b|record|remotion|video|film|cinema|clip|movie|录制|视频|剪辑|影视/i.test(text)) {
+    return "play-file";
+  }
+  if (/语音|voice|speech|\btts\b|audio|music|podcast|播客|音频|音乐|配音/i.test(text)) {
+    return "speaker";
+  }
+  if (
+    /figma|canva|design|\bui\b|\bux\b|product.?design|image|photo|poster|vision|seedream|图像|图片|海报|设计|视觉/i.test(
+      text,
+    )
+  ) {
+    return "picture";
+  }
+  if (/drive|sharepoint|dropbox|onedrive|cloud.?storage|网盘|云盘/i.test(text)) {
+    return "drive";
+  }
+  if (/airtable|database|\bsql\b|postgres|supabase|neon|storage|nas|sync|数据库|存储|同步/i.test(text)) {
+    return "database";
+  }
+  if (
+    /deepnote|hex|posthog|analytics|chart|stats|metric|finance|stock|trading|stripe|shopify|hubspot|分析|统计|金融|交易|财务|数据/i.test(
+      text,
+    )
+  ) {
+    return "chart";
+  }
+  if (
+    /slack|teams|feishu|lark|dingtalk|wecom|wechat|discord|telegram|\bchat\b|飞书|钉钉|企微|企业微信|聊天|消息/i.test(
+      text,
+    )
+  ) {
+    return "chat";
+  }
+  if (/browser|web|search|fetch|crawl|playwright|浏览|搜索|网页/i.test(text)) {
+    return "globe";
+  }
+  if (/\bdoc|pdf|ppt|excel|sheet|word|wiki|note|notion|paper|report|文档|表格|论文|报告|知识/i.test(text)) {
+    return "book";
+  }
+  if (/security|safety|vuln|auth|oauth|shield|legal|audit|隐私|安全|权限|合规|审计/i.test(text)) {
+    return "shield";
+  }
+  if (
+    /workflow|automation|cron|n8n|zapier|temporal|circleci|\bci\b|deploy|netlify|render|vercel|工作流|自动化|部署/i.test(
+      text,
+    )
+  ) {
+    return "bolt";
+  }
+  if (/expo|mobile|\bios\b|android|phone|app.?router|移动|手机/i.test(text)) {
+    return "grid";
+  }
+  if (
+    /opencode|codex[-_\s]?cli|claude[-_\s]?code|coderabbit|github|gitlab|sentry|cursor|copilot|\bcli\b|terminal|shell|\badb\b|shizuku|编程|代码|终端/i.test(
+      text,
+    )
+  ) {
+    return "terminal";
+  }
+  if (/hugging.?face|openai|gemini|anthropic|claude|qwen|minimax|deepseek|\bllm\b|model|模型|推理/i.test(text)) {
+    return "helix";
+  }
+  return null;
+}
+
+function resolveAgentAssetGlassIcon(asset: AgentHubAsset): EchoGlassIconId | null {
+  const primary = `${asset.id} ${asset.name}`.toLowerCase();
+  const primaryMatch = matchAgentSemanticGlassIcon(primary);
+  if (primaryMatch) return primaryMatch;
+
+  const secondary = asset.description
+    .toLowerCase()
+    .replace(/\b(in|into|for|with)\s+codex\b/gi, "");
+  const secondaryMatch = matchAgentSemanticGlassIcon(secondary);
+  if (secondaryMatch) return secondaryMatch;
+
+  if (asset.kind === "connector") return "link";
+  if (asset.kind === "skill") return "bolt";
+  return null;
+}
+
+function HubSquircleIcon({
+  icon,
+  className = "size-12",
+}: {
+  icon: EchoGlassIconId;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      data-slot="echo-entity-icon"
+      data-echo-glass-icon={icon}
+      className={cn(
+        "relative inline-grid shrink-0 place-items-center overflow-hidden rounded-[22.5%] select-none",
+        "shadow-[0_1px_2px_rgba(0,0,0,0.14),0_4px_10px_-3px_rgba(0,0,0,0.22)]",
+        className,
+      )}
+    >
+      <EchoAppIcon icon={icon} variant="square" className="block size-full" />
+    </span>
+  );
+}
+
+function HubDeviceAppIcon({
+  app,
+  className = "size-12",
+}: {
+  app: HubApp;
+  className?: string;
+}) {
+  if (
+    app.id === "navidrome" ||
+    /navidrome|music|audio|音乐|音频/i.test(`${app.id} ${app.name} ${app.nameZh}`)
+  ) {
+    return <HubSquircleIcon icon="speaker" className={className} />;
+  }
+  return (
+    <EchoEntityIcon
+      id={app.id}
+      name={app.nameZh || app.name}
+      category={app.category}
+      iconKey={app.icon}
+      kind="app"
+      size="xl"
+      className={className}
+    />
+  );
+}
+
+function HubAgentAssetIcon({
+  asset,
+  className = "size-12",
+}: {
+  asset: AgentHubAsset;
+  className?: string;
+}) {
+  const matchedIcon = resolveAgentAssetGlassIcon(asset);
+  if (matchedIcon) {
+    return <HubSquircleIcon icon={matchedIcon} className={className} />;
+  }
+  return (
+    <EchoEntityIcon
+      id={asset.id}
+      name={asset.name}
+      tags={[asset.description, asset.source]}
+      kind={asset.kind === "workbench" ? "app" : asset.kind}
+      size="xl"
+      className={className}
+    />
+  );
+}
 
 import { requestHighRiskApproval } from "@/appliance/approval";
 import {
@@ -352,14 +515,7 @@ function AppCard({
   return (
     <article className="group flex min-h-[194px] flex-col rounded-[18px] bg-card/66 p-4 shadow-[0_1px_0_rgba(255,255,255,.9),0_10px_30px_rgba(51,65,85,.07)] transition hover:-translate-y-0.5 hover:bg-card/82 hover:shadow-[0_16px_36px_rgba(51,65,85,.12)]">
       <div className="flex items-start gap-3">
-        <EchoEntityIcon
-          id={app.id}
-          name={app.nameZh || app.name}
-          category={app.category}
-          iconKey={app.icon}
-          kind="app"
-          size="xl"
-        />
+        <HubDeviceAppIcon app={app} />
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-[15px] font-semibold text-foreground">
@@ -837,15 +993,7 @@ function AppDetailSheet({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-6 sm:px-7">
           <div className="flex items-start gap-4">
-            <EchoEntityIcon
-              id={app.id}
-              name={app.nameZh || app.name}
-              category={app.category}
-              iconKey={app.icon}
-              kind="app"
-              size="xl"
-              className="size-16"
-            />
+            <HubDeviceAppIcon app={app} className="size-16" />
             <div className="min-w-0 flex-1 pt-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-semibold tracking-tight text-foreground">
@@ -1334,15 +1482,9 @@ function AgentAssetCard({
     asset.runtimeDependencies.length +
     asset.connectors.length;
   return (
-    <article className="group flex min-h-[212px] flex-col rounded-[18px] bg-card/66 p-4 shadow-[0_1px_0_rgba(255,255,255,.9),0_10px_30px_rgba(51,65,85,.07)] transition hover:-translate-y-0.5 hover:bg-card/82 hover:shadow-[0_16px_36px_rgba(51,65,85,.12)]">
+    <article className="group flex min-h-[196px] flex-col rounded-[18px] bg-card/66 p-4 shadow-[0_1px_0_rgba(255,255,255,.9),0_10px_30px_rgba(51,65,85,.07)] transition hover:-translate-y-0.5 hover:bg-card/82 hover:shadow-[0_16px_36px_rgba(51,65,85,.12)]">
       <div className="flex items-start gap-3">
-        <EchoEntityIcon
-          id={asset.id}
-          name={asset.name}
-          tags={[asset.description, asset.source]}
-          kind={asset.kind === "workbench" ? "app" : asset.kind}
-          size="xl"
-        />
+        <HubAgentAssetIcon asset={asset} />
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-[15px] font-semibold text-foreground">
@@ -1351,7 +1493,7 @@ function AgentAssetCard({
             {stateBadge && (
               <span
                 className={cn(
-                  "shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium",
+                  "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
                   stateBadge.tone,
                 )}
               >
@@ -1359,7 +1501,7 @@ function AgentAssetCard({
               </span>
             )}
             {presentation && (
-              <span className="shrink-0 rounded-full bg-resonance/10 px-2 py-0.5 text-[12px] font-medium text-resonance">
+              <span className="shrink-0 rounded-full bg-resonance/10 px-2 py-0.5 text-[11px] font-medium text-resonance">
                 {APP_PRESENTATION_LABELS[presentation]}
               </span>
             )}
@@ -1369,10 +1511,10 @@ function AgentAssetCard({
           </p>
         </div>
       </div>
-      <p className="mt-3 line-clamp-2 text-[12px] leading-5 text-muted-foreground">
+      <p className="mt-2.5 line-clamp-2 text-[12px] leading-5 text-muted-foreground">
         {asset.description}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] font-medium">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
         <span
           title={
             asset.publisherVerified && asset.verifiedPublisher
@@ -1382,7 +1524,7 @@ function AgentAssetCard({
                 : undefined
           }
           className={cn(
-            "inline-flex items-center gap-1 rounded-full px-2 py-1",
+            "inline-flex items-center gap-1 rounded-full px-2 py-0.5",
             trustBadge.tone,
           )}
         >
@@ -1392,7 +1534,7 @@ function AgentAssetCard({
         {asset.kind !== "skill" && (
           <span
             title={asset.hostApi ? `需要 Agent ${asset.hostApi}` : undefined}
-            className={cn("rounded-full px-2 py-1", compatibilityBadge.tone)}
+            className={cn("rounded-full px-2 py-0.5", compatibilityBadge.tone)}
           >
             {compatibilityBadge.label}
           </span>
@@ -1405,7 +1547,7 @@ function AgentAssetCard({
                   AGENT_PERMISSION_LABELS[permission] || permission,
               )
               .join("、")}
-            className="rounded-full bg-core/10 px-2 py-1 text-core"
+            className="rounded-full bg-core/10 px-2 py-0.5 text-core"
           >
             {asset.permissions.length} 项权限
           </span>
@@ -1413,7 +1555,7 @@ function AgentAssetCard({
         {asset.authModes.length > 0 && (
           <span
             title={`认证方式：${asset.authModes.join("、")}`}
-            className="rounded-full bg-warning/10 px-2 py-1 text-warning"
+            className="rounded-full bg-warning/10 px-2 py-0.5 text-warning"
           >
             需认证
           </span>
@@ -1425,7 +1567,7 @@ function AgentAssetCard({
               ...asset.runtimeDependencies,
               ...asset.connectors,
             ].join("、")}
-            className="rounded-full bg-core/10 px-2 py-1 text-core"
+            className="rounded-full bg-core/10 px-2 py-0.5 text-core"
           >
             {dependencyCount} 个依赖
           </span>
@@ -1579,13 +1721,7 @@ function AgentAssetDetailSheet({
         className="flex h-full w-full max-w-[520px] flex-col overflow-hidden rounded-[24px] border border-border bg-card/96 text-foreground shadow-[var(--echo-shadow-window)]"
       >
         <header className="flex items-start gap-4 border-b border-border px-6 py-5">
-          <EchoEntityIcon
-            id={target.id}
-            name={target.name}
-            tags={[target.description, target.source]}
-            kind={target.kind === "workbench" ? "app" : target.kind}
-            size="xl"
-          />
+          <HubAgentAssetIcon asset={target} />
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-medium text-muted-foreground">
               {AGENT_ASSET_LABELS[target.kind]} ·{" "}
@@ -2984,7 +3120,13 @@ export function HubPanel({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
           {view === "device" && visibleCoreApps.length > 0 && (
-            <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div
+              className={cn(
+                "mb-3 grid grid-cols-1 gap-3",
+                visibleCoreApps.length >= 2 && "sm:grid-cols-2",
+                visibleCoreApps.length >= 3 && "lg:grid-cols-3",
+              )}
+            >
               {visibleCoreApps.map((app) => (
                 <CoreAppCard
                   key={app.id}

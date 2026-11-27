@@ -145,7 +145,7 @@ export function MessageList({
     display_name?: string | null;
     avatar_url?: string | null;
     icon?: string | null;
-    execution_engine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+    execution_engine?: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp" | "gemini";
   } | null;
   agentRoster?: MessageListAgentRosterEntry[];
   /** Project path for ambient suggestions */
@@ -210,7 +210,10 @@ export function MessageList({
       ),
     [thread.messages, locale],
   );
-  const latestClarificationContent = latestClarificationToolContent(messages);
+  const latestClarificationContent = useMemo(
+    () => latestClarificationToolContent(messages),
+    [messages],
+  );
   const showConversationActivity = thread.isLoading && !thread.error;
   // Message objects are immutable and reference-stable for untouched realtime
   // items. Build the positional lookup once per projected messages array so
@@ -262,14 +265,7 @@ export function MessageList({
     completedAgentOutput,
   });
   useConversationLocate();
-  // Tool-run folding into collapsible bubbles lives in the group/timeline
-  // layer (message-group.tsx): `aggregateSimilarToolCalls` merges consecutive
-  // same-kind tool calls, and the component keeps a tool-carrying AI
-  // message's streamed answer in the conversation lane instead of burying it
-  // inside the process replay. That guard is what the old message-level
-  // `groupActivities` folding in message-grouping.ts lacked, so it ate
-  // streaming AI messages and was removed as a redundant, regression-prone
-  // path. groupMessages stays a straight group mapper here.
+  // groupMessages stays a flat mapper; tool folding & answer separation live in message-group.tsx.
   const groupedMessages = useMemo(
     () => groupMessages(messages, (group) => group),
     [messages],
@@ -326,29 +322,40 @@ export function MessageList({
     });
   useSubtaskSync(groupedMessages);
 
-  const { renderAssistantFrame, renderGroupContent } = createGroupRenderers({
-    t,
-    locale,
-    showSenderName,
-    thread,
-    settings,
-    messages,
-    messageIndexByReference,
-    projectMessageActions,
-    shadowReviewMessage,
-    actionableShadowReview,
-    allowThreadFork,
-    resolveAgentIdentity,
-    mode,
-    groupedMessages,
-    threadId,
-    onOpenArtifact,
-    onRetryTask,
-    onAuthorizeNetwork,
-    authorizingNetworkTier,
-    showConversationActivity,
-    settledRehypePlugins,
-  });
+  const { renderAssistantFrame, renderGroupContent } = useMemo(
+    () =>
+      createGroupRenderers({
+        t,
+        locale,
+        showSenderName,
+        thread,
+        settings,
+        messages,
+        messageIndexByReference,
+        projectMessageActions,
+        shadowReviewMessage,
+        actionableShadowReview,
+        allowThreadFork,
+        resolveAgentIdentity,
+        mode,
+        groupedMessages,
+        threadId,
+        onOpenArtifact,
+        onRetryTask,
+        onAuthorizeNetwork,
+        authorizingNetworkTier,
+        showConversationActivity,
+        settledRehypePlugins,
+      }),
+    [
+      t, locale, showSenderName, thread, settings, messages,
+      messageIndexByReference, projectMessageActions, shadowReviewMessage,
+      actionableShadowReview, allowThreadFork, resolveAgentIdentity, mode,
+      groupedMessages, threadId, onOpenArtifact, onRetryTask,
+      onAuthorizeNetwork, authorizingNetworkTier, showConversationActivity,
+      settledRehypePlugins,
+    ],
+  );
 
   const { groupTurnRenderInfo, turnSubagentRenderInfo } = useTurnRenderInfo({
     groupedMessages,
@@ -413,10 +420,7 @@ export function MessageList({
       />
       <ConversationContent
         scrollClassName={TURN_SCROLL_VIEWPORT_CLASS}
-        // "relaxed" and "compact" are the two density tokens globals.css
-        // actually defines; the previous "comfortable" matched no rule at all.
-        // Nothing in this subtree consumes --density-* today, so this is a
-        // forward-looking correctness fix, not a visual change.
+        // Only "relaxed" and "compact" density tokens are defined in globals.css.
         data-density={showSenderName ? "compact" : "relaxed"}
         role="log"
         aria-label={t.conversation.messageLog}
@@ -424,11 +428,7 @@ export function MessageList({
         aria-relevant="additions"
         className={cn(
           "mx-auto w-full max-w-(--conversation-column) px-4 pt-2 pb-0",
-          // A work-group timeline contains sender labels, short human turns,
-          // and compact project events.  The private-chat rhythm is too airy
-          // here and makes the room read like a report rather than a live
-          // conversation.  Keep long AI answers' internal spacing unchanged;
-          // only tighten the distance between top-level turns.
+          // Tighten inter-turn distance for compact team timelines while keeping internal spacing intact.
           showSenderName ? "gap-5" : "gap-7",
         )}
       >
@@ -460,11 +460,7 @@ export function MessageList({
           if (cachedTurn) return cachedTurn;
           const subagentRenderInfo = turnSubagentRenderInfo.get(turn.key);
           const markerKey = turn.key.startsWith("human:") ? turn.key : null;
-          // A submitted turn can spend several seconds waiting for its first
-          // model event. During that gap there is no assistant message group
-          // to own the avatar, which made the activity line look detached
-          // from the agent. Reserve the same assistant frame immediately;
-          // it disappears as soon as a visible assistant group arrives.
+          // Reserve the assistant frame until a visible assistant group renders.
           const latestTurnHasVisibleAssistantGroup = turn.groupIndexes.some(
             (groupIndex) => {
               const group = groupedMessages[groupIndex];
@@ -485,13 +481,7 @@ export function MessageList({
             ? resolveAgentIdentity()
             : null;
 
-          // Avatar continuity must follow what the user can actually see.
-          // Team execution groups are projected into the right workbench and
-          // omitted from chat; counting one of those hidden groups used to
-          // suppress the first visible member avatar after a reload. Empty
-          // groups have the same problem. Build the speaker sequence from
-          // visible conversation rows only, starting a new main-avatar frame
-          // whenever the speaking member changes.
+          // Base speaker continuity only on visible chat rows (skip team execution & empty groups).
           const hiddenTeamExecutionIndexes = new Set<number>();
           const hasVisibleAssistantPredecessor = new Set<number>();
           let sawVisibleAssistantGroup = false;
@@ -537,7 +527,7 @@ export function MessageList({
                 }
               }}
               className={cn(
-                "message-turn flex flex-col gap-3",
+                "message-turn flex flex-col gap-4",
                 !isLatestTurn && "message-turn-history",
                 // ChatGPT-style entrance: animate new turns appearing, skip history
                 isLatestTurn &&

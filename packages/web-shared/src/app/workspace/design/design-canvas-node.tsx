@@ -1,7 +1,8 @@
 "use client";
-import type {
-  MouseEvent as ReactMouseEvent,
-  PointerEvent as ReactPointerEvent,
+
+import {
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   AudioLinesIcon,
@@ -10,25 +11,20 @@ import {
   ImageIcon,
   VideoIcon,
 } from "lucide-react";
+
+import { getBackendBaseURL } from "@/core/config";
+import { cn } from "@/lib/utils";
+
+import { type DesignCanvasDocument, type DesignCanvasNode } from "./canvas-model";
 import {
-  getBackendBaseURL,
-} from "@/core/config";
-import {
-  cn,
-} from "@/lib/utils";
-import type {
-  DesignCanvasDocument,
-  DesignCanvasNode,
-} from "./canvas-model";
-import {
-  type ToolMode,
-  NODE_WIDTH,
-  NODE_HEIGHT,
-  KIND_STYLE,
-  STAGE_STATUS_STYLE,
   GROUP_TONES,
+  KIND_STYLE,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  STAGE_STATUS_STYLE,
   type GroupTone,
-} from "./design-types";
+  type ToolMode,
+} from "./design-canvas-types";
 
 export function EdgeLayer({
   document,

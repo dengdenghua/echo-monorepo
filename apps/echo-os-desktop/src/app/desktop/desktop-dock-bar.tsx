@@ -1,105 +1,30 @@
-import {
-  AppWindowIcon,
-  CpuIcon,
-  FolderIcon,
-  ListChecksIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  Dock,
-  DockItem,
-} from "@/appliance/dock";
-import {
-  nativeWindowMatchesApp,
-} from "@/appliance/apps-native";
-import {
-  MacDockTrash,
-} from "@/appliance/mac-dock-trash";
-import {
-  EchoMark,
-} from "@/components/brand/echo-mark";
-import {
-  DockTaskRail,
-} from "@/appliance/dock-task-rail";
-import {
-  MAC_SYSTEM_APPS,
-  MacAppIcon,
-} from "@/appliance/macos-shell";
-import {
-  playSystemSound,
-} from "@/appliance/desktop-audio-feedback";
-import {
-  CORE_DOCK_APP_ROUTES,
-  ApprovalCountBadge,
-} from "@/app/desktop/desktop-catalog";
-import type { DesktopCoreState } from "@/app/desktop/use-desktop-core";
-import type { DesktopWindowsState } from "@/app/desktop/use-desktop-windows";
-import type { DesktopAppsAndApprovalsState } from "@/app/desktop/use-desktop-apps-and-approvals";
-import type { DesktopItemsAndDockState } from "@/app/desktop/use-desktop-items-and-dock";
+import { workbenchRoutePath } from "@/core/workbench/apps";
+import { AppWindowIcon, CpuIcon, FolderIcon, ListChecksIcon, ShieldCheckIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Dock, DockItem } from "@/appliance/dock";
+import { nativeWindowMatchesApp } from "@/appliance/apps-native";
+import { MacDockTrash } from "@/appliance/mac-dock-trash";
+import { EchoMark } from "@/components/brand/echo-mark";
+import { DockTaskRail } from "@/appliance/dock-task-rail";
+import { MAC_SYSTEM_APPS, MacAppIcon } from "@/appliance/macos-shell";
+import { playSystemSound } from "@/appliance/desktop-audio-feedback";
+import { CORE_DOCK_APP_ROUTES, ApprovalCountBadge } from "./desktop-catalog";
 
-export function DesktopDockBar({
-  core,
-  wins,
-  apps,
-  items,
-}: {
-  core: DesktopCoreState;
-  wins: DesktopWindowsState;
-  apps: DesktopAppsAndApprovalsState;
-  items: DesktopItemsAndDockState;
-}) {
-  const {
-    closeTransient,
-    desktopAgents,
-    desktopTheme,
-    setOverlay,
-    taskProjection,
-    trashEntries,
-    visibleDesktopApps,
-  } = core;
-  const {
-    accountSecurityOpen,
-    chooseAppPresentation,
-    decisionInboxOpen,
-    minimized,
-    openSystemSettings,
-    restoreWindow,
-    setDecisionInboxOpen,
-    setShowWidget,
-    setTaskSpaceOpen,
-    showWidget,
-    taskSpaceOpen,
-    windows,
-  } = wins;
-  const {
-    activeTaskCount,
-    appStoreApp,
-    decidableApprovalCount,
-    dockApplianceApps,
-    dockNativeApps,
-    isDesktopAppRunning,
-    nativeWindows,
-    openApplianceApp,
-    openFinder,
-    openNativeApp,
-    openTaskSpace,
-    openTaskThread,
-    waitingApprovalCount,
-  } = apps;
-  const {
-    dockContainerRef,
-    dockRevealed,
-    handleOpenTrash,
-    revealDock,
-    scheduleHideDock,
-    setNativeWindowMenu,
-    setTrashMenu,
-  } = items;
+import type { DesktopShellState } from "./use-desktop-items-and-dock";
+
+export function DesktopDockBar({ state }: { state: DesktopShellState }) {
+  const { setOverlay, closeTransient, setNativeWindowMenu, visibleDesktopApps, taskProjection, desktopAgents, windows, minimized, restoreWindow, taskSpaceOpen, setTaskSpaceOpen, decisionInboxOpen, setDecisionInboxOpen, showWidget, setShowWidget, accountSecurityOpen, trashEntries, setTrashMenu, dockContainerRef, revealDock, scheduleHideDock, dockRevealed, handleOpenTrash, desktopTheme, openSystemSettings, chooseAppPresentation, nativeWindows, openNativeApp, appStoreApp, dockNativeApps, openFinder, dockApplianceApps, openApplianceApp, activeTaskCount, decidableApprovalCount, waitingApprovalCount, isDesktopAppRunning, openTaskSpace, openTaskThread, dispatchDesktopIntent, getDockFileDropConfig } = state;
   return (
     <>
+      <div
+          data-dock-edge-sensor
+          data-desktop-interactive
+          aria-hidden="true"
+          className="fixed inset-x-0 bottom-0 z-[59] h-3.5"
+          onPointerEnter={revealDock}
+          onPointerLeave={scheduleHideDock}
+        />
+
         {!dockRevealed &&
           (waitingApprovalCount > 0 || activeTaskCount > 0 ? (
             <button
@@ -153,6 +78,8 @@ export function DesktopDockBar({
               />
             </button>
           ))}
+
+        {/* 从 Dock 切换应用前收起 Spotlight、启动台等瞬态浮层；应用窗口保持原样。 */}
         <div
           ref={dockContainerRef}
           data-dock-container
@@ -162,7 +89,23 @@ export function DesktopDockBar({
           className="contents"
         >
           <Dock className="mac-dock" onItemActivate={closeTransient}>
-            <DockItem onClick={openFinder} title="文件" running>
+            <DockItem
+              onClick={openFinder}
+              title="文件"
+              running
+              fileDropLabel="整理并归档到文件"
+              onFileDrop={(files) => {
+                const names = files
+                  .slice(0, 3)
+                  .map((file) => file.name)
+                  .join("、");
+                void dispatchDesktopIntent(
+                  `请整理并归档这 ${files.length} 个文件（${names}）到合适的个人目录`,
+                  undefined,
+                  files,
+                );
+              }}
+            >
               <MacAppIcon
                 icon={FolderIcon}
                 gradient="linear-gradient(150deg, #60a5fa 0%, #2563eb 60%, #1d4ed8 100%)"
@@ -182,18 +125,22 @@ export function DesktopDockBar({
             {visibleDesktopApps
               .filter(
                 (app) =>
-                  CORE_DOCK_APP_ROUTES.has(app.route) ||
-                  isDesktopAppRunning(app),
+                  workbenchRoutePath(app.route) !== "/workspace" &&
+                  (CORE_DOCK_APP_ROUTES.has(app.route) ||
+                    isDesktopAppRunning(app)),
               )
               .map((app) => {
                 const Icon = app.icon;
                 const running = isDesktopAppRunning(app);
+                const dropConfig = getDockFileDropConfig(app.route);
                 return (
                   <DockItem
                     key={app.name}
                     onClick={() => chooseAppPresentation(app)}
                     title={app.name}
                     running={running}
+                    fileDropLabel={dropConfig?.label}
+                    onFileDrop={dropConfig?.onDrop}
                   >
                     <MacAppIcon
                       icon={Icon}

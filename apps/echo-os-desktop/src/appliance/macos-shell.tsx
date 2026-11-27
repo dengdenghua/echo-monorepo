@@ -12,21 +12,25 @@ import {
 } from "react";
 
 import { useDesktopWallpaperSources } from "@/appliance/desktop-wallpaper";
+import { withAgentAvatarVersion } from "@/core/agents/avatar";
+import { getBackendBaseURL } from "@/core/config";
 import { I18nContext } from "@/core/i18n/context";
 import {
+  AppWindowIcon,
   BatteryFullIcon,
   BellIcon,
   BluetoothIcon,
   BotIcon,
-  CheckIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
+  Columns2Icon,
   CommandIcon,
   DropletsIcon,
   HardDriveIcon,
   InfoIcon,
   LayoutGridIcon,
+  ListChecksIcon,
   LockIcon,
   Loader2Icon,
   MoonIcon,
@@ -36,11 +40,13 @@ import {
   ShoppingBagIcon,
   SlidersHorizontalIcon,
   RefreshCwIcon,
+  SparklesIcon,
   SunIcon,
   TvIcon,
   Volume2Icon,
   WifiIcon,
   XIcon,
+  ZapIcon,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -49,6 +55,10 @@ import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import "@/styles/echo-glass-icons.css";
 import { EchoMark } from "@/components/brand/echo-mark";
 import { getEchoAppArtwork } from "./echo-app-artworks";
+import {
+  resolveInstantDesktopAction,
+  type InstantDesktopAction,
+} from "./intent-actions";
 import type {
   AgentDesktopHealth,
   AgentDesktopHealthState,
@@ -63,11 +73,7 @@ import {
   LIQUID_GLASS_TINTS,
   type LiquidGlassTuning,
 } from "@/appliance/liquid-glass-settings";
-import {
-  OPEN_ROOMS,
-  type DesktopMode,
-  type OpenRoomType,
-} from "@/appliance/intent-desktop-surface";
+import type { DesktopMode } from "@/appliance/intent-desktop-surface";
 import "@/styles/macos-desktop.css";
 // Tahoe shell layer: menu bar, Dock platter, Launchpad and window chrome.
 // Imported after macos-desktop.css so it is the final word on those surfaces.
@@ -342,21 +348,35 @@ function MacMenuDropdown({
   );
 }
 
+export type OfficeLayoutPreset = "coding" | "research" | "focus";
+
+function isMacOsPlatform(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  );
+}
+
 export interface MacWorkspaceDropdownProps {
   desktopMode: DesktopMode;
   onToggleMode: () => void;
-  activeRoom: OpenRoomType;
-  onSelectRoom: (room: OpenRoomType) => void;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
+  onApplyLayoutPreset?: (preset: OfficeLayoutPreset) => void;
 }
 
 export function MacWorkspaceDropdown({
   desktopMode,
   onToggleMode,
-  activeRoom,
-  onSelectRoom,
+  focusMode = false,
+  onToggleFocusMode,
+  onApplyLayoutPreset,
 }: MacWorkspaceDropdownProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const isMac = isMacOsPlatform();
+  const modeShortcut = isMac ? "⌥D" : "Alt+D";
+  const focusShortcut = isMac ? "⌥⇧F" : "Alt+Shift+F";
 
   useEffect(() => {
     if (!open) return;
@@ -369,10 +389,6 @@ export function MacWorkspaceDropdown({
     return () => window.removeEventListener("pointerdown", handlePointerDown);
   }, [open]);
 
-  const currentRoom =
-    OPEN_ROOMS.find((r) => r.id === activeRoom) ?? OPEN_ROOMS[0]!;
-  const CurrentRoomIcon = currentRoom.icon;
-
   return (
     <div ref={containerRef} className="relative select-none">
       <button
@@ -381,13 +397,12 @@ export function MacWorkspaceDropdown({
         aria-expanded={open}
         aria-label="空间与模式控制"
         className={cn(
-          // Never wraps: at phone width the label used to break into two
-          // lines (全局总 / 览) inside the 22px pill; there it shows only the
-          // room icon and chevron and keeps the label for screen readers.
+          // Never wraps: at phone width the label uses sr-only so the pill
+          // stays on one compact row inside the menu bar.
           "flex shrink-0 items-center gap-1.5 h-[22px] px-2 whitespace-nowrap rounded-[5px] text-xs transition-colors border border-transparent cursor-pointer",
           open ? "bg-current/14 text-inherit" : "bg-transparent text-inherit hover:bg-current/10",
         )}
-        title="桌面空间与模式：点击切换协作空间或纯净态"
+        title="桌面模式与办公布局：点击切换纯净态、多窗口工作台或专注布局"
       >
         <span
           className={cn(
@@ -400,11 +415,17 @@ export function MacWorkspaceDropdown({
             <span className="max-sm:sr-only">意图纯净态</span>
           ) : (
             <>
-              <CurrentRoomIcon className="size-3" aria-hidden />
-              <span className="max-sm:sr-only">
-                {currentRoom.title.split(" ")[0]}
-              </span>
+              <LayoutGridIcon className="size-3" aria-hidden />
+              <span className="max-sm:sr-only">多窗口工作台</span>
             </>
+          )}
+          {focusMode && (
+            <span
+              data-testid="workspace-focus-badge"
+              className="max-md:hidden rounded bg-current/12 px-1 py-px text-[10px] font-semibold"
+            >
+              专注
+            </span>
           )}
         </span>
         <ChevronDownIcon
@@ -417,88 +438,193 @@ export function MacWorkspaceDropdown({
 
       {open && (
         <div
-          className="mac-menu-dropdown w-52 left-1/2 -translate-x-1/2 top-[25px]"
+          className="mac-menu-dropdown -translate-x-1/2"
+          style={{ width: 296, left: "50%", top: 25, padding: 10 }}
           data-liquid-surface="thick"
         >
-          <div className="px-2 py-1 text-[12px] font-semibold text-muted-foreground">
-            桌面模式
+          <div className="mb-1.5 flex items-center justify-between px-1">
+            <span className="text-[11px] font-semibold text-muted-foreground">
+              桌面模式
+            </span>
+            <span className="mac-menu-shortcut text-[10px]">
+              {modeShortcut}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (desktopMode !== "pure") onToggleMode();
-              setOpen(false);
-            }}
-            className="mac-menu-item"
-          >
-            <span className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/[0.05] p-1 dark:bg-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => {
+                if (desktopMode !== "pure") onToggleMode();
+                setOpen(false);
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] transition-all cursor-pointer",
+                desktopMode === "pure"
+                  ? "bg-background/90 font-semibold text-foreground shadow-xs dark:bg-white/14"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
               <span
                 className={cn(
-                  "size-2 rounded-full",
-                  desktopMode === "pure" ? "bg-core" : "bg-muted-foreground/50",
+                  "size-1.5 rounded-full",
+                  desktopMode === "pure"
+                    ? "bg-core"
+                    : "bg-muted-foreground/45",
                 )}
               />
               <span>意图纯净态</span>
-            </span>
-            <span className="mac-menu-shortcut">Space</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (desktopMode !== "workspace") onToggleMode();
-              setOpen(false);
-            }}
-            className="mac-menu-item"
-          >
-            <span className="flex items-center gap-2">
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (desktopMode !== "workspace") onToggleMode();
+                setOpen(false);
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] transition-all cursor-pointer",
+                desktopMode === "workspace"
+                  ? "bg-background/90 font-semibold text-foreground shadow-xs dark:bg-white/14"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
               <span
                 className={cn(
-                  "size-2 rounded-full",
+                  "size-1.5 rounded-full",
                   desktopMode === "workspace"
                     ? "bg-primary"
-                    : "bg-muted-foreground/50",
+                    : "bg-muted-foreground/45",
                 )}
               />
               <span>多窗口工作台</span>
-            </span>
-            <span className="mac-menu-shortcut">Space</span>
-          </button>
-
-          <div className="mac-menu-separator" />
-
-          <div className="px-2 py-1 text-[12px] font-semibold text-muted-foreground">
-            协作空间
+            </button>
           </div>
-          {OPEN_ROOMS.map((room) => {
-            const isSelected =
-              activeRoom === room.id && desktopMode === "workspace";
-            return (
+
+          {(onToggleFocusMode || onApplyLayoutPreset) && (
+            <>
+              <div className="mac-menu-separator my-2" />
+              <div className="mb-1.5 flex items-center justify-between px-1">
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  专注与办公布局
+                </span>
+                {onToggleFocusMode && (
+                  <span className="mac-menu-shortcut text-[10px]">
+                    {focusShortcut}
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+
+          {onToggleFocusMode && (
+            <button
+              type="button"
+              data-testid="workspace-focus-toggle"
+              onClick={() => {
+                onToggleFocusMode();
+                setOpen(false);
+              }}
+              className={cn(
+                "mb-1.5 flex w-full items-center justify-between rounded-xl border px-2.5 py-1.5 text-[12px] transition-colors cursor-pointer",
+                focusMode
+                  ? "border-core/40 bg-core/10 text-foreground"
+                  : "border-transparent bg-black/[0.03] text-foreground/85 hover:bg-black/[0.06] dark:bg-white/[0.04] dark:hover:bg-white/[0.08]",
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    "size-2 rounded-full",
+                    focusMode ? "bg-core" : "bg-muted-foreground/50",
+                  )}
+                />
+                <span className={focusMode ? "font-semibold" : "font-normal"}>
+                  专注办公模式
+                </span>
+              </span>
+              <span
+                className={cn(
+                  "inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors",
+                  focusMode ? "bg-core" : "bg-black/15 dark:bg-white/20",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-3 rounded-full bg-white shadow-xs transition-transform",
+                    focusMode ? "translate-x-3" : "translate-x-0",
+                  )}
+                />
+              </span>
+            </button>
+          )}
+
+          {onApplyLayoutPreset && (
+            <div className="grid grid-cols-3 gap-1.5">
               <button
-                key={room.id}
                 type="button"
+                data-testid="workspace-preset-coding"
                 onClick={() => {
-                  onSelectRoom(room.id);
-                  if (desktopMode === "pure") onToggleMode();
+                  onApplyLayoutPreset("coding");
                   setOpen(false);
                 }}
-                className="mac-menu-item"
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-transparent bg-black/[0.03] px-1.5 py-2 text-center transition-colors hover:border-border/60 hover:bg-black/[0.06] dark:bg-white/[0.04] dark:hover:bg-white/[0.08] cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <room.icon className="size-3.5" aria-hidden />
-                  <span
-                    className={isSelected ? "font-semibold" : "font-normal"}
-                  >
-                    {room.title.split(" ")[0]}
-                  </span>
+                <Columns2Icon className="size-3.5 text-core" aria-hidden />
+                <span className="text-[11px] font-semibold leading-tight">
+                  编程双栏
                 </span>
-                {isSelected && <CheckIcon className="size-3.5 text-core" />}
+                <span className="text-[10px] text-muted-foreground leading-tight">
+                  工作台+浏览器
+                </span>
               </button>
-            );
-          })}
+              <button
+                type="button"
+                data-testid="workspace-preset-research"
+                onClick={() => {
+                  onApplyLayoutPreset("research");
+                  setOpen(false);
+                }}
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-transparent bg-black/[0.03] px-1.5 py-2 text-center transition-colors hover:border-border/60 hover:bg-black/[0.06] dark:bg-white/[0.04] dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <Columns2Icon className="size-3.5 text-primary" aria-hidden />
+                <span className="text-[11px] font-semibold leading-tight">
+                  调研双栏
+                </span>
+                <span className="text-[10px] text-muted-foreground leading-tight">
+                  工作台+文件
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="workspace-preset-focus"
+                onClick={() => {
+                  onApplyLayoutPreset("focus");
+                  setOpen(false);
+                }}
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-transparent bg-black/[0.03] px-1.5 py-2 text-center transition-colors hover:border-border/60 hover:bg-black/[0.06] dark:bg-white/[0.04] dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <SparklesIcon className="size-3.5 text-core" aria-hidden />
+                <span className="text-[11px] font-semibold leading-tight">
+                  极简专注
+                </span>
+                <span className="text-[10px] text-muted-foreground leading-tight">
+                  全屏工作台
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
+}
+
+function toggleBrowserFullscreen(): void {
+  if (typeof document === "undefined") return;
+  if (document.fullscreenElement) {
+    void document.exitFullscreen?.().catch(() => {});
+  } else {
+    void document.documentElement.requestFullscreen?.().catch(() => {});
+  }
 }
 
 export function MacMenuBar({
@@ -527,7 +653,14 @@ export function MacMenuBar({
   desktopTheme = "theme-white",
   onToggleTheme,
   showBattery = false,
+  showWifi = false,
   onToggleMissionControl,
+  desktopMode,
+  focusMode = false,
+  onToggleDesktopMode,
+  onToggleFocusMode,
+  onOpenWorkbench,
+  onOpenBrowser,
 }: {
   activeApp?: string;
   controlCenterOpen: boolean;
@@ -555,6 +688,13 @@ export function MacMenuBar({
   desktopTheme?: "theme-white" | "theme-glass" | "theme-dark";
   onToggleTheme?: () => void;
   showBattery?: boolean;
+  showWifi?: boolean;
+  desktopMode?: DesktopMode;
+  focusMode?: boolean;
+  onToggleDesktopMode?: () => void;
+  onToggleFocusMode?: () => void;
+  onOpenWorkbench?: () => void;
+  onOpenBrowser?: () => void;
 }) {
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -663,6 +803,7 @@ export function MacMenuBar({
     }
   };
 
+  const isMac = isMacOsPlatform();
   const menus: Array<{ label: string; key: string; items: MenuAction[] }> = [
     {
       label: activeApp,
@@ -672,12 +813,9 @@ export function MacMenuBar({
         { divider: true },
         {
           label: "设置…",
-          shortcut: "Ctrl+,",
+          shortcut: isMac ? "⌘," : "Ctrl+,",
           onSelect: () => select(onOpenSettings),
         },
-        { divider: true },
-        { label: `隐藏 ${activeApp}`, shortcut: "Ctrl+H" },
-        { label: "隐藏其他", shortcut: "Ctrl+Alt+H" },
       ],
     },
     {
@@ -686,24 +824,30 @@ export function MacMenuBar({
       items: [
         {
           label: "新建文件窗口",
-          shortcut: "Ctrl+N",
+          shortcut: isMac ? "⌘N" : "Ctrl+N",
           onSelect: () => select(onOpenFiles),
         },
-        {
-          label: "打开…",
-          shortcut: "Ctrl+O",
-          onSelect: () => select(onOpenFiles),
-        },
+        ...(onOpenWorkbench
+          ? [
+              {
+                label: "打开 AI 工作台",
+                onSelect: () => select(onOpenWorkbench),
+              },
+            ]
+          : []),
+        ...(onOpenBrowser
+          ? [
+              {
+                label: "打开 AI 浏览器",
+                onSelect: () => select(onOpenBrowser),
+              },
+            ]
+          : []),
         { divider: true },
         {
-          label: "桌面",
-          shortcut: "Ctrl+Shift+D",
-          onSelect: () => select(onOpenFiles),
-        },
-        {
-          label: "个人主目录",
-          shortcut: "Ctrl+Shift+H",
-          onSelect: () => select(onOpenFiles),
+          label: "全局指挥中心…",
+          shortcut: isMac ? "⌘K" : "Ctrl+K",
+          onSelect: () => select(onOpenSpotlight),
         },
       ],
     },
@@ -711,6 +855,30 @@ export function MacMenuBar({
       label: "显示",
       key: "view",
       items: [
+        ...(onToggleDesktopMode
+          ? [
+              {
+                label:
+                  desktopMode === "pure"
+                    ? "切换到多窗口工作台"
+                    : "切换到意图纯净态",
+                shortcut: isMac ? "⌥D" : "Alt+D",
+                onSelect: () => select(onToggleDesktopMode),
+              },
+            ]
+          : []),
+        ...(onToggleFocusMode
+          ? [
+              {
+                label: focusMode ? "退出专注办公模式" : "开启专注办公模式",
+                shortcut: isMac ? "⌥⇧F" : "Alt+Shift+F",
+                onSelect: () => select(onToggleFocusMode),
+              },
+            ]
+          : []),
+        ...(onToggleDesktopMode || onToggleFocusMode
+          ? [{ divider: true } as MenuAction]
+          : []),
         {
           label: "调度中心",
           shortcut: "F3",
@@ -722,20 +890,16 @@ export function MacMenuBar({
           onSelect: () => select(onOpenLaunchpad),
         },
         { divider: true },
-        { label: "进入全屏幕", shortcut: "Ctrl+Shift+F", disabled: true },
-      ],
-    },
-    {
-      label: "帮助",
-      key: "help",
-      items: [
-        { label: "ECHO OS 帮助", onSelect: () => select(onOpenAbout) },
-        { label: "系统设置…", onSelect: () => select(onOpenSettings) },
+        {
+          label: "切换全屏显示",
+          onSelect: () => select(toggleBrowserFullscreen),
+        },
       ],
     },
   ];
 
-  const dateText = `${now.getMonth() + 1}月${now.getDate()}日 周${"日一二三四五六"[now.getDay()]}`;
+  const monthDayText = `${now.getMonth() + 1}月${now.getDate()}日`;
+  const weekdayText = `周${"日一二三四五六"[now.getDay()]}`;
   const timeText = now.toLocaleTimeString("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
@@ -795,10 +959,6 @@ export function MacMenuBar({
                   onSelect: () => select(onOpenAppStore),
                 },
                 { divider: true },
-                { label: "最近使用的项目", disabled: true },
-                { divider: true },
-                { label: "结束无响应应用…", disabled: true },
-                { divider: true },
                 {
                   label: "睡眠…",
                   disabled: !systemCapabilities.suspend,
@@ -817,7 +977,7 @@ export function MacMenuBar({
                 { divider: true },
                 {
                   label: "锁定屏幕",
-                  shortcut: "Ctrl+Alt+Q",
+                  shortcut: isMac ? "⌃⌘Q" : "Ctrl+Alt+Q",
                   disabled: !systemCapabilities.lock,
                   onSelect: () => select(onLockScreen),
                 },
@@ -867,9 +1027,7 @@ export function MacMenuBar({
       </div>
 
       {centerContent && (
-        <div className="mac-menu-center mx-auto flex items-center justify-center pointer-events-auto">
-          {centerContent}
-        </div>
+        <div className="mac-menu-center">{centerContent}</div>
       )}
 
       <div className="mac-menu-right">
@@ -877,14 +1035,20 @@ export function MacMenuBar({
           <button
             type="button"
             onClick={onOpenTV}
+            aria-label="娱乐模式"
             title="切换到娱乐大屏模式"
-            className="inline-flex h-[20px] items-center gap-1 rounded-[5px] border-0 bg-transparent px-1.5 text-[12px] font-medium tracking-tight transition-colors duration-150 hover:bg-current/10 active:bg-current/14"
+            className="mac-status-icon"
           >
-            <TvIcon className="size-3.5 shrink-0 opacity-85" aria-hidden />
-            <span className="max-md:sr-only">娱乐模式</span>
+            <TvIcon className="size-[15px]" aria-hidden />
           </button>
         )}
         {modelStatus}
+        {(onOpenTV || modelStatus) && (
+          <span
+            aria-hidden
+            className="mx-0.5 h-3 w-px bg-current/15 max-sm:hidden"
+          />
+        )}
         {onToggleLiquidGlass && (
           <button
             type="button"
@@ -926,25 +1090,28 @@ export function MacMenuBar({
             <BatteryFullIcon className="size-[15px]" />
           </button>
         )}
-        <button
-          type="button"
-          className={cn(
-            "mac-status-icon",
-            systemControls?.nativeShell &&
-              systemControls.wifi.enabled === false &&
-              "opacity-45",
-          )}
-          aria-label={wifiLabel}
-          title={wifiLabel}
-          onClick={onToggleControlCenter}
-        >
-          <WifiIcon className="size-[15px]" />
-        </button>
+        {(showWifi || Boolean(systemControls?.nativeShell)) && (
+          <button
+            type="button"
+            className={cn(
+              "mac-status-icon",
+              systemControls?.nativeShell &&
+                systemControls.wifi.enabled === false &&
+                "opacity-45",
+            )}
+            aria-label={wifiLabel}
+            title={wifiLabel}
+            onClick={onToggleControlCenter}
+          >
+            <WifiIcon className="size-[15px]" />
+          </button>
+        )}
         <button
           type="button"
           className={cn("mac-status-icon", controlCenterOpen && "is-active")}
           onClick={onToggleControlCenter}
           aria-label="控制中心"
+          title="控制中心"
         >
           <SlidersHorizontalIcon className="size-[15px]" />
         </button>
@@ -953,6 +1120,7 @@ export function MacMenuBar({
           className="mac-status-icon"
           onClick={onOpenSpotlight}
           aria-label="全局搜索"
+          title={isMac ? "全局指挥中心 (⌘K)" : "全局指挥中心 (Ctrl+K)"}
         >
           <SearchIcon className="size-[14px]" />
         </button>
@@ -969,10 +1137,10 @@ export function MacMenuBar({
               ? `通知中心，${notificationCount} 条通知`
               : "通知中心"
           }
-          title={`${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 周${"日一二三四五六"[now.getDay()]} ${timeText}`}
+          title={`${now.getFullYear()}年${monthDayText} ${weekdayText} ${timeText}`}
         >
-          <span className="hidden 2xl:inline">{dateText}</span>
-          <span className="hidden sm:inline 2xl:hidden">{`周${"日一二三四五六"[now.getDay()]}`}</span>
+          <span className="hidden 2xl:inline">{monthDayText}</span>
+          <span className="hidden sm:inline">{weekdayText}</span>
           <span>{timeText}</span>
           {notificationCount > 0 && (
             <span className="mac-notification-count" aria-hidden>
@@ -1528,31 +1696,244 @@ export function MacDesktopWidgets({
   );
 }
 
+export interface MacSpotlightWindowItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  minimized?: boolean;
+  focused?: boolean;
+  onFocus: () => void;
+}
+
+export interface MacSpotlightCommandItem {
+  id: string;
+  label: string;
+  subtitle?: string;
+  shortcut?: string;
+  keywords?: string;
+  onRun: () => void;
+}
+
+export interface MacSpotlightAgentItem {
+  id: string;
+  name: string;
+  description?: string | null;
+  avatarUrl?: string | null;
+  onSelect: () => void;
+}
+
+export interface MacSpotlightTaskItem {
+  id: string;
+  title: string;
+  statusLabel: string;
+  agentName?: string;
+  onOpen: () => void;
+}
+
+function resolveSpotlightAgentAvatarSrc(url?: string | null): string | null {
+  const trimmed = url?.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return withAgentAvatarVersion(trimmed);
+  }
+  if (trimmed.startsWith("/api/") || trimmed.startsWith("api/")) {
+    const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    return withAgentAvatarVersion(`${getBackendBaseURL()}${path}`);
+  }
+  return withAgentAvatarVersion(trimmed);
+}
+
+function SpotlightAgentAvatar({
+  name,
+  avatarUrl,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+}) {
+  const src = resolveSpotlightAgentAvatarSrc(avatarUrl);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || failedSrc === src) {
+    return (
+      <span className="grid size-10 shrink-0 place-items-center rounded-full border border-border/60 bg-muted text-foreground/80">
+        <BotIcon className="size-5" aria-hidden />
+      </span>
+    );
+  }
+  return (
+    <span className="relative inline-flex size-10 shrink-0 overflow-hidden rounded-full border border-border/60 bg-muted">
+      <img
+        src={src}
+        alt={name}
+        className="size-full object-cover"
+        decoding="async"
+        onError={() => setFailedSrc(src)}
+      />
+    </span>
+  );
+}
+
 export function MacSpotlight({
   open,
   query,
   apps,
+  windows = [],
+  quickCommands = [],
+  agents = [],
+  recentTasks = [],
   onQueryChange,
   onClose,
   onSubmit,
+  onExecuteInstantAction,
+  onDispatchIntent,
 }: {
   open: boolean;
   query: string;
   apps: MacShellApp[];
+  windows?: MacSpotlightWindowItem[];
+  quickCommands?: MacSpotlightCommandItem[];
+  agents?: MacSpotlightAgentItem[];
+  recentTasks?: MacSpotlightTaskItem[];
   onQueryChange: (value: string) => void;
   onClose: () => void;
   onSubmit: () => void;
+  onExecuteInstantAction?: (action: InstantDesktopAction) => boolean | void;
+  onDispatchIntent?: (prompt: string) => void | Promise<unknown>;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const activeItemRef = useRef<HTMLButtonElement | null>(null);
+  const trimmedQuery = query.trim();
+  const needle = trimmedQuery.toLowerCase();
+
+  const instantAction = useMemo(
+    () => (trimmedQuery ? resolveInstantDesktopAction(trimmedQuery) : null),
+    [trimmedQuery],
+  );
+  const matchedWindows = useMemo(() => {
+    if (!needle) return windows.slice(0, 4);
+    return windows
+      .filter((win) =>
+        `${win.title} ${win.subtitle ?? ""}`.toLowerCase().includes(needle),
+      )
+      .slice(0, 5);
+  }, [needle, windows]);
+  const matchedCommands = useMemo(() => {
+    if (!needle) return quickCommands.slice(0, 5);
+    return quickCommands
+      .filter((cmd) =>
+        `${cmd.label} ${cmd.subtitle ?? ""} ${cmd.keywords ?? ""} ${cmd.shortcut ?? ""}`
+          .toLowerCase()
+          .includes(needle),
+      )
+      .slice(0, 6);
+  }, [needle, quickCommands]);
+  const matchedAgents = useMemo(() => {
+    if (!needle) return agents.slice(0, 4);
+    return agents
+      .filter((agent) =>
+        `${agent.id} ${agent.name} ${agent.description ?? ""}`
+          .toLowerCase()
+          .includes(needle),
+      )
+      .slice(0, 5);
+  }, [agents, needle]);
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
     if (!needle) return apps.slice(0, 5);
     return apps
       .filter((app) =>
         `${app.name} ${app.subtitle ?? ""}`.toLowerCase().includes(needle),
       )
       .slice(0, 6);
-  }, [apps, query]);
+  }, [apps, needle]);
+  const matchedTasks = useMemo(() => {
+    if (!needle) return recentTasks.slice(0, 3);
+    return recentTasks
+      .filter((task) =>
+        `${task.title} ${task.agentName ?? ""} ${task.statusLabel}`
+          .toLowerCase()
+          .includes(needle),
+      )
+      .slice(0, 5);
+  }, [needle, recentTasks]);
+  const showAgentFallback = Boolean(
+    trimmedQuery.length >= 2 && onDispatchIntent,
+  );
+
+  const navigableEntries = useMemo(() => {
+    const entries: Array<{ key: string; run: () => void }> = [];
+    if (instantAction) {
+      entries.push({
+        key: "instant",
+        run: () => {
+          if (onExecuteInstantAction) {
+            onExecuteInstantAction(instantAction);
+          } else {
+            onSubmit();
+          }
+        },
+      });
+    }
+    for (const win of matchedWindows) {
+      entries.push({ key: `win:${win.id}`, run: win.onFocus });
+    }
+    for (const cmd of matchedCommands) {
+      entries.push({ key: `cmd:${cmd.id}`, run: cmd.onRun });
+    }
+    for (const agent of matchedAgents) {
+      entries.push({ key: `agent:${agent.id}`, run: agent.onSelect });
+    }
+    for (const app of filtered) {
+      entries.push({ key: `app:${app.id}`, run: app.onOpen });
+    }
+    for (const task of matchedTasks) {
+      entries.push({ key: `task:${task.id}`, run: task.onOpen });
+    }
+    if (showAgentFallback) {
+      entries.push({
+        key: "agent-fallback",
+        run: () => {
+          void onDispatchIntent?.(trimmedQuery);
+        },
+      });
+    }
+    return entries;
+  }, [
+    filtered,
+    instantAction,
+    matchedAgents,
+    matchedCommands,
+    matchedTasks,
+    matchedWindows,
+    onDispatchIntent,
+    onExecuteInstantAction,
+    onSubmit,
+    showAgentFallback,
+    trimmedQuery,
+  ]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [open, trimmedQuery]);
+
+  const clampedActiveIndex =
+    navigableEntries.length > 0
+      ? Math.min(activeIndex, navigableEntries.length - 1)
+      : -1;
+
+  const indexByKey = useMemo(
+    () => new Map(navigableEntries.map((entry, idx) => [entry.key, idx])),
+    [navigableEntries],
+  );
+
+  useEffect(() => {
+    if (!open || clampedActiveIndex < 0) return;
+    activeItemRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [clampedActiveIndex, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -1561,6 +1942,8 @@ export function MacSpotlight({
   }, [open]);
 
   if (!open) return null;
+  const hasAnyResults = navigableEntries.length > 0;
+
   return (
     <div
       className="mac-overlay mac-spotlight-overlay"
@@ -1568,6 +1951,10 @@ export function MacSpotlight({
       onPointerDown={onClose}
     >
       <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="全局指挥中心"
+        data-testid="spotlight-command-hub"
         className="mac-spotlight"
         data-liquid-surface="thick"
         onPointerDown={(event) => event.stopPropagation()}
@@ -1579,51 +1966,345 @@ export function MacSpotlight({
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") onSubmit();
+              if (event.key === "ArrowDown") {
+                if (navigableEntries.length === 0) return;
+                event.preventDefault();
+                setActiveIndex((prev) => (prev + 1) % navigableEntries.length);
+                return;
+              }
+              if (event.key === "ArrowUp") {
+                if (navigableEntries.length === 0) return;
+                event.preventDefault();
+                setActiveIndex(
+                  (prev) =>
+                    (prev - 1 + navigableEntries.length) %
+                    navigableEntries.length,
+                );
+                return;
+              }
+              if (event.key === "Enter") {
+                const activeEntry =
+                  clampedActiveIndex >= 0
+                    ? navigableEntries[clampedActiveIndex]
+                    : undefined;
+                if (activeEntry) {
+                  event.preventDefault();
+                  activeEntry.run();
+                  onClose();
+                  return;
+                }
+                onSubmit();
+              }
               if (event.key === "Escape") onClose();
             }}
-            placeholder="全局搜索"
+            placeholder="搜索应用、系统指令或直接交代 Echo 任务…"
             className="mac-spotlight-input"
           />
           <kbd className="mac-keycap">esc</kbd>
         </div>
         <div className="mac-spotlight-results">
-          <p className="mac-spotlight-heading">最佳匹配</p>
-          {filtered.length ? (
-            filtered.map((app, index) => (
-              <button
-                type="button"
-                key={app.id}
-                className={cn(
-                  "mac-spotlight-result",
-                  index === 0 && "is-selected",
-                )}
-                onClick={() => {
-                  app.onOpen();
-                  onClose();
-                }}
-              >
-                <MacAppIcon
-                  icon={app.icon}
-                  gradient={app.gradient}
-                  iconUrl={app.iconUrl}
-                  appId={app.id}
-                  state={app.iconState ?? (app.running ? "active" : "default")}
-                />
-                <span>
-                  <strong>{app.name}</strong>
-                  <small>{app.subtitle || "应用程序"}</small>
-                </span>
-                <span className="mac-result-kind">应用程序</span>
-              </button>
-            ))
-          ) : (
+          {instantAction && (
+            <>
+              <p className="mac-spotlight-heading">瞬时直达</p>
+              {(() => {
+                const idx = indexByKey.get("instant") ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    type="button"
+                    data-testid="spotlight-instant-result"
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      if (onExecuteInstantAction) {
+                        onExecuteInstantAction(instantAction);
+                      } else {
+                        onSubmit();
+                      }
+                      onClose();
+                    }}
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-400">
+                      <ZapIcon className="size-5" />
+                    </span>
+                    <span>
+                      <strong>{instantAction.label}</strong>
+                      <small>零等待瞬时执行 · OS 级控制</small>
+                    </span>
+                    <span className="mac-result-kind">瞬时直达</span>
+                  </button>
+                );
+              })()}
+            </>
+          )}
+
+          {matchedWindows.length > 0 && (
+            <>
+              <p className="mac-spotlight-heading">已打开窗口</p>
+              {matchedWindows.map((win) => {
+                const key = `win:${win.id}`;
+                const idx = indexByKey.get(key) ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    key={key}
+                    type="button"
+                    data-testid={`spotlight-window-${win.id}`}
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      win.onFocus();
+                      onClose();
+                    }}
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border/60 bg-background/70 text-foreground/85">
+                      <AppWindowIcon className="size-5" aria-hidden />
+                    </span>
+                    <span>
+                      <strong>{win.title}</strong>
+                      <small>
+                        {win.subtitle ||
+                          (win.minimized ? "已最小化 · 点击恢复" : "点击聚焦")}
+                      </small>
+                    </span>
+                    <span className="mac-result-kind">
+                      {win.focused ? "当前窗口" : "窗口"}
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {matchedCommands.length > 0 && (
+            <>
+              <p className="mac-spotlight-heading">办公快捷命令</p>
+              {matchedCommands.map((cmd) => {
+                const key = `cmd:${cmd.id}`;
+                const idx = indexByKey.get(key) ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    key={key}
+                    type="button"
+                    data-testid={`spotlight-command-${cmd.id}`}
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      cmd.onRun();
+                      onClose();
+                    }}
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
+                      <Columns2Icon className="size-5" aria-hidden />
+                    </span>
+                    <span>
+                      <strong>{cmd.label}</strong>
+                      <small>{cmd.subtitle || "办公工作区与窗口控制"}</small>
+                    </span>
+                    <span className="mac-result-kind">
+                      {cmd.shortcut || "命令"}
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {matchedAgents.length > 0 && (
+            <>
+              <p className="mac-spotlight-heading">Agent 团队</p>
+              {matchedAgents.map((agent) => {
+                const key = `agent:${agent.id}`;
+                const idx = indexByKey.get(key) ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    key={key}
+                    type="button"
+                    data-testid={`spotlight-agent-${agent.id}`}
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      agent.onSelect();
+                      onClose();
+                    }}
+                  >
+                    <SpotlightAgentAvatar
+                      name={agent.name}
+                      avatarUrl={agent.avatarUrl}
+                    />
+                    <span>
+                      <strong>{agent.name}</strong>
+                      <small>{agent.description || "在工作台中发起对话"}</small>
+                    </span>
+                    <span className="mac-result-kind">Agent</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {filtered.length > 0 && (
+            <>
+              <p className="mac-spotlight-heading">
+                {needle ? "应用程序" : "常用应用"}
+              </p>
+              {filtered.map((app) => {
+                const key = `app:${app.id}`;
+                const idx = indexByKey.get(key) ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    type="button"
+                    key={app.id}
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      app.onOpen();
+                      onClose();
+                    }}
+                  >
+                    <MacAppIcon
+                      icon={app.icon}
+                      gradient={app.gradient}
+                      iconUrl={app.iconUrl}
+                      appId={app.id}
+                      state={app.iconState ?? (app.running ? "active" : "default")}
+                    />
+                    <span>
+                      <strong>{app.name}</strong>
+                      <small>{app.subtitle || "应用程序"}</small>
+                    </span>
+                    <span className="mac-result-kind">应用程序</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {matchedTasks.length > 0 && (
+            <>
+              <p className="mac-spotlight-heading">最近任务</p>
+              {matchedTasks.map((task) => {
+                const key = `task:${task.id}`;
+                const idx = indexByKey.get(key) ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    key={key}
+                    type="button"
+                    data-testid={`spotlight-task-${task.id}`}
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      task.onOpen();
+                      onClose();
+                    }}
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-core/25 bg-core/10 text-core">
+                      <ListChecksIcon className="size-5" aria-hidden />
+                    </span>
+                    <span>
+                      <strong>{task.title}</strong>
+                      <small>
+                        {[task.agentName, task.statusLabel]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    </span>
+                    <span className="mac-result-kind">{task.statusLabel}</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {showAgentFallback && (
+            <>
+              {matchedWindows.length +
+                matchedCommands.length +
+                matchedAgents.length +
+                filtered.length +
+                matchedTasks.length >
+                0 && <p className="mac-spotlight-heading">智能体直达</p>}
+              {(() => {
+                const idx = indexByKey.get("agent-fallback") ?? -1;
+                const isSelected = idx === clampedActiveIndex;
+                return (
+                  <button
+                    ref={isSelected ? activeItemRef : undefined}
+                    type="button"
+                    data-testid="spotlight-agent-fallback"
+                    className={cn(
+                      "mac-spotlight-result",
+                      isSelected && "is-selected",
+                    )}
+                    onMouseEnter={() => {
+                      if (idx >= 0) setActiveIndex(idx);
+                    }}
+                    onClick={() => {
+                      void onDispatchIntent?.(trimmedQuery);
+                      onClose();
+                    }}
+                  >
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-400">
+                      <SparklesIcon className="size-5" />
+                    </span>
+                    <span>
+                      <strong>交给 Echo 处理：“{trimmedQuery}”</strong>
+                      <small>派发至后台智能体执行并实时同步状态</small>
+                    </span>
+                    <span className="mac-result-kind">AI 意图</span>
+                  </button>
+                );
+              })()}
+            </>
+          )}
+
+          {!hasAnyResults && (
             <div className="mac-spotlight-empty">没有找到匹配的项目</div>
           )}
         </div>
         <footer className="mac-spotlight-footer">
-          <span>按下 Return 打开</span>
-          <span>Ctrl + Space 显示或隐藏全局搜索</span>
+          <span>↑↓ 导航 · Return 执行</span>
+          <span>Ctrl+K / Ctrl+Space 呼出全局指挥中心</span>
         </footer>
       </section>
     </div>

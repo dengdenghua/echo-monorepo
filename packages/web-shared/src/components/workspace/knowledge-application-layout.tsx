@@ -12,8 +12,16 @@ import {
   SearchIcon,
   VideoIcon,
 } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { useDesktopShell } from "@/components/workspace/desktop-shell-context";
+import { useEchoDesktopWindowChrome } from "@/components/workspace/embedded-window-bridge";
+import { SidebarCollapseButton } from "@/components/workspace/sidebar-collapse-button";
 import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
+import { useKnowledgeStatus } from "@/core/storage/use-knowledge-status";
 import { WorkbenchSurfaceProvider } from "@/core/workbench/workbench-surface";
+import { useCollapsibleSidebar } from "@/hooks/use-collapsible-sidebar";
 import { cn } from "@/lib/utils";
 
 const KnowledgeApplicationContext = createContext(false);
@@ -31,13 +39,32 @@ export function KnowledgeApplicationLayout({
   desktopHref?: string;
 }) {
   const { t, locale } = useI18n();
-  const zh = locale.startsWith("zh");
+  const inDesktopShell = useDesktopShell();
+  const echoDesktopOwnsChrome = useEchoDesktopWindowChrome();
+  const wsCopy = knowledgeWorkspaceCopy(locale);
+  const { layout: layoutCopy, plugin: pluginCopy } = wsCopy;
+  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
+    "echo:knowledge-sidebar-open.v1",
+    { listenShortcut: true },
+  );
+  const statusQuery = useKnowledgeStatus();
+  const status = statusQuery.data;
+  const statusLabel = status
+    ? !status.installed
+      ? pluginCopy.notInstalled
+      : !status.enabled
+        ? pluginCopy.disabled
+        : status.up
+          ? pluginCopy.running
+          : pluginCopy.offline
+    : null;
+
   const { pathname, search } = useLocation();
   const params = new URLSearchParams(search);
   const graph = pathname.startsWith("/workspace/knowledge");
   const selected = graph ? "graph" : params.get("library") || "computer";
   const items = [
-    { id: "computer", label: zh ? "检索" : "Search", icon: SearchIcon },
+    { id: "computer", label: layoutCopy.searchNav, icon: SearchIcon },
     {
       id: "sources",
       label: t.storage.libraries.sourcesLabel,
@@ -53,7 +80,7 @@ export function KnowledgeApplicationLayout({
     { id: "apps", label: t.storage.libraries.appsLabel, icon: AppWindowIcon },
     {
       id: "graph",
-      label: zh ? "知识图谱" : "Knowledge graph",
+      label: layoutCopy.graphNav,
       icon: NetworkIcon,
     },
   ];
@@ -62,7 +89,10 @@ export function KnowledgeApplicationLayout({
     next.delete("file");
     next.delete("directory");
     if (id === "graph") next.delete("library");
-    else next.set("library", id);
+    else {
+      next.delete("tab");
+      next.set("library", id);
+    }
     const query = next.toString();
     return `${id === "graph" ? "/workspace/knowledge" : "/workspace/storage"}${query ? `?${query}` : ""}`;
   };
@@ -72,11 +102,38 @@ export function KnowledgeApplicationLayout({
         data-testid="knowledge-application"
         className="flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground"
       >
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/60 px-5">
-          <h1 className="flex items-center gap-2.5 text-sm font-semibold">
-            <DatabaseIcon className="size-[18px] text-muted-foreground" />
-            {zh ? "知识库" : "Knowledge"}
-          </h1>
+        <header
+          className={cn(
+            "flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/60 px-5",
+            echoDesktopOwnsChrome && !inDesktopShell && "pl-20",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <SidebarCollapseButton
+              open={sidebarOpen}
+              onToggle={toggleSidebar}
+              className="hidden md:inline-flex"
+              testId="knowledge-sidebar-toggle"
+            />
+            <h1 className="flex items-center gap-2.5 text-sm font-semibold">
+              <DatabaseIcon className="size-[18px] text-muted-foreground" />
+              {layoutCopy.title}
+            </h1>
+            {statusLabel ? (
+              <Badge
+                variant="outline"
+                data-testid="knowledge-header-status"
+                className={cn(
+                  "h-5 px-2 text-micro font-normal",
+                  status?.up
+                    ? "border-success/40 bg-success/5 text-success"
+                    : "border-border bg-muted/40 text-muted-foreground",
+                )}
+              >
+                {statusLabel}
+              </Badge>
+            ) : null}
+          </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             {desktopHref && (
               <Link
@@ -84,7 +141,7 @@ export function KnowledgeApplicationLayout({
                 className="flex min-h-8 items-center gap-1.5 rounded-md px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <HouseIcon className="size-3.5" />
-                {zh ? "返回桌面" : "Desktop"}
+                {layoutCopy.backDesktop}
               </Link>
             )}
             <Link
@@ -92,14 +149,18 @@ export function KnowledgeApplicationLayout({
               className="flex min-h-8 items-center gap-1.5 rounded-md px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ArrowLeftIcon className="size-3.5" />
-              {zh ? "返回对话" : "Back to chat"}
+              {layoutCopy.backChat}
             </Link>
           </div>
         </header>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <nav
-            aria-label={zh ? "知识库导航" : "Knowledge navigation"}
-            className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/60 bg-muted/20 p-2 md:w-[208px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:p-3"
+            aria-label={layoutCopy.navigationLabel}
+            data-collapsed={sidebarOpen ? "false" : "true"}
+            className={cn(
+              "flex shrink-0 gap-1 overflow-x-auto border-b border-border/60 bg-muted/20 p-2 md:w-[208px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:p-3",
+              !sidebarOpen && "md:hidden",
+            )}
           >
             {items.map(({ id, label, icon: Icon }) => (
               <Link
@@ -117,9 +178,7 @@ export function KnowledgeApplicationLayout({
               </Link>
             ))}
             <p className="mt-auto hidden px-3 pb-2 pt-6 text-xs leading-5 text-muted-foreground/75 md:block">
-              {zh
-                ? "仅检索已授权的本机目录"
-                : "Search authorized local folders"}
+              {layoutCopy.localOnlyHint}
             </p>
           </nav>
           <main className="min-h-0 min-w-0 flex-1 overflow-auto">

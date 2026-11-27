@@ -1,4 +1,3 @@
-"use client";
 import {
   ArchiveIcon,
   BookOpenIcon,
@@ -8,63 +7,75 @@ import {
   FolderIcon,
   Loader2Icon,
   PlusIcon,
+  PuzzleIcon,
   Redo2Icon,
   SearchIcon,
   Settings2Icon,
-  WorkflowIcon,
+  StarIcon,
   XIcon,
 } from "lucide-react";
-import {
-  toast,
-} from "sonner";
-import {
-  Button,
-} from "@/components/ui/button";
-import {
-  Input,
-} from "@/components/ui/input";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  COMFY_WORKFLOW_COVERS,
-} from "./design-types";
-import { DesignComfyuiManager } from "./design-comfyui-manager";
-import { formatModelSize, useComfyuiState } from "./use-comfyui-state";
+import { toast } from "sonner";
 
-export function ComfyUIView({ onInsertToCanvas }: { onInsertToCanvas: (workflowId: string, name: string) => void }) {
-  const state = useComfyuiState({ onInsertToCanvas });
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+
+import { formatModelSize, useComfyUIManager } from "./design-comfyui-hooks";
+import { ComfyWorkflowBrowser } from "./design-comfyui-workflows";
+
+export function ComfyUIView({
+  onUse,
+}: {
+  onUse: (id: string, title: string) => void;
+}) {
   const {
-    check,
+    confirmDialog,
     checking,
+    online,
     comfyProcess,
-    controlLocalService,
-    controlManagedComfy,
     dependencies,
     environmentOpen,
-    importRef,
-    importWorkflow,
-    online,
+    setEnvironmentOpen,
+    workflowCreateOpen,
+    setWorkflowCreateOpen,
+    workflowCreateMenuRef,
+    tab,
+    setTab,
     query,
-    runState,
-    runWorkflow,
-    selectedWorkflow,
+    setQuery,
     selectedWorkflowDetail,
     selectedWorkflowDiagnostics,
-    selectedWorkflowNodeTypes,
+    selectedWorkflow,
     selectedWorkflowNodes,
+    selectedWorkflowNodeTypes,
     selectedWorkflowResources,
-    setEnvironmentOpen,
-    setQuery,
-    setSelectedWorkflowId,
-    setTab,
-    setWorkflowCreateOpen,
-    tab,
     visibleWorkflows,
-    workflowCreateMenuRef,
-    workflowCreateOpen,
-  } = state;
-    return (
+    setSelectedWorkflowId,
+    nodeQuery,
+    setNodeQuery,
+    nodeLoading,
+    registryNodes,
+    modelUrl,
+    setModelUrl,
+    modelGroup,
+    setModelGroup,
+    modelLoading,
+    localModels,
+    modelBackups,
+    modelGroups,
+    runState,
+    importRef,
+    check,
+    controlLocalService,
+    controlManagedComfy,
+    controlCustomNode,
+    controlModel,
+    importWorkflow,
+    runWorkflow,
+    loadRegistryNodes,
+  } = useComfyUIManager();
+
+  return (
     <div className="h-full overflow-y-auto bg-background px-11 py-9">
       <div className="mx-auto max-w-[1120px]">
         <div className="flex items-start">
@@ -319,7 +330,248 @@ export function ComfyUIView({ onInsertToCanvas }: { onInsertToCanvas: (workflowI
               </p>
             </div>
           ) : null)}
-        <DesignComfyuiManager state={state} />
+        {environmentOpen && dependencies?.manager.installed ? (
+          <section className="mt-5 rounded-2xl border border-border-default bg-background p-4">
+            <div className="flex items-start gap-3">
+              <div>
+                <h2 className="text-[13px] font-semibold">模型中心</h2>
+                <p className="mt-0.5 text-micro text-muted-foreground">
+                  仅支持 Hugging Face / Civitai 公开链接 · 每个模型单独授权
+                </p>
+              </div>
+              <span className="flex-1" />
+              <span className="rounded-md bg-muted px-2 py-1 text-micro text-muted-foreground">
+                {localModels.length} 个模型 ·{" "}
+                {formatModelSize(
+                  localModels.reduce((sum, model) => sum + model.size_bytes, 0),
+                )}
+              </span>
+            </div>
+            <form
+              className="mt-3 grid grid-cols-[minmax(0,1fr)_150px_auto] gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (modelUrl.trim()) void controlModel("download");
+              }}
+            >
+              <Input
+                value={modelUrl}
+                onChange={(event) => setModelUrl(event.target.value)}
+                placeholder="粘贴 Hugging Face 文件链接或 Civitai 模型链接"
+                className="h-9 rounded-lg text-xs"
+              />
+              <select
+                value={modelGroup}
+                onChange={(event) => setModelGroup(event.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2 text-xs outline-none"
+                aria-label="模型目录"
+              >
+                {modelGroups.map((group) => (
+                  <option key={group} value={group}>
+                    {group}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="submit"
+                className="h-9 rounded-lg px-3 text-xs"
+                disabled={
+                  modelLoading ||
+                  !modelUrl.trim() ||
+                  online === true ||
+                  dependencies.manager.job.running
+                }
+              >
+                {modelLoading ? (
+                  <Loader2Icon className="mr-1 size-3.5 animate-spin" />
+                ) : (
+                  <ArchiveIcon className="mr-1 size-3.5" />
+                )}
+                下载模型
+              </Button>
+            </form>
+            <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+              {localModels.map((model) => (
+                <div
+                  key={model.id}
+                  className="flex min-w-0 items-center gap-2 rounded-xl border border-border-subtle bg-muted/15 px-3 py-2.5"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                    <ArchiveIcon className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium">
+                      {model.name}
+                    </div>
+                    <div className="mt-0.5 text-micro text-muted-foreground">
+                      {model.group} · {formatModelSize(model.size_bytes)}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      void controlModel("remove", {
+                        group: model.group,
+                        name: model.name,
+                      })
+                    }
+                    disabled={modelLoading || online === true}
+                    className="rounded px-2 py-1 text-micro text-breach hover:bg-breach/10 disabled:opacity-40"
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+            {modelBackups.length > 0 ? (
+              <div className="mt-3 border-t border-border-subtle pt-3">
+                <div className="mb-2 text-micro font-medium text-muted-foreground">
+                  可恢复模型
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {modelBackups.map((backup) => (
+                    <button
+                      key={backup.id}
+                      onClick={() =>
+                        void controlModel("restore", { backupId: backup.id })
+                      }
+                      disabled={modelLoading || online === true}
+                      className="rounded-lg border px-2.5 py-1.5 text-micro hover:bg-muted disabled:opacity-40"
+                    >
+                      恢复 {backup.name} · {formatModelSize(backup.size_bytes)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+        {environmentOpen && dependencies?.manager.installed ? (
+          <section className="mt-5 rounded-2xl border border-border-default bg-background p-4">
+            <div className="flex items-center gap-3">
+              <div>
+                <h2 className="text-[13px] font-semibold">节点扩展</h2>
+                <p className="mt-0.5 text-micro text-muted-foreground">
+                  来自官方 Comfy Registry · 修改前需停止本地服务
+                </p>
+              </div>
+              <span className="flex-1" />
+              <form
+                className="flex w-72 gap-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void loadRegistryNodes(nodeQuery);
+                }}
+              >
+                <Input
+                  value={nodeQuery}
+                  onChange={(event) => setNodeQuery(event.target.value)}
+                  placeholder="输入 Registry ID 精确搜索"
+                  className="h-8 rounded-lg text-xs"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 rounded-lg px-2.5"
+                  disabled={nodeLoading}
+                >
+                  {nodeLoading ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <SearchIcon className="size-3.5" />
+                  )}
+                </Button>
+              </form>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+              {registryNodes.map((node) => (
+                <article
+                  key={node.id}
+                  className="rounded-xl border border-border-subtle bg-muted/15 p-3"
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
+                      <PuzzleIcon className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold">
+                          {node.name}
+                        </span>
+                        {node.installed ? (
+                          <span className="shrink-0 rounded bg-core/10 px-1 py-0.5 text-micro text-core">
+                            已安装
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 truncate text-micro text-muted-foreground">
+                        {node.id} · v{node.version || "latest"}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mt-2 line-clamp-2 min-h-7 text-micro leading-3.5 text-muted-foreground">
+                    {node.description || "ComfyUI 节点扩展"}
+                  </p>
+                  <div className="mt-2 flex items-center gap-1.5 text-micro text-muted-foreground">
+                    <span>{node.downloads.toLocaleString()} 下载</span>
+                    <span className="inline-flex items-center gap-0.5">
+                      <StarIcon className="size-3" />
+                      {node.stars.toLocaleString()}
+                    </span>
+                    <span className="flex-1" />
+                    {node.installed ? (
+                      <>
+                        {node.backups.length > 0 ? (
+                          <button
+                            onClick={() =>
+                              void controlCustomNode(
+                                "rollback",
+                                node.id,
+                                node.backups[0]?.id,
+                              )
+                            }
+                            disabled={nodeLoading || online === true}
+                            className="rounded px-1.5 py-1 hover:bg-muted disabled:opacity-40"
+                          >
+                            回滚
+                          </button>
+                        ) : null}
+                        <button
+                          onClick={() =>
+                            void controlCustomNode("update", node.id)
+                          }
+                          disabled={nodeLoading || online === true}
+                          className="rounded px-1.5 py-1 hover:bg-muted disabled:opacity-40"
+                        >
+                          更新
+                        </button>
+                        <button
+                          onClick={() =>
+                            void controlCustomNode("uninstall", node.id)
+                          }
+                          disabled={nodeLoading || online === true}
+                          className="rounded px-1.5 py-1 text-breach hover:bg-breach/10 disabled:opacity-40"
+                        >
+                          卸载
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        onClick={() =>
+                          void controlCustomNode("install", node.id)
+                        }
+                        disabled={nodeLoading || online === true}
+                        className="rounded-md bg-foreground px-2 py-1 text-background disabled:opacity-40"
+                      >
+                        安装
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
         {runState ? (
           <div
             className={cn(
@@ -374,350 +626,23 @@ export function ComfyUIView({ onInsertToCanvas }: { onInsertToCanvas: (workflowI
             ) : null}
           </div>
         ) : null}
-        <div className="mt-8 flex items-center border-t border-border-subtle pt-3">
-          <button
-            onClick={() => setTab("market")}
-            className={cn(
-              "relative h-9 px-0 text-[12px] font-medium",
-              tab === "market"
-                ? "text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-foreground"
-                : "text-muted-foreground",
-            )}
-          >
-            精选工作流
-          </button>
-          <button
-            onClick={() => setTab("mine")}
-            className={cn(
-              "relative ml-7 h-9 px-0 text-[12px] font-medium",
-              tab === "mine"
-                ? "text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-foreground"
-                : "text-muted-foreground",
-            )}
-          >
-            我的工作流
-          </button>
-          <span className="flex-1" />
-          <div className="relative w-60">
-            <SearchIcon className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-9 rounded-[10px] pl-9 text-xs"
-              placeholder="搜索工作流"
-            />
-          </div>
-          {selectedWorkflow ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="ml-2 size-9 rounded-xl bg-foreground text-background hover:bg-foreground/85 hover:text-background"
-              onClick={() => setSelectedWorkflowId(null)}
-              aria-label="退出详情"
-            >
-              <XIcon className="size-4" />
-            </Button>
-          ) : null}
-        </div>
-        {selectedWorkflow ? (
-          <div className="mt-6 grid min-h-[520px] grid-cols-1 md:grid-cols-[minmax(0,1fr)_240px] gap-8">
-            <section className="min-w-0">
-              <h2 className="text-[20px] font-semibold leading-7">
-                {selectedWorkflow.title}
-              </h2>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {selectedWorkflow.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-md bg-muted px-2 py-1 text-micro text-muted-foreground"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-              <p className="mt-7 max-w-2xl whitespace-pre-line text-[12px] leading-6 text-muted-foreground">
-                {selectedWorkflow.description}
-                {"\n"}
-                {selectedWorkflow.availability === "dependency"
-                  ? "这是能力目录，需要先安装页面列出的模型或扩展，ECHO AI 不会静默下载大模型。"
-                  : "工作流可在本机手动运行，也可加入画布交给智能体调用。模型和输入文件始终由你选择。"}
-              </p>
-              <Button
-                className="mt-7 h-11 w-full max-w-xl rounded-xl"
-                disabled={selectedWorkflow.availability === "dependency"}
-                onClick={() =>
-                  onUse(selectedWorkflow.id, selectedWorkflow.title)
-                }
-              >
-                {selectedWorkflow.availability === "dependency"
-                  ? "缺少本地依赖"
-                  : "加入画布"}
-              </Button>
-              <div className="mt-7 max-w-xl rounded-2xl border border-border-default p-4">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-[12px] font-semibold">资源文件</h3>
-                  {selectedWorkflowDetail ? (
-                    <span className="text-micro text-muted-foreground">
-                      {selectedWorkflowNodes.length} 个节点 ·{" "}
-                      {selectedWorkflowResources.length + 1} 个文件/输入
-                    </span>
-                  ) : null}
-                </div>
-                <p className="mt-1 text-micro text-muted-foreground">
-                  工作流文件以及运行时需要由用户选择的本地资源
-                </p>
-                <div className="mt-3 space-y-2 text-xs">
-                  <div className="flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
-                    <WorkflowIcon className="size-3.5" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {selectedWorkflow.id}.json
-                    </span>
-                    <span className="text-muted-foreground">工作流</span>
-                  </div>
-                  {selectedWorkflowResources.length ? (
-                    selectedWorkflowResources.map((resource) => (
-                      <div
-                        key={`${resource.nodeType}:${resource.key}:${resource.value}`}
-                        className="flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2"
-                      >
-                        <ArchiveIcon className="size-3.5" />
-                        <span className="min-w-0 flex-1 truncate">
-                          {resource.value}
-                        </span>
-                        <span className="shrink-0 text-muted-foreground">
-                          {resource.key}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="flex items-center gap-2 rounded-lg bg-muted/45 px-3 py-2">
-                      <ArchiveIcon className="size-3.5" />
-                      <span className="min-w-0 flex-1 truncate">
-                        {selectedWorkflow.availability === "dependency"
-                          ? selectedWorkflow.tags.join(" · ")
-                          : "未声明额外模型文件"}
-                      </span>
-                      <span className="text-muted-foreground">本地资源</span>
-                    </div>
-                  )}
-                </div>
-                {selectedWorkflowNodeTypes.length ? (
-                  <div className="mt-3 flex flex-wrap gap-1">
-                    {selectedWorkflowNodeTypes.map((nodeType) => (
-                      <span
-                        key={nodeType}
-                        className="rounded bg-muted px-1.5 py-1 text-micro text-muted-foreground"
-                      >
-                        {nodeType}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              {selectedWorkflowDiagnostics ? (
-                <div
-                  className={cn(
-                    "mt-4 max-w-xl rounded-2xl border p-4",
-                    selectedWorkflowDiagnostics.compatible
-                      ? "border-core/30 bg-core/[0.06]"
-                      : selectedWorkflowDiagnostics.counts.errors
-                        ? "border-breach/30 bg-breach/[0.06]"
-                        : "border-warning/30 bg-warning/[0.06]",
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-[12px] font-semibold">兼容性诊断</h3>
-                    <span className="text-micro text-muted-foreground">
-                      {selectedWorkflowDiagnostics.compatible &&
-                      selectedWorkflowDiagnostics.fullyChecked
-                        ? "本机可运行"
-                        : selectedWorkflowDiagnostics.fullyChecked
-                          ? `${selectedWorkflowDiagnostics.counts.errors} 个错误 · ${selectedWorkflowDiagnostics.counts.warnings} 个警告`
-                          : "检查未完成"}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-micro leading-4 text-muted-foreground">
-                    {selectedWorkflowDiagnostics.fullyChecked
-                      ? "已核对节点类型、输入与本地模型文件。"
-                      : "尚未完成本机依赖检查，请先连接 ComfyUI 后重新检测。"}{" "}
-                    不会自动安装或下载。
-                  </p>
-                  {selectedWorkflowDiagnostics.issues.length ? (
-                    <div className="mt-3 space-y-1.5">
-                      {selectedWorkflowDiagnostics.issues
-                        .slice(0, 8)
-                        .map((issue, index) => (
-                          <div
-                            key={`${issue.kind}:${issue.nodeId ?? "global"}:${index}`}
-                            className="flex gap-2 rounded-lg bg-background/75 px-2.5 py-2 text-micro"
-                          >
-                            <span
-                              className={cn(
-                                "mt-1 size-1.5 shrink-0 rounded-full",
-                                issue.severity === "error"
-                                  ? "bg-breach"
-                                  : "bg-warning",
-                              )}
-                            />
-                            <span className="min-w-0 flex-1">
-                              {issue.detail}
-                            </span>
-                          </div>
-                        ))}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-              <div className="mt-5 max-w-xl">
-                <h3 className="text-[12px] font-semibold">来源与许可</h3>
-                <div className="mt-2 rounded-xl border border-border-default px-3 py-2.5 text-xs">
-                  <div className="font-medium">ECHO 原创工作流模板</div>
-                  <div className="mt-0.5 text-muted-foreground">
-                    Apache-2.0 · 兼容 ComfyUI 工作流格式
-                  </div>
-                </div>
-              </div>
-            </section>
-            <aside className="space-y-2">
-              {visibleWorkflows.map((workflow) => (
-                <button
-                  key={workflow.id}
-                  onClick={() => setSelectedWorkflowId(workflow.id)}
-                  className={cn(
-                    "w-full rounded-xl border p-3 text-left transition hover:bg-muted/50",
-                    workflow.id === selectedWorkflow.id
-                      ? "border-core/40 bg-core/5"
-                      : "border-border-subtle",
-                  )}
-                >
-                  <div className="truncate text-xs font-semibold">
-                    {workflow.title}
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-micro leading-4 text-muted-foreground">
-                    {workflow.description}
-                  </p>
-                </button>
-              ))}
-            </aside>
-          </div>
-        ) : (
-          <div className="mt-5 grid grid-cols-2 gap-5 md:grid-cols-4">
-            {visibleWorkflows.map((workflow, index) => (
-              <div
-                key={workflow.id}
-                className={cn(
-                  "group overflow-hidden rounded-[12px] border border-border-subtle bg-background text-left transition",
-                  workflow.availability !== "dependency"
-                    ? "hover:-translate-y-0.5 hover:shadow-lg"
-                    : "opacity-75 hover:border-warning/40",
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedWorkflowId(workflow.id)}
-                  className="block w-full text-left"
-                >
-                  <div
-                    data-echo-theme="graphite"
-                    className="relative h-28 overflow-hidden bg-card"
-                  >
-                    <div className="absolute inset-0 bg-[linear-gradient(115deg,transparent_20%,rgba(255,255,255,.22)_21%,transparent_22%,transparent_48%,rgba(255,255,255,.12)_49%,transparent_50%)] opacity-70" />
-                    <img
-                      src={
-                        COMFY_WORKFLOW_COVERS[
-                          index % COMFY_WORKFLOW_COVERS.length
-                        ]
-                      }
-                      alt=""
-                      className="absolute inset-0 size-full object-cover opacity-90 transition duration-300 group-hover:scale-[1.03]"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-black/45 via-black/10 to-transparent" />
-                    <div className="absolute left-4 top-4 text-white drop-shadow-sm">
-                      <div className="text-micro font-semibold tracking-[0.22em] text-white/70">
-                        ECHO FLOW
-                      </div>
-                      <div className="mt-1.5 max-w-36 text-[15px] font-semibold leading-[18px]">
-                        {workflow.title}
-                      </div>
-                    </div>
-                    <span className="absolute bottom-3 left-4 rounded-full border border-white/25 bg-black/20 px-2 py-1 text-micro font-medium text-white/85 backdrop-blur-sm">
-                      {workflow.tags[0] || "WORKFLOW"}
-                    </span>
-                    <WorkflowIcon className="absolute bottom-3 right-3 size-8 text-white/65 transition-transform group-hover:scale-110" />
-                    <span className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/40 opacity-0 backdrop-blur-[1px] transition-opacity group-hover:opacity-100">
-                      <span
-                        className={cn(
-                          "rounded-lg px-3 py-1.5 text-micro font-medium",
-                          workflow.availability === "dependency"
-                            ? "bg-white/85 text-black/55"
-                            : "bg-white text-black",
-                        )}
-                      >
-                        {workflow.availability === "dependency"
-                          ? "查看依赖"
-                          : "查看详情"}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="p-3 pb-2">
-                    <div className="flex items-center gap-2 text-[12px] font-semibold">
-                      <span className="min-w-0 flex-1 truncate">
-                        {workflow.title}
-                      </span>
-                      <span
-                        className={cn(
-                          "shrink-0 rounded-full px-1.5 py-0.5 text-micro font-medium",
-                          workflow.availability !== "dependency"
-                            ? "bg-core/10 text-core"
-                            : "bg-warning/10 text-warning",
-                        )}
-                      >
-                        {workflow.availability === "bundled"
-                          ? "已内置"
-                          : workflow.availability === "user"
-                            ? "已导入"
-                            : "需依赖"}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                      {workflow.description}
-                    </p>
-                    <div className="mt-2 flex items-center text-micro text-muted-foreground">
-                      <span className="rounded bg-muted px-1.5 py-0.5">
-                        {workflow.source === "user" ? "用户导入" : "ECHO 原创"}
-                      </span>
-                      <span className="ml-auto">{workflow.tags[0]}</span>
-                    </div>
-                  </div>
-                </button>
-                <div className="flex gap-1 border-t border-border-subtle px-3 py-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 flex-1 rounded-lg text-micro"
-                    disabled={workflow.availability === "dependency"}
-                    onClick={() => onUse(workflow.id, workflow.title)}
-                  >
-                    加入画布
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 flex-1 rounded-lg text-micro"
-                    disabled={
-                      workflow.availability === "dependency" ||
-                      (runState?.workflowId === workflow.id &&
-                        ["queued", "running"].includes(runState.state))
-                    }
-                    onClick={() => void runWorkflow(workflow.id)}
-                  >
-                    直接运行
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <ComfyWorkflowBrowser
+          tab={tab}
+          onTabChange={setTab}
+          query={query}
+          onQueryChange={setQuery}
+          visibleWorkflows={visibleWorkflows}
+          selectedWorkflow={selectedWorkflow}
+          selectedWorkflowDetail={selectedWorkflowDetail}
+          selectedWorkflowDiagnostics={selectedWorkflowDiagnostics}
+          selectedWorkflowNodes={selectedWorkflowNodes}
+          selectedWorkflowNodeTypes={selectedWorkflowNodeTypes}
+          selectedWorkflowResources={selectedWorkflowResources}
+          runState={runState}
+          onSelectWorkflow={setSelectedWorkflowId}
+          onUse={onUse}
+          onRunWorkflow={(workflowId) => void runWorkflow(workflowId)}
+        />
         {online === false ? (
           <div className="mt-6 rounded-xl border border-border/60 bg-muted/40 p-4 text-xs">
             <div className="font-semibold">没有发现 ComfyUI</div>
@@ -728,6 +653,7 @@ export function ComfyUIView({ onInsertToCanvas }: { onInsertToCanvas: (workflowI
           </div>
         ) : null}
       </div>
+      {confirmDialog}
     </div>
   );
 }

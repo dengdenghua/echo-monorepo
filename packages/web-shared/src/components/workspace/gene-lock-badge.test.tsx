@@ -52,9 +52,9 @@ describe("GeneLockControlCard", () => {
       "aria-pressed",
       "false",
     );
-    expect(fetchMock.mock.calls[0]![1].headers.get("Authorization")).toBe(
-      "Bearer governance-test",
-    );
+    expect(
+      new Headers(fetchMock.mock.calls[0]![1].headers).get("Authorization"),
+    ).toBe("Bearer governance-test");
   });
 
   it("does not announce a rejected governance change as a success", async () => {
@@ -72,7 +72,7 @@ describe("GeneLockControlCard", () => {
     expect(screen.queryByText("已更新")).toBeNull();
     expect(strictButton).toHaveAttribute("aria-pressed", "false");
     const request = fetchMock.mock.calls.find(([url]) => url.endsWith("/mode"));
-    expect(request![1].headers.get("Authorization")).toBe(
+    expect(new Headers(request![1].headers).get("Authorization")).toBe(
       "Bearer governance-test",
     );
   });

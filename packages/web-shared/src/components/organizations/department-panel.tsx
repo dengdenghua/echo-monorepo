@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { FolderTreeIcon } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   createOrgDepartment,
   deleteOrgDepartment,
+  type OrgChannel,
   type OrgDepartment,
 } from "@/core/organizations/api";
 import type { OrgCopy } from "@/core/organizations/copy";
@@ -26,6 +30,60 @@ export function departmentPath(
   }
   return names.join(" / ");
 }
+
+export interface DepartmentTreeNode {
+  department: OrgDepartment;
+  path: string;
+  depth: number;
+}
+
+/** Order departments depth-first as a cycle-safe DingTalk hierarchy list. */
+export function buildDepartmentTree(
+  departments: OrgDepartment[],
+): DepartmentTreeNode[] {
+  const byId = new Map(departments.map((dept) => [dept.id, dept]));
+  const childrenMap = new Map<string, OrgDepartment[]>();
+  const roots: OrgDepartment[] = [];
+
+  for (const dept of departments) {
+    if (dept.parent_id && dept.parent_id !== dept.id && byId.has(dept.parent_id)) {
+      const siblings = childrenMap.get(dept.parent_id) ?? [];
+      siblings.push(dept);
+      childrenMap.set(dept.parent_id, siblings);
+    } else {
+      roots.push(dept);
+    }
+  }
+
+  const ordered: DepartmentTreeNode[] = [];
+  const visited = new Set<string>();
+
+  const walk = (dept: OrgDepartment, depth: number) => {
+    if (visited.has(dept.id)) return;
+    visited.add(dept.id);
+    ordered.push({
+      department: dept,
+      path: departmentPath(dept, departments),
+      depth,
+    });
+    for (const child of childrenMap.get(dept.id) ?? []) {
+      walk(child, depth + 1);
+    }
+  };
+
+  for (const root of roots) {
+    walk(root, 0);
+  }
+  // Recover disconnected cyclic components deterministically.
+  for (const dept of departments) {
+    if (!visited.has(dept.id)) {
+      walk(dept, 0);
+    }
+  }
+
+  return ordered;
+}
+
 export function DepartmentOptions({
   departments,
   copy,
@@ -44,15 +102,18 @@ export function DepartmentOptions({
     </>
   );
 }
+
 export function DepartmentPanel({
   orgId,
   departments,
+  channels = [],
   manage,
   copy,
   action,
 }: {
   orgId: string;
   departments: OrgDepartment[];
+  channels?: OrgChannel[];
   manage: boolean;
   copy: OrgCopy;
   action: OrgAction;
@@ -62,43 +123,76 @@ export function DepartmentPanel({
   const parentId = departments.some((entry) => entry.id === parent)
     ? parent
     : "";
+
+  const tree = useMemo(() => buildDepartmentTree(departments), [departments]);
+  const channelCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const channel of channels) {
+      if (!channel.department_id) continue;
+      counts.set(
+        channel.department_id,
+        (counts.get(channel.department_id) ?? 0) + 1,
+      );
+    }
+    return counts;
+  }, [channels]);
+
   return (
     <section className="space-y-3" aria-label={copy.departments}>
       <h2 className="text-lg font-semibold">{copy.departments}</h2>
       {!departments.length && (
         <p className="text-sm text-muted-foreground">{copy.none}</p>
       )}
-      <ul className="space-y-2">
-        {departments.map((department) => (
-          <li
-            key={department.id}
-            className="flex flex-wrap items-center gap-2 rounded-lg border p-3"
-          >
-            <span className="min-w-0 flex-1 break-words text-sm">
-              {departmentPath(department, departments)}
-            </span>
-            {manage && (
-              <Button
-                variant="outline"
-                disabled={action.busy}
-                aria-label={`${copy.delete}: ${department.name}`}
-                onClick={() =>
-                  action.request({
-                    title: copy.confirmDept,
-                    description: `${department.name}. ${copy.deptCascade}`,
-                    run: () => deleteOrgDepartment(orgId, department.id),
-                  })
-                }
+      {tree.length > 0 && (
+        <ul className="space-y-2">
+          {tree.map(({ department, path, depth }) => {
+            const deptChannels = channelCounts.get(department.id) ?? 0;
+            return (
+              <li
+                key={department.id}
+                style={{ marginLeft: `${Math.min(depth, 5) * 18}px` }}
+                className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border bg-card p-3"
               >
-                {copy.delete}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                  <FolderTreeIcon className="size-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="break-words text-sm font-medium">
+                      {path}
+                    </span>
+                    {deptChannels > 0 && (
+                      <Badge variant="secondary" className="text-xs">
+                        {deptChannels}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+                {manage && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={action.busy}
+                    aria-label={`${copy.delete}: ${department.name}`}
+                    onClick={() =>
+                      action.request({
+                        title: copy.confirmDept,
+                        description: `${department.name}. ${copy.deptCascade}`,
+                        run: () => deleteOrgDepartment(orgId, department.id),
+                      })
+                    }
+                  >
+                    {copy.delete}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {manage && (
         <form
-          className="flex flex-wrap items-end gap-3"
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/20 p-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (!name.trim() || action.busy) return;
@@ -108,8 +202,8 @@ export function DepartmentPanel({
             });
           }}
         >
-          <label className="min-w-0 flex-1 basis-48 text-sm">
-            {copy.name}
+          <label className="min-w-0 flex-1 basis-48 space-y-1 text-sm">
+            <span className="block font-medium">{copy.name}</span>
             <Input
               required
               value={name}
@@ -117,7 +211,7 @@ export function DepartmentPanel({
             />
           </label>
           <label className="grid min-w-0 gap-1 text-sm">
-            {copy.parent}
+            <span className="font-medium">{copy.parent}</span>
             <select
               className={selectClass}
               value={parentId}

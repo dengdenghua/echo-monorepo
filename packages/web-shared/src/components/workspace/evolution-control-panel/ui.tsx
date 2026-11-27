@@ -128,7 +128,7 @@ export function Card({
   const { t } = useI18n();
   const ariaLabelRefresh = t.evolutionControl.refreshAriaLabel;
   return (
-    <section className="workspace-panel flex flex-col gap-3 rounded-lg px-5 py-4">
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-sm font-medium">
           {icon}

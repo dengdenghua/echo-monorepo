@@ -42,14 +42,7 @@ from ._config_validation import (
 from ._config_validation import (
     validate_provider_profile as _validate_provider_profile,
 )
-from ._security_config import (
-    _build_launch_env as _build_launch_env_impl,
-)
-from ._security_config import (
-    _render_codex_config,
-    _tool_environment,
-)
-from ._security_config import _toml_string as _toml_string
+from ._security_config import render_codex_config as _render_codex_config_impl
 from ._security_support import (
     _MARKER_FILE,
     CodexSecurityError,
@@ -71,8 +64,7 @@ from ._security_support import (
 from ._sidecar_paths import _sidecar_state_paths, _validate_context_layout, codex_home_path
 from .executable_policy import ALLOWED_ENABLED_FEATURES as _ALLOWED_ENABLED_FEATURES
 from .executable_policy import LOCKED_OFF_FEATURES as _LOCKED_OFF_FEATURES
-from .executable_policy import executable_policy, validate_skills
-from .executable_policy import skills_toml as skills_toml
+from .executable_policy import executable_policy, skills_toml, validate_skills
 from .feature_support import supported_codex_features
 from .types import CodexProviderProfile
 
@@ -697,13 +689,94 @@ def _build_launch_env(
     app_home: Path,
     app_tmp: Path,
 ) -> dict[str, str]:
-    return _build_launch_env_impl(
-        host_env,
-        allowlist=allowlist,
-        codex_home=codex_home,
-        app_home=app_home,
-        app_tmp=app_tmp,
-        sensitive_check=is_sensitive_env_name,
+    allowed = {name.upper() for name in allowlist}
+    result: dict[str, str] = {}
+    for raw_name, raw_value in host_env.items():
+        name = str(raw_name)
+        upper = name.upper()
+        if upper not in allowed or is_sensitive_env_name(upper):
+            continue
+        result[upper] = str(raw_value)
+
+    # A minimal PATH makes subprocess launch deterministic when the caller
+    # supplied no PATH.  It contains no host credential material.
+    if not any(name.upper() == "PATH" for name in result):
+        result["PATH"] = os.defpath
+
+    result.update(
+        {
+            "CODEX_HOME": str(codex_home),
+            "HOME": str(app_home),
+            "USERPROFILE": str(app_home),
+            "TMPDIR": str(app_tmp),
+            "TMP": str(app_tmp),
+            "TEMP": str(app_tmp),
+            "XDG_CACHE_HOME": str(app_home / "cache"),
+            "XDG_CONFIG_HOME": str(app_home / "config"),
+            "XDG_DATA_HOME": str(app_home / "data"),
+            # The scoped Responses bridge is always loopback-only. Some HTTP
+            # stacks still consult the OS proxy configuration even when no
+            # proxy variables were inherited, so make the bypass explicit.
+            # This is a fixed host policy value, never ambient user input.
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1",
+        }
+    )
+    if os.name == "nt":
+        system_root = result.get("SYSTEMROOT") or result.get("WINDIR")
+        if system_root:
+            result["SYSTEMDRIVE"] = os.path.splitdrive(system_root)[0]
+        local_data = app_home / "local-app-data"
+        local_data.mkdir(parents=True, exist_ok=True)
+        result["LOCALAPPDATA"] = str(local_data)
+    return result
+
+
+def _tool_environment(context: CodexSidecarContext) -> dict[str, str]:
+    launch_env = context._launch_env
+    path_value = next(
+        (value for name, value in launch_env.items() if name.upper() == "PATH"), os.defpath
+    )
+    tool_env = {
+        "PATH": path_value,
+        "HOME": str(context.tool_home),
+        "USERPROFILE": str(context.tool_home),
+        **({"LOCALAPPDATA": str(context.tool_home)} if os.name == "nt" else {}),
+        "TMPDIR": str(context.tool_tmp),
+        "TMP": str(context.tool_tmp),
+        "TEMP": str(context.tool_tmp),
+        "XDG_CACHE_HOME": str(context.tool_home / ".cache"),
+        "XDG_CONFIG_HOME": str(context.tool_home / ".config"),
+        "XDG_DATA_HOME": str(context.tool_home / ".local" / "share"),
+    }
+    for name, value in launch_env.items():
+        upper = name.upper()
+        if upper in {
+            "LANG",
+            "LANGUAGE",
+            "LC_ALL",
+            "LC_CTYPE",
+            "TZ",
+            "TERM",
+            "COLORTERM",
+            "SYSTEMROOT",
+            "SYSTEMDRIVE",
+            "COMSPEC",
+            "PATHEXT",
+            "WINDIR",
+        }:
+            tool_env[name] = value
+    return tool_env
+
+
+def _render_codex_config(context: CodexSidecarContext) -> str:
+    return _render_codex_config_impl(
+        context,
+        tool_env=_tool_environment(context),
+        approval_policy=APPROVAL_POLICY,
+        permission_profile=PERMISSION_PROFILE,
+        protected_workspace_subpaths=_PROTECTED_WORKSPACE_SUBPATHS,
+        skills_section=skills_toml(context.host_skills_isolated),
     )
 
 

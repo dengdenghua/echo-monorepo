@@ -9,6 +9,8 @@ import {
   SEMANTIC_ICON_RULES,
 } from "./echo-entity-icon-spec.generated";
 import type { EchoGlassIconId, EchoGlassTone } from "./echo-glass-icons";
+import { RichEntityGlyph } from "./rich-entity-icon";
+import { resolveRichEntityIcon } from "./rich-entity-icon-catalog";
 
 export { ECHO_GLASS_TONE_PALETTES };
 
@@ -32,6 +34,7 @@ export interface EchoEntityIconInput {
   id?: string | null;
   name?: string | null;
   category?: string | null;
+  description?: string | null;
   tags?: readonly string[] | null;
   kind?: EchoEntityKind | string | null;
   iconKey?: string | null;
@@ -101,6 +104,7 @@ export type EchoEntityIconSize = keyof typeof SIZE_CLASSES;
 export interface EchoEntityIconProps extends EchoEntityIconInput {
   iconUrl?: string | null;
   brandSlot?: ReactNode;
+  appearance?: "glass" | "rich";
   size?: EchoEntityIconSize;
   className?: string;
   imgTestId?: string;
@@ -110,11 +114,13 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
   id,
   name,
   category,
+  description,
   tags,
   kind,
   iconKey,
   iconUrl,
   brandSlot,
+  appearance = "glass",
   size = "md",
   className,
   imgTestId,
@@ -136,6 +142,18 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
 
   const showImage = !brandSlot && Boolean(iconUrl) && !imgFailed;
   const showFrostedPlate = Boolean(brandSlot) || showImage;
+  const showRich = !brandSlot && !showImage && appearance === "rich";
+  const rich = showRich
+    ? resolveRichEntityIcon({
+        id,
+        name,
+        category,
+        description,
+        tags,
+        kind,
+        iconKey,
+      })
+    : null;
 
   return (
     <span
@@ -143,12 +161,14 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
       data-slot="echo-entity-icon"
       data-echo-glass-icon={resolved.icon}
       data-echo-tone={resolved.tone}
+      data-rich-glyph={rich?.glyph}
+      data-rich-palette={rich?.palette}
       className={cn(
         "relative inline-grid shrink-0 place-items-center overflow-hidden rounded-[22.5%] select-none",
         "shadow-[0_1px_2px_rgba(0,0,0,0.14),0_4px_10px_-3px_rgba(0,0,0,0.22)]",
         SIZE_CLASSES[size],
         showFrostedPlate &&
-          "bg-gradient-to-br from-white/95 to-slate-100/90 ring-1 ring-inset ring-black/10 dark:from-slate-800/95 dark:to-slate-900/95 dark:ring-white/15",
+          "echo-entity-icon-plate bg-gradient-to-br from-white/95 to-slate-100/90 ring-1 ring-inset ring-black/10 dark:from-slate-800/95 dark:to-slate-900/95 dark:ring-white/15",
         className,
       )}
     >
@@ -168,6 +188,8 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
           loading="lazy"
           onError={() => setImgFailed(true)}
         />
+      ) : rich ? (
+        <RichEntityGlyph glyph={rich.glyph} palette={rich.palette} />
       ) : (
         <EchoAppIcon
           icon={resolved.icon}

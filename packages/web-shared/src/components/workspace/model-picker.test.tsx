@@ -34,10 +34,8 @@ function withProviders(node: React.ReactNode) {
 // Backwards-compat alias used in older tests.
 const withRouter = withProviders;
 
-// MODELS includes echo-mix (official) plus several custom models.
-// The picker opens on the category that contains the current selection.
+// MODELS includes configured/catalog models used across picker tests.
 const MODELS: PickerModel[] = [
-  { name: "echo-mix", display_name: "mix", provider: "echo" },
   { name: "kimi-k2.5", display_name: "Kimi K2.5", model: "kimi" },
   { name: "minimax-m2.7", display_name: "MiniMax M2.7", model: "minimax" },
   { name: "glm-5", display_name: "GLM-5", model: "glm" },
@@ -441,7 +439,6 @@ describe("<ModelPicker />", () => {
     // No tab strip at all — every model is reachable without a category hop.
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     for (const label of [
-      "mix",
       "Kimi K2.5",
       "GLM-5",
       "Claude Opus 4.6 (mirror)",
@@ -735,22 +732,6 @@ describe("<ModelPicker />", () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
-  it("selecting the official mix row invokes onChange with its backend name", async () => {
-    const user = userEvent.setup();
-    const { onChange } = setup("kimi-k2.5");
-    await user.click(screen.getByRole("button", { name: "选择模型" }));
-
-    const menu = await screen.findByRole("menu");
-    const root = menu.parentElement ?? menu;
-    const mixBtn = Array.from(root.querySelectorAll("button")).find((b) =>
-      (b.textContent ?? "").includes("mix"),
-    );
-    expect(mixBtn).toBeTruthy();
-    await user.click(mixBtn!);
-
-    expect(onChange).toHaveBeenCalledWith("echo-mix");
-  });
-
   it("shows a bare model name with no guessed vendor label", async () => {
     const user = userEvent.setup();
     setup();
@@ -788,17 +769,17 @@ describe("<ModelPicker />", () => {
     expect(onChange).toHaveBeenCalledWith("claude-opus-4-6-mirror");
   });
 
-  it("trigger shows mix label when that model is selected", () => {
-    setup("echo-mix");
+  it("trigger shows selected model label when that model is selected", () => {
+    setup("kimi-k2.5");
     expect(screen.getByRole("button", { name: "选择模型" })).toHaveTextContent(
-      "mix",
+      "Kimi K2.5",
     );
   });
 
-  it("keeps a stored-but-unavailable model instead of snapping to mix", () => {
+  it("keeps a stored-but-unavailable model instead of snapping to the first model", () => {
     // A thread override may point at a model the current catalog no longer
     // advertises (removed/renamed custom model). The trigger must keep showing
-    // the stored value — silently swapping to models[0] (mix) would make the
+    // the stored value — silently swapping to models[0] would make the
     // picker lie about what the thread actually uses after a reload.
     setup("glm-5.3");
     expect(screen.getByRole("button", { name: "选择模型" })).toHaveTextContent(
@@ -806,7 +787,7 @@ describe("<ModelPicker />", () => {
     );
     expect(
       screen.getByRole("button", { name: "选择模型" }),
-    ).not.toHaveTextContent("mix");
+    ).not.toHaveTextContent("Kimi K2.5");
   });
 
   it("supports a renderTrigger override", async () => {
@@ -829,31 +810,5 @@ describe("<ModelPicker />", () => {
     });
     await user.click(trigger);
     expect(await screen.findByRole("menu")).toBeInTheDocument();
-  });
-
-  it("surfaces echo-mix in the Official tab when advertised", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(
-      withProviders(
-        <ModelPicker
-          models={[
-            {
-              name: "echo-mix",
-              display_name: "mix",
-              provider: "echo",
-            },
-            { name: "minimax-m2.5", display_name: "MiniMax M2.5" },
-          ]}
-          value="echo-mix"
-          onChange={onChange}
-        />,
-      ),
-    );
-    await user.click(screen.getByRole("button", { name: "选择模型" }));
-    const menu = await screen.findByRole("menu");
-    const root = menu.parentElement ?? menu;
-    // models advertises echo-mix → it classifies as Official (not Custom)
-    expect(root.textContent ?? "").toContain("mix");
   });
 });

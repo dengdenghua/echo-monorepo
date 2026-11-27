@@ -21,6 +21,7 @@ class EngineId(StrEnum):
     CODEX = "codex"
     OPENCODE = "opencode"
     CODEBUDDY = "codebuddy"
+    ANTIGRAVITY = "antigravity"
     DSH = "dsh"
     ACP = "acp"
     GEMINI = "gemini"
@@ -123,11 +124,11 @@ _CAPABILITIES: Mapping[EngineId, EngineCapabilities] = MappingProxyType(
             max_tools=_MAX_HOST_TOOLS,
             credential_scope="client_identity",
         ),
-        EngineId.OPENCODE: EngineCapabilities(
+        EngineId.ANTIGRAVITY: EngineCapabilities(
             tools=True,
             vision=False,
             team_orchestration=False,
-            free_tier=True,
+            free_tier=False,
             max_tools=_MAX_HOST_TOOLS,
             credential_scope="client_identity",
         ),
@@ -137,7 +138,15 @@ _CAPABILITIES: Mapping[EngineId, EngineCapabilities] = MappingProxyType(
             team_orchestration=False,
             free_tier=False,
             max_tools=_MAX_HOST_TOOLS,
-            credential_scope="host_router",
+            credential_scope="client_identity",
+        ),
+        EngineId.OPENCODE: EngineCapabilities(
+            tools=True,
+            vision=False,
+            team_orchestration=False,
+            free_tier=True,
+            max_tools=_MAX_HOST_TOOLS,
+            credential_scope="client_identity",
         ),
         EngineId.ACP: EngineCapabilities(
             tools=True,
@@ -248,10 +257,12 @@ class ExecutionRoute:
             return "codex_app_server"
         if self.engine is EngineId.CODEBUDDY:
             return "codebuddy_cli"
+        if self.engine is EngineId.ANTIGRAVITY:
+            return "antigravity_cli"
         if self.engine is EngineId.DSH:
-            return "dsh_cli"
-        if self.engine is EngineId.ACP:
-            return "custom_acp"
+            return "dsh_acp"
+            if self.engine is EngineId.ACP:
+                return "custom_acp"
         if self.engine is EngineId.GEMINI:
             return "gemini_cli"
         if self.engine is EngineId.OPENCODE:
@@ -326,8 +337,10 @@ def _resolve_route(
         selected = requested_engine or coordinator_engine
         if selected is EngineId.CODEBUDDY:
             return ExecutionRoute(EngineId.CODEBUDDY, "codebuddy_cli", "team_coordinator")
+        if selected is EngineId.ANTIGRAVITY:
+            return ExecutionRoute(EngineId.ANTIGRAVITY, "antigravity_cli", "team_coordinator")
         if selected is EngineId.DSH:
-            return ExecutionRoute(EngineId.DSH, "dsh_cli", "team_coordinator")
+            return ExecutionRoute(EngineId.DSH, "dsh_acp", "team_coordinator")
         if selected is EngineId.ACP:
             return ExecutionRoute(EngineId.ACP, "custom_acp", "team_coordinator")
         if selected is EngineId.GEMINI:
@@ -339,8 +352,10 @@ def _resolve_route(
         return ExecutionRoute(EngineId.ECHO, "react", "team_coordinator")
     if requested_engine is EngineId.CODEBUDDY:
         return ExecutionRoute(EngineId.CODEBUDDY, "codebuddy_cli", "explicit_engine")
+    if requested_engine is EngineId.ANTIGRAVITY:
+        return ExecutionRoute(EngineId.ANTIGRAVITY, "antigravity_cli", "explicit_engine")
     if requested_engine is EngineId.DSH:
-        return ExecutionRoute(EngineId.DSH, "dsh_cli", "explicit_engine")
+        return ExecutionRoute(EngineId.DSH, "dsh_acp", "explicit_engine")
     if requested_engine is EngineId.ACP:
         return ExecutionRoute(EngineId.ACP, "custom_acp", "explicit_engine")
     if requested_engine is EngineId.GEMINI:
@@ -355,7 +370,7 @@ def _resolve_route(
     if codex_partner:
         return ExecutionRoute(EngineId.CODEX, "codex_app_server", "role_backend")
     if default_engine is EngineId.DSH:
-        return ExecutionRoute(EngineId.DSH, "dsh_cli", "host_default")
+        return ExecutionRoute(EngineId.DSH, "dsh_acp", "host_default")
     if default_engine is EngineId.ACP:
         return ExecutionRoute(EngineId.ACP, "custom_acp", "host_default")
     if default_engine is EngineId.GEMINI:

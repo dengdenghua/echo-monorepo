@@ -11,7 +11,27 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from runtime.platform.io.sqlite_schema import Migration, migrate
 from runtime.safety.auth.scope import TenantScope
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS task_engines(member TEXT PRIMARY KEY, engine TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS owners(
+    member TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value INTEGER);
+INSERT OR IGNORE INTO settings VALUES('enabled',0);
+CREATE TABLE IF NOT EXISTS grants(
+    id TEXT PRIMARY KEY, label TEXT NOT NULL, digest TEXT NOT NULL UNIQUE,
+    expires REAL NOT NULL, max_requests INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS calls(
+    id TEXT PRIMARY KEY, member TEXT, mode TEXT, status TEXT,
+    started REAL, finished REAL, input_tokens INTEGER, output_tokens INTEGER);
+CREATE TABLE IF NOT EXISTS model_receipts(
+    member TEXT NOT NULL, request_key TEXT NOT NULL, body_digest TEXT NOT NULL,
+    PRIMARY KEY(member, request_key));
+"""
+_MIGRATIONS = (Migration(1, _SCHEMA),)
 
 
 class HotspotStore:
@@ -19,23 +39,7 @@ class HotspotStore:
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / "hotspot.db"
         with self.connect() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS task_engines(member TEXT PRIMARY KEY, engine TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS owners(
-                    member TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, actor_id TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value INTEGER);
-                INSERT OR IGNORE INTO settings VALUES('enabled',0);
-                CREATE TABLE IF NOT EXISTS grants(
-                    id TEXT PRIMARY KEY, label TEXT NOT NULL, digest TEXT NOT NULL UNIQUE,
-                    expires REAL NOT NULL, max_requests INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0,
-                    revoked INTEGER NOT NULL DEFAULT 0);
-                CREATE TABLE IF NOT EXISTS calls(
-                    id TEXT PRIMARY KEY, member TEXT, mode TEXT, status TEXT,
-                    started REAL, finished REAL, input_tokens INTEGER, output_tokens INTEGER);
-                CREATE TABLE IF NOT EXISTS model_receipts(
-                    member TEXT NOT NULL, request_key TEXT NOT NULL, body_digest TEXT NOT NULL,
-                    PRIMARY KEY(member, request_key));
-            """)
+            migrate(db, _MIGRATIONS, name="hotspot", shared=True)
 
     def task_engine(self, member):
         with self.connect() as db:

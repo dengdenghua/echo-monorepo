@@ -1,6 +1,6 @@
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { Toaster } from "./sonner";
 
@@ -25,4 +25,32 @@ it("mounts toasts on <body>, outside the #root stacking context", async () => {
 
   unmount();
   root.remove();
+});
+
+it("adapts to #/tv dark surface and dismisses active toasts when crossing routes", async () => {
+  const dismissSpy = vi.spyOn(toast, "dismiss");
+  window.location.hash = "#/tv";
+  const { unmount } = render(<Toaster />);
+
+  try {
+    await waitFor(() => {
+      const toaster = document.querySelector("[data-sonner-toaster]");
+      expect(toaster).toHaveAttribute("data-theme", "dark");
+    });
+
+    act(() => {
+      window.location.hash = "#/desktop";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+
+    expect(dismissSpy).toHaveBeenCalled();
+    await waitFor(() => {
+      const toaster = document.querySelector("[data-sonner-toaster]");
+      expect(toaster).toHaveAttribute("data-theme", "light");
+    });
+  } finally {
+    dismissSpy.mockRestore();
+    window.location.hash = "";
+    unmount();
+  }
 });

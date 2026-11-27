@@ -9,8 +9,7 @@ import {
 } from "@codemirror/view";
 import { StateField, StateEffect, type Extension } from "@codemirror/state";
 import { swallow } from "@/core/utils/log";
-import { getBackendBaseURL } from "@/core/config";
-import { authHeaders } from "@/core/auth/api";
+import { apiPost, EchoAPIError } from "@/core/api/request";
 
 const setGhostText = StateEffect.define<string>();
 const clearGhostText = StateEffect.define<void>();
@@ -65,15 +64,16 @@ async function fetchCompletion(
   filePath: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const res = await fetch(`${getBackendBaseURL()}/api/complete`, {
-    method: "POST",
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    body: JSON.stringify({ prefix, suffix, file_path: filePath }),
-    signal,
-  });
-  if (!res.ok) return "";
-  const data = await res.json();
-  return data.completion ?? "";
+  try {
+    const data = (await apiPost("/api/complete", {
+      body: { prefix, suffix, file_path: filePath },
+      signal,
+    })) as { completion?: string };
+    return data.completion ?? "";
+  } catch (error) {
+    if (error instanceof EchoAPIError) return "";
+    throw error;
+  }
 }
 
 const completionPlugin = (filePath: string) =>

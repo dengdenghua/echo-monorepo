@@ -17,7 +17,10 @@ import {
 import { TaskSpacePanel } from "./task-space-panel";
 import { useDesktopWindows } from "./use-desktop-windows";
 
-vi.mock("@/core/auth/api", () => ({ currentActorId: () => "tester" }));
+vi.mock("@/core/auth/api", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  currentActorId: () => "tester",
+}));
 
 function Frame({ onClose = vi.fn() }: { onClose?: () => void }) {
   return (

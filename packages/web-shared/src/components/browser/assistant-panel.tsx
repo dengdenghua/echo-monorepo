@@ -29,6 +29,7 @@ import { swallow } from "@/core/utils/log";
 import { useThreadStream } from "@/core/threads/hooks";
 import { isAIMessage, isHumanMessage } from "@/core/api/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { datetimeWeatherCopy } from "@/core/i18n/locales/datetime-weather";
 import { useActiveAgentId } from "@/core/agents/active";
 import { useAgents } from "@/core/agents/hooks";
 import { primaryPersonaRoster } from "@/core/agents/agent-list";
@@ -1500,9 +1501,7 @@ export function AssistantPanel({
               <SparklesIcon className="mb-2 size-6 opacity-50" />
               <div>
                 {activeTab?.url?.startsWith("echo://")
-                  ? locale.startsWith("zh")
-                    ? "直接问吧：我可以帮你搜索、打开网页并替你操作。"
-                    : "Ask anything: I can search, open pages and act on them for you."
+                  ? datetimeWeatherCopy(locale).browserAssistantEmptyHint
                   : t.browser.assistant.emptyHint}
               </div>
             </div>

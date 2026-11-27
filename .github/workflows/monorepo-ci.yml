@@ -31,7 +31,26 @@ jobs:
       - run: corepack pnpm typecheck
       - run: corepack pnpm test:electron-shared
       - run: corepack pnpm test:os:electron
-      - run: corepack pnpm --filter @echo/ai-web exec vitest run electron/mcp-oauth-deep-link.test.mjs electron/desktop-shell-core.test.mjs electron/backend-address.test.mjs --pool=forks
+      - run: node --test apps/echo-os-desktop/electron/renderer-readiness.node-test.cjs
+      - run: corepack pnpm test:ai:electron
       - run: corepack pnpm test:os
       - run: corepack pnpm test:ai:ci
       - run: corepack pnpm build
+
+  windows-runtime-and-electron:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: uv sync --locked --all-packages --extra serve --extra dev
+      - run: corepack pnpm install --frozen-lockfile
+      - working-directory: packages/echo-runtime
+        run: uv run pytest tests/test_r3_hardening.py -q
+      - run: corepack pnpm test:electron-shared
+      - run: corepack pnpm test:os:electron
+      - run: corepack pnpm test:ai:electron

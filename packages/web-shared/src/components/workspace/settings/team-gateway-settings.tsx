@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { failureDetail, untypedApi, type HttpMethod } from "@/core/api/request";
 
 type TeamModel = {
   id: string;
@@ -43,24 +42,30 @@ const emptyModel = {
 const inputClass = "mt-1 block w-full rounded border bg-background px-3 py-2";
 const buttonClass = "rounded border px-3 py-2 text-sm disabled:opacity-50";
 
+const METHOD_MAP: Record<string, HttpMethod> = {
+  get: "get",
+  post: "post",
+  put: "put",
+  patch: "patch",
+  delete: "delete",
+};
+
 async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch(`${getBackendBaseURL()}${path}`, {
-    method,
-    headers: jsonAuthHeaders(),
-    body: body === undefined ? undefined : JSON.stringify(body),
+  const httpMethod = METHOD_MAP[method.toLowerCase()] ?? "get";
+  return untypedApi[httpMethod]<T>(path, {
+    reason: "Team gateway settings API",
+    body,
+    errorMessage: (f) => {
+      const detail = failureDetail(f);
+      return typeof detail === "string"
+        ? detail
+        : "请求失败，请检查输入和网关状态";
+    },
   });
-  const result = (await response.json()) as T & { detail?: unknown };
-  if (!response.ok)
-    throw new Error(
-      typeof result.detail === "string"
-        ? result.detail
-        : "请求失败，请检查输入和网关状态",
-    );
-  return result;
 }
 const admin = "/api/team-gateway/admin/";
 

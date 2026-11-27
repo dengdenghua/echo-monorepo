@@ -1,9 +1,4 @@
-"use client";
-import {
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArchiveIcon,
   CirclePlayIcon,
@@ -14,12 +9,9 @@ import {
   PlusIcon,
   SearchIcon,
 } from "lucide-react";
-import {
-  toast,
-} from "sonner";
-import {
-  Button,
-} from "@/components/ui/button";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -28,27 +20,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { apiGet, apiPost } from "@/core/api/request";
+import { getBackendBaseURL } from "@/core/config";
+import { cn } from "@/lib/utils";
+
 import {
-  Input,
-} from "@/components/ui/input";
-import {
-  Textarea,
-} from "@/components/ui/textarea";
-import {
-  authHeaders,
-} from "@/core/auth/api";
-import {
-  getBackendBaseURL,
-} from "@/core/config";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  type ProjectArtifact,
-  type DesignLibraryAsset,
-  KIND_STYLE,
   artifactNodeKind,
-} from "./design-types";
+  KIND_STYLE,
+  type DesignLibraryAsset,
+  type ProjectArtifact,
+} from "./design-canvas-types";
 
 const ASSET_DISPLAY_BATCH_SIZE = 24;
 
@@ -89,20 +72,15 @@ export function AssetsView({
     "道具",
     "自定义",
   ];
+
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(
-      `${getBackendBaseURL()}/api/design/assets?persona_id=${encodeURIComponent(personaId)}`,
-      {
-        headers: authHeaders(),
+    void (
+      apiGet("/api/design/assets", {
+        query: { persona_id: personaId },
         signal: controller.signal,
-      },
+      }) as Promise<{ items?: DesignLibraryAsset[] }>
     )
-      .then(async (response) => {
-        if (!response.ok)
-          throw new Error(`design asset library failed: ${response.status}`);
-        return (await response.json()) as { items?: DesignLibraryAsset[] };
-      })
       .then((payload) => setLibraryAssets(payload.items ?? []))
       .catch((error: unknown) => {
         if ((error as { name?: string }).name !== "AbortError")
@@ -110,6 +88,7 @@ export function AssetsView({
       });
     return () => controller.abort();
   }, [personaId]);
+
   useEffect(() => {
     if (!projectId) {
       setArtifacts([]);
@@ -117,15 +96,12 @@ export function AssetsView({
     }
     const controller = new AbortController();
     setArtifactsLoading(true);
-    void fetch(
-      `${getBackendBaseURL()}/api/projects/${encodeURIComponent(projectId)}`,
-      { headers: authHeaders(), signal: controller.signal },
+    void (
+      apiGet("/api/projects/{project_id}", {
+        path: { project_id: projectId },
+        signal: controller.signal,
+      }) as Promise<{ artifacts?: ProjectArtifact[] }>
     )
-      .then(async (response) => {
-        if (!response.ok)
-          throw new Error(`project assets failed: ${response.status}`);
-        return (await response.json()) as { artifacts?: ProjectArtifact[] };
-      })
       .then((payload) => setArtifacts(payload.artifacts ?? []))
       .catch((error: unknown) => {
         if ((error as { name?: string }).name !== "AbortError")
@@ -136,6 +112,7 @@ export function AssetsView({
       });
     return () => controller.abort();
   }, [projectId]);
+
   const needle = query.trim().toLowerCase();
   const visibleProjectArtifacts =
     category === "所有类型" || category === "项目产物"
@@ -167,6 +144,7 @@ export function AssetsView({
   useEffect(() => {
     setVisibleCount(ASSET_DISPLAY_BATCH_SIZE);
   }, [assetSort, category, query]);
+
   const createLibraryAsset = async () => {
     if (!assetFile || !assetName.trim()) return;
     const body = new FormData();
@@ -178,14 +156,10 @@ export function AssetsView({
     body.append("persona_id", personaId);
     setAssetSaving(true);
     try {
-      const response = await fetch(`${getBackendBaseURL()}/api/design/assets`, {
-        method: "POST",
-        headers: authHeaders(),
-        body,
-      });
-      const payload = (await response.json()) as { item?: DesignLibraryAsset };
-      if (!response.ok || !payload.item)
-        throw new Error(`design asset create failed: ${response.status}`);
+      const payload = (await apiPost("/api/design/assets", { body })) as {
+        item?: DesignLibraryAsset;
+      };
+      if (!payload.item) throw new Error("design asset create failed");
       setLibraryAssets((current) => [
         payload.item!,
         ...current.filter((item) => item.id !== payload.item!.id),
@@ -202,21 +176,20 @@ export function AssetsView({
       setAssetSaving(false);
     }
   };
+
   const importAssetPack = async (file: File) => {
     const body = new FormData();
     body.append("file", file);
     body.append("persona_id", personaId);
     setAssetPackImporting(true);
     try {
-      const response = await fetch(
-        `${getBackendBaseURL()}/api/design/assets/import-pack`,
-        { method: "POST", headers: authHeaders(), body },
-      );
-      const payload = (await response.json()) as {
+      const payload = (await apiPost("/api/design/assets/import-pack", {
+        body,
+      })) as {
         items?: DesignLibraryAsset[];
         detail?: string;
       };
-      if (!response.ok || !payload.items?.length)
+      if (!payload.items?.length)
         throw new Error(payload.detail || "asset pack import failed");
       const imported = payload.items;
       setLibraryAssets((current) => [
@@ -232,6 +205,7 @@ export function AssetsView({
       setAssetPackImporting(false);
     }
   };
+
   return (
     <>
       <div className="h-full overflow-y-auto bg-background px-11 py-9">

@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { DatabaseIcon, NetworkIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import type { NASAlbum, NASFileAsset, NASManifest } from "@/core/storage/api";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +47,7 @@ export function TopicCenterView({
   isSearching,
   manifest,
   searchMessage,
+  pluginInactiveReason = null,
 }: {
   documents: NASFileAsset[];
   images: NASFileAsset[];
@@ -57,10 +61,42 @@ export function TopicCenterView({
   isSearching: boolean;
   manifest: NASManifest | null;
   searchMessage: string | null;
+  pluginInactiveReason?: "uninstalled" | "disabled" | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.storage;
+  const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   const [overviewPreview, setOverviewPreview] = useState<FileItem | null>(null);
+  if (pluginInactiveReason) {
+    return (
+      <div
+        data-testid="knowledge-inactive-onboarding"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center bg-card px-6 py-12 text-center"
+      >
+        <div className="grid size-12 place-items-center rounded-xl bg-muted text-muted-foreground">
+          <DatabaseIcon className="size-6" />
+        </div>
+        <h2 className="mt-4 text-base font-semibold text-foreground">
+          {pluginInactiveReason === "uninstalled"
+            ? wsCopy.uninstalledTitle
+            : wsCopy.disabledTitle}
+        </h2>
+        <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
+          {pluginInactiveReason === "uninstalled"
+            ? wsCopy.uninstalledBody
+            : wsCopy.disabledBody}
+        </p>
+        <div className="mt-5">
+          <Button asChild size="sm" variant="outline">
+            <Link to="/workspace/knowledge">
+              <NetworkIcon className="size-3.5" />
+              {wsCopy.openKnowledgeGraph}
+            </Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
   if (activeLibrary === "docs") {
     return (
       <DocumentLibraryView
@@ -246,8 +282,8 @@ function DocumentLibraryView({
           />
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden bg-card">
-        <div className="grid grid-cols-[minmax(180px,1fr)_76px_104px] items-center gap-3 border-b border-border bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground lg:grid-cols-[minmax(220px,1fr)_minmax(140px,220px)_76px_104px] xl:grid-cols-[minmax(240px,1fr)_minmax(180px,280px)_92px_120px_104px]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+        <div className="grid shrink-0 grid-cols-[minmax(180px,1fr)_76px_104px] items-center gap-3 border-b border-border bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground lg:grid-cols-[minmax(220px,1fr)_minmax(140px,220px)_76px_104px] xl:grid-cols-[minmax(240px,1fr)_minmax(180px,280px)_92px_120px_104px]">
           <span>{copy.docs.colName}</span>
           <span className="hidden lg:block">{copy.docs.colLocation}</span>
           <span>{copy.docs.colSize}</span>
@@ -256,7 +292,7 @@ function DocumentLibraryView({
           </span>
           <span className="text-right">{copy.docs.colActions}</span>
         </div>
-        <div className="min-h-0 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {renderedDocFiles.length > 0 ? (
             renderedDocFiles.map(({ item }) => (
               <FileManagerRow

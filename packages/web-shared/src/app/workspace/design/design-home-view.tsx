@@ -1,50 +1,215 @@
 "use client";
+
+import { useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  ChatInputBox,
-} from "@/components/workspace/chat-input-box";
+  CheckIcon,
+  ChevronDownIcon,
+  FolderIcon,
+  PlusIcon,
+  SparklesIcon,
+  WandSparklesIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
 import {
-  useThreadSettings,
-} from "@/core/settings";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { ChatInputBox } from "@/components/workspace/chat-input-box";
 import {
   AUTO_DESIGN_CAPABILITIES,
   resolveDesignCapabilities,
   type DesignCapabilities,
 } from "@/core/design/capabilities";
 import {
-  MediaModelSelectors,
-} from "./media-model-selectors";
-import {
-  TemplateCover,
-} from "./template-cover";
-import {
-  normalizePermissionMode,
-} from "@/core/permissions";
-import {
-  useState,
-} from "react";
-import {
-  useNavigate,
-} from "react-router-dom";
-import {
-  ChevronDownIcon,
-  WandSparklesIcon,
-} from "lucide-react";
-import {
-  Button,
-} from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  workspaceHostOrigin,
-} from "./design-types";
+  createLocalCreativeProject,
+  type LocalCreativeProject,
+} from "@/core/design/local-projects";
+import { normalizePermissionMode } from "@/core/permissions";
+import { useThreadSettings } from "@/core/settings";
+import { cn } from "@/lib/utils";
+
+import { workspaceHostOrigin } from "./design-canvas-types";
+import { MediaModelSelectors } from "./media-model-selectors";
+import { TemplateCover } from "./template-cover";
+
+export function CreativeProjectSelector({
+  personaId,
+  projects,
+  currentProjectId,
+  onSelect,
+  className,
+  compact = false,
+  brand = false,
+}: {
+  personaId: string;
+  projects: LocalCreativeProject[];
+  currentProjectId: string | null;
+  onSelect: (projectId: string | null) => void;
+  className?: string;
+  compact?: boolean;
+  brand?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [name, setName] = useState("");
+  const current = projects.find((project) => project.id === currentProjectId);
+
+  const createProject = () => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    try {
+      const project = createLocalCreativeProject(personaId, trimmed);
+      setName("");
+      setCreateOpen(false);
+      setOpen(false);
+      onSelect(project.id);
+      toast.success(`已创建本地项目「${project.name}」`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "创建项目失败");
+    }
+  };
+
+  return (
+    <>
+      <div className={cn("relative", className)}>
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className={cn(
+            "flex w-full min-w-0 items-center gap-2 rounded-md text-left text-xs font-normal text-muted-foreground hover:bg-muted/55 hover:text-foreground",
+            compact ? "h-7 px-1.5" : "h-9 px-2.5",
+          )}
+          aria-label={brand ? "Echo Design · 选择创作空间" : "选择本地创作项目"}
+          title={brand ? current?.name || "创作空间" : undefined}
+          aria-expanded={open}
+        >
+          {brand ? (
+            <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
+              <WandSparklesIcon className="size-3.5" />
+            </span>
+          ) : current ? (
+            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <span className="grid size-5 shrink-0 place-items-center rounded-md bg-muted text-foreground" aria-hidden="true">
+              <SparklesIcon className="size-3.5" strokeWidth={1.75} />
+            </span>
+          )}
+          <span className={cn("min-w-0 flex-1 truncate", brand && "text-[13px] font-semibold")}>
+            {brand ? "Echo Design" : current?.name || "创作空间"}
+          </span>
+          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+        </button>
+        {open ? (
+          <div className="absolute left-0 top-full mt-1 z-50 w-64 overflow-hidden rounded-lg border border-border-default bg-background p-1.5 shadow-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setCreateOpen(true);
+              }}
+              className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold hover:bg-muted"
+            >
+              <PlusIcon className="size-3.5" />
+              新建本地项目
+            </button>
+            {projects.length ? (
+              <>
+                <div className="my-1 border-t border-border-subtle" />
+                <div className="max-h-52 overflow-y-auto">
+                  {projects.map((project) => (
+                    <button
+                      key={project.id}
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onSelect(project.id);
+                      }}
+                      className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs hover:bg-muted"
+                    >
+                      <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {project.name}
+                      </span>
+                      {project.id === currentProjectId ? (
+                        <CheckIcon className="size-3.5" />
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            <div className="my-1 border-t border-border-subtle" />
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onSelect(null);
+              }}
+              className="flex h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs hover:bg-muted"
+            >
+              <span className="grid size-5 shrink-0 place-items-center rounded-md bg-muted text-foreground" aria-hidden="true">
+                <SparklesIcon className="size-3.5" strokeWidth={1.75} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">创作空间</span>
+                <span className="block truncate text-micro text-muted-foreground">
+                  未选择项目
+                </span>
+              </span>
+              {!currentProjectId ? <CheckIcon className="size-3.5" /> : null}
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-[460px]">
+          <DialogHeader>
+            <DialogTitle>新建本地项目</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label
+              className="text-sm font-semibold"
+              htmlFor="creative-project-name"
+            >
+              项目名称
+            </label>
+            <Input
+              id="creative-project-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && name.trim()) createProject();
+              }}
+              placeholder="例如：品牌宣传片"
+              maxLength={120}
+              autoFocus
+            />
+          </div>
+          <div className="rounded-xl bg-muted/55 px-4 py-3 text-xs leading-5 text-muted-foreground">
+            本地项目用于整理当前角色的创作页面和资产。项目内容保存在这个角色的创作空间中，不会与工作空间、协作项目或其他角色自动共享。
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button disabled={!name.trim()} onClick={createProject}>
+              创建项目
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 export function DesignHomeView({
   spaceSelector,
@@ -53,7 +218,7 @@ export function DesignHomeView({
   onUseTemplate,
   onOpenWorkflow,
 }: {
-  spaceSelector: React.ReactNode;
+  spaceSelector: ReactNode;
   threadId?: string;
   onStart: (prompt: string, capabilities: DesignCapabilities, files?: File[]) => void | Promise<void>;
   onUseTemplate: (templateId: "ai-drama-series") => void;
@@ -61,8 +226,6 @@ export function DesignHomeView({
 }) {
   const navigate = useNavigate();
   const navigateWorkspace = (href: string) => {
-    // Workbench frames cannot navigate the top window directly. Let the
-    // host validate the message and update its router instead.
     if (window.parent !== window) {
       window.parent.postMessage(
         { type: "echo.workbench.navigate", href },
@@ -95,8 +258,6 @@ export function DesignHomeView({
   const [guide, setGuide] = useState<"design" | "models" | null>(null);
   const [previewTitle, setPreviewTitle] = useState<string | null>(null);
   const [capabilityError, setCapabilityError] = useState("");
-  // New design tasks always infer capabilities; obsolete manual preferences
-  // from the former picker must not silently restrict a fresh task.
   const [capabilities, setCapabilities] = useState<DesignCapabilities>(AUTO_DESIGN_CAPABILITIES);
   const showcases: Array<{
     category: string;

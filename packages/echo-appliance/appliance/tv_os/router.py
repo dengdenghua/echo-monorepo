@@ -22,6 +22,7 @@ class TVProfileUpdatePayload(BaseModel):
     large_text: bool | None = None
     voice_tts: bool | None = None
     voice_wake: bool | None = None
+    pin: str | None = Field(None, max_length=12)
 
 
 class TVParentPinPayload(BaseModel):
@@ -44,6 +45,7 @@ class TVAutomationsUpdatePayload(BaseModel):
     kids_watch_limit_minutes: int | None = Field(None, ge=0, le=240)
     pause_half_light_enabled: bool | None = None
     screensaver_minutes: int | None = Field(None, ge=0, le=60)
+    pin: str | None = Field(None, max_length=12)
 
 
 class TVSceneUpdatePayload(BaseModel):
@@ -147,7 +149,10 @@ def create_tv_os_router(
                 large_text=body.large_text,
                 voice_tts=body.voice_tts,
                 voice_wake=body.voice_wake,
+                pin=body.pin,
             )
+        except PermissionError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return {"ok": True, **state}
@@ -170,22 +175,31 @@ def create_tv_os_router(
         actor: str = Depends(require_auth),
     ) -> dict[str, Any]:
         _ = actor
-        verified = service.verify_parent_pin(body.pin)
+        try:
+            verified = service.verify_parent_pin(body.pin)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+            ) from exc
         return {"ok": verified, "verified": verified}
 
     @router.put("/automations")
     async def update_tv_automations(
         body: TVAutomationsUpdatePayload,
-        actor: str = Depends(require_auth),
+        actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
-        state = service.update_automations(
-            night_guard_enabled=body.night_guard_enabled,
-            night_guard_hour=body.night_guard_hour,
-            kids_watch_limit_minutes=body.kids_watch_limit_minutes,
-            pause_half_light_enabled=body.pause_half_light_enabled,
-            screensaver_minutes=body.screensaver_minutes,
-        )
+        try:
+            state = service.update_automations(
+                night_guard_enabled=body.night_guard_enabled,
+                night_guard_hour=body.night_guard_hour,
+                kids_watch_limit_minutes=body.kids_watch_limit_minutes,
+                pause_half_light_enabled=body.pause_half_light_enabled,
+                screensaver_minutes=body.screensaver_minutes,
+                pin=body.pin,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
         return {"ok": True, **state}
 
     @router.put("/scenes/{scene_id}")
@@ -254,7 +268,7 @@ def create_tv_os_router(
     @router.post("/smart-home/ha/entities")
     async def list_ha_entities(
         body: TVHomeAssistantEntitiesPayload | None = None,
-        actor: str = Depends(require_auth),
+        actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
         try:
@@ -447,6 +461,10 @@ def create_tv_os_router(
                 "X-Frame-Options": "DENY",
                 "Referrer-Policy": "no-referrer",
                 "Cache-Control": "no-store",
+                "Content-Security-Policy": (
+                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                    "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+                ),
             },
         )
 

@@ -4,6 +4,7 @@ import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { canonicalAgentId } from "@/core/agents/aliases";
 import { builtinPersonaDisplayName } from "@/core/agents/persona-display";
 import { getBackendBaseURL } from "@/core/config";
+import { EchoPetAvatar } from "@/components/companion/echo-pet-avatar";
 import { isEchoAgentId, PersonaGlyph } from "@/components/brand/persona-glyph";
 import { cn } from "@/lib/utils";
 
@@ -71,21 +72,25 @@ export function AgentAvatar({
         agentId={personaId}
         name={agent?.display_name || agent?.name}
       />
-      {showAvatar && (
-        // Eager: these sit in menus and lists that open on demand, where a
-        // lazy image could stay on the monogram (AI-41).
-        <img
-          key={avatar}
-          src={avatar ?? undefined}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          decoding="async"
-          onError={() =>
-            setFailedAvatars((failed) =>
-              avatar && !failed.includes(avatar) ? [...failed, avatar] : failed,
-            )
-          }
-        />
+      {isEcho ? (
+        <EchoPetAvatar size="fill" alt="" className="absolute inset-0" />
+      ) : (
+        showAvatar && (
+          // Eager: these sit in menus and lists that open on demand, where a
+          // lazy image could stay on the monogram (AI-41).
+          <img
+            key={avatar}
+            src={avatar ?? undefined}
+            alt=""
+            className="absolute inset-0 size-full object-cover"
+            decoding="async"
+            onError={() =>
+              setFailedAvatars((failed) =>
+                avatar && !failed.includes(avatar) ? [...failed, avatar] : failed,
+              )
+            }
+          />
+        )
       )}
     </span>
   );

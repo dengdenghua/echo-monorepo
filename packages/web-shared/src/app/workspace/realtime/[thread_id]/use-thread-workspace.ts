@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useQuery } from "@tanstack/react-query";
 
 import { getAPIClient } from "@/core/api";
-import { unbornThreadFailure } from "@/core/api/unborn-threads";
-import { authHeaders } from "@/core/auth/api";
+import { untypedApi } from "@/core/api/request";
 import { getControlPlaneBaseURL } from "@/core/config";
 import { toHashRouterShellUrl } from "@/core/router/hash-shell-url";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
@@ -51,19 +50,14 @@ export function useThreadWorkspace({
       // Realtime/SSE streams share localhost's HTTP/1.1 connection pool. A
       // separate loopback alias keeps this binding lookup from sitting behind
       // those streams and flashing "个人空间" for several seconds.
-      const path = `/api/threads/${encodeURIComponent(threadId)}/state`;
-      if (unbornThreadFailure("GET", path)) {
-        throw new Error("Thread workspace unavailable (404)");
-      }
-      const response = await fetch(`${getControlPlaneBaseURL()}${path}`, {
-        headers: authHeaders(),
-      });
-      if (!response.ok) {
-        throw new Error(`Thread workspace unavailable (${response.status})`);
-      }
-      const state = (await response.json()) as {
-        metadata?: Record<string, unknown>;
-      };
+      const state = await untypedApi.get<{ metadata?: Record<string, unknown> }>(
+        `/api/threads/${encodeURIComponent(threadId)}/state`,
+        {
+          reason: "Fetch persisted thread workspace binding via control plane",
+          baseUrl: getControlPlaneBaseURL(),
+          errorMessage: (f) => `Thread workspace unavailable (${f.status})`,
+        },
+      );
       const workspacePath = state.metadata?.["workspace_path"];
       return typeof workspacePath === "string" && isAbsolutePath(workspacePath)
         ? workspacePath

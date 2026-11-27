@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import time
-from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -27,12 +26,6 @@ from ._openai_gateway_router_synthesize import (
 from .openai_gateway.context_manager import (
     _extract_goal,
     _normalize_conversation_messages,
-)
-from .openai_gateway.mix import (
-    is_mix_model,
-    mix_model_ids,
-    mix_sse_frames,
-    run_mix_chat,
 )
 from .openai_gateway.request_parser import _resolve_actor
 from .openai_gateway.stream_handler import (
@@ -148,15 +141,6 @@ def create_openai_router(
                     "created": now,
                     "owned_by": "echo-ai",
                 }
-            ]
-            + [
-                {
-                    "id": _mix_id,
-                    "object": "model",
-                    "created": now,
-                    "owned_by": "echo-ai",
-                }
-                for _mix_id in mix_model_ids()
             ],
         }
 
@@ -194,47 +178,6 @@ def create_openai_router(
                 for model in _list_openai_models()["data"]
             ]
         }
-
-    # ── Mix preset config (proposer pool / aggregator / count) ──
-    # Read+write the user's echo-mix mixture so the settings UI can
-    # compose its own pool. Resolution at run time is config → env →
-    # default (see openai_gateway/mix.py).
-    @router.get("/api/mix-config")
-    def get_mix_config(request: Request) -> dict[str, Any]:
-        _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-            jwt_leeway_seconds=jwt_leeway_seconds,
-        )  # AUTH-OK: actor-agnostic; shared model metadata; configuration writes require operator
-        from .openai_gateway.mix import _DEFAULT_N, load_mix_config
-
-        cfg = load_mix_config()
-        return {
-            "proposers": cfg.get("proposers") or [],
-            "aggregator": cfg.get("aggregator") or "",
-            "n": cfg.get("n") or _DEFAULT_N,
-        }
-
-    @router.put("/api/mix-config")
-    def put_mix_config(body: dict[str, Any], request: Request) -> dict[str, Any]:
-        from runtime.safety.auth.principal import require_operator
-
-        require_operator(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-            jwt_leeway_seconds=jwt_leeway_seconds,
-        )
-        from .openai_gateway.mix import save_mix_config
-
-        return save_mix_config(body if isinstance(body, dict) else {})
 
     @router.post("/v1/chat/completions")
     def chat_completions(body: dict[str, Any], request: Request) -> Any:
@@ -426,51 +369,6 @@ def create_openai_router(
                 **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
             },
         )
-
-        # Mix virtual model: explicit request for mixture-of-agents
-        # orchestration. Runs BEFORE reflex so it's never short-circuited by
-        # the trivial-input fast path.
-        if is_mix_model(requested_model):
-            from runtime.sensing.model_router.actor_context import (
-                current_actor as _model_actor_ctx,
-            )
-
-            _mix_agent_ctx = selected_agent.agent_id if selected_agent is not None else None
-            _mix_token = _model_actor_ctx.set(actor)
-            try:
-                with journal_context(
-                    agent_id=_mix_agent_ctx,
-                    conversation_id=conversation_id,
-                    tenant_id=tenant_id,
-                    owner_actor_id=owner_actor_id,
-                ):
-                    mix_result = run_mix_chat(
-                        stack,
-                        intent,
-                        requested_model,
-                        default_arm,
-                        actor=actor,
-                        agent=selected_agent,
-                        run_chat=partial(
-                            _run_chat,
-                            conversation_id=conversation_id,
-                            tenant_id=tenant_id,
-                            owner_actor_id=owner_actor_id,
-                        ),
-                        optimizer=prompt_optimizer,
-                    )
-            finally:
-                _model_actor_ctx.reset(_mix_token)
-            mix_meta = mix_result.setdefault("echo", {})
-            mix_meta["conversation_id"] = conversation_id
-            if selected_agent is not None:
-                mix_meta["agent"] = selected_agent.agent_id
-            if stream:
-                return StreamingResponse(
-                    mix_sse_frames(mix_result, requested_model),
-                    media_type="text/event-stream",
-                )
-            return mix_result
 
         # Deep runs must not be short-circuited by the reflex fast-path —
         # that's what makes a trivial prompt come back with no task_id/trace.

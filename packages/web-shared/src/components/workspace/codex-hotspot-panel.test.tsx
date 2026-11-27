@@ -3,7 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/harness";
 import { CodexHotspotPanel } from "./codex-hotspot-panel";
 
-vi.mock("@/core/auth/api", () => ({ jsonAuthHeaders: () => ({}) }));
+vi.mock("@/core/auth/api", () => ({
+  authHeaders: () => ({}),
+  jsonAuthHeaders: () => ({}),
+}));
 afterEach(() => vi.unstubAllGlobals());
 
 it("only opens on request, enables the hotspot, creates and revokes a bounded invitation", async () => {

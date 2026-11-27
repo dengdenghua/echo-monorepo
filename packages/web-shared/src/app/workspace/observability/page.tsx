@@ -10,8 +10,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { swallow } from "@/core/utils/log";
+import { isApiErrorStatus, untypedApi } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
-import { authHeaders } from "@/core/auth/api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -80,15 +80,20 @@ function useHeartbeat<T>(
     }
     const my = ++tickRef.current;
     try {
-      const r = await fetch(url, { headers: authHeaders() });
-      if (!r.ok) {
-        if (globalControlPlane && r.status === 403) {
+      let j: T;
+      try {
+        j = await untypedApi.get<T>(url, {
+          reason: "Poll observability heartbeat endpoint",
+          baseUrl: "",
+          errorMessage: (f) => `HTTP ${f.status}`,
+        });
+      } catch (inner) {
+        if (globalControlPlane && isApiErrorStatus(inner, 403)) {
           pollingStoppedRef.current = true;
           throw new GlobalControlPlaneAccessError();
         }
-        throw new Error(`HTTP ${r.status}`);
+        throw inner;
       }
-      const j = (await r.json()) as T;
       // Drop stale responses if a newer request was started.
       if (tickRef.current !== my) return;
       setData(j);

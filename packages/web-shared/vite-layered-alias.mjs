@@ -4,6 +4,7 @@ import path from "node:path";
 const EXTS = [
   ".ts",
   ".tsx",
+  ".d.ts",
   ".mts",
   ".mjs",
   ".js",

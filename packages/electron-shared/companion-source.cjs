@@ -1,6 +1,6 @@
 "use strict";
 const {safeThread}=require("./companion-state.cjs");
-const VALID_ENGINES=new Set(["auto","echo","codex","opencode","codebuddy","dsh","gemini"]);
+const VALID_ENGINES=new Set(["auto","echo","codex","opencode","codebuddy","antigravity","dsh","acp","gemini"]);
 function safeAgentId(value){return typeof value==="string"&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)?value:"";}
 function safeEngineId(value){const v=typeof value==="string"?value.trim():"";return VALID_ENGINES.has(v)?v:"";}
 function safeWorkspaceRoute(value){return typeof value==="string"&&/^\/workspace\/[a-zA-Z0-9_/?=&%-]{1,160}$/.test(value)?value:"";}

@@ -86,13 +86,21 @@ export function useStorageSnapshot({
         getNASPolicy(),
         listNASSources(),
       ]);
+      const caps = new Set(manifest.capabilities ?? []);
+      const hasMediaSupport = caps.has("media");
       const [apps, documents, images, videos, albums] =
         await Promise.allSettled([
           listNASApps(),
           listNASFiles("document"),
-          listNASFiles("image"),
-          listNASFiles("video"),
-          listNASAlbums(),
+          caps.has("images") || hasMediaSupport
+            ? listNASFiles("image")
+            : Promise.resolve<NASFileAsset[]>([]),
+          caps.has("videos") || hasMediaSupport
+            ? listNASFiles("video")
+            : Promise.resolve<NASFileAsset[]>([]),
+          caps.has("albums")
+            ? listNASAlbums()
+            : Promise.resolve<NASAlbum[]>([]),
         ]);
       return {
         manifest,

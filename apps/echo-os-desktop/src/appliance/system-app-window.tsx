@@ -110,7 +110,7 @@ export function SystemAppFrame({
 
 /** 窗口形态下系统红绿灯叠在这里，面板只留出同样大小的位置。 */
 export function SystemAppLightsSpacer() {
-  return <span aria-hidden className="block h-3.5 w-11 shrink-0" />;
+  return <span aria-hidden className="block h-3.5 w-[62px] shrink-0" />;
 }
 
 /**

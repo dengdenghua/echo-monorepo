@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { failureDetail, untypedApi } from "@/core/api/request";
 
 type Role = { role_id: string; name: string; url?: string };
 
@@ -12,13 +11,19 @@ export function PublishedRolesPanel() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = async (role?: string) => {
-    const response = await fetch(`${getBackendBaseURL()}/api/a2a/published-roles`, {
-      method: role ? "POST" : "GET", headers: jsonAuthHeaders(),
-      body: role ? JSON.stringify({ role_id: role }) : undefined,
-    });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.detail ?? "无法发布角色");
-    return body;
+    const options = {
+      reason: "Manage published external collaboration roles",
+      errorMessage: (f: Parameters<typeof failureDetail>[0]) => {
+        const detail = failureDetail(f);
+        return typeof detail === "string" ? detail : "无法发布角色";
+      },
+    };
+    return role
+      ? untypedApi.post("/api/a2a/published-roles", {
+          ...options,
+          body: { role_id: role },
+        })
+      : untypedApi.get("/api/a2a/published-roles", options);
   };
   const refresh = async () => {
     const body = await request() as { roles: Role[]; published: Role[] };

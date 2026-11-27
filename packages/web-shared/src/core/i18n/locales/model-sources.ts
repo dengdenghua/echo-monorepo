@@ -2,8 +2,12 @@ export function modelSourceCopy(locale: string) {
   return locale.startsWith("zh")
     ? {
         official: "CodeBuddy 官方积分",
+        antigravityOfficial: "Google Antigravity CLI",
+        dshOfficial: "DeepSeek Harness",
         modelSourceLabel: "模型来源",
         codebuddySettingsDescription: "官方账号授权与积分用量",
+        antigravitySettingsDescription: "Google Antigravity CLI (agy) 授权与模型目录",
+        dshSettingsDescription: "DeepSeek Harness (dsh) API Key / 账号与模型目录",
         subscription: "Codex 订阅",
         api: "Codex API",
         manage: "管理模型与账号",
@@ -12,14 +16,28 @@ export function modelSourceCopy(locale: string) {
         unavailable: "部分模型来源暂不可用",
         default: "默认模型",
         noModels: "暂无可选模型",
+        codexEmpty:
+          "Codex 尚未连接账号，登录 ChatGPT 或配置 API Key 后即可使用。",
+        opencodeEmpty:
+          "OpenCode 尚未配置可用模型，请先连接 OpenCode Zen / Go 或添加自定义模型。",
         codebuddyEmpty:
           "未能读取 CodeBuddy 官方模型，请在“管理模型与账号”中刷新连接。",
+        antigravityEmpty:
+          "未能读取 Antigravity CLI (agy) 模型，请在下方一键安装或在“管理模型与账号”中检查登录状态。",
+        dshEmpty:
+          "未能读取 DeepSeek Harness (dsh) 模型，请在下方一键安装或在“管理模型与账号”中配置 API Key。",
       }
     : {
         official: "CodeBuddy credits",
+        antigravityOfficial: "Google Antigravity CLI",
+        dshOfficial: "DeepSeek Harness",
         modelSourceLabel: "Model source",
         codebuddySettingsDescription:
           "Official account authorization and credits",
+        antigravitySettingsDescription:
+          "Google Antigravity CLI (agy) authorization and model catalog",
+        dshSettingsDescription:
+          "DeepSeek Harness (dsh) API key, account, and model catalog",
         subscription: "Codex subscription",
         api: "Codex API",
         manage: "Manage models and accounts",
@@ -28,8 +46,16 @@ export function modelSourceCopy(locale: string) {
         unavailable: "Some model sources are unavailable",
         default: "Default model",
         noModels: "No models available",
+        codexEmpty:
+          "Codex is not connected yet. Sign in with ChatGPT or add an API key to load models.",
+        opencodeEmpty:
+          "OpenCode has no models yet. Connect OpenCode Zen / Go or add a custom model.",
         codebuddyEmpty:
           "Could not load CodeBuddy official models. Refresh the connection in Manage models and accounts.",
+        antigravityEmpty:
+          "Could not load Antigravity CLI (agy) models. Install below or check sign-in in Manage models and accounts.",
+        dshEmpty:
+          "Could not load DeepSeek Harness (dsh) models. Install below or set a DeepSeek API key in Manage models and accounts.",
       };
 }
 
@@ -88,5 +114,160 @@ export function codeBuddyConnectionCopy(locale: string) {
         signInGuide: "Official sign-in guide",
         verified: (_model?: string | null) => "Recent call verified",
         modelCount: (count: number | string) => `Official models: ${count}`,
+      };
+}
+
+export function antigravityConnectionCopy(locale: string) {
+  return locale.startsWith("zh")
+    ? {
+        description:
+          "使用 Google 官方 Antigravity CLI（agy）。本机安装并完成 Google 账号登录或配置 GEMINI_API_KEY 后，即可调用 Gemini 4 / 3.8 等模型，工具与审批由 Echo 宿主统一托管。",
+        authorization: "本机授权",
+        checking: "正在检测 CLI…",
+        unavailable: "无法读取连接状态",
+        detected: "已检测到 Antigravity CLI (agy)",
+        authHintConfigured:
+          "当前检测到本机 Antigravity CLI 配置（~/.gemini/antigravity-cli/settings.json）。",
+        authHintApiKey: "当前检测到环境变量 GEMINI_API_KEY 或 Gemini 提供方配置。",
+        authHintUnknown:
+          "授权是否有效，以实际调用为准；若尚未登录，请在终端运行 agy 完成 Google 账号登录。",
+        callFailed: "最近调用失败，请检查 Antigravity 登录状态、配额或网络代理",
+        opening: "正在打开…",
+        signIn: "登录 / 重新授权",
+        refresh: "刷新连接状态",
+        loginOpened:
+          "已打开 Antigravity CLI 终端。请按提示完成 Google 登录，然后返回此处刷新。",
+        loginFailed: "无法打开登录窗口",
+        adminHint: "本机账号授权由实例管理员管理。",
+        platformHint:
+          "此平台暂不支持从 Echo 打开登录窗口，请直接在终端运行 agy 完成登录。",
+        docsTitle: "安装与使用说明",
+        docsDescription:
+          "支持 Google 账号登录或 GEMINI_API_KEY。Echo 仅通过独立工作目录与宿主 MCP 隔离调用 agy，不读取或转存你的凭据。",
+        openDocs: "Antigravity CLI 文档",
+        openSite: "Antigravity 官网",
+        verified: (model?: string | null) =>
+          `最近调用通过${model ? ` · ${model}` : ""}`,
+        modelCount: (count: number | string) => `可用模型：${count} 个`,
+      }
+    : {
+        description:
+          "Uses Google's official Antigravity CLI (agy). Echo runs the local CLI with host-managed tools and approvals once signed in or configured with GEMINI_API_KEY.",
+        authorization: "Local authorization",
+        checking: "Checking CLI…",
+        unavailable: "Connection status unavailable",
+        detected: "Antigravity CLI (agy) detected",
+        authHintConfigured:
+          "Detected local Antigravity CLI config (~/.gemini/antigravity-cli/settings.json).",
+        authHintApiKey:
+          "Detected GEMINI_API_KEY or Gemini provider configuration.",
+        authHintUnknown:
+          "Login validity is confirmed on first call; run agy in your terminal if you haven't signed in yet.",
+        callFailed:
+          "Recent call failed; check Antigravity auth, quota, or proxy settings",
+        opening: "Opening…",
+        signIn: "Sign in / Reauthorize",
+        refresh: "Refresh connection",
+        loginOpened:
+          "Antigravity CLI is open in a terminal window. Complete Google login there, then return and refresh.",
+        loginFailed: "Could not open the login window",
+        adminHint: "The instance administrator manages the machine account.",
+        platformHint:
+          "Run agy directly in your terminal on this platform to sign in.",
+        docsTitle: "Setup & credentials",
+        docsDescription:
+          "Supports Google account login or GEMINI_API_KEY. Echo isolates agy runs and never extracts or stores your credentials.",
+        openDocs: "Antigravity CLI reference",
+        openSite: "Google Antigravity",
+        verified: (model?: string | null) =>
+          `Recent call verified${model ? ` · ${model}` : ""}`,
+        modelCount: (count: number | string) => `Available models: ${count}`,
+      };
+}
+
+export function dshConnectionCopy(locale: string) {
+  return locale.startsWith("zh")
+    ? {
+        description:
+          "使用 DeepSeek 官方开源智能体运行时（dsh --profile acp）。支持 DeepSeek API Key 或 DSH 官方账号登录，工具与审批由 Echo 宿主统一托管。",
+        authorization: "API Key 与本机授权",
+        checking: "正在检测 DSH 运行时…",
+        unavailable: "无法读取 DSH 连接状态",
+        detected: "DeepSeek Harness (dsh) 已就绪",
+        authEchoStore: (masked?: string | null) =>
+          `已保存 Echo 隔离 DeepSeek API Key（${masked || "已配置"}）。`,
+        authEnv: (masked?: string | null) =>
+          `已检测到环境变量 DEEPSEEK_API_KEY（${masked || "已配置"}）。`,
+        authDshYaml: (masked?: string | null) =>
+          `已检测到 ~/.dsh/.credentials.yaml 中的 DeepSeek API Key（${masked || "已配置"}）。`,
+        authAccount: "已检测到本机 DeepSeek Harness 账号配置。",
+        authNone: "尚未配置 DeepSeek API Key 或本机登录账号；在下方填入 Key 即可调用 deepseek-chat / deepseek-reasoner。",
+        apiKeyLabel: "DeepSeek API Key",
+        apiKeyPlaceholder: "sk-...（仅写入本机隔离凭据，不回显原文）",
+        saveKey: "保存 Key",
+        savingKey: "保存中…",
+        clearKey: "清除",
+        keySaved: "DeepSeek API Key 已保存",
+        keyCleared: "已清除保存的 DeepSeek API Key",
+        opening: "正在打开…",
+        signIn: "打开 DSH 网页登录",
+        refresh: "刷新状态",
+        loginOpened:
+          "已打开 DeepSeek Harness 登录窗口。完成登录后请返回此处点击刷新状态。",
+        loginFailed: "无法打开 DeepSeek Harness 登录窗口",
+        adminHint: "本机引擎凭据与授权由实例管理员管理。",
+        platformHint:
+          "此平台暂不支持从 Echo 打开登录窗口，可直接在终端运行 dsh web 或在左侧填入 API Key。",
+        docsTitle: "凭据说明与控制台",
+        docsDescription:
+          "可在 DeepSeek 开放平台获取 API Key，或在 DSH 网页端登录官方账号使用 deepseek-v4-flash / deepseek-v4-pro。",
+        openKeysPage: "获取 DeepSeek API Key",
+        openRepo: "DeepSeek Harness (GitHub)",
+        verified: (model?: string | null) =>
+          `最近调用通过${model ? ` · ${model}` : ""}`,
+        callFailed: "最近调用失败，请检查 DeepSeek API Key、余额或网络",
+        modelCount: (count: number | string) => `可用模型：${count} 个`,
+      }
+    : {
+        description:
+          "Uses the official DeepSeek Harness runtime (dsh --profile acp). Supports a DeepSeek API key or local DSH account sign-in with Echo host-managed tools and approvals.",
+        authorization: "API Key & local authorization",
+        checking: "Checking DSH runtime…",
+        unavailable: "DSH status unavailable",
+        detected: "DeepSeek Harness (dsh) ready",
+        authEchoStore: (masked?: string | null) =>
+          `Using saved isolated DeepSeek API key (${masked || "configured"}).`,
+        authEnv: (masked?: string | null) =>
+          `Detected DEEPSEEK_API_KEY in environment (${masked || "configured"}).`,
+        authDshYaml: (masked?: string | null) =>
+          `Detected DEEPSEEK_API_KEY in ~/.dsh/.credentials.yaml (${masked || "configured"}).`,
+        authAccount: "Detected local DeepSeek Harness account state.",
+        authNone:
+          "No DeepSeek API key or local sign-in detected yet. Save an API key below to run deepseek-chat or deepseek-reasoner.",
+        apiKeyLabel: "DeepSeek API Key",
+        apiKeyPlaceholder: "sk-... (stored locally, write-only)",
+        saveKey: "Save key",
+        savingKey: "Saving…",
+        clearKey: "Clear",
+        keySaved: "DeepSeek API key saved",
+        keyCleared: "Saved DeepSeek API key cleared",
+        opening: "Opening…",
+        signIn: "Open DSH web login",
+        refresh: "Refresh status",
+        loginOpened:
+          "DeepSeek Harness login is open. Complete sign-in there, then return and refresh.",
+        loginFailed: "Could not open the login window",
+        adminHint: "The instance administrator manages machine engine credentials.",
+        platformHint:
+          "Run `dsh web` in your terminal to sign in, or save a DeepSeek API key on the left.",
+        docsTitle: "Credentials & console",
+        docsDescription:
+          "Create an API key in the DeepSeek Platform console, or sign in with your DeepSeek account for deepseek-v4-flash / deepseek-v4-pro.",
+        openKeysPage: "Get DeepSeek API Key",
+        openRepo: "DeepSeek Harness (GitHub)",
+        verified: (model?: string | null) =>
+          `Recent call verified${model ? ` · ${model}` : ""}`,
+        callFailed: "Recent call failed; check API key, balance, or network",
+        modelCount: (count: number | string) => `Available models: ${count}`,
       };
 }

@@ -3,6 +3,7 @@
  * enforcers, sourced from ``GET /api/invariants``.
  */
 
+import { apiGet, apiPost } from "@/core/api/request";
 import { swallow } from "@/core/utils/log";
 import { useCallback, useEffect, useState } from "react";
 
@@ -46,12 +47,21 @@ export function useInvariants(
       setLoading(true);
       setError(null);
       try {
-        const url = `${baseUrl}/api/invariants${refresh ? "/refresh" : ""}`;
-        const resp = await fetch(url, {
-          method: refresh ? "POST" : "GET",
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const body = await resp.json();
+        const body = (
+          refresh
+            ? await apiPost("/api/invariants/refresh", {
+                baseUrl,
+                errorMessage: (f) => `HTTP ${f.status}`,
+              })
+            : await apiGet("/api/invariants", {
+                baseUrl,
+                errorMessage: (f) => `HTTP ${f.status}`,
+              })
+        ) as {
+          rules?: InvariantRule[];
+          total_rules?: unknown;
+          total_enforcers?: unknown;
+        };
         setRules(Array.isArray(body.rules) ? body.rules : []);
         setTotalRules(Number(body.total_rules ?? 0));
         setTotalEnforcers(Number(body.total_enforcers ?? 0));

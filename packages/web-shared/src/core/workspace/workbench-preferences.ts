@@ -18,9 +18,10 @@ function preferenceKey(agentId: string | null | undefined): string {
 
 const VALID_TABS = new Set<PersonaWorkbenchTab>([
   "agent",
+  "artifacts",
+  "diff",
   "terminal",
   "browser",
-  "workspace",
 ]);
 
 function readOverrides(): Record<string, PersonaWorkbenchTab> {

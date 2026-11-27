@@ -404,6 +404,49 @@ def _server_model_override(
     return override.model, override.reasoning_effort
 
 
+def _require_trusted_production_session(parent: Session | None, parent_meta: dict[str, Any]) -> str:
+    mode = deployment_mode()
+    if mode not in _PRODUCTION_MODES:
+        return mode
+    trusted_principal = str(parent.actor or "").strip() if parent is not None else ""
+    trusted_tenant = str(parent_meta.get("tenant_id") or "").strip()
+    if not trusted_principal or not trusted_tenant:
+        # Account/profile scope is an authorization coordinate. Ordinary context
+        # dictionaries can be supplied by HTTP/model callers, so production
+        # execution accepts identity only from a real Session created at the
+        # authenticated server boundary.
+        raise CodexSecurityError("production Codex execution requires a trusted principal session")
+    return mode
+
+
+def _resolve_codex_thread_and_turn_ids(
+    outer_thread_id: str | None,
+    outer_turn_id: str | None,
+    ctx: dict[str, Any],
+    parent: Session | None,
+    shared_request: Any,
+) -> tuple[str, str]:
+    thread_id = str(
+        outer_thread_id
+        or ctx.get("thread_id")
+        or ctx.get("caller_thread_id")
+        or (parent.thread_id if parent is not None else "")
+        or uuid4().hex
+    )
+    turn_id = str(
+        outer_turn_id
+        or ctx.get("turn_id")
+        or (parent.turn_id if parent is not None else "")
+        or uuid4().hex
+    )
+    if shared_request is not None and shared_request.task.parent_task_id is not None:
+        # Public child events may share the parent's workbench lane. Codex's
+        # private conversation must still have distinct child coordinates.
+        thread_id = shared_request.task.thread_id
+        turn_id = shared_request.task.task_id
+    return thread_id, turn_id
+
+
 def build_codex_role_request(
     stack: Any,
     agent: Any,
@@ -425,40 +468,14 @@ def build_codex_role_request(
     parent_meta = (
         parent.metadata if parent is not None and isinstance(parent.metadata, dict) else {}
     )
-    mode = deployment_mode()
-    if mode in _PRODUCTION_MODES:
-        trusted_principal = str(parent.actor or "").strip() if parent is not None else ""
-        trusted_tenant = str(parent_meta.get("tenant_id") or "").strip()
-        if not trusted_principal or not trusted_tenant:
-            # Account/profile scope is an authorization coordinate. Ordinary
-            # context dictionaries can be supplied by HTTP/model callers, so
-            # production execution accepts identity only from a real Session
-            # created at the authenticated server boundary.
-            raise CodexSecurityError(
-                "production Codex execution requires a trusted principal session"
-            )
+    mode = _require_trusted_production_session(parent, parent_meta)
     workspace = _workspace(ctx, parent)
     shared_request = current_execution_request()
     if shared_request is not None and not shared_request.task.permissions.allows_read(workspace):
         raise CodexSecurityError("Codex workspace is outside the host task's readable scope")
-    thread_id = str(
-        outer_thread_id
-        or ctx.get("thread_id")
-        or ctx.get("caller_thread_id")
-        or (parent.thread_id if parent is not None else "")
-        or uuid4().hex
+    thread_id, turn_id = _resolve_codex_thread_and_turn_ids(
+        outer_thread_id, outer_turn_id, ctx, parent, shared_request
     )
-    turn_id = str(
-        outer_turn_id
-        or ctx.get("turn_id")
-        or (parent.turn_id if parent is not None else "")
-        or uuid4().hex
-    )
-    if shared_request is not None and shared_request.task.parent_task_id is not None:
-        # Public child events may share the parent's workbench lane. Codex's
-        # private conversation must still have distinct child coordinates.
-        thread_id = shared_request.task.thread_id
-        turn_id = shared_request.task.task_id
     principal = str(
         (parent.actor if parent is not None else "")
         or ctx.get("owner_actor_id")

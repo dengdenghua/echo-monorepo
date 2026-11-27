@@ -336,13 +336,17 @@ describe("TVPluginStore", () => {
     expect(screen.getByTestId("tv-store-cap-feishu")).toBeInTheDocument();
     expect(screen.queryByTestId("tv-store-cap-figma")).not.toBeInTheDocument();
 
+    expect(api.listCapabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "echo", includeManual: false }),
+    );
+
     // Toggling manual key visibility refetches catalog with includeManual=true
     fireEvent.click(
       screen.getByRole("button", { name: /需手动配置密钥：/ }),
     );
     await waitFor(() =>
       expect(api.listCapabilities).toHaveBeenLastCalledWith(
-        expect.objectContaining({ includeManual: true }),
+        expect.objectContaining({ source: "echo", includeManual: true }),
       ),
     );
 

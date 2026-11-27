@@ -12,6 +12,7 @@ from typing import Any, TypeVar
 from uuid import uuid4
 
 from runtime.platform.io.sqlite import connect_closing
+from runtime.platform.io.sqlite_schema import Migration, migrate
 
 from ._team_invitation_support import (
     _INVITE_COLUMNS,
@@ -45,6 +46,7 @@ from ._team_invitation_support import (
 )
 
 _T = TypeVar("_T")
+_MIGRATIONS = (Migration(1, _SCHEMA),)
 
 
 class TeamInvitationStore:
@@ -59,7 +61,7 @@ class TeamInvitationStore:
         self._clock = clock
         self._lock = threading.RLock()
         with self._lock, self._connect() as conn:
-            conn.executescript(_SCHEMA)
+            migrate(conn, _MIGRATIONS, name="team_invitations")
 
     @property
     def db_path(self) -> Path:

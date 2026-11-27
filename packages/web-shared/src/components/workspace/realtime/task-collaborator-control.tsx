@@ -49,6 +49,7 @@ export function TaskCollaboratorControl({
   roster,
   onlineCount = 0,
   humanInviteAction,
+  externalBotAction,
   labelPrefix,
   disabled = false,
   onOpenCoordination,
@@ -68,6 +69,8 @@ export function TaskCollaboratorControl({
   onlineCount?: number;
   /** Remote people join from the same member surface as internal AI roles. */
   humanInviteAction?: ReactNode;
+  /** External bots (Grok Bot, Claude, OpenClaw, webhooks) pair from the same footer. */
+  externalBotAction?: ReactNode;
   /** Distinguish the AI execution roster from the people in a project group. */
   labelPrefix?: string;
   /** The canonical roster is being persisted; prevent overlapping drafts. */
@@ -396,12 +399,13 @@ export function TaskCollaboratorControl({
               ) : null,
             )}
           </div>
-          {humanInviteAction ? (
+          {humanInviteAction || externalBotAction ? (
             <div
               data-testid="collaborator-remote-invite"
-              className="mt-2 border-t border-border-subtle pt-2 [&_[data-slot=button]]:w-full [&_[data-slot=button]]:justify-start"
+              className="mt-2 space-y-1 border-t border-border-subtle pt-2 [&_[data-slot=button]]:w-full [&_[data-slot=button]]:justify-start"
             >
               {humanInviteAction}
+              {externalBotAction}
             </div>
           ) : null}
         </div>

@@ -29,6 +29,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceControlsCopy } from "@/core/i18n/locales/workspace-controls";
 import { cn } from "@/lib/utils";
 
 export type PersonalMode = "general" | "uxui" | "build" | "research";
@@ -62,43 +63,8 @@ const PERSONAL_MODES: [ModeMeta, ModeMeta] = [
   },
 ];
 
-const LABELS: Record<
-  PersonalMode,
-  Record<"zh" | "en" | "ja" | "ko", Labels>
-> = {
-  general: {
-    zh: { label: "通用", desc: "日常对话与任务" },
-    en: { label: "General", desc: "Everyday chat and tasks" },
-    ja: { label: "汎用", desc: "日常の対話とタスク" },
-    ko: { label: "일반", desc: "일상 대화와 작업" },
-  },
-  uxui: {
-    zh: { label: "设计", desc: "界面、视觉与画布工作" },
-    en: { label: "Design", desc: "Interface, visual, and canvas work" },
-    ja: { label: "デザイン", desc: "UI・ビジュアル・キャンバス作業" },
-    ko: { label: "디자인", desc: "UI·비주얼·캔버스 작업" },
-  },
-  build: {
-    zh: { label: "构建", desc: "在自己工作区造可运行成果" },
-    en: { label: "Build", desc: "Make runnable artifacts in its own space" },
-    ja: { label: "構築", desc: "自分の作業領域で動く成果物を作る" },
-    ko: { label: "빌드", desc: "자체 작업 공간에서 산출물 생성" },
-  },
-  research: {
-    zh: { label: "研究", desc: "多源深度调研出报告" },
-    en: { label: "Research", desc: "Deep multi-source research report" },
-    ja: { label: "研究", desc: "多ソースの深いリサーチ報告" },
-    ko: { label: "리서치", desc: "다중 소스 심층 리서치 보고서" },
-  },
-};
-
 function labelsFor(mode: PersonalMode, locale: string): Labels {
-  const lang = (locale || "en").slice(0, 2).toLowerCase();
-  const byLang = LABELS[mode];
-  if (lang === "zh") return byLang.zh;
-  if (lang === "ja") return byLang.ja;
-  if (lang === "ko") return byLang.ko;
-  return byLang.en;
+  return workspaceControlsCopy(locale).personalMode[mode];
 }
 
 /** Map pre-unification personal modes to the single General contract. */

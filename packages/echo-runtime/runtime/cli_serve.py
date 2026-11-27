@@ -290,6 +290,32 @@ def maybe_setup_prompt_evolution(
     return optimizer, evolve_count
 
 
+def _print_serve_shutdown_summary(runner: Any, optimizer: Any, c: Any, translate: Any) -> None:
+    print(c.dim(translate("cli.serve.stopped")))
+    for name, st in runner.stats().items():
+        print(
+            translate(
+                "cli.serve.task_stat", name=name, success=st.success_count, errors=st.error_count
+            )
+        )
+    if optimizer is not None:
+        print(c.dim(translate("cli.serve.ranking")))
+        for name, rep in sorted(
+            optimizer.report().items(),
+            key=lambda kv: kv[1].success_rate,
+            reverse=True,
+        ):
+            print(
+                translate(
+                    "cli.serve.variant_info",
+                    name=name,
+                    uses=rep.assignments,
+                    rate=rep.success_rate,
+                    verdict=rep.verdict,
+                )
+            )
+
+
 def run_serve(
     *,
     config_path: Path,
@@ -728,25 +754,5 @@ def run_serve(
                 kernel.close()
             except Exception as exc:
                 logging.getLogger(__name__).debug("agent kernel shutdown failed: %s", exc)
-        print(c.dim(_("cli.serve.stopped")))
-        for name, st in runner.stats().items():
-            print(
-                _("cli.serve.task_stat", name=name, success=st.success_count, errors=st.error_count)
-            )
-        if optimizer is not None:
-            print(c.dim(_("cli.serve.ranking")))
-            for name, rep in sorted(
-                optimizer.report().items(),
-                key=lambda kv: kv[1].success_rate,
-                reverse=True,
-            ):
-                print(
-                    _(
-                        "cli.serve.variant_info",
-                        name=name,
-                        uses=rep.assignments,
-                        rate=rep.success_rate,
-                        verdict=rep.verdict,
-                    )
-                )
+        _print_serve_shutdown_summary(runner, optimizer, c, _)
     return 0

@@ -41,4 +41,12 @@ describe("Welcome starters", () => {
       window.removeEventListener("echo:inject-composer-images", listen);
     }
   });
+
+  it("tailors starter suggestions to specialist personas while keeping Echo defaults", () => {
+    renderWithProviders(<Welcome agentName="kane" />, { locale: "zh-CN" });
+    const starters = screen.getByRole("group", { name: "从一个例子开始" });
+    expect(starters.querySelectorAll("button")).toHaveLength(4);
+    expect(screen.getByRole("button", { name: /代码实现/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /排查定位/ })).toBeInTheDocument();
+  });
 });

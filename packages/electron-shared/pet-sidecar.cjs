@@ -154,10 +154,22 @@ function startPet() {
  */
 function stopPet() {
   if (child && !child.killed) {
+    const pid = child.pid;
     try {
       child.kill();
     } catch {
       /* ignore */
+    }
+    if (process.platform === "win32" && typeof pid === "number" && pid > 0) {
+      try {
+        const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        killer.on("error", () => {});
+      } catch {
+        /* ignore */
+      }
     }
     child = null;
   }

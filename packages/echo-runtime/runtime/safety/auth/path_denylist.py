@@ -100,8 +100,10 @@ def _expand(prefix: str) -> str:
     if not raw:
         return ""
     try:
+        from runtime.safety.auth.path_guard import resolve_canonical_path
+
         expanded = os.path.expandvars(os.path.expanduser(raw))
-        return str(Path(expanded).resolve(strict=False))
+        return str(resolve_canonical_path(expanded))
     except (OSError, ValueError):
         return raw
 
@@ -245,7 +247,9 @@ def is_blocked(
       * current per-turn denylist (ContextVar)
     """
     try:
-        target = str(Path(resolved).resolve(strict=False))
+        from runtime.safety.auth.path_guard import resolve_canonical_path
+
+        target = str(resolve_canonical_path(resolved))
     except (OSError, ValueError):
         target = str(resolved)
     target_norm = os.path.normcase(target)

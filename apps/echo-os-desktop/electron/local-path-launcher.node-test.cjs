@@ -91,5 +91,14 @@ test("Windows and macOS preserve Electron native open behavior", async () => {
       }),
       { ok: false, error: "native error" },
     );
+    for (const bad of ["https://evil.example/payload", "\\\\10.0.0.9\\share\\p.exe", "bad\0path", ""]) {
+      const blocked = await openLocalPath(bad, {
+        platform,
+        openPath: async () => {
+          throw Error("must not open unsafe target");
+        },
+      });
+      assert.equal(blocked.ok, false);
+    }
   }
 });

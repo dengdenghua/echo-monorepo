@@ -1,7 +1,7 @@
 import type { Locale } from "@/core/i18n/locale";
 
 const en = {
-  title: "Organizations",
+  title: "Organization",
   intro: "Manage people, agents, departments and internal channel access.",
   create: "Create organization",
   name: "Name",
@@ -12,6 +12,8 @@ const en = {
   empty: "No organizations yet.",
   emptyHint:
     "Name one above to start: add people and agents, then departments and channels.",
+  createOrgHint:
+    "Create an organization to manage members, AI digital employees, departments and internal channels.",
   loading: "Loading…",
   retry: "Retry",
   refresh: "Refresh",
@@ -58,12 +60,55 @@ const en = {
   conflict:
     "The operation conflicts with current membership. Keep at least one owner and refresh.",
   failed: "The operation failed. Please retry.",
+  hubTitle: "Organization",
+  directory: "Organization directory",
+  invites: "Org & team invites",
+  createOrJoin: "Create or join org / team",
+  aiMembers: "AI digital employees",
+  teams: "Collaboration teams & groups",
+  myOrganizations: "My organizations",
+  manage: "Manage",
+  orgStructure: "Org structure",
+  overview: "Overview",
+  searchPlaceholder: "Search name, ID, role or team…",
+  joinByLinkTitle: "Join via invite link or token",
+  joinByLinkHint:
+    "Paste a full invite URL or invite token shared by a team owner.",
+  joinByLinkPlaceholder: "Paste invite URL or token…",
+  joinNow: "Preview & join",
+  invalidInviteLink: "Enter a valid invite link or token.",
+  createTeamTitle: "Create collaboration team",
+  createTeamHint:
+    "Start a shared multi-human & AI agent collaboration room with invite links.",
+  teamNameLabel: "Team name",
+  teamNamePlaceholder: "e.g. Product & Growth Squad",
+  selectAiMembers: "Include AI digital employees (optional)",
+  createTeamAction: "Create team",
+  openChat: "Open room",
+  manageMembers: "Members & policy",
+  manageInvites: "Invite links",
+  projectGroupBadge: "Project group",
+  collabTeamBadge: "Team",
+  noTeamsYet: "No collaboration teams yet.",
+  memberCountLabel: "Members",
+  deptCountLabel: "Departments",
+  channelCountLabel: "Channels",
+  allKind: "All",
+  signInAction: "Sign in",
+  membersDirectoryHint:
+    "Human accounts and AI digital employees in one unified org roster.",
+  teamsDirectoryHint:
+    "Project groups and cross-functional collaboration teams backed by real-time rooms.",
+  agentsDirectoryHint:
+    "Available AI digital employees ready for direct chat or organization onboarding.",
+  invitesDirectoryHint:
+    "Join teams via invite links or manage outgoing team invitation URLs.",
 };
 export type OrgCopy = typeof en;
 export const ORG_COPY: Record<Locale, OrgCopy> = {
   "en-US": en,
   "zh-CN": {
-    title: "组织管理",
+    title: "组织",
     intro: "管理人员、Agent、部门和内部频道权限。",
     create: "创建组织",
     name: "名称",
@@ -73,6 +118,8 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     viewer: "只读成员",
     empty: "暂无组织。",
     emptyHint: "在上方输入名称创建第一个组织，再添加成员、Agent、部门和频道。",
+    createOrgHint:
+      "创建企业或组织，统一管理成员、AI 数字员工、部门架构与内部频道权限。",
     loading: "加载中…",
     retry: "重试",
     refresh: "刷新",
@@ -113,9 +160,52 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     forbidden: "无权执行。权限可能已变更，请刷新后重试。",
     conflict: "操作与当前成员状态冲突，请至少保留一位所有者并刷新。",
     failed: "操作失败，请重试。",
+    hubTitle: "组织",
+    directory: "组织通讯录",
+    invites: "企业/团队邀请",
+    createOrJoin: "创建或加入组织/团队",
+    aiMembers: "AI 数字员工",
+    teams: "协作团队与项目群",
+    myOrganizations: "我的企业 / 组织",
+    manage: "管理",
+    orgStructure: "组织架构",
+    overview: "组织总览",
+    searchPlaceholder: "搜索成员、ID、角色或团队…",
+    joinByLinkTitle: "通过邀请链接或邀请码加入",
+    joinByLinkHint:
+      "粘贴团队或项目群管理员分享的完整邀请链接或 Token，预览后快速加入。",
+    joinByLinkPlaceholder: "粘贴完整邀请链接或 Token…",
+    joinNow: "预览并加入",
+    invalidInviteLink: "请输入有效的邀请链接或邀请 Token。",
+    createTeamTitle: "创建协作团队",
+    createTeamHint:
+      "创建一个多成员协同对话团队，可配置 AI 数字员工并生成外部邀请链接。",
+    teamNameLabel: "团队名称",
+    teamNamePlaceholder: "例如：产研协同小组",
+    selectAiMembers: "配置参与的 AI 数字员工（可选）",
+    createTeamAction: "创建团队",
+    openChat: "进入对话",
+    manageMembers: "成员与权限",
+    manageInvites: "邀请链接",
+    projectGroupBadge: "项目群",
+    collabTeamBadge: "协作团队",
+    noTeamsYet: "暂无协作团队或项目群。",
+    memberCountLabel: "成员数",
+    deptCountLabel: "部门数",
+    channelCountLabel: "频道数",
+    allKind: "全部",
+    signInAction: "去登录",
+    membersDirectoryHint:
+      "人类成员与 AI 数字员工统一编入组织通讯录与角色权限体系。",
+    teamsDirectoryHint:
+      "统一查看项目群与协作团队，支持一键进群、发言权限治理与邀请管理。",
+    agentsDirectoryHint:
+      "查看工作区可用 AI 数字员工档案，可一键发起 1v1 对话或直接编入当前组织。",
+    invitesDirectoryHint:
+      "通过链接快速加入已有团队，或集中管理和撤销各团队对外邀请链接。",
   },
   "ja-JP": {
-    title: "組織管理",
+    title: "組織",
     intro: "メンバー、エージェント、部署、内部チャンネルの権限を管理します。",
     create: "組織を作成",
     name: "名前",
@@ -126,6 +216,8 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     empty: "組織はまだありません。",
     emptyHint:
       "上で名前を入力して最初の組織を作成し、メンバー、エージェント、部署、チャンネルを追加します。",
+    createOrgHint:
+      "組織を作成し、メンバー・AI デジタル社員・部署・内部チャンネル権限を一元管理します。",
     loading: "読み込み中…",
     retry: "再試行",
     refresh: "更新",
@@ -170,9 +262,52 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     conflict:
       "現在のメンバー状態と競合します。所有者を一人以上残して更新してください。",
     failed: "操作に失敗しました。再試行してください。",
+    hubTitle: "組織",
+    directory: "組織ディレクトリ",
+    invites: "組織・チーム招待",
+    createOrJoin: "組織・チームを作成または参加",
+    aiMembers: "AI デジタル社員",
+    teams: "コラボチームとプロジェクト",
+    myOrganizations: "所属組織",
+    manage: "管理",
+    orgStructure: "組織構造",
+    overview: "概要",
+    searchPlaceholder: "名前・ID・役割・チームを検索…",
+    joinByLinkTitle: "招待リンク・トークンで参加",
+    joinByLinkHint:
+      "共有された招待 URL またはトークンを貼り付けてプレビュー・参加します。",
+    joinByLinkPlaceholder: "招待 URL またはトークンを貼り付け…",
+    joinNow: "プレビューして参加",
+    invalidInviteLink: "有効な招待リンクまたはトークンを入力してください。",
+    createTeamTitle: "コラボチームを作成",
+    createTeamHint:
+      "人と AI エージェントが協働するチームと招待リンクを作成します。",
+    teamNameLabel: "チーム名",
+    teamNamePlaceholder: "例：プロダクト連携チーム",
+    selectAiMembers: "参加する AI エージェントを選択（任意）",
+    createTeamAction: "チームを作成",
+    openChat: "チャットを開く",
+    manageMembers: "メンバーと権限",
+    manageInvites: "招待リンク",
+    projectGroupBadge: "プロジェクト",
+    collabTeamBadge: "チーム",
+    noTeamsYet: "コラボチームはまだありません。",
+    memberCountLabel: "メンバー",
+    deptCountLabel: "部署",
+    channelCountLabel: "チャンネル",
+    allKind: "すべて",
+    signInAction: "ログイン",
+    membersDirectoryHint:
+      "人間メンバーと AI エージェントを同一の組織名簿と権限体系で管理します。",
+    teamsDirectoryHint:
+      "プロジェクトグループとコラボチームを一元管理します。",
+    agentsDirectoryHint:
+      "直接会話や組織への編入が可能な AI エージェント一覧です。",
+    invitesDirectoryHint:
+      "招待リンクからの参加と各チームの招待 URL 管理を一元化します。",
   },
   "ko-KR": {
-    title: "조직 관리",
+    title: "조직",
     intro: "사람, 에이전트, 부서 및 내부 채널 권한을 관리합니다.",
     create: "조직 만들기",
     name: "이름",
@@ -183,6 +318,8 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     empty: "아직 조직이 없습니다.",
     emptyHint:
       "위에서 이름을 입력해 첫 조직을 만들고 구성원, 에이전트, 부서와 채널을 추가하세요.",
+    createOrgHint:
+      "조직을 만들어 구성원, AI 디지털 직원, 부서 및 내부 채널 권한을 한곳에서 관리하세요.",
     loading: "불러오는 중…",
     retry: "재시도",
     refresh: "새로 고침",
@@ -228,5 +365,48 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     conflict:
       "현재 멤버 상태와 충돌합니다. 소유자를 한 명 이상 유지하고 새로 고침하세요.",
     failed: "작업에 실패했습니다. 다시 시도하세요.",
+    hubTitle: "조직",
+    directory: "조직 디렉터리",
+    invites: "조직/팀 초대",
+    createOrJoin: "조직/팀 만들기 또는 참여",
+    aiMembers: "AI 디지털 직원",
+    teams: "협업 팀 및 프로젝트 그룹",
+    myOrganizations: "내 조직",
+    manage: "관리",
+    orgStructure: "조직 구조",
+    overview: "개요",
+    searchPlaceholder: "이름, ID, 역할 또는 팀 검색…",
+    joinByLinkTitle: "초대 링크 또는 토큰으로 참여",
+    joinByLinkHint:
+      "공유받은 초대 링크 또는 토큰을 붙여넣어 바로 미리보고 참여하세요.",
+    joinByLinkPlaceholder: "초대 URL 또는 토큰 붙여넣기…",
+    joinNow: "미리보기 및 참여",
+    invalidInviteLink: "유효한 초대 링크 또는 토큰을 입력하세요.",
+    createTeamTitle: "협업 팀 만들기",
+    createTeamHint:
+      "사람과 AI 에이전트가 함께 일하는 협업 팀과 초대 링크를 만듭니다.",
+    teamNameLabel: "팀 이름",
+    teamNamePlaceholder: "예: 프로덕트 협업 팀",
+    selectAiMembers: "참여할 AI 에이전트 선택 (선택)",
+    createTeamAction: "팀 만들기",
+    openChat: "대화 열기",
+    manageMembers: "멤버 및 권한",
+    manageInvites: "초대 링크",
+    projectGroupBadge: "프로젝트 그룹",
+    collabTeamBadge: "협업 팀",
+    noTeamsYet: "아직 협업 팀이 없습니다.",
+    memberCountLabel: "멤버",
+    deptCountLabel: "부서",
+    channelCountLabel: "채널",
+    allKind: "전체",
+    signInAction: "로그인",
+    membersDirectoryHint:
+      "사람 구성원과 AI 디지털 직원을 하나의 조직 명부와 권한 체계로 관리합니다.",
+    teamsDirectoryHint:
+      "프로젝트 그룹과 협업 팀을 한곳에서 관리하고 초대 링크를 발급합니다.",
+    agentsDirectoryHint:
+      "대화 시작 또는 현재 조직 편입이 가능한 AI 디지털 직원 목록입니다.",
+    invitesDirectoryHint:
+      "초대 링크로 팀에 참여하거나 각 팀의 초대 URL을 관리합니다.",
   },
 };

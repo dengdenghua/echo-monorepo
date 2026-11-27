@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { swallow } from "@/core/utils/log";
 import { copyTextToClipboard } from "@/core/clipboard";
-import { getBackendBaseURL } from "@/core/config";
+import { apiGet } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 
 import {
@@ -62,11 +62,10 @@ export function ChannelPairingsSheet({
       setLoading(true);
       setError(null);
       try {
-        const r = await fetch(
-          `${getBackendBaseURL()}/api/channels/${encodeURIComponent(channelId)}/pairings`,
-        );
-        if (!r.ok) throw new Error(r.statusText);
-        const body = (await r.json()) as PairingsPayload;
+        const body = (await apiGet("/api/channels/{channel_id}/pairings", {
+          path: { channel_id: channelId },
+          errorMessage: (f) => f.statusText,
+        })) as PairingsPayload;
         if (!cancelled) setData(body);
       } catch (e) {
         swallow(e);

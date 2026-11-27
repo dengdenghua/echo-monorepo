@@ -75,6 +75,10 @@ from runtime.platform.plugins.catalog_provenance import (
     load_catalog_signature,
     verify_marketplace_catalog,
 )
+from runtime.platform.plugins.codex_exclusions import (
+    is_host_exclusive_codex_plugin,
+    normalize_capability_base_id,
+)
 from runtime.platform.plugins.install_errors import (
     ContentPackUnavailableError as ContentPackUnavailableError,
 )
@@ -248,9 +252,20 @@ class CloudCatalog(
     def items(self) -> list[dict[str, Any]]:
         items = list(self._load().get(self._list_key) or [])
         if self._kind == "plugins":
+            connector_bases = {
+                normalize_capability_base_id(i.get("plugin") or i.get("id"))
+                for i in items
+                if isinstance(i, dict) and i.get("kind") == "connector"
+            }
             catalog_items: list[dict[str, Any]] = []
             for raw_item in items:
                 if not isinstance(raw_item, dict):
+                    continue
+                if raw_item.get("source") == "codex" and (
+                    is_host_exclusive_codex_plugin(raw_item.get("plugin"))
+                    or normalize_capability_base_id(raw_item.get("plugin") or raw_item.get("id"))
+                    in connector_bases
+                ):
                     continue
                 item = dict(raw_item)
                 if not str(item.get("release_summary") or "").strip():

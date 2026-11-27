@@ -197,12 +197,12 @@
     {
       "path": "runtime/execution/all_skills/seedance-video-generate",
       "kind": "skill-catalog",
-      "sha256": "sha256:e6c114a72712877657caab0939fd670f3bf3ba362c098383354365389af862f3"
+      "sha256": "sha256:637508660fb3db1b40298882cc56ce6be92b5253f1d4c1dff4b810babbb76cdf"
     },
     {
       "path": "runtime/execution/all_skills/seedream-image-generate",
       "kind": "skill-catalog",
-      "sha256": "sha256:7934e127abc66266c302ade96675497cfeb993f9b0f7974c8fdbfd7da78dbc6f"
+      "sha256": "sha256:970ef7e1ff042a3d8ebadb526db15e81b92504c4266c4ab317b756bbf06f11f0"
     },
     {
       "path": "runtime/execution/all_skills/seo-audit",

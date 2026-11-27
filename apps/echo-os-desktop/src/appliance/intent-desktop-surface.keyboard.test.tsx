@@ -106,4 +106,24 @@ describe("IntentDesktopSurface keyboard contracts", () => {
     fireEvent.keyDown(window, { key: " ", code: "Space" });
     expect(onModeChange).toHaveBeenCalledWith("pure");
   });
+
+  it("releases Cmd/Ctrl+K to parent command hub when background surface is suppressed", () => {
+    const parentListener = vi.fn();
+    window.addEventListener("keydown", parentListener);
+    try {
+      render(
+        <IntentDesktopSurface mode="workspace" suppressBackgroundSurface={true} />,
+      );
+      const input = document.querySelector(
+        '[data-testid="desktop-intent-input"]',
+      ) as HTMLInputElement;
+
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true, code: "KeyK" });
+      expect(document.activeElement).not.toBe(input);
+      expect(parentListener).toHaveBeenCalled();
+      expect(parentListener.mock.calls[0]![0].defaultPrevented).toBe(false);
+    } finally {
+      window.removeEventListener("keydown", parentListener);
+    }
+  });
 });

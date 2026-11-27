@@ -3,7 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/harness";
 import { PublishedRolesPanel } from "./published-roles-panel";
 
-vi.mock("@/core/auth/api", () => ({ jsonAuthHeaders: () => ({}) }));
+vi.mock("@/core/auth/api", () => ({
+  authHeaders: () => ({}),
+  jsonAuthHeaders: () => ({}),
+}));
 afterEach(() => vi.unstubAllGlobals());
 
 it("publishes the selected role without selecting or transmitting an engine", async () => {

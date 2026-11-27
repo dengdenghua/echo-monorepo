@@ -21,8 +21,9 @@ it("authenticates rule requests while preserving caller headers and options", as
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(url).toBe("/api/reflex/rules/test");
   expect(init).toMatchObject({ method: "PATCH", body });
-  expect(init.headers.get("Authorization")).toBe("Bearer reflex-test");
-  expect(init.headers.get("Content-Type")).toBe("application/json");
+  const headers = new Headers(init.headers);
+  expect(headers.get("Authorization")).toBe("Bearer reflex-test");
+  expect(headers.get("Content-Type")).toBe("application/json");
 });
 
 it("surfaces a real permission denial instead of returning empty metrics", async () => {

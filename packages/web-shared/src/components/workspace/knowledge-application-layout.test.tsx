@@ -1,7 +1,8 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useLocation, useNavigate } from "react-router-dom";
 import type * as AuthApi from "@/core/auth/api";
+import { emitToggleSidebar } from "@/core/events";
 import { renderWithProviders } from "@/test/harness";
 import { KnowledgeApplicationLayout } from "./knowledge-application-layout";
 import {
@@ -48,6 +49,7 @@ function Harness() {
   );
 }
 beforeEach(() => {
+  localStorage.clear();
   sessionStorage.clear();
   identity.actor = "layout-user";
 });
@@ -143,4 +145,29 @@ it("does not treat an assistant alias, resolved assistant, or stale assistant bo
   expect(screen.getByLabelText("当前路由")).toHaveTextContent(
     "/workspace/realtime/new",
   );
+});
+
+it("toggles the knowledge navigation sidebar on button click and Ctrl/Cmd+B event", () => {
+  renderWithProviders(<Harness />, {
+    locale: "zh-CN",
+    initialRoute: "/workspace/storage",
+  });
+
+  const nav = screen.getByRole("navigation", { name: "知识库导航" });
+  const toggle = screen.getByTestId("knowledge-sidebar-toggle");
+  expect(nav).toHaveAttribute("data-collapsed", "false");
+  expect(nav).not.toHaveClass("md:hidden");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.click(toggle);
+  expect(nav).toHaveAttribute("data-collapsed", "true");
+  expect(nav).toHaveClass("md:hidden");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  act(() => {
+    emitToggleSidebar();
+  });
+  expect(nav).toHaveAttribute("data-collapsed", "false");
+  expect(nav).not.toHaveClass("md:hidden");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
 });

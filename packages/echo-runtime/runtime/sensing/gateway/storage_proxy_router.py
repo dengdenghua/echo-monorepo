@@ -213,17 +213,22 @@ def create_storage_proxy_router(
                 headers=_upstream_headers(request, token),
                 content=body,
             )
+            upstream = None
             upstream = await client.send(upstream_request, stream=True)
-        except httpx.HTTPError:
+        except BaseException as exc:
+            if upstream is not None:
+                await upstream.aclose()
             if owns_client:
                 await client.aclose()
-            if (fallback := _desktop_fallback(request, safe_path, body)) is not None:
-                return fallback
-            return JSONResponse(
-                {"detail": "echo-storage unavailable"},
-                status_code=503,
-                headers={"Retry-After": "2"},
-            )
+            if isinstance(exc, httpx.HTTPError):
+                if (fallback := _desktop_fallback(request, safe_path, body)) is not None:
+                    return fallback
+                return JSONResponse(
+                    {"detail": "echo-storage unavailable"},
+                    status_code=503,
+                    headers={"Retry-After": "2"},
+                )
+            raise
 
         async def _stream() -> AsyncIterator[bytes]:
             try:

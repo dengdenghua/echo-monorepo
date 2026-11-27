@@ -1,4 +1,3 @@
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   lazy,
   Suspense,
@@ -6,27 +5,31 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type SVGProps,
 } from "react";
-import { Link, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import {
-  CableIcon,
+  Link,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+import {
+  ActivityIcon,
+  BookUserIcon,
   DatabaseIcon,
   GlobeIcon,
-  MessageSquareIcon,
-  PuzzleIcon,
-  SparklesIcon,
-  WorkflowIcon,
-  ActivityIcon,
+  LayoutGridIcon,
   MenuIcon,
-  MoreHorizontalIcon,
+  MessageSquareIcon,
+  MonitorSmartphoneIcon,
+  PaletteIcon,
   PanelLeftOpenIcon,
-  PlusIcon,
   SearchIcon,
   StoreIcon,
-  XIcon,
 } from "lucide-react";
 import {
   BrowserStoreProvider,
@@ -34,14 +37,13 @@ import {
 } from "@/components/browser/browser-store";
 import { useElectronTitleBar } from "@/components/electron-title-bar";
 import { DESKTOP_TITLE_BAR_HEIGHT } from "@/core/workspace/window-chrome";
+import { useEngines } from "@/core/engines/api";
+import { hubCopy } from "@/core/i18n/locales/hub";
+import { desktopDockCopy } from "@/core/i18n/locales/desktop-dock";
+import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
+import { workbenchCopy } from "@/core/i18n/locales/workbench";
 import { BrandLoadingPanel } from "@/components/brand/brand-progress";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { usePersonalApps } from "@/components/store/use-personal-apps";
 import {
   Tooltip,
   TooltipContent,
@@ -51,22 +53,17 @@ import {
 import { useI18n } from "@/core/i18n/hooks";
 import { currentActorScope } from "@/core/auth/api";
 import { useActiveAgentId } from "@/core/agents/active";
-import {
-  MODULE_CATALOG,
-  MODULE_GROUP_LABEL_KEYS,
-  MODULE_GROUP_ORDER,
-} from "@/core/modules/catalog";
-import {
-  isInstallableModule,
-  useEnabledModuleIds,
-  useModuleAvailabilityKnown,
-} from "@/core/modules/enabled-modules";
+import { moduleById } from "@/core/modules/catalog";
 import { moduleMatchesLocation } from "@/core/modules/module-routing";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
+import { getWorkbenchStatusBar } from "@/core/workspace/host-extensions";
 import {
   useWorkspaceWebShortcuts,
+  WORKBENCH_BUILTIN_APPS,
   workspaceWebAppRoute,
 } from "@/core/workbench/apps";
 import { useWorkbenchAvailabilitySync } from "@/core/workbench/availability";
+import { useWorkbenchPackages } from "@/core/workbench/use-workbench-packages";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
 import {
   readDesktopSidebarOpen,
@@ -74,76 +71,147 @@ import {
 } from "@/core/workspace/desktop-sidebar-preference";
 import {
   DESKTOP_PIN_KEY,
-  DEFAULT_DESKTOP_PINS,
   desktopCopy,
   parseDesktopPins,
   toggleDesktopPin,
 } from "@/core/workspace/desktop-navigation";
+import {
+  closeDesktopTab,
+  openDesktopTab,
+  resolveDockTabFromRoute,
+  useDesktopDockTabs,
+  type DesktopDockTab,
+} from "@/core/workspace/desktop-tabs";
 import { stringAt } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
-import { MODULE_ICONS } from "./module-icons";
-import { AppShortcutRow } from "./app-shortcut-row";
+import { MODULE_ICONS, WORKBENCH_APP_ICONS } from "./module-icons";
 import {
-  useConversationHomeRoute,
+  isKnowledgeApplication,
   isMainConversationRoute,
+  useConversationHomeRoute,
 } from "@/core/workspace/knowledge-application";
+import {
+  isWorkbenchApplication,
+  useLastWorkbenchRoute,
+  WORKBENCH_HOME_ROUTE,
+} from "@/core/workspace/workbench-application";
+import {
+  DesktopRailDock,
+  type DockShortcutEntry,
+} from "./desktop-rail-dock";
 import { AgentFooter } from "./sidebar-footer";
+import { AppearanceQuickDialog } from "./appearance/appearance-quick-dialog";
+import { DesktopShellBackdrop } from "./appearance/desktop-shell-backdrop";
 import { WorkspaceSurfaceSwitch } from "./workspace-surface-switch";
 import {
   DesktopShellContext,
   DesktopSidebarState,
   DesktopToolbarTarget,
 } from "./desktop-shell-context";
+import { useEchoDesktopWindowChrome } from "./embedded-window-bridge";
 
 const CommandPalette = lazy(() =>
   import("./command-palette").then((m) => ({ default: m.CommandPalette })),
 );
-const ModuleEditor = lazy(() =>
-  import("./module-editor-dialog").then((m) => ({
-    default: m.ModuleEditorDialog,
-  })),
-);
-const WebShortcutEditor = lazy(() =>
-  import("./web-shortcut-editor").then((m) => ({
-    default: m.WebShortcutEditor,
-  })),
-);
 
-type AppEntry = {
+type CoreEntry = {
   id: string;
   to: string;
   label: string;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
-  group: string;
   active: boolean;
 };
 
 // This route parent stays mounted while its content changes. In particular,
 // navigation buttons never belong to either of the two changing surfaces.
-export function DesktopWorkspaceShell() {
+export function DesktopWorkspaceShell({
+  embeddedInWindow = false,
+}: {
+  embeddedInWindow?: boolean;
+} = {}) {
   const [params] = useSearchParams();
   const embedded = params.get("embedded");
   const actor = currentActorScope();
   if (embedded === "design" || embedded === "app") return <Outlet />;
   return (
     <DesktopShellContext.Provider value={true}>
-      <DesktopFrame key={actor} actor={actor} />
+      <DesktopFrame
+        key={actor}
+        actor={actor}
+        embeddedInWindow={embeddedInWindow}
+      />
     </DesktopShellContext.Provider>
   );
 }
 
-function DesktopFrame({ actor }: { actor: string }) {
+function DesktopFrame({
+  actor,
+  embeddedInWindow,
+}: {
+  actor: string;
+  embeddedInWindow: boolean;
+}) {
+  const navigate = useNavigate();
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(
     null,
   );
   const [sidebarOpen, setSidebarOpen] = useState(readDesktopSidebarOpen);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const autoCollapsedSidebarRef = useRef(false);
   const updateSidebarOpen = useCallback((open: boolean) => {
+    autoCollapsedSidebarRef.current = false;
     saveDesktopSidebarOpen(open);
     setSidebarOpen(open);
   }, []);
   const { t, locale } = useI18n();
   const copy = desktopCopy(locale);
+  const appearanceCopy = getAppearanceThemeCopy(locale);
+  const dockCopy = desktopDockCopy(locale);
+  const wbCopy = workbenchCopy(locale);
+  const hubAppsCopy = hubCopy(locale).apps;
+  const enginesQuery = useEngines(true);
+  const hubUpdateCount =
+    enginesQuery.data?.engines.filter(
+      (engine) =>
+        engine.supported &&
+        engine.update_available &&
+        engine.state !== "installing" &&
+        engine.state !== "pending_activation",
+    ).length ?? 0;
   const { pathname, search } = useLocation();
+  const echoDesktopOwnsChrome = useEchoDesktopWindowChrome();
+  const inDesktopWindow = embeddedInWindow || echoDesktopOwnsChrome;
+  useEffect(() => {
+    if (!inDesktopWindow || typeof ResizeObserver === "undefined") return;
+    const node = shellRef.current;
+    if (!node) return;
+    const applyWidth = (width: number) => {
+      if (width <= 0) return;
+      if (width < 860) {
+        if (!autoCollapsedSidebarRef.current) {
+          autoCollapsedSidebarRef.current = true;
+          setSidebarOpen(false);
+        }
+      } else if (width >= 920 && autoCollapsedSidebarRef.current) {
+        autoCollapsedSidebarRef.current = false;
+        setSidebarOpen(readDesktopSidebarOpen());
+      }
+    };
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? node.clientWidth;
+      applyWidth(width);
+    });
+    observer.observe(node);
+    applyWidth(node.clientWidth);
+    return () => observer.disconnect();
+  }, [inDesktopWindow]);
+  const brandLabel =
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.echoBrand === "ECHO OS"
+      ? "Echo OS"
+      : "Echo AI";
+  const WorkbenchStatusBar = getWorkbenchStatusBar();
+  const activeAgentId = useActiveAgentId() ?? "general";
   const conversationReturn = useConversationHomeRoute();
   const conversationNavigation = isMainConversationRoute(pathname);
   const {
@@ -152,11 +220,15 @@ function DesktopFrame({ actor }: { actor: string }) {
     controlsSide,
     integratedToolbar,
   } = useElectronTitleBar();
-  const activeAgent = useActiveAgentId() ?? "general";
-  const enabled = useEnabledModuleIds(activeAgent);
-  const availabilityKnown = useModuleAvailabilityKnown();
+  const effectiveContentTopInset = inDesktopWindow ? "0px" : contentTopInset;
+  const effectiveIntegratedToolbar = !inDesktopWindow && integratedToolbar;
   useWorkbenchAvailabilitySync();
-  const web = useWorkspaceWebShortcuts();
+  const packages = useWorkbenchPackages(true);
+  const personalCatalog = usePersonalApps(true);
+  const webShortcuts = useWorkspaceWebShortcuts();
+  const openTabs = useDesktopDockTabs();
+  const lastWorkbenchRoute = useLastWorkbenchRoute();
+
   const pinKey = `${DESKTOP_PIN_KEY}:${actor}`;
   const [pins, setPins] = useState(() => {
     try {
@@ -166,8 +238,7 @@ function DesktopFrame({ actor }: { actor: string }) {
     }
   });
   const [more, setMore] = useState(false);
-  const [manage, setManage] = useState(false);
-  const [add, setAdd] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const browser = pathname === BROWSER_WORKSPACE_ROUTE;
   useEffect(() => {
     try {
@@ -187,54 +258,198 @@ function DesktopFrame({ actor }: { actor: string }) {
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, [pinKey]);
-  const entries = useMemo<AppEntry[]>(
-    () => [
-      { id: "chat", to: conversationReturn, label: locale.startsWith("zh") ? "对话" : "Chats",
-        icon: MessageSquareIcon, group: "workspace", active: isMainConversationRoute(pathname) },
-      ...MODULE_CATALOG.filter(
-        (m) =>
-          enabled.includes(m.id) &&
-          (availabilityKnown || !isInstallableModule(m.id)),
-      ).map((m) => ({
-        id: m.id,
-        to: m.to,
-        label: stringAt(t.sidebar, m.labelKey) ?? m.labelKey,
-        icon: MODULE_ICONS[m.id] ?? StoreIcon,
-        group: m.group,
-        active: m.id === "assistant"
-          ? pathname.startsWith("/workspace/realtime/echo-assistant") && new URLSearchParams(search).get("agent") === "echo"
-          : moduleMatchesLocation(m, pathname, search),
-      })),
-      ...[
-        { id: "local-knowledge", to: "/workspace/storage", zh: "本地知识库", en: "Local knowledge", icon: DatabaseIcon },
-        { id: "skills", to: "/workspace/skills", zh: "技能", en: "Skills", icon: SparklesIcon },
-        { id: "plugins", to: "/workspace/plugins", zh: "插件", en: "Plugins", icon: PuzzleIcon },
-        { id: "workflows", to: "/workspace/workflows", zh: "工作流", en: "Workflows", icon: WorkflowIcon },
-        { id: "observability", to: "/workspace/observability", zh: "任务与运行记录", en: "Activity", icon: ActivityIcon },
-      ].map(({ zh, en, ...entry }) => ({
-        ...entry,
-        label: locale.startsWith("zh") ? zh : en,
-        group: "tools",
-        active: pathname === entry.to && (entry.id !== "local-knowledge" || !new URLSearchParams(search).has("library")),
-      })),
-      ...web.map((w) => ({
-        id: w.id,
-        to: workspaceWebAppRoute(w),
-        label: w.name,
-        icon: GlobeIcon,
-        group: "web",
-        active:
-          pathname === "/workspace/web-app" &&
-          new URLSearchParams(search).get("url") === w.url,
-      })),
-    ],
-    [availabilityKnown, enabled, pathname, search, t.sidebar, web, locale, conversationReturn],
+
+  const personalAppNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of personalCatalog.data?.apps ?? []) {
+      const id = entry.id || entry.app?.id;
+      const name = entry.app?.name;
+      if (id && name) map.set(id, name);
+    }
+    return map;
+  }, [personalCatalog.data?.apps]);
+
+  const resolvedRouteTab = useMemo(
+    () =>
+      resolveDockTabFromRoute(pathname, search, webShortcuts, personalAppNames),
+    [pathname, personalAppNames, search, webShortcuts],
   );
-  const devices: AppEntry = {
-    id: "devices", to: "/workspace/devices", label: copy.devices,
-    icon: CableIcon, group: "core", active: pathname.startsWith("/workspace/devices"),
+
+  const suppressingTabIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!resolvedRouteTab) {
+      suppressingTabIdRef.current = null;
+      return;
+    }
+    if (suppressingTabIdRef.current === resolvedRouteTab.id) {
+      return;
+    }
+    suppressingTabIdRef.current = null;
+    openDesktopTab(resolvedRouteTab);
+  }, [resolvedRouteTab]);
+
+  const handleCloseTab = useCallback(
+    (tab: DesktopDockTab, isActive: boolean) => {
+      if (isActive) {
+        suppressingTabIdRef.current = tab.id;
+      }
+      const nextRoute = closeDesktopTab(tab.id);
+      if (isActive) {
+        void navigate(
+          preserveWorkbenchPresentation(
+            nextRoute ?? WORKBENCH_HOME_ROUTE,
+            search,
+          ),
+          { replace: true },
+        );
+      }
+    },
+    [navigate, search],
+  );
+
+  const isOrgAgentCreation =
+    pathname === "/workspace/agents/new" &&
+    new URLSearchParams(search).get("return") !== "hud";
+
+  // Lower-zone customizable entries (never repeats the 5 permanent top core icons)
+  const customEntries = useMemo<DockShortcutEntry[]>(() => {
+    const urlParam = new URLSearchParams(search).get("url");
+    const shortcutItems: DockShortcutEntry[] = [
+      {
+        id: "local-knowledge",
+        to: preserveWorkbenchPresentation("/workspace/storage", search),
+        label: copy.knowledge,
+        icon: DatabaseIcon,
+        group: "shortcut",
+        active: isKnowledgeApplication(pathname),
+      },
+      {
+        id: "observability",
+        to: preserveWorkbenchPresentation("/workspace/observability", search),
+        label: copy.activity,
+        icon: ActivityIcon,
+        group: "shortcut",
+        active: pathname === "/workspace/observability",
+      },
+    ];
+
+    const workbenchItems: DockShortcutEntry[] = WORKBENCH_BUILTIN_APPS.filter(
+      (app) =>
+        app.delivery === "core" ||
+        (Boolean(app.packageId) && packages.installedSet.has(app.packageId!)),
+    ).map((app) => ({
+      id: `wb:${app.id}`,
+      to: preserveWorkbenchPresentation(app.workspaceRoute, search),
+      label: wbCopy.localizedApps[app.id]?.name ?? app.name,
+      icon: WORKBENCH_APP_ICONS[app.icon],
+      group: "workbench",
+      active:
+        pathname === app.workspaceRoute ||
+        pathname.startsWith(`${app.workspaceRoute}/`),
+    }));
+
+    const webItems: DockShortcutEntry[] = webShortcuts.map((shortcut) => ({
+      id: shortcut.id,
+      to: preserveWorkbenchPresentation(workspaceWebAppRoute(shortcut), search),
+      label: shortcut.name,
+      icon: GlobeIcon,
+      group: "web",
+      active: pathname === "/workspace/web-app" && urlParam === shortcut.url,
+    }));
+
+    return [...shortcutItems, ...workbenchItems, ...webItems];
+  }, [
+    copy.activity,
+    copy.knowledge,
+    packages.installedSet,
+    pathname,
+    search,
+    wbCopy.localizedApps,
+    webShortcuts,
+  ]);
+
+  const activeDockTabId = resolvedRouteTab?.id ?? null;
+  const openTabIds = useMemo(
+    () => new Set(openTabs.map((tab) => tab.id)),
+    [openTabs],
+  );
+  const hasActiveLowerItem =
+    Boolean(activeDockTabId && openTabIds.has(activeDockTabId)) ||
+    pins.some((id) => customEntries.find((entry) => entry.id === id)?.active);
+  const sidebarStateValue = useMemo(
+    () => ({ open: sidebarOpen, setOpen: updateSidebarOpen }),
+    [sidebarOpen, updateSidebarOpen],
+  );
+
+  const hrModule = moduleById("hr");
+  const assistantModule = moduleById("assistant");
+
+  const coreEntries: CoreEntry[] = [
+    {
+      id: "chat",
+      to: preserveWorkbenchPresentation(conversationReturn, search),
+      label: copy.chats,
+      icon: MessageSquareIcon,
+      active: isMainConversationRoute(pathname),
+    },
+    {
+      id: "workbench",
+      to: preserveWorkbenchPresentation(
+        isWorkbenchApplication(pathname) && !hasActiveLowerItem
+          ? WORKBENCH_HOME_ROUTE
+          : lastWorkbenchRoute,
+        search,
+      ),
+      label: copy.workbench,
+      icon: LayoutGridIcon,
+      active: isWorkbenchApplication(pathname) && !hasActiveLowerItem,
+    },
+    {
+      id: "hr",
+      to: preserveWorkbenchPresentation(
+        hrModule?.to ?? "/workspace/agents?surface=chat",
+        search,
+      ),
+      label: stringAt(t.sidebar, hrModule?.labelKey ?? "navHR") ?? "HUB",
+      icon: MODULE_ICONS.hr ?? StoreIcon,
+      active:
+        !isOrgAgentCreation &&
+        Boolean(hrModule && moduleMatchesLocation(hrModule, pathname, search)),
+    },
+    {
+      id: "assistant",
+      to: preserveWorkbenchPresentation(
+        assistantModule?.to ?? "/workspace/realtime/echo-assistant?agent=echo",
+        search,
+      ),
+      label:
+        stringAt(t.sidebar, assistantModule?.labelKey ?? "navAssistant") ??
+        "Assistant",
+      icon: MODULE_ICONS.assistant ?? StoreIcon,
+      active:
+        pathname.startsWith("/workspace/realtime/echo-assistant") &&
+        new URLSearchParams(search).get("agent") === "echo",
+    },
+    {
+      id: "organizations",
+      to: preserveWorkbenchPresentation("/workspace/organizations", search),
+      label: copy.organizations,
+      icon: BookUserIcon,
+      active:
+        pathname.startsWith("/workspace/organizations") ||
+        pathname.startsWith("/workspace/team") ||
+        isOrgAgentCreation,
+    },
+  ];
+
+  const devices: CoreEntry = {
+    id: "devices",
+    to: preserveWorkbenchPresentation("/workspace/devices", search),
+    label: copy.devices,
+    icon: MonitorSmartphoneIcon,
+    active: pathname.startsWith("/workspace/devices"),
   };
-  const pinned = pins.flatMap((id) => entries.find((e) => e.id === id) ?? []);
+
   const savePins = (next: string[]) => {
     setPins(next);
     try {
@@ -244,53 +459,76 @@ function DesktopFrame({ actor }: { actor: string }) {
     }
   };
   const togglePin = (id: string) => savePins(toggleDesktopPin(pins, id));
-  const railLink = (entry: AppEntry) => (
-    <Tooltip key={entry.id}>
-      <TooltipTrigger asChild>
-        <Link
-          to={entry.to}
-          className="desktop-rail-button"
-          data-desktop-app={entry.id}
-          aria-label={entry.label}
-          aria-current={entry.active ? "page" : undefined}
-        >
-          <entry.icon className="size-5" strokeWidth={1.7} />
-        </Link>
-      </TooltipTrigger>
-      <TooltipContent side="right">{entry.label}</TooltipContent>
-    </Tooltip>
-  );
+
+  const railLink = (entry: CoreEntry) => {
+    const badgeCount = entry.id === "hr" ? hubUpdateCount : 0;
+    const tooltipText =
+      badgeCount > 0
+        ? `${entry.label} · ${hubAppsCopy.updatesTooltip(badgeCount)}`
+        : entry.label;
+    return (
+      <Tooltip key={entry.id}>
+        <TooltipTrigger asChild>
+          <Link
+            to={entry.to}
+            className="desktop-rail-button relative"
+            data-desktop-app={entry.id}
+            aria-label={entry.label}
+            aria-current={entry.active ? "page" : undefined}
+          >
+            <entry.icon className="size-5" strokeWidth={1.7} />
+            {badgeCount > 0 ? (
+              <span
+                data-testid="hub-rail-update-badge"
+                aria-hidden="true"
+                className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-micro font-semibold leading-none text-primary-foreground"
+              >
+                {badgeCount}
+              </span>
+            ) : null}
+          </Link>
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={10}>{tooltipText}</TooltipContent>
+      </Tooltip>
+    );
+  };
+
   return (
-    <DesktopSidebarState.Provider
-      value={{ open: sidebarOpen, setOpen: updateSidebarOpen }}
-    >
+    <DesktopSidebarState.Provider value={sidebarStateValue}>
       <BrowserStoreProvider>
         <TooltipProvider delayDuration={250}>
           <div
+            ref={shellRef}
             className="desktop-workspace-shell"
             data-testid="desktop-workspace-shell"
-            style={{ paddingTop: contentTopInset }}
+            data-embedded-window={inDesktopWindow ? "true" : undefined}
+            style={{ paddingTop: effectiveContentTopInset }}
           >
+            <DesktopShellBackdrop />
             <header
               className="desktop-toolbar"
-              aria-label="Echo AI"
+              aria-label={brandLabel}
               data-surface={browser ? "browser" : "agent"}
-              data-window-toolbar={integratedToolbar ? controlsSide : undefined}
+              data-window-toolbar={
+                effectiveIntegratedToolbar ? controlsSide : undefined
+              }
               style={
-                integratedToolbar
-                  ? {
-                      height: DESKTOP_TITLE_BAR_HEIGHT,
-                      minHeight: DESKTOP_TITLE_BAR_HEIGHT,
-                      paddingLeft:
-                        controlsSide === "left"
-                          ? `calc(12px + ${controlsSafeInset})`
-                          : undefined,
-                      paddingRight:
-                        controlsSide === "right"
-                          ? `calc(12px + ${controlsSafeInset})`
-                          : undefined,
-                    }
-                  : undefined
+                inDesktopWindow
+                  ? { paddingLeft: "72px" }
+                  : effectiveIntegratedToolbar
+                    ? {
+                        height: DESKTOP_TITLE_BAR_HEIGHT,
+                        minHeight: DESKTOP_TITLE_BAR_HEIGHT,
+                        paddingLeft:
+                          controlsSide === "left"
+                            ? `calc(12px + ${controlsSafeInset})`
+                            : undefined,
+                        paddingRight:
+                          controlsSide === "right"
+                            ? `calc(12px + ${controlsSafeInset})`
+                            : undefined,
+                      }
+                    : undefined
               }
             >
               <WorkspaceSurfaceSwitch active={browser ? "browser" : "agent"} />
@@ -334,125 +572,71 @@ function DesktopFrame({ actor }: { actor: string }) {
                 <span>{copy.search}</span>
                 <kbd>Ctrl K</kbd>
               </button>
+              {!browser && WorkbenchStatusBar ? (
+                <div className="ml-auto flex shrink-0 items-center">
+                  <WorkbenchStatusBar
+                    embeddedInWindow={inDesktopWindow}
+                    activeAgentId={activeAgentId}
+                    currentSearch={search}
+                    variant="toolbar"
+                  />
+                </div>
+              ) : null}
             </header>
             <div className="desktop-body">
               <nav className="desktop-app-rail" aria-label={copy.apps}>
-                <div className="desktop-rail-pins">{pinned.map(railLink)}</div>
-                <DialogPrimitive.Root
-                  open={more}
-                  onOpenChange={(open) => {
-                    setMore(open);
-                  }}
-                  modal={false}
+                {/* Upper Permanent Core Zone */}
+                <div
+                  className="desktop-rail-core"
+                  data-testid="desktop-rail-core"
                 >
+                  {coreEntries.map(railLink)}
+                </div>
+
+                {/* Divider + "..." + Lower Custom & File/Web Tab Dock */}
+                <DesktopRailDock
+                  moreOpen={more}
+                  onMoreOpenChange={setMore}
+                  moreLabel={copy.more}
+                  closeLabel={copy.close}
+                  pinLabel={copy.pin}
+                  unpinLabel={copy.unpin}
+                  pinHint={copy.pinHint}
+                  contentTopInset={effectiveContentTopInset}
+                  pins={pins}
+                  onTogglePin={togglePin}
+                  customEntries={customEntries}
+                  groupTitles={{
+                    shortcut: dockCopy.pinnedAppsGroup,
+                    workbench: dockCopy.workbenchAppsGroup,
+                    web: dockCopy.savedWebGroup,
+                  }}
+                  openTabs={openTabs}
+                  activeTabId={activeDockTabId}
+                  onCloseTab={handleCloseTab}
+                  onBeforeActivateTab={() => {
+                    suppressingTabIdRef.current = null;
+                  }}
+                />
+
+                {/* Bottom Utility Zone */}
+                <div className="desktop-rail-bottom">
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <DialogPrimitive.Trigger asChild>
-                        <button
-                          className="desktop-rail-button"
-                          aria-label={copy.more}
-                          data-desktop-app="more"
-                        >
-                          <MoreHorizontalIcon className="size-5" />
-                        </button>
-                      </DialogPrimitive.Trigger>
-                    </TooltipTrigger>
-                    <TooltipContent side="right">{copy.more}</TooltipContent>
-                  </Tooltip>
-                  <DialogPrimitive.Portal>
-                    <DialogPrimitive.Content
-                      className="desktop-more-panel"
-                      style={{
-                        top: `calc(${contentTopInset} + 64px)`,
-                        maxHeight: `calc(100svh - ${contentTopInset} - 80px)`,
-                      }}
-                      aria-describedby="desktop-more-hint"
-                    >
-                      <div className="desktop-more-heading">
-                        <DialogPrimitive.Title>
-                          {copy.more}
-                        </DialogPrimitive.Title>
-                        <DialogPrimitive.Close
-                          aria-label={copy.close}
-                          className="desktop-more-close"
-                        >
-                          <XIcon className="size-4" />
-                        </DialogPrimitive.Close>
-                      </div>
-                      <DialogPrimitive.Description
-                        id="desktop-more-hint"
-                        className="sr-only"
+                      <button
+                        type="button"
+                        data-testid="desktop-theme-trigger"
+                        className="desktop-rail-button"
+                        aria-label={appearanceCopy.quickTriggerLabel}
+                        onClick={() => setAppearanceOpen(true)}
                       >
-                        {copy.pinHint}
-                      </DialogPrimitive.Description>
-                      <div className="desktop-more-scroll">
-                        {[...MODULE_GROUP_ORDER, "tools" as const, "web" as const].map(
-                          (group) => {
-                            const items = entries.filter(
-                              (e) => e.group === group,
-                            );
-                            if (!items.length) return null;
-                            const title =
-                              group === "tools"
-                                ? (locale.startsWith("zh") ? "工具与扩展" : "Tools & extensions")
-                                : group === "web"
-                                ? copy.web
-                                : (stringAt(
-                                    t.sidebar,
-                                    MODULE_GROUP_LABEL_KEYS[group],
-                                  ) ?? group);
-                            return (
-                              <section key={group}>
-                                <h3>{title}</h3>
-                                <div className="desktop-app-grid">
-                                  {items.map((entry) => (
-                                    <AppShortcutRow
-                                      key={entry.id}
-                                      {...entry}
-                                      pinned={pins.includes(entry.id)}
-                                      pinLabel={copy.pin}
-                                      unpinLabel={copy.unpin}
-                                      pinDisabledReason={copy.pinHint}
-                                      onTogglePin={() => togglePin(entry.id)}
-                                      onOpen={() => setMore(false)}
-                                    />
-                                  ))}
-                                </div>
-                              </section>
-                            );
-                          },
-                        )}
-                      </div>
-                      <div className="px-3 pb-2">
-                        <button type="button" className="desktop-text-button"
-                          onClick={() => savePins([...new Set([...DEFAULT_DESKTOP_PINS, ...pins])])}>
-                          {locale.startsWith("zh") ? "添加推荐常驻入口" : "Add recommended shortcuts"}
-                        </button>
-                      </div>
-                      <div className="desktop-more-footer">
-                        <button
-                          onClick={() => {
-                            setMore(false);
-                            setAdd(true);
-                          }}
-                        >
-                          <PlusIcon className="size-4" />
-                          {copy.add}
-                        </button>
-                        <button
-                          className="desktop-text-button"
-                          onClick={() => {
-                            setMore(false);
-                            setManage(true);
-                          }}
-                        >
-                          {copy.manage}
-                        </button>
-                      </div>
-                    </DialogPrimitive.Content>
-                  </DialogPrimitive.Portal>
-                </DialogPrimitive.Root>
-                <div className="desktop-rail-bottom">
+                        <PaletteIcon className="size-[18px]" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={10}>
+                      {appearanceCopy.quickTriggerLabel}
+                    </TooltipContent>
+                  </Tooltip>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <button
@@ -467,7 +651,7 @@ function DesktopFrame({ actor }: { actor: string }) {
                         <SearchIcon className="size-[18px]" />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent side="right">
+                    <TooltipContent side="right" sideOffset={10}>
                       {copy.search} · Ctrl K
                     </TooltipContent>
                   </Tooltip>
@@ -490,23 +674,15 @@ function DesktopFrame({ actor }: { actor: string }) {
                 </Suspense>
               </div>
             </div>
-            <Suspense fallback={null}>
-              <CommandPalette />
-              {manage && (
-                <ModuleEditor open={manage} onOpenChange={setManage} />
-              )}
-            </Suspense>
-            <Dialog open={add} onOpenChange={setAdd}>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>{copy.add}</DialogTitle>
-                  <DialogDescription>{copy.web}</DialogDescription>
-                </DialogHeader>
-                <Suspense fallback={<span>{t.common.loading}</span>}>
-                  <WebShortcutEditor />
-                </Suspense>
-              </DialogContent>
-            </Dialog>
+            {!embeddedInWindow && (
+              <Suspense fallback={null}>
+                <CommandPalette />
+              </Suspense>
+            )}
+            <AppearanceQuickDialog
+              open={appearanceOpen}
+              onOpenChange={setAppearanceOpen}
+            />
           </div>
         </TooltipProvider>
       </BrowserStoreProvider>

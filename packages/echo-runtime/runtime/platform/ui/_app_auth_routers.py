@@ -129,6 +129,14 @@ def mount_auth_routers(
         app.include_router(oct_auth_router)
         app.include_router(oct_account_router)
         app.include_router(oct_proxy_router)
+    else:
+
+        @app.get("/api/account/oct")
+        def _oct_account_unconfigured() -> None:
+            # OCT gateway disabled: return empty account link state (JSON null)
+            # so workspace boot does not emit expected 404 noise while all auth
+            # and mutation routes remain unmounted.
+            return None
 
     if ctx.local_auth_runtime_config is not None and getattr(
         ctx.local_auth_runtime_config,

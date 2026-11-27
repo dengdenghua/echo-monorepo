@@ -584,15 +584,23 @@ async function getAriaTree(target, opts) {
     );
     return {
       ok: true,
-      nodes: nodes.map((n) => ({
-        id: String(n.nodeId),
-        role: n.role?.value ?? "",
-        name: n.name?.value ?? "",
-        value: n.value?.value ?? "",
-        backendDOMNodeId: n.backendDOMNodeId,
-        childIds: (n.childIds || []).map(String),
-        ignored: !!n.ignored,
-      })),
+      nodes: nodes.map((n) => {
+        const isProtected = Array.isArray(n.properties) && n.properties.some(
+          (p) =>
+            (p?.name === "protected" && p?.value?.value === true) ||
+            ((p?.name === "type" || p?.name === "inputType") &&
+              String(p?.value?.value || "").toLowerCase() === "password"),
+        );
+        return {
+          id: String(n.nodeId),
+          role: n.role?.value ?? "",
+          name: n.name?.value ?? "",
+          value: isProtected ? "" : (n.value?.value ?? ""),
+          backendDOMNodeId: n.backendDOMNodeId,
+          childIds: (n.childIds || []).map(String),
+          ignored: !!n.ignored,
+        };
+      }),
     };
   } finally {
     if (attachedHere) {
@@ -864,7 +872,7 @@ function configureBrowserPermissionRequests(sess) {
 function downloadRisk(filename) {
   const lower = String(filename || "").toLowerCase();
   if (
-    /\.(exe|msi|msp|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|reg|app|dmg|pkg|deb|rpm|apk)$/i.test(
+    /\.(exe|msi|msp|msix|appx|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|reg|lnk|hta|cpl|scf|url|vhd|vhdx|jar|py|sh|command|app|dmg|pkg|deb|rpm|apk)$/i.test(
       lower,
     )
   ) {
@@ -1153,10 +1161,29 @@ const pendingNavigationRestores = new Map();
 const webviewAttachQueue = [];
 
 function restoreQueuedNavigation(contents) {
-  contents.on("will-attach-webview", (_event, webPreferences, params) => {
+  contents.on("will-attach-webview", (event, webPreferences, params) => {
     webPreferences.preload = require.resolve(
       "@echo/electron-shared/webview-preload.cjs",
     );
+    delete webPreferences.preloadURL;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+    webPreferences.webviewTag = false;
+    if (
+      params.partition &&
+      params.partition !== BROWSER_PARTITION &&
+      params.partition !== PRIVATE_BROWSER_PARTITION
+    ) {
+      params.partition = BROWSER_PARTITION;
+    }
+    if (params.src && !/^(https?:|about:blank)/i.test(String(params.src))) {
+      event.preventDefault();
+      return;
+    }
     const now = Date.now();
     for (const [src, item] of pendingNavigationRestores) {
       if (now - item.queuedAt > 30_000) pendingNavigationRestores.delete(src);
@@ -1531,13 +1558,23 @@ function registerIpc() {
     systemNotifications.clearNotifications({ nativeShell: NATIVE_SHELL }),
   );
 
+  const isTrustedRendererEvent = (event) =>
+    Boolean(
+      event &&
+        isAppRendererContents(event.sender) &&
+        isSameAppLocation(event.senderFrame?.url, appRendererUrl),
+    );
+
   // 目标 C:窗口管理器是真实窗口状态源；IPC 本身与 KWin/EWMH provider 解耦。
   nativeWindows.registerNativeWindowsIpc(ipcMain, {
     nativeShell: NATIVE_SHELL,
+    isTrustedSender: isTrustedRendererEvent,
   });
 
   // 原生 shell:本地已装应用 枚举/启动(window.echo.apps.*)
-  systemShell.registerSystemShellIpc(ipcMain);
+  systemShell.registerSystemShellIpc(ipcMain, {
+    isTrustedSender: isTrustedRendererEvent,
+  });
 
   // dialog
   handle("dialog:open", (options) =>
@@ -1754,6 +1791,12 @@ function registerIpc() {
     }
   });
   handle("desktop:openItem", async (p) => {
+    if (!isDirectDesktopItem(p)) {
+      return {
+        ok: false,
+        error: "Only direct items on the Desktop can be opened",
+      };
+    }
     return openLocalPath(p, { openPath: shell.openPath });
   });
   handle("desktop:trashItem", async (p) => {
@@ -2569,6 +2612,11 @@ if (!app.requestSingleInstanceLock()) {
   app.on("web-contents-created", (_event, contents) => {
     if (contents.getType() !== "webview") return;
     const oauthBridge = attachMcpOAuthDeepLinkBridge(contents);
+    contents.on("will-navigate", (navEvent, navUrl) => {
+      if (!/^(https?:|about:blank)/i.test(String(navUrl || ""))) {
+        navEvent.preventDefault();
+      }
+    });
     contents.setWindowOpenHandler(({ url }) => {
       if (oauthBridge.handleWindowOpen(url)) {
         return { action: "deny" };

@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from copy import deepcopy
 import hashlib
 import importlib.util
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
@@ -18,6 +16,8 @@ import socket
 import tempfile
 import threading
 import time
+from copy import deepcopy
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -197,8 +197,8 @@ def validate_smart_home_webhook_url(raw_url: str) -> str:
 
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
-    except socket.gaierror:
-        return cleaned
+    except socket.gaierror as exc:
+        raise ValueError(f"无法解析目标主机名: {host}") from exc
 
     for _, _, _, _, sockaddr in infos:
         addr_str = str(sockaddr[0]).split("%")[0]
@@ -351,6 +351,7 @@ class TVOSService:
         self.snapshots_dir = self.data_dir / "tv_snapshots"
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._pin_failures: list[float] = []
         self._commands: list[dict[str, Any]] = []
         self._command_seq = 0
         self._remote_sessions: dict[str, dict[str, Any]] = {}
@@ -529,6 +530,23 @@ class TVOSService:
                 "runtime": self.probe_runtime(),
             }
 
+    def _verify_pin_locked(self, pin: str | None) -> bool:
+        now = time.monotonic()
+        self._pin_failures = [ts for ts in self._pin_failures if now - ts < 60.0]
+        if len(self._pin_failures) >= 5:
+            raise RuntimeError("家长 PIN 尝试过于频繁，请 1 分钟后再试")
+        stored_hash = str(self._state.get("parent_pin_hash") or "")
+        stored_salt = str(self._state.get("parent_pin_salt") or "")
+        if not stored_hash or not stored_salt:
+            return False
+        candidate_hash = _hash_pin((pin or "").strip(), stored_salt)
+        matched = secrets.compare_digest(stored_hash, candidate_hash)
+        if matched:
+            self._pin_failures.clear()
+        else:
+            self._pin_failures.append(now)
+        return matched
+
     def update_profile(
         self,
         *,
@@ -536,10 +554,24 @@ class TVOSService:
         large_text: bool | None = None,
         voice_tts: bool | None = None,
         voice_wake: bool | None = None,
+        pin: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             if profile_id not in self._state["profiles"]:
                 raise ValueError(f"未知家庭成员模式: {profile_id}")
+            current_id = str(self._state.get("active_profile") or "owner")
+            current_profile = self._state["profiles"].get(current_id) or {}
+            if (
+                profile_id != current_id
+                and bool(current_profile.get("parent_lock_enabled") or current_id == "kids")
+                and bool(self._state.get("parent_pin_hash"))
+            ):
+                try:
+                    ok = self._verify_pin_locked(pin)
+                except RuntimeError as exc:
+                    raise PermissionError(str(exc)) from exc
+                if not ok:
+                    raise PermissionError("退出少儿模式需要输入正确的家长 PIN 码")
             self._state["active_profile"] = profile_id
             profile = self._state["profiles"][profile_id]
             if large_text is not None:
@@ -565,17 +597,13 @@ class TVOSService:
                 salt = secrets.token_hex(16)
                 self._state["parent_pin_salt"] = salt
                 self._state["parent_pin_hash"] = _hash_pin(cleaned, salt)
+            self._pin_failures.clear()
             self._save_state()
             return self.get_state()
 
     def verify_parent_pin(self, pin: str) -> bool:
         with self._lock:
-            stored_hash = str(self._state.get("parent_pin_hash") or "")
-            stored_salt = str(self._state.get("parent_pin_salt") or "")
-        if not stored_hash or not stored_salt:
-            return False
-        candidate_hash = _hash_pin((pin or "").strip(), stored_salt)
-        return secrets.compare_digest(stored_hash, candidate_hash)
+            return self._verify_pin_locked(pin)
 
     def update_automations(
         self,
@@ -585,8 +613,17 @@ class TVOSService:
         kids_watch_limit_minutes: int | None = None,
         pause_half_light_enabled: bool | None = None,
         screensaver_minutes: int | None = None,
+        pin: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
+            current_id = str(self._state.get("active_profile") or "owner")
+            if current_id == "kids" and bool(self._state.get("parent_pin_hash")):
+                try:
+                    ok = self._verify_pin_locked(pin)
+                except RuntimeError as exc:
+                    raise PermissionError(str(exc)) from exc
+                if not ok:
+                    raise PermissionError("少儿模式下修改自动化策略需要家长 PIN 码")
             auto = self._state.setdefault("automations", deepcopy(_DEFAULT_AUTOMATIONS))
             if night_guard_enabled is not None:
                 auto["night_guard_enabled"] = bool(night_guard_enabled)
@@ -654,12 +691,17 @@ class TVOSService:
 
         owns_client = client is None
         http_client = client or httpx.AsyncClient(timeout=2.0, follow_redirects=False)
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        configured_norm = configured.rstrip("/")
         found: list[dict[str, Any]] = []
         try:
             for base in validated_urls[:6]:
+                req_headers = (
+                    {"Authorization": f"Bearer {token}"}
+                    if token and base == configured_norm
+                    else {}
+                )
                 try:
-                    resp = await http_client.get(f"{base}/api/", headers=headers)
+                    resp = await http_client.get(f"{base}/api/", headers=req_headers)
                 except httpx.HTTPError:
                     continue
                 if resp.status_code in {200, 401}:
@@ -692,8 +734,13 @@ class TVOSService:
     ) -> list[dict[str, Any]]:
         with self._lock:
             sh = self._state.get("smart_home") or {}
-            target_url = (ha_url or sh.get("ha_url") or "").strip().rstrip("/")
-            target_token = (ha_token or sh.get("ha_token") or "").strip()
+            configured_url = str(sh.get("ha_url") or "").strip().rstrip("/")
+            override_url = (ha_url or "").strip().rstrip("/")
+            target_url = override_url or configured_url
+            if override_url and override_url != configured_url:
+                target_token = (ha_token or "").strip()
+            else:
+                target_token = (ha_token or sh.get("ha_token") or "").strip()
 
         if not target_url:
             raise ValueError("请先填写或探测 Home Assistant 地址")

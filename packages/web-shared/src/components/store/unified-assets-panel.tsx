@@ -112,7 +112,11 @@ function AssetCard({
           id={asset.id}
           name={asset.name_zh || asset.name}
           category={asset.category}
+          description={asset.description}
           kind={asset.kind === "team" ? "agent" : asset.kind}
+          appearance={
+            asset.kind === "skill" || asset.kind === "plugin" ? "rich" : "glass"
+          }
           size="md"
         />
         <div className="min-w-0 flex-1">
@@ -176,7 +180,13 @@ function DetailDialog({
             id={asset.id}
             name={asset.name_zh || asset.name}
             category={asset.category}
+            description={asset.description}
             kind={asset.kind === "team" ? "agent" : asset.kind}
+            appearance={
+              asset.kind === "skill" || asset.kind === "plugin"
+                ? "rich"
+                : "glass"
+            }
             size="lg"
           />
           <div className="min-w-0 flex-1">

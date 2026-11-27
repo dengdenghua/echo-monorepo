@@ -11,7 +11,7 @@ vi.mock("@/components/workspace/agent-workbench-panel", () => ({
   }) => <output>{JSON.stringify(props)}</output>,
 }));
 
-it("keeps a focused live child running until its own completion receipt", () => {
+it("keeps a focused live child running until its own completion receipt", async () => {
   const props = {
     thread: { messages: [], values: {}, isLoading: true },
     focusedWorkbenchTurnIndex: 0,
@@ -23,7 +23,7 @@ it("keeps a focused live child running until its own completion receipt", () => 
     },
   } as ComponentProps<typeof RealtimeWorkbenchSurface>;
   const { rerender } = render(<RealtimeWorkbenchSurface {...props} />);
-  let receipt = JSON.parse(screen.getByRole("status").textContent!);
+  let receipt = JSON.parse((await screen.findByRole("status")).textContent!);
   expect(receipt.runSettled).toBe(false);
   expect(receipt.isLoading).toBe(true);
   expect(receipt.hasAnswer).toBe(false);

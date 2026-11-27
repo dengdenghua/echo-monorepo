@@ -690,35 +690,9 @@ class HostToolBroker:
 
         # Re-check every mutable gate at dispatch time. This closes revoked
         # plugin/disabled-skill and tenant changes after thread/resume.
-        executor = self._stack.executor
-        execution_session = self._execution_session(auto_approve=False)
-        with session_scope(execution_session):
-            registry = executor.registry
-            if not registry.has(entry.skill_name):
-                return dynamic_tool_failure("dynamic tool is no longer visible to this tenant")
-            try:
-                if not registry.is_enabled(entry.skill_name):
-                    return dynamic_tool_failure("dynamic tool was disabled after catalog creation")
-            except (AttributeError, TypeError, ValueError, KeyError):
-                return dynamic_tool_failure("dynamic tool enablement could not be verified")
-            try:
-                live_policy = _effective_tool_policy(self._agent, self._context)
-            except (AttributeError, TypeError, ValueError):
-                return dynamic_tool_failure("dynamic tool policy could not be verified")
-            if not live_policy.allows(entry.skill_name):
-                return dynamic_tool_failure("dynamic tool is no longer allowed for this role")
-            try:
-                current_skill = registry.get(entry.skill_name)
-            except (AttributeError, KeyError, TypeError, ValueError):
-                return dynamic_tool_failure("dynamic tool implementation could not be verified")
-            if (
-                current_skill is not entry.skill_ref
-                or str(getattr(current_skill, "trusted_source", "") or "") != entry.trusted_source
-                or getattr(current_skill, "handler", None) is not entry.handler_ref
-            ):
-                return dynamic_tool_failure(
-                    "dynamic tool implementation changed after catalog creation"
-                )
+        gate_error = self._verify_live_entry(entry)
+        if gate_error is not None:
+            return dynamic_tool_failure(gate_error)
 
         outside = self._write_outside_scope(entry, arguments)
         if outside is not None:
@@ -857,6 +831,37 @@ class HostToolBroker:
                 for item in removed["contentItems"]
             )
         return dict(result)
+
+    def _verify_live_entry(self, entry: _CatalogEntry) -> str | None:
+        """Re-verify registry visibility, enablement, policy, and handler identity."""
+        executor = self._stack.executor
+        execution_session = self._execution_session(auto_approve=False)
+        with session_scope(execution_session):
+            registry = executor.registry
+            if not registry.has(entry.skill_name):
+                return "dynamic tool is no longer visible to this tenant"
+            try:
+                if not registry.is_enabled(entry.skill_name):
+                    return "dynamic tool was disabled after catalog creation"
+            except (AttributeError, TypeError, ValueError, KeyError):
+                return "dynamic tool enablement could not be verified"
+            try:
+                live_policy = _effective_tool_policy(self._agent, self._context)
+            except (AttributeError, TypeError, ValueError):
+                return "dynamic tool policy could not be verified"
+            if not live_policy.allows(entry.skill_name):
+                return "dynamic tool is no longer allowed for this role"
+            try:
+                current_skill = registry.get(entry.skill_name)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                return "dynamic tool implementation could not be verified"
+            if (
+                current_skill is not entry.skill_ref
+                or str(getattr(current_skill, "trusted_source", "") or "") != entry.trusted_source
+                or getattr(current_skill, "handler", None) is not entry.handler_ref
+            ):
+                return "dynamic tool implementation changed after catalog creation"
+        return None
 
     def _write_outside_scope(self, entry: _CatalogEntry, arguments: dict[str, Any]) -> str | None:
         """Why an absolute write target or command folder is outside this

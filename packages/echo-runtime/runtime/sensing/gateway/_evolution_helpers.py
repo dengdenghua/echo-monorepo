@@ -29,7 +29,7 @@ def _actor_from_request(request: Any) -> str:
 
 def _validate_kimi_swarm_real_provider_request(body: Any) -> None:
     try:
-        from runtime.safety.evolution import kimi_swarm_load_test as load_test_module
+        from runtime.safety.evolution.certifications import kimi_swarm_load_test as load_test_module
     except Exception:
         load_test_module = None  # type: ignore[assignment]
     if not bool(getattr(body, "confirm_real_provider", False)):
@@ -198,7 +198,7 @@ def _queue_agent_scorecard_gaps_impl(body: Any) -> dict[str, Any]:
     try:
         from runtime.memory.learning.review_queue import ReviewQueue
         from runtime.platform.process.paths import app_paths
-        from runtime.safety.evolution.agent_competitor_scorecard import (
+        from runtime.safety.evolution.certifications.agent_competitor_scorecard import (
             compute_agent_competitor_scorecard,
         )
 

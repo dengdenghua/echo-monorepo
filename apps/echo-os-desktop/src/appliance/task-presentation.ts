@@ -178,13 +178,42 @@ export function approvalText(task: EchoTaskProjection): string {
     : "Agent 请求执行一项需要你授权的操作";
 }
 
+const ECHO_UI_FENCE_RE = /```echo-ui\s*\r?\n([\s\S]*?)```/i;
+
+function formatReadableTaskSummary(summary: string): string {
+  const match = ECHO_UI_FENCE_RE.exec(summary);
+  if (!match) return summary;
+  const prose = summary.replace(/```echo-ui[\s\S]*?```/gi, "").trim();
+  if (match[1]) {
+    try {
+      const parsed: unknown = JSON.parse(match[1].trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        const intro =
+          typeof record.intro === "string" ? record.intro.trim() : "";
+        const title =
+          typeof record.title === "string" ? record.title.trim() : "";
+        if (intro) return intro;
+        if (title && prose) return `${title} · ${prose}`;
+        if (title) return title;
+      }
+    } catch {
+      // Fall through cleanly to surrounding prose on malformed echo-ui blocks.
+    }
+  }
+  return prose;
+}
+
 /**
  * 一句话进展：优先任务摘要，其次终止原因和最近一条活动。
- * 审批原因由调用方单独呈现，这里不重复。
+ * 审批原因由调用方单独呈现，这里不重复；结构化 `echo-ui` 视图块会提炼可读摘要。
  */
 export function taskHeadline(task: EchoTaskProjection): string | null {
-  const summary = task.summary?.trim();
-  if (summary) return summary;
+  const rawSummary = task.summary?.trim();
+  if (rawSummary) {
+    const summary = formatReadableTaskSummary(rawSummary);
+    if (summary) return summary;
+  }
   const reason = task.terminalReason?.trim();
   if (reason) return reason;
   const latest = [...task.activity].sort(

@@ -161,6 +161,26 @@ if (app.isPackaged) {
   }
 }
 
+function isTrustedRendererSender(event) {
+  const contents = event?.sender;
+  if (!contents) return false;
+  const isAppWindow =
+    contents === mainWindow?.webContents ||
+    Array.from(auxiliaryWindows.values()).some(
+      (win) => !win.isDestroyed() && win.webContents === contents,
+    );
+  if (!isAppWindow) return false;
+  const frameUrl = String(event?.senderFrame?.url || "");
+  if (app.isPackaged || BUILT_RENDERER_SMOKE) {
+    return desktopProtocol.isDesktopAppURL(frameUrl);
+  }
+  try {
+    return new URL(frameUrl).origin === new URL(DEV_URL).origin;
+  } catch {
+    return false;
+  }
+}
+
 function setupAutoUpdater() {
   if (!autoUpdater) return;
   autoUpdater.autoDownload = false;
@@ -175,12 +195,14 @@ function setupAutoUpdater() {
   autoUpdater.on("error", (err) => {
     console.warn("[echo] auto-update error:", err?.message || err);
   });
-  ipcMain.on("app:check-for-update", () => {
+  ipcMain.on("app:check-for-update", (event) => {
+    if (!isTrustedRendererSender(event)) return;
     autoUpdater.checkForUpdates().catch((err) => {
       console.warn("[echo] check-for-update failed:", err?.message || err);
     });
   });
-  ipcMain.on("app:install-update", () => {
+  ipcMain.on("app:install-update", (event) => {
+    if (!isTrustedRendererSender(event)) return;
     autoUpdater.quitAndInstall();
   });
 }
@@ -539,15 +561,23 @@ async function getAriaTree(target, opts) {
     );
     return {
       ok: true,
-      nodes: nodes.map((n) => ({
-        id: String(n.nodeId),
-        role: n.role?.value ?? "",
-        name: n.name?.value ?? "",
-        value: n.value?.value ?? "",
-        backendDOMNodeId: n.backendDOMNodeId,
-        childIds: (n.childIds || []).map(String),
-        ignored: !!n.ignored,
-      })),
+      nodes: nodes.map((n) => {
+        const isProtected = Array.isArray(n.properties) && n.properties.some(
+          (p) =>
+            (p?.name === "protected" && p?.value?.value === true) ||
+            ((p?.name === "type" || p?.name === "inputType") &&
+              String(p?.value?.value || "").toLowerCase() === "password"),
+        );
+        return {
+          id: String(n.nodeId),
+          role: n.role?.value ?? "",
+          name: n.name?.value ?? "",
+          value: isProtected ? "" : (n.value?.value ?? ""),
+          backendDOMNodeId: n.backendDOMNodeId,
+          childIds: (n.childIds || []).map(String),
+          ignored: !!n.ignored,
+        };
+      }),
     };
   } finally {
     if (attachedHere) {
@@ -828,7 +858,7 @@ function configureBrowserPermissionRequests(sess) {
 function downloadRisk(filename) {
   const lower = String(filename || "").toLowerCase();
   if (
-    /\.(exe|msi|msp|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|reg|app|dmg|pkg|deb|rpm|apk)$/i.test(
+    /\.(exe|msi|msp|msix|appx|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|reg|lnk|hta|cpl|scf|url|vhd|vhdx|jar|py|sh|command|app|dmg|pkg|deb|rpm|apk)$/i.test(
       lower,
     )
   ) {
@@ -1159,8 +1189,27 @@ const pendingNavigationRestores = new Map();
 const webviewAttachQueue = [];
 
 function restoreQueuedNavigation(contents) {
-  contents.on("will-attach-webview", (_event, webPreferences, params) => {
+  contents.on("will-attach-webview", (event, webPreferences, params) => {
     webPreferences.preload = require.resolve("@echo/electron-shared/webview-preload.cjs");
+    delete webPreferences.preloadURL;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+    webPreferences.webviewTag = false;
+    if (
+      params.partition &&
+      params.partition !== BROWSER_PARTITION &&
+      params.partition !== PRIVATE_BROWSER_PARTITION
+    ) {
+      params.partition = BROWSER_PARTITION;
+    }
+    if (params.src && !/^(https?:|about:blank)/i.test(String(params.src))) {
+      event.preventDefault();
+      return;
+    }
     const now = Date.now();
     for (const [src, item] of pendingNavigationRestores) {
       if (now - item.queuedAt > 30_000) pendingNavigationRestores.delete(src);
@@ -1296,11 +1345,19 @@ function showBrowserContextMenu(contents, params) {
 // ── IPC wiring ─────────────────────────────────────────────────
 function registerIpc() {
   const handle = (channel, fn) =>
-    ipcMain.handle(channel, async (_event, ...args) => fn(...args));
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (!isTrustedRendererSender(event)) {
+        throw new Error(`[echo] IPC ${channel} rejected: untrusted sender`);
+      }
+      return fn(...args);
+    });
 
   // app
   handle("app:getVersion", () => app.getVersion());
-  handle("app:openExternal", (url) => shell.openExternal(url));
+  handle("app:openExternal", (url) => {
+    openSafeExternalURL(url);
+    return { ok: true };
+  });
   handle("app:getPlatform", () => process.platform);
 
   // notifications — long-task attention (completed / failed / approval /
@@ -1316,7 +1373,7 @@ function registerIpc() {
     isTrustedSender: (event) => isTrustedClipboardFrame(event, {
       isAppContents: isAppRendererContents,
       isAppURL: desktopProtocol.isDesktopAppURL,
-      devURL: app.isPackaged ? null : (process.env.ELECTRON_START_URL || "http://localhost:5173"),
+      devURL: app.isPackaged ? null : DEV_URL,
     }),
   });
   createAttentionNotifications({
@@ -1338,6 +1395,10 @@ function registerIpc() {
   handle("backend:getBaseURL", () => resolveBackendBaseURL());
   handle("backend:getStatus", () => managedBackend.getStatus());
   ipcMain.on("backend:getBaseURLSync", (event) => {
+    if (!isTrustedRendererSender(event)) {
+      event.returnValue = "";
+      return;
+    }
     event.returnValue = resolveBackendBaseURL();
   });
   handle("backend:restart", async () => {
@@ -1533,6 +1594,12 @@ function registerIpc() {
     }
   });
   handle("desktop:openItem", async (p) => {
+    if (!isDirectDesktopItem(p)) {
+      return {
+        ok: false,
+        error: "Only direct items on the Desktop can be opened",
+      };
+    }
     const error = await shell.openPath(p);
     return error ? { ok: false, error } : { ok: true };
   });
@@ -2318,6 +2385,11 @@ if (!app.requestSingleInstanceLock()) {
   app.on("web-contents-created", (_event, contents) => {
     if (contents.getType() !== "webview") return;
     const oauthBridge = attachMcpOAuthDeepLinkBridge(contents);
+    contents.on("will-navigate", (navEvent, navUrl) => {
+      if (!/^(https?:|about:blank)/i.test(String(navUrl || ""))) {
+        navEvent.preventDefault();
+      }
+    });
     contents.setWindowOpenHandler(({ url }) => {
       if (oauthBridge.handleWindowOpen(url)) {
         return { action: "deny" };

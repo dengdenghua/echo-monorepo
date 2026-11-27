@@ -145,6 +145,8 @@ class _NavigationBackendMixin:
                     image = page.screenshot(full_page=True, type="png")
                     return {
                         "base64": base64.b64encode(image).decode("ascii"),
+                        "mime_type": "image/png",
+                        "fallback": False,
                         "width": width,
                         "height": height,
                     }
@@ -178,6 +180,8 @@ class _NavigationBackendMixin:
 """.strip()
         return {
             "base64": base64.b64encode(svg.encode("utf-8")).decode("ascii"),
+            "mime_type": "image/svg+xml",
+            "fallback": True,
             "width": width,
             "height": height,
         }

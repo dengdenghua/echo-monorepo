@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -13,7 +14,43 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { expect, it, vi } from "vitest";
+import { I18nProvider } from "@/core/i18n/context";
+import { zhCN } from "@/core/i18n/locales";
 import { useDesktopWorkspaces } from "./use-desktop-workspaces";
+
+vi.mock("@/core/engines/api", () => ({
+  useEngines: () => ({ data: { engines: [] } }),
+}));
+vi.mock("@/core/workbench/availability", () => ({
+  useWorkbenchAvailabilitySync: vi.fn(),
+}));
+vi.mock("@/core/workbench/use-workbench-packages", () => ({
+  useWorkbenchPackages: () => ({
+    installedSet: new Set<string>(),
+    packageStatuses: new Map(),
+    runtimeStatuses: new Map(),
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+    invalidate: vi.fn(),
+  }),
+}));
+vi.mock("@/components/store/use-personal-apps", () => ({
+  usePersonalApps: () => ({
+    data: { apps: [] },
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@/components/workspace/sidebar-footer", () => ({
+  AgentFooter: () => <div data-testid="mock-agent-footer" />,
+}));
+vi.mock("@/components/workspace/command-palette", () => ({
+  CommandPalette: () => null,
+}));
 
 vi.mock("@/app/workspace/workspace-routes", () => ({
   createWorkspaceRoute: () => {
@@ -115,10 +152,17 @@ function Host() {
 }
 
 function show() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <MemoryRouter initialEntries={["/desktop"]}>
-      <Host />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider initialLocale="zh-CN" initialTranslations={zhCN}>
+        <MemoryRouter initialEntries={["/desktop"]}>
+          <Host />
+        </MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
   );
 }
 

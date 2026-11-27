@@ -15,8 +15,6 @@ const MISSING_STANDALONE_ASSET_TESTS = [
   "vite.config.test.ts",
   "../../packages/web-shared/src/components/store/digital-employee-catalog.test.ts",
   "../../packages/web-shared/src/core/browser/chrome-dom-actions.test.tsx",
-  "../../packages/web-shared/src/core/realtime/protocol-enum-parity.test.ts",
-  "../../packages/web-shared/src/core/tv/continuity.test.ts",
 ];
 
 /**
@@ -24,9 +22,6 @@ const MISSING_STANDALONE_ASSET_TESTS = [
  * in @echo/web-shared (quarantined rather than deleting or rewriting tests).
  */
 const CONVERGENCE_DRIFT_TESTS = [
-  "../../packages/web-shared/src/app/browser/browser-layout-contract.test.ts",
-  "../../packages/web-shared/src/app/browser/persona-theme-contract.test.ts",
-  "../../packages/web-shared/src/app/workspace/design/plugin-node-frame.contract.test.ts",
   "../../packages/web-shared/src/app/workspace/knowledge/page.test.tsx",
   "../../packages/web-shared/src/components/ui/dropdown-menu.test.tsx",
   "../../packages/web-shared/src/components/workspace/agents/department-scenarios.test.tsx",
@@ -42,8 +37,6 @@ const CONVERGENCE_DRIFT_TESTS = [
   "../../packages/web-shared/src/components/workspace/parallel-agents-panel.test.tsx",
   "../../packages/web-shared/src/components/workspace/replay-panel.test.tsx",
   "../../packages/web-shared/src/components/workspace/settings/memory-settings-page.test.tsx",
-  "../../packages/web-shared/src/components/workspace/sidebar-footer.test.tsx",
-  "../../packages/web-shared/src/components/workspace/workspace-surface-header.test.tsx",
   "../../packages/web-shared/src/core/account/query-keys.test.ts",
   "../../packages/web-shared/src/core/agents/assistant-naming.test.ts",
   "../../packages/web-shared/src/core/agents/conversation-identity.test.ts",
@@ -59,7 +52,6 @@ const CONVERGENCE_DRIFT_TESTS = [
   "../../packages/web-shared/src/core/oct/hooks.test.tsx",
   "../../packages/web-shared/src/core/projects/query-keys.test.ts",
   "../../packages/web-shared/src/core/realtime/stream-telemetry-identity.test.ts",
-  "../../packages/web-shared/src/core/rehype/index.test.ts",
   "../../packages/web-shared/src/core/settings/automation-preferences.test.ts",
   "../../packages/web-shared/src/core/settings/hooks.test.tsx",
   "../../packages/web-shared/src/core/skills/query-keys.test.ts",
@@ -69,8 +61,6 @@ const CONVERGENCE_DRIFT_TESTS = [
   "../../packages/web-shared/src/core/workbench/apps.test.ts",
   "../../packages/web-shared/src/core/workbench/remote-surface.test.tsx",
   "../../packages/web-shared/src/providers/AuthProvider.test.tsx",
-  "../../packages/web-shared/src/styles/cjk-letter-spacing.test.ts",
-  "../../packages/web-shared/src/styles/globals.test.ts",
   "../../packages/web-shared/src/styles/theme-a11y-contract.test.ts",
   "../../packages/web-shared/src/test/type-assertion-ratchet.test.ts",
 ];

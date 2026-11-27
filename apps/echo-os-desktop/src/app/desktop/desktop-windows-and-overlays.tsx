@@ -1,147 +1,47 @@
-import {
-  AppOpenChoice,
-} from "@/appliance/app-open-choice";
-import {
-  findWorkbenchApp,
-} from "@/core/workbench/apps";
-import {
-  workbenchRoute,
-} from "@/core/router/desktop-workspace-route";
-import {
-  toast,
-} from "sonner";
-import {
-  TaskApprovalDialog,
-} from "@/appliance/task-approval-dialog";
-import {
-  AmbientMemorySentinelSheet,
-} from "@/appliance/ambient-memory-sentinel-sheet";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  HighRiskApprovalDialog,
-} from "@/appliance/high-risk-approval-dialog";
-import {
-  SystemAppWindowProvider,
-  systemAppForWindow,
-} from "@/appliance/system-app-window";
-import {
-  AppWindow,
-} from "@/appliance/app-window";
-import {
-  MacAboutDialog,
-  MacControlCenter,
-  MacLaunchpad,
-  MacLiquidGlassPanel,
-  MacNotificationCenter,
-  MacSpotlight,
-  MacSystemActionDialog,
-} from "@/appliance/macos-shell";
-import {
-  MissionControl,
-} from "@/appliance/mission-control";
-import {
-  playSystemSound,
-} from "@/appliance/desktop-audio-feedback";
-import type { DesktopCoreState } from "@/app/desktop/use-desktop-core";
-import type { DesktopWindowsState } from "@/app/desktop/use-desktop-windows";
-import type { DesktopAppsAndApprovalsState } from "@/app/desktop/use-desktop-apps-and-approvals";
-import type { DesktopItemsAndDockState } from "@/app/desktop/use-desktop-items-and-dock";
-import type { SystemAppId } from "@/appliance/system-app-window";
-import { renderDesktopSystemApp } from "@/app/desktop/desktop-system-app-view";
+import { AppOpenChoice } from "@/appliance/app-open-choice";
+import { findWorkbenchApp } from "@/core/workbench/apps";
+import { workbenchRoute } from "@/core/router/desktop-workspace-route";
+import { lazy, Suspense } from "react";
+import { PictureInPicture2Icon } from "lucide-react";
+import { toast } from "sonner";
+const TaskApprovalDialog = lazy(() =>
+  import("@/appliance/task-approval-dialog").then((m) => ({
+    default: m.TaskApprovalDialog,
+  })),
+);
+const DesktopOperatorPip = lazy(() =>
+  import("@/appliance/desktop-operator-pip").then((m) => ({
+    default: m.DesktopOperatorPip,
+  })),
+);
+const AmbientMemorySentinelSheet = lazy(() =>
+  import("@/appliance/ambient-memory-sentinel-sheet").then((m) => ({
+    default: m.AmbientMemorySentinelSheet,
+  })),
+);
+const EphemeralResultSurface = lazy(() =>
+  import("@/appliance/ephemeral-result-surface").then((m) => ({
+    default: m.EphemeralResultSurface,
+  })),
+);
+const AutomationSetupDrawer = lazy(() =>
+  import("@/appliance/automation-setup-drawer").then((m) => ({
+    default: m.AutomationSetupDrawer,
+  })),
+);
+import { cn } from "@/lib/utils";
+import { HighRiskApprovalDialog } from "@/appliance/high-risk-approval-dialog";
+import { SystemAppWindowProvider, systemAppForWindow } from "@/appliance/system-app-window";
+import { AppWindow, computeWindowPresetGeometry } from "@/appliance/app-window";
+import { WindowSwitcherHud } from "@/appliance/window-switcher-hud";
+import { MacAboutDialog, MacControlCenter, MacLaunchpad, MacLiquidGlassPanel, MacNotificationCenter, MacSpotlight, MacSystemActionDialog } from "@/appliance/macos-shell";
+import { MissionControl } from "@/appliance/mission-control";
+import { playSystemSound } from "@/appliance/desktop-audio-feedback";
 
-export function DesktopWindowsAndOverlays({
-  core,
-  wins,
-  apps,
-  items,
-}: {
-  core: DesktopCoreState;
-  wins: DesktopWindowsState;
-  apps: DesktopAppsAndApprovalsState;
-  items: DesktopItemsAndDockState;
-}) {
-  const {
-    aboutOpen,
-    agentDesktopHealth,
-    applySystemControl,
-    availableSystemActions,
-    cancelSystemAction,
-    clearNativeNotifications,
-    confirmSystemAction,
-    controlCenterOpen,
-    desktopApprovalBusy,
-    desktopApprovalConsent,
-    desktopMode,
-    desktopTheme,
-    dismissNativeNotification,
-    handleSelectDesktopTheme,
-    intentInsertTextRef,
-    launchpadOpen,
-    liquidGlassIntensity,
-    liquidGlassOpen,
-    liquidGlassStyle,
-    liquidGlassTuning,
-    memorySentinelOpen,
-    missionControlOpen,
-    nativeNotifications,
-    navigate,
-    notificationServiceAvailable,
-    notificationsOpen,
-    patchLiquidGlassTuning,
-    pendingSystemAction,
-    requestSystemAction,
-    resetLiquidGlass,
-    setDesktopApprovalConsent,
-    setLiquidGlassIntensity,
-    setLiquidGlassStyle,
-    setMemorySentinelOpen,
-    setMissionControlOpen,
-    setOverlay,
-    spotlightOpen,
-    systemActionBusy,
-    systemActionError,
-    systemControls,
-    taskProjection,
-    trustedMcpCount,
-    visibleDesktopApps,
-    webSession,
-  } = core;
-  const {
-    appOpenChoice,
-    applySystemUpdate,
-    closeSystemApp,
-    closeWindow,
-    focusWindow,
-    focusedWin,
-    geometries,
-    minimizeWindow,
-    minimized,
-    openApp,
-    openLiquidGlass,
-    openSystemSettings,
-    pendingAppControl,
-    query,
-    refreshSystemUpdate,
-    setAppOpenChoice,
-    setPendingAppControl,
-    setQuery,
-    systemUpdateBusy,
-    systemUpdateCapabilities,
-    systemUpdateStatus,
-    updateWindowGeometry,
-    windowStack,
-    windows,
-  } = wins;
-  const {
-    confirmAppControl,
-    confirmDesktopApproval,
-    macShellApps,
-    submit,
-  } = apps;
+import type { DesktopShellState } from "./use-desktop-items-and-dock";
 
-  const renderSystemApp = (app: SystemAppId) => renderDesktopSystemApp({ app, core, wins, apps });
+export function DesktopWindowsAndOverlays({ state }: { state: DesktopShellState }) {
+  const { navigate, spotlightOpen, launchpadOpen, controlCenterOpen, notificationsOpen, liquidGlassOpen, aboutOpen, setOverlay, query, setQuery, appOpenChoice, setAppOpenChoice, nativeNotifications, notificationServiceAvailable, visibleDesktopApps, agentDesktopHealth, taskProjection, desktopAutomationBinding, operatorPipOpen, setOperatorPipOpen, automationSetupOpen, setAutomationSetupOpen, activeAutomationThreadId, handleAutomationBindingChange, desktopMode, setDesktopMode, windows, minimized, focusedWin, geometries, windowStack, closeWindow, minimizeWindow, restoreWindow, focusWindow, updateWindowGeometry, switcherState, setSwitcherState, openBrowser, trustedMcpCount, memorySentinelOpen, setMemorySentinelOpen, intentInsertTextRef, handleHandoffTaskToTV, ephemeralResultTask, setEphemeralResultTask, handleDismissEphemeralTask, desktopApprovalConsent, setDesktopApprovalConsent, desktopApprovalBusy, desktopTheme, handleSelectDesktopTheme, liquidGlassStyle, liquidGlassIntensity, liquidGlassTuning, setLiquidGlassStyle, setLiquidGlassIntensity, patchLiquidGlassTuning, resetLiquidGlass, pendingAppControl, setPendingAppControl, openLiquidGlass, openSystemSettings, missionControlOpen, setMissionControlOpen, systemControls, availableSystemActions, pendingSystemAction, systemActionBusy, systemActionError, applySystemControl, requestSystemAction, cancelSystemAction, confirmSystemAction, webSession, systemUpdateCapabilities, systemUpdateStatus, systemUpdateBusy, refreshSystemUpdate, applySystemUpdate, dismissNativeNotification, clearNativeNotifications, openApp, executeInstantDesktopAction, confirmAppControl, macShellApps, submit, confirmDesktopApproval, openTaskThread, spotlightWindows, spotlightCommands, spotlightAgents, spotlightTasks, closeSystemApp, pairedSplitWindows, handleSplitDividerPointerDown, renderSystemApp, boundAutomationTargetLabel, activeAutomationTask, openComputerConsole, dispatchDesktopIntent } = state;
   return (
     <>
       <div
@@ -186,14 +86,57 @@ export function DesktopWindowsAndOverlays({
             />
           );
         })}
+        {pairedSplitWindows && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整分屏宽度"
+            data-testid="split-window-divider"
+            data-desktop-interactive
+            title="拖动调整左右分屏比例 · 双击恢复均分"
+            onPointerDown={handleSplitDividerPointerDown}
+            onDoubleClick={() => {
+              updateWindowGeometry(
+                pairedSplitWindows.left.win.id,
+                computeWindowPresetGeometry("left"),
+              );
+              updateWindowGeometry(
+                pairedSplitWindows.right.win.id,
+                computeWindowPresetGeometry("right"),
+              );
+              playSystemSound("snap");
+            }}
+            className="group/split absolute flex cursor-col-resize items-center justify-center"
+            style={{
+              left: pairedSplitWindows.left.geom.x + pairedSplitWindows.left.geom.w - 3,
+              top: pairedSplitWindows.left.geom.y,
+              height: pairedSplitWindows.left.geom.h,
+              width: 10,
+              zIndex: 65,
+            }}
+          >
+            <span className="h-12 w-1 rounded-full bg-foreground/20 opacity-40 transition-all group-hover/split:h-24 group-hover/split:bg-core group-hover/split:opacity-95" />
+          </div>
+        )}
       </div>
+
+      {/* System-owned surfaces are siblings of application windows so their
+          z-index is not trapped inside the desktop-content stacking context. */}
       <MacSpotlight
         open={spotlightOpen}
         query={query}
         apps={macShellApps}
+        windows={spotlightWindows}
+        quickCommands={spotlightCommands}
+        agents={spotlightAgents}
+        recentTasks={spotlightTasks}
         onQueryChange={setQuery}
         onClose={() => setOverlay("spotlight", false)}
         onSubmit={submit}
+        onExecuteInstantAction={executeInstantDesktopAction}
+        onDispatchIntent={(prompt) => {
+          void dispatchDesktopIntent(prompt);
+        }}
       />
       <AppOpenChoice
         name={appOpenChoice?.name}
@@ -243,6 +186,36 @@ export function DesktopWindowsAndOverlays({
           playSystemSound("whoosh");
           setMissionControlOpen(false);
         }}
+      />
+      <WindowSwitcherHud
+        open={switcherState.open}
+        items={switcherState.items}
+        selectedIndex={switcherState.selectedIndex}
+        onSelect={(id) => {
+          playSystemSound("snap");
+          restoreWindow(id);
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 });
+        }}
+        onCloseWindow={(id) => {
+          playSystemSound("toggle");
+          const sys = systemAppForWindow(id);
+          if (sys) closeSystemApp(sys);
+          else closeWindow(id);
+          setSwitcherState((prev) => {
+            const nextItems = prev.items.filter((item) => item.id !== id);
+            if (nextItems.length === 0) {
+              return { open: false, items: [], selectedIndex: 0 };
+            }
+            return {
+              open: true,
+              items: nextItems,
+              selectedIndex: Math.min(prev.selectedIndex, nextItems.length - 1),
+            };
+          });
+        }}
+        onClose={() =>
+          setSwitcherState({ open: false, items: [], selectedIndex: 0 })
+        }
       />
       <MacControlCenter
         open={controlCenterOpen}
@@ -340,28 +313,115 @@ export function DesktopWindowsAndOverlays({
         onConfirm={confirmAppControl}
       />
 
-      <AmbientMemorySentinelSheet
-        open={memorySentinelOpen}
-        onClose={() => setMemorySentinelOpen(false)}
-        auditIntegrity={taskProjection?.auditIntegrity ?? null}
-        trustedMcpCount={trustedMcpCount}
-        onInsertCredentialHandle={(handle) => {
-          const token = handle.startsWith("@") ? handle : `@${handle}`;
-          setMemorySentinelOpen(false);
-          intentInsertTextRef.current?.(token);
-        }}
-      />
+      {memorySentinelOpen && (
+        <Suspense fallback={null}>
+          <AmbientMemorySentinelSheet
+            open={memorySentinelOpen}
+            onClose={() => setMemorySentinelOpen(false)}
+            auditIntegrity={taskProjection?.auditIntegrity ?? null}
+            trustedMcpCount={trustedMcpCount}
+            onInsertCredentialHandle={(handle) => {
+              const token = handle.startsWith("@") ? handle : `@${handle}`;
+              setMemorySentinelOpen(false);
+              intentInsertTextRef.current?.(token);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {ephemeralResultTask && (
+        <Suspense fallback={null}>
+          <EphemeralResultSurface
+            task={ephemeralResultTask}
+            onClose={() => setEphemeralResultTask(null)}
+            onDismiss={(task) => handleDismissEphemeralTask(task.id)}
+            onOpenWorkbench={(task, artifact) => {
+              setEphemeralResultTask(null);
+              openTaskThread(task, artifact);
+            }}
+            onFollowUp={(task, prompt) => {
+              setEphemeralResultTask(null);
+              void dispatchDesktopIntent(prompt, task.agentId ?? undefined);
+            }}
+            onHandoffToTV={(task) => handleHandoffTaskToTV(task)}
+          />
+        </Suspense>
+      )}
+
+      {automationSetupOpen && (
+        <Suspense fallback={null}>
+          <AutomationSetupDrawer
+            open={automationSetupOpen}
+            onClose={() => setAutomationSetupOpen(false)}
+            onOpenBrowser={() => {
+              setAutomationSetupOpen(false);
+              setDesktopMode("workspace");
+              openBrowser();
+            }}
+            onOpenComputerConsole={() => {
+              setAutomationSetupOpen(false);
+              openComputerConsole();
+            }}
+            onOpenOperatorPip={() => {
+              setAutomationSetupOpen(false);
+              setOperatorPipOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {operatorPipOpen && (
+        <Suspense fallback={null}>
+          <DesktopOperatorPip
+            open={operatorPipOpen}
+            onClose={() => setOperatorPipOpen(false)}
+            binding={desktopAutomationBinding}
+            activeThreadId={
+              activeAutomationThreadId ?? activeAutomationTask?.threadId ?? null
+            }
+            activeTaskTitle={activeAutomationTask?.title ?? null}
+            onOpenComputerConsole={openComputerConsole}
+            onOpenBrowser={() => {
+              setDesktopMode("workspace");
+              openBrowser();
+            }}
+            onReleaseBinding={() => handleAutomationBindingChange(null)}
+          />
+        </Suspense>
+      )}
+
+      {!operatorPipOpen &&
+        (desktopAutomationBinding !== null ||
+          Boolean(activeAutomationTask)) && (
+          <button
+            type="button"
+            data-testid="desktop-operator-floating-pill"
+            data-desktop-interactive
+            onClick={() => setOperatorPipOpen(true)}
+            className="fixed right-5 top-11 z-[95] inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-card/85 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl transition-transform hover:scale-[1.03] active:scale-[0.98]"
+          >
+            <span className="size-2 animate-pulse rounded-full bg-emerald-400" />
+            <PictureInPicture2Icon className="size-3.5 text-core" />
+            <span>
+              {boundAutomationTargetLabel
+                ? `实况接管 · ${boundAutomationTargetLabel}`
+                : "实况接管中"}
+            </span>
+          </button>
+        )}
 
       {desktopApprovalConsent && (
         <div data-desktop-interactive className="fixed inset-0 z-[120]">
-          <TaskApprovalDialog
-            consent={desktopApprovalConsent}
-            busy={desktopApprovalBusy}
-            onCancel={() => {
-              if (!desktopApprovalBusy) setDesktopApprovalConsent(null);
-            }}
-            onConfirm={() => void confirmDesktopApproval()}
-          />
+          <Suspense fallback={null}>
+            <TaskApprovalDialog
+              consent={desktopApprovalConsent}
+              busy={desktopApprovalBusy}
+              onCancel={() => {
+                if (!desktopApprovalBusy) setDesktopApprovalConsent(null);
+              }}
+              onConfirm={() => void confirmDesktopApproval()}
+            />
+          </Suspense>
         </div>
       )}
     </>

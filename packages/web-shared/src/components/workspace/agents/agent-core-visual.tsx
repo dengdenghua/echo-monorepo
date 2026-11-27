@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   Bot,
+  ChevronLeft,
+  ChevronRight,
   ImagePlus,
   Link,
   Loader2,
@@ -164,6 +166,9 @@ export function AgentCoreVisual({
     [t],
   );
   const visualUrls = agent.visual_urls ?? {};
+  const hasMultiViewVisuals =
+    ["front", "side", "back"].filter((key) => Boolean(visualUrls[key])).length >
+    1;
   const activeGeneratedVisual = visualUrls[view] ?? null;
   const activeAvatar = agent.avatar_url
     ? withAgentAvatarVersion(agent.avatar_url)
@@ -172,7 +177,11 @@ export function AgentCoreVisual({
   const isAvatarOnly = Boolean(activeVisual && !activeGeneratedVisual);
   const switchAgents = agents.length > 0 ? agents : [agent];
   const activeSwitchAgentRef = useRef<HTMLButtonElement | null>(null);
-  const switchAgentEdgeSpacer = "calc(50% - 1.375rem)";
+  const switcherRailRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setView("front");
+  }, [agent.id]);
 
   useEffect(() => {
     const activeButton = activeSwitchAgentRef.current;
@@ -186,6 +195,12 @@ export function AgentCoreVisual({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [agent.id, switchAgents.length]);
+
+  function scrollSwitcher(direction: -1 | 1) {
+    const rail = switcherRailRef.current;
+    if (!rail) return;
+    rail.scrollBy({ left: direction * 180, behavior: "smooth" });
+  }
 
   function toggleVisualPromptOption(id: string) {
     setSelectedVisualPromptIds((current) =>
@@ -244,52 +259,51 @@ export function AgentCoreVisual({
   }
 
   return (
-    <section className="dark relative min-h-[520px] overflow-hidden bg-background text-foreground md:min-h-0">
+    <section className="dark relative flex min-h-[520px] flex-col overflow-hidden bg-background text-foreground md:min-h-0">
       <div className="pointer-events-none absolute inset-0 opacity-[0.16] [background-image:radial-gradient(circle_at_48%_62%,color-mix(in_oklab,var(--primary)_12%,transparent),transparent_30%),linear-gradient(90deg,rgba(255,255,255,0.055)_1px,transparent_1px),linear-gradient(180deg,rgba(255,255,255,0.035)_1px,transparent_1px)] [background-size:100%_100%,34px_34px,34px_34px]" />
-      <div className="pointer-events-none absolute left-[11%] top-[28%] text-7xl font-black uppercase tracking-normal text-white/[0.035] 2xl:text-8xl">
-        {t.agentConfig.visualWatermark}
+      <div className="pointer-events-none absolute inset-x-0 top-[24%] right-24 overflow-hidden pl-[9%]">
+        <div className="truncate text-6xl font-black uppercase tracking-normal text-white/[0.035] xl:text-7xl">
+          {t.agentConfig.visualWatermark}
+        </div>
       </div>
-      <div className="pointer-events-none absolute bottom-[44%] left-[15%] text-sm font-mono uppercase tracking-[0.55em] text-white/[0.045]">
-        {t.agentConfig.visualLoadoutLabel}
-      </div>
-      <div className="absolute right-8 top-8 z-20 rounded-sm border border-primary/20 bg-black/18 px-2 py-1 font-mono text-xs uppercase tracking-[0.32em] text-primary/80">
-        REC
-      </div>
-      <div className="absolute right-5 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-3">
-        {viewOptions.map(([key, label]) => (
-          <button
-            key={key}
-            className={cn(
-              "group relative h-[74px] w-[62px] rounded-sm border bg-black/18 p-1 text-left transition xl:h-[92px] xl:w-[78px]",
-              view === key
-                ? "border-core"
-                : "border-white/10 opacity-45 hover:opacity-85",
-            )}
-            type="button"
-            onClick={() => setView(key)}
-          >
-            <span className="absolute left-2 top-2 z-10 font-mono text-xs uppercase tracking-[0.25em] text-muted-foreground">
-              {key}
-            </span>
-            <span className="flex h-full items-end justify-center overflow-hidden rounded-sm bg-white/[0.035] pb-1">
-              {visualUrls[key] ? (
-                <AuthenticatedImage
-                  alt={`${agent.display_name} ${key}`}
-                  className="h-[54px] w-full object-contain xl:h-[70px]"
-                  src={visualUrls[key]}
-                />
-              ) : (
-                <Bot className="mb-5 size-6 text-muted-foreground" />
-              )}
-            </span>
-            <span className="absolute bottom-2 right-2 font-mono text-xs uppercase text-muted-foreground">
-              {label}
-            </span>
-          </button>
-        ))}
+
+      <div className="absolute right-4 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-2.5">
+        {hasMultiViewVisuals
+          ? viewOptions.map(([key, label]) => (
+              <button
+                key={key}
+                className={cn(
+                  "group relative h-[74px] w-[62px] rounded-sm border bg-black/25 p-1 text-left transition xl:h-[88px] xl:w-[74px]",
+                  view === key
+                    ? "border-core bg-black/40"
+                    : "border-white/15 opacity-75 hover:border-white/35 hover:opacity-100",
+                )}
+                type="button"
+                onClick={() => setView(key)}
+              >
+                <span className="absolute left-1.5 top-1.5 z-10 font-mono text-micro uppercase tracking-[0.18em] text-white/75">
+                  {key}
+                </span>
+                <span className="flex h-full items-end justify-center overflow-hidden rounded-sm bg-white/[0.07] pb-1">
+                  {visualUrls[key] ? (
+                    <AuthenticatedImage
+                      alt={`${agent.display_name} ${key}`}
+                      className="h-[52px] w-full object-contain xl:h-[66px]"
+                      src={visualUrls[key]}
+                    />
+                  ) : (
+                    <Bot className="mb-5 size-6 text-white/55" />
+                  )}
+                </span>
+                <span className="absolute bottom-1.5 right-1.5 font-mono text-micro uppercase text-white/75">
+                  {label}
+                </span>
+              </button>
+            ))
+          : null}
         <Button
           aria-label={t.agentConfig.visualGenerateAction}
-          className="h-8 w-[62px] rounded-sm border-primary/35 bg-black/15 px-1 text-xs xl:w-[78px]"
+          className="h-8 w-[62px] rounded-sm border-primary/35 bg-black/25 px-1 text-xs text-white/85 hover:bg-white/10 hover:text-white xl:w-[74px]"
           disabled={generateVisuals.isPending}
           title={t.agentConfig.visualGenerateAction}
           variant="outline"
@@ -302,22 +316,21 @@ export function AgentCoreVisual({
           )}
         </Button>
       </div>
-      <div className="absolute left-4 top-4 z-20 hidden items-center gap-2 rounded-sm border border-white/10 bg-black/15 px-3 py-2">
-        <span className="h-1.5 w-1.5 rounded-full bg-core" />
-        <span className="font-mono text-xs uppercase tracking-eyebrow text-muted-foreground">
-          {t.agentConfig.visualTitle}
-        </span>
-      </div>
-      <div className="relative z-10 h-full min-h-[520px] px-4 pb-8 pt-8 xl:min-h-[620px] xl:px-6 xl:pb-10 xl:pt-10">
-        <div className="relative flex h-full min-h-0 items-end justify-center overflow-hidden pr-20 xl:pr-24">
-          <div className="absolute bottom-[60px] h-16 w-[62%] rounded-[50%] border border-core/25 bg-core/10 shadow-[var(--echo-glow-core)]" />
-          <div className="absolute bottom-[100px] left-[10%] right-[18%] h-px bg-white/10" />
-          <div className="relative z-10 flex h-[500px] w-full max-w-[460px] items-end justify-center xl:h-[640px] xl:max-w-[580px]">
+
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col px-4 pb-20 pt-6 xl:px-6">
+        <div
+          className={cn(
+            "relative flex min-h-0 flex-1 items-end justify-center overflow-hidden",
+            hasMultiViewVisuals ? "pr-20 xl:pr-24" : "pr-16 xl:pr-20",
+          )}
+        >
+          <div className="absolute bottom-6 h-14 w-[62%] rounded-[50%] border border-core/25 bg-core/10 shadow-[var(--echo-glow-core)]" />
+          <div className="relative z-10 flex h-full w-full max-w-[440px] items-end justify-center pb-8">
             {activeVisual ? (
               <div
                 className={cn(
                   "flex w-full items-end justify-center",
-                  isAvatarOnly ? "pb-24 xl:pb-28" : "h-full",
+                  isAvatarOnly ? "pb-10" : "h-full",
                 )}
               >
                 <AuthenticatedImage
@@ -326,11 +339,11 @@ export function AgentCoreVisual({
                   className={cn(
                     "object-contain drop-shadow-2xl",
                     isAvatarOnly
-                      ? "h-[300px] w-[300px] rounded-md border border-white/10 bg-white/95 object-center p-0 mix-blend-normal xl:h-[360px] xl:w-[360px]"
+                      ? "size-[260px] rounded-lg border border-white/12 bg-white/95 object-center p-0 mix-blend-normal xl:size-[320px]"
                       : "max-h-full w-full object-center",
                   )}
                   fallback={
-                    <div className="mb-24 flex size-32 items-center justify-center rounded-sm border border-primary/35 bg-background text-6xl shadow-[var(--shadow-xs)]">
+                    <div className="mb-12 flex size-32 items-center justify-center rounded-sm border border-primary/35 bg-background text-6xl shadow-[var(--shadow-xs)]">
                       {agent.icon || (
                         <Bot className="size-16 text-muted-foreground" />
                       )}
@@ -340,7 +353,7 @@ export function AgentCoreVisual({
                 />
               </div>
             ) : (
-              <div className="mb-28 flex flex-col items-center justify-center gap-3 text-muted-foreground">
+              <div className="mb-16 flex flex-col items-center justify-center gap-3 text-muted-foreground">
                 <div className="flex size-32 items-center justify-center rounded-sm border border-primary/35 bg-background text-6xl shadow-[var(--shadow-xs)]">
                   {agent.icon || <Bot className="size-16" />}
                 </div>
@@ -349,84 +362,94 @@ export function AgentCoreVisual({
                 </span>
               </div>
             )}
-            <div className="absolute bottom-[52px] left-[6%] right-[6%] flex h-9 items-center justify-center gap-4 border-y border-core/30 bg-core/10 font-mono text-xs font-semibold uppercase tracking-[0.55em] text-core">
-              <span className="h-px w-10 bg-core/40" />
-              {t.agentConfig.visualSystemOnline}
-              <span className="h-px w-10 bg-core/40" />
-            </div>
-            <div className="absolute -bottom-2 left-1/2 z-30 flex max-w-[92%] -translate-x-1/2 scroll-px-3 items-center gap-2 overflow-x-auto rounded-sm border border-white/10 bg-black/35 px-2 py-2 shadow-[0_12px_34px_rgba(0,0,0,0.28)] backdrop-blur [scrollbar-width:none]">
-              <span
-                aria-hidden="true"
-                className="block shrink-0"
-                style={{
-                  minWidth: switchAgentEdgeSpacer,
-                  width: switchAgentEdgeSpacer,
-                }}
-              />
-              {switchAgents.map((candidate) => {
-                const active = candidate.id === agent.id;
-                const avatar = candidate.avatar_url
-                  ? withAgentAvatarVersion(candidate.avatar_url)
-                  : null;
-                return (
-                  <button
-                    key={candidate.id}
-                    ref={active ? activeSwitchAgentRef : undefined}
-                    type="button"
-                    aria-label={t.agentRoleProfile.switchToAgent(
-                      candidate.display_name,
-                    )}
-                    title={candidate.display_name}
-                    className={cn(
-                      "relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-sm border bg-white/[0.04] text-sm transition",
-                      active
-                        ? "border-core"
-                        : "border-white/12 opacity-68 hover:border-white/28 hover:opacity-100",
-                    )}
-                    onClick={() => {
-                      if (!active) onSelectAgent?.(candidate);
-                    }}
-                  >
-                    {avatar ? (
-                      <AuthenticatedImage
-                        alt={candidate.display_name}
-                        className="size-full bg-white object-cover object-top"
-                        src={avatar}
-                      />
-                    ) : (
-                      <span className="text-lg leading-none">
-                        {candidate.icon || <Bot className="size-4" />}
-                      </span>
-                    )}
-                    {active ? (
-                      <span className="absolute inset-x-1 bottom-1 h-0.5 rounded-full bg-core" />
-                    ) : null}
-                  </button>
-                );
-              })}
-              {onCreateAgent ? (
-                <button
-                  type="button"
-                  aria-label={t.agentWorld.newAgent}
-                  title={t.agentWorld.newAgent}
-                  className="group relative flex size-11 shrink-0 items-center justify-center rounded-sm border border-dashed border-white/28 bg-white/[0.04] text-muted-foreground transition hover:border-white/60 hover:bg-white/8 hover:text-foreground"
-                  onClick={onCreateAgent}
-                >
-                  <Plus className="size-4 transition-transform group-hover:scale-110" />
-                </button>
-              ) : null}
-              <span
-                aria-hidden="true"
-                className="block shrink-0"
-                style={{
-                  minWidth: switchAgentEdgeSpacer,
-                  width: switchAgentEdgeSpacer,
-                }}
-              />
-            </div>
+          </div>
+          <div className="pointer-events-none absolute inset-x-[12%] bottom-1 z-20 flex h-7 items-center justify-center gap-3 rounded-full border border-core/25 bg-black/45 px-4 font-mono text-xs font-medium uppercase tracking-[0.35em] text-core backdrop-blur-xs">
+            <span className="size-1.5 rounded-full bg-core" />
+            <span>{t.agentConfig.visualSystemOnline}</span>
           </div>
         </div>
       </div>
+
+      <div className="absolute inset-x-4 bottom-3 z-30 flex items-center gap-1.5 rounded-lg border border-white/12 bg-black/55 px-2 py-1.5 shadow-[0_12px_34px_rgba(0,0,0,0.35)] backdrop-blur">
+        {switchAgents.length > 5 ? (
+          <button
+            type="button"
+            aria-label="Scroll agents left"
+            onClick={() => scrollSwitcher(-1)}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-white/65 transition hover:bg-white/10 hover:text-white"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+        ) : null}
+        <div
+          ref={switcherRailRef}
+          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]"
+        >
+          {switchAgents.map((candidate) => {
+            const active = candidate.id === agent.id;
+            const avatar = candidate.avatar_url
+              ? withAgentAvatarVersion(candidate.avatar_url)
+              : null;
+            return (
+              <button
+                key={candidate.id}
+                ref={active ? activeSwitchAgentRef : undefined}
+                type="button"
+                aria-label={t.agentRoleProfile.switchToAgent(
+                  candidate.display_name,
+                )}
+                title={candidate.display_name}
+                className={cn(
+                  "relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-white/[0.04] text-sm transition",
+                  active
+                    ? "border-core ring-1 ring-core/40"
+                    : "border-white/12 opacity-72 hover:border-white/30 hover:opacity-100",
+                )}
+                onClick={() => {
+                  if (!active) onSelectAgent?.(candidate);
+                }}
+              >
+                {avatar ? (
+                  <AuthenticatedImage
+                    alt={candidate.display_name}
+                    className="size-full bg-white object-cover object-top"
+                    src={avatar}
+                  />
+                ) : (
+                  <span className="text-base leading-none">
+                    {candidate.icon || <Bot className="size-4" />}
+                  </span>
+                )}
+                {active ? (
+                  <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded-full bg-core" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        {switchAgents.length > 5 ? (
+          <button
+            type="button"
+            aria-label="Scroll agents right"
+            onClick={() => scrollSwitcher(1)}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-white/65 transition hover:bg-white/10 hover:text-white"
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        ) : null}
+        {onCreateAgent ? (
+          <button
+            type="button"
+            aria-label={t.agentWorld.newAgent}
+            title={t.agentWorld.newAgent}
+            className="group flex size-10 shrink-0 items-center justify-center rounded-md border border-dashed border-white/30 bg-white/[0.05] text-white/75 transition hover:border-white/65 hover:bg-white/12 hover:text-white"
+            onClick={onCreateAgent}
+          >
+            <Plus className="size-4 transition-transform group-hover:scale-110" />
+          </button>
+        ) : null}
+      </div>
+
       <Dialog open={visualPromptOpen} onOpenChange={setVisualPromptOpen}>
         <DialogContent className="dark max-h-[88vh] overflow-hidden rounded-sm border-white/10 bg-background p-0 text-foreground shadow-2xl sm:max-w-2xl">
           <div className="relative overflow-hidden border-b border-white/10 bg-card/90 px-5 py-4">
@@ -442,6 +465,23 @@ export function AgentCoreVisual({
 
           <div className="max-h-[calc(88vh-148px)] overflow-y-auto p-5">
             <div className="grid gap-3">
+              {characterProfile.visualKeywords.length > 0 ? (
+                <div className="rounded-sm border border-white/8 bg-black/18 p-3">
+                  <div className="mb-2 font-mono text-xs uppercase tracking-eyebrow text-white/44">
+                    {t.agentConfig.characterVisualKeywordsLabel}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {characterProfile.visualKeywords.map((keyword) => (
+                      <span
+                        key={keyword}
+                        className="rounded-md border border-primary/25 bg-primary/10 px-2 py-0.5 text-xs text-primary"
+                      >
+                        {keyword}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {visualPromptGroups.map((group) => (
                 <div
                   key={group.id}

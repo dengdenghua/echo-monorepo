@@ -1,15 +1,25 @@
 import { act, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type * as ReactRouterDom from "react-router-dom";
 import type * as AgentModule from "@/core/agents";
 import type * as ActiveModule from "@/core/agents/active";
 import type * as TaskSpaceModule from "@/appliance/task-space";
 
+import { registerOsWorkspaceExtensions } from "@/appliance/register-workspace-extensions";
+import { DesktopShellContext } from "@/components/workspace/desktop-shell-context";
 import { renderWithProviders } from "@/test/harness";
 import { STUB_RESPONSE_EVENT } from "@/core/api/client";
 import { eventBus } from "@/core/events";
 
-import WorkspaceLayout from "./layout";
+import WorkspaceLayout from "@/app/workspace/layout";
+
+beforeAll(() => {
+  registerOsWorkspaceExtensions();
+});
+
+vi.mock("@/components/workspace/attention-notifier-host", () => ({
+  AttentionNotifierHost: () => null,
+}));
 
 const activeAgentMock = vi.hoisted(() => vi.fn(() => null));
 
@@ -104,13 +114,14 @@ describe("<WorkspaceLayout /> stub response banner", () => {
     expect(screen.queryByText("模拟后端响应")).not.toBeInTheDocument();
   });
 
-  test("keeps the default Echo workspace on the ECHO tokens (no persona palette)", () => {
+  test("keeps the default general workspace mapped to the canonical eve theme", () => {
     activeAgentMock.mockReturnValue("general");
 
     renderWithProviders(<WorkspaceLayout />, { locale: "zh-CN" });
 
-    expect(screen.getByText("sidebar").parentElement).not.toHaveAttribute(
+    expect(screen.getByText("sidebar").parentElement).toHaveAttribute(
       "data-persona-theme",
+      "eve",
     );
   });
 
@@ -220,4 +231,18 @@ test("keeps task space visible in the workbench system status bar", () => {
   expect(
     screen.getByRole("button", { name: "模型与用量" }),
   ).toBeInTheDocument();
+});
+
+test("omits duplicate WorkspaceLayout status bar when hosted inside DesktopWorkspaceShell", () => {
+  renderWithProviders(
+    <DesktopShellContext.Provider value={true}>
+      <WorkspaceLayout />
+    </DesktopShellContext.Provider>,
+    {
+      initialRoute: "/workspace/projects?presentation=workbench",
+    },
+  );
+  expect(
+    screen.queryByRole("banner", { name: "工作台系统状态" }),
+  ).not.toBeInTheDocument();
 });

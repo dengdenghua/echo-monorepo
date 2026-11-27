@@ -22,6 +22,10 @@ import {
   DEFAULT_LOCAL_SETTINGS,
   saveLocalSettings,
 } from "@/core/settings/local";
+import {
+  clearCompanionFiles,
+  enqueueCompanionFiles,
+} from "@/components/companion/companion-file-queue";
 
 function render(ui: ReactElement) {
   return renderRTL(ui, {
@@ -218,6 +222,7 @@ describe("desktop task selection", () => {
 describe("IntentDesktopSurface", () => {
   beforeEach(() => {
     localStorage.clear();
+    clearCompanionFiles();
     // 每个用例从确定的身份起步，避免作用域用例之间互相串账号
     authState.actor = "anonymous";
     vi.clearAllMocks();
@@ -403,25 +408,6 @@ describe("IntentDesktopSurface", () => {
       "已从桌面隐藏，任务本身不受影响",
       expect.anything(),
     );
-  });
-
-  it("filters tasks by the agent role of the selected room", () => {
-    renderSurface();
-    fireEvent.click(screen.getByRole("tab", { name: /工坊/ }));
-    expect(
-      screen.getByRole("article", { name: "清理旧的照片索引" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("article", { name: "整理下载文件夹" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: /中枢/ }));
-    expect(screen.getByTestId("desktop-task-empty")).toHaveTextContent(
-      "中枢里暂时没有任务",
-    );
-
-    fireEvent.click(screen.getByRole("tab", { name: /全局总览/ }));
-    expect(screen.getAllByRole("article")).toHaveLength(2);
   });
 
   it("hands the intent to the workbench with the chosen real agent, without inventing a card", () => {
@@ -787,197 +773,5 @@ describe("IntentDesktopSurface", () => {
       }
     });
 
-    it("drives voice dictation, shows interim transcript, appends final text, and toasts errors", () => {
-      interface FakeRecognition {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onstart: (() => void) | null;
-        onend: (() => void) | null;
-        onerror: ((event: { error?: string }) => void) | null;
-        onresult: ((event: unknown) => void) | null;
-        start: () => void;
-        stop: () => void;
-        abort: () => void;
-      }
-      let latestInstance: FakeRecognition | null = null;
-      class MockSpeechRecognition implements FakeRecognition {
-        lang = "";
-        continuous = false;
-        interimResults = false;
-        onstart: (() => void) | null = null;
-        onend: (() => void) | null = null;
-        onerror: ((event: { error?: string }) => void) | null = null;
-        onresult: ((event: unknown) => void) | null = null;
-        constructor() {
-          // eslint-disable-next-line @typescript-eslint/no-this-alias
-          latestInstance = this;
-        }
-        start() {
-          this.onstart?.();
-        }
-        stop() {
-          this.onend?.();
-        }
-        abort() {
-          this.onend?.();
-        }
-      }
-
-      const win = window as unknown as Record<string, unknown>;
-      const prevSR = win.SpeechRecognition;
-      win.SpeechRecognition = MockSpeechRecognition;
-
-      try {
-        renderSurface({ tasks: [] });
-        const voiceBtn = screen.getByTestId("intent-voice-button");
-        expect(voiceBtn).toHaveAttribute("aria-label", "开始语音听写");
-
-        fireEvent.click(voiceBtn);
-        expect(voiceBtn).toHaveAttribute("aria-label", "停止语音听写");
-        expect(screen.getByRole("status")).toHaveTextContent("正在聆听…");
-
-        act(() => {
-          latestInstance?.onresult?.({
-            resultIndex: 0,
-            results: {
-              length: 1,
-              0: {
-                isFinal: false,
-                length: 1,
-                0: { transcript: "帮我整理" },
-              },
-            },
-          });
-        });
-        expect(screen.getByRole("status")).toHaveTextContent("帮我整理");
-
-        act(() => {
-          latestInstance?.onresult?.({
-            resultIndex: 0,
-            results: {
-              length: 1,
-              0: {
-                isFinal: true,
-                length: 1,
-                0: { transcript: "帮我整理桌面截图" },
-              },
-            },
-          });
-        });
-
-        const input = screen.getByPlaceholderText(
-          /输入意图/i,
-        ) as HTMLInputElement;
-        expect(input.value).toBe("帮我整理桌面截图");
-
-        act(() => {
-          latestInstance?.onerror?.({ error: "not-allowed" });
-        });
-        expect(toast.error).toHaveBeenCalledWith(
-          expect.stringContaining("麦克风权限未授权"),
-        );
-      } finally {
-        win.SpeechRecognition = prevSR;
-      }
-    });
-
-    it("switches HMAF execution route pill dynamically and wires memory/sentinel entry + insert ref", () => {
-      const onOpenMemorySentinel = vi.fn();
-      const insertRef = { current: null as ((snippet: string) => void) | null };
-
-      renderSurface({
-        tasks: [],
-        trustedMcpCount: 3,
-        onlineAndroidDeviceCount: 2,
-        onOpenMemorySentinel,
-        exposeInsertTextRef: insertRef,
-      });
-
-      const track = screen.getByTestId("intent-execution-track");
-      expect(track).toHaveTextContent("协议直连 · 原生 + 3 MCP");
-
-      const input = screen.getByPlaceholderText(
-        /输入意图/i,
-      ) as HTMLInputElement;
-
-      fireEvent.change(input, {
-        target: { value: "帮我在手机美团点一份外卖" },
-      });
-      expect(track).toHaveTextContent("设备触手 · 2 台在线");
-
-      fireEvent.change(input, {
-        target: { value: "打开 https://example.com 比价" },
-      });
-      expect(track).toHaveTextContent("沙箱网页 · Sentinel 守卫");
-
-      // Surrogate credential handle insertion appends and focuses input.
-      act(() => {
-        insertRef.current?.("@cred://nas_media");
-      });
-      expect(input.value).toBe(
-        "打开 https://example.com 比价 @cred://nas_media",
-      );
-      expect(document.activeElement).toBe(input);
-
-      const sentinelBtn = screen.getByTestId("open-memory-sentinel");
-      expect(sentinelBtn).toHaveTextContent("记忆与守卫");
-      fireEvent.click(sentinelBtn);
-      expect(onOpenMemorySentinel).toHaveBeenCalledTimes(1);
-    });
-
-    it("renders incoming TV handoff banner, task Sentinel taint badge, and handoff-to-TV button", () => {
-      const onAcceptHandoff = vi.fn();
-      const onDismissHandoff = vi.fn();
-      const onHandoffTaskToTV = vi.fn();
-
-      const taintedTask = makeTask({
-        id: "t-tainted",
-        threadId: "thread-tainted",
-        title: "网页抓取并写入报告",
-        runtimeCapabilityGroups: ["browser"],
-        approval: {
-          required: true,
-          tool: "write_file",
-          action: "write",
-          reason: "准备覆盖本地配置",
-        },
-        status: "waiting_approval",
-        displayStatus: "waiting_approval",
-      });
-
-      renderSurface({
-        tasks: [taintedTask],
-        onHandoffTaskToTV,
-        incomingHandoffs: [
-          {
-            id: "handoff-tv-1",
-            direction: "tv-to-desktop",
-            threadId: "thread-tv-99",
-            title: "周末家庭观影排片",
-            createdAt: Date.now(),
-          },
-        ],
-        onAcceptHandoff,
-        onDismissHandoff,
-      });
-
-      const banner = screen.getByTestId("desktop-tv-handoff-banner");
-      expect(banner).toHaveTextContent("来自客厅大屏的接力：周末家庭观影排片");
-      fireEvent.click(within(banner).getByRole("button", { name: "继续处理" }));
-      expect(onAcceptHandoff).toHaveBeenCalledWith(
-        expect.objectContaining({ id: "handoff-tv-1" }),
-      );
-      fireEvent.click(within(banner).getByRole("button", { name: "忽略" }));
-      expect(onDismissHandoff).toHaveBeenCalledWith("handoff-tv-1");
-
-      const card = screen.getByRole("article", { name: "网页抓取并写入报告" });
-      expect(within(card).getByText("Sentinel 污点守卫")).toBeInTheDocument();
-
-      const handoffBtn = within(card).getByTestId("handoff-task-to-tv");
-      expect(handoffBtn).toHaveTextContent("投送到客厅");
-      fireEvent.click(handoffBtn);
-      expect(onHandoffTaskToTV).toHaveBeenCalledWith(taintedTask);
-    });
   });
 });

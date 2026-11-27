@@ -4,8 +4,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { swallow } from "@/core/utils/log";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiFetch, apiGet, EchoAPIError } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { SettingsSection } from "../settings-section";
@@ -39,8 +38,10 @@ interface DiscoveredService {
 
 export function LocalModelsSection({
   onImported,
+  children,
 }: {
   onImported?: () => void;
+  children?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const [services, setServices] = useState<DiscoveredService[]>([]);
@@ -54,12 +55,9 @@ export function LocalModelsSection({
   const handleScan = useCallback(async () => {
     setScanStatus("scanning");
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/local-models/scan`,
-        { headers: authHeaders() },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = (await apiGet("/api/config/local-models/scan", {
+        errorMessage: (f) => `HTTP ${f.status}`,
+      })) as { services?: DiscoveredService[] };
       setServices(Array.isArray(data.services) ? data.services : []);
       setScanStatus("done");
     } catch (e) {
@@ -81,22 +79,35 @@ export function LocalModelsSection({
       if (svc.status !== "ok" || svc.models.length === 0) return;
       setImporting((prev) => ({ ...prev, [svc.base_url]: true }));
       try {
-        const res = await fetch(
-          `${getBackendBaseURL()}/api/config/local-models/import`,
+        const res = await apiFetch(
+          "post",
+          "/api/config/local-models/import",
           {
-            method: "POST",
-            headers: jsonAuthHeaders(),
-            body: JSON.stringify({
+            body: {
               base_url: svc.base_url,
               models: svc.models,
               // Display name falls back to the first model id; the
               // operator can rename in the edit form afterwards.
               display_name: svc.models[0] ?? svc.base_url,
-            }),
+            },
+            errorMessage: (f) => {
+              const payload = f.payload;
+              const errMsg =
+                payload &&
+                typeof payload === "object" &&
+                "error" in payload &&
+                typeof (payload as { error?: unknown }).error === "string"
+                  ? (payload as { error: string }).error
+                  : "";
+              return errMsg || `HTTP ${f.status}`;
+            },
           },
         );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+        };
+        if (!data.ok) {
           toast.error(
             `${t.settings.model.localModels.importFailed}: ${
               data.error || `HTTP ${res.status}`
@@ -108,7 +119,11 @@ export function LocalModelsSection({
         onImported?.();
       } catch (e) {
         swallow(e);
-        toast.error(t.settings.model.localModels.importFailed);
+        toast.error(
+          e instanceof EchoAPIError
+            ? `${t.settings.model.localModels.importFailed}: ${e.message}`
+            : t.settings.model.localModels.importFailed,
+        );
       } finally {
         setImporting((prev) => {
           const next = { ...prev };
@@ -242,6 +257,11 @@ export function LocalModelsSection({
             )}
           </div>
         )}
+        {children ? (
+          <div className="divide-y divide-border border-t border-border">
+            {children}
+          </div>
+        ) : null}
       </div>
     </SettingsSection>
   );

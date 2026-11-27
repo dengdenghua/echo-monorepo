@@ -40,7 +40,7 @@
   padding: 0 10px 24px;
   font-size: 18px;
 }
-.mail-brand > span:last-child {
+.mail-brand-sub {
   color: var(--muted-foreground);
   font-size: 11px;
   margin-left: auto;
@@ -575,7 +575,8 @@
     padding: 0 12px 24px;
   }
   .mail-brand strong,
-  .mail-brand > span:last-child,
+  .mail-brand-sub,
+  .mail-sidebar-toggle,
   .mail-account-label,
   .mail-account,
   .mail-sidebar-hint {

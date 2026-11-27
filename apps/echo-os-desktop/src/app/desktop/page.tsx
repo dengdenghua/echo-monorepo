@@ -1,180 +1,74 @@
-import {
-  taskWorkspaceRoute,
-} from "@/core/router/task-workspace-route";
-import {
-  AiNetworkPulse,
-} from "@/appliance/ai-network-pulse";
-import {
-  OPEN_ROOMS,
-  persistDesktopMode,
-} from "@/appliance/intent-desktop-surface";
-import {
-  toast,
-} from "sonner";
-import {
-  cn,
-} from "@/lib/utils";
-import {
-  MacLiquidGlassOptics,
-} from "@/appliance/liquid-glass-optics";
-import {
-  MacLiquidGlassWebGL,
-} from "@/appliance/liquid-glass-webgl";
-import {
-  DesktopWallpaperToneContext,
-  DesktopWallpaperVariantContext,
-  desktopWallpaperSources,
-} from "@/appliance/desktop-wallpaper";
-import {
-  MacNativeLiquidGlass,
-} from "@/appliance/native-liquid-glass";
-import {
-  fetchApplianceAuthStatus,
-} from "@/appliance/auth";
-import {
-  ApplianceLogin,
-  ApplianceSessionGate,
-} from "@/appliance/login";
-import {
-  MacDesktopWallpaperArtwork,
-  MacMenuBar,
-  MacSystemActionDialog,
-  MacWorkspaceDropdown,
-} from "@/appliance/macos-shell";
-import {
-  DESKTOP_WORKBENCH_APP,
-  IS_NATIVE_DESKTOP,
-} from "@/app/desktop/desktop-catalog";
-import { DesktopDockBar } from "@/app/desktop/desktop-dock-bar";
-import { DesktopStageWorkspace } from "@/app/desktop/desktop-stage-workspace";
-import { DesktopWindowsAndOverlays } from "@/app/desktop/desktop-windows-and-overlays";
-import { useDesktopAppsAndApprovals } from "@/app/desktop/use-desktop-apps-and-approvals";
-import { useDesktopCore } from "@/app/desktop/use-desktop-core";
-import { useDesktopItemsAndDock } from "@/app/desktop/use-desktop-items-and-dock";
-import { useDesktopWindows } from "@/app/desktop/use-desktop-windows";
+import { chooseShellMode } from "@/core/router/shell-mode";
+import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import { AiNetworkPulse } from "@/appliance/ai-network-pulse";
+import { useDesktopAuthSession } from "@/appliance/use-desktop-auth-session";
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/AuthProvider";
+import { MacLiquidGlassOptics } from "@/appliance/liquid-glass-optics";
+import { MacLiquidGlassWebGL } from "@/appliance/liquid-glass-webgl";
+import { DesktopWallpaperToneContext, DesktopWallpaperVariantContext, desktopWallpaperSources } from "@/appliance/desktop-wallpaper";
+import { useSystemControls } from "@/appliance/use-system-controls";
+import { MacNativeLiquidGlass } from "@/appliance/native-liquid-glass";
+import { ApplianceLogin, ApplianceSessionGate } from "@/appliance/login";
+import { MacDesktopWallpaperArtwork, MacMenuBar, MacSystemActionDialog, MacWorkspaceDropdown } from "@/appliance/macos-shell";
+import { DESKTOP_APPS, DESKTOP_WORKBENCH_APP, CORE_DOCK_APP_ROUTES, OPERATOR_ONLY_APP_ROUTES, filterVisibleDesktopApps, shouldShowDecisionInboxApp, shouldShowActivityMonitorApp, IS_NATIVE_DESKTOP, buildOrderedDesktopShellApps, shouldOpenDesktopAppDirectly } from "./desktop-catalog";
 
-export default function DesktopShellPage() {
-  const core = useDesktopCore();
-  const wins = useDesktopWindows(core);
-  const apps = useDesktopAppsAndApprovals(core, wins);
-  const items = useDesktopItemsAndDock(core, wins, apps);
+import { useDesktopCore, type AuthenticatedDesktopShellProps } from "./use-desktop-core";
+import { useDesktopWindows } from "./use-desktop-windows";
+import { useDesktopAppsAndApprovals } from "./use-desktop-apps-and-approvals";
+import { useDesktopItemsAndDock } from "./use-desktop-items-and-dock";
+import { DesktopStageWorkspace } from "./desktop-stage-workspace";
+import { DesktopDockBar } from "./desktop-dock-bar";
+import { DesktopWindowsAndOverlays } from "./desktop-windows-and-overlays";
 
+export {
+  CORE_DOCK_APP_ROUTES,
+  DESKTOP_APPS,
+  OPERATOR_ONLY_APP_ROUTES,
+  buildOrderedDesktopShellApps,
+  filterVisibleDesktopApps,
+  shouldOpenDesktopAppDirectly,
+  shouldShowActivityMonitorApp,
+  shouldShowDecisionInboxApp,
+} from "./desktop-catalog";
+
+function DesktopLoginGate({ onSuccess }: { onSuccess: () => void }) {
   const {
-    applianceAuthError,
-    applianceAuthed,
-    authError,
-    authLoading,
     availableSystemActions,
-    cancelSystemAction,
-    confirmSystemAction,
-    controlCenterOpen,
-    desktopActiveRoom,
-    desktopMode,
-    desktopTheme,
-    handleToggleDesktopTheme,
-    isBackendStarting,
-    isElectronShell,
-    isTvPreview,
-    liquidGlassIntensity,
-    liquidGlassOpen,
-    liquidGlassPointer,
-    liquidGlassStyle,
-    liquidGlassTuning,
-    liquidGlassUsesNativeDefaults,
-    liquidGlassVariables,
-    lockScreen,
-    nativeNotifications,
-    navigate,
-    notificationsOpen,
     pendingSystemAction,
-    requestSystemAction,
-    retryAuth,
-    retryDesktopAuth,
-    setApplianceAuthRequired,
-    setApplianceAuthed,
-    setApplianceRole,
-    setDesktopActiveRoom,
-    setDesktopMode,
-    setMissionControlOpen,
-    setOverlay,
     systemActionBusy,
     systemActionError,
-    systemControls,
-    wallpaper,
+    requestSystemAction,
+    cancelSystemAction,
+    confirmSystemAction,
     webSession,
-  } = core;
-  const {
-    openApp,
-    openPhoneMirror,
-    openSpotlight,
-    openSystemAgentSettings,
-    openSystemSettings,
-    toggleControlCenter,
-    toggleNotifications,
-  } = wins;
-  const {
-    menuBarActiveApp,
-    openAppStore,
-    openFinder,
-  } = apps;
-  const {
-    handleDesktopWheel,
-    setDesktopMenu,
-  } = items;
+  } = useSystemControls();
 
-  if (authLoading || applianceAuthed === null) {
-    return (
-      <ApplianceSessionGate
-        state={
-          authError || applianceAuthError
-            ? "unavailable"
-            : isBackendStarting
-              ? "starting"
-              : "checking"
-        }
-        onRetry={retryDesktopAuth}
+  return (
+    <>
+      <ApplianceLogin
+        onSuccess={onSuccess}
+        systemCapabilities={availableSystemActions}
+        onSystemAction={requestSystemAction}
       />
-    );
-  }
+      <MacSystemActionDialog
+        action={pendingSystemAction}
+        busy={systemActionBusy}
+        error={systemActionError}
+        onCancel={cancelSystemAction}
+        onConfirm={() => void confirmSystemAction()}
+        webSession={webSession}
+      />
+    </>
+  );
+}
 
-  // Appliance 认证门:需登录且未登录时显示原生登录屏。
-  if (applianceAuthed === false) {
-    return (
-      <>
-        <ApplianceLogin
-          onSuccess={() => {
-            void retryAuth()
-              .then(() => fetchApplianceAuthStatus())
-              .then((status) => {
-                setApplianceAuthRequired(status.authRequired);
-                setApplianceRole(status.role);
-                setApplianceAuthed(
-                  !status.authRequired || status.authenticated,
-                );
-              })
-              .catch(() => {
-                setApplianceAuthRequired(true);
-                setApplianceRole(null);
-                setApplianceAuthed(false);
-                toast.error("登录成功，但无法确认当前账号权限");
-              });
-          }}
-          systemCapabilities={availableSystemActions}
-          onSystemAction={requestSystemAction}
-        />
-        <MacSystemActionDialog
-          action={pendingSystemAction}
-          busy={systemActionBusy}
-          error={systemActionError}
-          onCancel={cancelSystemAction}
-          onConfirm={() => void confirmSystemAction()}
-          webSession={webSession}
-        />
-      </>
-    );
-  }
-
-  const wallpaperTone = desktopTheme === "theme-white" ? "snow" : "graphite";
+function AuthenticatedDesktopShell(props: AuthenticatedDesktopShellProps) {
+  const core = useDesktopCore(props);
+  const wins = useDesktopWindows(core);
+  const apps = useDesktopAppsAndApprovals(wins);
+  const state = useDesktopItemsAndDock(apps);
+  const { navigate, isTvPreview, launchpadOpen, controlCenterOpen, notificationsOpen, liquidGlassOpen, setOverlay, nativeNotifications, setDesktopMenu, isElectronShell, desktopAgents, setOperatorPipOpen, setAutomationSetupOpen, desktopMode, setDesktopMode, focusMode, toggleFocusMode, applyOfficeLayoutPreset, openBrowser, trustedMcpCount, desktopTheme, handleToggleDesktopTheme, liquidGlassStyle, liquidGlassIntensity, liquidGlassTuning, wallpaper, liquidGlassVariables, liquidGlassUsesNativeDefaults, liquidGlassPointer, openSpotlight, toggleControlCenter, toggleNotifications, openSystemSettings, openSystemAgentSettings, setMissionControlOpen, handleDesktopWheel, systemControls, availableSystemActions, lockScreen, requestSystemAction, openPhoneMirror, openApp, openAppStore, openFinder, activeTaskCount, menuBarActiveApp, handleToggleDesktopMode, boundAutomationTargetLabel, wallpaperTone } = state;
 
   const desktop = (
     <main
@@ -191,6 +85,7 @@ export default function DesktopShellPage() {
         `mac-liquid-${liquidGlassStyle}`,
       )}
       style={liquidGlassVariables}
+      data-launchpad-open={launchpadOpen ? "true" : undefined}
       data-dock-autohide="true"
       data-liquid-intensity={liquidGlassIntensity}
       data-liquid-custom="true"
@@ -242,10 +137,25 @@ export default function DesktopShellPage() {
         <MacMenuBar
           modelStatus={
             <AiNetworkPulse
+              liveMode
+              activeTaskCount={activeTaskCount}
+              agents={desktopAgents.map((agent) => ({
+                id: agent.id,
+                name: agent.name,
+                description: agent.description,
+              }))}
+              trustedMcpCount={trustedMcpCount}
+              boundTargetLabel={boundAutomationTargetLabel}
               onOpenWorkbench={() =>
                 openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({}))
               }
               onOpenSettings={() => openSystemAgentSettings("models")}
+              onOpenOperatorPip={() => setOperatorPipOpen(true)}
+              onOpenAutomationSetup={() => setAutomationSetupOpen(true)}
+              onOpenBrowser={() => {
+                setDesktopMode("workspace");
+                openBrowser();
+              }}
               onOpenPhoneMirror={openPhoneMirror}
             />
           }
@@ -259,7 +169,7 @@ export default function DesktopShellPage() {
           desktopTheme={desktopTheme}
           onToggleTheme={handleToggleDesktopTheme}
           onOpenAbout={() => setOverlay("about", true)}
-          onOpenTV={() => navigate("/tv")}
+          onOpenTV={() => navigate(chooseShellMode("tv"))}
           onOpenFiles={openFinder}
           onOpenSettings={openSystemSettings}
           appStoreAvailable
@@ -271,45 +181,31 @@ export default function DesktopShellPage() {
           onLockScreen={lockScreen}
           onSystemAction={requestSystemAction}
           notificationCount={nativeNotifications.length}
+          desktopMode={desktopMode}
+          focusMode={focusMode}
+          onToggleDesktopMode={handleToggleDesktopMode}
+          onToggleFocusMode={toggleFocusMode}
+          onOpenWorkbench={() =>
+            openApp(DESKTOP_WORKBENCH_APP, taskWorkspaceRoute({}))
+          }
+          onOpenBrowser={() => {
+            setDesktopMode("workspace");
+            openBrowser();
+          }}
           centerContent={
             <MacWorkspaceDropdown
               desktopMode={desktopMode}
-              onToggleMode={() => {
-                setDesktopMode((prev) => {
-                  const next = prev === "pure" ? "workspace" : "pure";
-                  persistDesktopMode(next);
-                  toast.info(
-                    next === "pure"
-                      ? "已进入意图纯净态，工作区窗口已收起"
-                      : "已恢复多窗口工作台",
-                    {
-                      description:
-                        next === "pure"
-                          ? "点击空白壁纸或按空格键可随时恢复窗口"
-                          : "点击空白壁纸或按空格键可返回意图纯净态",
-                    },
-                  );
-                  return next;
-                });
-              }}
-              activeRoom={desktopActiveRoom}
-              onSelectRoom={(room) => {
-                setDesktopActiveRoom(room);
-                if (desktopMode === "pure") {
-                  setDesktopMode("workspace");
-                }
-                const roomInfo = OPEN_ROOMS.find((r) => r.id === room);
-                toast.info(`已进入协作空间：${roomInfo?.title || room}`, {
-                  description: `${roomInfo?.agentLabel || ""} · ${roomInfo?.desc || ""}`,
-                });
-              }}
+              onToggleMode={handleToggleDesktopMode}
+              focusMode={focusMode}
+              onToggleFocusMode={toggleFocusMode}
+              onApplyLayoutPreset={applyOfficeLayoutPreset}
             />
           }
         />
-        <DesktopStageWorkspace core={core} wins={wins} apps={apps} items={items} />
-        <DesktopDockBar core={core} wins={wins} apps={apps} items={items} />
+        <DesktopStageWorkspace state={state} />
+        <DesktopDockBar state={state} />
       </section>
-      <DesktopWindowsAndOverlays core={core} wins={wins} apps={apps} items={items} />
+      <DesktopWindowsAndOverlays state={state} />
     </main>
   );
 
@@ -321,3 +217,67 @@ export default function DesktopShellPage() {
     </DesktopWallpaperToneContext.Provider>
   );
 }
+
+export function DesktopShellPage() {
+  const {
+    authStatus,
+    authError,
+    user,
+    isAuthenticated,
+    isLoading: authLoading,
+    isBackendStarting,
+    retryAuth,
+    logout: logoutSession,
+  } = useAuth();
+  const {
+    applianceAuthed,
+    applianceAuthRequired,
+    applianceRole,
+    applianceAuthError,
+    retryDesktopAuth,
+    handleLoginSuccess,
+    markSignedOut,
+  } = useDesktopAuthSession({
+    authLoading,
+    authError,
+    authStatus,
+    isAuthenticated,
+    retryAuth,
+  });
+
+  // 主认证或 appliance 会话未确认时失败关闭，不渲染已登录桌面。
+  if (authLoading || applianceAuthed === null) {
+    return (
+      <ApplianceSessionGate
+        state={
+          authError || applianceAuthError
+            ? "unavailable"
+            : isBackendStarting
+              ? "starting"
+              : "checking"
+        }
+        onRetry={retryDesktopAuth}
+      />
+    );
+  }
+
+  if (applianceAuthed === false) {
+    return <DesktopLoginGate onSuccess={handleLoginSuccess} />;
+  }
+
+  return (
+    <AuthenticatedDesktopShell
+      authStatus={authStatus}
+      authError={authError}
+      user={user}
+      isAuthenticated={isAuthenticated}
+      authLoading={authLoading}
+      logoutSession={logoutSession}
+      applianceAuthRequired={applianceAuthRequired}
+      applianceRole={applianceRole}
+      onSignedOut={markSignedOut}
+    />
+  );
+}
+
+export default DesktopShellPage;

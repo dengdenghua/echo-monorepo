@@ -32,6 +32,12 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.io import atomic_write_json
+from runtime.platform.plugins._plugin_hub_helpers import (
+    _ACTIVATION_STARTUP,
+    _manifest_activation_mode,
+    _normalize_manifest_identity,
+    build_plugin_manifest_and_context,
+)
 from runtime.platform.plugins.contribution_registry import ContributionRegistry
 from runtime.platform.plugins.plugin_base import ModuleContext, ModulePlugin
 from runtime.platform.plugins.reversibility import PluginEffectScope
@@ -55,43 +61,6 @@ _LOG = logging.getLogger("echo.platform.plugin_hub")
 _DEFAULT_PLUGIN_DIR = Path.home() / ".echo" / "plugins"
 _DEFAULT_BUNDLED_PLUGIN_DIR = Path(__file__).resolve().parent / "bundled"
 _EXTERNAL_STATE_SCHEMA = "echo.external_plugin_runtime_state.v1"
-_ACTIVATION_STARTUP = "startup"
-_ACTIVATION_ON_DEMAND = "on_demand"
-
-
-def _manifest_activation_mode(data: dict[str, Any]) -> str:
-    """Normalize when executable plugin code may enter the host process.
-
-    Existing manifests keep their startup behaviour. An invalid explicit
-    value fails closed to on-demand activation so a typo cannot cause an
-    optional plugin to be imported automatically during host startup.
-    """
-
-    raw = str(data.get("activation") or "").strip().lower().replace("-", "_")
-    if not raw:
-        return _ACTIVATION_STARTUP
-    if raw in {_ACTIVATION_STARTUP, _ACTIVATION_ON_DEMAND}:
-        return raw
-    return _ACTIVATION_ON_DEMAND
-
-
-def _normalize_manifest_identity(data: dict[str, Any]) -> dict[str, Any]:
-    """Return a public manifest using current Echo contribution names.
-
-    Early plugin builds used ``contributes.dsh``. Accept that key as an input
-    alias so installed plugins remain loadable, but never expose it through the
-    current PluginHub API. When both keys exist, the explicit current
-    ``echo`` declaration wins.
-    """
-
-    normalized = dict(data)
-    contributes = normalized.get("contributes")
-    if isinstance(contributes, dict) and "dsh" in contributes:
-        current = dict(contributes)
-        legacy = current.pop("dsh")
-        current.setdefault("echo", legacy)
-        normalized["contributes"] = current
-    return normalized
 
 
 class PluginHub:
@@ -370,54 +339,14 @@ class PluginHub:
                 )
                 return None
 
-            # 4. Build context
+            # 4. Build manifest, validate consumed services, and assemble context
             instance = plugin_cls()
-
-            # Merge manifest config with class defaults
-            effective_config = dict(manifest_data.get("config", {}))
-
-            # Build PluginManifest from manifest_data
-            from runtime.platform.plugins.plugin_loader import PluginManifest
-
-            manifest = PluginManifest(
-                name=manifest_data.get("name", name),
-                version=manifest_data.get("version", instance.version),
-                description=manifest_data.get("description", instance.description),
-                author=manifest_data.get("author", instance.author),
-                config_schema=manifest_data.get("config_schema", {}),
-                subscribes=manifest_data.get("subscribes", []),
-                provides=manifest_data.get("provides", []),
-                contributes=manifest_data.get("contributes", {}),
-                permissions=manifest_data.get("permissions", []),
-                host_api=manifest_data.get("host_api"),
-                # Composition layer: a plugin may declare the services it
-                # consumes. ``consumes`` is the canonical new key; legacy
-                # ``requires`` is accepted for compatibility.
-                requires=manifest_data.get("consumes", manifest_data.get("requires", [])),
-            )
-
-            # Composition layer pre-check: a block whose consumes are not yet
-            # satisfiable is blocked (warn + skip), never fatal. Mirrors the
-            # "degrade, don't crash" contract of extensions.py.
-            if self._service_bus is not None:
-                from runtime.platform.process.block_manifest import BlockManifest
-
-                block_manifest = BlockManifest.from_plugin_manifest(manifest)
-                ok, missing = self._service_bus.can_bind(block_manifest)
-                if not ok:
-                    _LOG.warning(
-                        "Plugin %s blocked: missing services %s (declared consumes)",
-                        name,
-                        sorted(missing),
-                    )
-                    return None
-
-            effect_scope = PluginEffectScope(name)
-            ctx = ModuleContext(
-                plugin_name=name,
-                plugin_dir=str(plugin_dir),
-                manifest=manifest,
-                logger=_LOG.getChild(name),
+            built = build_plugin_manifest_and_context(
+                name,
+                plugin_dir,
+                manifest_data,
+                instance,
+                hub_logger=_LOG,
                 skill_registry=self._skill_registry,
                 channel_manager=self._channel_manager,
                 fastapi_app=self._fastapi_app,
@@ -428,12 +357,11 @@ class PluginHub:
                 hook_registry=self._hook_registry,
                 jobs_registry=self._jobs_registry,
                 contribution_registry=self._contribution_registry,
-                config=effective_config,
-                data_dir=str(self._activation_store.data_path(name))
-                if self._activation_store.is_factory(name)
-                else None,
-                effect_scope=effect_scope,
+                activation_store=self._activation_store,
             )
+            if built is None:
+                return None
+            manifest, ctx, block_manifest = built
 
             # 5. Call on_load (which triggers register_skills/channels/routes).
             # Snapshot routes first because a plugin may call include_router
@@ -460,7 +388,6 @@ class PluginHub:
             with self._lock_internal:
                 self._plugins[name] = instance
                 self._contexts[name] = ctx
-                self._effect_scopes[name] = effect_scope
                 self._plugin_routes[name] = self._routes_added_since(route_snapshot)
                 if self._plugin_routes[name]:
                     self._invalidate_openapi_schema()
@@ -1037,6 +964,10 @@ class PluginHub:
 
     def get_plugin_config(self, name: str) -> dict[str, Any]:
         """Return the current config for a loaded plugin."""
+        instance = self._plugins.get(name)
+        runtime_getter = getattr(instance, "get_runtime_config", None) if instance else None
+        if callable(runtime_getter):
+            return dict(runtime_getter())
         ctx = self._contexts.get(name)
         if ctx is None:
             return {}
@@ -1044,6 +975,10 @@ class PluginHub:
 
     def update_plugin_config(self, name: str, config: dict[str, Any]) -> bool:
         """Update plugin config and persist to plugin.yaml."""
+        instance = self._plugins.get(name)
+        runtime_updater = getattr(instance, "update_runtime_config", None) if instance else None
+        if callable(runtime_updater):
+            return bool(runtime_updater(config))
         ctx = self._contexts.get(name)
         if ctx is None:
             return False

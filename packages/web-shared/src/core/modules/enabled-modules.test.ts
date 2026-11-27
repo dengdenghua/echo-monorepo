@@ -96,10 +96,10 @@ describe("enabled modules", () => {
     }
   });
 
-  it("keeps the removed trading module out of all personas", () => {
-    expect(enabledModuleIds("market_researcher")).not.toContain("paper.trading");
-    expect(enabledModuleIds("general")).not.toContain("paper.trading");
-    expect(enabledModuleIds("coder")).not.toContain("paper.trading");
+  it("keeps the trading workbench module enabled across personas", () => {
+    expect(enabledModuleIds("market_researcher")).toContain("paper.trading");
+    expect(enabledModuleIds("general")).toContain("paper.trading");
+    expect(enabledModuleIds("coder")).toContain("paper.trading");
   });
 
   it("keeps user module overrides scoped to each persona", () => {

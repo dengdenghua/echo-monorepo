@@ -81,7 +81,7 @@ export function capabilityCategory(
 
 export const AUTH_LABEL: Record<string, string> = {
   none: "无需认证",
-  token: "Token",
+  token: "访问令牌",
   oauth: "OAuth",
   "server-side": "服务端",
   "oneid-token": "OneID",

@@ -1,24 +1,19 @@
 import { BrowserHome } from "@/components/browser/browser-home";
 import { DEVICE_STAGE } from "@/core/browser/device-stage";
-/* Implementation note. */
+/* AI Browser route shell and docked tab/assistant layout. */
 
 import { swallow } from "@/core/utils/log";
 import { useI18n } from "@/core/i18n/hooks";
+import { browserChromeCopy } from "@/core/i18n/locales/browser-chrome";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeftRightIcon,
-  ClockIcon,
-  CopyIcon,
   ExternalLinkIcon,
-  GlobeIcon,
   MenuIcon,
   MonitorIcon,
-  PlusIcon,
   RefreshCwIcon,
-  SearchIcon,
   ServerIcon,
   SmartphoneIcon,
-  StarIcon,
   TabletIcon,
   XIcon,
 } from "lucide-react";
@@ -27,7 +22,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -35,6 +29,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { TabBar } from "@/components/browser/tab-bar";
 import { AssistantSurface } from "@/components/browser/assistant-surface";
+import { BrowserSidePanel } from "@/components/browser/browser-side-panel";
 import { UrlBar } from "@/components/browser/url-bar";
 import { ExtensionSidePanel } from "@/components/browser/extension-side-panel";
 import {
@@ -54,23 +49,21 @@ import { BookmarksBar } from "@/components/browser/bookmarks-bar";
 import {
   BROWSER_FIND_EVENT,
   BROWSER_READER_EVENT,
-  openBrowserFind,
 } from "@/components/browser/browser-events";
+import { useBrowserShortcuts } from "@/components/browser/use-browser-shortcuts";
 import { ExtensionsDialog } from "@/components/browser/extensions-dialog";
 import { FindBar } from "@/components/browser/find-bar";
 import { ReaderView } from "@/components/browser/reader-view";
 import { useShellTabEvents } from "@/components/browser/use-shell-tab-events";
 import type { WebviewTabHandle } from "@/components/browser/webview-tab";
 import { WorkspaceSurfaceHeader } from "@/components/workspace/workspace-surface-header";
+import { AppearanceQuickDialog } from "@/components/workspace/appearance/appearance-quick-dialog";
 import {
   DesktopToolbarContent,
   useDesktopShell,
 } from "@/components/workspace/desktop-shell-context";
 import { BrowserPreviewPanel } from "@/components/workspace/browser-preview-panel";
-import {
-  isWindows,
-  useElectronTitleBar,
-} from "@/components/electron-title-bar";
+import { useElectronTitleBar } from "@/components/electron-title-bar";
 import { useActiveAgentId } from "@/core/agents/active";
 import {
   isLocalPreviewUrl,
@@ -97,7 +90,8 @@ const isBrowserDevice = (
 function BrowserShell() {
   const framed = useDesktopShell();
   const navigate = useNavigate();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const chromeCopy = browserChromeCopy(locale);
   const activeAgentId = useActiveAgentId() ?? "general";
   const personaThemeId = workspacePresetForAgent(activeAgentId).themeId;
   const {
@@ -117,18 +111,19 @@ function BrowserShell() {
     setCopilotWidth,
     setSplit,
   } = useBrowserStore();
-  // Implementation note.
+
   const handlesRef = useRef<Map<string, WebviewTabHandle | null>>(new Map());
-  // Implementation note.
   const [activeHandle, setActiveHandle] = useState<WebviewTabHandle | null>(
     null,
   );
-  const [sidePanelHovered, setSidePanelHovered] = useState(false);
-  const [sidePanelPinned, setSidePanelPinned] = useState(false);
+  const [sidePanelOpen, setSidePanelOpen] = useState(false);
+  const [assistantActivated, setAssistantActivated] = useState(
+    state.copilotOpen,
+  );
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
-  const sidePanelCloseTimerRef = useRef<number | null>(null);
   const { contentTopInset } = useElectronTitleBar();
+
   const activeTabId = activeTab?.id ?? null;
   const activeTabUrl = activeTab?.url ?? "";
   const activeTabPrivate = Boolean(activeTab?.private);
@@ -137,6 +132,12 @@ function BrowserShell() {
   const activeTabLoading = activeTab?.isLoading ?? false;
   const localPreview = isLocalPreviewUrl(activeTabUrl);
   const previewPort = localPreviewPort(activeTabUrl);
+
+  useEffect(() => {
+    if (state.copilotOpen) {
+      setSidePanelOpen(false);
+    }
+  }, [state.copilotOpen]);
 
   const acknowledgeOpenRequest = useCallback(
     (request: BrowserOpenUrlRequest, accepted: boolean) => {
@@ -150,8 +151,6 @@ function BrowserShell() {
     [],
   );
 
-  // The desktop app installs from a store page opened in a tab; the web
-  // build cannot install, so the store opens outside.
   const openExtensionsStore = useCallback(
     (url: string) => {
       if (window.echo?.extensions?.installFromStore) {
@@ -165,8 +164,6 @@ function BrowserShell() {
     [openTab],
   );
 
-  // Implementation note.
-  // Implementation note.
   useEffect(() => {
     const openRequestedUrl = (event: Event) => {
       const request = (event as CustomEvent<BrowserOpenUrlRequest>).detail;
@@ -202,12 +199,9 @@ function BrowserShell() {
     setActiveHandle(h);
     const wcId = h?.getWebContentsId() ?? null;
     if (wcId != null) window.echo?.bridge.setActiveTab(wcId);
-    // A tab swaps surfaces (start page → website) without changing its id;
-    // re-read the handle when its address changes too.
   }, [activeTabId, activeTabUrl]);
 
   const activeDevice = activeTab?.device ?? "desktop";
-  // Split view: both tabs are on screen while either one is focused.
   const split =
     state.split &&
     window.echo?.isElectron &&
@@ -217,7 +211,7 @@ function BrowserShell() {
       ? state.split
       : null;
   const [splitDragging, setSplitDragging] = useState(false);
-  // A click inside the other pane's page focuses that tab.
+
   const splitKey = split ? `${split.leftId}|${split.rightId}` : "";
   useEffect(() => {
     if (!splitKey || !window.echo?.on) return;
@@ -231,6 +225,7 @@ function BrowserShell() {
       if (tabId && (tabId === leftId || tabId === rightId)) activateTab(tabId);
     });
   }, [activateTab, splitKey]);
+
   const paneStyle = (tabId: string): React.CSSProperties => {
     if (split && (tabId === split.leftId || tabId === split.rightId)) {
       const left = tabId === split.leftId;
@@ -247,6 +242,7 @@ function BrowserShell() {
       ? { position: "absolute", inset: 0 }
       : { position: "absolute", width: 0, height: 0, overflow: "hidden" };
   };
+
   const renderDevice =
     activeTabUrl === BROWSER_HOME_URL &&
     activeDevice === "desktop" &&
@@ -254,8 +250,6 @@ function BrowserShell() {
     stageSize.width < 640
       ? "mobile"
       : activeDevice;
-  // Narrow homepages reflow naturally. A device frame is only shown when
-  // the user explicitly selects device preview in the browser toolbar.
   const activeStage = DEVICE_STAGE[activeDevice];
   const activeScale =
     activeDevice === "desktop"
@@ -288,11 +282,8 @@ function BrowserShell() {
     return () => observer.disconnect();
   }, []);
 
-  // Implementation note.
-  // Implementation note.
   useEffect(() => {
     if (!activeTabUrl || activeTabLoading) return;
-    // Private tabs leave no history.
     if (activeTabPrivate) return;
     if (activeTabUrl.startsWith("about:") || activeTabUrl.startsWith("echo:")) {
       return;
@@ -372,133 +363,20 @@ function BrowserShell() {
     }
   }, [acknowledgeOpenRequest, openTab]);
 
-  // Implementation note.
-  // Implementation note.
-  // Implementation note.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const isMac = navigator.userAgent.includes("Mac");
-      const mod = isMac ? e.metaKey : e.ctrlKey;
-      if (!mod) return;
-      const k = e.key.toLowerCase();
-
-      if (k === "f" && !e.shiftKey) {
-        e.preventDefault();
-        openBrowserFind();
-        return;
-      }
-      if (k === "p" && !e.shiftKey) {
-        e.preventDefault();
-        void activeHandle?.print?.().catch(swallow);
-        return;
-      }
-      if (k === "n" && e.shiftKey) {
-        if (!window.echo?.isElectron) return;
-        e.preventDefault();
-        openTab(BROWSER_HOME_URL, { private: true });
-        return;
-      }
-      if (k === "b" && e.shiftKey) {
-        e.preventDefault();
-        updateSettings({ showBookmarksBar: !settings.showBookmarksBar });
-        return;
-      }
-
-      // Implementation note.
-      if (k === "t" && !e.shiftKey) {
-        e.preventDefault();
-        openTab();
-        return;
-      }
-      if (k === "t" && e.shiftKey) {
-        e.preventDefault();
-        restoreClosedTab();
-        return;
-      }
-      // Implementation note.
-      if (k === "w" && !e.shiftKey) {
-        e.preventDefault();
-        if (activeTab) closeTab(activeTab.id);
-        return;
-      }
-      // Implementation note.
-      if (k === "l") {
-        e.preventDefault();
-        // By attribute, not placeholder text: the placeholder is localized.
-        const input = document.querySelector<HTMLInputElement>(
-          "input[data-browser-address]",
-        );
-        input?.focus();
-        input?.select();
-        return;
-      }
-      // Implementation note.
-      if (e.key === "Tab") {
-        e.preventDefault();
-        const idx = state.tabs.findIndex((t) => t.id === state.activeId);
-        const next = e.shiftKey
-          ? (idx - 1 + state.tabs.length) % state.tabs.length
-          : (idx + 1) % state.tabs.length;
-        const tab = state.tabs[next];
-        if (tab) activateTab(tab.id);
-        return;
-      }
-      // Implementation note.
-      if (/^[1-9]$/.test(e.key)) {
-        e.preventDefault();
-        const n = parseInt(e.key, 10);
-        const idx = n === 9 ? state.tabs.length - 1 : n - 1;
-        const tab = state.tabs[idx];
-        if (tab) activateTab(tab.id);
-        return;
-      }
-    };
-    window.addEventListener("keydown", onKey);
-
-    // Implementation note.
-    // Implementation note.
-    // Implementation note.
-    const offIpc = window.echo?.on("browser:keyboard-shortcut", (...args) => {
-      const p = args[0] as
-        | {
-            key: string;
-            shift: boolean;
-            alt: boolean;
-            meta: boolean;
-            control: boolean;
-          }
-        | undefined;
-      if (!p) return;
-      onKey(
-        new KeyboardEvent("keydown", {
-          key: p.key,
-          shiftKey: p.shift,
-          altKey: p.alt,
-          metaKey: p.meta,
-          ctrlKey: p.control,
-        }),
-      );
-    });
-
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      offIpc?.();
-    };
-  }, [
+  useBrowserShortcuts({
+    tabs: state.tabs,
+    activeId: state.activeId,
+    activeTab,
+    activeHandle,
+    showBookmarksBar: settings.showBookmarksBar,
     openTab,
     closeTab,
     restoreClosedTab,
     activateTab,
-    activeTab,
-    activeHandle,
-    settings.showBookmarksBar,
-    state.tabs,
-    state.activeId,
-    updateSettings,
-  ]);
+    updateShowBookmarksBar: (showBookmarksBar) =>
+      updateSettings({ showBookmarksBar }),
+  });
 
-  // Find bar and reader mode cover the current page; both close when the
-  // page changes.
   const [findOpen, setFindOpen] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
@@ -524,25 +402,9 @@ function BrowserShell() {
     setReaderOpen(false);
   }, [activeTabId, activeTabUrl]);
 
-  const sidePanelOpen = sidePanelHovered || sidePanelPinned;
-  const clearSidePanelCloseTimer = useCallback(() => {
-    if (sidePanelCloseTimerRef.current === null) return;
-    window.clearTimeout(sidePanelCloseTimerRef.current);
-    sidePanelCloseTimerRef.current = null;
+  const reloadTabById = useCallback((tabId: string) => {
+    handlesRef.current.get(tabId)?.reload();
   }, []);
-  const showSidePanel = useCallback(() => {
-    clearSidePanelCloseTimer();
-    setSidePanelHovered(true);
-  }, [clearSidePanelCloseTimer]);
-  const scheduleSidePanelClose = useCallback(() => {
-    clearSidePanelCloseTimer();
-    sidePanelCloseTimerRef.current = window.setTimeout(() => {
-      setSidePanelHovered(false);
-      sidePanelCloseTimerRef.current = null;
-    }, 180);
-  }, [clearSidePanelCloseTimer]);
-
-  useEffect(() => clearSidePanelCloseTimer, [clearSidePanelCloseTimer]);
 
   return (
     <div
@@ -555,13 +417,6 @@ function BrowserShell() {
       )}
       style={{ paddingTop: framed ? 0 : contentTopInset }}
     >
-      <BrowserSidePanel
-        open={sidePanelOpen}
-        pinned={sidePanelPinned}
-        onMouseEnter={showSidePanel}
-        onMouseLeave={scheduleSidePanelClose}
-      />
-      {/* Implementation note. */}
       <div className="relative z-[1] flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative z-[80] shrink-0">
           <DesktopToolbarContent>
@@ -569,74 +424,58 @@ function BrowserShell() {
               data-testid="browser-tab-strip"
               data-persona-theme={personaThemeId}
               className={cn(
-                "persona-shell flex min-w-0 flex-1 shrink-0 items-center gap-0.5 rounded-none border-x-0 border-t-0",
+                "persona-shell browser-app-drag flex min-w-0 flex-1 shrink-0 items-center gap-0.5 rounded-none border-x-0 border-t-0",
                 framed ? "h-[42px]" : "h-9 border-b border-border-subtle",
               )}
-              style={
-                {
-                  paddingLeft: framed ? 0 : 10,
-                  paddingRight: 6,
-                  WebkitAppRegion: "drag",
-                } as React.CSSProperties
-              }
+              style={{
+                paddingLeft: framed ? 0 : 10,
+                paddingRight: 6,
+              }}
             >
               {!framed && (
-                <div
-                  className="flex h-8 shrink-0 items-center justify-start gap-2"
-                  style={
-                    {
-                      WebkitAppRegion: "no-drag",
-                    } as React.CSSProperties
-                  }
-                >
+                <div className="browser-app-no-drag flex h-8 shrink-0 items-center justify-start gap-2">
                   <WorkspaceSurfaceHeader active="browser" />
                 </div>
               )}
               <div className="flex h-8 min-w-0 flex-1 items-center">
-                <TabBar />
+                <TabBar onReloadTab={reloadTabById} />
               </div>
               <button
                 type="button"
+                data-testid="browser-side-panel-toggle"
                 title={
-                  sidePanelPinned
-                    ? t.browser.sidePanel.unpin
+                  sidePanelOpen
+                    ? chromeCopy.sidePanelClose
                     : t.browser.sidePanel.expand
                 }
                 aria-label={
-                  sidePanelPinned
-                    ? t.browser.sidePanel.unpin
+                  sidePanelOpen
+                    ? chromeCopy.sidePanelClose
                     : t.browser.sidePanel.expand
                 }
-                onMouseEnter={showSidePanel}
-                onMouseLeave={scheduleSidePanelClose}
+                aria-expanded={sidePanelOpen}
                 onClick={() => {
-                  clearSidePanelCloseTimer();
-                  setSidePanelPinned((value) => {
-                    const nextPinned = !value;
-                    setSidePanelHovered(nextPinned);
-                    return nextPinned;
+                  setSidePanelOpen((prev) => {
+                    const next = !prev;
+                    if (next) setCopilotOpen(false);
+                    return next;
                   });
                 }}
                 className={cn(
-                  "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground",
+                  "browser-app-no-drag grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground",
                   sidePanelOpen && "bg-foreground/5 text-foreground",
                 )}
-                style={
-                  {
-                    WebkitAppRegion: "no-drag",
-                  } as React.CSSProperties
-                }
               >
                 <MenuIcon className="size-3.5" />
               </button>
             </div>
           </DesktopToolbarContent>
 
-          {/* URL bar */}
           {!activeTab?.taskPreview && (
             <UrlBar
               webviewHandle={activeHandle}
               onOpenExtensions={openExtensions}
+              assistantActiveSession={assistantActivated}
             />
           )}
           {settings.showBookmarksBar && !activeTab?.taskPreview ? (
@@ -649,7 +488,6 @@ function BrowserShell() {
                   activeHandle.loadURL(url);
                   patchTab(activeTab.id, { url });
                 } else {
-                  // The start page swaps to a page surface that loads it.
                   patchTab(activeTab.id, { url, isLoading: true });
                 }
               }}
@@ -899,7 +737,7 @@ function BrowserShell() {
                       }}
                       onDoubleClick={() => setSplit({ ...split, ratio: 0.5 })}
                     >
-                      <div className="absolute top-2 flex flex-col gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                      <div className="absolute top-2 flex flex-col gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100">
                         <button
                           type="button"
                           title="左右交换"
@@ -930,7 +768,6 @@ function BrowserShell() {
                     </div>
                   ) : null}
                   {split && splitDragging ? (
-                    // Pages swallow pointer events; this layer keeps the drag.
                     <div
                       className="absolute inset-0 z-30 cursor-col-resize"
                       onPointerMove={(event) => {
@@ -954,6 +791,8 @@ function BrowserShell() {
               onOpenChange={setCopilotOpen}
               dockWidth={state.copilotWidth}
               onDockWidthChange={setCopilotWidth}
+              hideRestoreButton
+              onActivatedChange={setAssistantActivated}
             >
               <Suspense
                 fallback={
@@ -971,425 +810,13 @@ function BrowserShell() {
                 />
               </Suspense>
             </AssistantSurface>
+            <BrowserSidePanel
+              open={sidePanelOpen}
+              onClose={() => setSidePanelOpen(false)}
+            />
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-function BrowserSidePanel({
-  open,
-  pinned,
-  onMouseEnter,
-  onMouseLeave,
-}: {
-  open: boolean;
-  pinned: boolean;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
-}) {
-  const { t } = useI18n();
-  const {
-    state,
-    activeTab,
-    openTab,
-    closeTab,
-    restoreClosedTab,
-    activateTab,
-    history,
-    bookmarks,
-  } = useBrowserStore();
-  const [query, setQuery] = useState("");
-  const [copiedField, setCopiedField] = useState<"url" | "title" | null>(null);
-  const [panelMode, setPanelMode] = useState<"tabs" | "history" | "bookmarks">(
-    "tabs",
-  );
-  const filteredTabs = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return state.tabs;
-    return state.tabs.filter((tab) =>
-      `${tab.title} ${tab.url}`.toLowerCase().includes(needle),
-    );
-  }, [query, state.tabs]);
-  const filteredHistory = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const items = history.slice(0, 30);
-    if (!needle) return items;
-    return items.filter((item) =>
-      `${item.title} ${item.url}`.toLowerCase().includes(needle),
-    );
-  }, [history, query]);
-  const filteredClosedTabs = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const items = state.closedTabs.slice(0, 10);
-    if (!needle) return items;
-    return items.filter((item) =>
-      `${item.title} ${item.url}`.toLowerCase().includes(needle),
-    );
-  }, [query, state.closedTabs]);
-  const filteredBookmarks = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return bookmarks;
-    return bookmarks.filter((item) =>
-      `${item.title} ${item.url}`.toLowerCase().includes(needle),
-    );
-  }, [bookmarks, query]);
-  const panelCounts = {
-    tabs: state.tabs.length,
-    history: history.length + state.closedTabs.length,
-    bookmarks: bookmarks.length,
-  };
-  const visibleItems =
-    panelMode === "tabs"
-      ? filteredTabs.length
-      : panelMode === "history"
-        ? filteredHistory.length + filteredClosedTabs.length
-        : filteredBookmarks.length;
-  const emptyLabel =
-    query.trim().length > 0
-      ? t.browser.empty.noMatch
-      : panelMode === "tabs"
-        ? t.browser.empty.noTabs
-        : panelMode === "history"
-          ? t.browser.empty.noRecent
-          : t.browser.empty.noFavorites;
-  const activeTabLabel =
-    activeTab?.title || activeTab?.url || t.browser.defaultTabTitle;
-  const activeTabUrl = activeTab?.url ?? "";
-  const canCopyActiveUrl =
-    activeTabUrl.length > 0 && !activeTabUrl.startsWith("echo:");
-
-  const copyText = useCallback(async (text: string, field: "url" | "title") => {
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedField(field);
-      window.setTimeout(() => setCopiedField(null), 1200);
-    } catch (e) {
-      swallow(e);
-    }
-  }, []);
-
-  const closeOtherTabs = useCallback(() => {
-    if (!activeTab) return;
-    state.tabs
-      .filter((tab) => tab.id !== activeTab.id)
-      .forEach((tab) => closeTab(tab.id));
-  }, [activeTab, closeTab, state.tabs]);
-
-  return (
-    <div
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
-      className={cn(
-        "absolute right-3 top-[6.75rem] z-[40] hidden h-[calc(100vh-7.5rem)] w-[280px] flex-col rounded-2xl bg-popover px-3 py-3 text-popover-foreground shadow-lg transition-[opacity,transform] duration-fast md:flex",
-        open ? "pointer-events-auto" : "pointer-events-none",
-      )}
-      // Closed it is only faded out: keep its buttons out of Tab and AT.
-      inert={open ? undefined : true}
-      style={{
-        opacity: open ? 1 : 0,
-        transform: open ? "translateY(0)" : "translateY(-8px)",
-      }}
-    >
-      <div
-        className="flex h-11 w-full items-center gap-2 rounded-xl px-1"
-        style={
-          {
-            WebkitAppRegion: "no-drag",
-          } as React.CSSProperties
-        }
-      >
-        <div className="grid size-7 place-items-center bg-muted text-foreground">
-          <MenuIcon className="size-4" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold">{t.browser.pageTitle}</div>
-          <div className="text-mini text-muted-foreground">
-            {t.browser.pageSubtitle(pinned)}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-4 flex h-9 items-center gap-2 rounded-full bg-muted px-3 text-xs text-muted-foreground">
-        <SearchIcon className="size-4 shrink-0" />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t.browser.searchPlaceholder}
-          aria-label={t.browser.searchPlaceholder}
-          className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-        />
-      </div>
-
-      {activeTab && (
-        <div className="mt-3 rounded-2xl bg-card p-2.5">
-          <div className="flex items-start gap-2">
-            {activeTab.favicon ? (
-              <img
-                src={activeTab.favicon}
-                alt=""
-                className="mt-0.5 size-4 shrink-0 rounded-sm"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-              />
-            ) : (
-              <GlobeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-semibold text-foreground">
-                {activeTabLabel}
-              </div>
-              <div className="mt-0.5 truncate text-mini text-muted-foreground">
-                {activeTabUrl}
-              </div>
-            </div>
-          </div>
-          <div className="mt-2 grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              disabled={!canCopyActiveUrl}
-              onClick={() => copyText(activeTabUrl, "url")}
-              className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-2 text-mini font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-            >
-              <CopyIcon className="size-3.5" />
-              {copiedField === "url"
-                ? t.browser.copy.copied
-                : t.browser.copy.link}
-            </button>
-            <button
-              type="button"
-              onClick={() => copyText(activeTabLabel, "title")}
-              className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-2 text-mini font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <CopyIcon className="size-3.5" />
-              {copiedField === "title"
-                ? t.browser.copy.copied
-                : t.browser.copy.title}
-            </button>
-            <button
-              type="button"
-              onClick={() => openTab(activeTabUrl)}
-              className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-2 text-mini font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <PlusIcon className="size-3.5" />
-              {t.browser.copy.tabMenuItem}
-            </button>
-            <button
-              type="button"
-              disabled={state.tabs.length <= 1}
-              onClick={closeOtherTabs}
-              className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-2 text-mini font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-            >
-              <XIcon className="size-3.5" />
-              {t.browser.menu.closeOtherTabs}
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="mt-3 grid grid-cols-3 rounded-xl bg-muted p-1 text-mini font-medium text-muted-foreground">
-        {[
-          { id: "tabs", label: t.browser.tabs.label, icon: MenuIcon },
-          { id: "history", label: t.browser.tabs.recent, icon: ClockIcon },
-          { id: "bookmarks", label: t.browser.tabs.favorites, icon: StarIcon },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = panelMode === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() =>
-                setPanelMode(item.id as "tabs" | "history" | "bookmarks")
-              }
-              className={cn(
-                "flex h-8 items-center justify-center gap-1 rounded-lg transition-colors",
-                active
-                  ? "bg-background text-foreground shadow-[var(--shadow-xs)]"
-                  : "hover:bg-background/60 hover:text-foreground",
-              )}
-            >
-              <Icon className="size-3.5" />
-              <span>{item.label}</span>
-              <span className="text-micro text-muted-foreground">
-                {panelCounts[item.id as keyof typeof panelCounts]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <button
-        type="button"
-        onClick={() => openTab()}
-        className="mt-3 flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium text-foreground transition-colors hover:bg-background/70"
-      >
-        <PlusIcon className="size-4" />
-        {t.browser.newTab}
-      </button>
-
-      <div className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
-        {panelMode === "tabs" &&
-          filteredTabs.map((tab) => {
-            const active = tab.id === state.activeId;
-            return (
-              <div
-                key={tab.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => activateTab(tab.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    activateTab(tab.id);
-                  }
-                }}
-                className={cn(
-                  "group flex h-10 cursor-pointer items-center gap-2 rounded-xl px-2.5 text-sm transition-colors",
-                  active
-                    ? "bg-background text-foreground shadow-[var(--shadow-xs)] ring-1 ring-border-default"
-                    : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-                )}
-                title={tab.title || tab.url}
-              >
-                {tab.favicon ? (
-                  <img
-                    src={tab.favicon}
-                    alt=""
-                    className="size-4 shrink-0 rounded-sm"
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
-                ) : (
-                  <GlobeIcon className="size-4 shrink-0 opacity-70" />
-                )}
-                <span className="min-w-0 flex-1 truncate">
-                  {tab.title || tab.url}
-                </span>
-                {tab.device !== "desktop" && (
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-micro uppercase text-muted-foreground">
-                    {tab.device}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    closeTab(tab.id);
-                  }}
-                  className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground group-hover:opacity-100 data-[active=true]:opacity-100"
-                  data-active={active}
-                  title={t.browser.closeTab}
-                >
-                  <XIcon className="size-3.5" />
-                </button>
-              </div>
-            );
-          })}
-        {panelMode === "history" && filteredClosedTabs.length > 0 && (
-          <div className="mb-2 rounded-xl bg-muted/45 p-1.5">
-            <div className="flex items-center justify-between px-1.5 pb-1 text-micro font-semibold text-muted-foreground">
-              <span>最近关闭</span>
-              <span>{isWindows() ? "Ctrl+Shift+T" : "⌘⇧T"}</span>
-            </div>
-            {filteredClosedTabs.map((item) => (
-              <button
-                key={`closed-${item.id}-${item.closedAt}`}
-                type="button"
-                onClick={() => restoreClosedTab(item.id)}
-                className="flex h-10 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-background/70"
-                title={`恢复 ${item.title || item.url}`}
-              >
-                <RefreshCwIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-medium text-foreground">
-                    {item.title || item.url}
-                  </span>
-                  <span className="block truncate text-micro text-muted-foreground">
-                    {item.url}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-        {panelMode === "history" &&
-          filteredHistory.map((item) => (
-            <button
-              key={`${item.url}-${item.visitedAt}`}
-              type="button"
-              onClick={() => openTab(item.url)}
-              className="group flex h-11 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
-              title={item.title || item.url}
-            >
-              {item.favicon ? (
-                <img
-                  src={item.favicon}
-                  alt=""
-                  className="size-4 shrink-0 rounded-sm"
-                  onError={(e) => {
-                    e.currentTarget.style.display = "none";
-                  }}
-                />
-              ) : (
-                <ClockIcon className="size-4 shrink-0 opacity-70" />
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium text-foreground">
-                  {item.title || item.url}
-                </span>
-                <span className="block truncate text-mini">{item.url}</span>
-              </span>
-            </button>
-          ))}
-        {panelMode === "bookmarks" &&
-          filteredBookmarks.map((item) => (
-            <button
-              key={item.url}
-              type="button"
-              onClick={() => openTab(item.url)}
-              className="group flex h-11 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
-              title={item.title || item.url}
-            >
-              {item.favicon ? (
-                <img
-                  src={item.favicon}
-                  alt=""
-                  className="size-4 shrink-0 rounded-sm"
-                  onError={(e) => {
-                    e.currentTarget.style.display = "none";
-                  }}
-                />
-              ) : (
-                <StarIcon className="size-4 shrink-0 text-warning" />
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium text-foreground">
-                  {item.title || item.url}
-                </span>
-                <span className="block truncate text-mini">{item.url}</span>
-              </span>
-            </button>
-          ))}
-        {visibleItems === 0 && (
-          <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-            {emptyLabel}
-          </div>
-        )}
-      </div>
-
-      <button
-        type="button"
-        onClick={() => openTab()}
-        className="mt-3 flex h-10 items-center justify-center gap-2 rounded-xl bg-muted text-sm font-medium text-foreground"
-      >
-        <PlusIcon className="size-4" />
-        {t.browser.newTabPage}
-      </button>
     </div>
   );
 }
@@ -1415,7 +842,6 @@ function BrowserRouteQuery() {
 
 export default function BrowserPage() {
   const framed = useDesktopShell();
-  // Implementation note.
   useEffect(() => {
     setAppMode("browser");
   }, []);
@@ -1430,6 +856,7 @@ export default function BrowserPage() {
     <BrowserStoreProvider>
       <BrowserRouteQuery />
       <BrowserShell />
+      <AppearanceQuickDialog />
     </BrowserStoreProvider>
   );
 }

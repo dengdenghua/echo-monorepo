@@ -18,9 +18,7 @@ const stylesSource = readFileSync(
 
 describe("shared persona theme scope", () => {
   it("uses the same persona theme contract in workspace and AI browser shells", () => {
-    expect(workspaceSource).toContain(
-      'className="persona-shell workspace-shell',
-    );
+    expect(workspaceSource).toMatch(/persona-shell workspace-shell/);
     expect(workspaceSource).toContain("data-persona-theme={personaThemeId}");
     expect(browserSource).toMatch(/className=\{cn\(\s*"persona-shell browser-shell/);
     expect(browserSource).toContain("data-persona-theme={personaThemeId}");

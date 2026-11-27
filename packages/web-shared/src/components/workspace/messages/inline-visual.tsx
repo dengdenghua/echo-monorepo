@@ -2,8 +2,7 @@ import DOMPurify from "dompurify";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { AIMessage, Message } from "@/core/api/types";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import {
@@ -197,22 +196,21 @@ export function InlineVisual({
         : "";
       setDetail(error);
       if (!visualId || !token) return;
-      void fetch(
-        `${getBackendBaseURL()}/api/visuals/${encodeURIComponent(visualId)}/receipt`,
-        {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          signal: controller.signal,
-          body: JSON.stringify({
-            receipt_token: token,
-            status: type,
-            detail: error,
-          }),
-        },
-      )
-        .then((response) => {
-          if (!response.ok) throw new Error("Receipt unavailable");
-        })
+      void untypedApi
+        .fetch(
+          "post",
+          `/api/visuals/${encodeURIComponent(visualId)}/receipt`,
+          {
+            reason: "Report inline visual render receipt",
+            signal: controller.signal,
+            body: {
+              receipt_token: token,
+              status: type,
+              detail: error,
+            },
+            errorMessage: () => "Receipt unavailable",
+          },
+        )
         .catch(() => {
           if (active) setReceiptNotSynced(true);
         });

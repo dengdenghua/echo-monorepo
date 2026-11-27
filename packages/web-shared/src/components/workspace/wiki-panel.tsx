@@ -6,12 +6,17 @@ import {
   RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SidebarCollapseButton } from "@/components/workspace/sidebar-collapse-button";
+import { useI18n } from "@/core/i18n/hooks";
+import { useCollapsibleSidebar } from "@/hooks/use-collapsible-sidebar";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import { canAccessOperatorControlPlane } from "@/core/auth/control-plane-access";
 import {
   useGenerateWiki,
@@ -40,6 +45,11 @@ function formatSize(size: number) {
 }
 
 export function WikiPanel() {
+  const { locale } = useI18n();
+  const wsCopy = knowledgeWorkspaceCopy(locale).knowledge;
+  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
+    "echo:wiki-sidebar-open.v1",
+  );
   const plugins = useStreamdownPlugins();
   const projectRoot = useActiveProjectRoot();
   const auth = useOptionalAuth();
@@ -195,6 +205,12 @@ export function WikiPanel() {
     <div className="flex min-h-full flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <div className="flex items-center gap-2">
+          <SidebarCollapseButton
+            open={sidebarOpen}
+            onToggle={toggleSidebar}
+            sectionLabel="Wiki"
+            testId="wiki-sidebar-toggle"
+          />
           <div className="grid size-8 place-items-center rounded-lg bg-muted text-muted-foreground">
             <BookOpenIcon className="size-4" />
           </div>
@@ -205,7 +221,10 @@ export function WikiPanel() {
               个文件
             </div>
             {projectRoot && (
-              <div className="max-w-80 truncate text-micro text-muted-foreground">
+              <div
+                title={projectRoot}
+                className="max-w-80 truncate text-micro text-muted-foreground"
+              >
                 {projectRoot}
               </div>
             )}
@@ -254,8 +273,17 @@ export function WikiPanel() {
         </div>
       </div>
 
-      <div className="grid min-h-[520px] flex-1 grid-cols-[260px_minmax(0,1fr)]">
-        <aside className="flex min-h-0 flex-col border-r border-border bg-muted/15">
+      <div
+        className={cn(
+          "grid min-h-[520px] flex-1 grid-cols-1",
+          sidebarOpen && "md:grid-cols-[260px_minmax(0,1fr)]",
+        )}
+      >
+        {sidebarOpen && (
+          <aside
+            data-testid="wiki-sidebar"
+            className="flex min-h-0 flex-col border-b border-border bg-muted/15 md:border-b-0 md:border-r"
+          >
           <div className="border-b border-border p-2">
             <div className="relative">
               <SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -264,8 +292,18 @@ export function WikiPanel() {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索知识页"
-                className="h-8 border-0 bg-background pl-8 text-xs shadow-none"
+                className="h-8 border-0 bg-background pl-8 pr-7 text-xs shadow-none"
               />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label={wsCopy.clearSearch}
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              ) : null}
             </div>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -282,6 +320,7 @@ export function WikiPanel() {
                   <button
                     key={entry.path}
                     type="button"
+                    title={entry.path}
                     onClick={() => setSelectedPath(entry.path)}
                     className={cn(
                       "mb-0.5 flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors",
@@ -312,6 +351,7 @@ export function WikiPanel() {
             )}
           </div>
         </aside>
+        )}
 
         <article className="min-h-0 overflow-y-auto bg-background">
           {!selectedPath ? (

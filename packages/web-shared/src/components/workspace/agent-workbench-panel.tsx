@@ -1,13 +1,14 @@
 import {
-  ChevronRightIcon,
+  FileDiffIcon,
   FolderKanbanIcon,
   GlobeIcon,
   PackageIcon,
-  PanelsTopLeftIcon,
   TerminalIcon,
 } from "lucide-react";
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -16,13 +17,19 @@ import {
 } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { workbenchUxCopy } from "@/core/i18n/locales/workbench-ux";
 import { useQuery } from "@tanstack/react-query";
 import { coordinationRequest, type CoordinationSnapshot } from "@/core/cowork/coordination";
 import { mergeCoordinatedAgents } from "./agent-workbench-panel/coordinated-agents";
 import type { OutlineRound } from "@/core/threads/progress-outline";
 import type { GroundingSource } from "@/core/realtime/items";
-import { TerminalPanel } from "@/components/workspace/terminal-panel";
 import { ToolEffectDetailPanel } from "@/components/workspace/tool-effect-detail-panel";
+
+const LazyTerminalPanel = lazy(() =>
+  import("@/components/workspace/terminal-panel").then((m) => ({
+    default: m.TerminalPanel,
+  })),
+);
 import type {
   AgentWorkbenchEventView,
   AgentWorkbenchFocusAgentSnapshot,
@@ -36,7 +43,7 @@ import { CollaborationDeliveryRecovery } from "./collaboration-delivery-recovery
 import type { ExtractedCodeBlocks } from "@/lib/extract-code-blocks";
 import type { AgentWorkbenchTabId } from "./agent-workbench-utils";
 import { useAgentWorkbenchI18n } from "./use-agent-workbench-i18n";
-import { AgentDiffPage } from "./agent-workbench-pages";
+import { AgentDiffPage, WorkbenchEmptyPage } from "./agent-workbench-pages";
 import { useAgentWorkbenchSnapshot } from "./agent-workbench-snapshot";
 import { deriveAgentPhases, type AgentPhase } from "./agent-phases";
 import { type AgentRunState, workbenchRunState } from "./agent-run-status";
@@ -47,7 +54,6 @@ import {
   type WorkbenchTab,
 } from "./agent-workbench-panel/workbench-tab-header";
 import { BrowserTabPage } from "./agent-workbench-panel/browser-tab-page";
-import { PersonaWorkbenchHome } from "./agent-workbench-panel/persona-workbench-home";
 import { AgentKanbanView } from "./agent-workbench-panel/agent-kanban-view";
 import type { MemberReadingPositions } from "./agent-workbench-panel/use-member-reading-position";
 import {
@@ -209,7 +215,8 @@ function AgentWorkbenchPanelImpl({
   /** Group-only reliable delivery monitor. Solo chats do not poll this API. */
   showDeliveryRecovery?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const uxCopy = workbenchUxCopy(locale);
   const { deriveAgentTiles, workbenchStatus } = useAgentWorkbenchI18n();
 
   // IndexedDB 缓存实例（跨刷新持久化）
@@ -422,23 +429,25 @@ function AgentWorkbenchPanelImpl({
     onSelectTab,
   });
 
-  // Optional surfaces start unchecked; opening or focusing one reveals its tab.
-  const [closedTabs, setClosedTabs] = useState<Set<AgentWorkbenchTabId>>(
-    () =>
-      new Set<AgentWorkbenchTabId>([
-        "workspace",
-        "browser",
-        "artifacts",
-        "project",
-        "diff",
-        "terminal",
-      ]),
+  // Chat conversation workbenches surface core operational tabs immediately;
+  // legacy standalone overviews reveal optional tabs on demand.
+  const [closedTabs, setClosedTabs] = useState<Set<AgentWorkbenchTabId>>(() =>
+    hideMainOverview
+      ? new Set<AgentWorkbenchTabId>()
+      : new Set<AgentWorkbenchTabId>([
+          "browser",
+          "artifacts",
+          "project",
+          "diff",
+          "terminal",
+        ]),
   );
   // Tabs the user closed; the no-target landing tab skips them.
   const [dismissedTabs, setDismissedTabs] = useState<
     ReadonlySet<AgentWorkbenchTabId>
   >(() => new Set());
-  const hasArtifacts = (useOptionalArtifacts()?.artifacts.length ?? 0) > 0;
+  const artifactCount = useOptionalArtifacts()?.artifacts.length ?? 0;
+  const hasArtifacts = artifactCount > 0;
   // Browser tab source: while the run streams, the inline srcDoc blocks are
   // the freshest view; once the run settles a deployed URL wins. The override
   // lets the user flip between the two when both exist.
@@ -529,18 +538,24 @@ function AgentWorkbenchPanelImpl({
     hasBoundProject ||
     (requestedActiveTab === "project" &&
       (projectOsQuery.isLoading || projectOsQuery.isError));
-  const mergeProjectHome = projectTabVisible && workspacePresetForAgent(personaId).workbench === "office";
+  const mergeProjectHome = projectTabVisible;
   const isDevelopmentWorkbench = workspacePresetForAgent(personaId).workbench === "development";
+  const workspaceFallbackTab: "project" | "diff" | "artifacts" = projectTabVisible
+    ? "project"
+    : isDevelopmentWorkbench
+      ? "diff"
+      : hasArtifacts && Boolean(threadId)
+        ? "artifacts"
+        : "diff";
   const normalizedActiveTab:
     | "agent"
     | "diff"
     | "terminal"
     | "browser"
     | "artifacts"
-    | "workspace"
     | "project" =
-    requestedActiveTab === "workspace" && mergeProjectHome
-      ? "project"
+    requestedActiveTab === "workspace"
+      ? workspaceFallbackTab
       : requestedActiveTab === "subagents" ||
     requestedActiveTab === "plan" ||
     requestedActiveTab === "design"
@@ -549,9 +564,7 @@ function AgentWorkbenchPanelImpl({
         ? "agent"
         : requestedActiveTab;
   const effectiveActiveTab =
-    isDevelopmentWorkbench && normalizedActiveTab === "workspace"
-      ? "diff"
-      : hideMainOverview &&
+    hideMainOverview &&
     normalizedActiveTab === "agent" &&
     !selectedAgent &&
     !selectedRosterSeat &&
@@ -566,36 +579,7 @@ function AgentWorkbenchPanelImpl({
       : normalizedActiveTab;
   const workbenchTabs: WorkbenchTab[] = useMemo(
     () => [
-      ...(mergeProjectHome ? [{
-        id: "project" as const,
-        label: t.agentWorkbenchPages.projectTab,
-        Icon: FolderKanbanIcon,
-      }] : isDevelopmentWorkbench ? [] : [{
-        id: "workspace" as const,
-        label: workspacePresetForAgent(personaId).workbenchLabel,
-        Icon: PanelsTopLeftIcon,
-      }]),
-      {
-        id: "diff",
-        label: t.agentWorkbenchPages.diffTab,
-        Icon: ChevronRightIcon,
-      },
-      {
-        id: "terminal",
-        label: t.agentWorkbenchPages.terminalTab,
-        Icon: TerminalIcon,
-      },
-      {
-        id: "browser",
-        label: t.agentWorkbenchPages.browserTab,
-        Icon: GlobeIcon,
-      },
-      {
-        id: "artifacts",
-        label: t.conversation.artifactsTitle,
-        Icon: PackageIcon,
-      },
-      ...(projectTabVisible && !mergeProjectHome
+      ...(projectTabVisible
         ? [
             {
               id: "project" as const,
@@ -604,8 +588,36 @@ function AgentWorkbenchPanelImpl({
             },
           ]
         : []),
+      {
+        id: "artifacts",
+        label: t.conversation.artifactsTitle,
+        Icon: PackageIcon,
+        badge: artifactCount,
+      },
+      {
+        id: "browser",
+        label: t.agentWorkbenchPages.browserTab,
+        Icon: GlobeIcon,
+      },
+      {
+        id: "diff",
+        label: t.agentWorkbenchPages.diffTab,
+        Icon: FileDiffIcon,
+        badge: visibleDiffEntries.length,
+      },
+      {
+        id: "terminal",
+        label: t.agentWorkbenchPages.terminalTab,
+        Icon: TerminalIcon,
+      },
     ],
-    [t.agentWorkbenchPages, t.conversation, projectTabVisible, personaId, mergeProjectHome, isDevelopmentWorkbench],
+    [
+      artifactCount,
+      projectTabVisible,
+      t.agentWorkbenchPages,
+      t.conversation,
+      visibleDiffEntries.length,
+    ],
   );
 
   // Auto-open a tab if it becomes the effective active tab
@@ -651,6 +663,55 @@ function AgentWorkbenchPanelImpl({
     [onSelectTab],
   );
 
+  const handleRestoreAllTabs = useCallback(() => {
+    setClosedTabs(new Set());
+    setDismissedTabs(new Set());
+  }, []);
+
+  const hideMainButton = Boolean(
+    hideMainOverview && !selectedAgent && !selectedRosterSeat,
+  );
+  const diffEmptyActions = (
+    <>
+      <button
+        type="button"
+        onClick={() => handleOpenTab("terminal")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <TerminalIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openTerminal}
+      </button>
+      <button
+        type="button"
+        onClick={() => handleOpenTab("artifacts")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <PackageIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openArtifacts}
+      </button>
+    </>
+  );
+  const artifactsEmptyActions = (
+    <>
+      <button
+        type="button"
+        onClick={() => handleOpenTab("browser")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <GlobeIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openPreview}
+      </button>
+      <button
+        type="button"
+        onClick={() => handleOpenTab("terminal")}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
+      >
+        <TerminalIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        {uxCopy.openTerminal}
+      </button>
+    </>
+  );
+
   const visibleTabs = useMemo(
     () => workbenchTabs.filter((tab) => !closedTabs.has(tab.id)),
     [workbenchTabs, closedTabs],
@@ -692,7 +753,6 @@ function AgentWorkbenchPanelImpl({
       browserPreviewBlocks={browserPreviewBlocks}
     />
   );
-  const personaWorkbenchPage = <PersonaWorkbenchHome personaId={personaId} />;
   // The main conversation owns the global execution narrative. A selected
   // sub-agent may still open its own computer: a complete, isolated streaming
   // conversation rather than a duplicate mixed activity trace.
@@ -721,18 +781,19 @@ function AgentWorkbenchPanelImpl({
             ? t.agentWorkbenchPanel.startingRobotProcess
             : mainRunStatus.label,
         }}
+        hideMainButton={hideMainButton}
         visibleTabs={visibleTabs}
         workbenchTabs={workbenchTabs}
         closedTabs={closedTabs}
         effectiveActiveTab={effectiveActiveTab}
         onTabClick={handleOpenTab}
         onTabClose={handleCloseTab}
+        onRestoreAllTabs={handleRestoreAllTabs}
         onClose={onClose}
         visibleDiffEntries={visibleDiffEntries}
         threadId={threadId}
         inferredWorkDir={inferredWorkDir}
         browserTabPage={browserTabPage}
-        personaWorkbenchPage={personaWorkbenchPage}
         isLoading={isLoading}
         className={className}
         machineRail={machineRail}
@@ -792,29 +853,45 @@ function AgentWorkbenchPanelImpl({
         onBack={() => setSelectedEffectKey(null)}
       />
     ) : effectiveActiveTab === "diff" ? (
-      <AgentDiffPage entries={visibleDiffEntries} />
+      <AgentDiffPage entries={visibleDiffEntries} emptyActions={diffEmptyActions} />
     ) : effectiveActiveTab === "terminal" ? (
-      <TerminalPanel
-        sessionId={`agent-workbench-${threadId ?? "local"}`}
-        cwd={inferredWorkDir}
-        className="min-h-0 flex-1"
-      />
+      <Suspense
+        fallback={
+          <div
+            className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground"
+            aria-busy="true"
+          />
+        }
+      >
+        <LazyTerminalPanel
+          sessionId={`agent-workbench-${threadId ?? "local"}`}
+          cwd={inferredWorkDir}
+          className="min-h-0 flex-1"
+        />
+      </Suspense>
     ) : effectiveActiveTab === "browser" ? (
       browserTabPage
-    ) : effectiveActiveTab === "workspace" ? (
-      personaWorkbenchPage
-    ) : effectiveActiveTab === "artifacts" && threadId ? (
-      // Reuses the outer ArtifactsProvider (page-level) so the artifact list
-      // synced from the backend stays visible. Wrapping in a fresh provider
-      // here reset artifacts to [] and showed "暂无预览内容" for generated
-      // outputs even though the files existed on disk.
-      <ArtifactInlinePreviewEmbedded
-        threadId={threadId}
-        currentTurnEntries={visibleDiffEntries}
-        runBlocked={runBlocked}
-        runSettled={runSettled}
-        isLoading={isLoading}
-      />
+    ) : effectiveActiveTab === "artifacts" ? (
+      threadId ? (
+        // Reuses the outer ArtifactsProvider (page-level) so the artifact list
+        // synced from the backend stays visible. Wrapping in a fresh provider
+        // here reset artifacts to [] and showed "暂无预览内容" for generated
+        // outputs even though the files existed on disk.
+        <ArtifactInlinePreviewEmbedded
+          threadId={threadId}
+          currentTurnEntries={visibleDiffEntries}
+          runBlocked={runBlocked}
+          runSettled={runSettled}
+          isLoading={isLoading}
+        />
+      ) : (
+        <WorkbenchEmptyPage
+          icon={PackageIcon}
+          title={t.conversation.artifactsTitle}
+          description={t.conversation.noChangesArtifacts}
+          actions={artifactsEmptyActions}
+        />
+      )
     ) : effectiveActiveTab === "project" ? (
       boundProject ? (
         <ProjectOsTab
@@ -853,7 +930,8 @@ function AgentWorkbenchPanelImpl({
       )}
     >
       <WorkbenchTabHeader
-        actions={threadId && effectiveActiveTab !== "project" && effectiveActiveTab !== "workspace" ? <CoworkSearchMenu threadId={threadId} /> : null}
+        actions={threadId && effectiveActiveTab !== "project" ? <CoworkSearchMenu threadId={threadId} /> : null}
+        hideMainButton={hideMainButton}
         mainButton={{
           active:
             effectiveActiveTab === "agent" &&
@@ -871,6 +949,7 @@ function AgentWorkbenchPanelImpl({
         effectiveActiveTab={effectiveActiveTab}
         onTabClick={handleOpenTab}
         onTabClose={handleCloseTab}
+        onRestoreAllTabs={handleRestoreAllTabs}
         onClose={onClose}
         workspaceLabel={selectedAgent ? (selectedAgent.codename ?? selectedAgent.name) : workspaceLabel}
         showWorkspaceLabel={!selectedAgent}
@@ -881,9 +960,7 @@ function AgentWorkbenchPanelImpl({
         <HostWorkbenchBanner key={threadId} threadId={threadId} />
       ) : null}
 
-      {threadId &&
-      effectiveActiveTab !== "project" &&
-      effectiveActiveTab !== "workspace" ? (
+      {threadId && effectiveActiveTab !== "project" ? (
         <>
           {showDeliveryRecovery ? (
             <CollaborationDeliveryRecovery threadId={threadId} />
@@ -897,9 +974,7 @@ function AgentWorkbenchPanelImpl({
       >
         {effectiveEmbeddedPage}
       </section>
-      {effectiveActiveTab === "project" || effectiveActiveTab === "workspace"
-        ? null
-        : machineRail}
+      {effectiveActiveTab === "project" ? null : machineRail}
     </div>
   );
 }
