@@ -175,8 +175,11 @@ def test_group_faces_clusters(monkeypatch, tmp_path: Path) -> None:
     assert any("a.png" in g["images"] and "b.png" in g["images"] for g in groups)
 
     monkeypatch.setattr(isi, "face_capable", lambda: False)
-    assert isi.group_faces(db) is None
+    cached = isi.group_faces(db, threshold=0.5)
+    assert cached is not None and len(cached) == 2
     assert isi.group_faces(tmp_path / "nope.db") is None
+    monkeypatch.setenv("ECHO_IMAGE_SEMANTIC", "0")
+    assert isi.group_faces(db) is None
 
 
 def test_search_face(monkeypatch, tmp_path: Path) -> None:

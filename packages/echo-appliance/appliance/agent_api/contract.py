@@ -40,6 +40,8 @@ _DOMAINS: dict[str, tuple[_Symbol, ...]] = {
         _Symbol("jwt_error", "runtime.safety.auth.identity", "JWTError"),
         _Symbol("jwt_verify", "runtime.safety.auth.identity", "verify_jwt_hs256"),
         _Symbol("session_cookie", "runtime.safety.auth.principal", "SESSION_COOKIE_NAME"),
+        _Symbol("session_cookie_name", "runtime.safety.auth.principal", "session_cookie_name"),
+        _Symbol("session_cookie_names", "runtime.safety.auth.principal", "session_cookie_names"),
         _Symbol(
             "legacy_session_cookie",
             "runtime.safety.auth.principal",

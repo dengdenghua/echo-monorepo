@@ -16,10 +16,6 @@ extends: ../../packaging/desktop/build.yml
 mac:
   artifactName: "${productName}-Offline-${version}-${arch}.${ext}"
   extraResources:
-    - from: ../../extras/desktop/build/codex
-      to: codex
-      filter:
-        - "**/*"
     - from: ../../extras/desktop/build/opencode
       to: opencode
       filter:
@@ -28,10 +24,6 @@ mac:
 win:
   artifactName: "${productName}-Setup-Offline-${version}-${env.GITHUB_SHA}.${ext}"
   extraResources:
-    - from: ../../extras/desktop/build/codex
-      to: codex
-      filter:
-        - "**/*"
     - from: ../../extras/desktop/build/opencode
       to: opencode
       filter:
@@ -40,10 +32,6 @@ win:
 linux:
   artifactName: "${productName}-Setup-Linux-Offline-${version}-${env.GITHUB_SHA}.${ext}"
   extraResources:
-    - from: ../../extras/desktop/build/codex
-      to: codex
-      filter:
-        - "**/*"
     - from: ../../extras/desktop/build/opencode
       to: opencode
       filter:

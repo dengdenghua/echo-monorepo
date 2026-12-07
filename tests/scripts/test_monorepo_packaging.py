@@ -66,7 +66,8 @@ def test_app_packages_point_to_monorepo() -> None:
         pkg = json.loads((REPO_ROOT / app_dir / "package.json").read_text(encoding="utf-8"))
         assert pkg["repository"]["url"] == "https://github.com/dengdenghua/echo-monorepo.git"
         assert pkg["repository"]["directory"] == app_dir
-        assert f"--config ../../packaging/desktop/build-{'ai' if 'ai-web' in app_dir else 'os'}.yml" in pkg["scripts"]["electron:build:win"]
+        app_flag = "ai" if "ai-web" in app_dir else "os"
+        assert f"package-windows-portable.mjs --app {app_flag}" in pkg["scripts"]["desktop:build:win"]
 
 
 def test_github_workflows_are_valid_and_free_of_legacy_frontend_paths() -> None:

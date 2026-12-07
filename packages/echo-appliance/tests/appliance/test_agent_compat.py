@@ -133,6 +133,8 @@ def test_auth_contract_covers_session_cleanup_symbol(monkeypatch) -> None:
         if name == "runtime.safety.auth.principal":
             return SimpleNamespace(
                 SESSION_COOKIE_NAME=module.SESSION_COOKIE_NAME,
+                session_cookie_name=module.session_cookie_name,
+                session_cookie_names=module.session_cookie_names,
                 LEGACY_SESSION_COOKIE_NAME=module.LEGACY_SESSION_COOKIE_NAME,
                 resolve_principal=module.resolve_principal,
             )

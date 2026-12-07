@@ -160,7 +160,7 @@ def test_register_app_mounts_appliance_when_enabled(tmp_path, monkeypatch):
     assert app.state.echo_file_organization is not None
     assert app.state.echo_file_share_service is not None
     assert any(p == "/api/appliance/files/organize/plans" for p in paths)
-    assert len(app.state.echo_appliance_capabilities) == 27
+    assert len(app.state.echo_appliance_capabilities) == 31
     assert app.state.echo_appliance_state_lock is not None
     assert app.state.echo_appliance_state_schema["version"] == CURRENT_SCHEMA_VERSION
     assert (tmp_path / "echo-state-schema.json").is_file()
