@@ -1,5 +1,4 @@
-import { authHeaders as authHeader } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { failureDetail, untypedApi } from "@/core/api/request";
 
 export type PhoneFrame = {
   jpeg: string;
@@ -18,22 +17,20 @@ export async function phoneRequest<T>(
   args: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(
-    `${getBackendBaseURL()}/api/tentacle/devices/${encodeURIComponent(id)}/mirror/${operation}`,
+  const response = await untypedApi.fetch(
+    "post",
+    `/api/tentacle/devices/${encodeURIComponent(id)}/mirror/${operation}`,
     {
-      method: "POST",
-      headers: { ...authHeader(), "Content-Type": "application/json" },
-      body: JSON.stringify(args),
+      reason: "Phone mirror device command",
+      body: args,
       signal,
+      errorMessage: (f) => {
+        const detail = failureDetail(f);
+        return typeof detail === "string" ? detail : `连接失败 (${f.status})`;
+      },
     },
   );
   const result = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new Error(
-      typeof result?.detail === "string"
-        ? result.detail
-        : `连接失败 (${response.status})`,
-    );
   if (!result || typeof result !== "object") throw new Error("设备响应不完整");
   return result as T;
 }

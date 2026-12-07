@@ -262,14 +262,80 @@ def _file_changes(item: dict[str, Any]) -> list[dict[str, Any]]:
     return changes
 
 
+def _extract_content_items_text(raw: Any, depth: int = 0) -> str:
+    """Unwrap MCP/Codex content lists (e.g. ``[{"type": ..., "text": ...}]``)."""
+    if depth > 4 or raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list):
+        parts = [_extract_content_items_text(entry, depth + 1) for entry in raw]
+        return "\n".join(part for part in parts if part)
+    if isinstance(raw, dict):
+        if isinstance(raw.get("content"), (list, dict, str)):
+            extracted = _extract_content_items_text(raw["content"], depth + 1)
+            if extracted:
+                return extracted
+        for key in ("text", "output", "summary", "result", "message", "error"):
+            value = raw.get(key)
+            if isinstance(value, str) and value:
+                return value
+        try:
+            return json.dumps(raw, ensure_ascii=False, sort_keys=True)
+        except (TypeError, ValueError):
+            return str(raw)
+    return str(raw)
+
+
+def _format_tool_payload_preview(raw: Any) -> str:
+    """Turn Codex MCP/dynamic tool payloads into clean readable previews."""
+    if raw is None:
+        return ""
+    extracted = _extract_content_items_text(raw).strip()
+    if not extracted:
+        return ""
+    if extracted.startswith("{") or extracted.startswith("["):
+        try:
+            parsed = json.loads(extracted)
+        except (TypeError, ValueError):
+            return _text(extracted)
+        if isinstance(parsed, dict):
+            # Preserve delegation receipt JSON (output, session_id, successes/failures)
+            # bounded cleanly via tool_result_preview so downstream workbench tiles
+            # and inline follow-ups retain structured identity.
+            if (
+                ("agent_id" in parsed and "success" in parsed)
+                or "successes" in parsed
+                or "failures" in parsed
+                or ("results" in parsed and isinstance(parsed.get("results"), list))
+            ):
+                from runtime.execution.codebuddy_events import tool_result_preview
+
+                return tool_result_preview(parsed)
+            lines = parsed.get("lines") or parsed.get("total_lines")
+            size = parsed.get("bytes") or parsed.get("byte_size") or parsed.get("size")
+            if isinstance(lines, int) and isinstance(size, int):
+                return f"{lines} lines, {size} bytes"
+            if isinstance(lines, int):
+                return f"{lines} lines"
+            for list_key in ("entries", "matches", "files", "items"):
+                if isinstance(parsed.get(list_key), list):
+                    return f"{len(parsed[list_key])} {list_key}"
+            for text_key in ("output", "summary", "result", "text", "message", "error", "content"):
+                value = parsed.get(text_key)
+                if isinstance(value, str) and value.strip():
+                    return _text(value.strip())
+    return _text(extracted)
+
+
 def _tool_output(item: dict[str, Any]) -> str:
     item_type = str(item.get("type") or "")
     if item_type == "commandExecution":
         return _text(item.get("aggregatedOutput"))
     if item_type == "mcpToolCall":
-        return _text(item.get("error") or item.get("result"))
+        return _format_tool_payload_preview(item.get("error") or item.get("result"))
     if item_type == "dynamicToolCall":
-        return _text(item.get("contentItems"))
+        return _format_tool_payload_preview(item.get("contentItems"))
     if item_type == "collabAgentToolCall":
         return _text(item.get("agentsStates"))
     return ""

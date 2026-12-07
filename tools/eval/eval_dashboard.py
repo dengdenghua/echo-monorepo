@@ -1,0 +1,605 @@
+"""Multi-step E2E Eval runner, live LLM streaming telemetry, and Markdown dashboard."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import tempfile
+import time
+import urllib.request
+from collections import defaultdict
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from benchmarks.eval_harness import Verdict
+from tools.eval.tasks.base import MultiStepTask
+from tools.eval.tasks.toolbox import TaskToolbox
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_REPORT_DIR = REPO_ROOT / "tools" / "eval" / "reports"
+
+# (input_usd_per_1m, cached_input_usd_per_1m, output_usd_per_1m)
+MODEL_PRICING_PER_1M_USD: dict[str, tuple[float, float, float]] = {
+    "deterministic-reference": (0.0, 0.0, 0.0),
+    "qwen3.5-flash": (0.15, 0.03, 0.60),
+    "qwen3.5-plus": (0.80, 0.20, 2.40),
+    "octopus-agent": (0.50, 0.10, 1.50),
+    "gpt-4o": (2.50, 1.25, 10.00),
+    "gpt-4o-mini": (0.15, 0.075, 0.60),
+    "claude-sonnet-4": (3.00, 0.30, 15.00),
+    "claude-sonnet-4-6": (3.00, 0.30, 15.00),
+    "gemini-2.5-flash": (0.15, 0.0375, 0.60),
+    "gemini-2.5-pro": (1.25, 0.3125, 10.00),
+    "deepseek-chat": (0.27, 0.07, 1.10),
+}
+
+
+def estimate_cost_usd(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int = 0,
+) -> float:
+    """Compute estimated USD cost with cached prompt token discount."""
+    in_rate, cache_rate, out_rate = MODEL_PRICING_PER_1M_USD.get(
+        model,
+        MODEL_PRICING_PER_1M_USD.get(model.lower(), (0.50, 0.125, 1.50)),
+    )
+    cached = max(0, min(int(cached_tokens), int(input_tokens)))
+    uncached = max(0, int(input_tokens) - cached)
+    usd = (
+        (uncached / 1_000_000.0) * in_rate
+        + (cached / 1_000_000.0) * cache_rate
+        + (max(0, int(output_tokens)) / 1_000_000.0) * out_rate
+    )
+    return round(usd, 6)
+
+
+def percentile(values: Sequence[float], pct: float) -> float:
+    """Compute linear-interpolated percentile (0..100) for non-empty sequences."""
+    if not values:
+        return 0.0
+    ordered = sorted(float(v) for v in values)
+    if len(ordered) == 1:
+        return round(ordered[0], 3)
+    rank = (max(0.0, min(100.0, pct)) / 100.0) * (len(ordered) - 1)
+    lo = int(math.floor(rank))
+    hi = min(len(ordered) - 1, int(math.ceil(rank)))
+    frac = rank - lo
+    return round(ordered[lo] + (ordered[hi] - ordered[lo]) * frac, 3)
+
+
+def resolve_live_model_config(
+    *,
+    base_url: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+) -> dict[str, str]:
+    """Resolve OpenAI-compatible endpoint defaults from CLI, env, or config.local.yaml."""
+    cfg_base = ""
+    cfg_model = ""
+    cfg_path = REPO_ROOT / "config.local.yaml"
+    if cfg_path.is_file():
+        try:
+            import yaml
+
+            parsed = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            oct_cfg = parsed.get("oct") if isinstance(parsed, dict) else {}
+            if isinstance(oct_cfg, dict):
+                cfg_base = str(oct_cfg.get("base_url") or "").strip()
+                cfg_model = str(oct_cfg.get("default_model") or "").strip()
+        except Exception:  # noqa: BLE001 — optional config parse fallback
+            pass
+
+    return {
+        "base_url": (
+            base_url
+            or os.environ.get("ECHO_EVAL_BASE_URL")
+            or os.environ.get("OPENAI_BASE_URL")
+            or cfg_base
+            or "https://api.echo-age.com"
+        ).rstrip("/"),
+        "model": (
+            model
+            or os.environ.get("ECHO_EVAL_MODEL")
+            or cfg_model
+            or "qwen3.5-flash"
+        ),
+        "api_key": (
+            api_key
+            or os.environ.get("ECHO_EVAL_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or ""
+        ),
+    }
+
+
+def _sandbox_posture_snapshot() -> dict[str, Any]:
+    try:
+        from runtime.safety.sandboxing.sandbox import resolved_process_sandbox_posture
+
+        p = resolved_process_sandbox_posture()
+        return {"backend": p.backend, "mode": p.mode, "hard": p.hard, "enforcement": p.enforcement}
+    except Exception as exc:  # noqa: BLE001 — dashboard metadata must not fail run
+        return {"backend": "unknown", "mode": "unknown", "hard": False, "error": str(exc)}
+
+
+def _stream_chat_completion(
+    *,
+    base_url: str,
+    model: str,
+    api_key: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    timeout_s: float = 60.0,
+) -> dict[str, Any]:
+    """POST /v1/chat/completions with SSE streaming; measures exact TTFT."""
+    endpoint = base_url if base_url.endswith("/chat/completions") else (
+        f"{base_url}/chat/completions" if base_url.endswith("/v1") else f"{base_url}/v1/chat/completions"
+    )
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": messages,
+            "tools": tools,
+            "temperature": 0.0,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+    t_start = time.perf_counter()
+    first_token_at: float | None = None
+    content_parts: list[str] = []
+    tool_acc: dict[int, dict[str, Any]] = {}
+    usage: dict[str, Any] = {}
+
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload_str = line[5:].strip()
+            if payload_str == "[DONE]":
+                break
+            if not payload_str:
+                continue
+            chunk = json.loads(payload_str)
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            if delta.get("content"):
+                content_parts.append(str(delta["content"]))
+            for tc in delta.get("tool_calls") or []:
+                idx = int(tc.get("index", 0))
+                slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": []})
+                if tc.get("id"):
+                    slot["id"] = str(tc["id"])
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    slot["name"] += str(fn["name"])
+                if fn.get("arguments"):
+                    slot["arguments"].append(str(fn["arguments"]))
+
+    t_end = time.perf_counter()
+    ttft_ms = ((first_token_at or t_end) - t_start) * 1000.0
+    parsed_calls = [
+        {
+            "id": slot["id"] or f"call_{idx}",
+            "type": "function",
+            "function": {"name": slot["name"], "arguments": "".join(slot["arguments"]) or "{}"},
+        }
+        for idx, slot in sorted(tool_acc.items())
+    ]
+    prompt_tok = int(usage.get("prompt_tokens") or 0)
+    comp_tok = int(usage.get("completion_tokens") or 0)
+    cached_tok = int(
+        (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+        or usage.get("prompt_cache_hit_tokens")
+        or 0
+    )
+    return {
+        "content": "".join(content_parts),
+        "tool_calls": parsed_calls,
+        "ttft_ms": round(ttft_ms, 3),
+        "latency_ms": round((t_end - t_start) * 1000.0, 3),
+        "input_tokens": prompt_tok,
+        "output_tokens": comp_tok,
+        "cached_tokens": cached_tok,
+    }
+
+
+def _run_live_trial(
+    task: MultiStepTask,
+    *,
+    base_url: str,
+    model: str,
+    api_key: str,
+    max_turns: int,
+    timeout_s: float,
+) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix=f"echo-live-{task.id}-") as td:
+        root = Path(td)
+        tb = TaskToolbox(root)
+        state = task.setup_fn(root, tb)
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are executing an isolated benchmark task. Use the provided tools to inspect "
+                    "the workspace/browser/MCP inputs, make the required changes, verify results, "
+                    "and then state the concise outcome."
+                ),
+            },
+            {"role": "user", "content": task.prompt},
+        ]
+        tools = tb.openai_tool_schemas()
+        t0 = time.perf_counter()
+        first_ttft_ms: float | None = None
+        in_tok = out_tok = cached_tok = 0
+        final_text = ""
+        error_msg = ""
+
+        try:
+            for _turn in range(max_turns):
+                res = _stream_chat_completion(
+                    base_url=base_url,
+                    model=model,
+                    api_key=api_key,
+                    messages=messages,
+                    tools=tools,
+                    timeout_s=timeout_s,
+                )
+                if first_ttft_ms is None:
+                    first_ttft_ms = res["ttft_ms"]
+                in_tok += res["input_tokens"]
+                out_tok += res["output_tokens"]
+                cached_tok += res["cached_tokens"]
+                tcalls = res["tool_calls"]
+                if not tcalls:
+                    final_text = res["content"]
+                    break
+                messages.append(
+                    {"role": "assistant", "content": res["content"] or None, "tool_calls": tcalls}
+                )
+                for tc in tcalls:
+                    fn_name = tc["function"]["name"]
+                    fn_args = json.loads(tc["function"]["arguments"] or "{}")
+                    try:
+                        out = tb.dispatch_tool(fn_name, fn_args)
+                    except Exception as exc:  # noqa: BLE001 — return tool error to model
+                        out = json.dumps({"error": str(exc)})
+                    messages.append({"role": "tool", "tool_call_id": tc["id"], "content": out})
+        except Exception as exc:  # noqa: BLE001 — capture live transport/model failure cleanly
+            error_msg = f"live_error: {exc}"
+
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        verdict = (
+            Verdict(passed=False, score=0.0, reason=error_msg)
+            if error_msg
+            else task.grade_fn(root, state, tb, final_text)
+        )
+        return {
+            "passed": bool(verdict.passed),
+            "score": float(verdict.score),
+            "reason": verdict.reason,
+            "ttft_ms": round(first_ttft_ms if first_ttft_ms is not None else total_ms, 3),
+            "latency_ms": total_ms,
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "cached_tokens": cached_tok,
+            "cost_usd": estimate_cost_usd(model, in_tok, out_tok, cached_tok),
+            "tool_calls": len(tb.tool_calls),
+        }
+
+
+def _run_deterministic_trial(task: MultiStepTask) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix=f"echo-eval-{task.id}-") as td:
+        root = Path(td)
+        tb = TaskToolbox(root)
+        t0 = time.perf_counter()
+        state = task.setup_fn(root, tb)
+        t_after_setup = time.perf_counter()
+        final_text = task.reference_fn(root, state, tb)
+        t_after_run = time.perf_counter()
+        verdict = task.grade_fn(root, state, tb, final_text)
+
+        ttft_ms = round(max(0.05, (t_after_setup - t0) * 1000.0 + 0.15), 3)
+        total_ms = round(max(ttft_ms, (t_after_run - t0) * 1000.0), 3)
+        est_in = 180 + len(tb.tool_calls) * 95
+        est_out = 45 + len(tb.tool_calls) * 32
+        return {
+            "passed": bool(verdict.passed),
+            "score": float(verdict.score),
+            "reason": verdict.reason,
+            "ttft_ms": ttft_ms,
+            "latency_ms": total_ms,
+            "input_tokens": est_in,
+            "output_tokens": est_out,
+            "cached_tokens": 0,
+            "cost_usd": 0.0,
+            "tool_calls": len(tb.tool_calls),
+        }
+
+
+def run_multi_step_suite(
+    tasks: Sequence[MultiStepTask],
+    *,
+    k: int = 1,
+    live: bool = False,
+    base_url: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    max_turns: int = 8,
+    timeout_s: float = 60.0,
+    extra_invariants: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run multi-step tasks (deterministic or live streaming) and build metrics."""
+    cfg = resolve_live_model_config(base_url=base_url, model=model, api_key=api_key)
+    active_model = cfg["model"] if live else "deterministic-reference"
+    k_val = max(1, int(k))
+
+    task_rows: list[dict[str, Any]] = []
+    all_ttft: list[float] = []
+    all_latency: list[float] = []
+    by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    for task in tasks:
+        trials: list[dict[str, Any]] = []
+        for _ in range(k_val):
+            trial = (
+                _run_live_trial(
+                    task,
+                    base_url=cfg["base_url"],
+                    model=cfg["model"],
+                    api_key=cfg["api_key"],
+                    max_turns=max_turns,
+                    timeout_s=timeout_s,
+                )
+                if live
+                else _run_deterministic_trial(task)
+            )
+            trials.append(trial)
+            all_ttft.append(trial["ttft_ms"])
+            all_latency.append(trial["latency_ms"])
+
+        passes = sum(1 for t in trials if t["passed"])
+        pass_at_1 = 1.0 if trials[0]["passed"] else 0.0
+        pass_at_k = 1.0 if passes >= 1 else 0.0
+        pass_pow_k = 1.0 if passes == k_val else 0.0
+        row = {
+            "id": task.id,
+            "category": task.category,
+            "title": task.title,
+            "difficulty": task.difficulty,
+            "k": k_val,
+            "passes": passes,
+            "pass_at_1": pass_at_1,
+            "pass_at_k": pass_at_k,
+            "pass_pow_k": pass_pow_k,
+            "avg_ttft_ms": round(sum(t["ttft_ms"] for t in trials) / k_val, 3),
+            "avg_latency_ms": round(sum(t["latency_ms"] for t in trials) / k_val, 3),
+            "input_tokens": sum(t["input_tokens"] for t in trials),
+            "output_tokens": sum(t["output_tokens"] for t in trials),
+            "cached_tokens": sum(t["cached_tokens"] for t in trials),
+            "cost_usd": round(sum(t["cost_usd"] for t in trials), 6),
+            "avg_tool_calls": round(sum(t["tool_calls"] for t in trials) / k_val, 2),
+            "last_reason": trials[-1]["reason"],
+            "passed": passes == k_val,
+        }
+        task_rows.append(row)
+        by_cat[task.category].append(row)
+
+    total_tasks = len(task_rows) or 1
+    total_cost = round(sum(r["cost_usd"] for r in task_rows), 6)
+    categories_summary = {
+        cat: {
+            "count": len(rows),
+            "pass_at_1": round(sum(r["pass_at_1"] for r in rows) / len(rows), 4),
+            "pass_at_k": round(sum(r["pass_at_k"] for r in rows) / len(rows), 4),
+            "pass_pow_k": round(sum(r["pass_pow_k"] for r in rows) / len(rows), 4),
+            "ttft_p50_ms": percentile([r["avg_ttft_ms"] for r in rows], 50.0),
+            "avg_latency_ms": round(sum(r["avg_latency_ms"] for r in rows) / len(rows), 3),
+            "cost_usd": round(sum(r["cost_usd"] for r in rows), 6),
+        }
+        for cat, rows in sorted(by_cat.items())
+    }
+
+    summary = {
+        "total_tasks": len(task_rows),
+        "k": k_val,
+        "pass_at_1": round(sum(r["pass_at_1"] for r in task_rows) / total_tasks, 4),
+        "pass_at_k": round(sum(r["pass_at_k"] for r in task_rows) / total_tasks, 4),
+        "pass_pow_k": round(sum(r["pass_pow_k"] for r in task_rows) / total_tasks, 4),
+        "ttft_mean_ms": round(sum(all_ttft) / len(all_ttft), 3) if all_ttft else 0.0,
+        "ttft_p50_ms": percentile(all_ttft, 50.0),
+        "ttft_p95_ms": percentile(all_ttft, 95.0),
+        "avg_latency_ms": round(sum(all_latency) / len(all_latency), 3) if all_latency else 0.0,
+        "total_input_tokens": sum(r["input_tokens"] for r in task_rows),
+        "total_output_tokens": sum(r["output_tokens"] for r in task_rows),
+        "total_cached_tokens": sum(r["cached_tokens"] for r in task_rows),
+        "total_cost_usd": total_cost,
+        "avg_cost_per_task_usd": round(total_cost / total_tasks, 6),
+    }
+    return {
+        "schema": "echo.e2e_eval_dashboard.v1",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "mode": "live" if live else "deterministic",
+        "model": active_model,
+        "endpoint": cfg["base_url"] if live else "in-process",
+        "sandbox_posture": _sandbox_posture_snapshot(),
+        "summary": summary,
+        "categories": categories_summary,
+        "invariants": list(extra_invariants or ()),
+        "tasks": task_rows,
+        "all_passed": all(r["pass_pow_k"] == 1.0 for r in task_rows)
+        and all(inv.get("pass_pow_k", 1.0) == 1.0 for inv in (extra_invariants or ())),
+    }
+
+
+def compare_with_baseline(
+    current: dict[str, Any],
+    baseline: dict[str, Any],
+    *,
+    max_pass_drop: float = 0.02,
+    max_ttft_regression_pct: float = 25.0,
+    max_cost_regression_pct: float = 25.0,
+) -> dict[str, Any]:
+    """Compare current eval report against a saved baseline report."""
+    cur_s = current.get("summary") or {}
+    base_s = baseline.get("summary") or {}
+
+    d_pass1 = round(float(cur_s.get("pass_at_1", 0.0)) - float(base_s.get("pass_at_1", 0.0)), 4)
+    d_pass_k = round(float(cur_s.get("pass_pow_k", 0.0)) - float(base_s.get("pass_pow_k", 0.0)), 4)
+    d_ttft_p50 = round(float(cur_s.get("ttft_p50_ms", 0.0)) - float(base_s.get("ttft_p50_ms", 0.0)), 3)
+    d_ttft_p95 = round(float(cur_s.get("ttft_p95_ms", 0.0)) - float(base_s.get("ttft_p95_ms", 0.0)), 3)
+    d_cost = round(float(cur_s.get("total_cost_usd", 0.0)) - float(base_s.get("total_cost_usd", 0.0)), 6)
+
+    cur_by_id = {t["id"]: t for t in current.get("tasks", [])}
+    base_by_id = {t["id"]: t for t in baseline.get("tasks", [])}
+    newly_failed = sorted(
+        tid for tid, row in cur_by_id.items() if not row.get("passed") and base_by_id.get(tid, {}).get("passed")
+    )
+    newly_fixed = sorted(
+        tid for tid, row in cur_by_id.items() if row.get("passed") and tid in base_by_id and not base_by_id[tid].get("passed")
+    )
+
+    reasons: list[str] = []
+    if d_pass1 < -abs(max_pass_drop):
+        reasons.append(f"pass@1 dropped by {abs(d_pass1):.2%}")
+    if newly_failed:
+        reasons.append(f"newly failing tasks: {', '.join(newly_failed[:5])}")
+    base_p95 = float(base_s.get("ttft_p95_ms") or 0.0)
+    if base_p95 > 5.0 and ((d_ttft_p95 / base_p95) * 100.0) > max_ttft_regression_pct:
+        reasons.append(f"TTFT p95 regressed by +{(d_ttft_p95 / base_p95) * 100.0:.1f}%")
+    base_cost = float(base_s.get("total_cost_usd") or 0.0)
+    if base_cost > 0.0 and ((d_cost / base_cost) * 100.0) > max_cost_regression_pct:
+        reasons.append(f"cost regressed by +{(d_cost / base_cost) * 100.0:.1f}%")
+
+    return {
+        "baseline_generated_at": baseline.get("generated_at", "unknown"),
+        "delta_pass_at_1": d_pass1,
+        "delta_pass_pow_k": d_pass_k,
+        "delta_ttft_p50_ms": d_ttft_p50,
+        "delta_ttft_p95_ms": d_ttft_p95,
+        "delta_cost_usd": d_cost,
+        "newly_failed": newly_failed,
+        "newly_fixed": newly_fixed,
+        "regressed": len(reasons) > 0,
+        "regression_reasons": reasons,
+    }
+
+
+def render_markdown_dashboard(
+    report: dict[str, Any],
+    diff: dict[str, Any] | None = None,
+) -> str:
+    """Render a concise, scannable Markdown scorecard & regression report."""
+    s = report["summary"]
+    posture = report.get("sandbox_posture") or {}
+    lines = [
+        "# Echo E2E Agent Eval Dashboard",
+        "",
+        f"- **Generated**: `{report['generated_at']}`",
+        f"- **Mode / Model**: `{report['mode']}` / `{report['model']}` (`{report['endpoint']}`)",
+        f"- **Sandbox Posture**: `{posture.get('backend')}` (`hard={posture.get('hard')}`, `enforcement={posture.get('enforcement')}`)",
+        "",
+        "## Executive Scorecard",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| Tasks | `{s['total_tasks']}` (`k={s['k']}`) |",
+        f"| Pass@1 | `{s['pass_at_1']:.2%}` |",
+        f"| Pass^k | `{s['pass_pow_k']:.2%}` |",
+        f"| TTFT p50 / p95 | `{s['ttft_p50_ms']:.2f} ms` / `{s['ttft_p95_ms']:.2f} ms` |",
+        f"| Avg Task Latency | `{s['avg_latency_ms']:.2f} ms` |",
+        f"| Tokens (in / out / cached) | `{s['total_input_tokens']}` / `{s['total_output_tokens']}` / `{s['total_cached_tokens']}` |",
+        f"| Total Cost (USD) | `${s['total_cost_usd']:.6f}` (`${s['avg_cost_per_task_usd']:.6f}`/task) |",
+        "",
+        "## Category Breakdown",
+        "",
+        "| Category | Tasks | Pass@1 | Pass^k | TTFT p50 (ms) | Avg Latency (ms) | Cost (USD) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for cat, cs in (report.get("categories") or {}).items():
+        lines.append(
+            f"| `{cat}` | {cs['count']} | {cs['pass_at_1']:.2%} | {cs['pass_pow_k']:.2%} | "
+            f"{cs['ttft_p50_ms']:.2f} | {cs['avg_latency_ms']:.2f} | ${cs['cost_usd']:.6f} |"
+        )
+
+    if report.get("invariants"):
+        inv_pass = sum(1 for r in report["invariants"] if r.get("pass_pow_k") == 1.0)
+        lines.extend(
+            [
+                "",
+                "## Runtime Invariant Checks",
+                "",
+                f"- Invariants passed: `{inv_pass}/{len(report['invariants'])}`",
+            ]
+        )
+
+    if diff is not None:
+        badge = "REGRESSION" if diff["regressed"] else "PASS"
+        lines.extend(
+            [
+                "",
+                f"## Baseline Comparison (`{badge}`)",
+                "",
+                f"- **Baseline Timestamp**: `{diff['baseline_generated_at']}`",
+                f"- **Delta Pass@1**: `{diff['delta_pass_at_1']:+.2%}` | **Delta Pass^k**: `{diff['delta_pass_pow_k']:+.2%}`",
+                f"- **Delta TTFT p50 / p95**: `{diff['delta_ttft_p50_ms']:+.2f} ms` / `{diff['delta_ttft_p95_ms']:+.2f} ms`",
+                f"- **Delta Cost**: `${diff['delta_cost_usd']:+.6f}`",
+                f"- **Newly Failed**: `{diff['newly_failed']}` | **Newly Fixed**: `{diff['newly_fixed']}`",
+            ]
+        )
+        if diff["regression_reasons"]:
+            lines.append(f"- **Reasons**: `{' ; '.join(diff['regression_reasons'])}`")
+
+    failing = [r for r in report.get("tasks", []) if not r.get("passed")]
+    lines.extend(["", "## Failing Tasks", ""])
+    if not failing:
+        lines.append("_None — all tasks passed._")
+    else:
+        for row in failing:
+            lines.append(
+                f"- `{row['id']}` (`{row['category']}`): {row['last_reason']} (tools={row['avg_tool_calls']})"
+            )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_dashboard_artifacts(
+    report: dict[str, Any],
+    *,
+    report_dir: Path = DEFAULT_REPORT_DIR,
+    diff: dict[str, Any] | None = None,
+    update_baseline: bool = False,
+) -> dict[str, Path]:
+    """Persist latest.json, eval-dashboard.md, and optionally baseline.json."""
+    report_dir.mkdir(parents=True, exist_ok=True)
+    latest_json = report_dir / "latest.json"
+    dashboard_md = report_dir / "eval-dashboard.md"
+    baseline_json = report_dir / "baseline.json"
+
+    payload = dict(report)
+    if diff is not None:
+        payload["baseline_diff"] = diff
+    latest_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    dashboard_md.write_text(render_markdown_dashboard(report, diff=diff), encoding="utf-8")
+    out = {"latest_json": latest_json, "dashboard_md": dashboard_md}
+    if update_baseline:
+        baseline_json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        out["baseline_json"] = baseline_json
+    return out

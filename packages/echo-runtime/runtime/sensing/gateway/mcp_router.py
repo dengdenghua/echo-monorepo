@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -111,6 +112,77 @@ def _mask_client_id(cid: str) -> str:
     if not cid:
         return ""
     return f"{cid[:4]}…{cid[-4:]}" if len(cid) > 8 else "…"
+
+
+def _redact_mcp_config(
+    config: dict[str, Any],
+    request: Any,
+    require_auth: bool,
+) -> dict[str, Any]:
+    if not require_auth:
+        return config
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    roles = getattr(principal, "roles", None) or ()
+    if set(roles) & {"admin", "operator"}:
+        return config
+    servers = config.get("mcp_servers") or {}
+    masked: dict[str, Any] = {}
+    for srv_name, entry in servers.items():
+        if not isinstance(entry, dict):
+            masked[srv_name] = entry
+            continue
+        item = dict(entry)
+        for secret_key in ("env", "headers"):
+            if isinstance(item.get(secret_key), dict):
+                item[secret_key] = {str(k): "***" for k in item[secret_key]}
+        masked[srv_name] = item
+    return {**config, "mcp_servers": masked}
+
+
+def _approve_and_activate_mcp(
+    body: dict[str, Any],
+    request: Request,
+    tenant_id: str | None,
+    config_for: Callable[[str | None], dict[str, Any]],
+    mcp_runtime: dict[str, dict[str, Any]],
+    runtime_key_fn: Callable[[str, str | None], str],
+    register_runtime_fn: Callable[[str, dict[str, Any], Request, str | None], dict[str, Any]],
+) -> dict[str, Any]:
+    """Approve an MCP server in trust store and hot-activate if enabled but unregistered."""
+    name = str(body.get("server_name") or "").strip()
+    if not name:
+        raise HTTPException(400, "server_name required")
+    tool_names = body.get("tool_names") or []
+    if not isinstance(tool_names, list):
+        raise HTTPException(400, "tool_names must be a list")
+    note = str(body.get("note") or "")
+    from runtime.adapters.mcp_client.trust import get_trust_store
+
+    entry = get_trust_store(tenant_id).approve(
+        name,
+        [str(t) for t in tool_names],
+        note=note,
+    )
+    runtime_status: dict[str, Any] | None = None
+    cfg = (config_for(tenant_id).get("mcp_servers") or {}).get(name)
+    if isinstance(cfg, dict) and cfg.get("enabled"):
+        existing = mcp_runtime.get(runtime_key_fn(name, tenant_id))
+        if existing is None or not existing.get("skills"):
+            try:
+                runtime_status = register_runtime_fn(name, cfg, request, tenant_id)
+            except Exception as exc:  # noqa: BLE001 — activation feedback must not break approval
+                runtime_status = {"ok": False, "error": str(exc)}
+    return {
+        "ok": True,
+        "entry": {
+            "server_name": entry.server_name,
+            "approved": entry.approved,
+            "added_ts": entry.added_ts,
+            "tool_digest": entry.tool_digest,
+            "note": entry.note,
+        },
+        "runtime": runtime_status,
+    }
 
 
 def create_mcp_router(
@@ -224,24 +296,16 @@ def create_mcp_router(
 
     # ─── Helpers ────────────────────────────────────────────
 
-    def _resolve_oct_bridge_env(
-        request: Any,
-    ) -> dict[str, str]:
-        """Auto-fill LLM_* env pointing the MCP server at our local
-        Oct proxy. Lets a user enable Page Agent in one click:
-        we re-use their bearer token and the UI's base URL as the
-        inner LLM target — no manual env wiring."""
+    def _resolve_oct_bridge_env(request: Any) -> dict[str, str]:
+        """Auto-fill LLM_* env pointing the MCP server at our local Oct proxy."""
         if request is None:
             return {}
-        auth = request.headers.get("authorization") or ""
-        # Strip "Bearer " prefix; the MCP server will re-attach it.
-        token = auth[7:] if auth.lower().startswith("bearer ") else auth
-        # Point at our local Oct proxy — same host:port the
-        # request came in on (respects uvicorn port + reverse
-        # proxies that set host headers).
+        from runtime.safety.auth.principal import _request_token
+
+        token = _request_token(request)
         base = str(request.base_url).rstrip("/") + "/api/oct/openai/v1"
         env: dict[str, str] = {"LLM_BASE_URL": base}
-        if token and token != "__guest__":
+        if token and token not in {"__guest__", "__account_free__"}:
             env["LLM_API_KEY"] = token
         env.setdefault("LLM_MODEL_NAME", "qwen3.5-flash")
         return env
@@ -398,7 +462,7 @@ def create_mcp_router(
 
     @router.get("/api/mcp/config")
     def api_mcp_config(request: Request) -> dict[str, Any]:
-        return _config_for(_tenant_id(request))
+        return _redact_mcp_config(_config_for(_tenant_id(request)), request, require_auth)
 
     @router.put("/api/mcp/config", dependencies=[Depends(_operator_dep)])
     def api_mcp_config_update(
@@ -477,30 +541,15 @@ def create_mcp_router(
 
     @router.post("/api/mcp/trust", dependencies=[Depends(_operator_dep)])
     def api_mcp_trust_approve(body: dict[str, Any], request: Request) -> dict[str, Any]:
-        name = str(body.get("server_name") or "").strip()
-        if not name:
-            raise HTTPException(400, "server_name required")
-        tool_names = body.get("tool_names") or []
-        if not isinstance(tool_names, list):
-            raise HTTPException(400, "tool_names must be a list")
-        note = str(body.get("note") or "")
-        from runtime.adapters.mcp_client.trust import get_trust_store
-
-        entry = get_trust_store(_tenant_id(request)).approve(
-            name,
-            [str(t) for t in tool_names],
-            note=note,
+        return _approve_and_activate_mcp(
+            body,
+            request,
+            _tenant_id(request),
+            _config_for,
+            mcp_runtime,
+            _runtime_key,
+            _register_runtime_mcp,
         )
-        return {
-            "ok": True,
-            "entry": {
-                "server_name": entry.server_name,
-                "approved": entry.approved,
-                "added_ts": entry.added_ts,
-                "tool_digest": entry.tool_digest,
-                "note": entry.note,
-            },
-        }
 
     # ─── OAuth (remote MCP servers that require it) ────────
     #
@@ -539,14 +588,14 @@ def create_mcp_router(
         # 1) 标准 MCP OAuth:先做 .well-known 发现(PKCE + 动态客户端注册)。
         endpoints = oauth_discovery.discover(url)
         if endpoints is not None:
-            client_id = store.get_client(endpoints.issuer)
+            client_id = store.get_client(endpoints.issuer, redirect_uri=redirect_uri)
             if not client_id and endpoints.registration_url:
                 client_id = oauth_discovery.register_client(
                     endpoints.registration_url,
                     redirect_uri=redirect_uri,
                 )
                 if client_id:
-                    store.save_client(endpoints.issuer, client_id)
+                    store.save_client(endpoints.issuer, client_id, redirect_uri=redirect_uri)
             if not client_id:
                 raise HTTPException(
                     400,
@@ -699,6 +748,7 @@ window.close();
             token_response,
             token_url=pending.token_url,
             client_id=pending.client_id,
+            client_secret=pending.client_secret,
         )
         return _page(f"Authorized {pending.server}. You can close this tab.", ok=True)
 

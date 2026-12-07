@@ -1,0 +1,9 @@
+# Rockchip RK3588 NPU / VPU / RGA / Mali GPU / DMA-Heap permissions for non-root desktop user
+KERNEL=="rknpu*", MODE="0666", GROUP="render"
+SUBSYSTEM=="misc", KERNEL=="mpp_service", MODE="0666", GROUP="video"
+SUBSYSTEM=="misc", KERNEL=="rga", MODE="0666", GROUP="video"
+KERNEL=="mali*", MODE="0666", GROUP="render"
+SUBSYSTEM=="drm", KERNEL=="renderD*", MODE="0666", GROUP="render"
+SUBSYSTEM=="dma_heap", KERNEL=="*", MODE="0666", GROUP="video"
+SUBSYSTEM=="video4linux", KERNEL=="video-dec*", MODE="0666", GROUP="video"
+SUBSYSTEM=="video4linux", KERNEL=="video-enc*", MODE="0666", GROUP="video"

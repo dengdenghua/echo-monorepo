@@ -248,7 +248,7 @@ export function useComposerSettingsHandlers({
   setSettings,
   effectiveMode,
   isAgentRoute,
-  isCodingWorkspaceMode,
+  isCodingWorkspaceMode: _isCodingWorkspaceMode,
   navigate,
   newThreadRouteForMode,
 }: {
@@ -263,16 +263,13 @@ export function useComposerSettingsHandlers({
   const handleModeChange = useCallback(
     (mode: ReasoningMode, draft?: string) => {
       if (mode === effectiveMode) return;
-      if (mode === "code" && !isCodingWorkspaceMode) return;
-      if (!isAgentRoute) return;
       setSettings("context", {
         ...settings.context,
         mode,
       });
       if (
-        mode === "react" ||
-        mode === "deep" ||
-        (isAgentRoute && mode === "chat")
+        isAgentRoute &&
+        (mode === "react" || mode === "deep" || mode === "chat")
       ) {
         void navigate(newThreadRouteForMode(mode, draft), { replace: false });
       }
@@ -280,7 +277,6 @@ export function useComposerSettingsHandlers({
     [
       effectiveMode,
       isAgentRoute,
-      isCodingWorkspaceMode,
       navigate,
       newThreadRouteForMode,
       setSettings,

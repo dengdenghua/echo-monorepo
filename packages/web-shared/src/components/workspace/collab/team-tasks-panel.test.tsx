@@ -228,4 +228,24 @@ describe("<TeamTasksPanel /> process timeline", () => {
       expected_revision: 3,
     });
   });
+
+  test("preserves expanded timeline state across parent re-renders", async () => {
+    const user = userEvent.setup();
+    const view = renderWithProviders(
+      <TeamTasksPanel roomId="room-1" team={teamFixture()} />,
+      { locale: "zh-CN" },
+    );
+
+    expect(
+      await screen.findByText("timeline evidence smoke"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /流程证据/ }));
+    expect(await screen.findByText("Run started")).toBeInTheDocument();
+
+    const updatedTeam = teamFixture();
+    updatedTeam.description = "Updated description";
+    view.rerender(<TeamTasksPanel roomId="room-1" team={updatedTeam} />);
+
+    expect(screen.getByText("Run started")).toBeInTheDocument();
+  });
 });

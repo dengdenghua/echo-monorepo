@@ -10,6 +10,7 @@ without duplicating the state on the main class.
 
 from __future__ import annotations
 
+import inspect
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -42,6 +43,28 @@ from .process_worker import (
     spawn_process_runner,
     terminate_process,
 )
+
+
+def _invoke_thread_runner(
+    runner: Any,
+    description: str,
+    subagent_name: str,
+    run_context: dict[str, Any],
+    cancel_event: Any,
+) -> str | None:
+    """Call ``runner`` passing ``cancel_event`` only when its signature accepts it."""
+    kwargs: dict[str, Any] = {
+        "subagent_name": subagent_name,
+        "context": run_context,
+    }
+    try:
+        params = inspect.signature(runner).parameters
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if accepts_kw or "cancel_event" in params:
+            kwargs["cancel_event"] = cancel_event
+    except (TypeError, ValueError):
+        kwargs["cancel_event"] = cancel_event
+    return runner(description, **kwargs)
 
 
 class _SchedulerMixin:
@@ -126,21 +149,13 @@ class _SchedulerMixin:
             output, error = self._invoke_process_runner(entry, run_context)
         else:
             try:
-                output = self._runner(
+                output = _invoke_thread_runner(
+                    self._runner,
                     entry.description,
-                    subagent_name=entry.subagent_name,
-                    context=run_context,
-                    cancel_event=entry.cancel_event,
+                    entry.subagent_name,
+                    run_context,
+                    entry.cancel_event,
                 )
-            except TypeError:
-                try:
-                    output = self._runner(
-                        entry.description,
-                        subagent_name=entry.subagent_name,
-                        context=run_context,
-                    )
-                except Exception as e:  # noqa: BLE001
-                    error = f"{type(e).__name__}: {e}"
             except Exception as e:  # noqa: BLE001
                 error = f"{type(e).__name__}: {e}"
 
@@ -149,8 +164,10 @@ class _SchedulerMixin:
                 entry.late_result_ignored_at = _now()
                 return
             entry.completed_at = _now()
-            if entry.cancel_event.is_set() and error is None:
+            if entry.cancel_event.is_set():
                 entry.status = "cancelled"
+                if error is not None:
+                    entry.error = error
             elif error is not None:
                 entry.status = "failed"
                 entry.error = error

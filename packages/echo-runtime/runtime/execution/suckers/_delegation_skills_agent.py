@@ -29,6 +29,184 @@ from .delegation_budget import (
     current_orchestration_budget as _current_orchestration_budget,
 )
 
+_GROUP_TASK_ALLOWED_FIELDS: frozenset[str] = frozenset(
+    {
+        "agent_id",
+        "agent_name",
+        "agent",
+        "role",
+        "name",
+        "prompt",
+        "task",
+        "message",
+        "task_id",
+        "bb_key",
+        "objective",
+        "inputs",
+        "deliverable",
+        "dependencies",
+        "acceptance_criteria",
+    }
+)
+
+
+def _format_group_task_brief(spec: dict[str, Any], base_brief: str) -> str:
+    """Append optional contract metadata only when explicitly supplied by the TL."""
+    sections: list[str] = []
+    deliverable = str(spec.get("deliverable") or "").strip()
+    if deliverable:
+        sections.append(f"交付物要求：{deliverable}")
+    inputs = spec.get("inputs")
+    if isinstance(inputs, list) and inputs:
+        rendered = ", ".join(str(x).strip() for x in inputs if str(x).strip())
+        if rendered:
+            sections.append(f"输入依赖：{rendered}")
+    elif isinstance(inputs, str) and inputs.strip():
+        sections.append(f"输入依赖：{inputs.strip()}")
+    criteria = spec.get("acceptance_criteria")
+    if isinstance(criteria, list) and criteria:
+        rendered_crit = "；".join(str(x).strip() for x in criteria if str(x).strip())
+        if rendered_crit:
+            sections.append(f"验收标准：{rendered_crit}")
+    elif isinstance(criteria, str) and criteria.strip():
+        sections.append(f"验收标准：{criteria.strip()}")
+    if not sections:
+        return base_brief
+    return base_brief.rstrip() + "\n\n" + "\n".join(sections)
+
+
+def _dispatch_group_delegation(
+    coordination: Any,
+    specs: list[Any],
+    *,
+    completion_policy: str,
+    quorum: int | str | None,
+    context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Validate and enqueue durable group tasks from TL ``call_agent_parallel`` calls."""
+    from runtime.memory.cowork.coordination import MAX_TASKS_PER_ROOT
+
+    if completion_policy != "all" or quorum is not None or context:
+        raise ValueError(
+            "Durable group delegation supports completion_policy=all without context overrides"
+        )
+    if len(specs) > MAX_TASKS_PER_ROOT:
+        raise ValueError(
+            f"Group delegation accepts at most {MAX_TASKS_PER_ROOT} tasks per batch"
+        )
+    normalized: list[tuple[str, str, str, list[str]]] = []
+    source = coordination.current()
+    for spec in specs:
+        if not isinstance(spec, dict):
+            raise ValueError("each group delegation must be an object")
+        unsupported = set(spec) - _GROUP_TASK_ALLOWED_FIELDS
+        if unsupported:
+            raise ValueError(
+                f"Unsupported group task fields: {sorted(unsupported)}; put delivery requirements in prompt"
+            )
+        member = str(
+            spec.get("agent_id")
+            or spec.get("agent_name")
+            or spec.get("agent")
+            or spec.get("role")
+            or spec.get("name")
+            or ""
+        )
+        base_brief = str(
+            spec.get("prompt")
+            or spec.get("task")
+            or spec.get("message")
+            or spec.get("objective")
+            or ""
+        )
+        coordination.check_member(source["thread_id"], member)
+        if not base_brief.strip():
+            raise ValueError("member task prompt is required")
+        raw_deps = spec.get("dependencies")
+        if raw_deps is None:
+            deps: list[str] = []
+        elif isinstance(raw_deps, list) and all(isinstance(d, str) for d in raw_deps):
+            deps = [d.strip() for d in raw_deps if d.strip()]
+        else:
+            raise ValueError("dependencies must be a list of task IDs")
+        local_id = str(spec.get("task_id") or spec.get("bb_key") or "").strip()
+        normalized.append((member, _format_group_task_brief(spec, base_brief), local_id, deps))
+
+    batch_task_ids: dict[str, str] = {}
+    results: list[dict[str, Any]] = []
+    for member, brief, local_id, deps in normalized:
+        resolved_deps = [batch_task_ids.get(dep, dep) for dep in deps]
+        res = coordination.delegate_agent(
+            member,
+            brief,
+            dependencies=resolved_deps or None,
+        )
+        if local_id and res.get("task_id"):
+            batch_task_ids[local_id] = str(res["task_id"])
+        results.append(res)
+    return {
+        "accepted": True,
+        "completed": all(r["completed"] for r in results),
+        "results": results,
+        "guidance": "Tasks are durable; query collaboration list/inbox for results.",
+    }
+
+
+def _propagate_hierarchical_delegation(
+    call_context: dict[str, Any],
+    spec: dict[str, Any],
+    context: dict[str, Any] | None,
+    parent_meta: Any,
+    lane_count: int,
+    logger: Any,
+) -> None:
+    """Propagate recursion depth and split subdelegation budget across child lanes."""
+    meta = parent_meta if isinstance(parent_meta, dict) else {}
+    ctx = context if isinstance(context, dict) else {}
+    parent_depth = int(
+        ctx.get("delegation_depth")
+        if ctx.get("delegation_depth") is not None
+        else (meta.get("delegation_depth") or meta.get("_subagent_depth") or 0)
+    )
+    parent_budget = int(
+        ctx.get("subdelegation_budget")
+        if ctx.get("subdelegation_budget") is not None
+        else (meta.get("subdelegation_budget") or 0)
+    )
+    if parent_depth == 0 and parent_budget == 0:
+        orch_budget_val = int(
+            ctx.get("orchestration_token_budget")
+            if ctx.get("orchestration_token_budget") is not None
+            else (meta.get("orchestration_token_budget") or 0)
+        )
+        if orch_budget_val > 0:
+            parent_budget = orch_budget_val // 4
+
+    call_context["delegation_depth"] = parent_depth + 1
+    if parent_budget <= 0:
+        return
+
+    per_node_budget = parent_budget // lane_count if lane_count else 0
+    call_context["orchestration_token_budget"] = per_node_budget
+    call_context["subdelegation_budget"] = per_node_budget // 2
+    from runtime.execution.suckers.ephemeral_runner import MAX_DELEGATION_DEPTH
+
+    can_spawn_further = (parent_depth + 1) < MAX_DELEGATION_DEPTH
+    call_context["allow_subdelegation"] = (
+        bool(spec.get("allow_subdelegation", False)) and can_spawn_further
+    )
+    if call_context["allow_subdelegation"]:
+        try:
+            from runtime.execution.suckers.role_delegation_guidance import (
+                get_delegation_guidance,
+            )
+
+            guidance = get_delegation_guidance(spec["agent_id"])
+            if guidance:
+                call_context["delegation_guidance"] = guidance
+        except (ImportError, KeyError, AttributeError) as exc:
+            logger.debug("optional delegation guidance unavailable", exc_info=exc)
+
 
 def _call_agent(
     agent_id: str = "",
@@ -90,6 +268,7 @@ def _call_agent(
     # Resolve the monkeypatch-visible names lazily via the delegation_skills
     # module so tests patching ``delegation_skills._allowed_agent_ids`` /
     # ``_check_absolute_cap`` / ``_record_delegation`` observe them here.
+    from runtime.execution.suckers._delegation_skills_common import _is_registered_persona_id
     from runtime.execution.suckers.delegation_skills import (
         _allowed_agent_ids,
         _check_absolute_cap,
@@ -135,6 +314,19 @@ def _call_agent(
         brief = prompt or task or message or query
         return coordination.delegate_agent(str(target_raw), brief)
 
+    if _is_registered_persona_id(str(target_raw)):
+        return {
+            "agent_id": target_raw,
+            "output": "",
+            "success": False,
+            "error": (
+                f"Registered persona {target_raw!r} is a team member, not a solo subagent. "
+                "Solo subagents spawn virtual temporary roles (e.g. explorer, researcher, "
+                "reviewer, debugger, implementer, architect, synthesizer, or a custom task "
+                "role like 'deps-auditor'). Use group collaboration to work with team members."
+            ),
+        }
+
     allowed = _allowed_agent_ids()
     target, role_label = _resolve_custom_agent_id(str(target_raw), allowed)
     if target not in allowed:
@@ -143,9 +335,8 @@ def _call_agent(
             "output": "",
             "success": False,
             "error": (
-                f"HUB role {target_raw!r} is not installed or not runnable. "
-                f"Choose an installed role ID: {sorted(allowed)}. "
-                "No substitute role was spawned. Install a suitable role in HUB if needed."
+                f"Virtual subagent template for {target_raw!r} is unavailable. "
+                f"Choose a virtual role ID: {sorted(allowed)}."
             ),
         }
 
@@ -215,7 +406,11 @@ def _call_agent(
         },
         context,
     )
-    subagent_context = {**(subagent_context or {}), "_require_installed_market_role": True}
+    subagent_context = {
+        **(subagent_context or {}),
+        "_virtual_subagent": True,
+        "requested_agent_id": str(target_raw),
+    }
     if orch_budget is not None and not orch_budget.try_charge():
         return {
             "agent_id": target_raw,

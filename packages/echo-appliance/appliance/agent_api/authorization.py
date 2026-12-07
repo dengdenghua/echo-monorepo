@@ -8,7 +8,11 @@ from starlette.requests import HTTPConnection
 
 from runtime.platform.capabilities.tenant_context import current_capability_scope
 from runtime.platform.process.session import current_session
-from runtime.safety.auth.principal import LEGACY_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME
+from runtime.safety.auth.principal import (
+    LEGACY_SESSION_COOKIE_NAME,
+    SESSION_COOKIE_NAME,
+    session_cookie_names,
+)
 from runtime.safety.auth.websocket import websocket_bearer_token
 from runtime.safety.recovery.tenant_scope import (
     trusted_scope_from_session,
@@ -31,11 +35,11 @@ def authorization_token(scope: dict[str, Any]) -> str:
         token = websocket_token(scope)
         if token:
             return token
-    return str(
-        connection.cookies.get(SESSION_COOKIE_NAME)
-        or connection.cookies.get(LEGACY_SESSION_COOKIE_NAME)
-        or ""
-    ).strip()
+    for cookie_name in session_cookie_names():
+        value = str(connection.cookies.get(cookie_name) or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def validate_runtime_actor(actor: str) -> None:

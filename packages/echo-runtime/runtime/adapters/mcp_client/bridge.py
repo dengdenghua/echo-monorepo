@@ -67,6 +67,8 @@ def register_mcp_tools_as_skills(
                     inferred_name,
                 )
                 return []
+            if tool_names and hasattr(store, "pin_tools_if_unpinned"):
+                store.pin_tools_if_unpinned(inferred_name, tool_names)
     for tool in tools:
         skill_name = f"{effective_prefix}{tool.name}"
         handler = _make_handler_for(client, tool.name)

@@ -4,6 +4,8 @@ import hashlib
 import json
 from typing import Any
 
+# Stamped by the supervisor each time a task enters WAITING_APPROVAL, so two
+# requests that look alike (same tool, reason and decision count) still differ.
 APPROVAL_REQUEST_ID_KEY = "approval_request_id"
 
 
@@ -17,12 +19,9 @@ def approval_request_version(task: Any) -> str:
     hold = metadata.get("approval_hold")
     hold = hold if isinstance(hold, dict) else {}
     decisions = metadata.get("approval_decisions")
-    task_identifier = getattr(task, "task_id", None)
-    if not task_identifier:
-        task_identifier = getattr(task, "id", "")
     payload = [
         "echo.approval_request.v2",
-        str(task_identifier or ""),
+        str(getattr(task, "task_id", None) or getattr(task, "id", "") or ""),
         str(metadata.get(APPROVAL_REQUEST_ID_KEY) or ""),
         str(getattr(task, "latest_checkpoint_id", "") or ""),
         str(metadata.get("approval_tool_name") or ""),

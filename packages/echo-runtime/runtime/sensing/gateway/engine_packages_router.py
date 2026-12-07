@@ -16,7 +16,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from runtime.execution.engine_packages import ENGINES, EngineInstallError, engine_installer, update_cache
+from runtime.execution.engine_packages import (
+    ENGINES,
+    EngineInstallError,
+    engine_installer,
+    update_cache,
+)
 from runtime.execution.engine_packages.status import engine_list_payload, engine_status
 
 ENGINE_ADMIN_REQUIRED = "只有管理员可以安装或卸载执行引擎，请联系本机管理员。"
@@ -35,12 +40,14 @@ class EngineInstallJob(BaseModel):
     total: int
     source: Literal["mirror", "upstream"] | None = None
     error: str | None = None
+    error_detail: str | None = None
     finished_at: float | None = None
 
 
 class EngineStatus(BaseModel):
     id: str
     name: str
+    tier: Literal["primary", "acp_preset"] = "primary"
     version: str
     license: str
     homepage: str

@@ -16,10 +16,9 @@
                    session_executor）
   observability/ → 可观测性（metrics / health / logging_config /
                    structured_logging / redactor / doctor）
-  plugins/       → 插件系统（plugin_base / plugin_compat / plugin_hub /
-                   plugin_loader / plugins / skill_market）
-  lifecycle/     → 部署与迁移（backup / data_migration / factory_reset /
-                   setup_wizard / demo）
+  plugins/       → 插件系统（plugin_base / plugin_hub / plugin_loader /
+                   plugins / skill_market）
+  lifecycle/     → 部署与迁移（backup / factory_reset / setup_wizard）
   llm_infra/     → LLM 基础设施（llm_cache / llm_caller / budget_tracker）
   runtime_policy/→ 运行时策略（browser_sessions / capabilities /
                    feature_flags / idempotency / identity_filter / retry /
@@ -42,8 +41,6 @@ _LAZY_MODULES = {
     # Backward-compat shims for code that does `from runtime.platform import X`
     # where X is a submodule name.
     "backup": "runtime.platform.lifecycle.backup",
-    "data_migration": "runtime.platform.lifecycle.data_migration",
-    "demo": "runtime.platform.lifecycle.demo",
     "factory_reset": "runtime.platform.lifecycle.factory_reset",
     "setup_wizard": "runtime.platform.lifecycle.setup_wizard",
     "budget_tracker": "runtime.platform.llm_infra.budget_tracker",
@@ -56,7 +53,6 @@ _LAZY_MODULES = {
     "redactor": "runtime.platform.observability.redactor",
     "structured_logging": "runtime.platform.observability.structured_logging",
     "plugin_base": "runtime.platform.plugins.plugin_base",
-    "plugin_compat": "runtime.platform.plugins.plugin_compat",
     "plugin_hub": "runtime.platform.plugins.plugin_hub",
     "plugin_loader": "runtime.platform.plugins.plugin_loader",
     "plugins": "runtime.platform.plugins.plugins",

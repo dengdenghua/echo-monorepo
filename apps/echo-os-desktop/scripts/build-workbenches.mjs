@@ -12,10 +12,8 @@ const sourceDir = path.join(frontendDir, "src");
 const sharedSourceDir = path.resolve(repositoryDir, "packages/web-shared/src");
 
 const applications = [
-  "paper-trading",
   "design",
   "narrative_studio",
-  "self_evolution",
   "intelligence",
   "community",
 ];

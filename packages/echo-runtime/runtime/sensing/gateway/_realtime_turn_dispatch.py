@@ -304,8 +304,10 @@ async def _select_and_bind_turn_driver(ctx: _TurnContext) -> None:
     # Anything that lands in the first bucket here gets
     # its topology cleared so the swarm path stays
     # unreachable from the Agent / Inspiration modes.
+    from runtime.sensing.gateway.turn_session import is_conversation_mode
+
     _mode_str = (lifecycle._turn_mode(ctx.validated) or "").lower()
-    if ctx.topology_id and _mode_str in {"chat", "react", "deep"}:
+    if ctx.topology_id and (_mode_str in {"react", "deep"} or is_conversation_mode(_mode_str)):
         lifecycle._logger.info(
             "ignoring topology_id %r in single-agent mode %r",
             ctx.topology_id,
@@ -346,7 +348,7 @@ async def _select_and_bind_turn_driver(ctx: _TurnContext) -> None:
         intent=ctx.intent,
         requested_model=ctx.requested_model_before_routing or "auto",
     )
-    if route.engine in {"opencode", "codex", "codebuddy", "dsh", "gemini"}:
+    if route.engine in {"opencode", "codex", "codebuddy", "antigravity", "dsh", "acp"}:
         ctx.validated = ctx.validated.model_copy(
             update={"model": ctx.requested_model_before_routing}
         )
@@ -419,8 +421,9 @@ async def _handle_turn_driver_error(ctx: _TurnContext, exc: Exception) -> bool:
                 "codex_app_server": "codex",
                 "opencode_server": "opencode",
                 "codebuddy_cli": "codebuddy",
-                "dsh_cli": "dsh",
-                "gemini_cli": "gemini",
+                "antigravity_cli": "antigravity",
+                "dsh_acp": "dsh",
+                "custom_acp": "acp",
             }.get(ctx.turn_driver, "echo")
         )
     context = ctx.intent.user_context if isinstance(ctx.intent.user_context, dict) else {}

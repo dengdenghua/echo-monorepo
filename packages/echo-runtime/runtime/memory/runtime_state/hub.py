@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -182,6 +183,7 @@ class MemoryHub:
                 self.repo_root / ".echo" / "MEMORY.md",
             )
         )
+        echo_root = Path(__file__).resolve().parents[3]
         if query.team_id:
             try:
                 from runtime.memory.runtime_state.scope_paths import safe_path_segment
@@ -189,34 +191,21 @@ class MemoryHub:
                 clean_team_id = safe_path_segment(query.team_id, "team")
             except (ImportError, AttributeError):
                 clean_team_id = re.sub(r"\s+", "-", query.team_id.strip())
-            paths.append(
-                (
-                    "team",
-                    query.team_id,
-                    self.repo_root / "teams" / clean_team_id / "team-core" / "MEMORY.md",
-                )
-            )
+            team_rel = Path("teams") / clean_team_id / "team-core" / "MEMORY.md"
+            for root in dict.fromkeys((echo_root, self.repo_root)):
+                paths.append(("team", query.team_id, root / team_rel))
             if query.agent_id:
-                paths.append(
-                    (
-                        "team-agent",
-                        f"{query.team_id}:{query.agent_id}",
-                        self.repo_root
-                        / "teams"
-                        / clean_team_id
-                        / "agents"
-                        / query.agent_id
-                        / "MEMORY.md",
+                team_agent_rel = (
+                    Path("teams") / clean_team_id / "agents" / query.agent_id / "MEMORY.md"
+                )
+                for root in dict.fromkeys((echo_root, self.repo_root)):
+                    paths.append(
+                        ("team-agent", f"{query.team_id}:{query.agent_id}", root / team_agent_rel)
                     )
-                )
         if query.agent_id:
-            paths.append(
-                (
-                    "agent",
-                    query.agent_id,
-                    self.repo_root / "agents" / query.agent_id / "agent-core" / "MEMORY.md",
-                )
-            )
+            agent_rel = Path("agents") / query.agent_id / "agent-core" / "MEMORY.md"
+            for root in dict.fromkeys((echo_root, self.repo_root)):
+                paths.append(("agent", query.agent_id, root / agent_rel))
 
         out: list[MemoryRecord] = []
         for scope, scope_key, path in paths:
@@ -338,12 +327,25 @@ def format_records_for_prompt(
     return "\n".join(lines) if has_record else ""
 
 
+def _norm_project_key(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if "\\" in text or (len(text) >= 2 and text[0].isalpha() and text[1] == ":"):
+        return posixpath.normpath(text.replace("\\", "/")).lower()
+    if "/" in text:
+        return os.path.normcase(os.path.normpath(text))
+    return text.lower()
+
+
 def _fact_visible(fact: dict[str, Any], query: MemoryQuery) -> bool:
     scope = str(fact.get("scope") or "global")
     if scope == "global":
         return query.include_global
     if scope == "project":
-        return bool(query.project) and str(fact.get("project") or "") == query.project
+        return bool(query.project) and _norm_project_key(fact.get("project")) == _norm_project_key(
+            query.project
+        )
     if scope == "agent":
         return bool(query.agent_id) and str(fact.get("agent_id") or "") == query.agent_id
     return False

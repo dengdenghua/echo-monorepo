@@ -15,6 +15,7 @@ export interface InlineSubagentInfo {
   avatarUrl?: string;
   status: InlineSubagentStatus;
   task: string;
+  currentAction?: string;
   summary?: string;
   filesTouchedCount: number;
   iterationCount?: number;
@@ -35,6 +36,18 @@ export function firstString(
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return "";
+}
+
+/** Merge nested `Arguments` / `arguments` MCP wrapper objects into top-level args. */
+export function unwrapMcpToolArgs(
+  raw: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!raw) return {};
+  const nested = raw.Arguments ?? raw.arguments;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    return { ...raw, ...(nested as Record<string, unknown>) };
+  }
+  return raw;
 }
 
 /** Turn the model-facing custom-role wrapper into the one-line task brief a

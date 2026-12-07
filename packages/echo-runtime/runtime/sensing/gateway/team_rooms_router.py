@@ -85,6 +85,33 @@ except ImportError:  # pragma: no cover
 from runtime.sensing._fastapi_guard import require_fastapi  # noqa: E402, I001 — after FASTAPI_AVAILABLE flag
 
 
+def _attach_room_transcript(
+    *,
+    router: Any,
+    ws_ctx: TeamRoomWsContext,
+    state_path: Path | None,
+    collaboration_store: Any,
+    room_message_store: Any,
+    room_message_provider: Any,
+    room_message_projection: Any,
+    room_receipt_projection: Any,
+    require_member: Any,
+) -> None:
+    from ._team_room_transcript import register_team_transcript
+
+    register_team_transcript(
+        router,
+        ws_ctx,
+        state_path=state_path,
+        canonical_store=collaboration_store,
+        legacy_store=room_message_store,
+        provider=room_message_provider,
+        message_projection=room_message_projection,
+        receipt_projection=room_receipt_projection,
+        require_member=require_member,
+    )
+
+
 def create_team_rooms_router(
     *,
     state_path: Path | None = None,
@@ -334,6 +361,12 @@ def create_team_rooms_router(
         from ._team_room_creation import create_team_for_actor
 
         _refresh_state()
+        owner_display_name: str | None = None
+        if actor and identity_store is not None and callable(getattr(identity_store, "get", None)):
+            ident = identity_store.get(actor)
+            meta = getattr(ident, "metadata", None) if ident is not None else None
+            if isinstance(meta, dict):
+                owner_display_name = str(meta.get("display_name") or "").strip() or None
         return create_team_for_actor(
             actor=actor,
             tenant_id=tenant_id,
@@ -343,6 +376,7 @@ def create_team_rooms_router(
             teams=teams,
             save=_save,
             assert_creatable=_assert_room_creatable,
+            owner_display_name=owner_display_name,
         )
 
     def _create_team_from_payload(
@@ -632,6 +666,8 @@ def create_team_rooms_router(
         body: UpdateTeamParticipantRequest,
     ) -> dict[str, Any]:
         actor = _require_member(request, team_id)
+        removed_socket: WebSocket | None = None
+        removed_loop: asyncio.AbstractEventLoop | None = None
         with lock:
             team = teams.get(team_id)
             if team is None:
@@ -701,8 +737,19 @@ def create_team_rooms_router(
             )
             teams[team_id] = team
             if next_status == "removed":
-                live_sockets.get(team_id, {}).pop(participant_id, None)
+                removed_socket = live_sockets.get(team_id, {}).pop(participant_id, None)
+                removed_loop = socket_loops.get(team_id, {}).pop(participant_id, None)
             _save()
+        if removed_socket is not None:
+            with contextlib.suppress(Exception):
+                current_loop = asyncio.get_running_loop()
+                if removed_loop is None or removed_loop is current_loop:
+                    await removed_socket.close(code=4403)
+                elif not removed_loop.is_closed():
+                    closed = asyncio.run_coroutine_threadsafe(
+                        removed_socket.close(code=4403), removed_loop
+                    )
+                    await asyncio.wrap_future(closed)
         await _broadcast_team_update(team_id, team)
         await _broadcast_presence(team_id)
         return {"team": _public_room_payload(team), "participant": updated_participant.model_dump()}
@@ -843,6 +890,21 @@ def create_team_rooms_router(
         await _broadcast_presence(team_id)
         return {"ok": True, "team": _public_room_payload(team), "participant_id": participant_id}
 
+    def _schedule_broadcast(room_id: str, coro: Any) -> None:
+        loops = socket_loops.get(room_id, {})
+        target_loop = next(
+            (loop for loop in loops.values() if loop is not None and not loop.is_closed()),
+            None,
+        )
+        if target_loop is None:
+            with contextlib.suppress(Exception):
+                coro.close()
+            return
+        with contextlib.suppress(Exception):
+            asyncio.run_coroutine_threadsafe(coro, target_loop)
+
+    router.schedule_broadcast = _schedule_broadcast
+
     register_team_invitation_routes(
         router=router,
         teams=teams,
@@ -858,6 +920,8 @@ def create_team_rooms_router(
         join_policy_for=_join_policy_for_room,
         project_id_for=_project_id_for_room,
         refresh_rooms=_refresh_state,
+        group_store=lambda: group_store_holder.get("store"),
+        notify_team_update=_broadcast_team_update,
     )
     _ws_ctx = TeamRoomWsContext(
         teams=teams,
@@ -877,17 +941,15 @@ def create_team_rooms_router(
         twin_responder=twin_responder,
     )
 
-    from ._team_room_transcript import register_team_transcript
-
-    register_team_transcript(
-        router,
-        _ws_ctx,
+    _attach_room_transcript(
+        router=router,
+        ws_ctx=_ws_ctx,
         state_path=state_path,
-        canonical_store=collaboration_store,
-        legacy_store=room_message_store,
-        provider=room_message_provider,
-        message_projection=room_message_projection,
-        receipt_projection=room_receipt_projection,
+        collaboration_store=collaboration_store,
+        room_message_store=room_message_store,
+        room_message_provider=room_message_provider,
+        room_message_projection=room_message_projection,
+        room_receipt_projection=room_receipt_projection,
         require_member=_require_member,
     )
 

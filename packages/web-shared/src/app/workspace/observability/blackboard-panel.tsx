@@ -111,6 +111,8 @@ export function BlackboardPanelView({
             <Button
               size="sm"
               variant="ghost"
+              aria-label={t.observabilityPage.refresh}
+              title={t.observabilityPage.refresh}
               onClick={() => {
                 list.refresh();
                 snap.refresh();

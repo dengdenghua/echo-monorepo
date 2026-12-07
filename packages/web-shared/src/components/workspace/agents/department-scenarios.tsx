@@ -73,12 +73,12 @@ export function DepartmentScenarios({ additional = [] }: { additional?: Addition
   return <section aria-label="精选场景" className="space-y-2">
     <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">精选场景</h3><span className="text-xs text-muted-foreground">按案例创建团队 · 成员可调整</span></div>
     {error && <Button variant="ghost" onClick={() => setAttempt(n => n + 1)}><RefreshCw className="size-4" />角色加载失败，重试</Button>}
-    <div id="featured-scenario-list" className="grid grid-cols-1 gap-x-3 gap-y-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{(expanded ? scenarios : scenarios.slice(0, 6)).map(scenario => {
+    <div id="featured-scenario-list" className="grid grid-cols-1 gap-2 sm:grid-cols-2">{(expanded ? scenarios : scenarios.slice(0, 6)).map(scenario => {
       const { missing } = resolveDepartment(scenario, agents);
       const status = loading ? "加载中" : `${scenario.roles.length} 个建议岗位`;
       const details = `${scenario.title}\n${scenario.flow}\n岗位：${scenario.roles.map(([,name]) => name).join("、")}${scenario.output ? `\n交付：${scenario.output}` : ""}${missing.length ? `\n待补：${missing.join("、")}` : ""}`;
-      return <button key={scenario.id} title={details} aria-label={`启动部门场景：${scenario.title}，${status}`} disabled={loading || error} onClick={() => launch(scenario)} className="group flex h-10 min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
-        <Users className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 truncate text-xs font-medium">{scenario.title}</span><span className="shrink-0 text-xs text-muted-foreground">{status}</span><ArrowRight className="size-3 shrink-0 text-muted-foreground" />
+      return <button key={scenario.id} title={details} aria-label={`启动部门场景：${scenario.title}，${status}`} disabled={loading || error} onClick={() => launch(scenario)} className="group flex h-10 min-w-0 items-center gap-2 rounded-lg border border-border/50 bg-card/40 px-3 text-left transition-colors hover:border-border hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+        <Users className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 truncate text-xs font-medium">{scenario.title}</span><span className="shrink-0 text-xs text-muted-foreground">{status}</span><ArrowRight className="size-3 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
       </button>;
     })}</div>
     {scenarios.length > 6 && <button className="rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} aria-controls="featured-scenario-list" onClick={() => setExpanded(value => !value)}>{expanded ? "收起场景" : `展开全部 ${scenarios.length} 个场景`}</button>}

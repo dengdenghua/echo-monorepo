@@ -39,7 +39,16 @@ export function loopbackOriginRedirectURL(href: string): string | null {
 }
 
 export function normalizeLoopbackOrigin() {
+  // Electron pins the main frame and its IPC bridge to the launcher origin.
+  // Redirecting to a loopback alias there opens the system browser and leaves
+  // the trusted window on its startup screen.
   if (typeof window === "undefined") return false;
+  const win = window as unknown as {
+    echo?: { isElectron?: boolean; isEchoShell?: boolean };
+    echoIPC?: unknown;
+  };
+  if (win.echo?.isElectron || win.echo?.isEchoShell || Boolean(win.echoIPC))
+    return false;
   const next = loopbackOriginRedirectURL(window.location.href);
   if (!next) return false;
   window.location.replace(next);

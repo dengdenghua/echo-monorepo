@@ -7,6 +7,7 @@ changes). Builder that registers the ``/api/journal``, ``/api/reflect``,
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from runtime.sensing._fastapi_guard import require_fastapi
@@ -21,6 +22,85 @@ from ._observability_auth import (
 )
 from ._observability_helpers import HTTPException, Query, Request, _safe_call, _skill_forge_stub
 from ._observability_state import ObservabilityContext
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_section_lines(section: str) -> list[str]:
+    out: list[str] = []
+    for ln in (section or "").splitlines():
+        stripped = ln.lstrip()
+        if stripped.startswith("- ["):
+            out.append(stripped[2:].strip())
+    return out
+
+
+def _rebuild_section(header: str, items: list[str]) -> str:
+    if not items:
+        return ""
+    lines = [header]
+    for item in items:
+        lines.append(f"  - {item}")
+    return "\n".join(lines)
+
+
+def _forget_learned_entry(
+    request: Request,
+    ctx: ObservabilityContext,
+    *,
+    cross_tenant: bool,
+    index: int,
+    attr: str,
+    header: str,
+    kind: str,
+) -> dict[str, Any]:
+    _require_global_control(request, ctx, cross_tenant=cross_tenant)
+    planner = ctx.get_planner()
+    if planner is None:
+        raise HTTPException(status_code=503, detail="planner not wired")
+    current = _parse_section_lines(getattr(planner, attr, "") or "")
+    if index < 0 or index >= len(current):
+        raise HTTPException(
+            status_code=404,
+            detail=f"{kind} index {index} out of range (have {len(current)})",
+        )
+    dropped = current.pop(index)
+    setattr(planner, attr, _rebuild_section(header, current))
+    return {"global_control_plane": True, "dropped": dropped, "remaining": len(current)}
+
+
+def _register_forget_endpoints(router: Any, ctx: ObservabilityContext) -> None:
+    @router.delete("/api/evolution/rules/{index}")
+    def api_forget_rule(
+        index: int,
+        request: Request,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        return _forget_learned_entry(
+            request,
+            ctx,
+            cross_tenant=cross_tenant,
+            index=index,
+            attr="learned_rules_section",
+            header="LEARNED MITIGATIONS (from past failures):",
+            kind="rule",
+        )
+
+    @router.delete("/api/evolution/memories/{index}")
+    def api_forget_memory(
+        index: int,
+        request: Request,
+        cross_tenant: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        return _forget_learned_entry(
+            request,
+            ctx,
+            cross_tenant=cross_tenant,
+            index=index,
+            attr="learned_memories_section",
+            header="CONSOLIDATED MEMORIES (past pattern stats):",
+            kind="memory",
+        )
 
 
 def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
@@ -289,6 +369,17 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         wr = WorkflowRewriter(journal, scope=scope).analyze()
         rc = RecipeEvaluator(journal, scope=scope).evaluate()
 
+        if scope is None or getattr(scope, "allow_cross_tenant", False):
+            planner = ctx.get_planner()
+            if planner is not None:
+                try:
+                    if re_report.rules_produced and hasattr(planner, "update_learned_rules"):
+                        planner.update_learned_rules(re_report.rules_produced)
+                    if mc.memories_produced and hasattr(planner, "update_learned_memories"):
+                        planner.update_learned_memories(mc.memories_produced)
+                except (AttributeError, TypeError):
+                    logger.debug("planner learned rule/memory update skipped", exc_info=True)
+
         return {
             "skill_forge": sf_result,
             "rule_extractor": {"rules": len(re_report.rules_produced)},
@@ -306,22 +397,6 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
                 "best": rc.best.recipe_id if rc.best else None,
             },
         }
-
-    def _parse_section_lines(section: str) -> list[str]:
-        out: list[str] = []
-        for ln in (section or "").splitlines():
-            stripped = ln.lstrip()
-            if stripped.startswith("- ["):
-                out.append(stripped[2:].strip())  # Implementation note.
-        return out
-
-    def _rebuild_section(header: str, items: list[str]) -> str:
-        if not items:
-            return ""
-        lines = [header]
-        for item in items:
-            lines.append(f"  - {item}")
-        return "\n".join(lines)
 
     # ─── /api/evolution/status ──────────────────────────────
     # Cheap read-only view of what the planner has currently
@@ -399,57 +474,7 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             "react_variants": react_variants,
         }
 
-    # ─── DELETE /api/evolution/rules/{index} ────────────────
-    @router.delete("/api/evolution/rules/{index}")
-    def api_forget_rule(
-        index: int,
-        request: Request,
-        cross_tenant: bool = Query(default=False),
-    ) -> dict[str, Any]:
-        _require_global_control(request, ctx, cross_tenant=cross_tenant)
-        planner = ctx.get_planner()
-        if planner is None:
-            raise HTTPException(status_code=503, detail="planner not wired")
-        current = _parse_section_lines(
-            getattr(planner, "learned_rules_section", "") or "",
-        )
-        if index < 0 or index >= len(current):
-            raise HTTPException(
-                status_code=404,
-                detail=f"rule index {index} out of range (have {len(current)})",
-            )
-        dropped = current.pop(index)
-        planner.learned_rules_section = _rebuild_section(
-            "LEARNED MITIGATIONS (from past failures):",
-            current,
-        )
-        return {"global_control_plane": True, "dropped": dropped, "remaining": len(current)}
-
-    # ─── DELETE /api/evolution/memories/{index} ─────────────
-    @router.delete("/api/evolution/memories/{index}")
-    def api_forget_memory(
-        index: int,
-        request: Request,
-        cross_tenant: bool = Query(default=False),
-    ) -> dict[str, Any]:
-        _require_global_control(request, ctx, cross_tenant=cross_tenant)
-        planner = ctx.get_planner()
-        if planner is None:
-            raise HTTPException(status_code=503, detail="planner not wired")
-        current = _parse_section_lines(
-            getattr(planner, "learned_memories_section", "") or "",
-        )
-        if index < 0 or index >= len(current):
-            raise HTTPException(
-                status_code=404,
-                detail=f"memory index {index} out of range (have {len(current)})",
-            )
-        dropped = current.pop(index)
-        planner.learned_memories_section = _rebuild_section(
-            "CONSOLIDATED MEMORIES (past pattern stats):",
-            current,
-        )
-        return {"global_control_plane": True, "dropped": dropped, "remaining": len(current)}
+    _register_forget_endpoints(router, ctx)
 
 
 __all__ = ["register_journal_endpoints"]

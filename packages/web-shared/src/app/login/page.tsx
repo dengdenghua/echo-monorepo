@@ -598,6 +598,10 @@ export default function LoginPage() {
   const [socialProviders, setSocialProviders] = useState<
     Record<string, boolean>
   >({});
+  const [authProviders, setAuthProviders] = useState<AuthProviderInfo[] | null>(
+    null,
+  );
+  const [providerReloadKey, setProviderReloadKey] = useState(0);
   useEffect(() => {
     let active = true;
     fetch(`${getBackendBaseURL()}/api/auth/social/providers`)
@@ -617,15 +621,11 @@ export default function LoginPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [providerReloadKey]);
   const { authError, authStatus, isLoading, isAuthenticated, retryAuth } =
     useAuth();
   const backendUnavailable = authError !== null && authStatus === null;
   const { t } = useI18n();
-  const [authProviders, setAuthProviders] = useState<AuthProviderInfo[] | null>(
-    null,
-  );
-  const [providerReloadKey, setProviderReloadKey] = useState(0);
 
   useEffect(() => {
     if (isLoading || backendUnavailable) return;
@@ -907,8 +907,16 @@ export default function LoginPage() {
                   returnTo={returnTo}
                 />
               ) : (
-                <div className="rounded-xl border border-border/50 bg-muted/30 px-4 py-6 text-center text-sm text-muted-foreground">
-                  {t.loginPage.errorServiceDisabled}
+                <div className="space-y-3 rounded-xl border border-border/50 bg-muted/30 px-4 py-6 text-center text-sm text-muted-foreground">
+                  <p>{t.loginPage.errorServiceDisabled}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={retryBackend}
+                  >
+                    重试
+                  </Button>
                 </div>
               )}
 

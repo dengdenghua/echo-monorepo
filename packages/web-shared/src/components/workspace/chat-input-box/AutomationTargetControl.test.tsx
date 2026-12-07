@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -137,5 +137,43 @@ describe("<AutomationTargetControl />", () => {
       }),
     );
     expect(onAddCurrentWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not poll while closed and stops polling again when closed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const user = userEvent.setup();
+    try {
+      renderWithProviders(<AutomationTargetControl onChange={vi.fn()} />);
+
+      act(() => {
+        vi.advanceTimersByTime(9500);
+      });
+      expect(getRelayStatusMock).not.toHaveBeenCalled();
+      expect(listComputerTargetsMock).not.toHaveBeenCalled();
+
+      await user.click(
+        screen.getByRole("button", {
+          name: "Choose a browser or desktop window",
+        }),
+      );
+      expect(getRelayStatusMock).toHaveBeenCalledTimes(1);
+      expect(listComputerTargetsMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(3100);
+        await Promise.resolve();
+      });
+      expect(getRelayStatusMock).toHaveBeenCalledTimes(2);
+      expect(listComputerTargetsMock).toHaveBeenCalledTimes(2);
+
+      await user.keyboard("{Escape}");
+      act(() => {
+        vi.advanceTimersByTime(9500);
+      });
+      expect(getRelayStatusMock).toHaveBeenCalledTimes(2);
+      expect(listComputerTargetsMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

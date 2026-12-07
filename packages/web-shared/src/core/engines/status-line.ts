@@ -7,7 +7,7 @@ export type EngineStatusTone = "muted" | "primary" | "destructive";
 export function engineStatusLine(
   engine: EngineStatus,
   copy: EngineStoreCopy,
-): { text: string; tone: EngineStatusTone } {
+): { text: string; tone: EngineStatusTone; detail?: string } {
   const job = engine.job;
   if (engine.state === "pending_activation")
     return {
@@ -32,9 +32,11 @@ export function engineStatusLine(
   if (job?.state === "failed") {
     // Error codes come from the backend; unknown ones read as a failed install.
     const errors: Partial<Record<string, string>> = copy.errors;
+    const detail = job.error_detail?.trim() || undefined;
     return {
       text: errors[job.error ?? ""] ?? copy.errors.install_failed,
       tone: "destructive",
+      ...(detail ? { detail } : {}),
     };
   }
   if (!engine.supported) return { text: copy.unsupported, tone: "muted" };

@@ -309,7 +309,6 @@ async function focusInside(target, selector) {
       ["channels", "#/workspace/channels", 3000],
       ["architecture", "#/workspace/architecture", 3000],
       ["intelligence", "#/workspace/intelligence", 3000],
-      ["evolution", "#/workspace/evolution", 3000],
       ["projects", "#/workspace/projects", 3000],
       ["mcp", "#/workspace/mcp", 3000],
       ["organizations", "#/workspace/organizations", 3000],

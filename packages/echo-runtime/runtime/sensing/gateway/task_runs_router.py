@@ -6,6 +6,7 @@ import logging
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -73,6 +74,13 @@ _ALLOWED_START_ATTACHMENT_KEYS = frozenset({
     "dataUrl",
     "artifact_url",
 })
+_ALLOWED_AUTOMATION_TARGET_KEYS = frozenset({
+    "source",
+    "url",
+    "app_id",
+    "app_name",
+    "icon_url",
+})
 
 
 class TaskStartRequest(BaseModel):
@@ -81,12 +89,16 @@ class TaskStartRequest(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     computer: bool = False
-    execution_engine: Literal["auto", "echo", "codex", "opencode", "codebuddy", "dsh", "gemini"] = "codex"
+    execution_engine: Literal["auto", "echo", "codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"] = "codex"
     model: str | None = Field(default=None, max_length=160)
     permission_mode: Literal["default", "acceptEdits", "bypassPermissions", "plan"] = "default"
     network_access: Literal["deny", "common", "full"] = "deny"
     prompt: str = Field(min_length=1, max_length=_MAX_START_PROMPT_CHARS)
     attachments: list[dict[str, Any]] | None = Field(default=None, max_length=_MAX_START_ATTACHMENTS)
+    automation_target: dict[str, Any] | None = Field(
+        default=None,
+        alias="automationTarget",
+    )
     agent_id: str | None = Field(
         default=None,
         alias="agentId",
@@ -133,6 +145,44 @@ class TaskStartRequest(BaseModel):
             if item:
                 cleaned.append(item)
         return cleaned or None
+
+    @field_validator("automation_target")
+    @classmethod
+    def _validate_automation_target(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("automation_target must be an object")
+        kind = str(value.get("kind") or "").strip()
+        if kind not in {"browser_tab", "desktop_window"}:
+            raise ValueError("automation_target.kind must be 'browser_tab' or 'desktop_window'")
+        target_id = str(value.get("id") or "").strip()
+        title = str(value.get("title") or "").strip()
+        if not target_id or len(target_id) > 512:
+            raise ValueError("automation_target.id must be a non-empty string up to 512 chars")
+        if not title or len(title) > 512:
+            raise ValueError("automation_target.title must be a non-empty string up to 512 chars")
+        default_source = "browser_relay" if kind == "browser_tab" else "computer"
+        cleaned: dict[str, Any] = {
+            "kind": kind,
+            "source": default_source,
+            "id": target_id,
+            "title": title,
+        }
+        for key in _ALLOWED_AUTOMATION_TARGET_KEYS:
+            if key not in value or value[key] is None:
+                continue
+            val = str(value[key]).strip()
+            if not val:
+                continue
+            if len(val) > 2048:
+                raise ValueError(f"automation_target.{key} exceeds maximum length")
+            if key == "url":
+                scheme = urlsplit(val).scheme.lower()
+                if scheme and scheme in {"javascript", "data", "vbscript"}:
+                    raise ValueError("automation_target.url uses a disallowed scheme")
+            cleaned[key] = val
+        return cleaned
 
 
 class TaskResumeExecutionRequest(BaseModel):
@@ -688,21 +738,82 @@ def create_task_runs_router(
             tenant_id=_tenant_id(actor),
             started=started,
         )
-        params = {
+        persisted_thread: dict[str, Any] = {}
+        thread_store = getattr(runtime, "_thread_store", None) or getattr(
+            request.app.state, "thread_store", None
+        )
+        if thread_store is not None and hasattr(thread_store, "get"):
+            with suppress(Exception):
+                fetched = thread_store.get(thread_id)
+                if isinstance(fetched, dict):
+                    persisted_thread = fetched
+        thread_meta = (
+            persisted_thread.get("metadata")
+            if isinstance(persisted_thread.get("metadata"), dict)
+            else {}
+        )
+        thread_values = (
+            persisted_thread.get("values")
+            if isinstance(persisted_thread.get("values"), dict)
+            else {}
+        )
+        task_meta = task.metadata if isinstance(task.metadata, dict) else {}
+
+        def _pick_setting(*candidates: Any) -> str | None:
+            for candidate in candidates:
+                if isinstance(candidate, str) and candidate.strip():
+                    return candidate.strip()
+            return None
+
+        saved_cwd = _pick_setting(
+            thread_meta.get("workspace_path"),
+            thread_values.get("workspace_path"),
+            task_meta.get("workspace_path"),
+        )
+        saved_model = _pick_setting(
+            thread_meta.get("model"),
+            thread_values.get("model"),
+            task_meta.get("model"),
+        )
+        saved_engine = _pick_setting(
+            thread_meta.get("execution_engine"),
+            thread_values.get("execution_engine"),
+            task_meta.get("execution_engine"),
+        )
+        saved_approval = _pick_setting(
+            thread_meta.get("approval_policy"),
+            thread_values.get("approval_policy"),
+            task_meta.get("approval_policy"),
+        )
+        saved_permission_mode = _pick_setting(
+            thread_meta.get("permission_mode"),
+            thread_values.get("permission_mode"),
+            task_meta.get("permission_mode"),
+        )
+        recovery_metadata: dict[str, Any] = {
+            "recoveryRequest": {
+                "schema": "echo.task_resume_execution.v1",
+                "taskId": task_id,
+                "checkpointId": checkpoint_id,
+                "requestId": recovery_request_id,
+                "requestedBy": actor,
+            }
+        }
+        if saved_permission_mode:
+            recovery_metadata["permission_mode"] = saved_permission_mode
+        params: dict[str, Any] = {
             "threadId": thread_id,
             "userItemId": user_item_id,
             "input": [{"type": "text", "text": "继续"}],
-            "approvalPolicy": "on-request",
-            "metadata": {
-                "recoveryRequest": {
-                    "schema": "echo.task_resume_execution.v1",
-                    "taskId": task_id,
-                    "checkpointId": checkpoint_id,
-                    "requestId": recovery_request_id,
-                    "requestedBy": actor,
-                }
-            },
+            "approvalPolicy": saved_approval or "on-request",
+            "metadata": recovery_metadata,
         }
+        if saved_cwd:
+            params["cwd"] = saved_cwd
+        if saved_model:
+            params["model"] = saved_model
+        if saved_engine:
+            params["executionEngine"] = saved_engine
 
         def _detach_trigger() -> None:
             connection._closed = True
@@ -822,6 +933,7 @@ def create_task_runs_router(
             "capability_mode": "code",
             "code_mode": "solo",
             "approval_delivery": "server_hold",
+            "ephemeral_ui_supported": True,
             "permission_mode": body.permission_mode,
             "network_access": body.network_access,
             "execution_environment": "local" if full_access else "sandbox",
@@ -829,6 +941,8 @@ def create_task_runs_router(
         }
         if body.agent_id:
             context["agent_name"] = body.agent_id
+        if body.automation_target:
+            context["automation_target"] = body.automation_target
 
         loop = asyncio.get_running_loop()
         started: asyncio.Future[dict[str, Any]] = loop.create_future()

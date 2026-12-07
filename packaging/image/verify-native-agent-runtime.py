@@ -508,6 +508,7 @@ def verify(root: Path, *, import_runtime: bool) -> dict[str, Any]:
     if import_runtime:
         if sys.version_info[:2] != (3, 13):
             raise RuntimeError("native Agent import gate must run under CPython 3.13")
+        sys.dont_write_bytecode = True
         site_packages = root / "site-packages"
         sys.path.insert(0, str(site_packages))
         os.environ.update(
@@ -517,10 +518,12 @@ def verify(root: Path, *, import_runtime: bool) -> dict[str, Any]:
             ECHO_CODEX_EXECUTABLE=str(root / "codex/bin/codex"),
             ECHO_NATIVE_OS="1",
         )
-        import av  # noqa: F401
         import cryptography  # noqa: F401
-        import onnxruntime  # noqa: F401
+        import fastapi  # noqa: F401
+        import httpx  # noqa: F401
+        import PIL  # noqa: F401
         import uvicorn  # noqa: F401
+        import yaml  # noqa: F401
 
         import appliance.native_entrypoint  # noqa: F401
         import runtime.cli  # noqa: F401

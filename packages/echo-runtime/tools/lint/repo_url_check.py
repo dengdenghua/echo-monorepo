@@ -42,8 +42,8 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 # attribution pages) are NOT flagged.
 GITHUB_URL_RE = re.compile(
     r"https?://(?:www\.)?github\.com/"
-    r"(?P<owner>dengdenghua|echo(?:-ai|-agent)?|echo-ai|echo-ai)"
-    r"/(?P<repo>echo(?:-agent)?)(?=/|$|[\s\"'#)])",
+    r"(?P<owner>dengdenghua|echo(?:-ai|-agent)?)"
+    r"/(?P<repo>echo(?:-ai|-agent)?)(?=/|\.git(?=$|[\s\"'#)])|$|[\s\"'#)])",
     re.IGNORECASE,
 )
 
@@ -150,7 +150,7 @@ def _scan() -> tuple[str, list[tuple[Path, str, str]]]:
         except (OSError, UnicodeDecodeError):
             continue
         for match in GITHUB_URL_RE.finditer(text):
-            found = match.group(0).rstrip("/")
+            found = re.sub(r"\.git$", "", match.group(0).rstrip("/"), flags=re.IGNORECASE)
             if found != canonical_norm:
                 offenders.append((path, match.group(0), canonical_norm))
     return canonical, offenders

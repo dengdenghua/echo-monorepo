@@ -46,15 +46,21 @@ export function ThreadRunStatusLight({
     );
   }
   // The attention marker names why a waiting thread waits; it only applies
-  // while the light agrees with it (a failure is red, any wait amber).
+  // while the light agrees with it (a failure is red, completion primary, any wait amber).
   const attentionKind =
     attention &&
     ((status === "error" && attention.kind === "failed") ||
-      (status === "waiting" && attention.kind !== "failed"))
+      (status === "completed" && attention.kind === "completed") ||
+      (status === "waiting" &&
+        attention.kind !== "failed" &&
+        attention.kind !== "completed"))
       ? attention.kind
       : undefined;
   const label =
-    attention && attentionKind && attentionKind !== "failed"
+    attention &&
+    attentionKind &&
+    attentionKind !== "failed" &&
+    attentionKind !== "completed"
       ? attentionTitle(
           t.attentionNotifications,
           attentionKind,
@@ -62,13 +68,15 @@ export function ThreadRunStatusLight({
         )
       : status === "running"
         ? t.sidebar.taskStatusRunning
-        : status === "error"
-          ? t.sidebar.taskStatusFailed
-          : status === "waiting"
-            ? t.agentWorkbench.waitingToContinue
-            : status === "setup"
-              ? turnFailureCopy(locale).needsSetup
-              : t.sidebar.taskStatusPending;
+        : status === "completed"
+          ? t.agentWorkbenchPanel.agentStatusDone
+          : status === "error"
+            ? t.sidebar.taskStatusFailed
+            : status === "waiting"
+              ? t.agentWorkbench.waitingToContinue
+              : status === "setup"
+                ? turnFailureCopy(locale).needsSetup
+                : t.sidebar.taskStatusPending;
   const colorClass = agentRunStatusLightClass(status);
   const pulseClass = agentRunStatusLightPulseClass(status);
 

@@ -151,7 +151,9 @@ class CloudCatalogTransactionsMixin:
             {
                 "transaction_id": transaction_id,
                 "installed_at": record["committed_at"],
-                "source": "publisher" if trust["publisher_verified"] else "local_dev",
+                "source": (
+                    "publisher" if trust["publisher_verified"] else "local_dev"
+                ),
             }
         )
         try:

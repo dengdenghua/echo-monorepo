@@ -316,6 +316,63 @@ class SubagentGovernanceStore:
         snapshot["usage_recorded"] = bool(inserted)
         return snapshot
 
+    def list_roots(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        capped = max(1, min(int(limit), 200))
+        now = _iso(_now())
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE subagent_governance_leases SET released_at=? "
+                "WHERE released_at IS NULL AND expires_at<=?",
+                (now, now),
+            )
+            rows = conn.execute(
+                "SELECT root_id,input_tokens,output_tokens,cost_usd,breaker,trip_reason,"
+                "created_at,updated_at FROM subagent_governance_roots "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (capped,),
+            ).fetchall()
+            lease_rows = conn.execute(
+                "SELECT root_id, COUNT(*) FROM subagent_governance_leases "
+                "WHERE released_at IS NULL AND expires_at>? GROUP BY root_id",
+                (now,),
+            ).fetchall()
+            conn.commit()
+        active_by_root = {str(r[0]): int(r[1]) for r in lease_rows}
+        tok_limit = root_token_limit()
+        usd_limit = root_cost_limit_usd()
+        return [
+            {
+                "root_id": str(row[0]),
+                "input_tokens": int(row[1]),
+                "output_tokens": int(row[2]),
+                "tokens_used": int(row[1]) + int(row[2]),
+                "cost_usd": round(float(row[3]), 6),
+                "breaker": str(row[4]),
+                "trip_reason": str(row[5]) if row[5] else None,
+                "active_leases": active_by_root.get(str(row[0]), 0),
+                "created_at": str(row[6]),
+                "updated_at": str(row[7]),
+                "token_limit": tok_limit,
+                "cost_limit_usd": usd_limit,
+            }
+            for row in rows
+        ]
+
+    def reset_breaker(self, root_id: str) -> dict[str, Any]:
+        root = str(root_id or "unscoped")
+        now = _iso(_now())
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._ensure_root(conn, root, now)
+            conn.execute(
+                "UPDATE subagent_governance_roots SET breaker='open', "
+                "trip_reason=NULL, updated_at=? WHERE root_id=?",
+                (now, root),
+            )
+            conn.commit()
+        return self.snapshot(root)
+
 
 _STORE: SubagentGovernanceStore | None = None
 _STORE_PATH: Path | None = None

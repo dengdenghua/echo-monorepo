@@ -15,7 +15,9 @@ export function encodeWebSocketBearerToken(token: string): string {
 export function webSocketAuthProtocols(
   token: string | null | undefined,
 ): string[] | undefined {
-  if (!token) return undefined;
+  if (!token || token === "__account_free__") {
+    return undefined;
+  }
   return [WEBSOCKET_BEARER_PROTOCOL, encodeWebSocketBearerToken(token)];
 }
 

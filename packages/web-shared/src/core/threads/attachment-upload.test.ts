@@ -97,4 +97,48 @@ describe("uploadPromptInputFiles", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(preuploaded ? 0 : 1);
     },
   );
+
+  it("omits bulky data_url and truncates CJK extracted_text under the 64 KiB frame limit", async () => {
+    const largeBytes = new Uint8Array(64 * 1024);
+    const largeImage = new File([largeBytes], "screen.png", {
+      type: "image/png",
+    });
+    const docText = "中文文档摘要内容".repeat(2000);
+    const docFile = new File(["doc"], "notes.md", { type: "text/markdown" });
+    const attachments = await uploadPromptInputFiles("thread-1", [
+      {
+        type: "file",
+        mediaType: "image/png",
+        filename: "screen.png",
+        url: "",
+        file: largeImage,
+        uploaded: {
+          ...uploaded,
+          filename: "screen.png",
+          size: largeBytes.length,
+          path: "/uploads/screen.png",
+        },
+      },
+      {
+        type: "file",
+        mediaType: "text/markdown",
+        filename: "notes.md",
+        url: "",
+        file: docFile,
+        uploaded: {
+          ...uploaded,
+          filename: "notes.md",
+          size: 3,
+          path: "/uploads/notes.md",
+          extracted_text: docText,
+        },
+      },
+    ]);
+
+    expect(attachments[0].data_url).toBeUndefined();
+    expect(attachments[0].mediaType).toBe("image/png");
+    expect(
+      new TextEncoder().encode(JSON.stringify({ attachments })).byteLength,
+    ).toBeLessThan(65_536);
+  });
 });

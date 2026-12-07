@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Translations } from "@/core/i18n/locales/types";
 
@@ -57,19 +57,16 @@ function localTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getBackendBaseURL()}${path}`, {
-    ...init,
+async function apiFetch<T>(
+  path: string,
+  options?: { method?: "get" | "post" | "patch" | "delete"; body?: unknown },
+): Promise<T> {
+  return untypedApi[options?.method ?? "get"]<T>(path, {
+    reason: "Intelligence automation subscription management",
     credentials: "include",
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-    },
+    body: options?.body,
+    errorMessage: (f) => `Request failed: ${f.status}`,
   });
-  if (!res.ok) {
-    throw new Error(`Request failed: ${res.status}`);
-  }
-  return (await res.json()) as T;
 }
 
 function scheduleText(
@@ -205,8 +202,8 @@ export function AutomationConfiguredTab() {
       apiFetch<IntelligenceSubscription>(
         `/api/intelligence/subscriptions/${encodeURIComponent(id)}`,
         {
-          method: "PATCH",
-          body: JSON.stringify({ enabled }),
+          method: "patch",
+          body: { enabled },
         },
       ),
     onSuccess: () => {
@@ -219,7 +216,7 @@ export function AutomationConfiguredTab() {
     mutationFn: (id: string) =>
       apiFetch<{ ok: boolean; id: string }>(
         `/api/intelligence/subscriptions/${encodeURIComponent(id)}`,
-        { method: "DELETE" },
+        { method: "delete" },
       ),
     onSuccess: () => {
       toast.success(t.intelligence.subscriptionDeleted);
@@ -234,8 +231,8 @@ export function AutomationConfiguredTab() {
       apiFetch<{ ok: boolean; report?: { items_analyzed?: number } }>(
         `/api/intelligence/subscriptions/${encodeURIComponent(id)}/run`,
         {
-          method: "POST",
-          body: JSON.stringify({}),
+          method: "post",
+          body: {},
         },
       ),
     onSuccess: () => {
@@ -338,7 +335,7 @@ export function AutomationConfiguredTab() {
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {scheduleText(item, t)}
                 </span>
-                <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100">
                   <Button
                     variant="ghost"
                     size="icon"

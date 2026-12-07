@@ -485,42 +485,92 @@ def _delegation_budget_exhausted_message(
 # ── Catalog rendering ─────────────────────────────────────
 
 
-def _format_role_catalog(*, query: str = "", limit: int | None = None) -> str:
-    """Advertise the same installed HUB roles that public delegation accepts."""
-    from runtime.execution.subagents.market_bridge import runnable_market_roles
+_NON_PUBLIC_BUILTIN_PREFIXES: tuple[str, ...] = ("narrative-",)
+_BUILTIN_PERSONA_IDS: frozenset[str] = frozenset(
+    {
+        "eve",
+        "kane",
+        "zero",
+        "luna",
+        "raven",
+        "shion",
+        "noah",
+        "leon",
+        "echo",
+        "echo_mira_voss",
+        "general",
+        "coder",
+        "aoi",
+        "vibe_selling",
+        "desktop_operator",
+        "ecommerce_mind",
+        "market_researcher",
+        "admin",
+    }
+)
 
-    roles = runnable_market_roles()
-    if not roles:
-        return "  (no runnable HUB roles installed; install a role in HUB first)"
+
+def _public_virtual_role_ids() -> set[str]:
+    """Built-in virtual ephemeral roles available to 1:1 subagent delegation."""
+    from runtime.execution.suckers.ephemeral_agents import BUILTIN_ROLES
+
+    return {
+        role_id
+        for role_id in BUILTIN_ROLES
+        if role_id not in _INTERNAL_AGENTS and not role_id.startswith(_NON_PUBLIC_BUILTIN_PREFIXES)
+    }
+
+
+def _registered_persona_ids() -> set[str]:
+    """Registered team persona IDs/names that belong to group mode, not solo subagents."""
+    names = {name.casefold() for name in _BUILTIN_PERSONA_IDS}
+    with contextlib.suppress(Exception):
+        from runtime.execution.subagents.market_bridge import market_identity_index
+
+        for key, identity in market_identity_index().items():
+            for candidate in (key, identity.agent_id, identity.display_name):
+                cleaned = str(candidate or "").strip().casefold()
+                if cleaned:
+                    names.add(cleaned)
+    virtual = {role_id.casefold() for role_id in _public_virtual_role_ids()}
+    return names - virtual
+
+
+def _is_registered_persona_id(agent_id: str) -> bool:
+    """True when ``agent_id`` refers to a registered persona user rather than a virtual worker."""
+    cleaned = str(agent_id or "").strip().casefold()
+    return bool(cleaned) and cleaned in _registered_persona_ids()
+
+
+def _format_role_catalog(*, query: str = "", limit: int | None = None) -> str:
+    """Advertise built-in virtual temporary subagent templates plus custom task role support."""
+    from runtime.execution.suckers.ephemeral_agents import BUILTIN_ROLES
+
+    public_ids = _public_virtual_role_ids()
+    if not public_ids:
+        return "  (no virtual temporary roles registered)"
     query_lower = query.casefold()
     ranked = sorted(
-        roles.items(),
+        ((rid, BUILTIN_ROLES[rid]) for rid in public_ids if rid in BUILTIN_ROLES),
         key=lambda item: (
             -(100 if item[0].casefold() in query_lower else 0)
             - (50 if item[1].display_name.casefold() in query_lower else 0),
             item[0],
         ),
     )
-    return "\n".join(
-        f"  - {name} ({identity.display_name}): {identity.description[:120]}"
-        for name, identity in ranked[:limit]
-        if name not in _INTERNAL_AGENTS
+    lines = [
+        f"  - {name} ({role.display_name}): {role.description[:120]}"
+        for name, role in ranked[:limit]
+    ]
+    lines.append(
+        "  - Custom virtual roles (e.g. deps-auditor, docs-analyst, test-verifier) "
+        "are also supported for one-shot tasks."
     )
+    return "\n".join(lines)
 
 
 def _display_name_for_agent_id(agent_id: str) -> str | None:
-    """Return the human-readable display name for any dispatchable role."""
-    try:
-        from runtime.execution.subagents import get_sub_agent_runner
-
-        runner = get_sub_agent_runner()
-        registry = getattr(runner, "agent_registry", None)
-        if registry is not None and registry.has(agent_id):
-            display = str(getattr(registry.get(agent_id), "display_name", "") or "").strip()
-            if display:
-                return display
-    except Exception:  # noqa: BLE001
-        pass
+    """Return the human-readable display name for any virtual subagent role."""
     try:
         from .ephemeral_agents import BUILTIN_ROLES
 
@@ -529,22 +579,72 @@ def _display_name_for_agent_id(agent_id: str) -> str | None:
             return role.display_name or None
     except Exception:  # noqa: BLE001
         pass
-    return None
+    cleaned = str(agent_id or "").strip()
+    return cleaned or None
 
 
 def _allowed_agent_ids() -> set[str]:
-    """Public delegation is restricted to runnable, installed HUB roles."""
-    from runtime.execution.subagents.market_bridge import runnable_market_roles
+    """Solo subagent delegation targets built-in virtual ephemeral roles."""
+    return _public_virtual_role_ids()
 
-    return set(runnable_market_roles()) - _INTERNAL_AGENTS
+
+_VIRTUAL_ROLE_HINTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        ("security", "vuln", "auth", "secret", "xss", "sql", "安全", "漏洞", "权限"),
+        ("security-review", "reviewer"),
+    ),
+    (
+        ("review", "audit", "critic", "lint", "check", "verify", "qa", "test", "审查", "审计", "评审", "核查", "测试", "校验"),
+        ("reviewer",),
+    ),
+    (
+        ("debug", "bug", "fix", "trace", "crash", "error", "diag", "调试", "排查", "排障", "修复", "报错"),
+        ("debugger",),
+    ),
+    (("worktree",), ("worktree_writer", "implementer")),
+    (
+        ("impl", "build", "edit", "write", "patch", "refactor", "code", "dev", "实现", "开发", "编码", "修改", "重构"),
+        ("implementer",),
+    ),
+    (("arch", "system", "架构", "系统设计"), ("architect",)),
+    (("plan", "roadmap", "spec", "规划", "拆解", "方案"), ("planner",)),
+    (("design", "ux", "ui", "设计", "交互", "界面"), ("designer",)),
+    (("synth", "summar", "merge", "report", "draft", "汇总", "总结", "撰写", "写作", "报告"), ("synthesizer",)),
+    (
+        ("research", "web", "search", "market", "paper", "doc", "readme", "调研", "研究", "文档", "分析", "资料", "检索"),
+        ("researcher",),
+    ),
+    (("explor", "scan", "read", "inspect", "analy", "deps", "file", "探索", "巡检", "浏览", "阅读"), ("explorer",)),
+)
 
 
 def _resolve_custom_agent_id(
     requested: str,
     allowed: set[str],
 ) -> tuple[str, str | None]:
-    """Keep the requested identity exact; callers reject unknown role IDs."""
-    return requested, None
+    """Map any non-persona virtual role name onto a built-in ephemeral role template."""
+    raw = str(requested or "").strip()
+    if not raw:
+        return "", None
+    if _is_registered_persona_id(raw):
+        return raw, None
+    if raw in allowed:
+        return raw, None
+    normalized = raw.lower().replace(" ", "-")
+    if normalized in allowed:
+        return normalized, None
+    if not allowed:
+        return raw, None
+    lowered = normalized.replace("_", "-")
+    for keywords, candidates in _VIRTUAL_ROLE_HINTS:
+        if any(kw in lowered for kw in keywords):
+            for candidate in candidates:
+                if candidate in allowed:
+                    return candidate, raw
+    for default_role in ("explorer", "researcher"):
+        if default_role in allowed:
+            return default_role, raw
+    return sorted(allowed)[0], raw
 
 
 def _wrap_prompt_with_role_label(

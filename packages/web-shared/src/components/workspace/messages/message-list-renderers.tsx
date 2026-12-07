@@ -5,7 +5,15 @@
  * current state, exactly like the closures it replaced.
  */
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 
+import { isEchoAgentId } from "@/components/brand/persona-glyph";
+import { writeCoworkBlackboard } from "@/core/cowork/api";
+import { eventBus } from "@/core/events/event-bus";
+import {
+  getAssistantDisplayName,
+  useAssistantDisplayName,
+} from "@/core/agents/assistant-naming";
 import { builtinPersonaDisplayName } from "@/core/agents/persona-display";
 import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { isAIMessage, type AIMessage, type Message } from "@/core/api/types";
@@ -29,6 +37,8 @@ import {
 } from "@/components/workspace/member-profile-popover";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
+import { emitAgentWorkbenchFocus } from "../agent-workbench-events";
+import { cn } from "@/lib/utils";
 import { extractClarificationQuestionnaire } from "../clarification-questionnaire";
 import { ExecutionEngineBadge } from "../execution-engine-picker";
 import { AgentAvatar } from "./agent-message-header";
@@ -38,7 +48,6 @@ import { hasVisibleMessageGroupContent, MessageGroup } from "./message-group";
 import {
   MessageListItem,
   type MessageListProjectActions,
-  type ShadowReviewContext,
 } from "./message-list-item";
 import {
   hasLaterProcessActivity,
@@ -57,6 +66,39 @@ import {
 import { ParallelSubtasksGrid } from "./parallel-subtasks-grid";
 import { SubtaskCard } from "./subtask-card";
 
+function EchoSpeakerName() {
+  return <>{useAssistantDisplayName()}</>;
+}
+
+function canInspectAgentProcess(agentName?: string): agentName is string {
+  return Boolean(agentName?.trim() && agentName !== "协作状态");
+}
+
+function triggerInspectAgentProcess({
+  agentName,
+  displayName,
+  agentRole,
+}: {
+  agentName?: string;
+  displayName: string;
+  agentRole?: string;
+}) {
+  if (!canInspectAgentProcess(agentName)) return;
+  emitAgentWorkbenchFocus({
+    agentId: agentName,
+    agent: {
+      id: agentName,
+      name: displayName,
+      profileId: agentName,
+      role: agentRole,
+      status: "done",
+      task: "",
+    },
+    tab: "agent",
+    view: "screen",
+  });
+}
+
 export interface GroupRendererContext {
   t: Translations;
   locale: string;
@@ -66,8 +108,6 @@ export interface GroupRendererContext {
   messages: Message[];
   messageIndexByReference: Map<Message, number>;
   projectMessageActions: MessageListProjectActions | undefined;
-  shadowReviewMessage: Message | null;
-  actionableShadowReview: ShadowReviewContext | undefined;
   allowThreadFork: boolean;
   resolveAgentIdentity: (message?: Message) => AgentIdentity;
   mode: string | undefined;
@@ -90,8 +130,6 @@ export function createGroupRenderers({
   messages,
   messageIndexByReference,
   projectMessageActions,
-  shadowReviewMessage,
-  actionableShadowReview,
   allowThreadFork,
   resolveAgentIdentity,
   mode,
@@ -116,6 +154,7 @@ export function createGroupRenderers({
     agentToolGroups,
     replyTo,
     headerMeta,
+    quickActions,
     children,
   }: {
     key: string;
@@ -131,61 +170,121 @@ export function createGroupRenderers({
     replyTo?: string;
     /** Compact execution state; detailed task/event streams live in workbench. */
     headerMeta?: ReactNode;
+    quickActions?: ReactNode;
     children: ReactNode;
   }) => {
     const displayName =
-      builtinPersonaDisplayName(agentName) || agentName || t.message.assistant;
+      builtinPersonaDisplayName(agentName) ||
+      (isEchoAgentId(agentName) ? getAssistantDisplayName() : agentName) ||
+      t.message.assistant;
     const capabilitySummary = summarizeAgentCapabilities(agentToolGroups);
     const member = memberCardCopy(locale);
-    // In a team room, label each agent's message with its name (and 队长
-    // badge) so the thread reads like a group chat — you can see who's
-    // speaking, not just an anonymous avatar.
+    const canInspectProcess = canInspectAgentProcess(agentName);
+    const handleInspectProcess = () =>
+      triggerInspectAgentProcess({ agentName, displayName, agentRole });
+    // In a team room, label each agent's message with role/reply badges;
+    // in both 1-on-1 and team views show the speaker name and inline engine badge.
     const isTeam = showSenderName;
+    const hasHeader = Boolean(displayName || executionEngine || headerMeta);
+    const avatarTrigger = (
+      <MemberProfilePopover
+        name={displayName}
+        roleLabel={agentRole === "tl" ? member.teamLead : member.member}
+        presenceLabel={member.presence}
+        summary={agentDescription || member.summaryFallback}
+        details={[
+          ...(agentModel ? [{ label: member.model, value: agentModel }] : []),
+          ...(capabilitySummary
+            ? [{ label: member.strengths, value: capabilitySummary }]
+            : []),
+        ]}
+        actionLabel={canInspectProcess ? "查看独立进程" : undefined}
+        onAction={canInspectProcess ? handleInspectProcess : undefined}
+        trigger={
+          <button
+            type="button"
+            className={cn(
+              "shrink-0 rounded-full outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring",
+              isTeam && "mt-0.5",
+            )}
+            aria-label={member.viewProfile(displayName)}
+          >
+            <AgentAvatar
+              agentDisplayName={displayName}
+              agentId={agentName}
+              avatarUrl={
+                agentAvatar
+                  ? withAgentAvatarVersion(agentAvatar)
+                  : agentAvatar
+              }
+              icon={agentIcon}
+              className={isTeam ? "size-6 rounded-full" : "size-5 rounded-full"}
+            />
+          </button>
+        }
+      />
+    );
+    const speakerLabel =
+      displayName &&
+      (canInspectProcess ? (
+        <button
+          type="button"
+          onClick={handleInspectProcess}
+          title="查看独立进程"
+          className={cn(
+            "rounded-sm leading-5 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            isTeam
+              ? "text-sm font-semibold text-foreground"
+              : "text-xs font-medium text-muted-foreground",
+          )}
+        >
+          {isEchoAgentId(agentName) && !builtinPersonaDisplayName(agentName) ? (
+            <EchoSpeakerName />
+          ) : (
+            displayName
+          )}
+        </button>
+      ) : (
+        <span
+          className={cn(
+            "leading-5",
+            isTeam
+              ? "text-sm font-semibold text-foreground"
+              : "text-xs font-medium text-muted-foreground",
+          )}
+        >
+          {isEchoAgentId(agentName) && !builtinPersonaDisplayName(agentName) ? (
+            <EchoSpeakerName />
+          ) : (
+            displayName
+          )}
+        </span>
+      ));
     return (
-      <div key={key} className="flex w-full items-start gap-3">
-        <MemberProfilePopover
-          name={displayName}
-          roleLabel={agentRole === "tl" ? member.teamLead : member.member}
-          presenceLabel={member.presence}
-          summary={agentDescription || member.summaryFallback}
-          details={[
-            ...(agentModel ? [{ label: member.model, value: agentModel }] : []),
-            ...(capabilitySummary
-              ? [{ label: member.strengths, value: capabilitySummary }]
-              : []),
-          ]}
-          trigger={
-            <button
-              type="button"
-              className="mt-1 shrink-0 rounded-md outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={member.viewProfile(displayName)}
+      <div
+        key={key}
+        className={cn(
+          "group/assistant-frame flex w-full",
+          isTeam ? "items-start gap-2.5" : "flex-col",
+        )}
+      >
+        {isTeam ? avatarTrigger : null}
+        <div className={cn("min-w-0", isTeam ? "flex-1" : "w-full")}>
+          {(hasHeader || !isTeam) && (
+            <div
+              className={cn(
+                "mb-1 flex w-full flex-wrap items-center gap-1.5",
+                isTeam ? "min-h-6" : "min-h-5",
+              )}
             >
-              <AgentAvatar
-                agentDisplayName={displayName}
-                agentId={agentName}
-                avatarUrl={
-                  agentAvatar
-                    ? withAgentAvatarVersion(agentAvatar)
-                    : agentAvatar
-                }
-                icon={agentIcon}
-                className="size-8 rounded-md"
-              />
-            </button>
-          }
-        />
-        <div className="min-w-0 flex-1">
-          {isTeam && agentName && (
-            <div className="mb-0.5 flex w-full items-center gap-1.5">
-              <span className="text-sm font-semibold text-foreground">
-                {displayName}
-              </span>
-              {agentRole === "tl" && (
-                <span className="rounded-md border border-border bg-muted/60 px-1.5 py-0 text-xs leading-4 font-medium text-muted-foreground">
+              {!isTeam ? avatarTrigger : null}
+              {speakerLabel}
+              {isTeam && agentRole === "tl" && (
+                <span className="text-[11px] leading-4 font-normal text-muted-foreground/70">
                   {member.teamLead}
                 </span>
               )}
-              {replyTo && (
+              {isTeam && replyTo && (
                 <span
                   className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0 text-xs leading-4 font-medium text-primary"
                   title={replyTo}
@@ -193,6 +292,9 @@ export function createGroupRenderers({
                   {member.replyTo(replyTo)}
                 </span>
               )}
+              <span className="opacity-0 transition-opacity duration-150 group-hover/assistant-frame:opacity-100 group-focus-within/assistant-frame:opacity-100">
+                <ExecutionEngineBadge engine={executionEngine} />
+              </span>
               {headerMeta ? (
                 <span className="ml-auto flex shrink-0 items-center">
                   {headerMeta}
@@ -200,8 +302,8 @@ export function createGroupRenderers({
               ) : null}
             </div>
           )}
-          <ExecutionEngineBadge engine={executionEngine} />
           {children}
+          {quickActions}
         </div>
       </div>
     );
@@ -233,9 +335,6 @@ export function createGroupRenderers({
           messageIndex={messageIndex}
           afterContent={afterContent}
           projectMessageActions={projectMessageActions}
-          shadowReview={
-            msg === shadowReviewMessage ? actionableShadowReview : undefined
-          }
           allowThreadFork={allowThreadFork}
         />
       </div>
@@ -269,9 +368,6 @@ export function createGroupRenderers({
           messageIndex={messageIndex}
           afterContent={afterContent}
           projectMessageActions={projectMessageActions}
-          shadowReview={
-            msg === shadowReviewMessage ? actionableShadowReview : undefined
-          }
           allowThreadFork={allowThreadFork}
         />
       </>
@@ -281,6 +377,87 @@ export function createGroupRenderers({
     }
     const { name, avatar, icon, role, description, model, toolGroups } =
       resolveAgentIdentity(msg);
+    const speakerLabel =
+      builtinPersonaDisplayName(name) || name || "";
+    const messageBody = extractContentFromMessage(msg).trim();
+    const canPin = Boolean(
+      showSenderName &&
+        threadId &&
+        threadId !== "new" &&
+        speakerLabel &&
+        speakerLabel !== "协作状态" &&
+        messageBody &&
+        !thread.isLoading,
+    );
+    const quickActions =
+      showSenderName &&
+      speakerLabel &&
+      speakerLabel !== "协作状态" &&
+      messageBody &&
+      !(thread.isLoading && msg.id === thread.streamingMessage?.id) ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2 opacity-0 transition-opacity group-hover/assistant-frame:opacity-100 focus-within:opacity-100">
+          {canInspectAgentProcess(name) && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              onClick={() =>
+                triggerInspectAgentProcess({
+                  agentName: name,
+                  displayName: speakerLabel,
+                  agentRole: role,
+                })
+              }
+            >
+              查看进程
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+            onClick={() =>
+              eventBus.emit("composer:insert-mention", {
+                text: `@${speakerLabel} `,
+                submit: false,
+              })
+            }
+          >
+            @追问
+          </button>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+            onClick={() =>
+              eventBus.emit("composer:insert-mention", {
+                text: `@${speakerLabel} 请换一个不同视角补充回答刚才的问题：`,
+                submit: false,
+              })
+            }
+          >
+            换视角
+          </button>
+          {canPin && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              onClick={() => {
+                void writeCoworkBlackboard(
+                  threadId,
+                  `${speakerLabel}观点`,
+                  messageBody.slice(0, 600),
+                )
+                  .then(() => toast.success(`已钉选 ${speakerLabel} 的观点到共享黑板`))
+                  .catch((err: unknown) =>
+                    toast.error(
+                      err instanceof Error ? err.message : "写入共享黑板失败",
+                    ),
+                  );
+              }}
+            >
+              钉选共识
+            </button>
+          )}
+        </div>
+      ) : undefined;
     return renderAssistantFrame({
       key,
       executionEngine: msg.additional_kwargs?.execution_engine,
@@ -292,6 +469,7 @@ export function createGroupRenderers({
       agentModel: model,
       agentToolGroups: toolGroups,
       headerMeta,
+      quickActions,
       replyTo:
         typeof msg.additional_kwargs?.reply_to === "string"
           ? msg.additional_kwargs.reply_to
@@ -447,10 +625,25 @@ export function createGroupRenderers({
       const outputHostMessage = outputSummary
         ? [...group.messages].reverse().find((message) => message.type === "ai")
         : undefined;
+      let previousGroupSpeakerKey: string | null = null;
       const renderedMessages = group.messages.map((msg) => {
         const headerMeta =
           msg.type === "ai" ? assistantHeaderMeta?.(msg.id) : undefined;
-        return showAssistantAvatar || msg.type !== "ai"
+        const msgIdentity =
+          msg.type === "ai" ? resolveAgentIdentity(msg) : undefined;
+        const speakerKey =
+          msg.type === "ai"
+            ? `${msgIdentity?.id ?? ""}:${msgIdentity?.name ?? ""}`
+            : null;
+        const speakerSwitched = Boolean(
+          speakerKey &&
+            previousGroupSpeakerKey !== null &&
+            speakerKey !== previousGroupSpeakerKey,
+        );
+        if (speakerKey && speakerKey !== ":") {
+          previousGroupSpeakerKey = speakerKey;
+        }
+        return showAssistantAvatar || speakerSwitched || msg.type !== "ai"
           ? renderMessageWithHeader(
               msg,
               group.id,

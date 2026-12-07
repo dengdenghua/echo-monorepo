@@ -12,7 +12,6 @@ import {
   apiGet,
   apiPost,
   failureDetail,
-  untypedApi,
   type ApiFailure,
 } from "@/core/api/request";
 
@@ -190,14 +189,10 @@ export async function listLeases(workspaceId: string): Promise<FileLease[]> {
 export async function checkHealth(
   workspaceId: string,
 ): Promise<WorkspaceHealth> {
-  const data = await untypedApi.post<WorkspaceHealth & { ok?: boolean }>(
-    `/api/workspaces/${encodeURIComponent(workspaceId)}/health`,
-    {
-      reason: "the snapshot declares no body, but the client sends {}",
-      body: {},
-      errorMessage: workspaceError("Workspace health check failed"),
-    },
-  );
+  const data = (await apiPost("/api/workspaces/{workspace_id}/health", {
+    path: { workspace_id: workspaceId },
+    errorMessage: workspaceError("Workspace health check failed"),
+  })) as WorkspaceHealth & { ok?: boolean };
   return { healthy: data.healthy ?? data.ok ?? false, detail: data.detail };
 }
 

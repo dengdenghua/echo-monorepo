@@ -14,6 +14,7 @@ import {
   MessageSquareTextIcon,
   MonitorIcon,
   GitBranchIcon,
+  RadioIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -33,9 +34,23 @@ export type SettingsNavSection = {
   icon: ComponentType<{ className?: string }>;
   keywords: string[];
   group: SettingsSectionGroup;
+  advanced?: boolean;
   disabled?: boolean;
   disabledReason?: string;
 };
+
+export const ADVANCED_SETTINGS_SECTION_IDS: ReadonlySet<SettingsSection> = new Set([
+  "coding",
+  "browserAutomation",
+  "desktopAutomation",
+  "automationSecurity",
+  "privacy",
+  "observability",
+]);
+
+export function isAdvancedSettingsSection(id: SettingsSection): boolean {
+  return ADVANCED_SETTINGS_SECTION_IDS.has(id);
+}
 
 /** Resolved nav labels; the dialog picks the locale-specific ones. */
 export interface SettingsSectionLabels {
@@ -44,6 +59,7 @@ export interface SettingsSectionLabels {
   general: string;
   conversation: string;
   models: string;
+  hotspot: string;
   memory: string;
   notification: string;
   coding: string;
@@ -102,6 +118,18 @@ export function buildSettingsSections(
         "glass",
         "density",
         "language",
+        "wallpaper",
+        "background",
+        "palette",
+        "pet",
+        "companion",
+        "壁纸",
+        "背景",
+        "配色",
+        "桌面宠物",
+        "小怪兽",
+        "壁紙",
+        "배경화면",
         ...sectionKeywords.appearance,
       ],
     },
@@ -129,6 +157,24 @@ export function buildSettingsSections(
       keywords: ["model", "llm", "api", "provider", ...sectionKeywords.models],
     },
     {
+      id: "hotspot",
+      group: "workspace",
+      label: labels.hotspot,
+      icon: RadioIcon,
+      keywords: [
+        "hotspot",
+        "sharing",
+        "model sharing",
+        "team model",
+        "gateway",
+        "lan",
+        "热点",
+        "模型共享",
+        "共享",
+        "团队模型",
+      ],
+    },
+    {
       id: "memory",
       group: "workspace",
       label: labels.memory,
@@ -145,6 +191,7 @@ export function buildSettingsSections(
     {
       id: "coding",
       group: "capabilities",
+      advanced: true,
       label: labels.coding,
       icon: GitBranchIcon,
       keywords: [
@@ -177,6 +224,7 @@ export function buildSettingsSections(
     {
       id: "browserAutomation",
       group: "capabilities",
+      advanced: true,
       label: labels.browserAutomation,
       icon: Globe2Icon,
       keywords: [
@@ -193,6 +241,7 @@ export function buildSettingsSections(
     {
       id: "desktopAutomation",
       group: "capabilities",
+      advanced: true,
       label: labels.desktopAutomation,
       icon: MonitorIcon,
       keywords: [
@@ -210,6 +259,7 @@ export function buildSettingsSections(
     {
       id: "automationSecurity",
       group: "capabilities",
+      advanced: true,
       label: labels.automationSecurity,
       icon: ZapIcon,
       keywords: [
@@ -232,6 +282,7 @@ export function buildSettingsSections(
     {
       id: "privacy",
       group: "capabilities",
+      advanced: true,
       label: labels.privacy,
       icon: ShieldIcon,
       keywords: [
@@ -244,6 +295,7 @@ export function buildSettingsSections(
     {
       id: "observability",
       group: "system",
+      advanced: true,
       label: labels.observability,
       icon: ActivityIcon,
       keywords: [

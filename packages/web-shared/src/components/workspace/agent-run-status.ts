@@ -83,6 +83,7 @@ export function agentRunDotClass(status: AgentRunStatusInput): string {
 export function agentRunStatusLightClass(
   status: AgentRunStatusInput,
 ): string {
+  if (status === "completed") return "bg-primary";
   const state = agentRunStateFromStatus(status);
   if (state === "pending") return "bg-warning";
   return agentRunDotClass(state);

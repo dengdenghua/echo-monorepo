@@ -4,7 +4,10 @@
 import type { ReactNode } from "react";
 import { memo } from "react";
 
-import { type MessageGroup as CoreMessageGroup } from "@/core/messages/utils";
+import {
+  extractContentFromMessage,
+  type MessageGroup as CoreMessageGroup,
+} from "@/core/messages/utils";
 import { cn } from "@/lib/utils";
 
 import type { LiveToolEvent } from "../live-tool-timeline";
@@ -15,8 +18,72 @@ import {
   InlineSubagentCards,
   type InlineSubagentInfo,
 } from "./inline-subagent-cards";
+import type { InlineSubagentStatus } from "./inline-subagent-helpers";
 import { sameGroupContent } from "./message-list-turns";
 import type { GroupTurnRenderInfo } from "./message-list-turns";
+
+const TERMINAL_SUBAGENT_STATUSES = new Set<InlineSubagentStatus>(["done", "error"]);
+
+function mergeSubagentRecord(
+  existing: InlineSubagentInfo,
+  candidate: InlineSubagentInfo,
+): InlineSubagentInfo {
+  const status: InlineSubagentStatus =
+    candidate.status === "error" || existing.status === "error"
+      ? "error"
+      : TERMINAL_SUBAGENT_STATUSES.has(candidate.status)
+        ? candidate.status
+        : TERMINAL_SUBAGENT_STATUSES.has(existing.status)
+          ? existing.status
+          : candidate.status || existing.status;
+  return {
+    ...existing,
+    sessionId: candidate.sessionId ?? existing.sessionId,
+    name:
+      candidate.name && candidate.name !== candidate.id
+        ? candidate.name
+        : existing.name || candidate.name,
+    role: existing.role ?? candidate.role,
+    avatar: existing.avatar ?? candidate.avatar,
+    avatarUrl: existing.avatarUrl ?? candidate.avatarUrl,
+    status,
+    progress:
+      status === "done"
+        ? 1
+        : status === "error"
+          ? (candidate.progress ?? existing.progress ?? 0.5)
+          : (candidate.progress ?? existing.progress),
+    task: existing.task || candidate.task,
+    currentAction:
+      status === "running"
+        ? (candidate.currentAction ?? existing.currentAction)
+        : undefined,
+    summary: candidate.summary || existing.summary,
+    error: candidate.error || existing.error,
+    filesTouchedCount: Math.max(
+      existing.filesTouchedCount,
+      candidate.filesTouchedCount,
+    ),
+    iterationCount: candidate.iterationCount ?? existing.iterationCount,
+  };
+}
+
+function coalesceBatchAgents(
+  candidates: InlineSubagentInfo[],
+): InlineSubagentInfo[] {
+  const byId = new Map<string, InlineSubagentInfo>();
+  for (const agent of candidates) {
+    const existing = byId.get(agent.id);
+    byId.set(
+      agent.id,
+      existing ? mergeSubagentRecord(existing, agent) : agent,
+    );
+  }
+  return Array.from(byId.values()).map((agent, index) => ({
+    ...agent,
+    index,
+  }));
+}
 
 export const MemoizedGroup = memo(
   function MemoizedGroup({
@@ -84,36 +151,60 @@ export const MemoizedGroup = memo(
     const delegationSlots = new Map<string, ReactNode>();
     const anchoredAgentIds = new Set<string>();
     if (!hasPairedBindings && showSubagentCluster) {
-      for (const message of group.messages) {
-        if (message.type !== "ai") continue;
-        let batchIds: string[] = [];
-        let batchAgents: InlineSubagentInfo[] = [];
-        const flushBatch = () => {
-          if (!batchIds.length) return;
-          delegationSlots.set(
-            batchIds[0]!,
-            <InlineSubagentCards
-              agents={batchAgents}
-              events={subagentEvents?.filter((event) =>
+      const groupToolMessages = group.messages.filter(
+        (candidate) => candidate.type === "tool",
+      );
+      let batchIds: string[] = [];
+      let batchAgents: InlineSubagentInfo[] = [];
+      const flushBatch = () => {
+        if (!batchIds.length) return;
+        const dedupedBatch = coalesceBatchAgents(batchAgents);
+        const batchIdSet = new Set(batchIds);
+        const batchAgentKeys = new Set(
+          dedupedBatch.flatMap((agent) =>
+            [agent.id, agent.name].filter((value): value is string =>
+              Boolean(value),
+            ),
+          ),
+        );
+        delegationSlots.set(
+          batchIds[0]!,
+          <InlineSubagentCards
+            agents={dedupedBatch}
+            events={subagentEvents?.filter(
+              (event) =>
                 Boolean(
                   event.parentToolUseId &&
-                  batchIds.includes(event.parentToolUseId),
+                  batchIdSet.has(event.parentToolUseId),
+                ) ||
+                Boolean(event.agentId && batchAgentKeys.has(event.agentId)) ||
+                Boolean(
+                  event.agentName && batchAgentKeys.has(event.agentName),
+                ) ||
+                Boolean(
+                  event.subagentCodename &&
+                  batchAgentKeys.has(event.subagentCodename),
                 ),
-              )}
-              mission={subagentMission}
-              settled={subagentSettled}
-              turnIndex={subagentTurnIndex}
-            />,
-          );
-          for (const id of batchIds.slice(1)) delegationSlots.set(id, null);
-          batchIds = [];
-          batchAgents = [];
-        };
+            )}
+            mission={subagentMission}
+            settled={subagentSettled}
+            turnIndex={subagentTurnIndex}
+          />,
+        );
+        for (const id of batchIds.slice(1)) delegationSlots.set(id, null);
+        batchIds = [];
+        batchAgents = [];
+      };
+      for (const message of group.messages) {
+        if (message.type !== "ai") continue;
+        if (extractContentFromMessage(message).trim()) {
+          flushBatch();
+        }
         for (const call of message.tool_calls ?? []) {
           if (!call.id || delegationSlots.has(call.id)) continue;
           const callAgents = deriveSubagentsFromMessages([
             { ...message, tool_calls: [call] },
-            ...group.messages.filter((candidate) => candidate.type === "tool"),
+            ...groupToolMessages,
           ]);
           if (!callAgents.length) {
             flushBatch();
@@ -121,22 +212,40 @@ export const MemoizedGroup = memo(
           }
           const agents = callAgents.map((agent) => {
             const identity = subagentAgents?.find(
-              (entry) => entry.id === call.id || entry.id === agent.id,
+              (entry) =>
+                entry.id === call.id ||
+                entry.id === agent.id ||
+                (Boolean(agent.name) && entry.name === agent.name),
             );
-            anchoredAgentIds.add(identity?.id ?? agent.id);
             return {
               ...agent,
               id: identity?.id ?? agent.id,
               name: identity?.name ?? agent.name,
+              role: identity?.role ?? agent.role,
+              sessionId: identity?.sessionId ?? agent.sessionId,
               avatar: identity?.avatar ?? agent.avatar,
               avatarUrl: identity?.avatarUrl ?? agent.avatarUrl,
             };
           });
+          const isLifecycleMarker =
+            call.name.includes("__subagent_spawned__") ||
+            call.name.includes("__subagent_finished__");
+          if (
+            isLifecycleMarker &&
+            batchIds.length === 0 &&
+            agents.every((agent) => anchoredAgentIds.has(agent.id))
+          ) {
+            delegationSlots.set(call.id, null);
+            continue;
+          }
+          for (const agent of agents) {
+            anchoredAgentIds.add(agent.id);
+          }
           batchIds.push(call.id);
           batchAgents.push(...agents);
         }
-        flushBatch();
       }
+      flushBatch();
     }
     const unanchoredAgents = subagentAgents?.filter(
       (agent) => !anchoredAgentIds.has(agent.id),

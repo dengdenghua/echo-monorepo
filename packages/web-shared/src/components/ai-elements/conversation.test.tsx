@@ -32,14 +32,10 @@ describe("ConversationScrollButton", () => {
     stickState.state.escapedFromLock = false;
   });
 
-  it("centers the affordance above the composer", () => {
+  it("anchors the affordance at bottom-right above the composer", () => {
     render(<ConversationScrollButton>Latest</ConversationScrollButton>);
 
-    expect(screen.getByRole("button")).toHaveClass(
-      "left-1/2",
-      "-translate-x-1/2",
-      "bottom-4",
-    );
+    expect(screen.getByRole("button")).toHaveClass("right-4", "bottom-2.5");
   });
 
   it("keeps following streamed activity until the reader explicitly escapes", () => {

@@ -10,6 +10,8 @@ import {
   type CoderUpstreamUpdate,
 } from "@/core/coder/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { automationSettingsCopy } from "@/core/i18n/locales/automation-settings";
+import { safeHttpUrl } from "@/core/utils/safe-url";
 import { useAuth } from "@/providers/AuthProvider";
 
 function displayTime(value: string | null, locale: string) {
@@ -31,9 +33,9 @@ function replaceStatus(
 
 export function CodexUpdateRadar() {
   const { locale } = useI18n();
+  const copy = automationSettingsCopy(locale).codexRadar;
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const zh = locale.toLowerCase().startsWith("zh");
   const status = useQuery({
     queryKey: coderUpstreamUpdateQueryKey,
     queryFn: ({ signal }) => getCoderUpstreamUpdate(signal),
@@ -65,12 +67,13 @@ export function CodexUpdateRadar() {
   );
 
   const openReleaseNotes = () => {
-    if (!data?.release_url) return;
+    const safeUrl = safeHttpUrl(data?.release_url);
+    if (!safeUrl) return;
     if (window.echo?.app?.openExternal) {
-      void window.echo.app.openExternal(data.release_url);
+      void window.echo.app.openExternal(safeUrl);
       return;
     }
-    window.open(data.release_url, "_blank", "noopener,noreferrer");
+    window.open(safeUrl, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -82,12 +85,10 @@ export function CodexUpdateRadar() {
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
-            {zh ? "Codex 引擎更新雷达" : "Codex engine update radar"}
+            {copy.title}
           </h3>
           <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">
-            {zh
-              ? "自动发现 OpenAI 上游版本；批准后仅进入下一次 Echo 发版，不会热替换当前引擎。"
-              : "Detects OpenAI upstream releases. Approval only queues a version for the next Echo release; it never hot-swaps the running engine."}
+            {copy.description}
           </p>
         </div>
         <Button
@@ -101,41 +102,27 @@ export function CodexUpdateRadar() {
             className={`mr-1.5 size-3.5 ${check.isPending ? "animate-spin" : ""}`}
             aria-hidden="true"
           />
-          {check.isPending
-            ? zh
-              ? "检查中"
-              : "Checking"
-            : zh
-              ? "检查 Codex 引擎更新"
-              : "Check now"}
+          {check.isPending ? copy.checking : copy.checkNow}
         </Button>
       </div>
 
       <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
         <div className="rounded-md bg-muted/45 px-3 py-2">
-          <dt className="text-xs text-muted-foreground">
-            {zh ? "当前内置" : "Bundled"}
-          </dt>
+          <dt className="text-xs text-muted-foreground">{copy.bundled}</dt>
           <dd className="mt-1 font-mono text-xs">
-            {available
-              ? (data?.current_version ?? "—")
-              : zh
-                ? "未内置"
-                : "Not bundled"}
+            {available ? (data?.current_version ?? "—") : copy.notBundled}
           </dd>
         </div>
         <div className="rounded-md bg-muted/45 px-3 py-2">
           <dt className="text-xs text-muted-foreground">
-            {zh ? "上游最新" : "Latest upstream"}
+            {copy.latestUpstream}
           </dt>
           <dd className="mt-1 font-mono text-xs">
             {data?.latest_version ?? "—"}
           </dd>
         </div>
         <div className="rounded-md bg-muted/45 px-3 py-2">
-          <dt className="text-xs text-muted-foreground">
-            {zh ? "最近检查" : "Last checked"}
-          </dt>
+          <dt className="text-xs text-muted-foreground">{copy.lastChecked}</dt>
           <dd className="mt-1 text-xs">
             {displayTime(data?.checked_at ?? null, locale)}
           </dd>
@@ -144,9 +131,7 @@ export function CodexUpdateRadar() {
 
       {!available ? (
         <p className="mt-3 text-xs text-muted-foreground">
-          {zh
-            ? "此服务形态未内置 Codex 桌面引擎，更新雷达不可用；不影响后端服务。"
-            : "This service distribution does not bundle the Codex desktop engine, so the update radar is unavailable. Backend service is unaffected."}
+          {copy.unavailableHint}
         </p>
       ) : null}
 
@@ -154,12 +139,8 @@ export function CodexUpdateRadar() {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-primary/25 bg-primary/5 px-3 py-2.5">
           <p className="text-xs">
             {isApproved
-              ? zh
-                ? `v${data.approved_version} 已批准，等待随下一版 Echo 发布。`
-                : `v${data.approved_version} is approved for the next Echo release.`
-              : zh
-                ? `发现 v${data.latest_version}，等待管理员批准。`
-                : `v${data.latest_version} is available and awaiting approval.`}
+              ? copy.approvedVersion(data.approved_version ?? "")
+              : copy.availableVersion(data.latest_version ?? "")}
           </p>
           {!isApproved && data.latest_version && canApprove ? (
             <Button
@@ -168,25 +149,17 @@ export function CodexUpdateRadar() {
               disabled={approve.isPending}
               onClick={() => approve.mutate(data.latest_version!)}
             >
-              {approve.isPending
-                ? zh
-                  ? "批准中"
-                  : "Approving"
-                : zh
-                  ? "批准纳入下一版本"
-                  : "Approve for next release"}
+              {approve.isPending ? copy.approving : copy.approveForNextRelease}
             </Button>
           ) : null}
         </div>
       ) : available && data?.checked_at && !data.error ? (
-        <p className="mt-3 text-xs text-muted-foreground">
-          {zh ? "当前已是最新内置版本。" : "The bundled engine is up to date."}
-        </p>
+        <p className="mt-3 text-xs text-muted-foreground">{copy.upToDate}</p>
       ) : null}
 
       {error ? (
         <p className="mt-3 text-xs text-destructive" role="alert">
-          {zh ? "检查失败：" : "Check failed: "}
+          {copy.checkFailedPrefix}
           {error}
         </p>
       ) : null}
@@ -199,7 +172,7 @@ export function CodexUpdateRadar() {
           className="mt-2 h-auto px-0 text-xs"
           onClick={openReleaseNotes}
         >
-          {zh ? "查看 OpenAI 官方更新记录" : "View OpenAI release notes"}
+          {copy.viewReleaseNotes}
           <ExternalLink className="ml-1 size-3" aria-hidden="true" />
         </Button>
       ) : null}

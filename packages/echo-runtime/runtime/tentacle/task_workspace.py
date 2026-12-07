@@ -7,6 +7,8 @@ introduce another action runner. Approval always binds the displayed plan.
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
 import hashlib
 import json
 import re
@@ -19,6 +21,7 @@ from runtime.platform.io import atomic_write_json
 from runtime.platform.process.paths import app_paths
 
 from .base import ToolResult
+from .clipboard_store import StandaloneClipboardStore
 from .continuity_bus import ContinuityBus
 from .execution import ActionGrant, ApprovalEnvelope, DeviceActionExecutor
 from .procedure import (
@@ -44,6 +47,7 @@ class TaskWorkspace:
         self.records: dict[str, dict[str, Any]] = {}
         self.procedures = {p.procedure_id: p for p in self.store.load_all()}
         self.running: dict[str, asyncio.Task] = {}
+        self.clipboard_store = StandaloneClipboardStore(root)
         self.closed = False
         for path in root.glob("task-*.json"):
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -296,6 +300,8 @@ class TaskWorkspace:
 
             registry = getattr(self.coordinator, "agent_registry", None)
             return build_sync_bootstrap(registry, include_visuals=False)
+        if command in {"clipboard_get", "clipboard_push", "clipboard_push_blob", "clipboard_clear", "tv_cast"}:
+            return self._dispatch_super_device(command, args, actor=actor, source=source)
         if command == "continuity_decide":
             approval_id = args.get("approval_id")
             approved = args.get("approved")
@@ -581,6 +587,106 @@ class TaskWorkspace:
         self._save(record)
         self._schedule(record["id"], self._plan(record))
         return self.view(record)
+
+    def _resolve_caller_device(self, source: str | None) -> tuple[str, str]:
+        device = None
+        if source and getattr(self.coordinator, "pool", None) is not None:
+            with contextlib.suppress(Exception):
+                device = self.coordinator.pool.get(source)
+        meta = getattr(device, "meta", None) if device is not None else None
+        if not isinstance(meta, dict):
+            meta = {}
+        brand = str(meta.get("brand") or "").strip()
+        model = str(meta.get("model") or "").strip()
+        resolved_name = f"{brand} {model}".strip() or str(source or "").strip() or "Echo Phone"
+        resolved_platform = str(getattr(device, "platform", "") or "").strip() or "android"
+        return resolved_name, resolved_platform
+
+    def _dispatch_super_device(
+        self, command: str, args: dict[str, Any], *, actor: str, source: str | None
+    ) -> dict[str, Any]:
+        bridge = getattr(self.coordinator, "super_device_bridge", None)
+        if command == "clipboard_get":
+            if bridge is None:
+                return {"schema": "echo.clipboard.v1", "latest": None, "items": []}
+            return bridge.get_clipboard(actor=actor)
+        if command == "clipboard_clear":
+            if bridge is None:
+                return {"schema": "echo.clipboard.v1", "latest": None, "items": []}
+            return bridge.clear_clipboard(actor=actor)
+        resolved_name, resolved_platform = self._resolve_caller_device(source)
+        if command == "clipboard_push":
+            if bridge is None:
+                raise ValueError("超级终端剪贴板服务未启用")
+            text = str(args.get("text") or "")
+            source_device = (
+                str(args.get("source_device") or args.get("sourceDevice") or "").strip()
+                or resolved_name
+            )
+            source_platform = (
+                str(args.get("source_platform") or args.get("sourcePlatform") or "").strip()
+                or resolved_platform
+            )
+            kind = str(args.get("kind") or "").strip() or None
+            otp_code = str(args.get("otp_code") or args.get("otpCode") or "").strip() or None
+            return bridge.push_clipboard(
+                actor=actor,
+                text=text,
+                source_device=source_device,
+                source_platform=source_platform,
+                kind=kind,
+                otp_code=otp_code,
+            )
+        if command == "clipboard_push_blob":
+            if bridge is None:
+                raise ValueError("超级终端剪贴板服务未启用")
+            data_b64 = str(args.get("data_base64") or args.get("dataBase64") or "").strip()
+            if not data_b64:
+                raise ValueError("上传文件数据不能为空")
+            if len(data_b64) > 6_000_000:
+                raise ValueError("跨端图片/文件过大")
+            try:
+                raw_bytes = base64.b64decode(data_b64, validate=True)
+            except Exception as exc:
+                raise ValueError("无效的 Base64 文件数据") from exc
+            filename = str(args.get("file_name") or args.get("fileName") or "phone-photo.jpg").strip() or "phone-photo.jpg"
+            content_type = str(args.get("mime_type") or args.get("mimeType") or "image/jpeg").strip() or "image/jpeg"
+            note = str(args.get("note") or "").strip()
+            source_device = (
+                str(args.get("source_device") or args.get("sourceDevice") or "").strip()
+                or resolved_name
+            )
+            source_platform = (
+                str(args.get("source_platform") or args.get("sourcePlatform") or "").strip()
+                or resolved_platform
+            )
+            return bridge.push_clipboard_file(
+                actor=actor,
+                filename=filename,
+                content_type=content_type,
+                data=raw_bytes,
+                source_device=source_device,
+                source_platform=source_platform,
+                note=note,
+            )
+        if command == "tv_cast":
+            if bridge is None:
+                raise ValueError("ECHO TV 服务未连接")
+            action_type = str(args.get("type") or args.get("action") or "").strip()
+            raw_payload = args.get("payload")
+            payload = dict(raw_payload) if isinstance(raw_payload, dict) else {}
+            device_name = (
+                str(args.get("device_name") or args.get("deviceName") or "").strip()
+                or resolved_name
+            )
+            entry = bridge.dispatch_tv_cast(
+                device_id=source or actor,
+                device_name=device_name,
+                action_type=action_type,
+                payload=payload,
+            )
+            return {"ok": True, "command": entry}
+        raise ValueError(f"未知超级终端指令: {command}")
 
     async def shutdown(self) -> None:
         self.closed = True

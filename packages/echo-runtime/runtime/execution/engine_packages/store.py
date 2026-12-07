@@ -22,6 +22,7 @@ from pathlib import Path
 
 from runtime.platform.process.paths import app_paths
 
+from .acp_catalog import MANAGED_ACP_SPECS as _MANAGED_ACP_SPECS
 from .lock import ENGINES, platform_key
 
 ENGINES_DIR_ENV = "ECHO_ENGINES_DIR"
@@ -33,9 +34,11 @@ EXECUTABLE_ENV = {
     "codex": "ECHO_CODEX_EXECUTABLE",
     "opencode": "ECHO_OPENCODE_BIN",
     "codebuddy": "ECHO_CODEBUDDY_BIN",
-    "gemini": "ECHO_GEMINI_BIN",
+    "antigravity": "ECHO_ANTIGRAVITY_BIN",
+    "dsh": "ECHO_DSH_BIN",
+    **{spec.id: spec.env_var for spec in _MANAGED_ACP_SPECS.values()},
 }
-_MANIFEST_LIMIT = 8 * 1024 * 1024
+_MANIFEST_LIMIT = 32 * 1024 * 1024
 
 
 @lru_cache(maxsize=8)

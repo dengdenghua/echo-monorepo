@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 
 import { EchoAPIError } from "@/core/api/request";
+import { getBackendBaseURL } from "@/core/config";
 import type { AuthStatus, User } from "@/core/auth/types";
 import type * as AuthProviderModule from "@/providers/AuthProvider";
 
@@ -50,8 +51,9 @@ const READER = {
 };
 
 vi.mock("@/core/config", () => ({
-  getBackendBaseURL: () => "http://localhost:8000",
+  getBackendBaseURL: vi.fn(() => "http://localhost:8000"),
 }));
+vi.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ locale: "zh-CN" }) }));
 
 vi.mock("@/core/auth/api", () => ({
   authHeaders: () => ({ Authorization: "Bearer test-token" }),
@@ -103,6 +105,7 @@ function manifestResponse() {
 
 describe("RemoteWorkbenchSurface", () => {
   beforeEach(() => {
+    vi.mocked(getBackendBaseURL).mockReturnValue("http://localhost:8000");
     authState.current = undefined;
     vi.stubGlobal(
       "fetch",

@@ -120,6 +120,33 @@ def create_cowork_group_router(
         return decision.can_write if write else decision.can_read
 
     coordination.authorize = _coordination_authorized
+    broadcaster = getattr(team_rooms_router, "broadcast", None)
+    if callable(broadcaster):
+        import asyncio
+        from datetime import UTC, datetime
+
+        def _emit_coordination_stream(thread_id: str, payload: dict[str, Any]) -> None:
+            room_id = (
+                getattr(group_store.state(thread_id), "room_id", None) or f"collab-{thread_id}"
+            )
+            frame = {
+                "type": "coordination:stream",
+                "thread_id": thread_id,
+                "room_id": room_id,
+                "server_time": datetime.now(UTC).isoformat(),
+                **payload,
+            }
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                try:
+                    asyncio.run(broadcaster(room_id, frame))
+                except Exception:  # noqa: BLE001 — worker stream broadcast is best-effort
+                    return
+            else:
+                loop.create_task(broadcaster(room_id, frame))
+
+        coordination.event_sink = _emit_coordination_stream
     invite_member: Callable[[str, InviteBody, Request], dict[str, Any]]
     mount_coordination_routes(
         router,

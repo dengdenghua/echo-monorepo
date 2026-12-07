@@ -56,15 +56,7 @@ _MODEL_STAGE_TIMEOUT_S: dict[str, tuple[float, float, float]] = {
 
 
 def _reasoning_only_watchdog_s(*, has_tool_evidence: bool, recovery: bool) -> float | None:
-    """Bound post-tool private reasoning before it becomes an idle loop.
-
-    The stream deadline is inactivity-based (any emitted token is liveness), so
-    this watchdog is the only *total-thinking* bound: it stops a post-tool
-    model that streams reasoning forever without ever acting or answering.
-    The window is deliberately generous — long tasks with thinking models
-    legitimately reason for minutes — and only applies once the turn already
-    has tool evidence.
-    """
+    """Bound post-tool private reasoning before it becomes an idle loop."""
     if not has_tool_evidence:
         return None
     return 480.0 if recovery else 600.0

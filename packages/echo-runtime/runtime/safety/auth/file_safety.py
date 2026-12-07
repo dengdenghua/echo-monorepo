@@ -66,21 +66,32 @@ class FileWriteVerdict:
 
 
 def check_file_write(path: str | Path) -> FileWriteVerdict:
+    from runtime.safety.auth.path_guard import (
+        resolve_canonical_path,
+        strip_windows_trailing_ambiguity,
+        windows_ntfs_ads_violation,
+    )
+
     p_in = str(path)
     if not p_in:
         return FileWriteVerdict(False, p_in, "empty_path")
 
+    ads_reason = windows_ntfs_ads_violation(p_in)
+    if ads_reason:
+        return FileWriteVerdict(False, p_in, ads_reason)
+
     try:
-        resolved = Path(p_in).resolve()
+        resolved = resolve_canonical_path(p_in)
     except (OSError, RuntimeError) as exc:
         return FileWriteVerdict(False, p_in, f"resolve_error: {exc}")
 
-    resolved_str = str(resolved)
+    resolved_str = strip_windows_trailing_ambiguity(str(resolved))
     resolved_norm = resolved_str.replace("\\", "/").lower()
 
     basename = resolved.name.lower()
-    if basename in _DENIED_WRITE_BASENAMES:
-        return FileWriteVerdict(False, p_in, f"denied_basename: {basename}")
+    canonical_basename = basename.rstrip(". ") if (os.name == "nt") else basename
+    if canonical_basename in _DENIED_WRITE_BASENAMES:
+        return FileWriteVerdict(False, p_in, f"denied_basename: {canonical_basename}")
 
     # Denylist prefixes name canonical Unix locations (/etc/...), but on
     # macOS /etc, /var and /tmp are symlinks into /private, so the
@@ -100,18 +111,18 @@ def check_file_write(path: str | Path) -> FileWriteVerdict:
             return FileWriteVerdict(False, p_in, f"denied_abs_prefix: {prefix}")
 
     try:
-        home = Path(os.path.expanduser("~")).resolve()
+        home = resolve_canonical_path(os.path.expanduser("~"))
     except (OSError, RuntimeError):
         home = None
 
     if home is not None:
         try:
-            rel = resolved.relative_to(home)
+            rel = Path(resolved_str).relative_to(home)
         except ValueError:
             rel = None
         if rel is not None:
             rel_str = str(rel).replace("\\", "/").lower()
-            parts = rel_str.split("/")
+            parts = [(p.rstrip(". ") if os.name == "nt" else p) for p in rel_str.split("/")]
             if parts and parts[0] in _DENIED_WRITE_HOME_SUBDIRS:
                 return FileWriteVerdict(
                     False,

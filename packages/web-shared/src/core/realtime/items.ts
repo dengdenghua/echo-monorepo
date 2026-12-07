@@ -38,6 +38,9 @@ export interface UserMessageItem extends ItemBase {
   type: "userMessage";
   text: string;
   attachments?: Record<string, unknown>[];
+  senderActorId?: string | null;
+  senderDisplayName?: string | null;
+  senderParticipantId?: string | null;
 }
 
 export interface SteeringUserMessageItem extends ItemBase {
@@ -385,7 +388,7 @@ export function isPrivateAgentGroundingSource(
 
 /** Host-recorded engine binding, never inferred from a persona or model. */
 export interface ExecutionSnapshot {
-  engine: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+  engine: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
   driver: string;
   reason: string;
   phase: "primary" | "steering" | "verification" | "repair";
@@ -399,8 +402,9 @@ function isExecutionSnapshot(value: unknown): value is ExecutionSnapshot {
       value.engine === "codex" ||
       value.engine === "opencode" ||
       value.engine === "codebuddy" ||
+      value.engine === "antigravity" ||
       value.engine === "dsh" ||
-      value.engine === "gemini") &&
+      value.engine === "acp") &&
     typeof value.driver === "string" &&
     typeof value.reason === "string" &&
     ["primary", "steering", "verification", "repair"].includes(

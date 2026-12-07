@@ -72,8 +72,27 @@ def mount_parallel(
         )
     )
 
+    from runtime.sensing.gateway.subagents_management_router import (
+        create_subagents_management_router,
+    )
     from runtime.sensing.gateway.subagents_router import create_subagents_router
 
+    # Mount management routes BEFORE create_subagents_router so fixed paths
+    # like /api/subagents/governance are never shadowed by GET /api/subagents/{name}.
+    app.include_router(
+        create_subagents_management_router(
+            registry=ctx.subagent_registry,
+            workspace_root=ctx.thread_workspace_root,
+            thread_store=ctx.thread_store,
+            logs_root=(ctx.paths.data_dir / "threads" if ctx.paths is not None else None),
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            allow_local_workspace_access=ctx.allow_local_workspace_access,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
     app.include_router(
         create_subagents_router(
             registry=ctx.subagent_registry,
@@ -82,9 +101,38 @@ def mount_parallel(
             logs_root=(ctx.paths.data_dir / "threads" if ctx.paths is not None else None),
             identity_store=ctx.identity_store,
             require_auth=ctx.require_auth,
+            allow_local_workspace_access=ctx.allow_local_workspace_access,
             jwt_secret=ctx.jwt_secret,
             jwt_issuer=ctx.jwt_issuer,
             jwt_audience=ctx.jwt_audience,
         )
     )
     app.state.subagent_registry = ctx.subagent_registry
+
+    from runtime.execution.swarm.session_board import SwarmSessionManager
+    from runtime.sensing.gateway.swarm_router import create_swarm_router
+
+    swarm_storage = (
+        ctx.paths.data_dir / "swarm" / "sessions.json"
+        if getattr(ctx, "paths", None) is not None
+        else None
+    )
+    swarm_manager = SwarmSessionManager(
+        orchestrator=parallel_agent_orchestrator,
+        storage_path=swarm_storage,
+    )
+    app.include_router(
+        create_swarm_router(
+            session_manager=swarm_manager,
+            orchestrator=parallel_agent_orchestrator,
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
+    app.state.swarm_session_manager = swarm_manager
+    from runtime.execution.suckers.swarm_tool import set_swarm_session_manager
+
+    set_swarm_session_manager(swarm_manager)

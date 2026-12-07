@@ -3,12 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useLocation } from "react-router-dom";
 import { renderWithProviders } from "@/test/harness";
-import { untypedApi } from "@/core/api/request";
+import { apiGet, untypedApi } from "@/core/api/request";
 import { PersonalAppsPanel } from "./personal-apps-panel";
 import { CreateAssetButton } from "./create-asset-button";
 
 vi.mock("@/core/api/request", () => ({
-  untypedApi: { get: vi.fn(), fetch: vi.fn() },
+  apiGet: vi.fn(),
+  untypedApi: { fetch: vi.fn() },
 }));
 
 function Location() {
@@ -45,7 +46,7 @@ describe("personal apps", () => {
   });
 
   it("lists only apps, selects their latest snapshot and opens authenticated isolated HTML", async () => {
-    vi.mocked(untypedApi.get).mockResolvedValue({
+    vi.mocked(apiGet).mockResolvedValue({
       apps: [
         {
           id: "new",
@@ -95,7 +96,7 @@ describe("personal apps", () => {
   });
 
   it("reports catalog failures with a retry action", async () => {
-    vi.mocked(untypedApi.get).mockRejectedValue(new Error("offline"));
+    vi.mocked(apiGet).mockRejectedValue(new Error("offline"));
     renderWithProviders(<PersonalAppsPanel />, { locale: "en-US" });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not load",
@@ -104,9 +105,9 @@ describe("personal apps", () => {
   });
 
   it("collapses automatically when there are no personal apps", async () => {
-    vi.mocked(untypedApi.get).mockResolvedValue({ apps: [] });
+    vi.mocked(apiGet).mockResolvedValue({ apps: [] });
     renderWithProviders(<PersonalAppsPanel />, { locale: "zh-CN" });
-    await waitFor(() => expect(untypedApi.get).toHaveBeenCalled());
+    await waitFor(() => expect(apiGet).toHaveBeenCalled());
     expect(
       screen.queryByRole("region", { name: "我的应用" }),
     ).not.toBeInTheDocument();

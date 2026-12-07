@@ -26,7 +26,7 @@ vi.mock("@/core/teams", () => ({
   rejectTeamJoinRequest: mocks.rejectRequest,
 }));
 
-import { InviteDialog } from "./invite-dialog";
+import { InviteDialog, inviteLinkFromResponse } from "./invite-dialog";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -175,5 +175,21 @@ describe("InviteDialog project approvals", () => {
       expect(screen.queryByText("Old room member")).not.toBeInTheDocument(),
     );
     expect(screen.getByText("New room member")).toBeInTheDocument();
+  });
+
+  it("builds invite links respecting root and /ui/ base paths", () => {
+    const invite = {
+      invite_hash_path: "/#/workspace/team/join?token=abc",
+      invite_path: "/workspace/team/join?token=abc",
+    };
+    expect(
+      inviteLinkFromResponse(invite, "http://localhost:13310", "/"),
+    ).toBe("http://localhost:13310/#/workspace/team/join?token=abc");
+    expect(
+      inviteLinkFromResponse(invite, "http://localhost:13310", "/ui/"),
+    ).toBe("http://localhost:13310/ui/#/workspace/team/join?token=abc");
+    expect(
+      inviteLinkFromResponse(invite, "http://localhost:13310", "/ui/#/workspace"),
+    ).toBe("http://localhost:13310/ui/#/workspace/team/join?token=abc");
   });
 });

@@ -69,6 +69,10 @@ export function mergeInlineSubagentLists(
       status,
       progress,
       task: dst.task || src.task,
+      currentAction:
+        status === "running"
+          ? (src.currentAction ?? dst.currentAction)
+          : undefined,
       summary: dst.summary || src.summary,
       error: dst.error || src.error,
       filesTouchedCount: Math.max(dst.filesTouchedCount, src.filesTouchedCount),
@@ -160,6 +164,10 @@ export function mergeInlineSubagentLists(
         avatar: pre.avatar ?? ea.avatar,
         index: i,
         task: ea.task || pre.task,
+        currentAction:
+          finalStatus === "running"
+            ? (ea.currentAction ?? pre.currentAction)
+            : undefined,
         summary: ea.summary || pre.summary,
         status: finalStatus,
         progress: finalProgress,

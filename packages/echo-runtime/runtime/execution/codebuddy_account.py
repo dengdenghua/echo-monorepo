@@ -35,8 +35,12 @@ def launch_login() -> dict[str, object]:
     # A fresh local-only working directory prevents user/project settings from
     # routing the login helper through a third-party API, hook or plugin.
     cli = "& " + " ".join(_quote(arg) for arg in command(executable()))
+    hint = "Echo AI: 已将 /login 复制到剪贴板，在下方粘贴回车并选择中国站完成登录。"
     interactive = (
         "$Host.UI.RawUI.WindowTitle='CodeBuddy official account'; "
+        + "Write-Host "
+        + _quote(hint)
+        + " -ForegroundColor Cyan; "
         + cli
         + " --setting-sources local"
     )

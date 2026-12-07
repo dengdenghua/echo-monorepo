@@ -20,7 +20,6 @@ from runtime.execution.request import ExecutionRequest
 from runtime.safety.approval.approval_gate import ApprovalProvider
 from runtime.safety.sandboxing.sandbox import (
     BackendChoice,
-    DirectBackend,
     SandboxPolicy,
     SandboxViolation,
     SeatbeltBackend,
@@ -31,12 +30,15 @@ from . import catalog_state, chat_warm, warm_pool
 from ._app_server_protocol import (
     _entity_id,
     _environment_sandbox_refused,
+    _launch_is_wrapped,
     _notification_matches,
     _permission_profile,
+    _principal_scoped_tenant,
     _thread_extra_params,
     _thread_not_found,
     _turn_extra_params,
     _unsupported_api,
+    _validate_codex_request_basics,
 )
 from .approvals import CodexApprovalBroker
 from .client import CodexAppServerClient
@@ -114,49 +116,16 @@ class CodexExecutionRequest:
     host_tools_only: bool = False
 
     def __post_init__(self) -> None:
-        if type(self.tool_free) is not bool:
-            raise ValueError("tool_free must be a boolean")
-        if type(self.host_tools_only) is not bool:
-            raise ValueError("host_tools_only must be a boolean")
-        if self.tool_free and (
-            self.dynamic_tools
-            or self.dynamic_tool_handler is not None
-            or self.selected_app_ids
-            or self.app_mentions
+        _validate_codex_request_basics(self)
+        if self.auto_compact_token_limit is not None and (
+            type(self.auto_compact_token_limit) is not int
+            or not 32000 <= self.auto_compact_token_limit <= 1000000
         ):
-            raise ValueError("tool-free Codex requests cannot expose tools or apps")
-        for field_name in (
-            "outer_thread_id",
-            "outer_turn_id",
-            "realm_id",
-            "tenant_id",
-            "principal_id",
-        ):
-            value = getattr(self, field_name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{field_name} must be a non-empty string")
-        if not isinstance(self.prompt, str) or not self.prompt.strip():
-            raise ValueError("prompt must be a non-empty string")
-        if self.fresh_thread_prompt is not None and (
-            not isinstance(self.fresh_thread_prompt, str) or not self.fresh_thread_prompt.strip()
-        ):
-            raise ValueError("fresh_thread_prompt must be a non-empty string when supplied")
-        if not isinstance(self.command, tuple) or not self.command:
-            raise ValueError("command must be an explicit non-empty tuple")
-        if any(not isinstance(part, str) or not part or "\x00" in part for part in self.command):
-            raise ValueError("command entries must be non-empty, NUL-free strings")
-        workspace = Path(self.workspace).expanduser()
-        if not workspace.is_absolute():
-            raise ValueError("workspace must be absolute")
-        object.__setattr__(self, "workspace", workspace)
-        if self.source_codex_home is not None:
-            source_home = Path(self.source_codex_home).expanduser()
-            if not source_home.is_absolute():
-                raise ValueError("source_codex_home must be absolute")
-            object.__setattr__(self, "source_codex_home", source_home)
-        if self.auto_compact_token_limit is not None and (type(self.auto_compact_token_limit) is not int or not 32000 <= self.auto_compact_token_limit <= 1000000):
             raise ValueError("auto_compact_token_limit must be between 32000 and 1000000")
-        if self.model_context_window is not None and (type(self.model_context_window) is not int or not 8192 <= self.model_context_window <= 2000000):
+        if self.model_context_window is not None and (
+            type(self.model_context_window) is not int
+            or not 8192 <= self.model_context_window <= 2000000
+        ):
             raise ValueError("model_context_window must be between 8192 and 2000000")
         for field_name in ("model", "effort"):
             value = getattr(self, field_name)
@@ -343,11 +312,14 @@ class CodexExecutionSession:
             raise CodexBackendStateError("Codex execution session can only be started once")
         self._start_attempted = True
         from runtime.execution.engine_packages.versions import task_lease
+
         self._engine_lease = task_lease("codex")
         self._engine_lease.__enter__()
         if self._client_factory is CodexAppServerClient:
             from dataclasses import replace
+
             from runtime.execution.engine_packages.store import installed_executable
+
             if managed := installed_executable("codex"):
                 self.request = replace(self.request, command=(managed, *self.request.command[1:]))
         startup_at = time.perf_counter()
@@ -476,11 +448,14 @@ class CodexExecutionSession:
         if self.request.model_context_window is not None:
             startup_controls["model_context_window"] = self.request.model_context_window
         if self.request.auto_compact_token_limit is not None:
-            startup_controls["model_auto_compact_token_limit"] = self.request.auto_compact_token_limit
+            startup_controls["model_auto_compact_token_limit"] = (
+                self.request.auto_compact_token_limit
+            )
         if startup_controls:
             original_config = context.config_path.read_text(encoding="utf-8")
             context.config_path.write_text(
-                "".join(f"{key} = {value}\n" for key, value in startup_controls.items()) + original_config,
+                "".join(f"{key} = {value}\n" for key, value in startup_controls.items())
+                + original_config,
                 encoding="utf-8",
             )
         prepared_at = time.perf_counter()
@@ -491,6 +466,7 @@ class CodexExecutionSession:
                 authority=_SERVER_AUTHORITY,
             )
         from .proxy_catalog import configure_proxy_catalog
+
         configure_proxy_catalog(context, self.request)
         seed_models_cache(context, fallback_home=self.request.source_codex_home)
 
@@ -543,11 +519,14 @@ class CodexExecutionSession:
             raise CodexBackendStateError("Codex execution session can only be started once")
         self._start_attempted = True
         from runtime.execution.engine_packages.versions import task_lease
+
         self._engine_lease = task_lease("codex")
         self._engine_lease.__enter__()
         if self._client_factory is CodexAppServerClient:
             from dataclasses import replace
+
             from runtime.execution.engine_packages.store import installed_executable
+
             if managed := installed_executable("codex"):
                 self.request = replace(self.request, command=(managed, *self.request.command[1:]))
         try:
@@ -729,10 +708,19 @@ class CodexExecutionSession:
         permissions = _permission_profile(overrides)
         params = _thread_extra_params(overrides, resume=True)
         if self.request.auto_compact_token_limit is not None:
-            params["config"] = {"model_auto_compact_token_limit": self.request.auto_compact_token_limit}
+            params["config"] = {
+                "model_auto_compact_token_limit": self.request.auto_compact_token_limit
+            }
         if self.request.model_context_window is not None:
-            params.setdefault("config", {})["model_context_window"] = self.request.model_context_window
-        _logger.info("Codex thread controls model=%s effort=%s config=%s", self.request.model, self.request.effort, params.get("config", {}))
+            params.setdefault("config", {})["model_context_window"] = (
+                self.request.model_context_window
+            )
+        _logger.info(
+            "Codex thread controls model=%s effort=%s config=%s",
+            self.request.model,
+            self.request.effort,
+            params.get("config", {}),
+        )
         # App Server accepts dynamicTools only on thread/start. Catalog changes
         # start a fresh inner thread and replay the outer conversation instead.
         if self.request.developer_instructions is not None:
@@ -758,10 +746,19 @@ class CodexExecutionSession:
         permissions = _permission_profile(overrides)
         params = _thread_extra_params(overrides, resume=False)
         if self.request.auto_compact_token_limit is not None:
-            params["config"] = {"model_auto_compact_token_limit": self.request.auto_compact_token_limit}
+            params["config"] = {
+                "model_auto_compact_token_limit": self.request.auto_compact_token_limit
+            }
         if self.request.model_context_window is not None:
-            params.setdefault("config", {})["model_context_window"] = self.request.model_context_window
-        _logger.info("Codex thread controls model=%s effort=%s config=%s", self.request.model, self.request.effort, params.get("config", {}))
+            params.setdefault("config", {})["model_context_window"] = (
+                self.request.model_context_window
+            )
+        _logger.info(
+            "Codex thread controls model=%s effort=%s config=%s",
+            self.request.model,
+            self.request.effort,
+            params.get("config", {}),
+        )
         params["dynamicTools"] = [dict(spec) for spec in self.request.dynamic_tools]
         if self.request.tool_free or self.request.host_tools_only:
             params["environments"] = []
@@ -960,24 +957,6 @@ class CodexExecutionSession:
         self._outer_sandbox = "host_control_plane"
         _logger.info("Codex outer_sandbox=host_control_plane; task commands retain Windows MXC")
         return
-
-
-def _launch_is_wrapped(process_backend: BackendChoice | None) -> bool:
-    """Whether the App Server runs inside a launch the turn's policy shaped.
-
-    ``DirectBackend`` (Windows and other hosts without a hard backend) hands
-    the command back unchanged and enforces nothing, so its launch is the
-    same as an unwrapped one and may stay warm. Treating it as wrapped kept
-    every real Windows turn cold (2026-10-17: warm=False on every turn).
-    """
-
-    return process_backend is not None and not isinstance(process_backend.backend, DirectBackend)
-
-
-def _principal_scoped_tenant(tenant_id: str, principal_id: str) -> str:
-    """Prevent two principals in one tenant from sharing a Codex home."""
-
-    return f"tenant:{len(tenant_id)}:{tenant_id}\x1fprincipal:{len(principal_id)}:{principal_id}"
 
 
 __all__ = [

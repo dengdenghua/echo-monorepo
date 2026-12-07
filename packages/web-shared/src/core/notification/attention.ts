@@ -356,7 +356,17 @@ export function createAttentionTracker(
   const updateSink = (event: AttentionEvent, seen: boolean) => {
     if (!sink) return;
     if (event.kind === "completed" || event.kind === "finished") {
-      sink.clear(event.threadId);
+      if (seen) {
+        sink.clear(event.threadId);
+      } else {
+        sink.set({
+          threadId: event.threadId,
+          kind: "completed",
+          taskId: event.taskId,
+          at: now(),
+          unseen: true,
+        });
+      }
       return;
     }
     sink.set({

@@ -22,6 +22,29 @@
   object-position: center;
   user-select: none;
 }
+.browser-start-wallpaper-scrim {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 10, 12, 0.24) 0%,
+    rgba(9, 10, 12, 0.14) 45%,
+    rgba(9, 10, 12, 0.36) 100%
+  );
+}
+.browser-start-wallpaper-scrim[data-tone="light"] {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.16) 55%,
+    rgba(255, 255, 255, 0.36) 100%
+  );
+}
+.browser-start-page[data-echo-theme="snow"] .browser-start-site-name {
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
+}
 .browser-start-header {
   position: absolute;
   inset: 20px 24px auto;
@@ -106,6 +129,44 @@
   width: min(800px, calc(100% - 48px));
   transform: translateX(-50%);
 }
+.browser-start-engines {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--echo-line);
+  border-radius: 999px;
+  background: var(--echo-glass);
+  backdrop-filter: blur(12px);
+}
+.browser-start-engine-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--echo-ink-muted);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  transition:
+    background var(--echo-duration-fast) var(--echo-ease),
+    color var(--echo-duration-fast) var(--echo-ease);
+}
+.browser-start-engine-tab:hover {
+  color: var(--echo-ink);
+}
+.browser-start-engine-tab[aria-selected="true"] {
+  background: var(--echo-action);
+  color: var(--echo-on-action);
+  font-weight: 600;
+}
 .browser-start-search {
   position: relative;
   display: flex;
@@ -117,13 +178,119 @@
   background: var(--echo-surface-raised);
   box-shadow: var(--echo-shadow-raised);
 }
-.browser-start-search-mark {
+.browser-start-engine {
+  position: relative;
   flex: 0 0 auto;
-  margin-left: 16px;
-  color: var(--echo-ink-muted);
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
 }
-.browser-start-search-mark + input {
-  padding-left: 10px;
+.browser-start-engine-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  max-width: 124px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--echo-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--echo-duration-fast) var(--echo-ease);
+}
+.browser-start-engine-trigger:hover {
+  background: var(--echo-line);
+}
+.browser-start-engine-caret {
+  flex: 0 0 auto;
+  color: var(--echo-ink-muted);
+  transition: transform var(--echo-duration-fast) var(--echo-ease);
+}
+.browser-start-engine-caret[data-open="true"] {
+  transform: rotate(180deg);
+}
+.browser-start-engine-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 20px;
+  margin-left: 4px;
+  background: var(--echo-line-strong);
+}
+.browser-start-engine-glyph {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  overflow: hidden;
+  flex: 0 0 auto;
+  background: var(--echo-line);
+  color: var(--echo-ink);
+  font-size: 10px;
+  font-weight: 700;
+}
+.browser-start-engine-glyph img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.browser-start-engine-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  padding: 6px;
+  border: 1px solid var(--echo-line-strong);
+  border-radius: 16px;
+  background: var(--echo-surface-raised);
+  color: var(--echo-ink);
+  box-shadow: var(--echo-shadow-raised);
+}
+.browser-start-engine-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--echo-line);
+}
+.browser-start-engine-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--echo-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--echo-duration-fast) var(--echo-ease);
+}
+.browser-start-engine-item:hover {
+  background: var(--echo-line);
+}
+.browser-start-engine-item[data-selected="true"] {
+  background: var(--echo-core-soft);
+}
+.browser-start-engine-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-start-engine-item-hint {
+  font-size: 11px;
+  color: var(--echo-ink-muted);
 }
 .browser-start-search:focus-within {
   outline: 2px solid var(--echo-focus);
@@ -134,8 +301,8 @@
   min-width: 0;
   flex: 1;
   border: 0;
-  border-radius: 25px 0 0 25px;
-  padding: 0 16px;
+  border-radius: 0;
+  padding: 0 12px;
   background: transparent;
   color: var(--echo-ink);
   font: 400 16px/1.4 var(--echo-font-sans);
@@ -145,7 +312,7 @@
   color: var(--echo-ink-faint);
   opacity: 1;
 }
-.browser-start-search > button {
+.browser-start-submit {
   display: grid;
   place-items: center;
   align-self: stretch;
@@ -157,7 +324,7 @@
   cursor: pointer;
   transition: opacity var(--echo-duration-fast) var(--echo-ease);
 }
-.browser-start-search > button:hover {
+.browser-start-submit:hover {
   opacity: 0.88;
 }
 .browser-start-suggest {
@@ -411,7 +578,11 @@
     top: clamp(88px, 14cqh, 132px);
     width: calc(100% - 32px);
   }
-  .browser-start-search button {
+  .browser-start-engine-trigger {
+    max-width: 96px;
+    padding: 0 8px;
+  }
+  .browser-start-submit {
     flex-basis: 56px;
   }
 }
@@ -581,7 +752,8 @@
 .browser-start-wallpaper-preview-cosmos {
   display: block;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 1.3;
+  padding: 0;
   border-radius: inherit;
   background:
     radial-gradient(
@@ -595,4 +767,26 @@
       transparent 4%
     ),
     #090a0c;
+}
+.browser-start-wallpaper-preview-theme {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.3;
+  padding: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(
+      circle at 28% 30%,
+      color-mix(in oklab, var(--primary) 34%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--primary) 18%, var(--background)) 0%,
+      var(--background) 100%
+    );
+}
+.browser-start-wallpapers .browser-start-wallpaper-preview-cosmos,
+.browser-start-wallpapers .browser-start-wallpaper-preview-theme {
+  padding: 0;
 }

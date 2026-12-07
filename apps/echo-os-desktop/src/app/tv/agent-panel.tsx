@@ -328,9 +328,7 @@ export function TVAgentPanel({
         model !== "auto"
           ? engine === "codebuddy"
             ? `codebuddy/${model}`
-            : engine === "gemini"
-              ? `gemini/${model}`
-              : model
+            : model
           : undefined;
       const effectivePrompt = capturedFrame
         ? [
@@ -513,9 +511,7 @@ export function TVAgentPanel({
                 model !== "auto"
                   ? engine === "codebuddy"
                     ? `codebuddy/${model}`
-                    : engine === "gemini"
-                      ? `gemini/${model}`
-                      : model
+                    : model
                   : undefined
               }
               task={projection.projection?.tasks.find(
@@ -536,7 +532,7 @@ export function TVAgentPanel({
                   data-tv-back
                   onClick={onClose}
                 >
-                  返回娱乐模式
+                  返回
                 </button>
                 <div className="tv-echo-sheet-brand">
                   <div className="tv-welcome-mark" aria-hidden="true">

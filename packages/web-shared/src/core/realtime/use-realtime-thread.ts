@@ -36,7 +36,11 @@ import {
 } from "./items";
 import { reduce, type ReducerDiagnostic } from "./reducer";
 import { isConversationEvent } from "./event-guards";
-import { replayEvents, type SequencedLoggedEvent } from "./replay";
+import {
+  collectBoundedEventPages,
+  replayEvents,
+  type SequencedLoggedEvent,
+} from "./replay";
 import {
   createDefaultReplayCache,
   type ReplayCacheStore,
@@ -262,14 +266,7 @@ export interface UseRealtimeThreadValue {
     sandboxPolicy?: SandboxPolicy;
     planningMode?: boolean;
     model?: string;
-    executionEngine?:
-      | "auto"
-      | "echo"
-      | "codex"
-      | "opencode"
-      | "codebuddy"
-      | "dsh"
-      | "gemini";
+    executionEngine?: "auto" | "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
     effort?: ReasoningEffort;
     metadata?: Record<string, unknown>;
     /** Optional topology id for callers that explicitly need the
@@ -299,12 +296,7 @@ export interface UseRealtimeThreadValue {
    * watch ``state.turns[last].status === "interrupted"`` for that. */
   interrupt: () => Promise<void>;
   /** Persist a compacted summary turn for older history, then refresh. */
-  compact: () => Promise<{
-    compacted: boolean;
-    reason?: string;
-    turnCount?: number;
-    keepRecent?: number;
-  }>;
+  compact: (options?: { force?: boolean; focus?: string }) => Promise<{ compacted: boolean; reason?: string; turnCount?: number; keepRecent?: number; beforeTokens?: number; afterTokens?: number; supersededCount?: number }>;
   /** Accept or reject a single hunk on a FileChange item. Rejection
    * reverse-applies that hunk's diff on the server; acceptance is
    * informational (the file already has the patched form). The
@@ -354,6 +346,7 @@ interface ThreadEventsResponse {
 // Events fetched per thread/events page. Paging keeps a single response
 // bounded for threads with huge logs; the client loops until hasMore.
 const EVENTS_PAGE_LIMIT = 5000;
+const MAX_RECOVERY_EVENT_PAGES = 200;
 
 // Recovery requests must not hold the resume barrier forever on a live but
 // wedged socket. Unlike turn/start, these bounded read requests are safe to
@@ -714,6 +707,7 @@ export function useRealtimeThread(
 
     let cancelled = false;
     let openedOnce = false;
+    let cacheHydrated = false;
     let online = false;
     let resumeSeq = 0;
     let resumeInFlight = false;
@@ -756,29 +750,22 @@ export function useRealtimeThread(
       client: RealtimeClient,
       afterSequence: number,
       eventStreamId: string | null,
-    ): Promise<EventFetchOutcome> => {
-      const fetchPage = (after: number): Promise<ThreadEventsResponse> =>
-        client.request<ThreadEventsResponse>(
-          "thread/events",
-          {
-            threadId: args.threadId,
-            afterSequence: after,
-            ...(eventStreamId ? { eventStreamId } : {}),
-            limit: EVENTS_PAGE_LIMIT,
-          },
-          { timeoutMs: RECOVERY_REQUEST_TIMEOUT_MS },
-        );
-      let page = await fetchPage(afterSequence);
-      if (page.requiresReset === true) return { reset: true };
-      const events = [...(page.events ?? [])];
-      while (page.hasMore === true && events.length > 0) {
-        const lastSequence = events[events.length - 1]!.sequence;
-        page = await fetchPage(lastSequence);
-        if (page.requiresReset === true) return { reset: true };
-        events.push(...(page.events ?? []));
-      }
-      return { reset: false, events, finalPage: page };
-    };
+    ): Promise<EventFetchOutcome> =>
+      collectBoundedEventPages(
+        (after: number) =>
+          client.request<ThreadEventsResponse>(
+            "thread/events",
+            {
+              threadId: args.threadId,
+              afterSequence: after,
+              ...(eventStreamId ? { eventStreamId } : {}),
+              limit: EVENTS_PAGE_LIMIT,
+            },
+            { timeoutMs: RECOVERY_REQUEST_TIMEOUT_MS },
+          ),
+        afterSequence,
+        MAX_RECOVERY_EVENT_PAGES,
+      );
 
     /** Fold one authoritative event slice and advance the shared cursor.
      * Returns null when drift makes a snapshot reset necessary. */
@@ -1507,19 +1494,20 @@ export function useRealtimeThread(
       applyNotificationEvents(coalesceAcceptedLiveDeltas(accepted));
     };
 
-    const onClose = (_code: number, _reason: string): void => {
+    const onClose = (code: number, _reason: string): void => {
       if (cancelled) return;
       online = false;
       resumeSeq += 1;
       resumeInFlight = false;
       clearResumeRetry(true);
       stopTailPolling();
-      // The socket is gone — flip ``connected`` to false so the UI
-      // can show a "reconnecting..." pill. The auto-reconnect logic
-      // inside ``RealtimeClient`` will call onOpen again when the
-      // new socket is up.
+      // Auth rejections (4401/4403/1008) do not auto-reconnect.
       setConnected(false);
-      setConnectionPhase("reconnecting");
+      setConnectionPhase(
+        code === 4401 || code === 4403 || code === 1008
+          ? "recovery_error"
+          : "reconnecting",
+      );
       // The server cancels every pending approval future when the
       // connection drops (ApprovalManager.cancel_all), so the request
       // ids are dead. Drop the dialogs and timers now — replying after
@@ -1559,7 +1547,7 @@ export function useRealtimeThread(
       }
       setConnectionPhase("resuming");
       const client = clientRef.current;
-      if (client && (openedOnce || !resumeInFlight)) {
+      if (client && cacheHydrated && (openedOnce || !resumeInFlight)) {
         requestResume(client, "replace");
       } else {
         openedOnce = true;
@@ -1658,18 +1646,15 @@ export function useRealtimeThread(
       },
     };
     manualResumeBridgeRef.current = manualResumeBridge;
-    // Cold start: hydrate from the local replay cache BEFORE the first
-    // resume goes out. A hydrated cursor routes the initial resume into
-    // event mode (fetch only what changed since the cache was written);
-    // a stale stream id falls back to the snapshot path automatically.
-    // Cache failures must never block or break the thread flow.
+    // Hydrate replay cache in parallel with WS connect so cold-start overlaps.
     let started = false;
     const start = (): void => {
+      cacheHydrated = true;
       if (started || cancelled) return;
       started = true;
       requestResume(client, "preserve-live");
-      client.connect();
     };
+    client.connect();
     void replayCache
       .load(args.threadId)
       .then((cached) => {
@@ -2045,17 +2030,11 @@ export function useRealtimeThread(
     }
   }, [args.threadId, resume]);
 
-  const compact = useCallback<UseRealtimeThreadValue["compact"]>(async () => {
+  const compact = useCallback<UseRealtimeThreadValue["compact"]>(async (options) => {
     const client = clientRef.current;
     if (!client) throw new Error("realtime client not ready");
-    const result = await client.request<{
-      compacted: boolean;
-      reason?: string;
-      turnCount?: number;
-      keepRecent?: number;
-    }>("thread/compact", {
-      threadId: args.threadId,
-    });
+    const payload = { threadId: args.threadId, ...(options?.force ? { force: true } : {}), ...(options?.focus ? { focus: options.focus } : {}) };
+    const result = await client.request<{ compacted: boolean; reason?: string; turnCount?: number; keepRecent?: number; beforeTokens?: number; afterTokens?: number; supersededCount?: number }>("thread/compact", payload);
     await resume();
     return result;
   }, [args.threadId, resume]);

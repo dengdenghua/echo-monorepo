@@ -1,11 +1,13 @@
 import { WORKBENCH_BUILTIN_APPS } from "@/core/workbench/apps";
 import { RemovedThreadsButton } from "./removed-threads-button";
+import { ThreadRunStatusLight } from "./thread-run-status-light";
+import { useThreadRunStatusByHref } from "./use-thread-run-status-by-href";
 import { MODULE_ICONS } from "./module-icons";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import {
-  BotIcon,
+  BookUserIcon,
   CoinsIcon,
   DatabaseIcon,
   CompassIcon,
@@ -15,8 +17,8 @@ import {
   PencilIcon,
   SearchIcon,
   SettingsIcon,
+  StoreIcon,
   UserRoundPenIcon,
-  UsersIcon,
   Trash2Icon,
 } from "lucide-react";
 
@@ -188,8 +190,11 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
     {
       label: t.sidebar.navHR,
       to: "/workspace/agents?surface=chat",
-      icon: BotIcon,
-      active: pathname.startsWith("/workspace/agents"),
+      icon: MODULE_ICONS.hr ?? StoreIcon,
+      active:
+        pathname === "/workspace/agents" ||
+        (pathname.startsWith("/workspace/agents/") &&
+          new URLSearchParams(search).get("return") === "hud"),
     },
 
     {
@@ -236,6 +241,20 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
     if (!q) return threads;
     return threads.filter((t) => deriveTitle(t).toLowerCase().includes(q));
   }, [threads, query]);
+  const drawerThreadHrefById = useMemo(
+    () =>
+      new Map(
+        threads.map((thread) => [
+          thread.thread_id,
+          `/workspace/realtime/${encodeURIComponent(thread.thread_id)}`,
+        ]),
+      ),
+    [threads],
+  );
+  const runStatusByHref = useThreadRunStatusByHref({
+    activeTaskRoomId: null,
+    threadHrefById: drawerThreadHrefById,
+  });
 
   const startNewChat = useCallback(() => {
     onOpenChange(false);
@@ -425,6 +444,12 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
                             "bg-[color:color-mix(in_oklab,var(--sidebar-accent)_55%,transparent)] font-medium",
                         )}
                       >
+                        <ThreadRunStatusLight
+                          active={active}
+                          idle="queue"
+                          status={runStatusByHref.get(href)}
+                          threadId={thread.thread_id}
+                        />
                         <span className="min-w-0 flex-1 truncate leading-tight">
                           {deriveTitle(thread)}
                         </span>
@@ -503,7 +528,7 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
               }}
               className="flex h-10 w-full items-center gap-2 rounded-md px-2.5 text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-inset"
             >
-              <UsersIcon className="size-4" />
+              <BookUserIcon className="size-4" />
               {ORG_COPY[locale].title}
             </button>
             <button

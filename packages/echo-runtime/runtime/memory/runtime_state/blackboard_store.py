@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.io.sqlite_schema import Migration, migrate
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS blackboard (
     turn_id        TEXT NOT NULL,
@@ -35,6 +37,7 @@ CREATE TABLE IF NOT EXISTS blackboard (
 );
 CREATE INDEX IF NOT EXISTS idx_bb_turn ON blackboard(turn_id);
 """
+_MIGRATIONS = (Migration(1, _SCHEMA),)
 
 
 class SqliteBlackboard:
@@ -63,7 +66,7 @@ class SqliteBlackboard:
             raise ValueError("journal_mode must be DELETE or WAL")
         self._conn.execute(f"PRAGMA journal_mode={normalized_journal}")  # nosec B608 - allowlist
         self._conn.execute("PRAGMA busy_timeout=5000")
-        self._conn.executescript(_SCHEMA)
+        migrate(self._conn, _MIGRATIONS, name="blackboard")
 
     def _assert_write_allowed(self, conn: sqlite3.Connection) -> None:
         """Subclass hook evaluated inside the same transaction as a write."""

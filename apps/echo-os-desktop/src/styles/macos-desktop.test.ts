@@ -1,13 +1,20 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(
-  join(process.cwd(), "src/styles/macos-desktop.css"),
-  "utf8",
+const stylesDir = join(process.cwd(), "src/styles");
+const rawEntryCss = readFileSync(join(stylesDir, "macos-desktop.css"), "utf8");
+const css = rawEntryCss.replace(
+  /@import\s+["']([^"']+)["']\s*;/g,
+  (_match, relPath: string) => readFileSync(join(stylesDir, relPath), "utf8"),
+);
+const localSheetPath = join(process.cwd(), "src/components/ui/sheet.tsx");
+const sharedSheetPath = join(
+  process.cwd(),
+  "../../packages/web-shared/src/components/ui/sheet.tsx",
 );
 const sheet = readFileSync(
-  join(process.cwd(), "src/components/ui/sheet.tsx"),
+  existsSync(localSheetPath) ? localSheetPath : sharedSheetPath,
   "utf8",
 );
 
@@ -104,7 +111,7 @@ describe("window scroll containment", () => {
 describe("snow menus and sliders", () => {
   it("draw text menus on an opaque film so nothing reads through them", () => {
     expect(css).toMatch(
-      /:is\(\.mac-menu-dropdown, \.mac-desktop-context-menu, \.mac-spotlight\) \{\s*background-color: var\(--liquid-custom-colour\) !important;/,
+      /:is\(\.mac-menu-dropdown, \.mac-desktop-context-menu\) \{\s*background-color: var\(--liquid-custom-colour\) !important;/,
     );
   });
 
@@ -129,5 +136,14 @@ describe("Spotlight selection", () => {
     expect(css).not.toMatch(
       /\.mac-spotlight-result:is\(:hover, \.is-selected\)/,
     );
+  });
+});
+
+describe("visual craftsmanship tier", () => {
+  it("defines scale-to-dock minimize, popover springs, and Dynamic AI Pill tokens", () => {
+    expect(css).toContain("@keyframes mac-window-minimize-to-dock");
+    expect(css).toContain("@keyframes mac-popover-spring-in");
+    expect(css).toContain(".mac-dynamic-pill");
+    expect(css).toContain(".mac-login-ai-brief");
   });
 });

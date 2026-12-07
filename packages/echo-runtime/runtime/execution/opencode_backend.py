@@ -33,8 +33,8 @@ from runtime.execution.engine_packages.store import (
     installed_executable,
     missing_status,
 )
-from runtime.execution.host_mcp_connection import HostMCPConnection
 from runtime.execution.engine_packages.versions import leased
+from runtime.execution.host_mcp_connection import HostMCPConnection
 
 # One turn against a running server; re-exported because callers and tests
 # import these from here.
@@ -608,13 +608,23 @@ async def _one_turn_server(
             await proxy.close()
 
 
+_background_tasks: set[asyncio.Task[Any]] = set()
+
+
 def _schedule_warm_expiry(entry: _WarmServer) -> None:
     if entry.idle_handle is not None:
         entry.idle_handle.cancel()
-    entry.idle_handle = entry.loop.call_later(
-        _WARM_IDLE_SECONDS,
-        lambda: entry.loop.create_task(_expire_warm_server(entry)),
-    )
+    if entry.loop.is_closed():
+        return
+
+    def _spawn_expiry() -> None:
+        if entry.loop.is_closed():
+            return
+        task = entry.loop.create_task(_expire_warm_server(entry))
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+
+    entry.idle_handle = entry.loop.call_later(_WARM_IDLE_SECONDS, _spawn_expiry)
 
 
 @asynccontextmanager
@@ -773,6 +783,7 @@ async def managed_server(
     keeps its TurnBoundResponsesProxy, bound to one turn at a time.
     """
     from runtime.execution.engine_packages.store import refresh_managed_command
+
     command = refresh_managed_command("opencode", command)
     if (
         shared_provider is None

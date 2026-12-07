@@ -62,3 +62,34 @@ it("also hides chat groups in the standalone application navigation", () => {
   expect(screen.queryByRole("button", { name: "新对话", exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "收起对话" })).not.toBeInTheDocument();
 });
+
+it("places the removed-threads recycle bin in the sidebar bottom corner", () => {
+  const { container } = renderWithProviders(<Surface />, {
+    initialRoute: "/workspace/realtime/new",
+    locale: "zh-CN",
+  });
+  const footer = container.querySelector('[data-slot="sidebar-footer"]');
+  expect(footer).not.toBeNull();
+  const binButton = screen.getByTestId("removed-threads-recycle-bin");
+  expect(footer).toContainElement(binButton);
+
+  fireEvent.click(binButton);
+  expect(
+    screen.getByRole("heading", { name: "回收站 · 已移除的对话" }),
+  ).toBeVisible();
+});
+
+it("localizes the removed-threads recycle bin in English", () => {
+  renderWithProviders(<Surface />, {
+    initialRoute: "/workspace/realtime/new",
+    locale: "en-US",
+  });
+  const binButton = screen.getByTestId("removed-threads-recycle-bin");
+  expect(binButton).toHaveAttribute("aria-label", "Trash · Removed chats");
+  expect(binButton).toHaveTextContent("Trash");
+
+  fireEvent.click(binButton);
+  expect(
+    screen.getByRole("heading", { name: "Trash · Removed chats" }),
+  ).toBeVisible();
+});

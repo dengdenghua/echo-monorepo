@@ -107,6 +107,14 @@ describe("backend base URL resolution", () => {
     expect(getBackendWebSocketBaseURL()).toBe("ws://127.0.0.1:8765");
   });
 
+  test("uses the verified dev launcher's same-origin API proxy and its separate socket address", () => {
+    setLocation("http://127.0.0.1:13310/#/workspace/design");
+    window.echo = { isElectron: true, useDevApiProxy: true, backendBaseURL: "http://127.0.0.1:18310" };
+    expect(getBackendBaseURL()).toBe("");
+    expect(getControlPlaneBaseURL()).toBe("");
+    expect(getBackendWebSocketBaseURL()).toBe("ws://127.0.0.1:18310");
+  });
+
   test("resolves bundled community assets through Vite's public base", () => {
     expect(getPublicAssetURL("/community/memory-video(1).jpg")).toBe(
       "/community/memory-video(1).jpg",

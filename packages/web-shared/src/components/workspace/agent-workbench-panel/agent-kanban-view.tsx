@@ -73,13 +73,14 @@ function AgentKanbanViewImpl({
   visibilityEvents,
   collaborationEvents,
   threadId,
+  isGroupConversation = true,
   readingPositions,
   onSelectTab,
   onOpenArtifact,
   openMainProcess,
   setSelectedBlockId,
 }: {
-  effectiveActivityView: "summary" | "screen" | "role";
+  effectiveActivityView: "summary" | "screen";
   selectedRosterSeat: WorkbenchRosterSeat | null;
   selectedAgent: AgentTile | null;
   screenBlocks: WorkBlock[];
@@ -102,9 +103,10 @@ function AgentKanbanViewImpl({
   isCompressingContext?: boolean;
   onCompressContext?: () => void | Promise<void>;
   visibilityEvents: LiveToolEvent[];
-  collaborationEvents?: LiveToolEvent[];
+  collaborationEvents: LiveToolEvent[];
   threadId?: string;
-  readingPositions?: MemberReadingPositions;
+  isGroupConversation?: boolean;
+  readingPositions: MemberReadingPositions;
   setActivityView: (view: "summary" | "trace" | "screen") => void;
   onSelectTab: ((tab: AgentWorkbenchTabId) => void) | undefined;
   onOpenArtifact: ((path: string) => void) | undefined;
@@ -135,22 +137,51 @@ function AgentKanbanViewImpl({
     [visibilitySteps],
   );
   const [visibilityOpen, setVisibilityOpen] = useState(false);
-  const focusedMember: AgentTile | null = selectedAgent ?? (selectedRosterSeat ? {
-    id: selectedRosterSeat.id, name: selectedRosterSeat.name, label: selectedRosterSeat.name,
-    profileId: selectedRosterSeat.kind === "human" ? undefined : selectedRosterSeat.id,
-    status: "pending", task: "", blackboardWrites: [], filesTouched: [], eventCount: 0, startedAt: 0,
-  } : null);
+  const derivedRosterStatus: AgentTile["status"] = screenBlocks.some(
+    (block) => block.status === "waiting_approval",
+  )
+    ? "waiting_approval"
+    : screenBlocks.some((block) => block.status === "running")
+      ? "running"
+      : screenBlocks.some((block) => block.status === "error")
+        ? "error"
+        : screenBlocks.length > 0
+          ? "done"
+          : "pending";
+  const focusedMember: AgentTile | null =
+    selectedAgent ??
+    (selectedRosterSeat
+      ? {
+          id: selectedRosterSeat.id,
+          name: selectedRosterSeat.name,
+          label: selectedRosterSeat.name,
+          profileId:
+            selectedRosterSeat.kind === "human"
+              ? undefined
+              : selectedRosterSeat.id,
+          avatar: selectedRosterSeat.icon ?? undefined,
+          avatarUrl: selectedRosterSeat.avatarUrl ?? undefined,
+          role: selectedRosterSeat.role ?? undefined,
+          status: derivedRosterStatus,
+          task: "",
+          blackboardWrites: [],
+          filesTouched: [],
+          eventCount: screenBlocks.length,
+          startedAt: screenBlocks[0]?.startedAt ?? 0,
+        }
+      : null);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {focusedMember ? (
         <SubagentProcessView
           agent={focusedMember}
-          blocks={selectedAgent ? screenBlocks : []}
+          blocks={screenBlocks}
           currentBlockId={currentScreenBlockId}
           onOpenMain={openMainProcess}
           onSelectBlock={setSelectedBlockId}
           threadId={threadId}
+          isGroupConversation={isGroupConversation}
           readingPositions={readingPositions}
         />
       ) : (

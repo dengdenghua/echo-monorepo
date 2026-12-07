@@ -35,7 +35,9 @@ import { clearPendingNewSession } from "@/core/threads/pending-new-session";
 import { suppressDesktopAutoLogin } from "@/core/auth/desktop-auto-login";
 import { clearComposerDrafts } from "@/core/threads/composer-draft";
 import { clearReplayCacheForActor } from "@/core/realtime/replay-cache";
+import { clearWorkspaceWebShortcutsForScope } from "@/core/workbench/apps";
 
+import { getBackendBaseURL } from "@/core/config";
 import { swallow } from "@/core/utils/log";
 import type {
   AuthStatus,
@@ -110,7 +112,7 @@ function isPlaceholderUserId(userId?: string | null): boolean {
   return !value || value === "anonymous" || value === ANONYMOUS_USER_ID;
 }
 
-function userFromJwt(token: string | null): Partial<User> | null {
+function decodeJwtPayload(token: string | null): Record<string, unknown> | null {
   if (!token || token === GUEST_USER_ID || token.split(".").length !== 3) {
     return null;
   }
@@ -122,21 +124,34 @@ function userFromJwt(token: string | null): Partial<User> | null {
       Math.ceil(rawPayload.length / 4) * 4,
       "=",
     );
-    const json = looseBody(JSON.parse(window.atob(payload)), isJwtIdentity);
-    const actorId = json.sub;
-    const mobile = json.mobile;
-    if (!actorId && !mobile) return null;
-    return {
-      user_id: actorId || mobile,
-      actor_id: actorId,
-      username: mobile || actorId || "Echo",
-      mobile,
-      provider: json.provider,
-    };
+    const parsed: unknown = JSON.parse(window.atob(payload));
+    return isRecord(parsed) ? parsed : null;
   } catch (e) {
     swallow(e);
     return null;
   }
+}
+
+function jwtExpiryMs(token: string | null): number | null {
+  const json = decodeJwtPayload(token);
+  const exp = json?.exp;
+  return typeof exp === "number" && Number.isFinite(exp) ? exp * 1000 : null;
+}
+
+function userFromJwt(token: string | null): Partial<User> | null {
+  const raw = decodeJwtPayload(token);
+  if (!raw) return null;
+  const json = looseBody(raw, isJwtIdentity);
+  const actorId = json.sub;
+  const mobile = json.mobile;
+  if (!actorId && !mobile) return null;
+  return {
+    user_id: actorId || mobile,
+    actor_id: actorId,
+    username: mobile || actorId || "Echo",
+    mobile,
+    provider: json.provider,
+  };
 }
 
 function isJwtIdentity(
@@ -222,6 +237,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const initControllerRef = useRef<AbortController | null>(null);
+  const initializedRef = useRef(false);
+  const expiringRef = useRef(false);
   const queryClient = useQueryClient();
   const sessionIdentity = user?.actor_id || user?.user_id || "signed-out";
   const previousSessionIdentity = useRef<string | null>(null);
@@ -307,6 +324,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         swallow(unavailable);
         setAuthStatus(null);
         setAuthError(unavailable);
+        setUser(null);
         return;
       }
       // A browser restart intentionally has no sessionStorage JWT.  The
@@ -373,7 +391,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const expire = () => {
-      if (getToken() === ACCOUNT_FREE_TOKEN) return;
+      if (getToken() === ACCOUNT_FREE_TOKEN || expiringRef.current) return;
+      expiringRef.current = true;
       clearComposerFiles();
       clearComposerImageEntries();
       clearPendingNewSession();
@@ -383,10 +402,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       // HttpOnly cookies cannot be cleared from JavaScript.  The logout route
       // is deliberately callable even when the old JWT has expired.
-      void fetch("/api/auth/logout", {
+      void fetch(`${getBackendBaseURL()}/api/auth/logout`, {
         method: "POST",
         credentials: "include",
-      }).catch(() => undefined);
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          expiringRef.current = false;
+        });
     };
     window.addEventListener(AUTH_EXPIRED_EVENT, expire);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, expire);
@@ -394,6 +417,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const startSession = useCallback(
     (next: User) => {
+      expiringRef.current = false;
       rememberDesktopSignIn(next);
       queryClient.clear();
       setUser(next);
@@ -532,25 +556,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearWorkbenchCacheForScope(actorScope),
       )
       .catch(() => {});
-    void import("@/core/workbench/apps")
-      .then(({ clearWorkspaceWebShortcutsForScope }) =>
-        clearWorkspaceWebShortcutsForScope(actorScope),
-      )
-      .catch(() => {});
+    clearWorkspaceWebShortcutsForScope(actorScope);
     setUser(null);
   }, [queryClient, user]);
 
   const refresh = useCallback(async () => {
     const response = await refreshToken();
-    if (response.user) {
+    if (response?.user) {
       setUser((previous) => {
         const normalized = normalizeUserIdentity(response.user!, previous);
         if (response.access_token)
           _writeToken(response.access_token, normalized);
         return normalized;
       });
+    } else if (response?.access_token) {
+      setUser((previous) => {
+        if (!previous) return previous;
+        _writeToken(response.access_token!, previous);
+        return previous;
+      });
     }
   }, []);
+
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !authStatus?.enabled ||
+      getToken() === ACCOUNT_FREE_TOKEN
+    ) {
+      return;
+    }
+    const leadMs = 5 * 60_000;
+    const minDelayMs = 30_000;
+    const fallbackMs = 20 * 60_000;
+    const computeDelay = () => {
+      const expMs = jwtExpiryMs(getToken());
+      if (expMs === null) return fallbackMs;
+      return Math.max(minDelayMs, expMs - Date.now() - leadMs);
+    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void refresh().catch(swallow).finally(schedule);
+      }, computeDelay());
+    };
+    schedule();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const expMs = jwtExpiryMs(getToken());
+      if (expMs !== null && expMs - Date.now() <= 10 * 60_000) {
+        void refresh().catch(swallow).finally(schedule);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [authStatus?.enabled, isAuthenticated, refresh, user]);
 
   const value = useMemo(
     () => ({

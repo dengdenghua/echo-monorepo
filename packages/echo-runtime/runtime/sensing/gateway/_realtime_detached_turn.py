@@ -81,22 +81,8 @@ class _DetachedTurnEmitter:
         return not getattr(conn, "_closed", False)
 
     def _live_targets(self) -> list[Any]:
-        """Owner while alive; otherwise every watcher of this thread."""
-        owner = self._owner
-        can_access = getattr(self._gateway, "_connection_can_access_thread", None)
-        if (
-            owner is not None
-            and self._is_live(owner)
-            and (not callable(can_access) or can_access(self._thread_id, owner))
-        ):
-            return [owner]
-        return [
-            conn
-            for conn in list(getattr(self._gateway, "_connections", ()))
-            if self._thread_id in getattr(conn, "watched_threads", ())
-            and self._is_live(conn)
-            and (not callable(can_access) or can_access(self._thread_id, conn))
-        ]
+        """Return the owner and all authorized connections watching this thread."""
+        return self._terminal_targets()
 
     def _terminal_targets(self) -> list[Any]:
         """Return every live, authorized target for a terminal snapshot.
@@ -163,6 +149,12 @@ class _DetachedTurnEmitter:
             targets = [target for target in self._live_targets() if id(target) not in attempted]
             if not targets:
                 return
+            if len(targets) == 1 and targets[0] is self._owner:
+                await _notify_safely(targets[0])
+                if self._is_live(self._owner):
+                    return
+                attempted.add(id(targets[0]))
+                continue
             attempted.update(id(target) for target in targets)
             await asyncio.gather(*(_notify_safely(target) for target in targets))
 

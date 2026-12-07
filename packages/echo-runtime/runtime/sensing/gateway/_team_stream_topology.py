@@ -131,16 +131,9 @@ async def _drive_team_topology(
             _logger.debug("agent resolution failed, using default", exc_info=True)
             agent = None
         engine = getattr(getattr(turn, "execution", None), "engine", "echo")
-        if engine == "opencode":
-            from runtime.sensing.gateway.realtime_opencode_backend import drive_opencode
+        from runtime.sensing.gateway._realtime_team_stream_mesh import _drive_bound_chat
 
-            await drive_opencode(runtime, turn, log, emitter, intent, agent, provider, text=text)
-        elif engine == "codex":
-            await runtime._drive_codex_app_server(
-                turn, log, emitter, intent, agent, provider, text=text
-            )
-        else:
-            await runtime._drive_react(turn, log, emitter, intent, provider, agent)
+        await _drive_bound_chat(runtime, turn, log, emitter, intent, agent, provider, engine, text)
 
     thread_id = turn.thread_id
     registry = load_registry()
@@ -154,6 +147,20 @@ async def _drive_team_topology(
                 topology = t
                 break
     if topology is None:
+        raw_roster = (intent.user_context or {}).get("agent_roster")
+        valid_roster = [
+            item for item in (raw_roster if isinstance(raw_roster, list) else [])
+            if isinstance(item, dict) and item.get("agent_id")
+        ]
+        if len(valid_roster) >= 2 or bool((intent.user_context or {}).get("cowork_is_multi")):
+            _logger.info(
+                "topology_id %r not in registry · routing to multi-agent group fanout",
+                topology_id,
+            )
+            from runtime.sensing.gateway._team_stream_group_fanout import _drive_group_fanout
+
+            await _drive_group_fanout(runtime, turn, log, emitter, intent, text=text)
+            return
         _logger.warning(
             "topology_id %r not in registry · falling back to react",
             topology_id,
@@ -216,6 +223,7 @@ async def _drive_team_topology(
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=128)
     loop = asyncio.get_running_loop()
     cancel_source = CancellationSource()
+    user_cancelled = False
 
     # ``asyncio.to_thread`` copies the caller's context in current Python,
     # but keeping the host boundary explicit here protects this path from
@@ -400,12 +408,14 @@ async def _drive_team_topology(
     # uses this to decide whether to dump the role's full output as a
     # one-shot bubble (zero streamed → we never got live text, fall
     # back to the post-hoc dump) or skip it (already streamed).
-    streamed_chars: dict[str, int] = {"count": 0}
+    streamed_chars: dict[str, int] = {}
+    active_role_key = ""
     subagent_items: dict[str, SubagentItem] = {}
     subagent_seq = 0
 
     # ── PHASE 4 · interrupt watcher + helpers ───────────────────
     async def _interrupt_watcher() -> None:
+        nonlocal user_cancelled
         # Trip cancellation the instant the gateway records a
         # ``turn/interrupt`` for this turn id. Without this the
         # swarm runs to natural completion (or to the
@@ -414,6 +424,7 @@ async def _drive_team_topology(
         try:
             while not cancel_source.is_cancelled:
                 if emitter.is_turn_interrupted(turn.id):
+                    user_cancelled = True
                     cancel_source.cancel(reason="user interrupted turn")
                     return
                 await asyncio.sleep(0.1)
@@ -474,8 +485,6 @@ async def _drive_team_topology(
             agent_icon=icon,
         )
         turn.items.append(item)
-        log.item_started(turn.thread_id, turn.id, item)
-        log.item_completed(turn.thread_id, turn.id, item)
         await _safe_emit_started(turn, log, item)
         await _safe_emit_completed(turn, log, item)
 
@@ -485,8 +494,11 @@ async def _drive_team_topology(
         return [str(item) for item in value if item is not None]
 
     def _subagent_key(evt: dict[str, Any]) -> str:
-        raw = str(evt.get("agent_id") or evt.get("role") or "subagent")
-        return raw or "subagent"
+        raw = str(evt.get("agent_id") or evt.get("role") or "subagent") or "subagent"
+        replica = evt.get("replica_index")
+        if replica is not None:
+            return f"{raw}#{replica}"
+        return raw
 
     async def _emit_subagent_lifecycle(evt: dict[str, Any]) -> None:
         nonlocal subagent_seq
@@ -571,6 +583,7 @@ async def _drive_team_topology(
             if evt is None:
                 break
             if emitter.is_turn_interrupted(turn.id):
+                user_cancelled = True
                 if not cancel_source.is_cancelled:
                     cancel_source.cancel(reason="user interrupted turn")
                 turn.status = TurnStatus.CANCELLED
@@ -585,18 +598,22 @@ async def _drive_team_topology(
                 await state.flush(turn, log, emitter)
                 role_label = str(evt.get("role") or "role")
                 agent_id = str(evt.get("agent_id") or "")
-                header = f"[{role_label}] starting · agent={agent_id}\n"
+                replica_idx = evt.get("replica_index")
+                active_role_key = (
+                    f"{role_label}#{replica_idx}" if replica_idx is not None else role_label
+                )
+                header = (
+                    f"[{role_label} #{replica_idx}] starting · agent={agent_id}\n"
+                    if replica_idx is not None
+                    else f"[{role_label}] starting · agent={agent_id}\n"
+                )
                 await state.append_agent_message(
                     turn,
                     log,
                     emitter,
                     header,
                 )
-                # Reset the streamed-chars counter for this role so
-                # the team_role_end completion check below can tell
-                # whether the role's text already streamed in vs.
-                # needs a one-shot dump.
-                streamed_chars["count"] = 0
+                streamed_chars[active_role_key] = 0
             elif ekind == "team_parallel_start":
                 # ② 并行副本阶段标记：研究员池以 N 个副本并行跑。
                 replicas = int(evt.get("replicas") or 1)
@@ -636,11 +653,6 @@ async def _drive_team_topology(
                     icon="⛔",
                 )
             elif ekind == "sub_text_delta":
-                # Live role text. Each chunk lands on the currently-
-                # open AgentMessageItem (opened by team_role_start).
-                # Without this, role text only appeared after the
-                # role finished — the user saw a 30s gap between
-                # "role starting" and the role's verdict.
                 chunk = str(evt.get("delta") or "")
                 if chunk:
                     await state.append_agent_message(
@@ -649,8 +661,21 @@ async def _drive_team_topology(
                         emitter,
                         chunk,
                     )
-                    streamed_chars["count"] += len(chunk)
+                    delta_role = evt.get("role")
+                    replica_idx = evt.get("replica_index")
+                    rkey = (
+                        f"{delta_role}#{replica_idx}"
+                        if replica_idx is not None
+                        else str(delta_role)
+                    ) if delta_role else active_role_key
+                    streamed_chars[rkey] = streamed_chars.get(rkey, 0) + len(chunk)
             elif ekind == "team_role_end":
+                role_label = str(evt.get("role") or "role")
+                replica_idx = evt.get("replica_index")
+                rkey = (
+                    f"{role_label}#{replica_idx}" if replica_idx is not None else role_label
+                )
+                role_streamed = streamed_chars.pop(rkey, 0)
                 if evt.get("status") == "error":
                     await state.flush(
                         turn,
@@ -659,7 +684,7 @@ async def _drive_team_topology(
                         status=ItemStatus.FAILED,
                     )
                     err_text = str(evt.get("error") or "role failed")
-                    body = f"[{evt.get('role')}] FAILED · {err_text}"
+                    body = f"[{role_label}] FAILED · {err_text}"
                     item = AgentMessageItem(
                         text=body,
                         status=ItemStatus.COMPLETED,
@@ -669,25 +694,10 @@ async def _drive_team_topology(
                     await _safe_emit_completed(turn, log, item)
                 else:
                     await state.flush(turn, log, emitter)
-                    # Two completion paths:
-                    #
-                    # 1. ``streamed_chars["count"] > 0``: text already
-                    #    landed via ``sub_text_delta`` chunks. Just
-                    #    flush the open AgentMessageItem so the UI
-                    #    marks it complete; the body is already there.
-                    #
-                    # 2. ``streamed_chars["count"] == 0``: the
-                    #    underlying router didn't stream (synthetic
-                    #    fallback, or this role used ``call`` not
-                    #    ``call_stream``). Fall back to a one-shot
-                    #    AgentMessageItem with the role's full output
-                    #    so the user still sees the verdict instead
-                    #    of just the header.
-                    await state.flush(turn, log, emitter)
-                    if streamed_chars["count"] == 0:
+                    if role_streamed == 0:
                         out_text = str(evt.get("output") or "").strip()
                         if out_text:
-                            body = f"[{evt.get('role')}] {out_text[:8000]}"
+                            body = f"[{role_label}] {out_text[:8000]}"
                             item = AgentMessageItem(
                                 text=body,
                                 status=ItemStatus.COMPLETED,
@@ -695,8 +705,6 @@ async def _drive_team_topology(
                             turn.items.append(item)
                             await _safe_emit_started(turn, log, item)
                             await _safe_emit_completed(turn, log, item)
-                    # Reset for the next role.
-                    streamed_chars["count"] = 0
             elif ekind == "sub_tool_start":
                 # Translate to the react_loop tool_start shape so
                 # ``state.start_tool`` can render this in the UI's
@@ -772,11 +780,11 @@ async def _drive_team_topology(
                 await _safe_emit_completed(turn, log, err)
     finally:
         # ── PHASE 6 · finalization + perf log ───────────────────
-        # Trip cancellation so the producer THREAD bails fast (task
-        # cancellation can't reach an asyncio.to_thread worker). On a
-        # ws-disconnect teardown this is what stops the runner from
-        # looping against a dead queue and orphaning the thread.
-        cancel_source.cancel(reason="consumer teardown")
+        # Only cancel the worker thread if consumer is tearing down while it
+        # is still running (e.g. ws disconnect); normal completion leaves it
+        # uncancelled so turn.status resolves to COMPLETED/FAILED properly.
+        if not worker.done():
+            cancel_source.cancel(reason="consumer teardown")
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher
@@ -795,9 +803,8 @@ async def _drive_team_topology(
         # (e.g. ws disconnect). Nothing more to finalize.
         return
 
-    # If the watcher tripped cancellation, prefer that over the
-    # natural success/fail outcome — the user explicitly stopped.
-    if cancel_source.is_cancelled:
+    # If the user explicitly interrupted, prefer CANCELLED over run_result.
+    if user_cancelled or emitter.is_turn_interrupted(turn.id):
         turn.status = TurnStatus.CANCELLED
         turn.outcome_reason = "user_cancelled"
     elif run_result.success:
@@ -825,8 +832,6 @@ async def _drive_team_topology(
                 agent_icon="⚠️",
             )
             turn.items.append(_item)
-            log.item_started(turn.thread_id, turn.id, _item)
-            log.item_completed(turn.thread_id, turn.id, _item)
             await _safe_emit_started(turn, log, _item)
             await _safe_emit_completed(turn, log, _item)
 

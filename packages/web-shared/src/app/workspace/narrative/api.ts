@@ -1,5 +1,4 @@
-import { jsonAuthHeaders, authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { EchoAPIError, untypedApi } from "@/core/api/request";
 
 import {
   asNumber,
@@ -67,37 +66,37 @@ export class NarrativeApiError extends Error {
   }
 }
 
-async function responseError(response: Response): Promise<NarrativeApiError> {
-  let detail = "";
-  try {
-    const payload: unknown = await response.json();
-    if (isRecord(payload)) {
-      detail = asString(payload.detail) || asString(payload.message);
-    }
-  } catch {
-    // An empty/non-JSON error response still carries a useful HTTP status.
-  }
-  return new NarrativeApiError(
-    detail || `叙事服务请求失败（${response.status}）`,
-    response.status,
-  );
-}
-
 async function narrativeRequest(
   path: string,
-  init?: RequestInit,
+  options?: {
+    method?: "get" | "post" | "put" | "patch" | "delete";
+    body?: unknown;
+    signal?: AbortSignal;
+  },
 ): Promise<unknown> {
-  const response = await fetch(
-    `${getBackendBaseURL()}${NARRATIVE_STUDIO_API_BASE}${path}`,
-    {
-      ...init,
-      headers: init?.body
-        ? { ...jsonAuthHeaders(), ...init.headers }
-        : { ...authHeaders(), ...init?.headers },
-    },
-  );
-  if (!response.ok) throw await responseError(response);
-  return response.json() as Promise<unknown>;
+  const method = options?.method ?? "get";
+  try {
+    return await untypedApi[method]<unknown>(
+      `${NARRATIVE_STUDIO_API_BASE}${path}`,
+      {
+        reason: "Narrative studio API request",
+        body: options?.body,
+        signal: options?.signal,
+        errorMessage: (failure) => {
+          const payload = failure.payload;
+          const detail = isRecord(payload)
+            ? asString(payload.detail) || asString(payload.message)
+            : "";
+          return detail || `叙事服务请求失败（${failure.status}）`;
+        },
+      },
+    );
+  } catch (error) {
+    if (error instanceof EchoAPIError) {
+      throw new NarrativeApiError(error.message, error.status);
+    }
+    throw error;
+  }
 }
 
 function entityFromPayload(
@@ -286,7 +285,7 @@ async function createEntity<T>(
 ): Promise<T> {
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/${path}`,
-    { method: "POST", body: JSON.stringify(body) },
+    { method: "post", body },
   );
   return normalize(entityFromPayload(payload, aliases));
 }
@@ -295,8 +294,8 @@ export async function createNarrativeProject(
   input: CreateProjectInput,
 ): Promise<NarrativeProject> {
   const payload = await narrativeRequest("/projects", {
-    method: "POST",
-    body: JSON.stringify(input),
+    method: "post",
+    body: input,
   });
   return normalizeProject(entityFromPayload(payload, ["project"]));
 }
@@ -328,7 +327,7 @@ export async function updateChapter(
 ): Promise<NarrativeChapter> {
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}`,
-    { method: "PUT", body: JSON.stringify(input) },
+    { method: "put", body: input },
   );
   return normalizeChapter(entityFromPayload(payload, ["chapter"]));
 }
@@ -355,7 +354,7 @@ export async function updateScene(
 ): Promise<NarrativeScene> {
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/scenes/${encodeURIComponent(sceneId)}`,
-    { method: "PUT", body: JSON.stringify(input) },
+    { method: "put", body: input },
   );
   return normalizeScene(entityFromPayload(payload, ["scene"]), chapterId);
 }
@@ -366,7 +365,7 @@ export async function importEchoUniverse(
 ): Promise<EchoImportResult> {
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/imports/echo`,
-    { method: "POST", body: JSON.stringify(input) },
+    { method: "post", body: input },
   );
   const value = isRecord(payload) ? payload : {};
   const inventoryValue = isRecord(value.inventory) ? value.inventory : {};
@@ -497,15 +496,15 @@ export async function submitPipelineStage(
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/pipeline-runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(stageId)}/submit`,
     {
-      method: "POST",
-      body: JSON.stringify({
+      method: "post",
+      body: {
         output:
           typeof input.output === "string"
             ? input.output
             : JSON.stringify(input.output ?? { notes: input.notes || "" }),
         source_refs: [],
         submitted_by: input.actor,
-      }),
+      },
     },
   );
   const root = entityFromPayload(payload, ["pipeline_run", "run"]);
@@ -555,12 +554,12 @@ export async function voteReviewRequest(
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/review-requests/${encodeURIComponent(reviewId)}/votes`,
     {
-      method: "POST",
-      body: JSON.stringify({
+      method: "post",
+      body: {
         voter_id: input.actor,
         decision: input.decision,
         rationale: input.rationale || "",
-      }),
+      },
     },
   );
   return normalizeReviewRequest(
@@ -588,7 +587,7 @@ export async function commitCanonReview(
   }
   const payload = await narrativeRequest(
     `/projects/${encodeURIComponent(projectId)}/review-requests/${encodeURIComponent(reviewId)}/commit`,
-    { method: "POST", body: JSON.stringify(input) },
+    { method: "post", body: input },
   );
   return normalizeCanonCommit(
     entityFromPayload(payload, ["canon_commit", "commit"]),

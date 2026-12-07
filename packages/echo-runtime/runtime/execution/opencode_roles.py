@@ -333,7 +333,18 @@ def run_role_sync(
     if on_event is None:
         from runtime.execution.subagents.opencode_progress import progress_emitter
 
-        on_event = progress_emitter(agent.agent_id, context)
+        base_emit = progress_emitter(agent.agent_id, context)
+        extra_emit = context.get("on_member_event")
+        if callable(extra_emit):
+
+            def _combined_event(event: dict[str, Any]) -> None:
+                base_emit(event)
+                with contextlib.suppress(Exception):
+                    extra_emit(event)
+
+            on_event = _combined_event
+        else:
+            on_event = base_emit
     try:
         asyncio.get_running_loop()
     except RuntimeError:  # intentional: No running loop is the required synchronous dispatch state.

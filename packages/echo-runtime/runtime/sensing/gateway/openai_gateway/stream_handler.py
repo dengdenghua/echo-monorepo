@@ -6,6 +6,7 @@ import logging
 import queue
 import threading
 import time
+from contextvars import copy_context
 from typing import Any, cast
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from ..openai_formatting import (
 )
 from .context_manager import _build_messages_for_llm, _runtime_soul_for_agent
 from .request_parser import _model_runtime_options, _resolve_custom_model_router
+from .streaming_text_filter import _StreamingPublicTextFilter
 
 # Pseudo-stream pacing was REMOVED (TTFT work, 2026-07-28): the live path
 # used to split any >40-char delta into 18-char pieces with a 12ms sleep
@@ -324,6 +326,12 @@ def _stream_direct_llm_fallback(
 
     text_buf: list[str] = []
     thinking_buf: list[str] = []
+    stream_filter = _StreamingPublicTextFilter(
+        session=current_session(),
+        user_message=intent.normalized_goal,
+        agent=agent,
+    )
+    emitted_text = False
 
     def _clean_final_text(text: str) -> str:
         return (
@@ -372,17 +380,22 @@ def _stream_direct_llm_fallback(
             etype = event.type
             if etype == "text_delta":
                 text_buf.append(event.delta)
-                public_delta = _strip_inline_thinking_markup(event.delta)
+                public_delta = stream_filter.feed(event.delta)
                 if public_delta:
+                    emitted_text = True
                     yield ("text", public_delta, None)
             elif etype == "thinking_delta":
                 thinking_buf.append(event.delta)
                 yield ("reasoning", event.delta, None)
             elif etype == "done":
+                tail_delta = stream_filter.flush()
+                if tail_delta:
+                    emitted_text = True
+                    yield ("text", tail_delta, None)
                 final = event.final
                 raw_text = (final.text if final else "".join(text_buf)) or ""
                 final_text = _clean_final_text(raw_text)
-                if not final_text.strip() and not text_buf:
+                if not final_text.strip() and not emitted_text:
                     yield from _sync_call_as_stream(
                         "empty_stream_direct_llm_fallback",
                     )
@@ -423,6 +436,33 @@ def _stream_direct_llm_fallback(
         return
 
 
+def workbench_stream_context(frames):
+    """Keep one request context across Starlette's thread-pool iterator calls."""
+    import anyio
+
+    request_context = copy_context()
+
+    def _next_frame(end: object) -> Any:
+        return request_context.run(next, frames, end)
+
+    def _close_frames() -> None:
+        request_context.run(frames.close)
+
+    async def consume():
+        end = object()
+        try:
+            while True:
+                frame = await anyio.to_thread.run_sync(_next_frame, end)
+                if frame is end:
+                    break
+                yield frame
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(_close_frames)
+
+    return consume()
+
+
 def _stream_chat_wrapped(
     stack: Any,
     intent: ParsedIntent,
@@ -458,8 +498,9 @@ def _stream_chat_wrapped(
     _owner_token = _OWNER_ACTOR_ID.set(owner_actor_id)
     _actor_token = _model_actor_ctx.set(actor) if actor else None
     try:
-        meta_chunk = {
-            "id": f"chatcmpl-{uuid4().hex[:16]}",
+        chunk_id = f"chatcmpl-{uuid4().hex[:16]}"
+        meta_chunk: dict[str, Any] = {
+            "id": chunk_id,
             "object": "chat.completion.chunk",
             "created": int(time.time()),
             "model": model,
@@ -481,6 +522,7 @@ def _stream_chat_wrapped(
             conversation_id=conversation_id,
             tenant_id=tenant_id,
             owner_actor_id=owner_actor_id,
+            response_id=chunk_id if stream_mode == "workbench_final" else None,
         )
     finally:
         try:  # noqa: SIM105
@@ -503,6 +545,93 @@ def _stream_chat_wrapped(
                 pass
 
 
+def _stream_failure_content(workbench_agent: bool, kind: str, exc: BaseException) -> str:
+    from runtime.safety.approval.cancellation import OperationCancelled
+
+    if workbench_agent:
+        if isinstance(exc, OperationCancelled):
+            return "Echo 的任务已取消。"
+        if kind == "planning":
+            return "Echo 规划失败，任务尚未执行。"
+        return "Echo 没有完成本次回复。请查看 Echo 中该任务的执行记录。"
+    reason = str(exc).strip() or type(exc).__name__
+    if kind == "planning":
+        return (
+            f"Planning failed before execution: {reason}. "
+            "The stream closed cleanly; check the planner or model "
+            "configuration and retry."
+        )
+    return (
+        f"Runtime failed during execution: {reason}. "
+        "The stream closed cleanly; inspect the tool logs and retry."
+    )
+
+
+def _has_live_subscribe(journal: Any) -> bool:
+    # The base Journal.subscribe is a documented no-op that still
+    # returns an unsubscribe callable — hasattr() therefore says yes
+    # for EVERY journal, which used to switch off the polling
+    # fallback and silently drop all step frames unless the journal
+    # was wrapped in StreamingJournal. Only trust subscribe when the
+    # class actually overrides the base no-op.
+    subscribe = getattr(type(journal), "subscribe", None)
+    if subscribe is None:
+        return False
+    try:
+        from runtime.memory.journal.journal import Journal as _JournalBase
+    except ImportError:  # pragma: no cover — journal package always ships
+        return True
+    return subscribe is not _JournalBase.subscribe
+
+
+def _make_stream_frame(
+    cid: str,
+    created: int,
+    model: str,
+    workbench_agent: bool,
+    delta: dict[str, Any],
+    finish_reason: str | None = None,
+) -> str:
+    if workbench_agent and finish_reason == "failed":
+        # An explanatory failure answer is a completed message on the
+        # OpenAI wire. Echo's internal outcome is still settled as failed.
+        finish_reason = "stop"
+    chunk = {
+        "id": cid,
+        "object": "chat.completion.chunk",
+        "created": created,
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "delta": delta,
+                "finish_reason": finish_reason,
+            }
+        ],
+    }
+    return f"data: {json.dumps(chunk)}\n\n"
+
+
+def _poll_stream_journal_events(
+    journal: Any,
+    task_id: Any,
+    seen_event_ids: set[str],
+    enqueue_fn: Any,
+) -> None:
+    if not hasattr(journal, "read_by_task"):
+        return
+    try:
+        events = journal.read_by_task(task_id)
+    except (OSError, ValueError, TypeError):  # noqa: BLE001
+        return
+    for event in events:
+        event_id = str(getattr(event, "event_id", id(event)))
+        if event_id in seen_event_ids:
+            continue
+        seen_event_ids.add(event_id)
+        enqueue_fn(event)
+
+
 def _stream_chat(
     stack: Any,
     intent: ParsedIntent,
@@ -516,9 +645,8 @@ def _stream_chat(
     conversation_id: str | None = None,
     tenant_id: str | None = None,
     owner_actor_id: str | None = None,
+    response_id: str | None = None,
 ):
-    import json
-
     from runtime.platform.process.session import session_scope
     from runtime.safety.approval.cancellation import (
         CancellationSource,
@@ -533,7 +661,8 @@ def _stream_chat(
         settle_candidate_outcomes,
     )
 
-    cid = f"chatcmpl-{uuid4().hex[:16]}"
+    workbench_agent = stream_mode == "workbench_final"
+    cid = response_id or f"chatcmpl-{uuid4().hex[:16]}"
     created = int(time.time())
     turn_id = uuid4().hex
     turn_session = prepare_chat_turn(
@@ -555,33 +684,10 @@ def _stream_chat(
         settle_candidate_outcomes(turn_id, success)
 
     def _frame(delta: dict[str, Any], finish_reason: str | None = None) -> str:
-        chunk = {
-            "id": cid,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": model,
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": delta,
-                    "finish_reason": finish_reason,
-                }
-            ],
-        }
-        return f"data: {json.dumps(chunk)}\n\n"
+        return _make_stream_frame(cid, created, model, workbench_agent, delta, finish_reason)
 
     def _failure_content(kind: str, exc: BaseException) -> str:
-        reason = str(exc).strip() or type(exc).__name__
-        if kind == "planning":
-            return (
-                f"Planning failed before execution: {reason}. "
-                "The stream closed cleanly; check the planner or model "
-                "configuration and retry."
-            )
-        return (
-            f"Runtime failed during execution: {reason}. "
-            "The stream closed cleanly; inspect the tool logs and retry."
-        )
+        return _stream_failure_content(workbench_agent, kind, exc)
 
     yield _frame({"role": "assistant", "content": ""})
 
@@ -591,7 +697,7 @@ def _stream_chat(
         runtime_soul = _runtime_soul_for_agent(agent)
         if runtime_soul:
             plan_kwargs["soul"] = runtime_soul
-    if model and model not in ("echo-ai", "", None):
+    if not workbench_agent and model and model not in ("echo-ai", "", None):
         plan_kwargs["model"] = model
 
     try:
@@ -599,6 +705,8 @@ def _stream_chat(
             try:
                 graph = stack.planner.plan(intent, **plan_kwargs)
             except TypeError:
+                if workbench_agent:
+                    raise
                 graph = stack.planner.plan(intent)
     except OperationCancelled as e:
         _settle_once(None)
@@ -643,24 +751,8 @@ def _stream_chat(
     def _matches(event: Any) -> bool:
         return getattr(event, "task_id", None) == graph.task_id
 
-    def _has_live_subscribe(journal: Any) -> bool:
-        # The base Journal.subscribe is a documented no-op that still
-        # returns an unsubscribe callable — hasattr() therefore says yes
-        # for EVERY journal, which used to switch off the polling
-        # fallback and silently drop all step frames unless the journal
-        # was wrapped in StreamingJournal. Only trust subscribe when the
-        # class actually overrides the base no-op.
-        subscribe = getattr(type(journal), "subscribe", None)
-        if subscribe is None:
-            return False
-        try:
-            from runtime.memory.journal.journal import Journal as _JournalBase
-        except ImportError:  # pragma: no cover — journal package always ships
-            return True
-        return subscribe is not _JournalBase.subscribe
-
     unsubscribe = None
-    if _has_live_subscribe(stack.journal):
+    if not workbench_agent and _has_live_subscribe(stack.journal):
         unsubscribe = stack.journal.subscribe(
             lambda event: _enqueue_event(event) if _matches(event) else None,
         )
@@ -681,6 +773,22 @@ def _stream_chat(
                     arm_id=ArmId(arm_id_str),
                     actor=actor,
                 )
+                if workbench_agent:
+                    from .._openai_gateway_router_synthesize import synthesize_reply
+                    from .context_manager import _conversation_messages_payload
+
+                    stream_cancel.token.throw_if_cancelled()
+                    result_holder["answer"] = synthesize_reply(
+                        stack,
+                        goal=intent.normalized_goal,
+                        trajectory=traj,
+                        model="echo-ai",
+                        agent=agent,
+                        conversation_messages=_conversation_messages_payload(intent),
+                        user_context=intent.user_context,
+                        workbench_agent=True,
+                    )
+                    stream_cancel.token.throw_if_cancelled()
             result_holder["trajectory"] = traj
         except Exception as exc:  # noqa: BLE001
             result_holder["error"] = exc
@@ -697,20 +805,14 @@ def _stream_chat(
                         break
 
     def _poll_journal_events() -> None:
-        if unsubscribe is not None or not hasattr(stack.journal, "read_by_task"):
+        if workbench_agent or unsubscribe is not None:
             return
-        try:
-            events = stack.journal.read_by_task(graph.task_id)
-        except (OSError, ValueError, TypeError):  # noqa: BLE001
-            return
-        for event in events:
-            event_id = str(getattr(event, "event_id", id(event)))
-            if event_id in seen_event_ids:
-                continue
-            seen_event_ids.add(event_id)
-            _enqueue_event(event)
+        _poll_stream_journal_events(stack.journal, graph.task_id, seen_event_ids, _enqueue_event)
 
-    worker = threading.Thread(target=_worker, daemon=True)
+    if workbench_agent:
+        worker = threading.Thread(target=copy_context().run, args=(_worker,), daemon=True)
+    else:
+        worker = threading.Thread(target=_worker, daemon=True)
     worker.start()
 
     try:
@@ -750,6 +852,8 @@ def _stream_chat(
             traj = result_holder.get("trajectory")
             _settle_once(candidate_outcome_for_trajectory(traj))
             success = bool(getattr(getattr(traj, "outcome", None), "success", False))
+            if workbench_agent:
+                yield _frame({"content": result_holder["answer"]})
             yield _frame({}, "stop" if success else "failed")
         yield "data: [DONE]\n\n"
     finally:

@@ -1,15 +1,15 @@
 import {
-  BookOpen,
   Clapperboard,
   FilePlay,
   FolderOpen,
-  Puzzle,
+  Images,
   Search,
-  Volume2,
-  Wallpaper,
+  Smartphone,
+  Sparkles,
   LayoutGrid,
   Monitor,
   Settings,
+  Zap,
 } from "lucide-react";
 import {
   TV_TILE_ICONS,
@@ -21,16 +21,16 @@ import "./tile-art.css";
 const symbols: Record<TVTileIconKey, typeof Search | null> = {
   echo: null,
   library: Clapperboard,
-  knowledge: BookOpen,
+  photos: Images,
   apps: LayoutGrid,
   computer: Monitor,
   settings: Settings,
   search: Search,
   file: FilePlay,
-  wallpaper: Wallpaper,
-  device: Volume2,
+  remote: Smartphone,
+  scenes: Zap,
+  screensaver: Sparkles,
   sources: FolderOpen,
-  plugins: Puzzle,
 };
 
 /**

@@ -125,7 +125,7 @@ describe("SubscriptionSettingsPage", () => {
     expect(screen.queryByText("套餐暂时不可用")).toBeNull();
   });
 
-  it("only asks the no-sign-in compatibility layer for a subscription record", () => {
+  it("does not query removed legacy /api/account/subscription regardless of auth mode", () => {
     renderWithProviders(<SubscriptionSettingsPage />, { locale: "zh-CN" });
     expect(subscriptionMocks.subscriptionArgs.at(-1)).toEqual({
       enabled: false,
@@ -134,7 +134,7 @@ describe("SubscriptionSettingsPage", () => {
     subscriptionMocks.authEnabled = false;
     renderWithProviders(<SubscriptionSettingsPage />, { locale: "zh-CN" });
     expect(subscriptionMocks.subscriptionArgs.at(-1)).toEqual({
-      enabled: true,
+      enabled: false,
     });
   });
 });

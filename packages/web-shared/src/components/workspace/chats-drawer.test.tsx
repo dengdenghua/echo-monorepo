@@ -83,7 +83,7 @@ describe("ChatsDrawer", () => {
     });
 
     expect(screen.getByRole("button", { name: "积分中心" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "组织管理" }));
+    await user.click(screen.getByRole("button", { name: "组织" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
@@ -94,7 +94,6 @@ describe("ChatsDrawer", () => {
     setModuleAvailabilitySnapshot({
       community: true,
       intelligence: true,
-      evolution: true,
     });
 
     renderWithProviders(<ChatsDrawer open onOpenChange={onOpenChange} />, {
@@ -117,10 +116,6 @@ describe("ChatsDrawer", () => {
       "href",
       "/workspace/intelligence?surface=chat",
     );
-    expect(screen.getByRole("link", { name: "自进化" })).toHaveAttribute(
-      "href",
-      "/workspace/evolution?surface=chat",
-    );
     expect(screen.getByRole("link", { name: "资料库" })).toHaveAttribute(
       "href",
       "/workspace/storage?surface=company&library=docs",
@@ -138,7 +133,6 @@ describe("ChatsDrawer", () => {
       projects: true,
       design: false,
       narrative: false,
-      evolution: false,
       intelligence: false,
       community: false,
     });
@@ -151,7 +145,7 @@ describe("ChatsDrawer", () => {
       "href",
       "/workspace/projects",
     );
-    for (const name of ["设计画布", "叙事工坊", "自进化", "自动化", "广场"]) {
+    for (const name of ["设计画布", "叙事工坊", "自动化", "广场"]) {
       expect(screen.queryByRole("link", { name })).toBeNull();
     }
     expect(screen.getByRole("link", { name: "HUB" })).toBeInTheDocument();

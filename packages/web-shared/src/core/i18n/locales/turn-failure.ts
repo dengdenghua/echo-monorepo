@@ -20,6 +20,14 @@ export interface TurnFailureCopy {
   noModelTitle: string;
   /** The rest of the composer's first-run line, after ``noModelTitle``. */
   noModelHint: string;
+  quotaExhaustedTitle: string;
+  limit: {
+    quotaExhausted: string;
+    rateLimited: string;
+    resetTime: (value: string) => string;
+    timezoneUnknown: string;
+    noResetTime: string;
+  };
   toolCatalogTooLarge: string;
   /** Codex's account sign-in has expired or cannot be read. */
   codexSignIn: string;
@@ -30,6 +38,7 @@ export interface TurnFailureCopy {
     /** Tooltip on 连接 OpenCode: what the key unlocks. */
     connectOpencodeHint: string;
     addModel: string;
+    switchEngine: string;
   };
 }
 
@@ -43,6 +52,15 @@ const zhCN: TurnFailureCopy = {
   noModelTitle: "先连接一个模型",
   noModelHint:
     "OpenCode Zen 有免费模型（需要 API Key），也可以添加自己的模型。",
+  quotaExhaustedTitle: "引擎额度已耗尽",
+  limit: {
+    quotaExhausted:
+      "当前引擎账号的额度已耗尽。请切换到其他有额度的引擎，或等待额度恢复。",
+    rateLimited: "当前引擎暂时限制了请求频率，请稍后重试。",
+    resetTime: (value) => ` 服务端恢复时间：${value}`,
+    timezoneUnknown: "（服务端未注明时区）",
+    noResetTime: " 服务端未提供恢复时间。",
+  },
   toolCatalogTooLarge:
     "当前任务加载的工具过多，已超过执行接口上限。请减少启用的插件或工具后重试。",
   codexSignIn:
@@ -52,6 +70,7 @@ const zhCN: TurnFailureCopy = {
     connectOpencode: "连接 OpenCode",
     connectOpencodeHint: "免费模型，需连接 OpenCode Zen 并填入 API Key",
     addModel: "添加模型",
+    switchEngine: "切换引擎",
   },
 };
 
@@ -67,6 +86,15 @@ const enUS: TurnFailureCopy = {
   noModelTitle: "Connect a model first",
   noModelHint:
     "OpenCode Zen has free models (needs an API key), or add your own.",
+  quotaExhaustedTitle: "Engine quota exhausted",
+  limit: {
+    quotaExhausted:
+      "This engine account has exhausted its quota. Switch to another engine with available quota or wait for it to reset.",
+    rateLimited: "This engine is temporarily rate limited. Please retry later.",
+    resetTime: (value) => ` Provider reset time: ${value}`,
+    timezoneUnknown: " (provider did not specify a timezone)",
+    noResetTime: " The provider did not supply a reset time.",
+  },
   toolCatalogTooLarge:
     "This task loaded more tools than the execution API allows. Turn off some plugins or tools and try again.",
   codexSignIn:
@@ -76,6 +104,7 @@ const enUS: TurnFailureCopy = {
     connectOpencode: "Connect OpenCode",
     connectOpencodeHint: "Free models; needs an OpenCode Zen API key",
     addModel: "Add a model",
+    switchEngine: "Switch engine",
   },
 };
 
@@ -91,6 +120,16 @@ const jaJP: TurnFailureCopy = {
   noModelTitle: "まずモデルを接続してください",
   noModelHint:
     "OpenCode Zen には無料モデルがあります（API キーが必要）。独自のモデルも追加できます。",
+  quotaExhaustedTitle: "エンジンの利用枠に達しました",
+  limit: {
+    quotaExhausted:
+      "このエンジンアカウントの利用枠が上限に達しました。利用可能な別のエンジンに切り替えるか、回復をお待ちください。",
+    rateLimited:
+      "このエンジンは一時的にリクエスト制限中です。しばらくしてから再試行してください。",
+    resetTime: (value) => ` リセット時刻：${value}`,
+    timezoneUnknown: "（タイムゾーン未指定）",
+    noResetTime: " リセット時刻は提供されていません。",
+  },
   toolCatalogTooLarge:
     "このタスクで読み込んだツールが実行 API の上限を超えています。プラグインやツールを減らしてもう一度お試しください。",
   codexSignIn:
@@ -100,6 +139,7 @@ const jaJP: TurnFailureCopy = {
     connectOpencode: "OpenCode を接続",
     connectOpencodeHint: "無料モデル。OpenCode Zen の API キーが必要です",
     addModel: "モデルを追加",
+    switchEngine: "エンジンを切り替え",
   },
 };
 
@@ -115,6 +155,16 @@ const koKR: TurnFailureCopy = {
   noModelTitle: "먼저 모델을 연결하세요",
   noModelHint:
     "OpenCode Zen에는 무료 모델이 있습니다(API 키 필요). 직접 모델을 추가할 수도 있습니다.",
+  quotaExhaustedTitle: "엔진 할당량이 소진되었습니다",
+  limit: {
+    quotaExhausted:
+      "이 엔진 계정의 할당량이 모두 소진되었습니다. 할당량이 남은 다른 엔진으로 전환하거나 초기화될 때까지 기다리세요.",
+    rateLimited:
+      "이 엔진의 요청 속도가 일시적으로 제한되었습니다. 잠시 후 다시 시도하세요.",
+    resetTime: (value) => ` 초기화 시각: ${value}`,
+    timezoneUnknown: " (시간대 정보 없음)",
+    noResetTime: " 제공업체에서 초기화 시각을 알리지 않았습니다.",
+  },
   toolCatalogTooLarge:
     "이 작업이 불러온 도구가 실행 API 한도를 넘었습니다. 플러그인이나 도구를 줄인 뒤 다시 시도하세요.",
   codexSignIn:
@@ -124,6 +174,7 @@ const koKR: TurnFailureCopy = {
     connectOpencode: "OpenCode 연결",
     connectOpencodeHint: "무료 모델, OpenCode Zen API 키 필요",
     addModel: "모델 추가",
+    switchEngine: "엔진 전환",
   },
 };
 

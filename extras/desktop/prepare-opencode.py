@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK = ROOT / "frontend/electron/opencode-runtime-lock.json"
+_MONOREPO_LOCK = ROOT / "packages/electron-shared/opencode-runtime-lock.json"
+LOCK = _MONOREPO_LOCK if _MONOREPO_LOCK.is_file() else ROOT / "frontend/electron/opencode-runtime-lock.json"
 OUTPUT = ROOT / "extras/desktop/build/opencode"
 MAX_ARCHIVE_BYTES = 300 * 1024 * 1024
 MAX_EXECUTABLE_BYTES = 400 * 1024 * 1024

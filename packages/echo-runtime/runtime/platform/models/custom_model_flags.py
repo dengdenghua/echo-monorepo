@@ -160,14 +160,23 @@ def custom_model_default_reasoning_effort(model: str) -> str | None:
     return None
 
 
+def _is_multi_model_entry(entry: dict[str, Any]) -> bool:
+    if entry.get("managed_by_plugin"):
+        return True
+    raw_models = entry.get("models")
+    if isinstance(raw_models, list):
+        variants = [str(m).strip() for m in raw_models if str(m or "").strip()]
+        return len(variants) > 1
+    return False
+
+
 def model_context_window(model: str) -> int | None:
     """Return the input window for a custom model.
 
-    An operator's ``context_window`` wins. When the entry does not declare one
-    (or declares something out of range), fall back to the bundled models.dev
-    snapshot instead of a flat 256k guess: a relay's ``deepseek-v4-flash``
-    really has a 1M window, and guessing 128k-256k made context budgeting
-    truncate work that would have fit.
+    For single-model entries an operator's ``context_window`` wins immediately.
+    For multi-model relay entries (e.g. ``opencode-zen``, ``deepseek``), resolve
+    per-variant capability from models.dev / family heuristics first so a
+    provider-level fallback never crushes 1M / 400K / 200K models to 128K/64K.
     """
 
     data = read_custom_models()
@@ -181,15 +190,30 @@ def model_context_window(model: str) -> int | None:
         return 1_000_000
     capability_model = selection.model if selection is not None else model
     raw_context_window = entry.get("context_window")
-    if raw_context_window is None:
-        return _upstream_context_window(capability_model)
-    try:
-        value = int(raw_context_window)
-    except (TypeError, ValueError):
-        return _upstream_context_window(capability_model)
-    if 8_192 <= value <= 2_000_000:
-        return value
-    return _upstream_context_window(capability_model) or 256_000
+    explicit: int | None = None
+    if raw_context_window is not None:
+        try:
+            parsed = int(raw_context_window)
+            if 8_192 <= parsed <= 2_000_000:
+                explicit = parsed
+        except (TypeError, ValueError):
+            explicit = None
+
+    if explicit is not None and not _is_multi_model_entry(entry):
+        return explicit
+
+    upstream = _upstream_context_window(capability_model)
+    if upstream is not None:
+        return upstream
+
+    from runtime.memory.threads.compaction import heuristic_model_context_window
+
+    inferred = heuristic_model_context_window(capability_model)
+    if inferred is not None:
+        return inferred
+    if explicit is not None:
+        return explicit
+    return 256_000 if raw_context_window is not None else None
 
 
 def _upstream_context_window(model: str) -> int | None:

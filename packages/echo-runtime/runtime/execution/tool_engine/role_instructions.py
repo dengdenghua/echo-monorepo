@@ -8,10 +8,13 @@ browser or model out of the trusted skill-instruction resolver.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 _MAX_DEVELOPER_INSTRUCTIONS = 160_000
 _MAX_EXPLICIT_SKILLS = 8
@@ -207,6 +210,17 @@ def compose_role_instructions(
         value = _bounded(metadata.get(key), limit=limit)
         if value:
             sections.append(f"<{label}>\n{value}\n</{label}>")
+
+    wp = str(metadata.get("workspace_path") or "").strip()
+    if wp:
+        try:
+            from runtime.core.cerebrum._react_context_project import _load_project_rules
+
+            project_rules = _bounded(_load_project_rules(wp), limit=8_192)
+            if project_rules:
+                sections.append(f"<project-rules>\n{project_rules}\n</project-rules>")
+        except (ImportError, OSError, TypeError, ValueError):
+            _log.debug("project rules lookup skipped for %r", wp, exc_info=True)
 
     if registry is not None:
         if {"show_ui", "show_visual"}.intersection(registry.all_names()):

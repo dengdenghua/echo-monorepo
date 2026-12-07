@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { WINDOW_TILE_EVENT } from "./app-window";
 import { MissionControl } from "./mission-control";
 
 describe("MissionControl Component", () => {
@@ -138,5 +139,38 @@ describe("MissionControl Component", () => {
 
     expect(screen.getByTestId("mission-control-empty")).toBeInTheDocument();
     expect(screen.getByText("当前没有打开的窗口")).toBeInTheDocument();
+  });
+
+  it("supports arrow-key navigation, digit hotkeys, and card split-tiling", () => {
+    const selectMock = vi.fn();
+    const tiledEvents: unknown[] = [];
+    const handler = (e: Event) =>
+      tiledEvents.push((e as CustomEvent).detail);
+    window.addEventListener(WINDOW_TILE_EVENT, handler);
+    try {
+      render(
+        <MissionControl
+          open={true}
+          windows={mockWindows}
+          activeWindowId="win-1"
+          onSelectWindow={selectMock}
+          onCloseWindow={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(selectMock).toHaveBeenLastCalledWith("win-2");
+
+      fireEvent.keyDown(window, { key: "3" });
+      expect(selectMock).toHaveBeenLastCalledWith("win-3");
+
+      fireEvent.click(screen.getByTestId("btn-tile-left-win-1"));
+      expect(tiledEvents).toEqual([{ windowId: "win-1", mode: "left" }]);
+      expect(selectMock).toHaveBeenLastCalledWith("win-1");
+    } finally {
+      window.removeEventListener(WINDOW_TILE_EVENT, handler);
+    }
   });
 });

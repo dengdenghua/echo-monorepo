@@ -144,15 +144,21 @@ def exchange_code(
     return _post_form(token_url, data)
 
 
-def refresh_access(*, token_url: str, refresh_token: str, client_id: str) -> dict[str, Any]:
-    return _post_form(
-        token_url,
-        {
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-            "client_id": client_id,
-        },
-    )
+def refresh_access(
+    *,
+    token_url: str,
+    refresh_token: str,
+    client_id: str,
+    client_secret: str | None = None,
+) -> dict[str, Any]:
+    form: dict[str, str] = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": client_id,
+    }
+    if client_secret:
+        form["client_secret"] = client_secret
+    return _post_form(token_url, form)
 
 
 # ── Store ────────────────────────────────────────────────
@@ -177,6 +183,7 @@ class _Tokens:
     expires_at: float = 0.0
     token_url: str = ""
     client_id: str = ""
+    client_secret: str = ""
 
 
 def _store_path(tenant_id: str | None = None) -> Path:
@@ -250,6 +257,7 @@ class MCPOAuthStore:
         self._tokens: dict[str, _Tokens] = {}
         self._clients: dict[str, str] = {}  # issuer → registered client_id (DCR)
         self._app_clients: dict[str, dict[str, str]] = {}  # provider → {client_id, client_secret}
+        self._refresh_failed_until: dict[str, float] = {}
         self._load()
 
     def _load(self) -> None:
@@ -288,6 +296,7 @@ class MCPOAuthStore:
                     expires_at=float(tok.get("expires_at", 0.0)),
                     token_url=str(tok.get("token_url", "")),
                     client_id=str(tok.get("client_id", "")),
+                    client_secret=str(tok.get("client_secret", "")),
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -329,6 +338,7 @@ class MCPOAuthStore:
                     "expires_at": t.expires_at,
                     "token_url": t.token_url,
                     "client_id": t.client_id,
+                    "client_secret": t.client_secret,
                 }
                 for s, t in self._tokens.items()
             },
@@ -412,52 +422,85 @@ class MCPOAuthStore:
         *,
         token_url: str,
         client_id: str,
+        client_secret: str = "",
     ) -> None:
+        err = token_response.get("error")
+        if err:
+            desc = str(token_response.get("error_description") or err)
+            raise ValueError(f"OAuth token error: {desc}")
+        access_token = str(token_response.get("access_token") or "").strip()
+        if not access_token:
+            raise ValueError("OAuth token response missing access_token")
         with self._lock:
             prior = self._tokens.get(server)
             refresh = str(
                 token_response.get("refresh_token") or (prior.refresh_token if prior else "")
             )
+            secret = client_secret or (prior.client_secret if prior else "")
             self._tokens[server] = _Tokens(
-                access_token=str(token_response.get("access_token", "")),
+                access_token=access_token,
                 refresh_token=refresh,
                 expires_at=time.time() + float(token_response.get("expires_in", 3600)),
                 token_url=token_url,
                 client_id=client_id,
+                client_secret=secret,
             )
+            self._refresh_failed_until.pop(server, None)
             self._save()
 
-    def bearer(self, server: str) -> str | None:
+    def bearer(self, server: str, *, force_refresh: bool = False) -> str | None:
+        now = time.time()
         with self._lock:
             tok = self._tokens.get(server)
             if tok is None or not tok.access_token:
                 return None
-            stale = (
-                tok.expires_at
-                and tok.expires_at - time.time() < _REFRESH_SKEW
-                and tok.refresh_token
-                and tok.token_url
+            stale = bool(tok.expires_at and tok.expires_at - now < _REFRESH_SKEW)
+            can_refresh = bool((stale or force_refresh) and tok.refresh_token and tok.token_url)
+            if not can_refresh:
+                return tok.access_token
+            if not force_refresh and now < self._refresh_failed_until.get(server, 0.0):
+                return tok.access_token
+            token_url, refresh_token = tok.token_url, tok.refresh_token
+            client_id, client_secret = tok.client_id, tok.client_secret
+            fallback = tok.access_token
+        try:
+            resp = refresh_access(
+                token_url=token_url,
+                refresh_token=refresh_token,
+                client_id=client_id,
+                client_secret=client_secret or None,
             )
-            if stale:
-                try:
-                    resp = refresh_access(
-                        token_url=tok.token_url,
-                        refresh_token=tok.refresh_token,
-                        client_id=tok.client_id,
-                    )
-                except Exception:  # noqa: BLE001 — fall back to existing token on refresh failure
-                    return tok.access_token
-                self.save_tokens(server, resp, token_url=tok.token_url, client_id=tok.client_id)
-                tok = self._tokens.get(server)
-            return tok.access_token if tok else None
-
-    def get_client(self, issuer: str) -> str | None:
+            self.save_tokens(
+                server,
+                resp,
+                token_url=token_url,
+                client_id=client_id,
+                client_secret=client_secret,
+            )
+        except Exception:  # noqa: BLE001 — fall back to existing token on refresh failure
+            with self._lock:
+                self._refresh_failed_until[server] = time.time() + 30.0
+            return fallback
         with self._lock:
-            return self._clients.get(issuer)
+            refreshed = self._tokens.get(server)
+            return refreshed.access_token if refreshed else fallback
 
-    def save_client(self, issuer: str, client_id: str) -> None:
+    def get_client(self, issuer: str, redirect_uri: str = "") -> str | None:
         with self._lock:
-            self._clients[issuer] = client_id
+            if redirect_uri:
+                return self._clients.get(f"{issuer}|{redirect_uri}") or self._clients.get(issuer)
+            if issuer in self._clients:
+                return self._clients[issuer]
+            prefix = f"{issuer}|"
+            for key, cid in self._clients.items():
+                if key.startswith(prefix):
+                    return cid
+            return None
+
+    def save_client(self, issuer: str, client_id: str, redirect_uri: str = "") -> None:
+        key = f"{issuer}|{redirect_uri}" if redirect_uri else issuer
+        with self._lock:
+            self._clients[key] = client_id
             self._save()
 
     # ── 服务商 OAuth App 凭据(BYO OAuth:用户自己注册的 client_id/secret)─
@@ -493,6 +536,7 @@ class MCPOAuthStore:
 
     def forget(self, server: str) -> bool:
         with self._lock:
+            self._refresh_failed_until.pop(server, None)
             if server not in self._tokens:
                 return False
             del self._tokens[server]
@@ -503,19 +547,36 @@ class MCPOAuthStore:
 # ── Module singleton ─────────────────────────────────────
 
 _GLOBAL_STORES: dict[str, MCPOAuthStore] = {}
+_STORES_BY_PATH: dict[Path, MCPOAuthStore] = {}
 _GLOBAL_LOCK = threading.Lock()
+
+
+def _canonical_store_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return Path(os.path.abspath(str(path)))
 
 
 def get_oauth_store(tenant_id: str | None = None) -> MCPOAuthStore:
     """Return the OAuth store for one tenant; no arg is the legacy store."""
     key = str(tenant_id).strip() if tenant_id else "__legacy__"
-    if key not in _GLOBAL_STORES:
-        with _GLOBAL_LOCK:
-            if key not in _GLOBAL_STORES:
-                _GLOBAL_STORES[key] = MCPOAuthStore(
-                    tenant_id=None if key == "__legacy__" else key,
-                )
-    return _GLOBAL_STORES[key]
+    with _GLOBAL_LOCK:
+        existing = _GLOBAL_STORES.get(key)
+        if existing is not None:
+            return existing
+        norm_tenant = None if key == "__legacy__" else key
+        path = _canonical_store_path(_store_path(norm_tenant))
+        by_path = _STORES_BY_PATH.get(path)
+        if by_path is not None:
+            if by_path.tenant_id is None and norm_tenant is not None:
+                by_path.tenant_id = norm_tenant
+            _GLOBAL_STORES[key] = by_path
+            return by_path
+        store = MCPOAuthStore(path=path, tenant_id=norm_tenant)
+        _GLOBAL_STORES[key] = store
+        _STORES_BY_PATH[path] = store
+        return store
 
 
 def get_oauth_store_for_state(state: str) -> MCPOAuthStore:
@@ -534,18 +595,29 @@ def get_oauth_store_for_state(state: str) -> MCPOAuthStore:
         return get_oauth_store()
     home = os.environ.get("ECHO_HOME")
     base = Path(home) if home else (Path.home() / ".echo")
-    path = base / "tenants" / prefix / "mcp_oauth.json"
-    return MCPOAuthStore(path=path, create_parent=False)
+    path = _canonical_store_path(base / "tenants" / prefix / "mcp_oauth.json")
+    with _GLOBAL_LOCK:
+        existing = _STORES_BY_PATH.get(path)
+        if existing is not None:
+            return existing
+        store = MCPOAuthStore(path=path, create_parent=False)
+        _STORES_BY_PATH[path] = store
+        return store
 
 
-def bearer_for_server(name: str, tenant_id: str | None = None) -> str | None:
+def bearer_for_server(
+    name: str,
+    tenant_id: str | None = None,
+    *,
+    force_refresh: bool = False,
+) -> str | None:
     """Valid access token for ``name`` (refreshing if needed), or ``None``.
 
     Never raises — the MCP transport calls this on every connect and must
     degrade to no-auth when there's no token / the store is unavailable.
     """
     try:
-        return get_oauth_store(tenant_id).bearer(name)
+        return get_oauth_store(tenant_id).bearer(name, force_refresh=force_refresh)
     except Exception:  # noqa: BLE001
         return None
 
@@ -553,6 +625,7 @@ def bearer_for_server(name: str, tenant_id: str | None = None) -> str | None:
 def reset_oauth_store_for_tests() -> None:
     with _GLOBAL_LOCK:
         _GLOBAL_STORES.clear()
+        _STORES_BY_PATH.clear()
 
 
 __all__ = [

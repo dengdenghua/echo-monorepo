@@ -31,6 +31,57 @@ def _plugin_hub_roots() -> tuple[Path, Path]:
     )
 
 
+def _wire_computer_vision(state: Any, stack: Any) -> None:
+    """Bind the configured ModelRouter as default vision planner for computer_use_loop."""
+    automation_rt = getattr(getattr(state, "registry", None), "automation_runtime", None)
+    if automation_rt is None or getattr(automation_rt, "vision_planner", None) is not None:
+        return
+    router = getattr(stack, "router", None) or getattr(
+        getattr(stack, "planner", None), "router", None
+    )
+    if router is None:
+        return
+    from runtime.execution.suckers.computer_som import build_uia_grounding_prompt
+    from runtime.execution.suckers.computer_use_loop import ModelRouterVisionPlanner
+    from runtime.platform.plugins.automation import configure_computer_vision
+
+    planner = ModelRouterVisionPlanner(
+        router=router,
+        grounding=lambda: build_uia_grounding_prompt()[0],
+    )
+    configure_computer_vision(state.registry, planner, journal=getattr(state, "journal", None))
+
+
+def _mount_automations_router(app: Any, ctx: AppContext) -> None:
+    """Mount Codex-style Agent Automations API and scheduler lifecycle."""
+
+    from runtime.sensing.gateway.automations_router import create_automations_router
+    from runtime.sensing.gateway.automations_runner import AutomationExecutor
+    from runtime.sensing.gateway.automations_store import AutomationsStore
+
+    store = AutomationsStore()
+    executor = AutomationExecutor(
+        store,
+        lambda: ctx.realtime_runtime,
+        allow_local_workspace_access=ctx.allow_local_workspace_access,
+    )
+    app.include_router(
+        create_automations_router(
+            store=store,
+            executor=executor,
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
+    app.state.automations_store = store
+    app.state.automations_executor = executor
+    app.router.add_event_handler("startup", executor.start)
+    app.router.add_event_handler("shutdown", executor.stop)
+
+
 def _load_startup_plugins(hub: Any) -> list[str]:
     """Settle on-demand plugin state after an upgrade, then load startup plugins.
 
@@ -432,25 +483,15 @@ def mount_routers_b(
         if stack is not None:
             from runtime.memory.threads.compaction import (
                 CompactionPolicy,
-                compaction_trigger_tokens,
+                compaction_thresholds_for_model,
             )
 
-            # Compaction kicks in once a thread accrues ~24 turns OR an
-            # estimated volume at ~90% of the active model's advertised
-            # context window — whichever first; we summarise down to the
-            # last 12. The trigger is derived from ``planner.model``
-            # (operator window config → models.dev snapshot → name
-            # heuristics → 256k convention for unresolvable ids like
-            # ``auto``), so a 1M-window relay compacts ~8x later than a
-            # 128k one instead of sharing a flat guess. The token path
-            # catches few-turns-huge-content threads (a couple of 20k-
-            # token tool dumps would otherwise blow a 128k window well
-            # before turn 24).
             _summary_router, _chat_model = native_model_services(stack)
+            _thresholds = compaction_thresholds_for_model(_chat_model)
             _compaction_policy = CompactionPolicy(
-                trigger_at=24,
-                keep_recent=12,
-                trigger_tokens=compaction_trigger_tokens(_chat_model),
+                trigger_at=_thresholds.trigger_at,
+                keep_recent=_thresholds.keep_recent,
+                trigger_tokens=_thresholds.trigger_tokens,
                 max_summary_chars=4_000,
             )
             _project_os_hooks: dict[str, Any] = {}
@@ -598,7 +639,7 @@ def mount_routers_b(
                 )
 
         app.router.add_event_handler("shutdown", _drain_realtime_runtime)
-
+        _mount_automations_router(app, ctx)
         # Static permission policy ("always trust" rules) shares the
         # same JSON file as the realtime gateway uses for filtering, so
         # mount the management router right alongside it.
@@ -619,28 +660,6 @@ def mount_routers_b(
         logging.getLogger(__name__).warning(
             "realtime gateway failed to mount: %s",
             _rt_exc,
-        )
-
-    # ─── Evolution API · fitness / drift / ledger / canary ──────
-    try:
-        from runtime.sensing.gateway.evolution_router import create_evolution_router
-
-        app.include_router(
-            create_evolution_router(
-                stack=stack,
-                agent_registry=ctx.agent_registry,
-                project_root=ctx.project_root,
-                identity_store=ctx.identity_store,
-                require_auth=ctx.require_auth,
-                jwt_secret=ctx.jwt_secret,
-                jwt_issuer=ctx.jwt_issuer,
-                jwt_audience=ctx.jwt_audience,
-            )
-        )
-    except Exception as _evo_exc:
-        logging.getLogger(__name__).warning(
-            "evolution router failed to mount: %s",
-            _evo_exc,
         )
 
     # Codex-compatible plugin catalog. Keep it before the broad stub router
@@ -713,13 +732,13 @@ def mount_routers_b(
         if stack is not None:
             stack.plugin_hub = _hub
         _loaded = _load_startup_plugins(_hub)
+        _wire_computer_vision(state, stack)
         if _loaded:
             logging.getLogger(__name__).info(
                 "PluginHub loaded %d startup plugins: %s",
                 len(_loaded),
                 _loaded,
             )
-
         app.include_router(
             create_plugin_hub_router(
                 hub=_hub,
@@ -738,6 +757,12 @@ def mount_routers_b(
             _hub_exc,
         )
 
+    _mount_extension_surfaces(app, state, ctx, stack)
+
+
+
+def _mount_extension_surfaces(app: Any, state: Any, ctx: Any, stack: Any) -> None:
+    """Mount workbench package, design studio, A2A, and Anthropic compat routers."""
     # Installed workbench UI packages are independent, versioned assets. The
     # host frontend keeps only the loader; an uninstalled package has no entry
     # file to execute and a broken package fails within its own surface.
@@ -817,30 +842,6 @@ def mount_routers_b(
             _a2a_exc,
         )
 
-    from runtime.sensing.gateway.teach_repeat_router import create_teach_repeat_router
-
-    # Wire the live journal + skill registry so REC stop forges a reusable
-    # skill from the conversation's trajectory (active single-demo forge).
-    _tr_registry = None
-    if stack is not None:
-        _tr_registry = getattr(getattr(stack, "executor", None), "registry", None)
-    _tr_registry = _tr_registry or getattr(state, "registry", None)
-    from runtime.platform.capabilities.capability_registry import CapabilityRegistry
-
-    app.include_router(
-        create_teach_repeat_router(
-            journal=getattr(state, "journal", None),
-            registry=_tr_registry,
-            auto_persist_dir=app_paths().data_dir / "forged_skills",
-            capability_registry=CapabilityRegistry(),
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
-
     # ─── Anthropic Managed Agents compat layer ──────────────
     # Exposes /v1/sessions REST + SSE so the official ``anthropic``
     # SDK (``client.beta.sessions.*``) can connect to echo-ai
@@ -915,20 +916,10 @@ def mount_routers_b(
             _cont_exc,
         )
 
-    # ─── DeepSeek Harness (dsh) & Event-Sourced Trajectories ───────
+    # ─── Event-Sourced Trajectories & Unified Ecosystem Sync ───────
     try:
-        from runtime.execution.dsh_backend import create_dsh_router
         from runtime.execution.trajectory import create_trajectory_router
 
-        app.include_router(
-            create_dsh_router(
-                identity_store=ctx.identity_store,
-                require_auth=ctx.require_auth,
-                jwt_secret=ctx.jwt_secret,
-                jwt_issuer=ctx.jwt_issuer,
-                jwt_audience=ctx.jwt_audience,
-            )
-        )
         app.include_router(
             create_trajectory_router(
                 identity_store=ctx.identity_store,
@@ -938,13 +929,12 @@ def mount_routers_b(
                 jwt_audience=ctx.jwt_audience,
             )
         )
-    except Exception as _dsh_exc:  # noqa: BLE001
+    except Exception as _traj_exc:  # noqa: BLE001
         logging.getLogger(__name__).warning(
-            "dsh/trajectory routers failed to mount: %s",
-            _dsh_exc,
+            "trajectory router failed to mount: %s",
+            _traj_exc,
         )
 
-    # ─── Unified Cross-Platform Engine & Role Sync Catalog ─────────
     try:
         from runtime.execution.sync_catalog import create_ecosystem_sync_router
 
@@ -963,18 +953,3 @@ def mount_routers_b(
             "ecosystem sync router failed to mount: %s",
             _sync_exc,
         )
-
-    # Broad compatibility stubs must always be registered last. FastAPI uses
-    # first-match route ordering; placing these catch-alls earlier shadowed
-    # real A2A / Teach & Repeat / extension routes and bypassed their auth
-    # dependencies with a misleading 404.
-    from runtime.sensing.gateway.stub_router import create_stub_router
-
-    app.include_router(
-        create_stub_router(
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )

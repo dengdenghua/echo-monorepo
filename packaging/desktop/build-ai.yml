@@ -1,0 +1,19 @@
+# Echo AI desktop packaging overrides (electron-builder).
+# Distinct appId/productName/artifactName prevent release asset collisions when
+# Echo AI and Echo OS ship together from echo-monorepo.
+
+extends: ./build.yml
+
+appId: ai.echo.web
+productName: Echo AI
+copyright: EchoAI
+
+mac:
+  artifactName: "Echo-AI-Setup-macOS-${version}-${env.GITHUB_SHA}-${arch}.${ext}"
+
+win:
+  artifactName: "Echo-AI-Setup-${version}-${env.GITHUB_SHA}.${ext}"
+
+linux:
+  executableName: echo-ai
+  artifactName: "Echo-AI-Setup-Linux-${version}-${env.GITHUB_SHA}.${ext}"

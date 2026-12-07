@@ -96,7 +96,7 @@ describe("enabled modules", () => {
     }
   });
 
-  it("keeps the removed trading module out of all personas", () => {
+  it("keeps the retired paper-trading workbench removed from catalog", () => {
     expect(enabledModuleIds("market_researcher")).not.toContain("paper.trading");
     expect(enabledModuleIds("general")).not.toContain("paper.trading");
     expect(enabledModuleIds("coder")).not.toContain("paper.trading");
@@ -163,5 +163,24 @@ describe("enabled modules", () => {
     setModuleAvailabilitySnapshot({ narrative: false });
 
     expect(enabledModuleIds("writer")).not.toContain("narrative");
+  });
+
+  it("hides long-tail modules by default per persona while preserving deep links and re-enabling", () => {
+    const generalIds = enabledModuleIds("general");
+    expect(generalIds).toContain("hr");
+    expect(generalIds).toContain("assistant");
+    expect(generalIds).toContain("knowledge");
+    expect(generalIds).toContain("library.docs");
+    expect(generalIds).not.toContain("design");
+    expect(generalIds).not.toContain("library.videos");
+
+    // Zero / aoi re-exposes media creation libraries via defaultVisibleModuleIds.
+    expect(enabledModuleIds("aoi")).toContain("library.videos");
+
+    // Deep-link guard (no agentId) keeps preset-hidden routes reachable, and
+    // users can re-enable any module in the persona's sidebar editor.
+    expect(userEnabledModuleIds()).toContain("design");
+    setModuleEnabled("design", true, "general");
+    expect(enabledModuleIds("general")).toContain("design");
   });
 });

@@ -1001,16 +1001,16 @@ describe("ECHO Hub panel", () => {
 
     render(<HubPanel open onClose={vi.fn()} />);
 
-    await user.click(await screen.findByRole("button", { name: "已安装 4" }));
+    await user.click(await screen.findByRole("button", { name: "已安装 6" }));
     expect(screen.getByText("演示应用")).toBeInTheDocument();
     expect(screen.getByText("待更新应用")).toBeInTheDocument();
     expect(screen.queryByText("智能相册")).not.toBeInTheDocument();
-    expect(screen.getByText(/4\/5 个应用/)).toBeInTheDocument();
+    expect(screen.getByText(/6\/7 个应用/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "可更新 1" }));
     expect(screen.getByText("待更新应用")).toBeInTheDocument();
     expect(screen.queryByText("演示应用")).not.toBeInTheDocument();
-    expect(screen.getByText(/1\/5 个应用/)).toBeInTheDocument();
+    expect(screen.getByText(/1\/7 个应用/)).toBeInTheDocument();
   });
 
   it("reviews a deterministic plan, requires password approval, then applies it", async () => {

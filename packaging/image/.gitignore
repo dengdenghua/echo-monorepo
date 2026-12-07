@@ -4,3 +4,5 @@ mkosi.local.conf
 mkosi.output/
 mkosi.agent-runtime/
 .mkosi.agent-runtime.*/
+mkosi.echo-shell-runtime/
+.mkosi.echo-shell-runtime.*/

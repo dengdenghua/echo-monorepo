@@ -33,7 +33,7 @@ from ._tool_bridge_native import (
 # Live text streaming in the native loop holds back this many chars of the
 # unterminated round text so a tool-call envelope split across chunks can
 # never half-leak (must exceed the longest guarded marker).
-_NATIVE_TEXT_STREAM_TAIL_MARGIN = 48
+_NATIVE_TEXT_STREAM_TAIL_MARGIN = 20
 # Markers that mean "this round's text is (or contains) a serialized tool
 # call, not user-visible answer prose" — detected case-insensitively.
 # Aligned with what ``_recover_named_xml_tool_calls`` / the ReAct-side

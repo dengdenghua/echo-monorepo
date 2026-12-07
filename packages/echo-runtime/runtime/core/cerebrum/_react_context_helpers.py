@@ -166,6 +166,21 @@ def _compress_context(
     if total <= max_tokens:
         return messages
 
+    from runtime.core.cerebrum._react_micro_compaction import micro_compact_messages
+
+    micro_messages, micro_saved_chars = micro_compact_messages(messages, protect_tail=8)
+    if micro_saved_chars > 0:
+        messages = micro_messages
+        total = _estimate_messages_tokens(messages)
+        _logger.info(
+            "context micro-compacted (L1/L2): saved ~%d chars → %d tokens (budget=%d)",
+            micro_saved_chars,
+            total,
+            max_tokens,
+        )
+        if total <= max_tokens:
+            return messages
+
     keep_head = 0
     for j, m in enumerate(messages):
         if getattr(m, "role", "") == "system":

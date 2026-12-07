@@ -6,7 +6,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Loader2Icon, PackageIcon } from "lucide-react";
+import { Loader2Icon, PackageIcon, PanelLeftIcon } from "lucide-react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import {
   Dialog,
   DialogContent,
@@ -16,8 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { FileReferenceChip } from "@/components/ui/file-reference-chip";
 import { useOptionalArtifacts } from "@/components/workspace/artifacts/context";
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { failureDetail, untypedApi } from "@/core/api/request";
 import {
   FileReferenceScope,
   resolveFileReference,
@@ -32,13 +32,89 @@ import {
 } from "@/core/artifacts/open-artifact";
 import { artifactDisplayPath } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
-import { linkedFileReferenceCopy } from "@/core/i18n/locales/linked-file-reference";
+import { desktopDockCopy } from "@/core/i18n/locales/desktop-dock";
+import {
+  fileReferencePreviewCopy,
+  linkedFileReferenceCopy,
+} from "@/core/i18n/locales/linked-file-reference";
 import { quoteIntoTask } from "@/core/threads/task-interaction";
+import {
+  extractFileName,
+  workspaceFileTabRoute,
+} from "@/core/workspace/desktop-tabs";
 import { MediaReference } from "./media-reference";
 import { fileReferenceParams } from "@/core/navigation/conversation-file";
 import { fileReadError } from "@/core/i18n/locales/conversation-files";
 import { isRecord } from "@/core/utils/guards";
 import { filePreviewRef } from "@/core/artifacts/file-preview-ref";
+
+function OpenInDockReferenceRouterButton({
+  route,
+  label,
+  onOpened,
+}: {
+  route: string;
+  label: string;
+  onOpened?: () => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-2 justify-self-start rounded-md border px-3 py-2 text-sm hover:bg-muted"
+      onClick={() => {
+        onOpened?.();
+        void navigate(route);
+      }}
+    >
+      <PanelLeftIcon className="size-4" aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function OpenInDockReferenceButton({
+  path,
+  threadId,
+  onOpened,
+}: {
+  path: string;
+  threadId?: string;
+  onOpened?: () => void;
+}) {
+  const { locale } = useI18n();
+  const inRouter = useInRouterContext();
+  const label = desktopDockCopy(locale).openInDockTab;
+  const route = workspaceFileTabRoute({
+    path,
+    title: extractFileName(path),
+    threadId,
+  });
+
+  if (inRouter) {
+    return (
+      <OpenInDockReferenceRouterButton
+        route={route}
+        label={label}
+        onOpened={onOpened}
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-2 justify-self-start rounded-md border px-3 py-2 text-sm hover:bg-muted"
+      onClick={() => {
+        onOpened?.();
+        window.location.hash = `#${route}`;
+      }}
+    >
+      <PanelLeftIcon className="size-4" aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
 
 function FilePreviewSurface({
   embedded,
@@ -112,7 +188,7 @@ export function LinkedFileReference({
 }) {
   const scope = useContext(FileReferenceScope);
   const { locale } = useI18n();
-  const zh = locale === "zh-CN";
+  const previewCopy = fileReferencePreviewCopy(locale);
   const [open, setOpen] = useState(embedded);
   const [content, setContent] = useState<string>();
   const [error, setError] = useState<string>();
@@ -174,18 +250,17 @@ export function LinkedFileReference({
       chosenPath ? undefined : path,
     );
     if (!binary) params.set("max_lines", "5000");
-    void fetch(
-      `${getBackendBaseURL()}/api/fs/${binary ? "preview" : "read"}?${params}`,
-      { headers: authHeaders(), signal: controller.signal },
-    )
-      .then(async (res) => {
-        if (!res.ok && !controller.signal.aborted) setFailedStatus(res.status);
-        if (!res.ok) {
+    void untypedApi
+      .fetch("get", `/api/fs/${binary ? "preview" : "read"}`, {
+        reason: "Read or preview linked workspace file reference",
+        query: params,
+        signal: controller.signal,
+        errorMessage: (failure) => {
+          if (!controller.signal.aborted) setFailedStatus(failure.status);
           let reason: string | undefined;
-          if (res.status === 409) {
-            const data: unknown = await res.json().catch(() => null);
-            const detail =
-              isRecord(data) && isRecord(data.detail) ? data.detail : undefined;
+          if (failure.status === 409) {
+            const rawDetail = failureDetail(failure);
+            const detail = isRecord(rawDetail) ? rawDetail : undefined;
             reason =
               typeof detail?.error === "string" ? detail.error : undefined;
             if (!controller.signal.aborted && Array.isArray(detail?.candidates))
@@ -195,8 +270,10 @@ export function LinkedFileReference({
                 ),
               );
           }
-          throw new Error(fileReadError(res.status, locale, reason));
-        }
+          return fileReadError(failure.status, locale, reason);
+        },
+      })
+      .then(async (res) => {
         if (binary) {
           const blob = await res.blob();
           if (controller.signal.aborted) return;
@@ -313,7 +390,7 @@ export function LinkedFileReference({
                 className="justify-self-start rounded border px-3 py-1 text-sm"
                 onClick={() => setAttempt((value) => value + 1)}
               >
-                {zh ? "重新读取" : "Retry"}
+                {previewCopy.retry}
               </button>
               {sameNameArtifacts.map((match) => (
                 <button
@@ -342,7 +419,7 @@ export function LinkedFileReference({
                   url={media.url}
                   type={media.type}
                   path={loadedPath ?? resolvedPath}
-                  zh={zh}
+                  locale={locale}
                   onQuote={
                     scope.threadId
                       ? (reference) => {
@@ -354,9 +431,7 @@ export function LinkedFileReference({
                 />
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  {zh
-                    ? "此文件可下载后打开。"
-                    : "Download this file to open it."}
+                  {previewCopy.downloadHint}
                 </p>
               )}
               <a
@@ -364,12 +439,12 @@ export function LinkedFileReference({
                 href={media.url}
                 download={path.split(/[\\/]/).pop()}
               >
-                {zh ? "下载文件" : "Download file"}
+                {previewCopy.downloadFile}
               </a>
             </>
           ) : content === undefined ? (
             <Loader2Icon
-              aria-label={zh ? "正在读取" : "Loading"}
+              aria-label={previewCopy.loading}
               className="size-5 animate-spin"
             />
           ) : (
@@ -422,28 +497,36 @@ export function LinkedFileReference({
           )}
           {truncated && (
             <p className="text-xs text-muted-foreground">
-              {zh ? "显示前 5000 行" : "Showing the first 5000 lines"}
+              {previewCopy.showingFirstLines}
             </p>
           )}
-          {content !== undefined && scope.threadId && (
-            <button
-              className="justify-self-start rounded-md border px-3 py-2 text-sm"
-              onClick={() => {
-                quoteIntoTask(
-                  scope.threadId,
-                  `文件：${loadedPath ?? resolvedPath}${selection ? `:${selection.lines}` : lines ? `:${lines}` : ""}\n${fingerprint ? `预览内容 SHA-256：${fingerprint}\n` : ""}${truncated ? "（预览已截断）\n" : ""}${selection?.text ?? "请针对这个文件提出修改意见。"}`,
-                );
+          {!error && (content !== undefined || media) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <OpenInDockReferenceButton
+                path={loadedPath ?? resolvedPath}
+                threadId={scope.threadId}
+                onOpened={() => {
                   if (!embedded) setOpen(false);
-              }}
-            >
-              {selection
-                ? zh
-                  ? "引用选中内容提修改意见"
-                  : "Comment on selection"
-                : zh
-                  ? "引用此文件"
-                  : "Reference this file"}
-            </button>
+                }}
+              />
+              {content !== undefined && scope.threadId && (
+                <button
+                  type="button"
+                  className="justify-self-start rounded-md border px-3 py-2 text-sm"
+                  onClick={() => {
+                    quoteIntoTask(
+                      scope.threadId,
+                      `文件：${loadedPath ?? resolvedPath}${selection ? `:${selection.lines}` : lines ? `:${lines}` : ""}\n${fingerprint ? `预览内容 SHA-256：${fingerprint}\n` : ""}${truncated ? "（预览已截断）\n" : ""}${selection?.text ?? "请针对这个文件提出修改意见。"}`,
+                    );
+                    if (!embedded) setOpen(false);
+                  }}
+                >
+                  {selection
+                    ? previewCopy.commentOnSelection
+                    : previewCopy.referenceFile}
+                </button>
+              )}
+            </div>
           )}
         </FilePreviewSurface>
       )}

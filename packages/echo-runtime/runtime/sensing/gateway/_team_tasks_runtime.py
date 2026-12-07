@@ -127,6 +127,7 @@ class TeamTaskRuntime:
         if not title or not room_id:
             raise HTTPException(400, "title and room_id are required")
         self.access.require_member(actor, room_id, tenant_id, write=True)
+        room_id = self.access.canonical_room_id(actor, room_id, tenant_id)
         now = _now()
         payload = TeamTaskWire(
             id=f"task-{uuid4().hex[:12]}",

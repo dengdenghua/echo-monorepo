@@ -31,9 +31,13 @@ interface HostContextMessage {
 function safeWorkspaceRoute(value: string | null, fallback: string): string {
   if (!value) return fallback;
   try {
-    const parsed = new URL(value, window.location.origin);
+    const base =
+      window.location.origin && window.location.origin !== "null"
+        ? window.location.origin
+        : "https://echo.local";
+    const parsed = new URL(value, base);
     if (
-      parsed.origin === window.location.origin &&
+      parsed.origin === base &&
       parsed.pathname.startsWith("/workspace/")
     ) {
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
@@ -44,6 +48,21 @@ function safeWorkspaceRoute(value: string | null, fallback: string): string {
   return fallback;
 }
 
+function isAllowedHostOrigin(parsed: URL): boolean {
+  if (parsed.protocol === "echo-app:") return true;
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  if (parsed.origin === window.location.origin) return true;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+    return true;
+  }
+  try {
+    return Boolean(document.referrer && new URL(document.referrer).origin === parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
 function trustedHostOrigin(): string {
   const requested = new URLSearchParams(window.location.search).get(
     "echo_host_origin",
@@ -51,7 +70,7 @@ function trustedHostOrigin(): string {
   if (requested) {
     try {
       const parsed = new URL(requested);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      if (isAllowedHostOrigin(parsed)) {
         return parsed.origin;
       }
     } catch {

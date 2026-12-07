@@ -63,8 +63,6 @@ const PANEL_ALIASES: Record<string, string> = {
   // 能力包 / Meta-Skill catalog (handled via an explicit case in
   // tryLocalSlash so we can support an optional query argument).
   deploy: "deploy",
-  record: "teach-repeat",
-  replay: "teach-repeat",
 };
 
 interface ParsedSlash {

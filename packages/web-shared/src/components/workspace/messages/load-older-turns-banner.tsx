@@ -5,9 +5,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HistoryIcon, Loader2Icon } from "lucide-react";
+import { toast } from "sonner";
 
 import { useI18n } from "@/core/i18n/hooks";
-import { swallow } from "@/core/utils/log";
 
 export function LoadOlderTurnsBanner({
   onLoad,
@@ -18,9 +18,8 @@ export function LoadOlderTurnsBanner({
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   const bannerRef = useRef<HTMLDivElement | null>(null);
-  // Auto-load arms only after the user scrolls at least once, so a short
-  // first page (banner already in view on open) never triggers a fetch
-  // storm that pages the entire history in uninvited.
+  // Auto-load arms only after explicit user input (wheel/touch/key), so a
+  // programmatic scrollToBottom on mount never self-triggers pagination.
   const userScrolledRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -30,26 +29,35 @@ export function LoadOlderTurnsBanner({
     try {
       await onLoad();
     } catch (err) {
-      swallow(err);
+      toast.error(
+        err instanceof Error ? err.message : t.common.error,
+      );
     } finally {
       loadingRef.current = false;
       setLoading(false);
     }
-  }, [onLoad]);
+  }, [onLoad, t.common.error]);
 
   useEffect(() => {
     const arm = () => {
       userScrolledRef.current = true;
     };
-    // Scroll does not bubble, but capture-phase listeners on window still
-    // see scrolls from nested containers (the conversation viewport).
-    window.addEventListener("scroll", arm, { capture: true, passive: true });
+    const armOnKey = (event: KeyboardEvent) => {
+      if (
+        event.key === "PageUp" ||
+        event.key === "Home" ||
+        event.key === "ArrowUp"
+      ) {
+        userScrolledRef.current = true;
+      }
+    };
     window.addEventListener("wheel", arm, { passive: true });
     window.addEventListener("touchmove", arm, { passive: true });
+    window.addEventListener("keydown", armOnKey, { passive: true });
     return () => {
-      window.removeEventListener("scroll", arm, { capture: true });
       window.removeEventListener("wheel", arm);
       window.removeEventListener("touchmove", arm);
+      window.removeEventListener("keydown", armOnKey);
     };
   }, []);
 

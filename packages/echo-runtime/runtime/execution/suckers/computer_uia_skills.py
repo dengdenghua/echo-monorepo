@@ -176,8 +176,7 @@ def _read_control_text(control: Any, limit: int) -> dict[str, Any]:
         text = pattern.DocumentRange.GetText(limit + 1)
         if not isinstance(text, str):
             return {"text_available": False, "text_reason": "text_pattern_unavailable"}
-        return {"text_available": True, "text": text[:limit],
-                "text_truncated": len(text) > limit}
+        return {"text_available": True, "text": text[:limit], "text_truncated": len(text) > limit}
     except Exception:  # noqa: BLE001 - COM providers can disappear; do not expose exception text
         return {"text_available": False, "text_reason": "text_provider_unavailable"}
 
@@ -196,8 +195,11 @@ def _resolve_root(root: str) -> tuple[Any | None, str | None]:
             if not title:
                 return None, "window root requires a title"
             windows = _get_children(uiautomation.GetRootControl(), 200)
-            matches = [window for window in windows
-                       if _clean_text(_safe_attr(window, "Name", "name")).lower() == title]
+            matches = [
+                window
+                for window in windows
+                if _clean_text(_safe_attr(window, "Name", "name")).lower() == title
+            ]
             if len(matches) != 1:
                 return None, f"window root requires one exact title match; found {len(matches)}"
             return matches[0], None
@@ -298,13 +300,22 @@ def _computer_uia_tree(
     try:
         with initializer():
             return _computer_uia_tree_initialized(
-                root=root, max_depth=max_depth, max_nodes=max_nodes,
-                max_children=max_children, include_offscreen=include_offscreen,
-                include_text=include_text, max_text_chars=max_text_chars,
+                root=root,
+                max_depth=max_depth,
+                max_nodes=max_nodes,
+                max_children=max_children,
+                include_offscreen=include_offscreen,
+                include_text=include_text,
+                max_text_chars=max_text_chars,
             )
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"uia tree failed: {type(exc).__name__}: {exc}",
-                "root": root, "nodes": [], "count": 0}
+        return {
+            "ok": False,
+            "error": f"uia tree failed: {type(exc).__name__}: {exc}",
+            "root": root,
+            "nodes": [],
+            "count": 0,
+        }
 
 
 def _computer_uia_tree_initialized(
@@ -336,7 +347,8 @@ def _computer_uia_tree_initialized(
         max_nodes=max_nodes,
         max_children=max_children,
         include_offscreen=include_offscreen,
-        include_text=include_text, max_text_chars=max_text_chars,
+        include_text=include_text,
+        max_text_chars=max_text_chars,
     )
     result = {
         "ok": True,
@@ -354,7 +366,12 @@ def _computer_uia_tree_initialized(
             hwnd = int(_safe_attr(control, "NativeWindowHandle", default=0))
             if hwnd:
                 result["automation_target"] = window_target(hwnd)
-        except (ImportError, OSError, TypeError, ValueError):
+        except (
+            ImportError,
+            OSError,
+            TypeError,
+            ValueError,
+        ):  # best-effort optional window target metadata
             pass
     return result
 
@@ -393,7 +410,8 @@ def _computer_uia_find(
         max_depth=max_depth,
         max_nodes=max_nodes,
         include_offscreen=include_offscreen,
-        include_text=include_text, max_text_chars=max_text_chars,
+        include_text=include_text,
+        max_text_chars=max_text_chars,
     )
     if not tree.get("ok"):
         return {"ok": False, "error": tree.get("error"), "matches": []}

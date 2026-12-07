@@ -16,8 +16,10 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { createRequire } = require("module");
 
+const { resolveDesktopAppPaths } = require("./resolve-app-root.cjs");
+
 const repoRoot = path.resolve(__dirname, "..", "..");
-const frontendRoot = path.join(repoRoot, "frontend");
+const { appRoot: frontendRoot, lockFilePath } = resolveDesktopAppPaths(repoRoot);
 const outputRoot = path.join(__dirname, "build", "codex");
 const downloadRoot = path.join(__dirname, "build", "codex-download");
 const CODEX_VERSION = "0.162.0";
@@ -211,10 +213,7 @@ function verifyPinnedWrapper() {
       `frontend must pin @openai/codex exactly to ${CODEX_VERSION}; found ${declared || "missing"}`,
     );
   }
-  const lockText = fs.readFileSync(
-    path.join(frontendRoot, "pnpm-lock.yaml"),
-    "utf8",
-  );
+  const lockText = fs.readFileSync(lockFilePath, "utf8").replace(/\r\n/g, "\n");
   const lockedPlatformPackage = [
     `  '@openai/codex@${CODEX_VERSION}-linux-${LINUX_ARCH}':`,
     `    resolution: {integrity: ${PLATFORM_PACKAGE_INTEGRITY}}`,

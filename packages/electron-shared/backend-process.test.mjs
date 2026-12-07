@@ -1,7 +1,15 @@
+import { mkdtempSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import backendProcess from "./backend-process.cjs";
-const { terminateBackendChild } = backendProcess;
+const {
+  terminateBackendChild,
+  writeBackendPidFile,
+  removeBackendPidFile,
+  reapStaleBackendPid,
+} = backendProcess;
 
 describe("backend process ownership", () => {
   it.skipIf(process.platform !== "win32")(
@@ -48,4 +56,42 @@ describe("backend process ownership", () => {
       }
     },
   );
+
+  it("writes, reaps stale backend PID files, and cleans up", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "echo-pid-"));
+    const pidFile = path.join(dir, "backend.pid.json");
+    const stale = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    const alive = (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      writeBackendPidFile(pidFile, { pid: stale.pid, port: 18310 });
+      expect(existsSync(pidFile)).toBe(true);
+      const reaped = reapStaleBackendPid(pidFile, {
+        isExpectedProcess: (pid) => pid === stale.pid,
+      });
+      expect(reaped).toBe(true);
+      expect(existsSync(pidFile)).toBe(false);
+      for (let attempt = 0; attempt < 40 && alive(stale.pid); attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(alive(stale.pid)).toBe(false);
+
+      writeBackendPidFile(pidFile, { pid: process.pid, port: 18310 });
+      removeBackendPidFile(pidFile, process.pid + 9999);
+      expect(existsSync(pidFile)).toBe(true);
+      removeBackendPidFile(pidFile, process.pid);
+      expect(existsSync(pidFile)).toBe(false);
+    } finally {
+      if (alive(stale.pid)) stale.kill();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

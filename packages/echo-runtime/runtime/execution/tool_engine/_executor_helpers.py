@@ -554,7 +554,9 @@ class StepExecutionError(RuntimeError):
 
 
 class ReadBeforeWriteRequired(RuntimeError):
-    pass
+    def __init__(self, message: str, *, target_path: Path | None = None) -> None:
+        super().__init__(message)
+        self.target_path = target_path
 
 
 def _extract_token_usage(output: Any) -> tuple[int, int]:

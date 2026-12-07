@@ -10,8 +10,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { swallow } from "@/core/utils/log";
+import { isApiErrorStatus, untypedApi } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
-import { authHeaders } from "@/core/auth/api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -23,6 +23,7 @@ import { RunReviewPanel } from "@/components/workspace/run-review-panel";
 import { OperatorEventsGate } from "@/components/workspace/operator-events-gate";
 import { useI18n } from "@/core/i18n/hooks";
 import { useGlobalControlPlaneAccess } from "@/core/auth/use-control-plane-access";
+import { useVisibilityPolling } from "@/hooks/use-visibility-polling";
 import {
   GLOBAL_CONTROL_PLANE_ACCESS_CODE,
   GlobalControlPlaneAccessError,
@@ -80,15 +81,20 @@ function useHeartbeat<T>(
     }
     const my = ++tickRef.current;
     try {
-      const r = await fetch(url, { headers: authHeaders() });
-      if (!r.ok) {
-        if (globalControlPlane && r.status === 403) {
+      let j: T;
+      try {
+        j = await untypedApi.get<T>(url, {
+          reason: "Poll observability heartbeat endpoint",
+          baseUrl: "",
+          errorMessage: (f) => `HTTP ${f.status}`,
+        });
+      } catch (inner) {
+        if (globalControlPlane && isApiErrorStatus(inner, 403)) {
           pollingStoppedRef.current = true;
           throw new GlobalControlPlaneAccessError();
         }
-        throw new Error(`HTTP ${r.status}`);
+        throw inner;
       }
-      const j = (await r.json()) as T;
       // Drop stale responses if a newer request was started.
       if (tickRef.current !== my) return;
       setData(j);
@@ -109,11 +115,14 @@ function useHeartbeat<T>(
     pollingStoppedRef.current = false;
     setForbidden(false);
     void fetchOnce();
-    const t = window.setInterval(() => {
+  }, [fetchOnce]);
+
+  useVisibilityPolling(
+    () => {
       if (!pollingStoppedRef.current) void fetchOnce();
-    }, intervalMs);
-    return () => window.clearInterval(t);
-  }, [fetchOnce, intervalMs]);
+    },
+    { intervalMs, enabled: Boolean(url), immediate: false },
+  );
 
   const refresh = useCallback(() => {
     pollingStoppedRef.current = false;

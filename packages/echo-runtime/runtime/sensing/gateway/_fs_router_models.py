@@ -31,6 +31,11 @@ if FASTAPI_AVAILABLE:
     class FsRootsResponse(BaseModel):
         entries: list[FsTreeEntry]
 
+    class FsBrowseDirsResponse(BaseModel):
+        path: str
+        parent: str | None = None
+        entries: list[FsTreeEntry]
+
     class FsReadResponse(BaseModel):
         path: str
         content: str

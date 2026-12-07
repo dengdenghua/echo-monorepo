@@ -42,6 +42,7 @@ export const zhCN: Translations = {
     notAvailableInDemoMode: "演示模式下不可用",
     loading: "加载中...",
     error: "错误",
+    skipToMainContent: "跳到主内容",
     copy: "复制",
     copied: "已复制",
     tableContents: "表格内容",
@@ -1950,9 +1951,6 @@ export const zhCN: Translations = {
     navReflex: "反射规则",
     navIntelligence: "自动化",
     navAssistant: "助手",
-    navPaperTrading: "模拟炒股",
-    navPaperTradingDesc:
-      "平台配资盘 · 原版网页(iframe 内嵌，复刻版已移至插件中心)",
     navCommunity: "广场",
     navMcp: "MCP",
     navEvolution: "自进化",
@@ -4027,20 +4025,6 @@ export const zhCN: Translations = {
         volcengine: "火山 · 豆包 (Ark)",
       },
     },
-    echoMix: {
-      title: "Echo Mix · 多模型协同",
-      description:
-        "选 2+ 个模型作为 proposer(各自独立起草、无工具),再选一个 aggregator 综合出最终答案。聊天里选 “Echo Mix” 即走此配置；proposer 留空则用默认模型 × 数量。",
-      proposersLabel: "Proposers(参与起草的模型)",
-      noCandidates: "暂无可选模型",
-      aggregatorLabel: "聚合器",
-      aggregatorDefault: "默认",
-      nLabel: "无池时数量",
-      saveButton: "保存",
-      saveSuccess: "Echo Mix 配置已保存",
-      saveFailed: (status: number) => `保存失败 (${status})`,
-      saveFailedFallback: "保存失败",
-    },
     dialog: {
       dragToResize: "拖动调整大小",
       searchPlaceholder: "搜索设置",
@@ -5533,13 +5517,13 @@ export const zhCN: Translations = {
     teamModes: [
       {
         id: "chat",
-        label: "按需回复",
+        label: "按需点名",
         description: "@ 谁就由谁回复；未 @ 时 AI 保持安静",
       },
       {
         id: "cluster",
-        label: "分工协作",
-        description: "队长拆解 → 分派 → 各司其职 → 汇总（有分工、有中心）",
+        label: "团队协作",
+        description: "自动分工、并发探索、交叉核验并由队长汇总",
       },
       {
         id: "swarm",
@@ -7449,7 +7433,7 @@ export const zhCN: Translations = {
     noConcurrentTasksHint:
       "启动需要并行协作的对话后，这里会实时显示子智能体的技能调用。",
     nestedSseNote:
-      "注：嵌套的 sub_tool_start 事件在聊天 SSE 里(单轮对话内),这里展示的是全局日志的 Step 事件流。",
+      "注：子任务内部的工具调用详情会在对应对话实时流中展示，此处展示全局运行步骤事件。",
     journalEventStream: "日志事件流",
     // Tab names
     tabRuns: "运行复盘",
@@ -7519,11 +7503,20 @@ export const zhCN: Translations = {
     runReviewMetricTraj: (count) => `${count} 条轨迹`,
     runReviewMetricRecipes: (count) => `${count} 个配方`,
     // Regeneration panel
+    refresh: "刷新",
     loading: "加载中…",
     errorPrefix: "错误:",
     crossTenantAdminRequired: "需要跨租户管理员权限。",
     trajectoryTotal: "轨迹总数",
     failureCount: "失败数",
+    strategyLabels: {
+      intel_scan: "情报扫描",
+      react_loop: "推理循环",
+      native_tool_loop: "原生工具循环",
+      swarm: "多智能体协作",
+      computer_use: "桌面操作",
+      default: "默认策略",
+    },
     regenProducers: {
       skillForge: "技能锻造",
       skillForgeHint: "从成功轨迹里提取的可复用技能",
@@ -7542,7 +7535,7 @@ export const zhCN: Translations = {
     latestCompose: "最近一次上下文组装",
     noComposeRecords: "暂无上下文组装记录",
     noComposeRecordsHint:
-      "当 planner 调一次 ContextComposer.compose() 后就会有数据。",
+      "发起一次带上下文组装的对话或任务后，这里会显示各预算分区的实时占用。",
     total: "总计",
     historyPrefix: "历史 · 最近",
     hemolymphTable: {

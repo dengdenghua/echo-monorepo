@@ -4,12 +4,12 @@
  * for a decision (they resume from their checkpoint) and sub-agents still
  * running. Hidden when there is none.
  */
-import { BotIcon, PauseIcon } from "lucide-react";
+import { BotIcon, PauseIcon, SquareIcon } from "lucide-react";
 import { useMemo } from "react";
 
 import { DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/core/i18n/hooks";
-import { useTasks } from "@/core/tasks/hooks";
+import { usePauseTask, useTasks } from "@/core/tasks/hooks";
 
 import type { LiveToolEvent } from "./live-tool-timeline";
 
@@ -17,6 +17,7 @@ interface BackgroundRow {
   id: string;
   label: string;
   state: "paused" | "waiting" | "running";
+  taskId?: string;
 }
 
 export function useSessionBackgroundTasks(
@@ -27,16 +28,27 @@ export function useSessionBackgroundTasks(
   const tasks = useTasks("all");
   return useMemo(() => {
     const rows: BackgroundRow[] = [];
+    const seenTaskIds = new Set<string>();
     if (threadId) {
       for (const [state, requests] of [
+        ["running", tasks.data?.active ?? []],
         ["paused", tasks.data?.paused ?? []],
         ["waiting", tasks.data?.pending ?? []],
       ] as const) {
         for (const request of requests) {
-          if (request.thread_id !== threadId) continue;
+          if (request.thread_id !== threadId || seenTaskIds.has(request.task_id)) {
+            continue;
+          }
+          seenTaskIds.add(request.task_id);
           rows.push({
             id: request.task_id,
-            label: request.note.trim() || t.backgroundTasks.unnamedTask,
+            taskId: state === "running" ? request.task_id : undefined,
+            label:
+              ("note" in request && typeof request.note === "string"
+                ? request.note.trim()
+                : "") ||
+              request.agent_id ||
+              t.backgroundTasks.unnamedTask,
             state,
           });
         }
@@ -58,11 +70,14 @@ export function useSessionBackgroundTasks(
 export function SessionBackgroundTasks({
   rows,
   labelClassName,
+  inMenu = true,
 }: {
   rows: BackgroundRow[];
   labelClassName: string;
+  inMenu?: boolean;
 }) {
   const { t } = useI18n();
+  const pauseTask = usePauseTask();
   if (rows.length === 0) return null;
   const running = rows.filter((row) => row.state === "running").length;
   const stateLabel = {
@@ -70,21 +85,34 @@ export function SessionBackgroundTasks({
     waiting: t.backgroundTasks.queued,
     running: t.backgroundTasks.running,
   };
+  const headerContent = (
+    <>
+      {t.backgroundTasks.title}
+      {running > 0 ? (
+        <span>{t.backgroundTasks.activeCount(running)}</span>
+      ) : null}
+    </>
+  );
   return (
     <>
-      <DropdownMenuLabel
-        className={`${labelClassName} flex items-center justify-between gap-3`}
-      >
-        {t.backgroundTasks.title}
-        {running > 0 ? (
-          <span>{t.backgroundTasks.activeCount(running)}</span>
-        ) : null}
-      </DropdownMenuLabel>
+      {inMenu ? (
+        <DropdownMenuLabel
+          className={`${labelClassName} flex items-center justify-between gap-3`}
+        >
+          {headerContent}
+        </DropdownMenuLabel>
+      ) : (
+        <div
+          className={`${labelClassName} flex items-center justify-between gap-3`}
+        >
+          {headerContent}
+        </div>
+      )}
       <ul data-testid="session-background-tasks" className="space-y-0.5 px-2">
         {rows.map((row) => (
           <li
             key={row.id}
-            className="flex min-h-7 items-center gap-2.5 text-xs"
+            className="flex min-h-7 items-center gap-2 text-xs"
             title={row.label}
           >
             {row.state === "running" ? (
@@ -108,6 +136,25 @@ export function SessionBackgroundTasks({
             >
               {stateLabel[row.state]}
             </span>
+            {row.taskId ? (
+              <button
+                type="button"
+                aria-label={t.common.stop}
+                title={t.common.stop}
+                disabled={pauseTask.isPending}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  pauseTask.mutate({
+                    taskId: row.taskId!,
+                    reason: "user_request",
+                    note: t.chatPage.stopNote,
+                  });
+                }}
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-50"
+              >
+                <SquareIcon className="size-3" aria-hidden="true" />
+              </button>
+            ) : null}
           </li>
         ))}
       </ul>

@@ -171,14 +171,16 @@ def _has_explicit_non_tool_directive(text: str) -> bool:
         r"(?:(?:任何|所有|全部|外部)\s*)?工具|"
         r"\b(?:do\s+not|don't|dont|without|no)\s+(?:(?:call|use|run)\s+)?"
         r"(?:(?:any|all|external)\s+)?tools?\b",
-        text, re.IGNORECASE,
+        text,
+        re.IGNORECASE,
     ):
         return True
     if not _NO_TOOL_DIRECTIVE_RE.search(text):
         return False
     remaining = _NO_TOOL_DIRECTIVE_RE.sub("", text)
     return not bool(
-        _TOOL_INTENT_RE.search(remaining) or _DESKTOP_ACTION_RE.search(remaining)
+        _TOOL_INTENT_RE.search(remaining)
+        or _DESKTOP_ACTION_RE.search(remaining)
         or desktop_capture_requested(remaining)
     )
 
@@ -246,7 +248,9 @@ def looks_like_tool_intent(goal: str) -> bool:
         return True
     if _TOOL_META_RE.search(g):
         return True
-    return bool(_TOOL_INTENT_RE.search(g) or _DESKTOP_ACTION_RE.search(g) or desktop_capture_requested(g))
+    return bool(
+        _TOOL_INTENT_RE.search(g) or _DESKTOP_ACTION_RE.search(g) or desktop_capture_requested(g)
+    )
 
 
 def _message_text(message: object) -> str:

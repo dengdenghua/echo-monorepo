@@ -3,9 +3,9 @@
 Extracted from ``app.py`` during the god-file reduction (§2.8-§2.9 of
 the navigation map). Mounts the system router, control-sessions, browser,
 searxng, cookbook, cowork-group, project-os, fs, agent-modes, workspaces,
-lsp, loop, task-runs, verify, deployments, debug, index, computer,
-android, completion, parallel-task, uploads, observability, account-usage,
-evolution-ops, dag, skill-market, meta-skill, apps, agent-world,
+lsp, loop, task-runs, deployments, index, computer,
+completion, parallel-task, uploads, observability, account-usage,
+skill-market, meta-skill, apps, agent-world,
 registry-consumer, enterprise-assets, and intelligence routers.
 """
 
@@ -92,6 +92,30 @@ def _project_collaboration_services(ctx: AppContext) -> dict[str, Any]:
         "thread_store": ctx.thread_store,
         "shared_bus": ctx.shared_realtime,
     }
+
+
+def _mount_bot_bridge_router(ctx: AppContext, project_store: Any) -> None:
+    from runtime.sensing.gateway.group_bot_bridge_router import create_group_bot_bridge_router
+
+    cowork = ctx.cowork_runtime
+    ctx.app.include_router(
+        create_group_bot_bridge_router(
+            store=getattr(cowork, "group_store", None) if cowork is not None else None,
+            async_store=getattr(cowork, "async_store", None) if cowork is not None else None,
+            collaboration_store=(
+                getattr(cowork, "collaboration_store", None) if cowork is not None else None
+            ),
+            team_rooms_router=ctx.team_rooms_router,
+            team_tasks_router=ctx.team_tasks_router,
+            runtime=cowork,
+            project_store=project_store,
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
 
 
 def _mount_visuals_router(ctx: AppContext) -> None:
@@ -339,7 +363,7 @@ def mount_routers_a(
             jwt_audience=ctx.jwt_audience,
         )
     )
-
+    _mount_bot_bridge_router(ctx, project_store)
     # ─── Project OS · milestone-driven project execution ──
     # GET /api/projects/* is authenticated and owner/tenant scoped in shared
     # mode; POST plan/tick/run and other mutations use the same Principal.
@@ -497,36 +521,11 @@ def mount_routers_a(
         )
 
     _mount_assistant_activity_router(ctx, collaboration_store)
-    from runtime.sensing.gateway.verify_router import create_verify_router
-
-    app.include_router(
-        create_verify_router(
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
 
     from runtime.sensing.gateway.deployments_router import create_deployments_router
 
     app.include_router(
         create_deployments_router(
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
-
-    from runtime.sensing.gateway.debug_router import create_debug_router
-
-    app.include_router(
-        create_debug_router(
-            store=ctx.thread_store,
-            stack=stack,
             identity_store=ctx.identity_store,
             require_auth=ctx.require_auth,
             jwt_secret=ctx.jwt_secret,
@@ -551,18 +550,6 @@ def mount_routers_a(
 
     app.include_router(
         create_computer_router(
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
-
-    from runtime.sensing.gateway.android_router import create_android_router
-
-    app.include_router(
-        create_android_router(
             identity_store=ctx.identity_store,
             require_auth=ctx.require_auth,
             jwt_secret=ctx.jwt_secret,
@@ -678,44 +665,6 @@ def mount_routers_a(
             jwt_audience=ctx.jwt_audience,
         )
     )
-
-    # Evolution operator-console fallback routes. The real Reflex/RecipeForge
-    # admin router registers many of these paths earlier when available; this
-    # router gives lightweight backend runs explicit empty/disabled snapshots
-    # instead of frontend-visible 404s.
-    from runtime.sensing.gateway.evolution_ops_router import (
-        create_evolution_ops_router,
-    )
-
-    app.include_router(
-        create_evolution_ops_router(
-            journal=state.journal,
-            registry=state.registry,
-            planner_provider=(lambda: getattr(stack, "planner", None))
-            if stack is not None
-            else None,
-            thread_store=ctx.thread_store,
-            forged_skill_dir=app_paths().data_dir / "forged_skills",
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
-
-    try:
-        from runtime.sensing.gateway.dag_debugger_router import (
-            create_dag_debugger_router,
-        )
-
-        app.include_router(
-            create_dag_debugger_router(
-                journal=state.journal,
-            )
-        )
-    except Exception as _dag_exc:  # noqa: BLE001
-        logging.getLogger(__name__).warning("dag_debugger_router failed to mount: %s", _dag_exc)
 
     # ─── Skill Marketplace Web API ──────────────
     try:

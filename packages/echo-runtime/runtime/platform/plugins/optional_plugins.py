@@ -69,23 +69,13 @@ OPTIONAL_PLUGINS: dict[str, OptionalPlugin] = {
         evidence=("comfyui",),
         companion_of=("design",),
     ),
-    "mx2025_viewer": OptionalPlugin(
-        "0.5.0",
-        "mx2025_viewer",
-        # The viewer creates its sqlite outbox on every load; only the files a
-        # user action writes count as use.
-        evidence=(
-            "~/.echo/data/mx2025_viewer/groups.json",
-            "~/.echo/data/mx2025_viewer/cloud-sync.json",
-        ),
-    ),
     # Agent-tool plugins without data of their own. The core project Wiki
     # (wiki_router) imports project_wiki.service directly and keeps working
     # whether or not the plugin is installed.
     "github": OptionalPlugin("0.1.0", "plugin-data/github"),
+    "echo_media": OptionalPlugin("0.1.0", "plugin-data/echo_media"),
     "project_wiki": OptionalPlugin("1.0.0", "plugin-data/project_wiki"),
     "whale_eye": OptionalPlugin("1.0.0", "plugin-data/whale_eye"),
-    "paper_trading_replica": OptionalPlugin("0.1.0", "plugin-data/paper_trading_replica"),
 }
 
 

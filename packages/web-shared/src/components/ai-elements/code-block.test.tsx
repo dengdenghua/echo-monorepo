@@ -63,4 +63,40 @@ describe("CodeBlockCopyButton", () => {
       screen.queryByRole("button", { name: "已复制到剪贴板" }),
     ).not.toBeInTheDocument();
   });
+
+  it("keeps rendering live code updates without freezing while streaming", () => {
+    const { rerender } = renderWithProviders(
+      <CodeBlock code={"const a = 1;"} language="ts" isStreaming />,
+    );
+    expect(screen.getByText(/const a = 1;/)).toBeInTheDocument();
+
+    rerender(
+      <CodeBlock code={"const a = 1;\nconst b = 2;"} language="ts" isStreaming />,
+    );
+    expect(screen.getByText(/const b = 2;/)).toBeInTheDocument();
+  });
+
+  it("shows line count, line-number toggle, long-code folding and sandboxed HTML preview when settled", () => {
+    const longCode = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+    renderWithProviders(
+      <CodeBlock code={longCode} language="ts">
+        <CodeBlockCopyButton />
+      </CodeBlock>,
+    );
+    expect(screen.getByText("30 行")).toBeInTheDocument();
+    const foldBtn = screen.getByRole("button", { name: "折叠代码" });
+    fireEvent.click(foldBtn);
+    expect(screen.getByRole("button", { name: "展开全部 (30 行)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "显示行号" }));
+    expect(screen.getByRole("button", { name: "隐藏行号" })).toBeInTheDocument();
+
+    renderWithProviders(
+      <CodeBlock code="<h1>Hi</h1>" language="html">
+        <CodeBlockCopyButton />
+      </CodeBlock>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "沙箱预览" }));
+    const frame = screen.getByTitle("代码安全预览");
+    expect(frame).toHaveAttribute("sandbox", "");
+  });
 });

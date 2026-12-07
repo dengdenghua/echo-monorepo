@@ -45,12 +45,19 @@ function inferContextWindowFromName(
 ): number | null {
   const probe = modelProbe(model);
   if (!probe) return null;
-  if (/\b1m\b|1000k|1,000k|1000000|1m-token/.test(probe)) return 1_000_000;
   if (/\b2m\b|2000k|2,000k|2000000|2m-token/.test(probe)) return 2_000_000;
-  if (/gemini.*1\.5|gemini.*2\.0|gemini.*2\.5/.test(probe)) return 1_000_000;
-  if (/claude|anthropic/.test(probe)) return 200_000;
-  if (/kimi|moonshot/.test(probe)) return 128_000;
-  if (/gpt-4\.1|gpt-4o|gpt-5|\bo[134]\b|openai/.test(probe)) return 128_000;
+  if (/gpt-6\.1-sol/.test(probe)) return 500_000;
+  if (/gpt-6|gpt-5\.6-(?:terra|luna)/.test(probe)) return 1_050_000;
+  if (/\b1m\b|1000k|1,000k|1000000|1m-token/.test(probe)) return 1_000_000;
+  if (/gpt-4\.1|gemini.*(1\.5|2\.0|2\.5|3)|deepseek.*v4/.test(probe)) {
+    return 1_000_000;
+  }
+  if (/gpt-5/.test(probe)) return 400_000;
+  if (/glm-5|glm-4\.5|glm-4\.6/.test(probe)) return 256_000;
+  if (/claude|anthropic|\bo[34]\b/.test(probe)) return 200_000;
+  if (/kimi|moonshot|gpt-4o|\bo1\b|openai|deepseek|qwen/.test(probe)) {
+    return 128_000;
+  }
   return null;
 }
 
@@ -64,4 +71,13 @@ export function resolveModelContextWindow(
     }
   }
   return inferContextWindowFromName(model) ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+}
+
+export function resolveKeepRecentTurnsForWindow(
+  contextWindow: number,
+): number {
+  if (contextWindow <= 64_000) return 6;
+  if (contextWindow <= 160_000) return 8;
+  if (contextWindow <= 300_000) return 12;
+  return 16;
 }

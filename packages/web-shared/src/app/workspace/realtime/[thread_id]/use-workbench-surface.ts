@@ -12,76 +12,27 @@ import {
   type AgentWorkbenchProcessEventKind,
   type AgentWorkbenchProcessEventSnapshot,
 } from "@/components/workspace/agent-workbench-events";
-import { getRecordingStatus } from "@/core/teach-repeat/api";
-import { useCapabilitySurface } from "@/core/plugins/use-capability-surface";
-import { swallow } from "@/core/utils/log";
 
 import type { StateSetter } from "./realtime-page-types";
 
 /**
- * Teach & Repeat and the Assistant automation panel temporarily take over the
- * right-hand surface. Also owns the REC overlay and its recording status.
+ * The Assistant automation panel temporarily takes over the right-hand surface.
  */
-export function useUtilityPanels({
-  threadId,
-  isNewThread,
-}: {
-  threadId: string;
-  isNewThread: boolean;
-}) {
+export function useUtilityPanels() {
   // 助理专属：右侧内嵌「自动化 / 订阅」管理面板开关。
   const [showAutomationPanel, setShowAutomationPanel] = useState(false);
-  const recorderPluginEnabled = useCapabilitySurface("chat.recorder");
-  const [showTeachRepeatPanel, setShowTeachRepeatPanel] = useState(false);
   const closeSpecialUtilityPanels = useCallback(() => {
-    setShowTeachRepeatPanel(false);
     setShowAutomationPanel(false);
   }, []);
-  const openTeachRepeatPanel = useCallback(() => {
-    if (!recorderPluginEnabled) return;
-    setShowAutomationPanel(false);
-    setShowTeachRepeatPanel(true);
-  }, [recorderPluginEnabled]);
   const toggleAutomationPanel = useCallback(() => {
-    setShowTeachRepeatPanel(false);
     setShowAutomationPanel((open) => !open);
   }, []);
-  // REC floating recorder overlay (replaces the old confirm() start/stop flow).
-  const [recOverlayOpen, setRecOverlayOpen] = useState(false);
-  const [recIsRecording, setRecIsRecording] = useState(false);
-  useEffect(() => {
-    if (!recorderPluginEnabled || isNewThread || !threadId) {
-      setRecIsRecording(false);
-      setRecOverlayOpen(false);
-      setShowTeachRepeatPanel(false);
-      return;
-    }
-
-    let cancelled = false;
-    void getRecordingStatus(threadId)
-      .then((status) => {
-        if (!cancelled) setRecIsRecording(status.recording);
-      })
-      .catch((error) => swallow(error, "teach-repeat-header-status"));
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isNewThread, recorderPluginEnabled, threadId]);
 
   return {
-    recorderPluginEnabled,
     showAutomationPanel,
     setShowAutomationPanel,
-    showTeachRepeatPanel,
-    setShowTeachRepeatPanel,
     closeSpecialUtilityPanels,
-    openTeachRepeatPanel,
     toggleAutomationPanel,
-    recOverlayOpen,
-    setRecOverlayOpen,
-    recIsRecording,
-    setRecIsRecording,
   };
 }
 
@@ -199,6 +150,9 @@ export function useWorkbenchFocusState({
   const [focusedWorkbenchEffectKey, setFocusedWorkbenchEffectKey] = useState<
     string | null
   >(null);
+  const [inspectedWorkbenchAgentId, setInspectedWorkbenchAgentId] = useState<
+    string | null
+  >(null);
 
   useEffect(() => {
     setFocusedWorkbenchAgentId(null);
@@ -208,7 +162,9 @@ export function useWorkbenchFocusState({
     setFocusedWorkbenchEventId(null);
     setFocusedWorkbenchEventKind(null);
     setFocusedWorkbenchEventView(null);
+    setFocusedWorkbenchProcessEvent(null);
     setFocusedWorkbenchEffectKey(null);
+    setInspectedWorkbenchAgentId(null);
   }, [threadId]);
 
   useEffect(() => {
@@ -219,6 +175,7 @@ export function useWorkbenchFocusState({
       if (!agentId) return;
       closeSpecialUtilityPanels();
       setFocusedWorkbenchAgentId(agentId);
+      setInspectedWorkbenchAgentId(agentId);
       setFocusedWorkbenchAgentView(detail?.view ?? null);
       setFocusedWorkbenchAgentSnapshot(detail?.agent ?? null);
       setFocusedWorkbenchTurnIndex(
@@ -258,6 +215,7 @@ export function useWorkbenchFocusState({
       const detail = (event as CustomEvent<AgentWorkbenchOpenDetail>).detail;
       closeSpecialUtilityPanels();
       setFocusedWorkbenchAgentId(null);
+      setInspectedWorkbenchAgentId(null);
       setFocusedWorkbenchAgentView(null);
       setFocusedWorkbenchAgentSnapshot(null);
       setFocusedWorkbenchTurnIndex(null);
@@ -317,6 +275,8 @@ export function useWorkbenchFocusState({
     setFocusedWorkbenchProcessEvent,
     focusedWorkbenchEffectKey,
     setFocusedWorkbenchEffectKey,
+    inspectedWorkbenchAgentId,
+    setInspectedWorkbenchAgentId,
   };
 }
 

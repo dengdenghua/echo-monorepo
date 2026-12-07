@@ -174,7 +174,8 @@ class ManagedStorage:
                         time.sleep(0.1)
                 logging.getLogger(__name__).warning(
                     "Knowledge readiness probe failed: %s: %s",
-                    type(last_probe_error).__name__, last_probe_error,
+                    type(last_probe_error).__name__,
+                    last_probe_error,
                 )
                 raise RuntimeError("知识库启动超时，请查看知识库服务日志")
             except Exception as exc:

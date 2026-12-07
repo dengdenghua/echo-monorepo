@@ -22,9 +22,23 @@ from runtime.safety.approval.approval_gate import (
 
 PERMISSION_MODES = ("default", "acceptEdits", "bypassPermissions", "plan")
 OUTPUT_FORMATS = ("text", "json", "stream-json")
+_EXTERNAL_ENGINES = frozenset({"opencode", "codex", "codebuddy", "antigravity", "dsh", "acp"})
+_SUPPORTED_ENGINES = _EXTERNAL_ENGINES | {"echo"}
 
 
 def _external_runner(engine):
+    if engine == "antigravity":
+        from runtime.cli_antigravity import run_cli_antigravity
+
+        return run_cli_antigravity
+    if engine == "dsh":
+        from runtime.cli_dsh import run_cli_dsh
+
+        return run_cli_dsh
+    if engine == "acp":
+        from runtime.cli_acp import run_cli_acp
+
+        return run_cli_acp
     if engine == "codebuddy":
         from runtime.cli_codebuddy import run_cli_codebuddy
 
@@ -116,10 +130,10 @@ def run_code_command(args: Any, *, color: bool = True) -> int:  # noqa: ARG001
             else session_record.get("execution_engine")
             or ("echo" if session_record else "opencode")
         )
-    if engine not in {"echo", "opencode", "codex", "codebuddy"}:
+    if engine not in _SUPPORTED_ENGINES:
         print("Unsupported saved execution engine.", file=sys.stderr)
         return 2
-    if engine in {"opencode", "codex", "codebuddy"}:
+    if engine in _EXTERNAL_ENGINES:
         model = (
             getattr(args, "model", None)
             or (
@@ -133,14 +147,14 @@ def run_code_command(args: Any, *, color: bool = True) -> int:  # noqa: ARG001
         model = _resolve_model(
             args,
             session_record
-            if session_record.get("execution_engine") not in {"opencode", "codex", "codebuddy"}
+            if session_record.get("execution_engine") not in _EXTERNAL_ENGINES
             else {},
         )
     thread_id = str(session_record.get("thread_id") or f"cli-{session_id}")
     history = list(session_record.get("messages") or [])
     history.append({"role": "user", "content": prompt, "ts": _now()})
 
-    if engine in {"opencode", "codex", "codebuddy"}:
+    if engine in _EXTERNAL_ENGINES:
         from runtime.cli_execution import build_cli_tool_stack
 
         stack = build_cli_tool_stack()
@@ -211,7 +225,7 @@ def run_code_command(args: Any, *, color: bool = True) -> int:  # noqa: ARG001
         elif output_format == "text" and not getattr(args, "print", False):
             _render_text_event(event, text_buffer)
 
-    if engine in {"opencode", "codex", "codebuddy"}:
+    if engine in _EXTERNAL_ENGINES:
         run_external = _external_runner(engine)
 
         try:

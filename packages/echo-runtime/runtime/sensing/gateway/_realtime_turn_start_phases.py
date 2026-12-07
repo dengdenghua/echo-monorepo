@@ -25,6 +25,7 @@ from runtime.safety.approval.approval_gate import ApprovalProvider
 from runtime.sensing.gateway._realtime_cerebrum_project_os import _is_project_os_command
 from runtime.sensing.gateway._realtime_react_stream_helpers import _should_use_direct_text_path
 from runtime.sensing.gateway._realtime_turn_lifecycle_helpers import (
+    _collaboration_store,
     _inject_cowork_turn_plan,
     _persist_cowork_user_message,
     _resolve_cowork_responder_agent,
@@ -185,6 +186,7 @@ async def _anchor_user_message(
     text,
     thread_id,
     validated,
+    raw_params=None,
     delivery,
     turn,
     runtime,
@@ -212,16 +214,80 @@ async def _anchor_user_message(
         from runtime.protocol import UserMessageItem
 
         attachments = _input_attachments(validated.input)
+        raw_actor = getattr(emitter, "actor_id", None)
+        sender_actor_id = (
+            raw_actor.strip() if isinstance(raw_actor, str) and raw_actor.strip() else None
+        )
+        ctx_dict: dict[str, Any] = {}
+        if isinstance(raw_params, dict):
+            raw_meta = raw_params.get("metadata")
+            if isinstance(raw_meta, dict):
+                ctx_dict.update(raw_meta)
+            raw_ctx = raw_params.get("context")
+            if isinstance(raw_ctx, dict):
+                ctx_dict.update(raw_ctx)
+        turn_ctx = getattr(validated, "context", None)
+        if isinstance(turn_ctx, dict):
+            ctx_dict.update(turn_ctx)
+        ctx_room_id = str(ctx_dict.get("cowork_room_id") or "").strip()
+        if not ctx_room_id:
+            collab_store = _collaboration_store(runtime)
+            room_for_session = getattr(collab_store, "room_for_session", None)
+            if callable(room_for_session):
+                with contextlib.suppress(Exception):
+                    room = room_for_session(thread_id)
+                    if isinstance(room, dict):
+                        ctx_room_id = str(room.get("id") or room.get("room_id") or "").strip()
+        ctx_participant_id = str(
+            ctx_dict.get("cowork_participant_id") or ctx_dict.get("participant_id") or ""
+        ).strip()
+        ctx_display_name = str(
+            ctx_dict.get("speaker_display_name") or ctx_dict.get("human_display_name") or ""
+        ).strip()
+        sender_participant_id: str | None = ctx_participant_id or sender_actor_id
+        sender_display_name: str | None = ctx_display_name or None
+        if ctx_room_id and (sender_actor_id or ctx_participant_id):
+            lookup = getattr(
+                getattr(runtime, "_team_rooms_router", None), "get_room_participant", None
+            )
+            if callable(lookup):
+                candidates: list[str] = []
+                for candidate in (sender_actor_id, ctx_participant_id):
+                    if candidate and candidate not in candidates:
+                        candidates.append(candidate)
+                for candidate in candidates:
+                    participant = None
+                    with contextlib.suppress(Exception):
+                        participant = lookup(ctx_room_id, candidate)
+                    if isinstance(participant, dict):
+                        resolved_pid = str(participant.get("id") or "").strip()
+                        resolved_name = str(participant.get("display_name") or "").strip()
+                        if resolved_pid:
+                            sender_participant_id = resolved_pid
+                        if resolved_name:
+                            sender_display_name = resolved_name
+                        break
+        if not sender_display_name and sender_actor_id and sender_actor_id != "anonymous":
+            sender_display_name = sender_actor_id
         if delivery is not None:
             # This is a system continuation, never a fabricated human message.
             attachments = []
         elif validated.user_item_id is None:
-            user_item = UserMessageItem(text=text, attachments=attachments)
+            user_item = UserMessageItem(
+                text=text,
+                attachments=attachments,
+                senderActorId=sender_actor_id,
+                senderDisplayName=sender_display_name,
+                senderParticipantId=sender_participant_id,
+            )
         else:
             user_item = UserMessageItem(
                 id=validated.user_item_id,
                 text=text,
                 attachments=attachments,
+                senderActorId=sender_actor_id,
+                senderDisplayName=sender_display_name,
+                senderParticipantId=sender_participant_id,
             )
         if user_item is not None:
             turn.items.append(user_item)
@@ -338,14 +404,34 @@ async def _apply_cowork_turn_context(
     return explicit_project_command, _planned_pattern_execution
 
 
-async def _attach_resume_context(*, runtime, thread_id, text, intent):
+async def _attach_resume_context(
+    *,
+    runtime,
+    thread_id,
+    text,
+    intent,
+    user_item_id=None,
+):
     """Attach a confirmed resume intent or the recent paused-task context."""
     confirmed_resume_intent = await runtime._consume_confirmed_resume_intent(thread_id, text)
     if confirmed_resume_intent is None:
-        confirmed_resume_intent = await runtime._consume_paused_task_resume_intent(
-            thread_id,
-            text,
-        )
+        if user_item_id is not None:
+            try:
+                confirmed_resume_intent = await runtime._consume_paused_task_resume_intent(
+                    thread_id,
+                    text,
+                    user_item_id=user_item_id,
+                )
+            except TypeError:
+                confirmed_resume_intent = await runtime._consume_paused_task_resume_intent(
+                    thread_id,
+                    text,
+                )
+        else:
+            confirmed_resume_intent = await runtime._consume_paused_task_resume_intent(
+                thread_id,
+                text,
+            )
     if confirmed_resume_intent is not None:
         intent.user_context["resume_intent"] = confirmed_resume_intent
     else:
@@ -355,12 +441,14 @@ async def _attach_resume_context(*, runtime, thread_id, text, intent):
         # greeting while keeping a new objective isolated from old drafts.
         from runtime.core.cerebrum.pause_control import get_pause_controller
 
+        pause_ctrl = get_pause_controller()
+        resumable_requests = (
+            pause_ctrl.list_resumable()
+            if hasattr(pause_ctrl, "list_resumable")
+            else pause_ctrl.list_paused()
+        )
         paused_requests = sorted(
-            (
-                request
-                for request in get_pause_controller().list_paused()
-                if request.thread_id == thread_id
-            ),
+            (request for request in resumable_requests if request.thread_id == thread_id),
             key=lambda request: request.requested_at,
             reverse=True,
         )[:5]
@@ -567,7 +655,11 @@ async def _select_turn_route(
         coordinated=coordinated,
         requested_model=requested_model,
     )
-    if route.engine in {"opencode", "codex", "codebuddy"} and not orchestrated and not reflection:
+    if (
+        route.engine in {"opencode", "codex", "codebuddy", "antigravity", "dsh", "acp"}
+        and not orchestrated
+        and not reflection
+    ):
         # A role that runs on Codex by default skips the classification
         # above, and so does one the user moved to OpenCode. Re-evaluate the
         # cheap host predicate after final engine selection so safe

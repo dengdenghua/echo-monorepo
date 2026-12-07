@@ -4,7 +4,7 @@ App Server may expose contentItems as text joined with image data URLs.
 That value is neither an MCP CallToolResult nor necessarily valid JSON.
 """
 
-EMIT_ECHO_RESULT_JS = r'''
+EMIT_ECHO_RESULT_JS = r"""
 function emitEchoResult(value) {
   if (typeof value === "string") {
     // Parse envelopes when present; mixed text/image strings are not JSON.
@@ -45,7 +45,7 @@ function emitEchoResult(value) {
   }
   text(value);
 }
-'''.strip()
+""".strip()
 
 DYNAMIC_RESULT_CONTRACT = (
     "<echo-dynamic-tool-results>\n"

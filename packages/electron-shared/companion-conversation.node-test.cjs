@@ -27,3 +27,15 @@ test('pending chat stops when user leaves TV',async()=>{
 test('missing TV shell is bounded rather than leaving a permanent pending click',async()=>{
  const s=scene({mountedAt:Infinity});assert.equal(await openConversation(s.win,'',''),false);assert.ok(s.result().now>=20000&&s.result().now<20200);assert.equal(s.result().dispatches,0);
 });
+test('workspace idle click navigates to persistent Echo pet chat route',async()=>{
+ const location={hash:'#/workspace/community'};
+ const win={isDestroyed:()=>false,isMinimized:()=>false,show(){},focus(){},webContents:{isDestroyed:()=>false,getURL:()=>'echo-app://app/#/workspace/community',executeJavaScript:s=>vm.runInNewContext(s,{location,document:{querySelector:()=>null}})}};
+ assert.equal(await openConversation(win,'',''),true);
+ assert.equal(location.hash,'#/workspace/realtime/echo-assistant?agent=echo');
+});
+test('workspace active task click opens that task thread',async()=>{
+ const location={hash:'#/workspace/community'};
+ const win={isDestroyed:()=>false,isMinimized:()=>false,show(){},focus(){},webContents:{isDestroyed:()=>false,getURL:()=>'echo-app://app/#/workspace/community',executeJavaScript:s=>vm.runInNewContext(s,{location,document:{querySelector:()=>null}})}};
+ assert.equal(await openConversation(win,'','thread_456'),true);
+ assert.equal(location.hash,'#/workspace/realtime/thread_456');
+});

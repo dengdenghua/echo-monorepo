@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import logging
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from runtime.adapters.instrumentation import trace_stage
@@ -48,6 +50,7 @@ from runtime.platform.models import (
     new_id,
     now_utc,
 )
+from runtime.safety.approval.cancellation import current_cancellation_token
 
 if TYPE_CHECKING:
     from runtime.execution.arms.base import ArmPool, Worker
@@ -61,6 +64,7 @@ if TYPE_CHECKING:
 
 
 _DEFAULT_MAX_WORKERS = 4
+_logger = logging.getLogger(__name__)
 
 
 class SwarmRuntime:
@@ -72,6 +76,9 @@ class SwarmRuntime:
         journal: Journal | None = None,
         max_workers: int = _DEFAULT_MAX_WORKERS,
         skill_resources: Callable[[str], list[str]] | None = None,
+        worker_watchdog_s: float = 0.0,
+        on_stall: Callable[[dict[str, Any]], None] | None = None,
+        worktree_root: str | None = None,
     ) -> None:
         if max_workers < 1:
             raise ValueError(f"max_workers must be >= 1, got {max_workers}")
@@ -85,6 +92,9 @@ class SwarmRuntime:
         # ⇒ assignments keep whatever exclusive_resources they were split with
         # (empty by default), so behaviour is unchanged.
         self._skill_resources = skill_resources
+        self._worker_watchdog_s = max(0.0, float(worker_watchdog_s or 0.0))
+        self._on_stall = on_stall
+        self._worktree_root = str(worktree_root).strip() if worktree_root else None
 
     def run(
         self,
@@ -142,6 +152,9 @@ class SwarmRuntime:
             phase_reports: list[SwarmPhaseReport] = []
             max_layer_parallelism = 0
             for prepared in prepared_layers:
+                if current_cancellation_token().is_cancelled:
+                    all_results.extend(self._cancelled_layer_results(prepared))
+                    break
                 phase = prepared.phase
                 phase_started_at = time.perf_counter()
                 events.append(
@@ -172,13 +185,11 @@ class SwarmRuntime:
                     )
                 )
                 dispatched_results = self._dispatch(
-                    prepared.pairs,
-                    budget,
-                    seed_outputs=accumulated_outputs,
+                    prepared.pairs, budget, seed_outputs=accumulated_outputs
                 )
                 layer_results = [
                     *dispatched_results,
-                    *(result for _assignment, result in prepared.unmatched),
+                    *(r for _a, r in prepared.unmatched),
                 ]
                 all_results.extend(layer_results)
                 # Feed this layer's outputs forward for the next layer's refs.
@@ -188,12 +199,7 @@ class SwarmRuntime:
                     graph.task_id,
                     phase.phase_index,
                     [
-                        *(
-                            (assignment, result)
-                            for (assignment, _arm), result in zip(
-                                prepared.pairs, dispatched_results, strict=False
-                            )
-                        ),
+                        *((a, r) for (a, _arm), r in zip(prepared.pairs, dispatched_results, strict=False)),
                         *prepared.unmatched,
                     ],
                 )
@@ -285,6 +291,18 @@ class SwarmRuntime:
                     output_present=any(bool(h.summary) for h in all_handoffs),
                 ).to_dict(),
             )
+
+    @staticmethod
+    def _cancelled_layer_results(prepared: _PreparedLayer) -> list[ArmResult]:
+        return [
+            ArmResult(
+                arm_id=getattr(arm, "arm_id", ArmId("unassigned")),
+                task_id=assignment.subgraph.task_id,
+                status="failed",
+                reason="cancelled",
+            )
+            for assignment, arm in prepared.pairs
+        ] + [result for _assignment, result in prepared.unmatched]
 
     def _split_layers(
         self,
@@ -400,14 +418,11 @@ class SwarmRuntime:
         # timeout the hung arm is failed with an explicit reason, pending
         # futures are cancelled, and the executor is released without
         # waiting for the (uninterruptible) Python worker thread.
-        layer_timeout_s = self._layer_budget_timeout_s(budget)
+        layer_timeout_s, is_watchdog = self._effective_layer_timeout_s(budget)
         executor = ThreadPoolExecutor(max_workers=self._max_workers)
         try:
             spawned: list[tuple[Future[ArmResult], Any, Any]] = [
                 (
-                    # Each worker needs its own Context; sharing one Context
-                    # across concurrent arms raises on re-entry. Preserve the
-                    # host request, permissions and cancellation token.
                     executor.submit(
                         contextvars.copy_context().run,
                         self._run_one,
@@ -421,56 +436,81 @@ class SwarmRuntime:
                 )
                 for assignment, arm in pairs
             ]
-            start = time.monotonic()
-            slot_results: dict[int, ArmResult] = {}
-            for slot, (fut, _assignment, _arm) in enumerate(spawned):
-                remaining = (
-                    None
-                    if layer_timeout_s <= 0
-                    else max(0.0, layer_timeout_s - (time.monotonic() - start))
-                )
-                try:
-                    slot_results[slot] = fut.result(timeout=remaining)
-                except TimeoutError:
-                    break
-                except Exception as e:  # Implementation note.
-                    slot_results[slot] = ArmResult(
-                        arm_id=ArmId("unknown"),
-                        task_id=TaskId(new_id()),
-                        status="failed",
-                        reason=f"executor_error:{e!s}",
-                    )
-            # Sweep: futures without a result are either still running (hung
-            # past the layer budget) or completed between the timeout and
-            # this sweep.
-            for slot, (fut, assignment, arm) in enumerate(spawned):
-                if slot in slot_results:
-                    continue
-                fut.cancel()
-                if fut.done():
-                    try:
-                        slot_results[slot] = fut.result(timeout=0)
-                    except Exception as e:  # noqa: BLE001
-                        slot_results[slot] = ArmResult(
-                            arm_id=getattr(arm, "arm_id", ArmId("unknown")),
-                            task_id=assignment.subgraph.task_id,
-                            status="failed",
-                            reason=f"executor_error:{e!s}",
-                        )
-                else:
-                    slot_results[slot] = ArmResult(
-                        arm_id=getattr(arm, "arm_id", ArmId("unknown")),
-                        task_id=assignment.subgraph.task_id,
-                        status="failed",
-                        reason=f"layer_budget_timeout after {layer_timeout_s:g}s",
-                    )
+            slot_results = self._collect_spawned_results(
+                spawned, layer_timeout_s=layer_timeout_s, is_watchdog=is_watchdog
+            )
             results = [slot_results[i] for i in range(len(spawned))]
         finally:
-            # wait=False: a hung worker thread cannot be force-killed; the
-            # swarm must proceed without it (the layer already recorded the
-            # timeout). Queued futures are cancelled.
             executor.shutdown(wait=False, cancel_futures=True)
         return results
+
+    def _collect_spawned_results(
+        self,
+        spawned: list[tuple[Future[ArmResult], Any, Any]],
+        *,
+        layer_timeout_s: float,
+        is_watchdog: bool,
+    ) -> dict[int, ArmResult]:
+        start = time.monotonic()
+        slot_results: dict[int, ArmResult] = {}
+        for slot, (fut, _assignment, _arm) in enumerate(spawned):
+            remaining = (
+                None
+                if layer_timeout_s <= 0
+                else max(0.0, layer_timeout_s - (time.monotonic() - start))
+            )
+            try:
+                slot_results[slot] = fut.result(timeout=remaining)
+            except TimeoutError:
+                break
+            except Exception as e:  # noqa: BLE001 — executor error isolated to failed ArmResult
+                slot_results[slot] = ArmResult(
+                    arm_id=ArmId("unknown"),
+                    task_id=TaskId(new_id()),
+                    status="failed",
+                    reason=f"executor_error:{e!s}",
+                )
+        for slot, (fut, assignment, arm) in enumerate(spawned):
+            if slot in slot_results:
+                continue
+            fut.cancel()
+            arm_id = getattr(arm, "arm_id", ArmId("unknown"))
+            task_id = assignment.subgraph.task_id
+            if fut.done():
+                try:
+                    slot_results[slot] = fut.result(timeout=0)
+                except Exception as e:  # noqa: BLE001 — isolated arm exception
+                    slot_results[slot] = ArmResult(
+                        arm_id=arm_id, task_id=task_id, status="failed", reason=f"executor_error:{e!s}"
+                    )
+            else:
+                if is_watchdog:
+                    self._notify_stall(arm_id, task_id, layer_timeout_s)
+                    reason = f"watchdog_stalled after {layer_timeout_s:g}s"
+                else:
+                    reason = f"layer_budget_timeout after {layer_timeout_s:g}s"
+                slot_results[slot] = ArmResult(
+                    arm_id=arm_id, task_id=task_id, status="failed", reason=reason
+                )
+        return slot_results
+
+    def _notify_stall(self, arm_id: Any, task_id: Any, timeout_s: float) -> None:
+        payload = {"arm_id": str(arm_id), "task_id": str(task_id), "timeout_s": timeout_s}
+        self._publish("arm.stalled", payload)
+        if self._on_stall is not None:
+            try:
+                self._on_stall(payload)
+            except Exception as exc:  # noqa: BLE001 — stall callback must not mask layer recovery
+                _logger.debug("Swarm on_stall callback failed: %s", exc)
+
+    def _effective_layer_timeout_s(self, budget: Any) -> tuple[float, bool]:
+        """Combine budget latency limit and watchdog threshold into ``(timeout_s, is_watchdog)``."""
+        budget_timeout = self._layer_budget_timeout_s(budget)
+        if self._worker_watchdog_s > 0 and (
+            budget_timeout <= 0 or self._worker_watchdog_s < budget_timeout
+        ):
+            return self._worker_watchdog_s, True
+        return budget_timeout, False
 
     def _layer_budget_timeout_s(self, budget: Any) -> float:
         """Layer wall-clock ceiling derived from the budget's latency limit
@@ -498,19 +538,20 @@ class SwarmRuntime:
             {"arm_id": str(arm_id), "task_id": str(task_id)},
         )
         try:
-            if not seed_outputs:
-                # No cross-layer outputs to thread → keep the original call so
-                # custom/legacy Worker.handle implementations are unaffected.
-                return arm.handle(assignment, budget)
-            try:
-                return arm.handle(assignment, budget, seed_outputs=seed_outputs)
-            except TypeError as exc:
-                # A Worker.handle that doesn't accept the kwarg (test doubles,
-                # third-party arms) — fall back; it just won't see prior outputs.
-                if "seed_outputs" not in str(exc):
-                    raise
-                return arm.handle(assignment, budget)
-        except Exception as e:
+            with self._arm_workspace_context(arm_id, task_id):
+                if not seed_outputs:
+                    # No cross-layer outputs to thread → keep the original call so
+                    # custom/legacy Worker.handle implementations are unaffected.
+                    return arm.handle(assignment, budget)
+                try:
+                    return arm.handle(assignment, budget, seed_outputs=seed_outputs)
+                except TypeError as exc:
+                    # A Worker.handle that doesn't accept the kwarg (test doubles,
+                    # third-party arms) — fall back; it just won't see prior outputs.
+                    if "seed_outputs" not in str(exc):
+                        raise
+                    return arm.handle(assignment, budget)
+        except Exception as e:  # noqa: BLE001 — surface arm failure as ArmResult
             return ArmResult(
                 arm_id=arm_id,
                 task_id=task_id,
@@ -523,6 +564,29 @@ class SwarmRuntime:
                 {"arm_id": str(arm_id), "task_id": str(task_id)},
             )
             self._release_resources(arm_id, claimed)
+
+    @contextlib.contextmanager
+    def _arm_workspace_context(self, arm_id: ArmId, task_id: TaskId) -> Any:
+        if not self._worktree_root:
+            yield None
+            return
+        try:
+            from runtime.execution.subagents.worktree_loop import is_git_repo, worktree_scope
+        except ImportError as exc:
+            _logger.debug("worktree_loop unavailable for swarm isolation: %s", exc)
+            yield None
+            return
+        root = str(Path(self._worktree_root))
+        if not is_git_repo(root):
+            yield None
+            return
+        slug = f"swarm-{arm_id}-{str(task_id)[:8]}"
+        try:
+            with worktree_scope(root, slug) as wt:
+                yield wt
+        except (OSError, RuntimeError) as exc:
+            _logger.debug("Swarm worktree setup failed (%s); falling back to shared root", exc)
+            yield None
 
     # ─── ADR-010 · resource contention ────────────────────────
 
@@ -585,9 +649,10 @@ class SwarmRuntime:
                 uris.extend(self._skill_resources(str(ref)))
         if not uris:
             return assignment
-        # dedupe, preserve first-seen order; merge with any pre-set resources.
+        # dedupe and sort canonically so two arms claiming {A, B} cannot
+        # acquire in opposite order and deadlock for the 30s lease TTL.
         merged = list(assignment.exclusive_resources) + uris
-        return assignment.model_copy(update={"exclusive_resources": list(dict.fromkeys(merged))})
+        return assignment.model_copy(update={"exclusive_resources": sorted(dict.fromkeys(merged))})
 
     def _publish(self, topic: str, payload: dict[str, Any]) -> None:
         if self._signal_bus is None:

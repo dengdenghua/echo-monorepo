@@ -164,7 +164,8 @@ export function WorkdirFolderBrowser({
   onEnterDirectory: (entryPath: string) => void;
   onChoose: (dir: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.startsWith("zh");
   return (
     <details
       className="group border-t border-border-default px-2.5 py-2"
@@ -178,13 +179,25 @@ export function WorkdirFolderBrowser({
         </span>
       </summary>
       <div className="mt-1">
-        <div
-          className="px-1 pb-1 text-xs font-mono text-muted-foreground/80 truncate"
-          title={browsePath}
-        >
-          {browsePath || "—"}
+        <div className="flex items-center gap-1.5 px-1 pb-1">
+          <div
+            className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground/80"
+            title={browsePath}
+          >
+            {browsePath || (isZh ? "盘符与常用目录" : "Drives & shortcuts")}
+          </div>
+          {browsePath ? (
+            <button
+              type="button"
+              data-testid="choose-current-browse-dir"
+              onClick={() => onChoose(browsePath)}
+              className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              {isZh ? "选择当前目录" : "Select folder"}
+            </button>
+          ) : null}
         </div>
-        {upDir && (
+        {upDir ? (
           <button
             type="button"
             onClick={() => onBrowse(upDir)}
@@ -192,7 +205,15 @@ export function WorkdirFolderBrowser({
           >
             .. / {t.codeMode.parentFolder}
           </button>
-        )}
+        ) : browsePath ? (
+          <button
+            type="button"
+            onClick={() => onBrowse("")}
+            className="block w-full rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            .. / {isZh ? "返回盘符与常用目录" : "Drives & shortcuts"}
+          </button>
+        ) : null}
         {browseLoading ? (
           <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
             <Loader2Icon className="size-3 animate-spin" />

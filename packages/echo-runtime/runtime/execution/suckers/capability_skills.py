@@ -605,9 +605,11 @@ def _use_capability_for_registry(registry: SkillRegistry):
             }
         call_args = prepared.args
         try:
-            from runtime.execution.tool_engine.coordination_guard import invoke_coordinated
+            from runtime.execution.tool_engine.skill_gate import execute_prepared_inner_skill
 
-            result = invoke_coordinated(skill, call_args)
+            result = execute_prepared_inner_skill(
+                skill, call_args, caller=f"use_capability:{entry.get('id')}"
+            )
         except Exception as exc:  # noqa: BLE001
             return {
                 "ok": False,

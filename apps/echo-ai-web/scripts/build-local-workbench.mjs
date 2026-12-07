@@ -15,12 +15,6 @@ const packages = {
     // Project records belong to the host, never to the removable UI package.
     data: [],
   },
-  self_evolution: {
-    name: "自进化",
-    description: "双螺旋、候选基因、治理与审计",
-    route: "/workspace/evolution",
-    module: "evolution",
-  },
   design: {
     name: "设计画布",
     description: "视觉创作、素材编排与设计工作流",
@@ -36,14 +30,6 @@ const packages = {
     runtime: "narrative_studio",
     data: ["narrative-studio"],
   },
-  "paper-trading": {
-    name: "模拟炒股",
-    description: "策略验证与模拟交易",
-    route: "/workspace/paper-trading",
-    module: "paper.trading",
-    runtime: "paper_trading",
-    data: [],
-  },
   intelligence: {
     name: "自动化",
     description: "持续跟踪主题与情报",
@@ -57,7 +43,7 @@ const packages = {
     module: "community",
   },
 };
-const packageId = process.argv[2] || "self_evolution";
+const packageId = process.argv[2] || "projects";
 if (!Object.hasOwn(packages, packageId))
   throw new Error(`Unsupported workbench: ${packageId}`);
 const output = path.resolve(

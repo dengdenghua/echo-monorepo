@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
+from typing import Any
 
 
 def _ensure_utf8_stdio() -> None:
@@ -116,6 +117,16 @@ from runtime._cli_parser import _build_parser, _normalize_cli_argv
 from runtime.platform.i18n import set_lang
 
 
+def _run_stdio_bridge_command(args: Any) -> int:
+    if args.command == "acp":
+        from runtime.cli_acp import run_acp_command
+
+        return run_acp_command(args)
+    from runtime.cli_mcp import run_mcp_command
+
+    return run_mcp_command(args)
+
+
 def _main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for ``echo-ai``.
 
@@ -139,10 +150,8 @@ def _main(argv: list[str] | None = None) -> int:
             return list_code_sessions(args)
         return run_code_command(args, color=color)
 
-    if args.command == "mcp":
-        from runtime.cli_mcp import run_mcp_command
-
-        return run_mcp_command(args)
+    if args.command in {"mcp", "acp"}:
+        return _run_stdio_bridge_command(args)
 
     if args.command == "bugfix-demo":
         from demos.bugfix_demo import run_demo as _bugfix

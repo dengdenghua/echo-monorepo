@@ -68,5 +68,7 @@ test("dynamic companion menu exposes synced roles, engines, and continuity appro
  await h.call("companion:chat");
  assert.deepEqual(JSON.parse(JSON.stringify(h.openedTargets()[0])),{agentId:"coder",engine:"dsh"});
  assert.deepEqual(JSON.parse(JSON.stringify(h.openedTargets()[1])),{route:"/workspace/devices"});
+ await h.call("companion:quick-action","open-task-space");
+ assert.equal(h.openedTargets().at(-1).action,"open-task-space");
  h.c.shutdown();
 });

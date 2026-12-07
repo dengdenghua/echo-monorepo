@@ -342,7 +342,7 @@ export function FileAttachment({
             <button
               type="button"
               onClick={() => onRemoveFile(file.id)}
-              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
+              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
               title={t.chatInputBox.removeImage}
               aria-label={`${t.chatInputBox.removeImage}: ${displayName}`}
             >
@@ -400,7 +400,7 @@ export function FileAttachment({
             <button
               type="button"
               onClick={() => onRemoveImage(index)}
-              className="absolute right-0.5 top-0.5 flex size-5 items-center justify-center rounded-full bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity hover:text-foreground group-hover:opacity-100"
+              className="absolute right-0.5 top-0.5 flex size-5 items-center justify-center rounded-full bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
               title={t.chatInputBox.removeImage}
             >
               ×

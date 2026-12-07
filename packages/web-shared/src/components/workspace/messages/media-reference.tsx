@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 
+import { fileReferencePreviewCopy } from "@/core/i18n/locales/linked-file-reference";
+import { safeIframeSrc } from "@/core/utils/safe-url";
+
 type Point = { x: number; y: number };
 export function imageRegion(start: Point, end: Point) {
   const clamp = (n: number) => Math.max(0, Math.min(1, n));
@@ -18,20 +21,24 @@ export function MediaReference({
   type,
   path,
   zh,
+  locale,
   onQuote,
 }: {
   url: string;
   type: string;
   path: string;
-  zh: boolean;
+  zh?: boolean;
+  locale?: string;
   onQuote?: (reference: string) => void;
 }) {
+  const copy = fileReferencePreviewCopy(locale ?? zh).media;
   const start = useRef<Point | undefined>(undefined);
   const [region, setRegion] = useState<ReturnType<typeof imageRegion>>();
   const [page, setPage] = useState("1");
   const [displayPage, setDisplayPage] = useState(1);
   const validPage = /^[1-9]\d{0,5}$/.test(page);
   const isImage = type.startsWith("image/");
+  const safePdfUrl = safeIframeSrc(url);
   const point = (event: React.PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     return {
@@ -44,11 +51,7 @@ export function MediaReference({
       {isImage ? (
         <>
           {onQuote && (
-            <p className="text-xs text-muted-foreground">
-              {zh
-                ? "在图片上拖动框选，或直接引用整张图片。"
-                : "Drag to select a region, or reference the whole image."}
-            </p>
+            <p className="text-xs text-muted-foreground">{copy.dragHint}</p>
           )}
           <div className="flex justify-center">
             <div
@@ -107,17 +110,20 @@ export function MediaReference({
         </>
       ) : (
         <>
-          <iframe
-            title={path}
-            src={`${url}#page=${displayPage}`}
-            className="h-[55vh] w-full"
-          />
+          {safePdfUrl && (
+            <iframe
+              title={path}
+              src={`${safePdfUrl}#page=${displayPage}`}
+              sandbox="allow-scripts allow-same-origin allow-downloads"
+              className="h-[55vh] w-full"
+            />
+          )}
           {onQuote && (
             <div className="flex items-center gap-2 text-sm">
               <label>
-                {zh ? "引用页码" : "Page to reference"}
+                {copy.pageToReference}
                 <input
-                  aria-label={zh ? "引用页码" : "Page to reference"}
+                  aria-label={copy.pageToReference}
                   inputMode="numeric"
                   value={page}
                   onChange={(e) => setPage(e.target.value)}
@@ -128,16 +134,12 @@ export function MediaReference({
                 disabled={!validPage}
                 onClick={() => setDisplayPage(Number(page))}
               >
-                {zh ? "定位" : "Go to page"}
+                {copy.goToPage}
               </button>
             </div>
           )}
           {onQuote && (
-            <p className="text-xs text-muted-foreground">
-              {zh
-                ? "请填写要引用的页码；PDF 阅读器内翻页不会同步此输入框。"
-                : "Enter the page to reference; scrolling inside the PDF viewer does not update this field."}
-            </p>
+            <p className="text-xs text-muted-foreground">{copy.pdfSyncNote}</p>
           )}
         </>
       )}
@@ -156,19 +158,13 @@ export function MediaReference({
           >
             {isImage
               ? region
-                ? zh
-                  ? "引用选中区域"
-                  : "Reference selected region"
-                : zh
-                  ? "引用图片"
-                  : "Reference image"
-              : zh
-                ? "引用此页"
-                : "Reference page"}
+                ? copy.referenceRegion
+                : copy.referenceImage
+              : copy.referencePage}
           </button>
           {region && (
             <button onClick={() => setRegion(undefined)}>
-              {zh ? "清除框选" : "Clear selection"}
+              {copy.clearSelection}
             </button>
           )}
         </div>

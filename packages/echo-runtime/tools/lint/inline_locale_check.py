@@ -29,7 +29,7 @@ EXCLUDE_PARTS = ("core/i18n/", "node_modules", "core/api/openapi-types.ts")
 TEST_RE = re.compile(r"\.(test|spec)\.[jt]sx?$")
 # `locale.startsWith("zh")`, `lang === "zh-CN"`, and `zh ? … : …` ternaries.
 BRANCH_RE = re.compile(
-    r"""startsWith\(\s*["']zh["']\s*\)|===?\s*["']zh(?:-CN)?["']|\bzh(?:Ui)?\s*\?"""
+    r"""startsWith\(\s*["']zh["']\s*\)|===?\s*["']zh(?:-CN)?["']|\bzh(?:Ui)?\s*\?(?!:)"""
 )
 
 

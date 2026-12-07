@@ -232,14 +232,24 @@ export type DesktopOwnerLoginResult =
       detail?: string;
     };
 
+export interface ExtensionSidePanelState {
+  id: string;
+  name: string;
+  path: string;
+}
+
 export interface EchoElectronAPI {
   auth?: {
     desktopOwnerLogin: () => Promise<DesktopOwnerLoginResult>;
   };
-  isElectron: true;
+  isElectron: boolean;
+  isEchoShell?: boolean;
+  runtime?: "electron" | "echo-shell";
   platform: NodeJS.Platform;
   /** The native title bar overlaps web content only in the main shell window. */
   windowControlsOverlay?: boolean;
+  /** The verified development launcher provides the same-origin Vite API proxy. */
+  useDevApiProxy?: boolean;
   /** Synchronous backend URL injected by Electron preload for packaged builds. */
   backendBaseURL?: string;
 
@@ -577,6 +587,9 @@ export interface EchoElectronAPI {
     setAudioVolume: (
       percentage: number,
     ) => Promise<{ ok: boolean; error?: string }>;
+    setAudioMuted?: (
+      muted: boolean,
+    ) => Promise<{ ok: boolean; error?: string }>;
     setDisplayBrightness: (
       percentage: number,
     ) => Promise<{ ok: boolean; error?: string }>;
@@ -689,6 +702,7 @@ export interface EchoElectronAPI {
       error?: string;
     }>;
     openItem: (path: string) => Promise<{ ok: boolean; error?: string }>;
+    revealItem?: (path: string) => Promise<{ ok: boolean; error?: string }>;
     /** Moves one direct Desktop item to the operating system trash. */
     trashItem: (path: string) => Promise<{ ok: boolean; error?: string }>;
     installContextMenu: () => Promise<{ ok: boolean; error?: string }>;

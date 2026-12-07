@@ -1,7 +1,13 @@
 // Browser session API, its payload types and the screenshot helpers behind
 // the agent browser preview (browser-preview-panel.tsx).
-import { getBackendBaseURL } from "@/core/config";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
+import {
+  apiFetch,
+  apiGet,
+  apiPost,
+  EchoAPIError,
+  failureDetail,
+  type ApiFailure,
+} from "@/core/api/request";
 import type { EchoBrowserSessionIdentity } from "@/core/browser/api";
 
 // ---------------------------------------------------------------------------
@@ -51,11 +57,30 @@ export async function dataUrlToFile(
   filename: string,
   fallbackMime = "image/png",
 ): Promise<File> {
-  const response = await fetch(dataUrl);
-  const blob = await response.blob();
-  return new File([blob], filename, {
-    type: blob.type || fallbackMime,
-  });
+  const comma = dataUrl.indexOf(",");
+  if (!dataUrl.startsWith("data:") || comma === -1) {
+    throw new Error("Invalid data URL");
+  }
+  const meta = dataUrl.slice(5, comma);
+  const encoded = dataUrl.slice(comma + 1);
+  const isBase64 = /(?:^|;)base64$/i.test(meta);
+  const rawMime = meta.split(";")[0]?.trim();
+  const mime = rawMime || fallbackMime;
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (isBase64) {
+    const binary = atob(encoded);
+    const buffer = new ArrayBuffer(binary.length);
+    bytes = new Uint8Array(buffer);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+  } else {
+    const textBytes = new TextEncoder().encode(decodeURIComponent(encoded));
+    const buffer = new ArrayBuffer(textBytes.byteLength);
+    bytes = new Uint8Array(buffer);
+    bytes.set(textBytes);
+  }
+  return new File([bytes], filename, { type: mime });
 }
 
 export async function renderAnnotatedScreenshot(
@@ -150,198 +175,155 @@ export interface BrowserSemanticSnapshot {
 // API helpers
 // ---------------------------------------------------------------------------
 
+function detailOr(fallback: string): (failure: ApiFailure) => string {
+  return (failure) => {
+    const detail = failureDetail(failure);
+    return typeof detail === "string" && detail ? detail : fallback;
+  };
+}
+
 export const browserApi = {
-  async sessionStatus(
+  sessionStatus(
     sessionId: string,
   ): Promise<{ exists: boolean; session: BrowserSession }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/session/status?session_id=${encodeURIComponent(sessionId)}`,
-      { headers: authHeaders() },
-    );
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(data.detail || "Failed to get browser session status");
-    }
-    return res.json();
+    return apiGet("/api/browser/session/status", {
+      query: { session_id: sessionId },
+      errorMessage: detailOr("Failed to get browser session status"),
+    }) as Promise<{ exists: boolean; session: BrowserSession }>;
   },
 
-  async ensure(
+  ensure(
     identity: EchoBrowserSessionIdentity,
   ): Promise<{ status: string; session: BrowserSession }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/session/ensure`,
-      {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({
-          session_id: identity.sessionId,
-          project_id: identity.projectId,
-          profile_id: identity.profileId,
-          headless: true,
-        }),
+    return apiPost("/api/browser/session/ensure", {
+      body: {
+        session_id: identity.sessionId,
+        project_id: identity.projectId,
+        profile_id: identity.profileId,
+        headless: true,
       },
-    );
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(data.detail || "Failed to start browser session");
-    }
-    return res.json();
+      errorMessage: detailOr("Failed to start browser session"),
+    }) as Promise<{ status: string; session: BrowserSession }>;
   },
 
-  async setViewport(
+  setViewport(
     identity: EchoBrowserSessionIdentity,
     width: number,
     height: number,
   ): Promise<{ ok: boolean; session: BrowserSession }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/session/viewport`,
-      {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({
-          session_id: identity.sessionId,
-          project_id: identity.projectId,
-          profile_id: identity.profileId,
-          width,
-          height,
-          headless: true,
-        }),
-      },
-    );
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(data.detail || "Failed to update browser viewport");
-    }
-    return res.json();
-  },
-
-  async reset(identity: EchoBrowserSessionIdentity): Promise<void> {
-    await fetch(`${getBackendBaseURL()}/api/browser/session/reset`, {
-      method: "POST",
-      headers: jsonAuthHeaders(),
-      body: JSON.stringify({
+    return apiPost("/api/browser/session/viewport", {
+      body: {
         session_id: identity.sessionId,
         project_id: identity.projectId,
         profile_id: identity.profileId,
-      }),
-    });
+        width,
+        height,
+        headless: true,
+      },
+      errorMessage: detailOr("Failed to update browser viewport"),
+    }) as Promise<{ ok: boolean; session: BrowserSession }>;
   },
 
-  async navigate(
+  async reset(identity: EchoBrowserSessionIdentity): Promise<void> {
+    try {
+      await apiFetch("post", "/api/browser/session/reset", {
+        body: {
+          session_id: identity.sessionId,
+          project_id: identity.projectId,
+          profile_id: identity.profileId,
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof EchoAPIError)) throw error;
+    }
+  },
+
+  navigate(
     identity: EchoBrowserSessionIdentity,
     url: string,
   ): Promise<PageInfo> {
-    const res = await fetch(`${getBackendBaseURL()}/api/browser/navigate`, {
-      method: "POST",
-      headers: jsonAuthHeaders(),
-      body: JSON.stringify({
+    return apiPost("/api/browser/navigate", {
+      body: {
         session_id: identity.sessionId,
         project_id: identity.projectId,
         profile_id: identity.profileId,
         url,
-      }),
-    });
-    if (!res.ok) throw new Error("Navigation failed");
-    return res.json();
+      },
+      errorMessage: () => "Navigation failed",
+    }) as Promise<PageInfo>;
   },
 
-  async action(
+  action(
     identity: EchoBrowserSessionIdentity,
     action: string,
     params: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
-    const res = await fetch(`${getBackendBaseURL()}/api/browser/action`, {
-      method: "POST",
-      headers: jsonAuthHeaders(),
-      body: JSON.stringify({
+    return apiPost("/api/browser/action", {
+      body: {
         session_id: identity.sessionId,
         project_id: identity.projectId,
         profile_id: identity.profileId,
         action,
         ...params,
-      }),
-    });
-    if (!res.ok) throw new Error("Action failed");
-    return res.json();
+      },
+      errorMessage: () => "Action failed",
+    }) as Promise<Record<string, unknown>>;
   },
 
   async semanticSnapshot(
     identity: EchoBrowserSessionIdentity,
   ): Promise<BrowserSemanticSnapshot> {
-    const res = await fetch(`${getBackendBaseURL()}/api/browser/action`, {
-      method: "POST",
-      headers: jsonAuthHeaders(),
-      body: JSON.stringify({
+    const data = (await apiPost("/api/browser/action", {
+      body: {
         session_id: identity.sessionId,
         project_id: identity.projectId,
         profile_id: identity.profileId,
         action: "aria",
-      }),
-    });
-    if (!res.ok) throw new Error("Semantic snapshot failed");
-    const data = await res.json();
-    const snapshot: BrowserSemanticSnapshot = data.nodes ?? {};
-    return snapshot;
-  },
-
-  async queueReplayCase(sessionId: string): Promise<{ ok: boolean }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/session/replay-case/queue`,
-      {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({
-          session_id: sessionId,
-          reason: "agent preview handoff",
-          priority: "normal",
-        }),
       },
-    );
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(data.detail || "Failed to queue replay case");
-    }
-    return res.json();
+      errorMessage: () => "Semantic snapshot failed",
+    })) as { nodes?: BrowserSemanticSnapshot };
+    return data.nodes ?? {};
   },
 
-  async screenshotBase64(
+  queueReplayCase(sessionId: string): Promise<{ ok: boolean }> {
+    return apiPost("/api/browser/session/replay-case/queue", {
+      body: {
+        session_id: sessionId,
+        reason: "agent preview handoff",
+        priority: "normal",
+      },
+      errorMessage: detailOr("Failed to queue replay case"),
+    }) as Promise<{ ok: boolean }>;
+  },
+
+  screenshotBase64(
     sessionId: string,
   ): Promise<{ base64: string; width: number; height: number }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/screenshot/base64?session_id=${encodeURIComponent(sessionId)}`,
-      { headers: authHeaders() },
-    );
-    if (!res.ok) throw new Error("Screenshot failed");
-    return res.json();
+    return apiGet("/api/browser/screenshot/base64", {
+      query: { session_id: sessionId },
+      errorMessage: () => "Screenshot failed",
+    }) as Promise<{ base64: string; width: number; height: number }>;
   },
 
-  async pageInfo(sessionId: string): Promise<PageInfo> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/page-info?session_id=${encodeURIComponent(sessionId)}`,
-      { headers: authHeaders() },
-    );
-    if (!res.ok) throw new Error("Failed to get page info");
-    return res.json();
+  pageInfo(sessionId: string): Promise<PageInfo> {
+    return apiGet("/api/browser/page-info", {
+      query: { session_id: sessionId },
+      errorMessage: () => "Failed to get page info",
+    }) as Promise<PageInfo>;
   },
 
-  async actionLog(
+  actionLog(
     sessionId: string,
     limit = 50,
   ): Promise<{ actions: ActionLogEntry[] }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/action-log?session_id=${encodeURIComponent(sessionId)}&limit=${limit}`,
-      { headers: authHeaders() },
-    );
-    if (!res.ok) return { actions: [] };
-    return res.json();
+    return apiGet("/api/browser/action-log", {
+      query: { session_id: sessionId, limit },
+    }).catch(() => ({ actions: [] })) as Promise<{ actions: ActionLogEntry[] }>;
   },
 
-  async sessionHealth(sessionId: string): Promise<BrowserSessionHealth | null> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/browser/session/health?session_id=${encodeURIComponent(sessionId)}`,
-      { headers: authHeaders() },
-    );
-    if (!res.ok) return null;
-    return res.json();
+  sessionHealth(sessionId: string): Promise<BrowserSessionHealth | null> {
+    return apiGet("/api/browser/session/health", {
+      query: { session_id: sessionId },
+    }).catch(() => null) as Promise<BrowserSessionHealth | null>;
   },
 };

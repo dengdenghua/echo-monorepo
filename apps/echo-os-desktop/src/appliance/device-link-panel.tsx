@@ -20,17 +20,22 @@ import {
   Loader2Icon,
   LockKeyholeIcon,
   PlusIcon,
+  QrCodeIcon,
   RefreshCwIcon,
   RouterIcon,
   ShieldCheckIcon,
   SmartphoneIcon,
+  SparklesIcon,
   Trash2Icon,
   UnplugIcon,
   UploadCloudIcon,
   WifiIcon,
 } from "lucide-react";
 
+import { authHeader } from "@/appliance/auth";
 import { requestHighRiskApproval } from "@/appliance/approval";
+import { OPEN_EDGE_SUPERHUB_EVENT } from "@/appliance/edge-superhub-drawer";
+import { pushCrossDeviceClipboard } from "@/appliance/super-device-clipboard";
 import {
   createPairingInvitation,
   disableDeviceLink,
@@ -53,6 +58,7 @@ import {
   SystemAppTrafficLights,
 } from "@/appliance/system-app-window";
 import { cn } from "@/lib/utils";
+import { QRCodeSVG } from "qrcode.react";
 
 type DeviceLinkSection = "devices" | "pair" | "sync" | "remote";
 type PendingAction =
@@ -217,6 +223,18 @@ function PhoneMirrorNotice({ devices }: { devices: LinkedDevice[] }) {
   );
 }
 
+function detectDesktopRuntimeLabel(): string {
+  if (typeof window === "undefined") return "Web";
+  const echo = (
+    window as unknown as {
+      echo?: { isEchoShell?: boolean; isElectron?: boolean };
+    }
+  ).echo;
+  if (echo?.isEchoShell) return "Echo Shell · Chromium 159";
+  if (echo?.isElectron) return "Electron";
+  return "Web";
+}
+
 export function DeviceLinkPanel({
   open,
   intent = "devices",
@@ -242,6 +260,281 @@ export function DeviceLinkPanel({
     null,
   );
   const [copied, setCopied] = useState(false);
+  const [remoteCopiedKey, setRemoteCopiedKey] = useState<string | null>(null);
+  const [clipSyncStatus, setClipSyncStatus] = useState<string | null>(null);
+  const [autoClipSync, setAutoClipSync] = useState(false);
+  const [echoBrowserStatus, setEchoBrowserStatus] = useState<{
+    available?: boolean;
+    running?: boolean;
+    pipeName?: string;
+  } | null>(null);
+  const [togglingBrowser, setTogglingBrowser] = useState(false);
+  const [kvmState, setKvmState] = useState<{
+    serverRunning?: boolean;
+    serverPort?: number | null;
+    tokenPreview?: string;
+    serverToken?: string;
+    localAddresses?: string[];
+    pairingUri?: string;
+    peer?: { host: string; port: number; name?: string } | null;
+    receivedCount?: number;
+  } | null>(null);
+  const [showKvmPairing, setShowKvmPairing] = useState(false);
+  const [kvmPeerInput, setKvmPeerInput] = useState("");
+  const [kvmPeerHost, setKvmPeerHost] = useState("");
+  const [kvmPeerPort, setKvmPeerPort] = useState("");
+  const [kvmPeerToken, setKvmPeerToken] = useState("");
+  const [kvmPeerName, setKvmPeerName] = useState("");
+  const [kvmPingResult, setKvmPingResult] = useState<string | null>(null);
+  const runtimeLabel = detectDesktopRuntimeLabel();
+
+  const refreshNativeContinuity = async () => {
+    const echo = (
+      window as unknown as {
+        echo?: {
+          echoBrowser?: { getStatus?: () => Promise<{ available?: boolean; running?: boolean; pipeName?: string }> };
+          clipboard?: { getAutoSyncState?: () => Promise<{ autoSync?: boolean }> };
+          kvm?: {
+            getState?: () => Promise<{
+              serverRunning?: boolean;
+              serverPort?: number | null;
+              tokenPreview?: string;
+              serverToken?: string;
+              localAddresses?: string[];
+              pairingUri?: string;
+              peer?: { host: string; port: number; name?: string } | null;
+              receivedCount?: number;
+            }>;
+          };
+        };
+      }
+    ).echo;
+    const [browserRes, clipRes, kvmRes] = await Promise.allSettled([
+      echo?.echoBrowser?.getStatus?.() ?? Promise.resolve(null),
+      echo?.clipboard?.getAutoSyncState?.() ?? Promise.resolve(null),
+      echo?.kvm?.getState?.() ?? Promise.resolve(null),
+    ]);
+    if (browserRes.status === "fulfilled" && browserRes.value) {
+      setEchoBrowserStatus(browserRes.value);
+    }
+    if (clipRes.status === "fulfilled" && clipRes.value) {
+      setAutoClipSync(Boolean(clipRes.value.autoSync));
+    }
+    if (kvmRes.status === "fulfilled" && kvmRes.value) {
+      setKvmState(kvmRes.value);
+    }
+  };
+
+  const toggleLanKvm = async () => {
+    const kvm = (
+      window as unknown as {
+        echo?: {
+          kvm?: {
+            startServer?: (opts?: Record<string, unknown>) => Promise<NonNullable<typeof kvmState>>;
+            stopServer?: () => Promise<{
+              serverRunning?: boolean;
+              serverPort?: number | null;
+            }>;
+          };
+        };
+      }
+    ).echo?.kvm;
+    if (!kvm) return;
+    const next = kvmState?.serverRunning
+      ? await kvm.stopServer?.()
+      : await kvm.startServer?.({});
+    if (next) {
+      setKvmState((prev) => ({ ...prev, ...next }));
+      if (next.serverRunning) setShowKvmPairing(true);
+      setClipSyncStatus(
+        next.serverRunning
+          ? `LAN KVM 接收端已启动 (:${next.serverPort ?? ""})`
+          : "LAN KVM 接收端已停止",
+      );
+      window.setTimeout(() => setClipSyncStatus(null), 2400);
+    }
+  };
+
+  const parsePairingUriInput = (raw: string) => {
+    setKvmPeerInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("echo-kvm://")) return;
+    try {
+      const normalized = trimmed.replace(/^echo-kvm:\/\//, "http://");
+      const url = new URL(normalized);
+      if (url.hostname) setKvmPeerHost(url.hostname);
+      if (url.port) setKvmPeerPort(url.port);
+      const token = url.searchParams.get("token");
+      if (token) setKvmPeerToken(token);
+      const name = url.searchParams.get("name");
+      if (name) setKvmPeerName(name);
+    } catch {
+      // Allow typing partial URI
+    }
+  };
+
+  const handleConnectKvmPeer = async () => {
+    const kvm = (
+      window as unknown as {
+        echo?: {
+          kvm?: {
+            connectPeer?: (opts: {
+              host: string;
+              port: number;
+              token: string;
+              name?: string;
+            }) => Promise<NonNullable<typeof kvmState> & { ok?: boolean; error?: string }>;
+          };
+        };
+      }
+    ).echo?.kvm;
+    if (!kvm?.connectPeer) return;
+    const portNum = Number(kvmPeerPort);
+    const res = await kvm.connectPeer({
+      host: kvmPeerHost.trim(),
+      port: portNum,
+      token: kvmPeerToken.trim(),
+      name: kvmPeerName.trim() || undefined,
+    });
+    if (res?.ok === false) {
+      setKvmPingResult(`连接失败: ${res.error || "参数无效"}`);
+      return;
+    }
+    if (res) {
+      setKvmState((prev) => ({ ...prev, ...res }));
+      setKvmPingResult(`已连接到对端 ${kvmPeerHost.trim()}:${portNum}`);
+    }
+  };
+
+  const handleDisconnectKvmPeer = async () => {
+    const kvm = (
+      window as unknown as {
+        echo?: {
+          kvm?: {
+            disconnect?: () => Promise<NonNullable<typeof kvmState>>;
+          };
+        };
+      }
+    ).echo?.kvm;
+    if (!kvm?.disconnect) return;
+    const res = await kvm.disconnect();
+    if (res) {
+      setKvmState((prev) => ({ ...prev, ...res }));
+      setKvmPingResult("已断开对端控制");
+    }
+  };
+
+  const handlePingKvmPeer = async () => {
+    const kvm = (
+      window as unknown as {
+        echo?: {
+          kvm?: {
+            pingPeer?: (opts?: { host?: string; port?: number }) => Promise<{
+              ok?: boolean;
+              statusCode?: number;
+              error?: string;
+            }>;
+          };
+        };
+      }
+    ).echo?.kvm;
+    if (!kvm?.pingPeer) return;
+    const targetHost = kvmPeerHost.trim() || kvmState?.peer?.host;
+    const targetPort = Number(kvmPeerPort || kvmState?.peer?.port);
+    const res = await kvm.pingPeer(
+      targetHost && targetPort ? { host: targetHost, port: targetPort } : {},
+    );
+    setKvmPingResult(
+      res?.ok
+        ? `局域网延迟探测正常 (HTTP ${res.statusCode ?? 200})`
+        : `探测失败: ${res?.error || "不可达"}`,
+    );
+  };
+
+  const toggleEchoBrowser = async () => {
+    const echo = (
+      window as unknown as {
+        echo?: {
+          echoBrowser?: {
+            launch?: (opts?: { url?: string }) => Promise<{ available?: boolean; running?: boolean; pipeName?: string }>;
+            stop?: () => Promise<{ running?: boolean; pipeName?: string }>;
+          };
+        };
+      }
+    ).echo;
+    if (!echo?.echoBrowser || togglingBrowser) return;
+    setTogglingBrowser(true);
+    try {
+      const next = echoBrowserStatus?.running
+        ? await echo.echoBrowser.stop?.()
+        : await echo.echoBrowser.launch?.({ url: "about:blank" });
+      if (next) {
+        setEchoBrowserStatus((prev) => ({ ...prev, ...next }));
+      }
+    } finally {
+      setTogglingBrowser(false);
+    }
+  };
+
+  const toggleAutoClipSync = async () => {
+    const echo = (
+      window as unknown as {
+        echo?: {
+          clipboard?: {
+            setAutoSync?: (enabled: boolean) => Promise<{ autoSync?: boolean }>;
+          };
+        };
+      }
+    ).echo;
+    if (!echo?.clipboard?.setAutoSync) return;
+    const next = await echo.clipboard.setAutoSync(!autoClipSync);
+    setAutoClipSync(Boolean(next?.autoSync));
+    setClipSyncStatus(next?.autoSync ? "已开启跨端剪贴板自动同步" : "已暂停剪贴板自动同步");
+    window.setTimeout(() => setClipSyncStatus(null), 2000);
+  };
+
+  const pushUniversalClipboard = async () => {
+    setClipSyncStatus("正在读取并推送…");
+    try {
+      const echoClip = (
+        window as unknown as {
+          echo?: { clipboard?: { readText?: () => Promise<string> } };
+        }
+      ).echo?.clipboard;
+      const fromNative =
+        typeof echoClip?.readText === "function"
+          ? await echoClip.readText().catch(() => "")
+          : "";
+      const raw =
+        fromNative ||
+        (await navigator.clipboard?.readText?.().catch(() => "")) ||
+        "";
+      const text = String(raw || "").trim();
+      if (!text) {
+        setClipSyncStatus("本机剪贴板为空");
+        window.setTimeout(() => setClipSyncStatus(null), 2000);
+        return;
+      }
+      await pushCrossDeviceClipboard(text, "ECHO OS", "desktop");
+      await fetch("/api/continuity/clipboard", {
+        method: "POST",
+        headers: { ...authHeader(), "Content-Type": "application/json" },
+        body: JSON.stringify({ source_device: "desktop", text }),
+      }).catch(() => {});
+      setClipSyncStatus("已同步到跨端剪贴板");
+    } catch {
+      setClipSyncStatus("同步失败，请稍后重试");
+    }
+    window.setTimeout(() => setClipSyncStatus(null), 2200);
+  };
+
+  const copyRemoteValue = async (key: string, value: string) => {
+    await navigator.clipboard?.writeText(value).catch(() => {});
+    setRemoteCopiedKey(key);
+    window.setTimeout(() => {
+      setRemoteCopiedKey((prev) => (prev === key ? null : prev));
+    }, 1800);
+  };
 
   const refresh = () => {
     setLoading(true);
@@ -267,6 +560,7 @@ export function DeviceLinkPanel({
     setInvitation(null);
     setCopied(false);
     void refresh();
+    void refreshNativeContinuity();
     const timer = window.setInterval(() => void refresh(), 5_000);
     return () => window.clearInterval(timer);
   }, [open]);
@@ -592,6 +886,223 @@ export function DeviceLinkPanel({
               <PhoneMirrorNotice devices={status?.devices ?? []} />
             )}
 
+            <section
+              data-testid="airdrop-continuity-bar"
+              className="echo-glass-specular mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-card/65 px-4 py-3 ring-1 ring-border"
+            >
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span
+                  data-testid="desktop-runtime-badge"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-core/12 px-2.5 py-1 text-[11px] font-semibold text-core ring-1 ring-core/25"
+                >
+                  <LaptopIcon className="size-3.5" />
+                  {runtimeLabel}
+                </span>
+                <span className="text-[12px] text-muted-foreground">
+                  {clipSyncStatus || "跨端隔空剪贴板与 SuperHub 文件互传已就绪"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {echoBrowserStatus?.available && (
+                  <button
+                    type="button"
+                    data-testid="echo-browser-toggle-btn"
+                    disabled={togglingBrowser}
+                    onClick={() => void toggleEchoBrowser()}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ring-1 transition",
+                      echoBrowserStatus.running
+                        ? "bg-core/15 text-core ring-core/35 hover:bg-core/20"
+                        : "bg-card text-foreground ring-border hover:bg-accent",
+                    )}
+                  >
+                    <Globe2Icon className="size-3.5 text-core" />
+                    {echoBrowserStatus.running
+                      ? "Chromium 159 运行中 · 停止"
+                      : "启动 AI 浏览器"}
+                  </button>
+                )}
+                {kvmState && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="lan-kvm-toggle-btn"
+                      onClick={() => void toggleLanKvm()}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ring-1 transition",
+                        kvmState.serverRunning
+                          ? "bg-core/15 text-core ring-core/35"
+                          : "bg-card text-foreground ring-border hover:bg-accent",
+                      )}
+                    >
+                      {kvmState.serverRunning
+                        ? `LAN KVM :${kvmState.serverPort ?? ""} 运行中 · 停止`
+                        : "开启跨平台键鼠穿越"}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lan-kvm-pair-open-btn"
+                      onClick={() => setShowKvmPairing((v) => !v)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-[11px] font-medium text-foreground ring-1 ring-border transition hover:bg-accent"
+                    >
+                      <QrCodeIcon className="size-3.5 text-core" />
+                      {kvmState.peer ? `已控: ${kvmState.peer.name || kvmState.peer.host}` : "键鼠配对"}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  data-testid="toggle-auto-clipboard-btn"
+                  onClick={() => void toggleAutoClipSync()}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ring-1 transition",
+                    autoClipSync
+                      ? "bg-core/15 text-core ring-core/35"
+                      : "bg-card text-foreground ring-border hover:bg-accent",
+                  )}
+                >
+                  自动同步剪贴板: {autoClipSync ? "开" : "关"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="push-universal-clipboard-btn"
+                  onClick={() => void pushUniversalClipboard()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-[11px] font-medium text-foreground ring-1 ring-border transition hover:bg-accent"
+                >
+                  <ClipboardIcon className="size-3.5 text-core" />
+                  推送本机剪贴板
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-superhub-airdrop-btn"
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent(OPEN_EDGE_SUPERHUB_EVENT))
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground shadow-sm transition hover:opacity-95"
+                >
+                  <SparklesIcon className="size-3.5" />
+                  打开 SuperHub 隔空接收站
+                </button>
+              </div>
+            </section>
+
+            {kvmState && (showKvmPairing || kvmState.serverRunning || kvmState.peer) && (
+              <section
+                data-testid="lan-kvm-pairing-card"
+                className="mt-3 grid gap-4 rounded-2xl border border-border bg-card/72 p-4 md:grid-cols-2"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-[13px] font-semibold">本机被控接收端</strong>
+                    <span className="text-[11px] text-muted-foreground">
+                      已接收事件 {kvmState.receivedCount ?? 0}
+                    </span>
+                  </div>
+                  {kvmState.serverRunning && kvmState.pairingUri ? (
+                    <div className="flex items-start gap-3 rounded-xl bg-background/70 p-2.5 ring-1 ring-border/70">
+                      <div className="shrink-0 rounded-lg bg-white p-1.5">
+                        <QRCodeSVG value={kvmState.pairingUri} size={76} />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1 text-[11px]">
+                        <p className="truncate font-mono text-foreground">
+                          {(kvmState.localAddresses?.[0] || "127.0.0.1")}:{kvmState.serverPort}
+                        </p>
+                        <p className="truncate font-mono text-muted-foreground">
+                          {kvmState.pairingUri}
+                        </p>
+                        <button
+                          type="button"
+                          data-testid="lan-kvm-copy-uri-btn"
+                          onClick={() =>
+                            void copyRemoteValue("kvm-uri", kvmState.pairingUri || "")
+                          }
+                          className="inline-flex items-center gap-1 rounded-md bg-core/12 px-2 py-0.5 font-medium text-core hover:bg-core/18"
+                        >
+                          {remoteCopiedKey === "kvm-uri" ? "已复制配对串" : "复制配对 URI"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-muted-foreground">
+                      点击上方“开启跨平台键鼠穿越”生成局域网配对 URI 与二维码，允许另一台 Echo OS 电脑滑屏跨入控制本机键鼠。
+                    </p>
+                  )}
+                </div>
+
+                <div data-testid="lan-kvm-peer-form" className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-[13px] font-semibold">控制另一台电脑（对端）</strong>
+                    {kvmState.peer && (
+                      <span className="rounded-full bg-core/12 px-2 py-0.5 text-[10px] font-semibold text-core">
+                        已配对 {kvmState.peer.host}:{kvmState.peer.port}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    value={kvmPeerInput}
+                    onChange={(e) => parsePairingUriInput(e.target.value)}
+                    placeholder="粘贴 echo-kvm://192.168.x.x:端口?token=..."
+                    aria-label="对端配对 URI"
+                    className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-[11px] outline-none focus:border-core"
+                  />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <input
+                      value={kvmPeerHost}
+                      onChange={(e) => setKvmPeerHost(e.target.value)}
+                      placeholder="局域网 IP"
+                      aria-label="对端 IP"
+                      className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none focus:border-core"
+                    />
+                    <input
+                      value={kvmPeerPort}
+                      onChange={(e) => setKvmPeerPort(e.target.value)}
+                      placeholder="端口"
+                      aria-label="对端端口"
+                      className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none focus:border-core"
+                    />
+                    <input
+                      value={kvmPeerToken}
+                      onChange={(e) => setKvmPeerToken(e.target.value)}
+                      placeholder="配对 Token"
+                      aria-label="对端 Token"
+                      className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none focus:border-core"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="lan-kvm-connect-peer-btn"
+                      onClick={() => void handleConnectKvmPeer()}
+                      className="inline-flex h-7 items-center rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:opacity-95"
+                    >
+                      连接对端
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lan-kvm-ping-peer-btn"
+                      onClick={() => void handlePingKvmPeer()}
+                      className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[11px] font-medium hover:bg-accent"
+                    >
+                      测试连通
+                    </button>
+                    {kvmState.peer && (
+                      <button
+                        type="button"
+                        data-testid="lan-kvm-disconnect-peer-btn"
+                        onClick={() => void handleDisconnectKvmPeer()}
+                        className="inline-flex h-7 items-center rounded-lg bg-breach/12 px-2.5 text-[11px] font-medium text-breach hover:bg-breach/20"
+                      >
+                        断开对端
+                      </button>
+                    )}
+                    {kvmPingResult && (
+                      <span className="text-[11px] text-muted-foreground">{kvmPingResult}</span>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
             <div className="mt-4 space-y-3">
               {status?.devices.length ? (
                 status.devices.map((device) => (
@@ -913,14 +1424,16 @@ export function DeviceLinkPanel({
                     {remoteConnected
                       ? "已可从个人私网访问 Echo"
                       : remote?.configured
-                        ? "正在等待 Tailscale 完成授权"
+                        ? `正在等待 ${remote?.provider === "wireguard" ? "WireGuard" : "Tailscale"} 完成授权`
                         : "当前只支持同一局域网"}
                   </h2>
                   <p className="mt-1 max-w-lg text-[12px] leading-5 text-white/55">
                     {remoteConnected
-                      ? "Echo 桌面通过 Tailscale 的 WireGuard 私网和 HTTPS 提供访问，不开放公网匿名入口。"
+                      ? remote?.provider === "wireguard"
+                        ? "Echo 桌面通过原生 WireGuard 加密隧道提供访问，不开放公网匿名入口。"
+                        : "Echo 桌面通过 Tailscale 的 WireGuard 私网和 HTTPS 提供访问，不开放公网匿名入口。"
                       : remote?.configured
-                        ? "安全网关已经配置，但尚未取得可用的私网地址。请检查 Tailscale 授权和网络连接。"
+                        ? `安全网关已经配置，但尚未取得可用的私网地址。请检查 ${remote?.provider === "wireguard" ? "WireGuard 隧道" : "Tailscale 授权"}和网络连接。`
                         : "Echo 还没有启用私有网络或云中继，因此外网下不会暴露这台设备，也不会把局域网连接误报成“远程访问”。"}
                   </p>
                   {remoteConnected && remote?.endpoint && (
@@ -937,6 +1450,133 @@ export function DeviceLinkPanel({
                 </div>
               </div>
             </section>
+            {remoteConnected && remote?.endpoint && (
+              <section
+                data-testid="remote-access-qr-card"
+                className="flex flex-col gap-4 rounded-[20px] border border-border bg-card/85 p-5 sm:flex-row sm:items-center"
+              >
+                <div className="shrink-0 rounded-2xl border border-border/80 bg-white p-2.5 shadow-sm">
+                  <QRCodeSVG
+                    value={`${remote.endpoint.replace(/\/+$/, "")}/#/mobile`}
+                    size={108}
+                    bgColor="#ffffff"
+                    fgColor="#111827"
+                    includeMargin={false}
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <QrCodeIcon className="size-4 text-core" />
+                    <strong className="text-[13px] font-semibold text-foreground">
+                      手机端轻量入口 & WebDAV 无感相册同步
+                    </strong>
+                    {remote?.mode === "native" && (
+                      <span className="rounded-full bg-core/15 px-2 py-0.5 text-[10px] font-semibold text-core">
+                        原生系统网关
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 text-[12px]">
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
+                      <span className="truncate font-mono text-[11px] text-foreground">
+                        手机 PWA: {`${remote.endpoint.replace(/\/+$/, "")}/#/mobile`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyRemoteValue(
+                            "pwa",
+                            `${remote.endpoint?.replace(/\/+$/, "")}/#/mobile`,
+                          )
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                      >
+                        {remoteCopiedKey === "pwa" ? (
+                          <CheckIcon className="size-3 text-core" />
+                        ) : (
+                          <ClipboardIcon className="size-3" />
+                        )}
+                        {remoteCopiedKey === "pwa" ? "已复制" : "复制地址"}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
+                      <span className="truncate font-mono text-[11px] text-foreground">
+                        WebDAV: {`${remote.endpoint.replace(/\/+$/, "")}/webdav`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyRemoteValue(
+                            "webdav",
+                            `${remote.endpoint?.replace(/\/+$/, "")}/webdav`,
+                          )
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                      >
+                        {remoteCopiedKey === "webdav" ? (
+                          <CheckIcon className="size-3 text-core" />
+                        ) : (
+                          <ClipboardIcon className="size-3" />
+                        )}
+                        {remoteCopiedKey === "webdav" ? "已复制" : "复制地址"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+            {!remoteConnected && !remote?.configured && (
+              <section
+                data-testid="remote-access-quickstart"
+                className="rounded-[18px] border border-border bg-card/80 p-4 space-y-2.5"
+              >
+                <div className="flex items-center gap-2">
+                  <QrCodeIcon className="size-4 text-core" />
+                  <strong className="text-[13px] font-semibold text-foreground">
+                    一分钟开启原生远程接入（WireGuard 扫码 / Tailscale）
+                  </strong>
+                </div>
+                <p className="text-[12px] text-muted-foreground">
+                  无需公网暴露，在主机终端运行以下任一一行命令即可启用安全私网与手机扫码入口：
+                </p>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
+                    <code className="truncate text-[11px] text-foreground">
+                      sudo echo-remote-gateway init-wireguard --endpoint &lt;域名:51820&gt; --client-name phone --qr
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyRemoteValue(
+                          "cmd-wg",
+                          "sudo echo-remote-gateway init-wireguard --endpoint <域名:51820> --client-name phone --qr",
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                    >
+                      {remoteCopiedKey === "cmd-wg" ? "已复制" : "复制 WireGuard"}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
+                    <code className="truncate text-[11px] text-foreground">
+                      sudo echo-remote-gateway enable-tailscale --hostname &lt;主机名&gt;.ts.net
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyRemoteValue(
+                          "cmd-ts",
+                          "sudo echo-remote-gateway enable-tailscale --hostname <主机名>.ts.net",
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                    >
+                      {remoteCopiedKey === "cmd-ts" ? "已复制" : "复制 Tailscale"}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
             <section className="grid gap-3 sm:grid-cols-2">
               <article className="rounded-[18px] bg-card/75 p-4 ring-1 ring-border">
                 <span className="grid size-9 place-items-center rounded-xl bg-core/10 text-core">

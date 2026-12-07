@@ -15,7 +15,8 @@ const ELECTRON_TITLE_BAR_HEIGHT = DESKTOP_TITLE_BAR_HEIGHT;
 const MAC_TRAFFIC_LIGHTS_WIDTH_WINDOWED = 80;
 
 const inElectron = (): boolean =>
-  typeof window !== "undefined" && !!window.echo?.isElectron;
+  typeof window !== "undefined" &&
+  Boolean(window.echo?.isElectron || window.echo?.isEchoShell);
 
 const isMac = (): boolean =>
   inElectron()

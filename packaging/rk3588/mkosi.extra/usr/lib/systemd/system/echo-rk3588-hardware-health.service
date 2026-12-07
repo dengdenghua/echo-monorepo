@@ -1,0 +1,15 @@
+[Unit]
+Description=Echo OS RK3588 SoC Hardware & BSP Readiness Probe
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+ConditionPathExists=/usr/lib/echo-os/rk3588-hardware-health
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=echo-os
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /usr/lib/echo-os/rk3588-hardware-health --output /run/echo-os/rk3588-hardware.json --json
+
+[Install]
+WantedBy=multi-user.target

@@ -130,6 +130,9 @@ export function RightPanelMenu({
   const panelToggleLabel = activePage
     ? t.realtime.panelToggle.close
     : t.realtime.panelToggle.open;
+  const showArtifactBadge = !activePage && artifactCount > 0;
+  const showActivityDot =
+    !activePage && artifactCount === 0 && (hasPreview || hasResearch || hasPlan);
 
   return (
     <HeaderActionTooltip label={panelToggleLabel}>
@@ -141,11 +144,27 @@ export function RightPanelMenu({
       onClick={handleTogglePanel}
       className={cn(
         headerActionClass,
-        "w-[42px] px-0 sm:w-8",
+        showArtifactBadge ? "w-auto gap-1.5 px-2" : "w-[42px] px-0 sm:w-8",
+        "relative",
         activePage && "bg-muted/60 text-foreground",
       )}
     >
-      <PanelRightIcon className="size-4" />
+      <PanelRightIcon className="size-4 shrink-0" />
+      {showArtifactBadge ? (
+        <span
+          data-testid="right-panel-badge"
+          aria-hidden="true"
+          className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-xs font-medium tabular-nums text-primary"
+        >
+          {artifactCount > 99 ? "99+" : artifactCount}
+        </span>
+      ) : showActivityDot ? (
+        <span
+          data-testid="right-panel-indicator"
+          aria-hidden="true"
+          className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary ring-2 ring-background"
+        />
+      ) : null}
     </Button>
     </HeaderActionTooltip>
   );

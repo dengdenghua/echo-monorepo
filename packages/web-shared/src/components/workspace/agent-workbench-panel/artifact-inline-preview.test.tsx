@@ -9,6 +9,7 @@ const artifact = vi.hoisted(() => ({
   selected: null as string | null,
   select: vi.fn(),
   clearSelection: vi.fn(),
+  useArtifactContent: vi.fn(),
 }));
 vi.mock("@/components/workspace/artifacts/context", () => ({
   useArtifacts: () => ({
@@ -20,13 +21,20 @@ vi.mock("@/components/workspace/artifacts/context", () => ({
 }));
 
 vi.mock("@/core/artifacts/hooks", () => ({
-  useArtifactContent: () => ({
-    content: artifact.content,
-    error: null,
-    isLoading: false,
-    url: undefined,
-    refetch: () => undefined,
-  }),
+  useArtifactContent: (args: {
+    filepath: string;
+    threadId: string;
+    enabled?: boolean;
+  }) => {
+    artifact.useArtifactContent(args);
+    return {
+      content: artifact.content,
+      error: null,
+      isLoading: false,
+      url: undefined,
+      refetch: () => undefined,
+    };
+  },
 }));
 
 vi.mock("@/components/workspace/artifacts/artifact-file-detail", () => ({
@@ -75,6 +83,7 @@ beforeEach(() => {
   artifact.files = [];
   artifact.select.mockClear();
   artifact.selected = null;
+  artifact.useArtifactContent.mockClear();
   artifact.clearSelection.mockReset().mockImplementation(() => {
     artifact.selected = null;
   });
@@ -149,4 +158,69 @@ it("keeps the unsupported notice for binary files", () => {
   renderPreview("workspace-output:final:photo.png");
   expect(screen.getByText("此文件类型暂不支持预览")).toBeInTheDocument();
   expect(screen.queryByTestId("code-editor")).not.toBeInTheDocument();
+});
+
+it("previews tool-written external local files directly and keeps multi-turn list on back", async () => {
+  const allEvents = [
+    {
+      id: "w-1",
+      name: "dynamic__write_text_file",
+      status: "done" as const,
+      startedAt: 1,
+      iteration: 0,
+      input: {
+        arguments: {
+          path: "E:\\tmp\\echo-demo-lru\\ttl_lru.py",
+          content: "class TTLLRUCache:\n    pass\n",
+        },
+      },
+    },
+    {
+      id: "w-2",
+      name: "dynamic__write_text_file",
+      status: "done" as const,
+      startedAt: 2,
+      iteration: 1,
+      input: {
+        arguments: {
+          path: "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py",
+          content: "def benchmark():\n    return 1\n",
+        },
+      },
+    },
+  ];
+  artifact.files = [];
+  artifact.selected = "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py";
+  const view = renderWithProviders(
+    <ArtifactInlinePreviewEmbedded
+      threadId="thread-1"
+      allEvents={allEvents}
+      workDir="E:\\AGENT\\echo-ai\\.codex-run\\echo\\data\\workspaces\\thread-1"
+    />,
+    { locale: "zh-CN" },
+  );
+  expect(screen.queryByText("暂无预览内容")).not.toBeInTheDocument();
+  expect(artifact.useArtifactContent).toHaveBeenCalledWith(
+    expect.objectContaining({
+      filepath: "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py",
+      enabled: false,
+    }),
+  );
+  const editor = await screen.findByTestId("code-editor");
+  expect(editor).toHaveTextContent("def benchmark():");
+  expect(editor).toHaveAttribute("data-syntax-path", "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py");
+
+  fireEvent.click(screen.getByRole("button", { name: "返回", exact: true }));
+  view.rerender(
+    <ArtifactInlinePreviewEmbedded
+      threadId="thread-1"
+      allEvents={allEvents}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "E:\\tmp\\echo-demo-lru\\ttl_lru.py" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py" }),
+  ).toBeVisible();
 });

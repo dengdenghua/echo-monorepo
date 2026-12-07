@@ -32,7 +32,7 @@ export function ThreadTitle({
     if (!_title) {
       _title = isNewThread ? t.pages.newChat : t.pages.untitled;
     }
-    if (thread.isThreadLoading) {
+    if (thread.isThreadLoading && !isNewThread && !resolvedTitle) {
       document.title = `${t.common.loading} - ${t.pages.appName}`;
     } else {
       document.title = `${_title} - ${t.pages.appName}`;

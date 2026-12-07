@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         budget_breakpoints,
         estimate_cache_savings,
         mark_cache_breakpoint,
+        prepare_cached_messages,
         prepare_cached_system,
         prepare_cached_tools,
     )
@@ -76,6 +77,7 @@ _EXPORTS = {
     "budget_breakpoints": ("prompt_cache", "budget_breakpoints"),
     "estimate_cache_savings": ("prompt_cache", "estimate_cache_savings"),
     "mark_cache_breakpoint": ("prompt_cache", "mark_cache_breakpoint"),
+    "prepare_cached_messages": ("prompt_cache", "prepare_cached_messages"),
     "prepare_cached_system": ("prompt_cache", "prepare_cached_system"),
     "prepare_cached_tools": ("prompt_cache", "prepare_cached_tools"),
     "Provider": ("provider", "Provider"),
@@ -119,6 +121,7 @@ __all__ = [
     "get_cached_capabilities",
     "mark_cache_breakpoint",
     "current_actor",
+    "prepare_cached_messages",
     "prepare_cached_system",
     "prepare_cached_tools",
     "probe_provider",

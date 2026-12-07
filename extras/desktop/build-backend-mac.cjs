@@ -46,7 +46,7 @@ if (lockedPython !== expectedLockedPython) {
 if (!fs.existsSync(lockedPython) || !fs.statSync(lockedPython).isFile()) {
   throw new Error(
     `locked macOS ${MAC_ARCH} build interpreter is missing: ${lockedPython}; ` +
-      `create it in ${venvDir} with uv sync --locked --python 3.11.9 ` +
+      `create it in ${venvDir} with uv sync --locked --all-packages --python 3.11.9 ` +
       "--extra desktop-core --extra desktop-build",
   );
 }

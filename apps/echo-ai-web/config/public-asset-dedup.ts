@@ -1,15 +1,19 @@
 /**
- * Pet authoring sources that historically lived in `public/` as well as in
- * the canonical Godot project. The web UI does not reference these files, so
- * Vite may omit only the generated public copies after proving byte identity.
+ * Retired legacy 3D pet authoring assets list.
+ *
+ * The standalone FBX/GLB pet copies historically duplicated under `public/assets/`
+ * and `../pet-sidecar/models/` were retired during monorepo consolidation; the
+ * companion pet now loads directly from `packages/electron-shared/companion-assets/`.
  */
-export const WEB_BUILD_DEDUPLICATED_PET_ASSETS = [
-  {
-    publicPath: "assets/章鱼.fbx",
-    canonicalPath: "../pet-sidecar/models/echo/echo.fbx",
-  },
-  {
-    publicPath: "assets/character_rigged.glb",
-    canonicalPath: "../pet-sidecar/models/character_rigged_clean.glb",
-  },
+export interface DeduplicatedPetAsset {
+  readonly publicPath: string;
+  readonly canonicalPath: string;
+}
+
+export const RETIRED_PET_PUBLIC_ASSETS = [
+  "assets/章鱼.fbx",
+  "assets/character_rigged.glb",
 ] as const;
+
+export const WEB_BUILD_DEDUPLICATED_PET_ASSETS: readonly DeduplicatedPetAsset[] =
+  [];

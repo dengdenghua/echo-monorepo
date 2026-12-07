@@ -45,7 +45,7 @@ export function desktopWindowChrome(fullScreen = false, sharedToolbar = false) {
   const shell = typeof window === "undefined" ? undefined : window.echo;
   return resolveWindowChrome(
     shell?.platform,
-    shell?.isElectron === true,
+    (shell?.isElectron === true || shell?.isEchoShell === true),
     fullScreen,
     shell?.windowControlsOverlay,
     sharedToolbar,

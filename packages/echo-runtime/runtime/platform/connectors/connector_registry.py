@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.io import JsonMutation, mutate_json_file, read_json_file, snapshot_read
+from runtime.platform.process.paths import app_paths
 
 CONNECTOR_ROOT = Path(os.path.expanduser("~/.echo/connectors"))
 STATE_FILE = CONNECTOR_ROOT / "state.json"
@@ -133,13 +134,29 @@ class ConnectorRegistry:
         skills_root: str | Path | None = None,
         state_file: str | Path | None = None,
         permission_store: Any = None,
+        cloud_plugins_root: str | Path | None = None,
+        cloud_catalog_fallback: bool | None = None,
     ) -> None:
-        # 默认指向仓库内 fork: extensions/workbuddy-connectors/
+        # 默认指向仓库内 fork: extensions/workbuddy-connectors/; 云端按需安装
+        # 的连接器位于 ~/.echo/plugins/connector/ (app_paths().data_dir / "plugins" / "connector")。
         if marketplace_root is None:
             from runtime.platform.process.paths import extensions_root
 
             marketplace_root = extensions_root() / "extensions" / "workbuddy-connectors"
+            default_cloud_root = app_paths().data_dir / "plugins" / "connector"
+            default_catalog_fallback = True
+        else:
+            default_cloud_root = Path(marketplace_root) / ".cloud-installed"
+            default_catalog_fallback = False
         self._root = Path(marketplace_root)
+        self._cloud_root = Path(
+            cloud_plugins_root if cloud_plugins_root is not None else default_cloud_root
+        )
+        self._cloud_catalog_fallback = (
+            default_catalog_fallback
+            if cloud_catalog_fallback is None
+            else bool(cloud_catalog_fallback)
+        )
         self._skills_root = Path(skills_root or Path(os.path.expanduser("~/.echo/skills")))
         self._state_file = Path(state_file or STATE_FILE)
         if permission_store is None:
@@ -207,10 +224,11 @@ class ConnectorRegistry:
     def _manifest(self) -> dict[str, Any]:
         manifest_path = self._root / ".codebuddy-connector" / "connectors.json"
         # Read-only callers; get() re-reads it once per connector during a listing.
-        return snapshot_read(
+        base = snapshot_read(
             ("connector-manifest", manifest_path),
             lambda: self._read_manifest(manifest_path),
         )
+        return self._merge_cloud_entries(base, has_local_manifest=manifest_path.exists())
 
     @staticmethod
     def _read_manifest(manifest_path: Path) -> dict[str, Any]:
@@ -221,8 +239,77 @@ class ConnectorRegistry:
         except (OSError, json.JSONDecodeError):  # noqa: BLE001
             return {"connectors": []}
 
+    @staticmethod
+    def _cloud_connector_meta(cdir: Path) -> dict[str, Any]:
+        for name in ("connector.json", "manifest.json"):
+            meta_file = cdir / name
+            if meta_file.is_file():
+                try:
+                    loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        entry = dict(loaded)
+                        entry.setdefault("id", cdir.name)
+                        entry.setdefault("name", cdir.name)
+                        return entry
+                except (OSError, json.JSONDecodeError):  # noqa: BLE001
+                    pass
+        return {"id": cdir.name, "name": cdir.name, "source": "cloud"}
+
+    def _merge_cloud_entries(
+        self,
+        base: dict[str, Any],
+        *,
+        has_local_manifest: bool,
+    ) -> dict[str, Any]:
+        raw = base.get("connectors")
+        entries: list[dict[str, Any]] = [dict(item) for item in raw] if isinstance(raw, list) else []
+        seen = {str(item.get("id") or "") for item in entries if item.get("id")}
+
+        if self._cloud_root.is_dir():
+            for child in sorted(self._cloud_root.iterdir(), key=lambda p: p.name):
+                if child.is_dir() and not child.name.startswith(".") and child.name not in seen:
+                    entries.append(self._cloud_connector_meta(child))
+                    seen.add(child.name)
+
+        if not has_local_manifest and self._cloud_catalog_fallback:
+            entries.extend(self._catalog_connector_entries(seen))
+
+        return {**base, "connectors": entries}
+
+    @staticmethod
+    def _catalog_connector_entries(seen: set[str]) -> list[dict[str, Any]]:
+        try:
+            from runtime.platform.plugins.cloud_catalog import CloudCatalog
+
+            items = CloudCatalog("plugins", use_remote=False, use_cache=True).items()
+        except (ImportError, OSError, ValueError, RuntimeError):
+            return []
+        extra: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict) or item.get("kind") != "connector":
+                continue
+            cid = str(item.get("plugin") or item.get("id") or "").strip()
+            if not cid or cid in seen:
+                continue
+            seen.add(cid)
+            extra.append(
+                {
+                    "id": cid,
+                    "name": str(item.get("name") or cid),
+                    "description": str(item.get("description") or ""),
+                    "source": "cloud",
+                }
+            )
+        return extra
+
     def _connector_dir(self, connector_id: str) -> Path:
-        return self._root / "connectors" / connector_id
+        local_dir = self._root / "connectors" / connector_id
+        if local_dir.is_dir():
+            return local_dir
+        cloud_dir = self._cloud_root / connector_id
+        if cloud_dir.is_dir():
+            return cloud_dir
+        return local_dir
 
     def _load_one(self, meta: dict[str, Any]) -> ConnectorDefinition | None:
         cid = str(meta.get("id") or "")

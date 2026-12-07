@@ -3,6 +3,7 @@ import { isQuotaExhausted } from "./model-limit";
  * Why a turn failed: the structured failure a turn carries and the kind of failure it is, for the message list's failure card.
  */
 import { type Message } from "@/core/api/types";
+import { isSettledAssistantAnswer } from "@/core/messages/utils";
 import { isObjectLike } from "@/core/utils/guards";
 
 import { type FailurePresentation } from "./message-output-summary";
@@ -33,7 +34,16 @@ export function structuredFailureFromMessages(
     const message = messages[index];
     if (message?.type !== "ai") continue;
     const error = asFailureRecord(message.additional_kwargs?.error);
-    if (!error) continue;
+    if (!error) {
+      if (
+        !message.additional_kwargs?.error &&
+        message.additional_kwargs?.status !== "error" &&
+        isSettledAssistantAnswer(message)
+      ) {
+        return null;
+      }
+      continue;
+    }
     const info = asFailureRecord(error.info);
     const detail =
       typeof error.message === "string" && error.message.trim()

@@ -45,6 +45,7 @@ Design rules
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import re
 import time
@@ -507,6 +508,9 @@ _LOG = _logging.getLogger("echo.wiki.watcher")
 _DEBOUNCE_SECONDS = 3.0
 
 
+_MAX_WATCHERS = 16
+
+
 class _WatcherManager:
     """Singleton registry of one watchdog.Observer per active root.
 
@@ -549,6 +553,9 @@ class _WatcherManager:
         with self._lock:
             if key in self._watchers:
                 return True
+            if len(self._watchers) >= _MAX_WATCHERS:
+                _LOG.warning("autosync: watcher cap (%d) reached; ignoring %s", _MAX_WATCHERS, root)
+                return False
 
         # Per-root debounced regen handler. ``threading.Timer`` is the
         # simplest way to coalesce a burst of events into a single call.
@@ -557,6 +564,7 @@ class _WatcherManager:
                 super().__init__()
                 self.root = target_root
                 self.timer: Any = None
+                self.stopped = False
                 self.tlock = _threading.Lock()
 
             def _should_ignore(self, p: str) -> bool:
@@ -569,6 +577,9 @@ class _WatcherManager:
                 return False
 
             def _trigger(self) -> None:
+                with self.tlock:
+                    if self.stopped:
+                        return
                 try:
                     generate(self.root)
                     _LOG.info("autosync: regenerated wiki for %s", self.root)
@@ -579,11 +590,20 @@ class _WatcherManager:
                         exc,
                     )
 
+            def cancel(self) -> None:
+                with self.tlock:
+                    self.stopped = True
+                    if self.timer is not None:
+                        self.timer.cancel()
+                        self.timer = None
+
             def on_any_event(self, event: Any) -> None:  # noqa: ANN401
                 src = getattr(event, "src_path", "") or ""
                 if not src or self._should_ignore(src):
                     return
                 with self.tlock:
+                    if self.stopped:
+                        return
                     if self.timer is not None:
                         self.timer.cancel()
                     self.timer = _threading.Timer(
@@ -600,6 +620,12 @@ class _WatcherManager:
             _LOG.warning("autosync: observer.schedule failed for %s: %s", root, exc)
             return False
         with self._lock:
+            if len(self._watchers) >= _MAX_WATCHERS and key not in self._watchers:
+                handler.cancel()
+                with contextlib.suppress(OSError, ValueError):
+                    observer.unschedule(watch)
+                _LOG.warning("autosync: watcher cap (%d) reached; ignoring %s", _MAX_WATCHERS, root)
+                return False
             self._watchers[key] = (handler, watch)
         return True
 
@@ -611,7 +637,8 @@ class _WatcherManager:
             entry = self._watchers.pop(key, None)
         if entry is None:
             return False
-        _, watch = entry
+        handler, watch = entry
+        handler.cancel()
         try:
             self._observer.unschedule(watch)
         except (OSError, ValueError):  # noqa: BLE001

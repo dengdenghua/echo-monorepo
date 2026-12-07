@@ -88,6 +88,105 @@ def _lifecycle_generation() -> dict[str, Any]:
     }
 
 
+def _build_live_readiness(
+    request: Request | None,
+    mcp_config_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble live operator readiness posture (sandbox, canary, MCP, engines)."""
+    from runtime.core.cerebrum.env_health import execution_canary_degraded
+    from runtime.safety.sandboxing.sandbox import (
+        SandboxPolicy,
+        _job_limits_for,
+        resolved_process_sandbox_posture,
+    )
+
+    posture = resolved_process_sandbox_posture()
+    limits = _job_limits_for(SandboxPolicy(workspace=Path.cwd()))
+    canary_degraded = execution_canary_degraded()
+
+    cfg_source = mcp_config_state
+    if cfg_source is None and request is not None:
+        cfg_source = getattr(getattr(request.app, "state", None), "mcp_config_state", None)
+    servers = (cfg_source or {}).get("mcp_servers") if isinstance(cfg_source, dict) else {}
+    servers = servers if isinstance(servers, dict) else {}
+    pending_approval: list[str] = []
+    enabled_count = 0
+    approved_count = 0
+    try:
+        from runtime.adapters.mcp_client.trust import get_trust_store
+
+        store = get_trust_store()
+        for name, entry in servers.items():
+            if not isinstance(entry, dict) or not entry.get("enabled"):
+                continue
+            enabled_count += 1
+            if store.is_approved(name):
+                approved_count += 1
+            else:
+                pending_approval.append(name)
+    except Exception:  # noqa: BLE001 — readiness check degrades cleanly
+        pass
+
+    failed_jobs: list[dict[str, Any]] = []
+    installed_count = 0
+    updatable_count = 0
+    try:
+        from runtime.execution.engine_packages.status import engine_statuses
+
+        for item in engine_statuses():
+            if item.get("state") in {"installed", "bundled", "pending_activation"}:
+                installed_count += 1
+            if item.get("update_available"):
+                updatable_count += 1
+            job = item.get("job")
+            if isinstance(job, dict) and job.get("state") == "failed":
+                failed_jobs.append(
+                    {
+                        "engine": item.get("id"),
+                        "error": job.get("error"),
+                        "error_detail": job.get("error_detail"),
+                    }
+                )
+    except Exception:  # noqa: BLE001 — readiness check degrades cleanly
+        pass
+
+    pending_sorted = sorted(pending_approval)
+    status = (
+        "degraded"
+        if canary_degraded
+        else "attention_needed"
+        if (pending_sorted or failed_jobs)
+        else "ready"
+    )
+    return {
+        "status": status,
+        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "sandbox": {
+            "backend": posture.backend,
+            "mode": posture.mode,
+            "hard": posture.hard,
+            "enforcement": posture.enforcement,
+            "job_limits": {
+                "memory_bytes": limits.job_memory_bytes,
+                "active_processes": limits.active_processes,
+                "restrict_ui": limits.restrict_ui,
+            },
+        },
+        "execution_canary": {"degraded": canary_degraded},
+        "mcp": {
+            "configured_count": len(servers),
+            "enabled_count": enabled_count,
+            "approved_count": approved_count,
+            "pending_approval": pending_sorted,
+        },
+        "engines": {
+            "installed_count": installed_count,
+            "updatable_count": updatable_count,
+            "failed_jobs": failed_jobs,
+        },
+    }
+
+
 def create_health_router(
     *,
     state: Any,
@@ -180,6 +279,10 @@ def create_health_router(
             with contextlib.suppress(Exception):
                 out["groups"] = len(group_registry)
         return out
+
+    @router.get("/api/readiness", dependencies=[Depends(_capability_auth)])
+    def api_readiness(request: Request) -> dict[str, Any]:
+        return _build_live_readiness(request)
 
     @router.get("/api/storage/status", dependencies=[Depends(_capability_auth)])
     def api_storage_status(request: Request) -> dict[str, Any]:

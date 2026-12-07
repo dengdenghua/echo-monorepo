@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -15,9 +15,12 @@ import { describe, expect, it } from "vitest";
 const ROOTS = [
   "src/components/workspace",
   "src/app/workspace",
-  "src/components/ui",
   "src/components/store",
-  "src/components/ai-elements",
+  "../../packages/web-shared/src/components/workspace",
+  "../../packages/web-shared/src/app/workspace",
+  "../../packages/web-shared/src/components/ui",
+  "../../packages/web-shared/src/components/store",
+  "../../packages/web-shared/src/components/ai-elements",
 ];
 
 const TRACKING =
@@ -25,33 +28,48 @@ const TRACKING =
 
 /** Latin-only tracked labels, per file. */
 const LATIN_ONLY: Record<string, number> = {
-  // AGENT BLUEPRINT, CREATE AGENT, SHORT BRIEF, Ctrl/⌘ + Enter, Agent ID,
-  // GENERATOR LOADOUT, ROLE, SCENE, CAPABILITY PACK, TEMPLATE REF
-  "src/app/workspace/agents/new/page.tsx": 10,
-  // Channel Ops
-  "src/app/workspace/channels/page.tsx": 1,
-  // ECHO FLOW
-  "src/app/workspace/design/page.tsx": 1,
-  // Story map
-  "src/app/workspace/narrative/page.tsx": 1,
-  // Convergence · best-so-far …
-  "src/app/workspace/reflex/gepa-panel.tsx": 1,
-  // variant / uses / win-rate table head
-  "src/app/workspace/reflex/variant-performance-panel.tsx": 1,
-  // REC, view keys, Prompt Preview, CHARACTER FILE (only while saved),
-  // PERSONA, code name
-  "src/components/workspace/agents/agent-role-profile-dialog.tsx": 6,
-  // permission ids
-  "src/components/workspace/agents/arms-editor.tsx": 1,
-  // device login code
-  "src/components/workspace/coder-engine-control.tsx": 1,
-  // keyboard shortcuts
-  "src/components/ui/dropdown-menu.tsx": 1,
-  // digits
-  "src/components/ui/number-ticker.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/agents/new/page.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/design/design-comfyui-workflows.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/narrative/page.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/observability/hemolymph-panel.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/observability/observability-ui.tsx": 2,
+  "../../packages/web-shared/src/app/workspace/observability/swarm-panel.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/reflex/gepa-convergence-chart.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/reflex/gepa-rows.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/reflex/page.tsx": 1,
+  "../../packages/web-shared/src/app/workspace/reflex/variant-performance-panel.tsx": 1,
+  "../../packages/web-shared/src/components/ui/command.tsx": 1,
+  "../../packages/web-shared/src/components/ui/dropdown-menu.tsx": 1,
+  "../../packages/web-shared/src/components/ui/number-ticker.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/a2a-agent-info.tsx": 4,
+  "../../packages/web-shared/src/components/workspace/a2a-agent-tasks.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/a2a-agents-panel.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/agent-operator/index.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/agent-operator/operator-primitives.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/agents/agent-core-visual.tsx": 8,
+  "../../packages/web-shared/src/components/workspace/agents/arms-editor-permissions-tab.tsx": 4,
+  "../../packages/web-shared/src/components/workspace/agents/arms-editor.tsx": 3,
+  "../../packages/web-shared/src/components/workspace/browser-preview-action-log.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/chats-drawer.tsx": 2,
+  "../../packages/web-shared/src/components/workspace/coder-account-panels.tsx": 3,
+  "../../packages/web-shared/src/components/workspace/evolution-control-panel/index.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/evolution-control-panel/protocol-drift-section.tsx": 2,
+  "../../packages/web-shared/src/components/workspace/evolution-control-panel/ui.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/file-tree.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/gene-lock-badge.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/intelligence-panel.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/live-tool-timeline.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/mention-autocomplete.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/messages/message-output-summary.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/messages/parallel-subtasks-grid.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/run-review-panel.tsx": 5,
+  "../../packages/web-shared/src/components/workspace/workdir-local-sections.tsx": 2,
+  "../../packages/web-shared/src/components/workspace/workdir-remote-panel.tsx": 1,
+  "../../packages/web-shared/src/components/workspace/workspace-switcher.tsx": 1,
 };
 
 function sourceFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return sourceFiles(path);

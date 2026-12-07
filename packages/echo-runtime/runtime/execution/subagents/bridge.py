@@ -78,6 +78,20 @@ MAX_SUBAGENT_DEPTH = _positive_env("ECHO_MAX_SUBAGENT_DEPTH", 3, ceiling=16)
 MAX_ACTIVE_SUBAGENTS_PER_ROOT = _positive_env("ECHO_MAX_ACTIVE_SUBAGENTS_PER_ROOT", 16, ceiling=256)
 
 
+def runtime_slot_summary() -> dict[str, Any]:
+    """Return live in-process subagent concurrency & recursion limits."""
+    with _ACTIVE_SUBAGENTS_LOCK:
+        active = _ACTIVE_SUBAGENTS
+        by_root = dict(_ACTIVE_SUBAGENTS_BY_ROOT)
+    return {
+        "active_slots": active,
+        "max_active_slots": MAX_ACTIVE_SUBAGENTS,
+        "max_per_root": MAX_ACTIVE_SUBAGENTS_PER_ROOT,
+        "max_depth": MAX_SUBAGENT_DEPTH,
+        "active_by_root": by_root,
+    }
+
+
 def _acquire_subagent_slot(root_id: str = "unscoped") -> bool:
     """Reserve a concurrency slot. Returns False when the global cap is
     already reached (caller must refuse to spawn)."""
@@ -316,6 +330,8 @@ def call_subagent(
             _governance_meta.get("_subagent_root_id")
             or getattr(session, "turn_id", None)
             or getattr(session, "thread_id", None)
+            or (context.get("thread_id") if isinstance(context, dict) else None)
+            or (context.get("caller_thread_id") if isinstance(context, dict) else None)
             or "unscoped"
         ).strip()
         or "unscoped"
@@ -412,6 +428,7 @@ def call_subagent(
     # ``subagent_spawned`` event and renders a tile in the Workbench
     # panel.
     _role_label = (role or agent_id or "agent").strip().lower()
+    _virtual_subagent = bool((context or {}).get("_virtual_subagent"))
     (
         _codename,
         _avatar,
@@ -419,7 +436,11 @@ def call_subagent(
         _role_description,
         _market_avatar_url,
         _identity_source,
-    ) = _resolve_display_identity(_role_label, _requested_agent_id)
+    ) = _resolve_display_identity(
+        _role_label,
+        _requested_agent_id,
+        virtual_subagent=_virtual_subagent,
+    )
     _spawn_started_at = time.time()
 
     # ── Thread-scoped memory key ──
@@ -550,8 +571,9 @@ def _dispatch(
         run_ephemeral_role,
     )
 
+    is_virtual = bool((context or {}).get("_virtual_subagent"))
     selected_runner = runner if runner is not None else _RUNNER
-    market_role = runnable_market_roles(selected_runner).get(agent_id)
+    market_role = None if is_virtual else runnable_market_roles(selected_runner).get(agent_id)
     if (context or {}).get("_require_installed_market_role") and market_role is None:
         return {
             "agent_id": agent_id,
@@ -560,7 +582,7 @@ def _dispatch(
             "error": "HUB role is no longer installed or runnable; no substitute was spawned.",
         }
     registry = _REGISTRY
-    if market_role is None and registry is not None and registry.has(agent_id):
+    if not is_virtual and market_role is None and registry is not None and registry.has(agent_id):
         definition = registry.get(agent_id)
         merged_context: dict[str, Any] = {
             **(context or {}),
@@ -604,11 +626,20 @@ def _dispatch(
 
     if market_role is None and is_ephemeral_role(agent_id):
         merged_eph: dict[str, Any] = dict(context or {})
-        if (
-            use_cheap_model
-            and "model_name" not in merged_eph
-            and getattr(get_ephemeral_role_runner(), "execution_backend", "native") == "native"
-        ):
+        use_native_cheap = False
+        if use_cheap_model and "model_name" not in merged_eph:
+            try:
+                from runtime.execution.parallel_agents.stack_runner import member_execution_backend
+
+                use_native_cheap = (
+                    member_execution_backend(merged_eph.get("react_stack"), None) == "native"
+                )
+            except Exception:  # noqa: BLE001
+                use_native_cheap = (
+                    getattr(get_ephemeral_role_runner(), "execution_backend", "native")
+                    == "native"
+                )
+        if use_native_cheap:
             cheap = _resolve_cheap_subagent_model()
             if cheap:
                 merged_eph["model_name"] = cheap

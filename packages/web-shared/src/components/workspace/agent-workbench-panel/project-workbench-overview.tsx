@@ -121,7 +121,13 @@ export function OverviewTab({
               })
             ) : (
               <Button asChild size="sm" className="h-8 rounded-lg text-xs">
-                <Link to="/workspace/projects">
+                <Link
+                  to={
+                    project?.id
+                      ? `/workspace/projects?project=${encodeURIComponent(project.id)}`
+                      : "/workspace/projects"
+                  }
+                >
                   打开项目管理
                   <ArrowRightIcon className="size-3" />
                 </Link>

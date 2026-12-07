@@ -30,7 +30,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-import requests
+import httpx
 
 _LOG = logging.getLogger(__name__)
 
@@ -191,13 +191,13 @@ def generate_image(
     )
 
     try:
-        resp = requests.post(
+        resp = httpx.post(
             url,
             headers=headers,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             timeout=TIMEOUT_SECONDS,
         )
-    except requests.RequestException as exc:
+    except httpx.HTTPError as exc:
         raise RuntimeError(
             f"image API request failed: {type(exc).__name__}: {exc}",
         ) from exc

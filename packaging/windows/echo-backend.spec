@@ -2,11 +2,24 @@
 
 from pathlib import Path
 import ssl
+import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 
 repo_root = Path(SPECPATH).parents[1]
+_pkg_roots = [
+    p
+    for p in (
+        repo_root / "packages" / "echo-runtime",
+        repo_root / "packages" / "echo-appliance",
+        repo_root,
+    )
+    if p.is_dir()
+]
+for _p in reversed(_pkg_roots):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 entry = repo_root / "packaging" / "windows" / "echo_backend_entry.py"
 
 hiddenimports = collect_submodules("runtime") + [
@@ -60,7 +73,7 @@ if reflex_rules.exists():
 
 a = Analysis(
     [str(entry)],
-    pathex=[str(repo_root)],
+    pathex=[str(p) for p in _pkg_roots],
     binaries=collect_dynamic_libs("pyaudiowpatch") + collect_dynamic_libs("av") + collect_dynamic_libs("pylibsrtp"),
     datas=datas,
     hiddenimports=hiddenimports,

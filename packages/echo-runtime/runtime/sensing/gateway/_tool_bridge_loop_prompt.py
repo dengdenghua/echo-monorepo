@@ -41,6 +41,15 @@ from ._tool_bridge_session import (
 )
 
 
+def _insert_volatile_system_message(messages: list[Message], message: Message) -> None:
+    """Append a per-turn volatile system note after the static system prefix."""
+    for idx, existing in enumerate(messages):
+        if getattr(existing, "role", None) != "system":
+            messages.insert(idx, message)
+            return
+    messages.append(message)
+
+
 def _base_conversation_messages(*, intent, agent, __file__):
     """Conversation thread plus team roster and the agent's live SOUL prompt."""
     from .openai_gateway import (
@@ -61,7 +70,7 @@ def _base_conversation_messages(*, intent, agent, __file__):
     except (ImportError, AttributeError):
         team_section = ""
     if team_section:
-        messages.insert(0, Message(role="system", content=team_section))
+        _insert_volatile_system_message(messages, Message(role="system", content=team_section))
 
     if agent is not None and getattr(agent, "soul", None):
         # Re-read SOUL.md from disk on every turn so the
@@ -279,7 +288,7 @@ def _insert_profile_and_memory_sections(
         _profile_memories_payload(intent),
     )
     if profile_section:
-        messages.insert(0, Message(role="system", content=profile_section))
+        _insert_volatile_system_message(messages, Message(role="system", content=profile_section))
 
     try:
         from runtime.memory.runtime_state.hub import (
@@ -322,7 +331,7 @@ def _insert_profile_and_memory_sections(
         _logger.debug("memory hub prompt injection failed", exc_info=True)
         memory_section = ""
     if memory_section:
-        messages.insert(0, Message(role="system", content=memory_section))
+        _insert_volatile_system_message(messages, Message(role="system", content=memory_section))
 
     if not messages:
         messages.append(
@@ -345,7 +354,7 @@ def _insert_turn_contract_sections(*, intent, stack, agent, messages):
         agent=agent,
     )
     if _design_prompt:
-        messages.insert(0, Message(role="system", content=_design_prompt))
+        _insert_volatile_system_message(messages, Message(role="system", content=_design_prompt))
     _ensure_explicit_browser_skills(
         getattr(stack.executor, "registry", None),
         _intent_user_context,
@@ -355,7 +364,7 @@ def _insert_turn_contract_sections(*, intent, stack, agent, messages):
         _required_browser_action_evidence(intent.normalized_goal) if _browser_prompt else set()
     )
     if _browser_prompt:
-        messages.insert(0, Message(role="system", content=_browser_prompt))
+        _insert_volatile_system_message(messages, Message(role="system", content=_browser_prompt))
     _capability_activation = activate_capabilities(
         intent.normalized_goal,
         user_context=_intent_user_context,
@@ -363,8 +372,8 @@ def _insert_turn_contract_sections(*, intent, stack, agent, messages):
     )
     _capability_activation_prompt = _capability_activation.render_prompt()
     if _capability_activation_prompt:
-        messages.insert(
-            0,
+        _insert_volatile_system_message(
+            messages,
             Message(
                 role="system",
                 content=_capability_activation_prompt,
@@ -390,7 +399,7 @@ def _insert_turn_contract_sections(*, intent, stack, agent, messages):
     # block above.
     _irreversible_note = irreversible_turn_note_for(intent.normalized_goal)
     if _irreversible_note:
-        messages.insert(0, Message(role="system", content=_irreversible_note))
+        _insert_volatile_system_message(messages, Message(role="system", content=_irreversible_note))
 
     messages.insert(
         0,
@@ -647,8 +656,8 @@ def _resolve_native_tool_specs(
         code_change_task=_code_change_task,
     )
     if _tool_round_budget < max_tool_rounds:
-        messages.insert(
-            0,
+        _insert_volatile_system_message(
+            messages,
             Message(
                 role="system",
                 content=(
@@ -663,8 +672,8 @@ def _resolve_native_tool_specs(
             ),
         )
     if workspace_contract == "no_local_access":
-        messages.insert(
-            0,
+        _insert_volatile_system_message(
+            messages,
             Message(
                 role="system",
                 content=(
@@ -680,8 +689,8 @@ def _resolve_native_tool_specs(
             ),
         )
     elif workspace_contract in {"read_only", "audit_read_only"}:
-        messages.insert(
-            0,
+        _insert_volatile_system_message(
+            messages,
             Message(
                 role="system",
                 content=(

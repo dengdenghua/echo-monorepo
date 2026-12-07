@@ -1,0 +1,25 @@
+[Unit]
+Description=Echo OS scheduled whole-disk SMART short self-tests (RK3588)
+After=local-fs.target
+ConditionPathExists=/opt/echo-agent/runners/smart_schedule_runner.py
+
+[Service]
+Type=oneshot
+User=root
+Environment=PYTHONPATH=/opt/echo-agent/site-packages:/opt/echo-agent/runners
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m smart_schedule_runner
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_SYS_RAWIO
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=echo-smart-self-test

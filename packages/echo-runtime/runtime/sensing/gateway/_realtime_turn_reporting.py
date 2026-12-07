@@ -383,6 +383,86 @@ def _schedule_pending_subagent_reports(
     return task
 
 
+def _is_user_turn_stop(ctx: _TurnContext) -> bool:
+    """Return True when the turn ended from an explicit user stop/cancel."""
+    from runtime.sensing.gateway import realtime_turn_lifecycle as lifecycle
+
+    if getattr(ctx.turn, "status", None) == lifecycle.TurnStatus.CANCELLED:
+        return True
+    if getattr(ctx.turn, "outcome_reason", None) == "user_cancelled":
+        return True
+    try:
+        return bool(ctx.emitter.is_turn_interrupted(ctx.turn.id))
+    except Exception:  # noqa: BLE001 — emitter state check must remain safe
+        return False
+
+
+def _cancel_turn_cowork_tasks(
+    runtime: Any,
+    thread_id: str,
+    turn_id: str,
+    *,
+    reason: str = "cancelled by user stop",
+) -> list[str]:
+    """Cancel in-flight background cowork tasks spawned by an explicitly stopped turn."""
+    coordination = getattr(runtime, "_cowork_coordination", None)
+    if coordination is None or not thread_id or not turn_id:
+        return []
+    try:
+        from runtime.memory.cowork.coordination import TERMINAL
+
+        snapshot = coordination.ledger.snapshot(thread_id)
+        contexts = coordination.ledger.contexts(thread_id)
+    except Exception:  # noqa: BLE001 — cleanup must not break turn closure
+        return []
+    tasks = snapshot.get("tasks") or []
+    turn_task_ids = {
+        str(task["id"])
+        for task in tasks
+        if (contexts.get(task["id"]) or {}).get("turn_id") == turn_id
+        and not (contexts.get(task["id"]) or {}).get("background")
+    }
+    targets: list[dict[str, Any]] = []
+    for task in tasks:
+        if task.get("status") in TERMINAL:
+            continue
+        ctx_data = contexts.get(task["id"]) or {}
+        if not ctx_data.get("background"):
+            continue
+        belongs_to_turn = (
+            ctx_data.get("turn_id") == turn_id
+            or ctx_data.get("parent_task_id") in turn_task_ids
+            or ctx_data.get("root_id") in turn_task_ids
+        )
+        if not belongs_to_turn:
+            continue
+        try:
+            if coordination.queue.get(task["id"]) is None:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        targets.append(task)
+    if not targets:
+        return []
+    target_ids = [str(task["id"]) for task in targets]
+    try:
+        coordination.queue.cancel_batch(target_ids, reason=reason)
+        coordination.sync(thread_id)
+    except Exception:  # noqa: BLE001 — best-effort stop cascade
+        return []
+    for task in targets:
+        coordination.emit_live(
+            thread_id,
+            {
+                "event": "cancelled",
+                "task_id": task["id"],
+                "member_id": task["member_id"],
+                "status": "cancelled",
+            },
+        )
+    return target_ids
+
+
 async def _finish_turn_execution(ctx: _TurnContext) -> Turn:
     from runtime.sensing.gateway import realtime_turn_lifecycle as lifecycle
 
@@ -391,6 +471,15 @@ async def _finish_turn_execution(ctx: _TurnContext) -> Turn:
         lifecycle.TurnStatus.CANCELLED,
         lifecycle.TurnStatus.INTERRUPTED,
     }:
+        if ctx.turn.status in {
+            lifecycle.TurnStatus.CANCELLED,
+            lifecycle.TurnStatus.INTERRUPTED,
+        } and _is_user_turn_stop(ctx):
+            _cancel_turn_cowork_tasks(
+                ctx.runtime,
+                ctx.thread_id,
+                ctx.turn.id,
+            )
         # Preserve the concrete terminal/waiting outcome.  In particular,
         # a resumable checkpoint must never be flattened back to completed
         # or to a generic transport interruption.
@@ -481,6 +570,12 @@ async def _handle_turn_cancellation(ctx: _TurnContext) -> None:
         ctx.turn.status = lifecycle.TurnStatus.INTERRUPTED
     # External drivers can mark CANCELLED before propagating CancelledError.
     # That terminal state still needs a durable boundary for replay/retry.
+    if _is_user_turn_stop(ctx):
+        _cancel_turn_cowork_tasks(
+            ctx.runtime,
+            ctx.thread_id,
+            ctx.turn.id,
+        )
     if ctx.turn.completed_at is None:
         with lifecycle.contextlib.suppress(Exception):
             lifecycle._close_turn(ctx.log, ctx.thread_id, ctx.turn)

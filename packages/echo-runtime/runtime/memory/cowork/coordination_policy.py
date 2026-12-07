@@ -57,6 +57,7 @@ def capture_policy(session, *, parent=None):
         "metadata": metadata,
         "turn_id": session.turn_id,
         "auto_delivery": True,
+        "server_auto_approve": bool(getattr(task, "server_auto_approve", False)),
     }
     if task is not None and getattr(task, "resources", None) is not None:
         remaining = task.resources.remaining_seconds()

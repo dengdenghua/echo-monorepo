@@ -1,4 +1,5 @@
 import {
+  ChevronRightIcon,
   DownloadIcon,
   ExternalLinkIcon,
   Loader2Icon,
@@ -68,6 +69,7 @@ export function buildWorkbenchRows({
   runtimeWorkbenchStatuses,
   normalizedSearch,
   appsFilter,
+  locale: _locale = "zh-CN",
 }: {
   enabledModuleIdSet: Set<string>;
   workbenchPackageStatuses: Map<string, RuntimePluginStatus>;
@@ -76,8 +78,9 @@ export function buildWorkbenchRows({
   runtimeWorkbenchStatuses: Map<string, RuntimePluginStatus>;
   normalizedSearch: string;
   appsFilter: HubAppStatusFilter;
+  locale?: string;
 }): HubWorkbenchRow[] {
-  return WORKBENCH_BUILTIN_APPS.map((app) => {
+  return WORKBENCH_BUILTIN_APPS.flatMap((app): HubWorkbenchRow[] => {
     const isInSidebar = enabledModuleIdSet.has(app.moduleId);
     const isCore = app.delivery === "core";
     const packageStatus = app.packageId
@@ -121,21 +124,23 @@ export function buildWorkbenchRows({
       appsFilter === "all" ||
       (appsFilter === "installed" && isInstalled) ||
       (appsFilter === "updatable" && isUpdateAvailable);
-    return {
-      app,
-      isInSidebar,
-      isCore,
-      packageStatus,
-      isInstalled,
-      isMutating,
-      isBroken,
-      isIncompatible,
-      isUpdateAvailable,
-      isRuntimeEnabled,
-      recoveries,
-      matchesQuery,
-      matchesFilter,
-    };
+    return [
+      {
+        app,
+        isInSidebar,
+        isCore,
+        packageStatus,
+        isInstalled,
+        isMutating,
+        isBroken,
+        isIncompatible,
+        isUpdateAvailable,
+        isRuntimeEnabled,
+        recoveries,
+        matchesQuery,
+        matchesFilter,
+      },
+    ];
   });
 }
 

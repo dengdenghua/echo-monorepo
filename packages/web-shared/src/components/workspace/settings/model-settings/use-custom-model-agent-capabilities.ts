@@ -1,7 +1,10 @@
 import { useEffect, type Dispatch, type SetStateAction } from "react";
 
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiFetch,
+  EchoAPIError,
+  failureDetail,
+} from "@/core/api/request";
 import { registerPageAgentCapability } from "@/core/page-agent-bridge";
 import { getLocalSettings, saveLocalSettings } from "@/core/settings/local";
 
@@ -127,24 +130,49 @@ export function useCustomModelAgentCapabilities({
             throw new Error(`custom model not found: ${name}`);
           }
           const started = performance.now();
-          const res = await fetch(
-            `${getBackendBaseURL()}/api/config/custom-models/test`,
-            {
-              method: "POST",
-              headers: jsonAuthHeaders(),
-              body: JSON.stringify({ id: customModelEntryId(model) }),
-              // Test runs a text ping + a vision canary; give both probes
-              // room even on slow reasoning models.
-              signal: AbortSignal.timeout(20000),
-            },
-          );
-          const data = await res.json().catch(() => ({}));
-          return {
-            ok: res.ok && data.ok !== false,
-            status: res.status,
-            latencyMs: Math.round(performance.now() - started),
-            ...data,
-          };
+          let failurePayload: Record<string, unknown> = {};
+          try {
+            const res = await apiFetch(
+              "post",
+              "/api/config/custom-models/test",
+              {
+                body: { id: customModelEntryId(model) },
+                // Test runs a text ping + a vision canary; give both probes
+                // room even on slow reasoning models.
+                signal: AbortSignal.timeout(20000),
+                errorMessage: (f) => {
+                  if (
+                    f.payload &&
+                    typeof f.payload === "object" &&
+                    !Array.isArray(f.payload)
+                  ) {
+                    failurePayload = f.payload as Record<string, unknown>;
+                  }
+                  return `HTTP ${f.status}`;
+                },
+              },
+            );
+            const data = (await res.json().catch(() => ({}))) as Record<
+              string,
+              unknown
+            >;
+            return {
+              ok: data.ok !== false,
+              status: res.status,
+              latencyMs: Math.round(performance.now() - started),
+              ...data,
+            };
+          } catch (error) {
+            if (error instanceof EchoAPIError) {
+              return {
+                ok: false,
+                status: error.status,
+                latencyMs: Math.round(performance.now() - started),
+                ...failurePayload,
+              };
+            }
+            throw error;
+          }
         },
       }),
       registerPageAgentCapability({
@@ -207,17 +235,15 @@ export function useCustomModelAgentCapabilities({
             throw new Error(`custom model not found: ${name}`);
           }
           const modelId = customModelEntryId(model);
-          const res = await fetch(
-            `${getBackendBaseURL()}/api/config/custom-models/${encodeURIComponent(modelId)}`,
-            {
-              method: "DELETE",
-              headers: authHeaders(),
+          await apiFetch("delete", "/api/config/custom-models/{model_id}", {
+            path: { model_id: modelId },
+            errorMessage: (f) => {
+              const detail = failureDetail(f);
+              return typeof detail === "string" && detail
+                ? detail
+                : `Delete failed: ${f.status}`;
             },
-          );
-          if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            throw new Error(data.detail || `Delete failed: ${res.status}`);
-          }
+          });
           const replacement = reconcileDeletedModel(modelId);
           await fetchModels();
           return {

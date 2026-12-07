@@ -16,6 +16,35 @@ from runtime.execution.request import (
 from runtime.platform.process.session import current_session, session_scope
 
 
+def _record_external_planner_usage(
+    engine: str, planner_usage: dict[str, int], event: dict[str, Any]
+) -> None:
+    if engine == "opencode" and event.get("type") == "react_completed":
+        receipt = event.get("completion_receipt")
+        tokens = receipt.get("tokens") if isinstance(receipt, dict) else None
+        if not isinstance(tokens, dict):
+            return
+        cache = tokens.get("cache")
+        cache = cache if isinstance(cache, dict) else {}
+        values = [tokens.get("input"), cache.get("read", 0), cache.get("write", 0)]
+        if all(type(value) is int and value >= 0 for value in values):
+            planner_usage["input_tokens"] = sum(values)
+        output_tokens = tokens.get("output")
+    elif engine == "codex" and event.get("type") == "throughput":
+        usage = event.get("usage")
+        total = usage.get("total") if isinstance(usage, dict) else None
+        if not isinstance(total, dict):
+            return
+        input_tokens = total.get("inputTokens")
+        if type(input_tokens) is int and input_tokens >= 0:
+            planner_usage["input_tokens"] = input_tokens
+        output_tokens = total.get("outputTokens")
+    else:
+        return
+    if type(output_tokens) is int and output_tokens >= 0:
+        planner_usage["output_tokens"] = output_tokens
+
+
 def plan_external_graph(stack: Any, intent: Any, *, engine: str):
     """Produce a validated DAG without constructing the native LLM planner.
 
@@ -29,7 +58,7 @@ def plan_external_graph(stack: Any, intent: Any, *, engine: str):
     from runtime.platform.models import BudgetSpec, SkillId, TaskGraph, TaskNode
     from runtime.safety.approval.cancellation import current_cancellation_token
 
-    if engine not in {"opencode", "codex", "codebuddy"}:
+    if engine not in {"opencode", "codex", "codebuddy", "antigravity", "dsh", "acp"}:
         raise ValueError("graph planning requires an external engine")
     parent = current_execution_request()
     session = current_session()
@@ -96,6 +125,9 @@ def plan_external_graph(stack: Any, intent: Any, *, engine: str):
             "execution_backend": {
                 "opencode": "opencode_server",
                 "codebuddy": "codebuddy_cli",
+                "antigravity": "antigravity_cli",
+                "dsh": "dsh_acp",
+                "acp": "custom_acp",
                 "codex": "codex_app_server",
             }[engine]
         },
@@ -105,36 +137,19 @@ def plan_external_graph(stack: Any, intent: Any, *, engine: str):
     planner_usage: dict[str, int] = {}
 
     def record_usage(event):
-        if engine == "opencode" and event.get("type") == "react_completed":
-            receipt = event.get("completion_receipt")
-            tokens = receipt.get("tokens") if isinstance(receipt, dict) else None
-            if not isinstance(tokens, dict):
-                return
-            cache = tokens.get("cache")
-            cache = cache if isinstance(cache, dict) else {}
-            values = [tokens.get("input"), cache.get("read", 0), cache.get("write", 0)]
-            if all(type(value) is int and value >= 0 for value in values):
-                planner_usage["input_tokens"] = sum(values)
-            output_tokens = tokens.get("output")
-        elif engine == "codex" and event.get("type") == "throughput":
-            usage = event.get("usage")
-            total = usage.get("total") if isinstance(usage, dict) else None
-            if not isinstance(total, dict):
-                return
-            input_tokens = total.get("inputTokens")
-            if type(input_tokens) is int and input_tokens >= 0:
-                planner_usage["input_tokens"] = input_tokens
-            output_tokens = total.get("outputTokens")
-        else:
-            return
-        if type(output_tokens) is int and output_tokens >= 0:
-            planner_usage["output_tokens"] = output_tokens
+        _record_external_planner_usage(engine, planner_usage, event)
 
-    if engine in {"opencode", "codebuddy"}:
-        if engine == "codebuddy":
-            from runtime.execution.codebuddy_roles import run_role_sync
-        else:
-            from runtime.execution.opencode_roles import run_role_sync
+    if engine in {"opencode", "codebuddy", "antigravity", "dsh", "acp"}:
+        import importlib
+
+        _mods = {
+            "antigravity": "antigravity_roles",
+            "codebuddy": "codebuddy_roles",
+            "dsh": "dsh_roles",
+            "acp": "acp_custom_roles",
+            "opencode": "opencode_roles",
+        }
+        run_role_sync = importlib.import_module(f"runtime.execution.{_mods[engine]}").run_role_sync
 
         output = run_role_sync(
             stack,

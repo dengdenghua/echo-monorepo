@@ -8,10 +8,8 @@ export type WorkbenchBuiltinIcon =
   | "database"
   | "mail"
   | "projects"
-  | "trading"
   | "design"
   | "narrative"
-  | "evolution"
   | "intelligence"
   | "community";
 
@@ -98,21 +96,6 @@ export const WORKBENCH_BUILTIN_APPS: readonly WorkbenchBuiltinApp[] = [
     presentation: "workbench",
   },
   {
-    id: "paper-trading",
-    supportedPresentations: ["standalone", "workbench"],
-    moduleId: "paper.trading",
-    name: "模拟炒股",
-    description: "策略验证与模拟交易",
-    workspaceRoute: "/workspace/paper-trading",
-    launchUrl: "echo://workspace/paper-trading",
-    icon: "trading",
-    delivery: "remote",
-    cloudId: "workbench_paper-trading",
-    packageId: "paper-trading",
-    runtimePlugin: "paper_trading",
-    presentation: "workbench",
-  },
-  {
     id: "design",
     supportedPresentations: ["standalone", "workbench"],
     moduleId: "design",
@@ -142,20 +125,6 @@ export const WORKBENCH_BUILTIN_APPS: readonly WorkbenchBuiltinApp[] = [
     presentation: "workbench",
   },
   {
-    id: "evolution",
-    supportedPresentations: ["standalone", "workbench"],
-    moduleId: "evolution",
-    name: "自进化",
-    description: "双螺旋、候选基因、治理与审计",
-    workspaceRoute: "/workspace/evolution",
-    launchUrl: "echo://workspace/evolution",
-    icon: "evolution",
-    delivery: "remote",
-    cloudId: "workbench_self-evolution",
-    packageId: "self_evolution",
-    presentation: "workbench",
-  },
-  {
     id: "intelligence",
     supportedPresentations: ["standalone", "workbench"],
     moduleId: "intelligence",
@@ -178,9 +147,7 @@ export const WORKBENCH_BUILTIN_APPS: readonly WorkbenchBuiltinApp[] = [
     workspaceRoute: "/workspace/community",
     launchUrl: "echo://workspace/community",
     icon: "community",
-    delivery: "remote",
-    cloudId: "workbench_community",
-    packageId: "community",
+    delivery: "core",
     presentation: "workbench",
   },
 ];

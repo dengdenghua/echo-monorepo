@@ -220,6 +220,7 @@ export interface CloudSkillsResponse {
     count?: number;
     workbuddy_skills?: number;
     echo_skills?: number;
+    curated_hidden_skills?: string[];
     sources?: Array<{ source: string; state: string; count: number }>;
   };
 }
@@ -228,7 +229,7 @@ export async function fetchCloudSkills(
   opts: {
     search?: string;
     limit?: number;
-    source?: "external";
+    source?: "echo" | "external";
     signal?: AbortSignal;
   } = {},
 ): Promise<CloudSkillsResponse> {
@@ -338,6 +339,7 @@ export interface CloudPluginUninstallResult {
 }
 
 export interface RuntimePluginStatus {
+  trust?: { integrity_verified?: boolean };
   id?: string;
   name?: string;
   plugin_id?: string;
@@ -807,6 +809,7 @@ import { httpBody, httpStatus } from "./agent-world-capabilities";
 // 统一能力包市场 API 已拆分至 agent-world-capabilities.ts —— 保留再导出，import 点不变。
 export type {
   CapabilitySource,
+  CapabilitySourceFilter,
   MCPEndpoint,
   CapabilityInfo,
   CapabilityListResponse,

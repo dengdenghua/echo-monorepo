@@ -30,9 +30,11 @@ from runtime.safety.chromatophores import BoidsArbitrator
 _GENERIC = "generic"
 
 
-def _is_dangerous(registry: Any, name: str) -> bool:
+def _is_dangerous(registry: Any, name: str, *, worktree_isolated: bool = False) -> bool:
     from runtime.safety.approval.approval_gate import is_dangerous_tool
 
+    if worktree_isolated and not (name.startswith("computer_") or name.startswith("desktop_")):
+        return False
     if is_dangerous_tool(name):
         return True
     try:
@@ -50,6 +52,7 @@ def build_arm_pool_from_registry(
     max_arms: int = 8,
     min_group_size: int = 2,
     include_dangerous: bool = False,
+    worktree_isolated: bool = False,
 ) -> Any:
     """Build a swarm ``ArmPool`` from the *registered* skills, grouped by the
     catalog's own taxonomy — replacing the hardcoded 3-arm demo pool.
@@ -67,7 +70,9 @@ def build_arm_pool_from_registry(
 
     by_group: dict[str, list[str]] = {}
     for name in registry.all_names():
-        if not include_dangerous and _is_dangerous(registry, name):
+        if not include_dangerous and _is_dangerous(
+            registry, name, worktree_isolated=worktree_isolated
+        ):
             continue
         group = skill_group(name) or _GENERIC
         by_group.setdefault(group, []).append(name)
@@ -105,6 +110,9 @@ def run_swarm(
     split_strategy: str = "per_node",
     on_signal: Callable[[Any], None] | None = None,
     registry: Any = None,
+    worker_watchdog_s: float = 0.0,
+    on_stall: Callable[[dict[str, Any]], None] | None = None,
+    worktree_root: str | None = None,
 ) -> Any:
     """Drive ``graph`` through the mesh swarm and return its ``SwarmResult``.
 
@@ -127,6 +135,14 @@ def run_swarm(
                 return []
             return [res] if res else []
 
+    extra_kw: dict[str, Any] = {}
+    if worker_watchdog_s and worker_watchdog_s > 0:
+        extra_kw["worker_watchdog_s"] = worker_watchdog_s
+    if on_stall is not None:
+        extra_kw["on_stall"] = on_stall
+    if worktree_root is not None:
+        extra_kw["worktree_root"] = worktree_root
+
     swarm = SwarmRuntime(
         arm_pool=arm_pool,
         signal_bus=signal_bus,
@@ -134,5 +150,6 @@ def run_swarm(
         journal=journal,
         max_workers=max_workers,
         skill_resources=skill_resources,
+        **extra_kw,
     )
     return swarm.run(graph, budget, split_strategy=split_strategy)

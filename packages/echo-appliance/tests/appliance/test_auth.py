@@ -327,6 +327,53 @@ class TestBrowserSessionBoundary:
         assert locked.status_code == 429
         assert int(locked.headers["retry-after"]) >= 1
 
+    def test_custom_session_cookie_isolates_from_sibling_echo_session(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("ECHO_ADMIN_PASSWORD", "isolated-pass-123")
+        monkeypatch.setenv("ECHO_SESSION_COOKIE_NAME", "echo_os_session")
+        from appliance.auth import load_or_bootstrap_auth
+
+        config, _generated = load_or_bootstrap_auth()
+        login_app = FastAPI()
+        login_app.include_router(
+            create_local_auth_router(config=config, identity_store=IdentityStore())
+        )
+        with TestClient(login_app) as login_client:
+            login_resp = login_client.post(
+                "/api/auth/local/login",
+                json={"username": "admin", "password": "isolated-pass-123"},
+            )
+            assert login_resp.status_code == 200
+            set_cookie = login_resp.headers["set-cookie"]
+            assert "echo_os_session=" in set_cookie
+            assert "echo_session=" not in set_cookie
+            valid_token = login_resp.cookies["echo_os_session"]
+
+        foreign_token = _bearer("foreign-secret-" * 4)["Authorization"].removeprefix(
+            "Bearer "
+        )
+
+        # Valid echo_os_session alongside a foreign echo_session still authenticates.
+        isolated_client = _client(config.jwt_secret)
+        isolated_client.cookies.set("echo_session", foreign_token)
+        isolated_client.cookies.set("echo_os_session", valid_token)
+        assert isolated_client.get("/api/appliance/auth/status").json() == {
+            "authRequired": True,
+            "authenticated": True,
+            "role": "operator",
+        }
+
+        # Only a foreign echo_session must NOT authenticate when isolated.
+        foreign_only_client = _client(config.jwt_secret)
+        foreign_only_client.cookies.set("echo_session", foreign_token)
+        assert foreign_only_client.get("/api/appliance/auth/status").json() == {
+            "authRequired": True,
+            "authenticated": False,
+            "role": None,
+        }
+
 
 @pytest.fixture(autouse=True)
 def _isolate_auth_module(monkeypatch):

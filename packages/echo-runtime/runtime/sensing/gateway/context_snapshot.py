@@ -7,6 +7,7 @@ from runtime.platform.models.context_snapshot import (
     estimate_tokens,
     get_request_context,
     measure_request,
+    record_engine_context_usage,
     record_request_context,
     split_system_sections,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "estimate_tokens",
     "get_request_context",
     "measure_request",
+    "record_engine_context_usage",
     "record_request_context",
     "split_system_sections",
 ]

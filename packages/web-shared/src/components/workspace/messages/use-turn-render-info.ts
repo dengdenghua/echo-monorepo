@@ -16,13 +16,13 @@ import {
 } from "./inline-subagent-cards";
 import {
   agentIdForRosterEntry,
+  cachedMessageRevision,
   cleanIdentityText,
   displayNameForRosterEntry,
   fallbackAgentAvatarUrl,
   findRosterEntry,
   hasLaterProcessActivity,
   identityKey,
-  messageContentRevision,
   type AgentIdentity,
   type GroupTurnRenderInfo,
   type MessageListAgentRosterEntry,
@@ -53,9 +53,7 @@ function historicalTurnSignature(
     const group = groupedMessages[groupIndex]!;
     parts.push(`${group.type}:${group.messages.length}`);
     for (const message of group.messages) {
-      parts.push(
-        `${message.id ?? ""}:${messageContentRevision(message.content)}`,
-      );
+      parts.push(`${message.id ?? ""}:${cachedMessageRevision(message)}`);
     }
   }
   return parts.join("|");
@@ -177,10 +175,7 @@ export function useTurnRenderInfo({
           group.type === "assistant:processing"
         ) {
           previousAssistantGroupCount += 1;
-          if (
-            assistantIdentity !== null &&
-            previousAssistantIdentity === undefined
-          ) {
+          if (assistantIdentity !== null) {
             previousAssistantIdentity = assistantIdentity;
           }
         }

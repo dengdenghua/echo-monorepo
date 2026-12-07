@@ -33,6 +33,10 @@ from runtime.platform.capabilities._icon_metadata import (
     _ICON_PRIORITY as _ICON_PRIORITY,
 )
 from runtime.platform.io import JsonMutation, mutate_json_file, read_json_file, read_snapshot
+from runtime.platform.plugins.codex_exclusions import (
+    is_superseded_codex_plugin,
+    normalize_capability_base_id,
+)
 from runtime.platform.process.paths import app_paths, extensions_root
 
 # ── 默认路径 ────────────────────────────────────────────────
@@ -114,7 +118,18 @@ class CapabilityRegistry:
     # ── 统一列表 ────────────────────────────────────────────
     def list(self) -> list[dict[str, Any]]:
         with read_snapshot():  # one read of each grant file and manifest per walk
-            return [*self._list_connectors(), *self._list_codex_plugins()]
+            connectors = self._list_connectors()
+            connector_bases = {
+                normalize_capability_base_id(item.get("provider_id") or item.get("id"))
+                for item in connectors
+            }
+            codex = [
+                item
+                for item in self._list_codex_plugins()
+                if normalize_capability_base_id(item.get("provider_id") or item.get("id"))
+                not in connector_bases
+            ]
+            return [*connectors, *codex]
 
     def get(self, cid: str) -> dict[str, Any] | None:
         for item in self.list():
@@ -410,7 +425,7 @@ class CapabilityRegistry:
         seen: set[str] = set()
         for manifest, root in scanned:
             pid = str(manifest.get("name") or root.name)
-            if pid in seen:
+            if pid in seen or is_superseded_codex_plugin(pid):
                 continue
             seen.add(pid)
             skills_dir = self._plugin_skills_dir(root, manifest)
@@ -488,7 +503,7 @@ class CapabilityRegistry:
                 row["enabled"] = bool(st.get("enabled")) and bool(projection["permission_active"])
             out.append(row)
         for pid, cloud_item in cloud_by_plugin.items():
-            if pid in seen:
+            if pid in seen or is_superseded_codex_plugin(pid):
                 continue
             st = state.get(pid) or {}
             capabilities = cloud_item.get("capabilities") or []
@@ -574,6 +589,8 @@ class CapabilityRegistry:
             except (OSError, json.JSONDecodeError):  # noqa: BLE001
                 continue
             if not isinstance(manifest, dict) or not manifest.get("name"):
+                continue
+            if is_superseded_codex_plugin(manifest.get("name")):
                 continue
             out.append((manifest, manifest_path.parent.parent))  # 插件根目录
         return out

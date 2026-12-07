@@ -9,9 +9,13 @@ the default while preserving normal sqlite transaction semantics.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from os import PathLike
 from typing import Any
+
+logger = logging.getLogger(__name__)
+_REAL_SQLITE_CONNECT = sqlite3.connect
 
 
 class ClosingConnection(sqlite3.Connection):
@@ -31,8 +35,34 @@ def connect_closing(
 ) -> ClosingConnection:
     """Open a connection that always closes after its transaction context."""
 
-    kwargs["factory"] = ClosingConnection
+    if sqlite3.connect is _REAL_SQLITE_CONNECT:
+        kwargs.setdefault("factory", ClosingConnection)
     return sqlite3.connect(database, *args, **kwargs)
 
 
-__all__ = ["ClosingConnection", "connect_closing"]
+def connect_wal(
+    database: str | bytes | PathLike[str],
+    *args: Any,
+    busy_timeout_ms: int = 5000,
+    **kwargs: Any,
+) -> ClosingConnection:
+    """Open a closing connection configured with ``busy_timeout`` and WAL mode."""
+
+    conn = connect_closing(database, *args, **kwargs)
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+        db_str = (
+            database.decode("utf-8", "ignore") if isinstance(database, bytes) else str(database)
+        )
+        if db_str != ":memory:" and "mode=ro" not in db_str:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.OperationalError:
+                logger.debug("PRAGMA journal_mode = WAL skipped for %s", db_str, exc_info=True)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+__all__ = ["ClosingConnection", "connect_closing", "connect_wal"]

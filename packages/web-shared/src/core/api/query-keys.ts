@@ -14,13 +14,6 @@ export const queryKeys = {
     stats: ["task-board", "stats"] as const,
     timeline: ["task-board", "timeline"] as const,
   },
-  evolution: {
-    overview: ["evolution", "overview"] as const,
-    skills: ["evolution", "skills"] as const,
-    memory: ["evolution", "memory"] as const,
-    learningCurve: ["evolution", "learning-curve"] as const,
-    recommendations: ["evolution", "recommendations"] as const,
-  },
   agentWorld: {
     store: (params?: Record<string, unknown>) =>
       ["agent-world", "store", params] as const,

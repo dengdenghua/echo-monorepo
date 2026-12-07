@@ -18,7 +18,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from typing import Any, cast
 
 from runtime.core.cerebrum._react_action_review import review_tool_action, turn_network_denials
@@ -31,7 +31,41 @@ from runtime.core.cerebrum._react_approval_pause import (  # noqa: F401 — re-e
 )
 from runtime.core.cerebrum._react_execution_dispatch import (
     _execute_action_via_beak,
-    _run_auto_diagnostics,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _ESCALABLE_TOOLS as _ESCALABLE_TOOLS,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _SANDBOX_ESCALATION_RISK as _SANDBOX_ESCALATION_RISK,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _SANDBOX_VIOLATION_RE as _SANDBOX_VIOLATION_RE,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _WORKSPACE_BOUNDARY_RISK_CATEGORIES as _WORKSPACE_BOUNDARY_RISK_CATEGORIES,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _WORKSPACE_LOCAL_VCS_TOOLS as _WORKSPACE_LOCAL_VCS_TOOLS,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _append_code_mode_post_write_diagnostics,
+    _emit_post_observation_public_updates,
+    _record_post_observation_bookkeeping_and_convergence,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _can_escalate_sandbox as _can_escalate_sandbox,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _flush_guard_notices as _flush_guard_notices,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _looks_like_sandbox_violation as _looks_like_sandbox_violation,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _observe_repeat_guard as _observe_repeat_guard,
+)
+from runtime.core.cerebrum._react_execution_phase6d_helpers import (
+    _reviewed_call as _reviewed_call,
 )
 from runtime.core.cerebrum._react_execution_phase6g import (
     _phase_6d_pre_dispatch_guards,
@@ -39,11 +73,6 @@ from runtime.core.cerebrum._react_execution_phase6g import (
 from runtime.core.cerebrum._react_execution_results import (
     _background_task_info_from_observation,
     _tool_event_extras_from_beak_step,
-)
-from runtime.core.cerebrum.react_context import _prefetch_related_files
-from runtime.core.cerebrum.react_convergence import (
-    build_direct_answer_directive,
-    read_only_evidence_convergence,
 )
 from runtime.core.cerebrum.react_execution_receipts import (
     _execution_effect_receipt,
@@ -61,15 +90,11 @@ from runtime.core.cerebrum.react_loop_state import (
     _LoopState,
 )
 from runtime.core.cerebrum.react_parsing import (
-    _has_code_verification,
-    _has_successful_verification_observation,
-    _is_code_write_step,
     _parse_action,
     _placeholder_observation,
     _summarize_observation,
 )
 from runtime.core.cerebrum.react_public_updates import (
-    _observed_read_fallback_update,
     _safe_public_update,
     _stream_public_evidence_narrative,
 )
@@ -77,10 +102,8 @@ from runtime.execution.tool_engine.tool_protocol import (
     normalize_tool_lifecycle_event,
     tool_lifecycle_event_to_react_event,
 )
-from runtime.safety.approval.approval_gate import ApprovalRequest, ApprovalRisk, AutoDenyProvider
-from runtime.safety.approval.exec_consent import exec_consent_scope, is_human_provider
+from runtime.safety.approval.approval_gate import ApprovalRequest, AutoDenyProvider
 from runtime.safety.governance.execution_policy import caller_reviewed_tool_call
-from runtime.safety.hooks.tool_edge_hooks import post_write_diagnostic_record
 from runtime.safety.validation.prompt_injection import (
     is_untrusted_tool,
     mark_injection_taint,
@@ -90,116 +113,6 @@ from runtime.safety.validation.prompt_injection import (
 )
 
 _logger = logging.getLogger(__name__)
-
-
-def _observe_repeat_guard(state: _LoopState, tool_name: str, arguments: Any) -> None:
-    """Advance the advisory repeat-call chain for one attempted call.
-
-    dsh ``repeat-tool-reminder`` observes at post-execute (denied calls flow
-    through the same waterfall); our deny fast paths return before the end of
-    the phase, so we observe at attempt time instead — a model hammering a
-    denied call is exactly the loop worth breaking. Best-effort: a guard
-    failure must never break the turn.
-    """
-    guard = state.guard_tools.repeat_guard
-    if guard is None:
-        return
-    try:
-        reminder = guard.observe(
-            tool_name,
-            arguments,
-            agent_key=state.wiring.thread_id or "default",
-        )
-    except Exception:  # noqa: BLE001 — advisory; never break the turn
-        _logger.debug("repeat-tool guard observe skipped", exc_info=True)
-        return
-    if reminder:
-        state.guard_tools.guard_notices.append(reminder)
-
-
-def _flush_guard_notices(state: _LoopState, messages: Any) -> None:
-    """Append queued guard reminders to the model context immediately.
-
-    Used on the approval-denied fast paths (which skip PHASE 6g), so the
-    nudge still lands before the next model call — dsh's post-execute
-    ``additionalContexts`` timing. Notices are drained (never duplicated).
-    """
-    notices = state.guard_tools.guard_notices
-    if not notices:
-        return
-    from runtime.platform.models.llm import Message
-
-    for notice in notices:
-        messages.append(Message(role="user", content=notice))
-    notices.clear()
-
-
-_SANDBOX_VIOLATION_RE = re.compile(r"sandbox[ _\-]?violation", re.IGNORECASE)
-# Tools whose sandbox block is safe to escalate to the human (network/write
-# denied for a command). Pure write/edit/delete tools are deliberately NOT
-# listed — a blocked write must be re-considered, not auto-re-offered.
-_ESCALABLE_TOOLS = frozenset(
-    {
-        "exec_shell",
-        "exec_command",
-        "run_command",
-        "background_exec",
-        "bash",
-        "sh",
-        "shell",
-        "git",
-        "git_network",
-        "npm",
-        "pnpm",
-        "yarn",
-        "pip",
-        "pip3",
-        "cargo",
-        "go",
-        "test",
-        "typecheck",
-        "lint",
-        "verify",
-        "verify_skills",
-    }
-)
-
-
-def _looks_like_sandbox_violation(observation: str | None) -> bool:
-    """Whether a tool observation is a sandbox rejection (post-execution)."""
-    return bool(observation and _SANDBOX_VIOLATION_RE.search(observation))
-
-
-def _can_escalate_sandbox(tool_name: str) -> bool:
-    """Whether this tool is eligible for the sandbox-escalation prompt."""
-    return tool_name in _ESCALABLE_TOOLS
-
-
-# The escalation reruns the command with network, so declining it refuses the
-# hosts the command names for the rest of the turn (the turn's network-denial
-# memory). A host refused earlier never gets this far: the shell call itself
-# is refused by the same memory before it runs.
-_SANDBOX_ESCALATION_RISK = ApprovalRisk(
-    level="high",
-    categories=("sandbox_escalation",),
-    reason="sandbox blocked the command; a rerun would allow network access",
-)
-
-
-_WORKSPACE_LOCAL_VCS_TOOLS = frozenset(
-    {
-        "git",
-        "git_commit",
-        "git_checkout",
-        "git_merge",
-        "git_status",
-        "git_diff",
-        "git_log",
-    }
-)
-_WORKSPACE_BOUNDARY_RISK_CATEGORIES = frozenset(
-    {"filesystem_write", "shell_execution", "vcs_mutation"}
-)
 
 
 def _hard_workspace_sandbox_available() -> bool:
@@ -254,20 +167,6 @@ def _workspace_sandbox_handles_ordinary_action(
         or tool_name in _WORKSPACE_LOCAL_VCS_TOOLS
         or tool_name.startswith(("write_", "append_", "edit_", "delete_"))
     )
-
-
-@contextlib.contextmanager
-def _reviewed_call(tool_name: str, review: Any, approval_provider: Any) -> Iterator[None]:
-    """Run a reviewed tool call: mark it reviewed for the executor's own gate,
-    and on a host without a hard sandbox let a command run only with a
-    person's consent — the approval just given, or a prompt now."""
-
-    human = approval_provider if is_human_provider(approval_provider) else None
-    with (
-        caller_reviewed_tool_call(tool_name),
-        exec_consent_scope(approved=review.unconfined_consent, provider=human),
-    ):
-        yield
 
 
 def _phase_6d_dispatch_and_observe(
@@ -971,271 +870,68 @@ def _phase_6d_dispatch_and_observe(
         if _direct_command_answer is not None:
             maybe_final = state.parse.maybe_final = _direct_command_answer
 
-        if _duplicate_action_count and step.observation:
-            step.observation += (
-                "\n\n[duplicate-tools-collapsed] The provider emitted "
-                f"{_duplicate_action_count} duplicate call(s) with identical tool arguments "
-                "in one model round. The runtime executed each unique call once."
-            )
-        if (
-            _explicit_read_scope_note
-            and step.observation
-            and _explicit_read_scope_note not in step.observation
-        ):
-            step.observation += "\n\n" + _explicit_read_scope_note
-        if tool_action_requested and _current_action_fingerprint:
-            if tool_ok:
-                state.iteration.last_failed_action_fingerprint = ""
-                state.iteration.consecutive_same_failed_actions = 0
-            elif _current_action_fingerprint == _last_failed_action_fingerprint:
-                state.iteration.consecutive_same_failed_actions += 1
-            else:
-                state.iteration.last_failed_action_fingerprint = _current_action_fingerprint
-                state.iteration.consecutive_same_failed_actions = 1
-            # Silent no-op detection: the tool returned ok=True but the
-            # observation shows an empty/zero-count result.  This catches
-            # the "wrong key" failure mode where the handler swallows the
-            # unknown argument and returns a valid-but-empty payload.
-            _is_noop = tool_ok and _observation_is_noop(step.observation or "")
-            if _is_noop and _current_action_fingerprint == _last_noop_action_fingerprint:
-                state.iteration.consecutive_same_noop_actions += 1
-            elif _is_noop:
-                state.iteration.last_noop_action_fingerprint = _current_action_fingerprint
-                state.iteration.consecutive_same_noop_actions = 1
-            else:
-                state.iteration.last_noop_action_fingerprint = ""
-                state.iteration.consecutive_same_noop_actions = 0
-        elif not _repeated_failure_skipped and not _repeated_noop_skipped and tool_action_requested:
-            state.iteration.last_failed_action_fingerprint = ""
-            state.iteration.consecutive_same_failed_actions = 0
-            state.iteration.last_noop_action_fingerprint = ""
-            state.iteration.consecutive_same_noop_actions = 0
-
-        # Common single/parallel tool outlet. Keep terminal evidence here so
-        # a model round that launches lint + tests together is counted exactly
-        # like one that launches either verifier alone.
-        if _is_code_mode and tool_action_requested:
-            _ordered_outcomes = _per_action_outcomes(step, default_ok=tool_ok)
-            _last_successful_write_idx = -1
-            for _outcome_idx, (_outcome_step, _outcome_ok) in enumerate(_ordered_outcomes):
-                if _outcome_ok and _is_code_write_step(_outcome_step):
-                    _last_successful_write_idx = _outcome_idx
-
-            if _last_successful_write_idx >= 0:
-                _saw_successful_code_write = state.iteration.saw_successful_code_write = True
-                _clean_verification_rounds_after_write = (
-                    state.iteration.clean_verification_rounds_after_write
-                ) = 0
-                _verification_outcomes = _ordered_outcomes[_last_successful_write_idx + 1 :]
-            else:
-                _verification_outcomes = _ordered_outcomes
-
-            if _saw_successful_code_write:
-                for _outcome_step, _outcome_ok in _verification_outcomes:
-                    if not _has_code_verification([_outcome_step]):
-                        continue
-                    if _outcome_ok and _has_successful_verification_observation([_outcome_step]):
-                        # Separate verifier calls in one serial multi-action
-                        # batch are independent evidence rounds. Counting the
-                        # whole batch once caused green code agents to run the
-                        # same suite a dozen more times before convergence.
-                        _clean_verification_rounds_after_write += 1
-                        state.iteration.clean_verification_rounds_after_write = (
-                            _clean_verification_rounds_after_write
-                        )
-                    else:
-                        _clean_verification_rounds_after_write = (
-                            state.iteration.clean_verification_rounds_after_write
-                        ) = 0
-
-            if (
-                _clean_verification_rounds_after_write >= 2
-                and not _green_verification_convergence_active
-            ):
-                state.iteration.green_verification_convergence_active = True
-                state.iteration.force_convergence_next = True
-                step.observation = (step.observation or observation or "") + (
-                    "\n\n[green-verification-convergence]\n"
-                    "Two clean verifier rounds completed after the latest successful code "
-                    "write. The runtime has recorded terminal-quality evidence. Do not run "
-                    "another verifier or shell probe. Update todo_write once if needed, then "
-                    "emit Final Answer."
-                )
-
-        _evidence_convergence_became_active = False
-        if _evidence_convergence_active is None and tool_action_requested:
-            _evidence_convergence_active = state.iteration.evidence_convergence_active = (
-                read_only_evidence_convergence(
-                    goal=intent.normalized_goal,
-                    steps=steps + [step],
-                    read_only=_read_only_turn,
-                )
-            )
-            if _evidence_convergence_active is not None:
-                _evidence_convergence_became_active = True
-                state.iteration.force_convergence_next = True
-                _coverage = ", ".join(_evidence_convergence_active.covered[:6])
-                _coverage_note = f" Covered evidence: {_coverage}." if _coverage else ""
-                _direct_answer_directive = build_direct_answer_directive(
-                    goal=intent.normalized_goal,
-                    decision=_evidence_convergence_active,
-                    steps=steps + [step],
-                )
-                step.observation = (step.observation or observation or "") + (
-                    "\n\nThe user's requested read-only evidence is complete."
-                    + _coverage_note
-                    + " The next response must answer directly from these observations. "
-                    "Do not call another tool or expand the investigation."
-                    + (f"\n\n{_direct_answer_directive}" if _direct_answer_directive else "")
-                )
-
-        _meaningful_result_checkpoint = (
-            tool_action_requested
-            and observation
-            and _result_checkpoint_is_meaningful(
-                step.actions or [step.action],
-                succeeded=tool_ok,
-            )
+        (
+            _evidence_convergence_active,
+            _evidence_convergence_became_active,
+        ) = _record_post_observation_bookkeeping_and_convergence(
+            state,
+            step=step,
+            steps=steps,
+            intent=intent,
+            observation=observation,
+            duplicate_action_count=_duplicate_action_count,
+            explicit_read_scope_note=_explicit_read_scope_note,
+            tool_action_requested=tool_action_requested,
+            current_action_fingerprint=_current_action_fingerprint,
+            tool_ok=tool_ok,
+            last_failed_action_fingerprint=_last_failed_action_fingerprint,
+            last_noop_action_fingerprint=_last_noop_action_fingerprint,
+            repeated_failure_skipped=_repeated_failure_skipped,
+            repeated_noop_skipped=_repeated_noop_skipped,
+            is_code_mode=_is_code_mode,
+            saw_successful_code_write=_saw_successful_code_write,
+            clean_verification_rounds_after_write=_clean_verification_rounds_after_write,
+            green_verification_convergence_active=_green_verification_convergence_active,
+            evidence_convergence_active=_evidence_convergence_active,
+            read_only_turn=_read_only_turn,
+            per_action_outcomes=_per_action_outcomes,
+            observation_is_noop=_observation_is_noop,
         )
-        _observed_result_checkpoint = bool(
-            _ordered_result_handoffs
-            and tool_action_requested
-            and observation
-            and (
-                tool_ok
-                or str(observation).lstrip().startswith("(real tool execution succeeded)")
-                or not re.search(
-                    r"(?:tool execution failed|file not found|no such file|"
-                    r"does not exist|permission denied|读取失败|未找到|不存在)",
-                    str(observation),
-                    re.IGNORECASE,
-                )
-            )
+        yield from _emit_post_observation_public_updates(
+            state,
+            step=step,
+            steps=steps,
+            intent=intent,
+            router=router,
+            effective_model=effective_model,
+            iteration_idx=i,
+            observation=observation,
+            tool_action_requested=tool_action_requested,
+            tool_ok=tool_ok,
+            maybe_final=maybe_final,
+            ordered_result_handoffs=_ordered_result_handoffs,
+            realtime_public_narrative=_realtime_public_narrative,
+            model_supplied_update=_model_supplied_update,
+            quiet_evidence_steps=_quiet_evidence_steps,
+            evidence_convergence_active=_evidence_convergence_active,
+            evidence_convergence_became_active=_evidence_convergence_became_active,
+            last_public_update_key=_last_public_update_key,
+            result_checkpoint_is_meaningful=_result_checkpoint_is_meaningful,
+            should_accumulate_quiet_evidence=_should_accumulate_quiet_evidence,
+            quiet_evidence_checkpoint_due=_quiet_evidence_checkpoint_due,
         )
-        if tool_action_requested and _should_accumulate_quiet_evidence(
-            step,
-            succeeded=tool_ok,
-            observation=observation or "",
-        ):
-            _quiet_evidence_steps.append(step)
-            # Keep prompts bounded when a provider repeatedly inspects new
-            # files without producing a checkpoint of its own.
-            _quiet_evidence_steps = state.iteration.quiet_evidence_steps = _quiet_evidence_steps[
-                -4:
-            ]
-        _quiet_evidence_due = _quiet_evidence_checkpoint_due(_quiet_evidence_steps)
-        _model_result_update = ""
-        if _observed_result_checkpoint and maybe_final is None:
-            # Ordered read tasks need a guaranteed conversational beat between
-            # batches. A second model call can be slow, return SKIP, or finish
-            # after the next action is already visible. Publish the completed
-            # read receipt immediately; it is factual, privacy-safe, and gives
-            # the user a stable fact -> next action rhythm.
-            _model_result_update = _safe_public_update(
-                _observed_read_fallback_update(
-                    goal=intent.normalized_goal,
-                    step=step,
-                )
-            )
-            if _model_result_update:
-                yield {
-                    "type": "commentary_delta",
-                    "delta": _model_result_update,
-                    "progress_source": "runtime",
-                    "public_evidence": True,
-                    "start_new_segment": True,
-                    "iteration": i + 1,
-                }
-        if (
-            (_realtime_public_narrative or _ordered_result_handoffs)
-            and maybe_final is None
-            and not _model_result_update
-            and (not _model_supplied_update or _quiet_evidence_due or _observed_result_checkpoint)
-            and (
-                _meaningful_result_checkpoint
-                or _observed_result_checkpoint
-                or _quiet_evidence_due
-                or (
-                    _evidence_convergence_became_active
-                    and _evidence_convergence_active is not None
-                    and len(_evidence_convergence_active.covered) > 1
-                )
-            )
-        ):
-            try:
-                _model_result_update = yield from _stream_public_evidence_narrative(
-                    router,
-                    model=effective_model,
-                    goal=intent.normalized_goal,
-                    step=step,
-                    convergence=(
-                        _evidence_convergence_active
-                        if _evidence_convergence_became_active
-                        else None
-                    ),
-                    evidence_steps=(
-                        _quiet_evidence_steps if _quiet_evidence_due else steps + [step]
-                    ),
-                    iteration=i + 1,
-                    previous_key=_last_public_update_key,
-                    succeeded=tool_ok,
-                )
-            except Exception as exc:  # noqa: BLE001 — optional public narration
-                _logger.warning("public evidence narration failed: %s", exc)
-                _model_result_update = ""
-        if _quiet_evidence_due:
-            # Whether the narrator spoke or the deterministic read receipt was
-            # used, this evidence window has been considered. Start a fresh
-            # window so long read-only tasks get bounded conversational beats.
-            state.iteration.quiet_evidence_steps = []
-        _model_result_update_key = re.sub(r"\s+", " ", _model_result_update).strip().casefold()
-        if _model_result_update and _model_result_update_key != _last_public_update_key:
-            state.iteration.last_public_update_key = _model_result_update_key
-            if _ordered_result_handoffs:
-                state.iteration.result_handoff_ready = True
-
-        if _is_code_mode and observation and _current_phase in ("execute", "verify"):
-            _write_tools = frozenset(
-                {
-                    "write_text_file",
-                    "edit_file",
-                    "multi_edit_file",
-                    "edit_text_file",
-                    "edit_code",
-                    "str_replace",
-                    "write_file",
-                    "create_file",
-                }
-            )
-            if resolved_name in _write_tools and tool_ok:
-                _diag_record = post_write_diagnostic_record(
-                    resolved_name,
-                    action_args or {},
-                    action_args or {},
-                    workspace_path=_effective_wp if isinstance(_effective_wp, str) else "",
-                )
-                _diag_status = str(_diag_record.get("status") or "skipped")
-                _diag_reason = str(_diag_record.get("reason") or "")
-                _diag_target = str(_diag_record.get("target") or "")
-                _diag_text = f"{_diag_status}: {_diag_reason}" + (
-                    f" · {_diag_target}" if _diag_target else ""
-                )
-                step.observation = (
-                    (step.observation or observation) + "\n\n[写后诊断记录]\n" + _diag_text
-                )
-                _auto_diag = _run_auto_diagnostics(
-                    stack,
-                    workspace_path=_effective_wp if isinstance(_effective_wp, str) else None,
-                )
-                if _auto_diag:
-                    step.observation = (
-                        (step.observation or observation) + "\n\n[自动诊断结果]\n" + _auto_diag
-                    )
-                _prefetch = _prefetch_related_files(step.action, _working_set)
-                if _prefetch:
-                    step.observation = (
-                        (step.observation or observation) + "\n\n[关联文件预读]\n" + _prefetch
-                    )
+        _append_code_mode_post_write_diagnostics(
+            is_code_mode=_is_code_mode,
+            observation=observation,
+            current_phase=_current_phase,
+            resolved_name=resolved_name,
+            tool_ok=tool_ok,
+            action_args=action_args,
+            effective_wp=_effective_wp,
+            step=step,
+            stack=stack,
+            working_set=_working_set,
+        )
 
         return _LoopControl.CONTINUE
     finally:

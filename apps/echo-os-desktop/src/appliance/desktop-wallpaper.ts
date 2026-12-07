@@ -23,6 +23,185 @@ export type { DesktopWallpaperVariant };
 
 export type DesktopWallpaperTone = "graphite" | "snow";
 
+export type WallpaperAdaptivePalette = Readonly<{
+  accent: string;
+  accentSoft: string;
+  glassRim: string;
+  glow: string;
+  label: string;
+}>;
+
+const WALLPAPER_PALETTES: Record<
+  DesktopWallpaperVariant,
+  { graphite: WallpaperAdaptivePalette; snow: WallpaperAdaptivePalette }
+> = {
+  orbit: {
+    graphite: {
+      accent: "#38bdf8",
+      accentSoft: "rgba(56, 189, 248, 0.18)",
+      glassRim: "rgba(125, 211, 252, 0.34)",
+      glow: "rgba(14, 165, 233, 0.24)",
+      label: "轨道天青",
+    },
+    snow: {
+      accent: "#0284c7",
+      accentSoft: "rgba(2, 132, 199, 0.14)",
+      glassRim: "rgba(56, 189, 248, 0.28)",
+      glow: "rgba(14, 165, 233, 0.16)",
+      label: "晴空天青",
+    },
+  },
+  lakeshore: {
+    graphite: {
+      accent: "#2dd4bf",
+      accentSoft: "rgba(45, 212, 191, 0.18)",
+      glassRim: "rgba(94, 234, 212, 0.32)",
+      glow: "rgba(20, 184, 166, 0.22)",
+      label: "湖畔松绿",
+    },
+    snow: {
+      accent: "#0d9488",
+      accentSoft: "rgba(13, 148, 136, 0.14)",
+      glassRim: "rgba(45, 212, 191, 0.28)",
+      glow: "rgba(20, 184, 166, 0.16)",
+      label: "湖岸碧青",
+    },
+  },
+  daylight: {
+    graphite: {
+      accent: "#60a5fa",
+      accentSoft: "rgba(96, 165, 250, 0.18)",
+      glassRim: "rgba(147, 197, 253, 0.34)",
+      glow: "rgba(59, 130, 246, 0.22)",
+      label: "晨光钴蓝",
+    },
+    snow: {
+      accent: "#2563eb",
+      accentSoft: "rgba(37, 99, 235, 0.13)",
+      glassRim: "rgba(96, 165, 250, 0.28)",
+      glow: "rgba(59, 130, 246, 0.16)",
+      label: "日光浅蓝",
+    },
+  },
+  aurora: {
+    graphite: {
+      accent: "#34d399",
+      accentSoft: "rgba(52, 211, 153, 0.18)",
+      glassRim: "rgba(110, 231, 183, 0.32)",
+      glow: "rgba(16, 185, 129, 0.22)",
+      label: "极光翡翠",
+    },
+    snow: {
+      accent: "#059669",
+      accentSoft: "rgba(5, 150, 105, 0.14)",
+      glassRim: "rgba(52, 211, 153, 0.28)",
+      glow: "rgba(16, 185, 129, 0.16)",
+      label: "冰原翠绿",
+    },
+  },
+  sunset: {
+    graphite: {
+      accent: "#fb923c",
+      accentSoft: "rgba(251, 146, 60, 0.18)",
+      glassRim: "rgba(253, 186, 116, 0.34)",
+      glow: "rgba(249, 115, 22, 0.22)",
+      label: "暮霞琥珀",
+    },
+    snow: {
+      accent: "#ea580c",
+      accentSoft: "rgba(234, 88, 12, 0.13)",
+      glassRim: "rgba(251, 146, 60, 0.28)",
+      glow: "rgba(249, 115, 22, 0.16)",
+      label: "暖阳橙金",
+    },
+  },
+  midnight: {
+    graphite: {
+      accent: "#818cf8",
+      accentSoft: "rgba(129, 140, 248, 0.18)",
+      glassRim: "rgba(165, 180, 252, 0.32)",
+      glow: "rgba(99, 102, 241, 0.24)",
+      label: "午夜星靛",
+    },
+    snow: {
+      accent: "#4f46e5",
+      accentSoft: "rgba(79, 70, 229, 0.13)",
+      glassRim: "rgba(129, 140, 248, 0.26)",
+      glow: "rgba(99, 102, 241, 0.16)",
+      label: "深空靛蓝",
+    },
+  },
+  "ocean-glass": {
+    graphite: {
+      accent: "#22d3ee",
+      accentSoft: "rgba(34, 211, 238, 0.18)",
+      glassRim: "rgba(103, 232, 249, 0.34)",
+      glow: "rgba(6, 182, 212, 0.22)",
+      label: "琉璃海青",
+    },
+    snow: {
+      accent: "#0891b2",
+      accentSoft: "rgba(8, 145, 178, 0.14)",
+      glassRim: "rgba(34, 211, 238, 0.28)",
+      glow: "rgba(6, 182, 212, 0.16)",
+      label: "浅海晶蓝",
+    },
+  },
+  "violet-ribbon": {
+    graphite: {
+      accent: "#c084fc",
+      accentSoft: "rgba(192, 132, 252, 0.18)",
+      glassRim: "rgba(216, 180, 254, 0.34)",
+      glow: "rgba(168, 85, 247, 0.22)",
+      label: "暮紫丝带",
+    },
+    snow: {
+      accent: "#9333ea",
+      accentSoft: "rgba(147, 51, 234, 0.13)",
+      glassRim: "rgba(192, 132, 252, 0.28)",
+      glow: "rgba(168, 85, 247, 0.16)",
+      label: "淡紫晶彩",
+    },
+  },
+  "amber-dusk": {
+    graphite: {
+      accent: "#fbbf24",
+      accentSoft: "rgba(251, 191, 36, 0.18)",
+      glassRim: "rgba(252, 211, 77, 0.32)",
+      glow: "rgba(245, 158, 11, 0.22)",
+      label: "鎏金暮色",
+    },
+    snow: {
+      accent: "#d97706",
+      accentSoft: "rgba(217, 119, 6, 0.13)",
+      glassRim: "rgba(251, 191, 36, 0.26)",
+      glow: "rgba(245, 158, 11, 0.16)",
+      label: "暖金浅辉",
+    },
+  },
+};
+
+export function getWallpaperAdaptivePalette(
+  variant: DesktopWallpaperVariant = "orbit",
+  tone: DesktopWallpaperTone = "graphite",
+): WallpaperAdaptivePalette {
+  const entry = WALLPAPER_PALETTES[variant] ?? WALLPAPER_PALETTES.orbit;
+  return tone === "snow" ? entry.snow : entry.graphite;
+}
+
+export function wallpaperAdaptiveCssVariables(
+  variant: DesktopWallpaperVariant = "orbit",
+  tone: DesktopWallpaperTone = "graphite",
+): Record<string, string> {
+  const palette = getWallpaperAdaptivePalette(variant, tone);
+  return {
+    "--echo-wallpaper-accent": palette.accent,
+    "--echo-wallpaper-accent-soft": palette.accentSoft,
+    "--echo-wallpaper-rim": palette.glassRim,
+    "--echo-wallpaper-glow": palette.glow,
+  };
+}
+
 const CUSTOM_WALLPAPERS: Partial<Record<DesktopWallpaperVariant, string>> = {
   lakeshore: "/echo/wallpaper-lakeshore.webp",
   daylight: "/echo/wallpaper-daylight.webp",
@@ -103,6 +282,42 @@ export const DesktopWallpaperToneContext =
 /** The desktop provides the chosen wallpaper; everything else shows 轨道. */
 export const DesktopWallpaperVariantContext =
   createContext<DesktopWallpaperVariant>("orbit");
+
+const preloadedWallpaperUrls = new Set<string>();
+
+function preloadWallpaperUrl(url: string): void {
+  if (!url || preloadedWallpaperUrls.has(url)) return;
+  preloadedWallpaperUrls.add(url);
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  if (typeof img.decode === "function") {
+    void img.decode().catch(() => {});
+  }
+}
+
+/**
+ * Idle-preload and pre-decode both light/dark wallpaper sources for instant
+ * zero-flicker theme switching.
+ */
+export function preloadDesktopWallpapers(
+  variant: DesktopWallpaperVariant = "orbit",
+): void {
+  if (
+    typeof window === "undefined" ||
+    typeof Image === "undefined" ||
+    import.meta.env.MODE === "test"
+  ) {
+    return;
+  }
+  const variants: DesktopWallpaperVariant[] = Array.from(
+    new Set<DesktopWallpaperVariant>([variant, "orbit", "lakeshore"]),
+  );
+  for (const item of variants) {
+    preloadWallpaperUrl(desktopWallpaperSources("snow", item).url);
+    preloadWallpaperUrl(desktopWallpaperSources("graphite", item).url);
+  }
+}
 
 export function useDesktopWallpaperSources(): DesktopWallpaperSources {
   return desktopWallpaperSources(

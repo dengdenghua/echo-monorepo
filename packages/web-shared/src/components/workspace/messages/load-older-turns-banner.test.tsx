@@ -60,7 +60,7 @@ describe("LoadOlderTurnsBanner", () => {
     });
 
     act(() => {
-      window.dispatchEvent(new Event("scroll"));
+      window.dispatchEvent(new Event("wheel"));
     });
     emitIntersecting(true);
     expect(onLoad).toHaveBeenCalledTimes(1);

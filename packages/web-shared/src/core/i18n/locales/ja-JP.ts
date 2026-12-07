@@ -42,6 +42,7 @@ export const jaJP: Translations = {
     notAvailableInDemoMode: "デモモードでは利用できません",
     loading: "読み込み中...",
     error: "エラー",
+    skipToMainContent: "メインコンテンツへスキップ",
     copy: "コピー",
     copied: "コピーしました",
     tableContents: "表の内容",
@@ -2025,9 +2026,6 @@ export const jaJP: Translations = {
     navReflex: "反射ルール",
     navIntelligence: "自動化",
     navAssistant: "アシスタント",
-    navPaperTrading: "株式シミュレーション",
-    navPaperTradingDesc:
-      "プラットフォーム配資盤 · 模擬取引(ページ付きプラグイン)",
     navCommunity: "広場",
     navMcp: "MCP",
     navEvolution: "自己進化",
@@ -2036,7 +2034,7 @@ export const jaJP: Translations = {
     navDesign: "デザインキャンバス",
     navNarrative: "物語工房",
     navPlugins: "プラグイン",
-    navHR: "人材",
+    navHR: "HUB",
     navDesktopOrganizer: "デスクトップ整理",
     navArchitecture: "アーキテクチャ",
     groupTools: "ツール",
@@ -4292,20 +4290,6 @@ export const jaJP: Translations = {
         tencent: "テンセントクラウド · 混元 (Hunyuan)",
         volcengine: "Volcengine · Doubao (Ark)",
       },
-    },
-    echoMix: {
-      title: "Echo Mix · マルチモデル協調",
-      description:
-        "2 つ以上のモデルを proposer(独立して下書き、ツールなし)として選び、aggregator を 1 つ選んで回答を統合します。チャットで「Echo Mix」を選択するとこの設定が使われ、proposer プールが空の場合はデフォルトモデル × 数量が使われます。",
-      proposersLabel: "Proposers(下書きに参加するモデル)",
-      noCandidates: "選択可能なモデルがありません",
-      aggregatorLabel: "アグリゲーター",
-      aggregatorDefault: "デフォルト",
-      nLabel: "プールなしの時の数",
-      saveButton: "保存",
-      saveSuccess: "Echo Mix 設定を保存しました",
-      saveFailed: (status: number) => `保存に失敗しました (${status})`,
-      saveFailedFallback: "保存に失敗しました",
     },
     dialog: {
       dragToResize: "ドラッグしてサイズ変更",
@@ -7843,7 +7827,7 @@ export const jaJP: Translations = {
     noConcurrentTasksHint:
       "並列コラボを必要とするタスクを開始すると、サブ Agent のスキル呼び出しがここにリアルタイム表示されます。",
     nestedSseNote:
-      "注: ネストされた sub_tool_start イベントはチャット SSE 内（単一ターン内）に存在します。ここに表示されるのはグローバルジャーナルの Step イベントストリームです。",
+      "注: ネストされたツール呼び出しの詳細は会話ストリーム内に表示されます。ここには全体のステップ履歴を表示します。",
     journalEventStream: "ジャーナルイベントストリーム",
     // Tab names
     tabRuns: "実行",
@@ -7917,11 +7901,20 @@ export const jaJP: Translations = {
     runReviewMetricTraj: (count) => `${count} 軌跡`,
     runReviewMetricRecipes: (count) => `${count} レシピ`,
     // Regeneration panel
+    refresh: "更新",
     loading: "読み込み中…",
     errorPrefix: "エラー:",
     crossTenantAdminRequired: "テナント横断の管理者権限が必要です。",
     trajectoryTotal: "軌跡総数",
     failureCount: "失敗数",
+    strategyLabels: {
+      intel_scan: "情報スキャン",
+      react_loop: "推論ループ",
+      native_tool_loop: "標準ツールループ",
+      swarm: "マルチ Agent 協調",
+      computer_use: "デスクトップ操作",
+      default: "標準",
+    },
     regenProducers: {
       skillForge: "SkillForge",
       skillForgeHint: "成功軌跡から抽出した再利用可能スキル",
@@ -7941,7 +7934,7 @@ export const jaJP: Translations = {
     latestCompose: "直近のコンテキスト構成",
     noComposeRecords: "まだコンテキスト構成記録がありません",
     noComposeRecordsHint:
-      "planner が ContextComposer.compose() を呼ぶとデータが表示されます。",
+      "会話やタスクを実行すると、各予算区分の使用状況がここに表示されます。",
     total: "合計",
     historyPrefix: "履歴 · 直近",
     hemolymphTable: {

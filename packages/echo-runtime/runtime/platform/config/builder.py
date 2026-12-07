@@ -8,6 +8,7 @@ journal, graph runtime, and related runtime services.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,6 +64,32 @@ class StackProtocol(Protocol):
     def is_llm_planner(self) -> bool: ...
 
     def close_mcp_clients(self) -> None: ...
+
+
+_logger = logging.getLogger(__name__)
+
+
+def _partition_trusted_mcp_servers(
+    servers: list[MCPServerConfigEntry],
+) -> tuple[list[MCPServerConfigEntry], list[str]]:
+    """Separate trust-approved MCP servers from unapproved ones before boot spawn."""
+    if not servers:
+        return [], []
+    from runtime.adapters.mcp_client.trust import get_trust_store
+
+    store = get_trust_store()
+    approved: list[MCPServerConfigEntry] = []
+    skipped: list[str] = []
+    for entry in servers:
+        if store.is_approved(entry.name):
+            approved.append(entry)
+        else:
+            skipped.append(entry.name)
+            _logger.info(
+                "Skipping untrusted MCP server %r at boot — approve in Settings -> MCP to activate",
+                entry.name,
+            )
+    return approved, skipped
 
 
 @dataclass
@@ -194,7 +221,8 @@ def build_from_config(config: AgentConfig) -> BuiltStack:
     #    now stream in from a daemon thread; a session that needs one in the
     #    first seconds misses it and finds it on the next turn.
     mcp_clients: list[Any] = []
-    mcp_bootstrap = _start_mcp_bootstrap(config.mcp_servers, registry, mcp_clients)
+    approved_mcp_servers, _skipped_mcp_servers = _partition_trusted_mcp_servers(config.mcp_servers)
+    mcp_bootstrap = _start_mcp_bootstrap(approved_mcp_servers, registry, mcp_clients)
 
     # 3. Journal
     # Default-on secret redaction: the journal is the source-of-truth audit log
@@ -522,6 +550,8 @@ def _start_mcp_bootstrap(
 def _register_mcp_server(
     registry: SkillRegistry,
     entry: MCPServerConfigEntry,
+    *,
+    require_trust: bool = False,
 ) -> MCPClient | None:
     """Register one MCP server from config and expose its tools as skills.
 
@@ -537,6 +567,16 @@ def _register_mcp_server(
     responsible for closing it during process teardown. Failures or a missing
     SDK return ``None``.
     """
+    if require_trust:
+        from runtime.adapters.mcp_client.trust import get_trust_store
+
+        if not get_trust_store().is_approved(entry.name):
+            _logger.info(
+                "Skipping untrusted MCP server %r — approve in Settings -> MCP to activate",
+                entry.name,
+            )
+            return None
+
     from runtime.adapters.mcp_client import (
         HttpMCPClient,
         MCPClientError,

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Whether the floating streaming debugger is shown. It is a developer tool:
- * on in dev builds unless turned off, off in production unless turned on
- * (Settings → 可观测性, or `localStorage["echo:debug:streaming"] = "1"`).
+ * Whether the floating streaming debugger is shown. It is an opt-in developer
+ * tool: hidden by default until enabled in Settings → Observability or via
+ * `localStorage["echo:debug:streaming"] = "1"`.
  */
 export const STREAMING_DEBUG_KEY = "echo:debug:streaming";
 const CHANGE_EVENT = "echo:streaming-debug-change";
@@ -21,7 +21,7 @@ export function isStreamingDebugEnabled(): boolean {
   const stored = readStored();
   if (stored === "1") return true;
   if (stored === "0") return false;
-  return Boolean(import.meta.env.DEV);
+  return false;
 }
 
 export function setStreamingDebugEnabled(enabled: boolean): void {

@@ -16,7 +16,12 @@ const fs = require("fs");
 const path = require("path");
 const { app } = require("electron");
 const { requirePackagedOpenCode } = require("@echo/electron-shared/opencode-runtime.cjs");
-const { terminateBackendChild } = require("@echo/electron-shared/backend-process.cjs");
+const {
+  terminateBackendChild,
+  writeBackendPidFile,
+  removeBackendPidFile,
+  reapStaleBackendPid,
+} = require("@echo/electron-shared/backend-process.cjs");
 const backendAddress = require("./backend-address.cjs");
 
 const PACKAGED_CODEX_VERSION = "0.162.0";
@@ -709,6 +714,10 @@ async function loginDesktopOwner(backendBaseURL, { displayName } = {}) {
 // path may use the development venv, but there is intentionally no packaged
 // fallback to Python, uv or PATH, and nothing is downloaded at startup:
 // engines come from the bundle or from an install the person starts.
+function backendPidFilePath() {
+  return path.join(app.getPath("userData"), "backend.pid.json");
+}
+
 async function spawnBackend(configPath, onProgress) {
   if (backendChild) return backendChild;
   const packaged = Boolean(app.isPackaged);
@@ -737,6 +746,9 @@ async function spawnBackend(configPath, onProgress) {
   const executable = packaged
     ? requirePackagedBackendExecutable()
     : pythonExe();
+  reapStaleBackendPid(backendPidFilePath(), {
+    expectedImageName: path.basename(executable),
+  });
   if (packaged) packagedEngineEnv(env);
   const args = packaged
     ? [
@@ -778,23 +790,31 @@ async function spawnBackend(configPath, onProgress) {
     if (logFd !== null) fs.closeSync(logFd);
   }
   backendChild = child;
+  const pidFile = backendPidFilePath();
+  writeBackendPidFile(pidFile, { pid: child.pid, port: backendPort() });
   child.on("exit", (code, signal) => {
     console.warn(
       `[echo] backend exited (code=${code}, signal=${signal}); restart via backend.restart`,
     );
+    removeBackendPidFile(pidFile, child.pid);
     if (backendChild === child) backendChild = null;
   });
   child.on("error", (err) => {
     console.warn("[echo] backend spawn failed:", err.message);
+    removeBackendPidFile(pidFile, child.pid);
     if (backendChild === child) backendChild = null;
   });
   return child;
 }
 
 function killBackend() {
-  if (!backendChild) return;
+  if (!backendChild) {
+    removeBackendPidFile(backendPidFilePath());
+    return;
+  }
   const child = backendChild;
   backendChild = null;
+  removeBackendPidFile(backendPidFilePath(), child.pid);
   try {
     terminateBackendChild(child);
   } catch (err) {

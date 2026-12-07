@@ -24,56 +24,11 @@ def _build_messages_for_llm(
     intent: ParsedIntent,
     agent: Any,
 ) -> list[Any]:
-    """Build the message list for LLM calls with all system prompts.
-
-    Extracts the duplicated message-building logic from both
-    _direct_llm_fallback_impl and _stream_direct_llm_fallback.
-    """
+    """Build the message list for LLM calls with static-first system ordering."""
     from runtime.sensing.model_router.models import Message
 
-    messages = _conversation_messages_for_model(intent)
-    # Calendar questions are answered here without tools
-    # (realtime_turn_routing._CALENDAR_QA_RE), as ReAct's prompt carries the
-    # same line. Inserted first, it ends up last of the system messages, so
-    # the stable ones keep their cached prefix.
-    messages.insert(
-        0, Message(role="system", content=f"当前日期: {datetime.now().strftime('%Y-%m-%d %A')}。")
-    )
-    try:
-        from runtime.core.cerebrum.llm_planner import _render_team_roster_section
-
-        team_section = _render_team_roster_section(intent.user_context or {})
-    except Exception as _e:  # noqa: BLE001
-        _logger = logging.getLogger(__name__)
-        _logger.debug("team roster render failed: %s", _e)
-        team_section = ""
-    if team_section:
-        messages.insert(0, Message(role="system", content=team_section))
-    runtime_soul = _runtime_soul_for_agent(agent)
-    if runtime_soul:
-        messages.insert(0, Message(role="system", content=runtime_soul))
-    from runtime.memory.users.profile import render_profile_memories
-
-    profile_section = render_profile_memories(_profile_memories_payload(intent))
-    if profile_section:
-        messages.insert(0, Message(role="system", content=profile_section))
-    try:
-        from runtime.core.cerebrum.thinking_mode import render_thinking_guidance
-
-        thinking_section = render_thinking_guidance(
-            (intent.user_context or {}).get("thinking_plan"),
-        )
-    except Exception as _e:  # noqa: BLE001
-        _logger = logging.getLogger(__name__)
-        _logger.debug("thinking guidance render failed: %s", _e)
-        thinking_section = ""
-    if thinking_section:
-        messages.insert(0, Message(role="system", content=thinking_section))
-    interaction_profile = _interaction_profile_prompt(intent.user_context)
-    if interaction_profile:
-        messages.insert(0, Message(role="system", content=interaction_profile))
-    messages.insert(
-        0,
+    conversation_messages = _conversation_messages_for_model(intent)
+    system_messages: list[Any] = [
         Message(
             role="system",
             content=(
@@ -86,9 +41,59 @@ def _build_messages_for_llm(
                 "entire answer in a markdown code fence. Put a blank line before "
                 "each heading, list, table, horizontal rule, and code block."
             ),
-        ),
+        )
+    ]
+    interaction_profile = _interaction_profile_prompt(intent.user_context)
+    if interaction_profile:
+        system_messages.append(Message(role="system", content=interaction_profile))
+    runtime_soul = _runtime_soul_for_agent(agent)
+    if runtime_soul:
+        system_messages.append(Message(role="system", content=runtime_soul))
+    personal_instructions = str(
+        (intent.user_context or {}).get("personal_instructions") or ""
+    ).strip()
+    if personal_instructions:
+        system_messages.append(
+            Message(
+                role="system",
+                content=f"User personal instructions:\n{personal_instructions[:2000]}",
+            ),
+        )
+    from runtime.memory.users.profile import render_profile_memories
+
+    profile_section = render_profile_memories(_profile_memories_payload(intent))
+    if profile_section:
+        system_messages.append(Message(role="system", content=profile_section))
+    try:
+        from runtime.core.cerebrum.llm_planner import _render_team_roster_section
+
+        team_section = _render_team_roster_section(intent.user_context or {})
+    except Exception as _e:  # noqa: BLE001
+        _logger = logging.getLogger(__name__)
+        _logger.debug("team roster render failed: %s", _e)
+        team_section = ""
+    if team_section:
+        system_messages.append(Message(role="system", content=team_section))
+    try:
+        from runtime.core.cerebrum.thinking_mode import render_thinking_guidance
+
+        thinking_section = render_thinking_guidance(
+            (intent.user_context or {}).get("thinking_plan"),
+        )
+    except Exception as _e:  # noqa: BLE001
+        _logger = logging.getLogger(__name__)
+        _logger.debug("thinking guidance render failed: %s", _e)
+        thinking_section = ""
+    if thinking_section:
+        system_messages.append(Message(role="system", content=thinking_section))
+    session_ref = str((intent.user_context or {}).get("session_reference_context") or "").strip()
+    if session_ref:
+        system_messages.append(Message(role="system", content=session_ref))
+    system_messages.append(
+        Message(role="system", content=f"当前日期: {datetime.now().strftime('%Y-%m-%d %A')}。")
     )
-    if not messages:
+    messages = [*system_messages, *conversation_messages]
+    if not conversation_messages:
         messages.append(Message(role="user", content=intent.normalized_goal))
     return messages
 
@@ -152,9 +157,36 @@ def _conversation_messages_payload(
         if not isinstance(item, dict):
             continue
         role = item.get("role")
+        if role not in ("system", "user", "assistant"):
+            continue
         content = item.get("content")
-        if role in ("system", "user", "assistant") and isinstance(content, str):
+        if isinstance(content, str):
             out.append({"role": role, "content": content})
+        elif isinstance(content, list):
+            text = _message_content_text(item).strip()
+            if text:
+                out.append({"role": role, "content": text})
+    return out
+
+
+def _conversation_messages_raw(intent: ParsedIntent) -> list[dict[str, Any]]:
+    payload = intent.user_context.get("conversation_messages", [])
+    if not isinstance(payload, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        if role not in ("system", "user", "assistant"):
+            continue
+        content = item.get("content")
+        if isinstance(content, str):
+            out.append({"role": role, "content": content})
+        elif isinstance(content, list):
+            blocks = [b for b in content if isinstance(b, dict)]
+            if blocks:
+                out.append({"role": role, "content": blocks})
     return out
 
 
@@ -163,11 +195,32 @@ def _conversation_messages_for_model(intent: ParsedIntent) -> list[Any]:
 
     messages = [
         Message(role=item["role"], content=item["content"])
-        for item in _conversation_messages_payload(intent)
+        for item in _conversation_messages_raw(intent)
     ]
-    if any(m.role == "user" for m in messages):
-        return messages
-    return [Message(role="user", content=intent.normalized_goal)]
+    if not any(m.role == "user" for m in messages):
+        messages = [Message(role="user", content=intent.normalized_goal)]
+    attachments = (intent.user_context or {}).get("attachments")
+    if isinstance(attachments, list) and attachments:
+        for idx in range(len(messages) - 1, -1, -1):
+            msg = messages[idx]
+            if msg.role != "user":
+                continue
+            if isinstance(msg.content, str):
+                try:
+                    from runtime.core.cerebrum._react_context_attachments import (
+                        _build_user_message_content,
+                    )
+
+                    enriched = _build_user_message_content(msg.content, attachments)
+                    if enriched:
+                        messages[idx] = Message(role="user", content=enriched)
+                except Exception as exc:  # noqa: BLE001
+                    logging.getLogger(__name__).debug(
+                        "attachment enrichment skipped in direct llm context: %s",
+                        exc,
+                    )
+            break
+    return messages
 
 
 def _profile_memories_payload(intent: ParsedIntent) -> list[str]:

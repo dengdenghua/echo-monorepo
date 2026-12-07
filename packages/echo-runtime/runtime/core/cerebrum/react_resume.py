@@ -136,6 +136,14 @@ def _load_resume_checkpoint_snapshot(
     intent: ParsedIntent,
     resume_task_id: TaskId,
 ) -> dict[str, Any] | None:
+    resume_intent = (intent.user_context or {}).get("resume_intent")
+    explicit_ckpt_id = (
+        resume_intent.get("checkpoint_id") if isinstance(resume_intent, dict) else None
+    )
+    if isinstance(explicit_ckpt_id, int) and explicit_ckpt_id > 0:
+        trace_snapshot = _load_trace_resume_checkpoint_snapshot(intent, resume_task_id)
+        if trace_snapshot is not None:
+            return trace_snapshot
     journal = getattr(stack, "journal", None)
     if journal is not None:
         ckpts = [
@@ -233,6 +241,7 @@ class _ResumeState:
     final_answer: str | None
     terminated_reason: str
     resume_event: dict[str, Any]
+    checkpoint_max_iterations: int = 0
 
 
 def _compute_resume_state(
@@ -383,6 +392,7 @@ def _compute_resume_state(
         final_answer=final_answer,
         terminated_reason=terminated_reason,
         resume_event=resume_event,
+        checkpoint_max_iterations=int(last.get("max_iterations") or 0),
     )
 
 
@@ -495,6 +505,9 @@ def _resume_or_register_turn(
                 terminated_reason = _rs.terminated_reason
                 react_task_id = resume_task_id
                 _resume_event = _rs.resume_event
+                if _rs.checkpoint_max_iterations > max_iterations:
+                    max_iterations = _rs.checkpoint_max_iterations
+                    _pause.update_active_iteration_limit(str(react_task_id), max_iterations)
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             # Explicitly observable downgrade: a rejected/corrupt resume
             # checkpoint must surface as a warning (with the task id + reason)
@@ -513,7 +526,7 @@ def _resume_or_register_turn(
         _extra_tokens = int(_grant.get("extra_tokens") or 0)
         _extra_usd = float(_grant.get("extra_usd") or 0.0)
         if _extra_iters > 0:
-            max_iterations = max_iterations + _extra_iters
+            max_iterations = max(max_iterations, resume_from_iter) + _extra_iters
             _pause.update_active_iteration_limit(str(resume_task_id), max_iterations)
             _logger.info(
                 "react_loop resume grant: +%d iterations for task %s (new max=%d)",

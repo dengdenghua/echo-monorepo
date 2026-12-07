@@ -13,6 +13,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   memo,
   useCallback,
+  useContext,
   useMemo,
   type ImgHTMLAttributes,
   type ReactNode,
@@ -26,8 +27,10 @@ import {
   MessageResponse as AIElementMessageResponse,
 } from "@/components/ai-elements/message";
 import { Task, TaskTrigger } from "@/components/ai-elements/task";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { apiFetch } from "@/core/api/request";
+import { currentActorId } from "@/core/auth/api";
+import { readStoredTeamParticipantId } from "@/core/teams";
+import { useOptionalAuth } from "@/providers/AuthProvider";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 import { messageActionsCopy } from "@/core/i18n/locales/message-actions";
@@ -46,6 +49,7 @@ import { cn } from "@/lib/utils";
 
 import {
   CoworkRoomMessageActions,
+  useOptionalCollab,
   type CoworkRoomMessageActionsProps,
 } from "../collab";
 import {
@@ -58,6 +62,7 @@ import {
 } from "../task-progress-checklist";
 
 import { MarkdownContent } from "./markdown-content";
+import { ThreadMetaContext } from "./context";
 import { ProjectResultContent } from "./project-result-content";
 import { ProjectCommandContent } from "./project-command-content";
 import {
@@ -65,6 +70,11 @@ import {
   useStreamingTextBuffer,
 } from "@/hooks/use-streaming-text-buffer";
 import { ClarificationChoiceCard } from "./clarification-choice-card";
+import {
+  CompactedSummaryCard,
+  isCompactedSummaryMessage,
+  parseCompactedSummary,
+} from "./compacted-summary-card";
 import { GroundingChip } from "./grounding-chip";
 import {
   MessageContextMenu,
@@ -91,8 +101,6 @@ import {
 import { RichFilesList } from "./message-rich-files";
 import { MessageImage, RoutedMessageLink } from "./routed-message-link";
 import { SegmentedReasoningPanel } from "./segmented-reasoning-panel";
-import { ShadowReviewAction, type ShadowReviewContext } from "./message-shadow-review";
-export { ShadowReviewAction, type ShadowReviewContext } from "./message-shadow-review";
 export { HumanMessageDeliveryStatus } from "./message-delivery-status";
 export {
   containsProtocolMarkers,
@@ -149,8 +157,9 @@ export const MessageListItem = memo(function MessageListItem({
   messageIndex,
   afterContent,
   projectMessageActions,
-  shadowReview,
   allowThreadFork = true,
+  threadId: explicitThreadId,
+  allowConversationActions = true,
 }: {
   className?: string;
   message: Message;
@@ -163,16 +172,56 @@ export const MessageListItem = memo(function MessageListItem({
   afterContent?: ReactNode;
   /** Project actions exposed on human bubbles in a bound project group. */
   projectMessageActions?: MessageListProjectActions;
-  /** Explicit, opt-in review by the engine opposite to this answer's engine. */
-  shadowReview?: ShadowReviewContext;
   /** Legacy on-demand-owned threads are readable but cannot clone that owner. */
   allowThreadFork?: boolean;
+  /** Optional explicit thread scope (overrides ThreadMetaContext / URL params). */
+  threadId?: string | null;
+  /** Disable conversation-mutating actions when rendered inside isolated subviews. */
+  allowConversationActions?: boolean;
 }) {
   const { locale, t } = useI18n();
   const actionsCopy = messageActionsCopy(locale);
   const navigate = useNavigate();
   const forkThread = useForkThread();
+  const threadMeta = useContext(ThreadMetaContext);
+  const auth = useOptionalAuth();
+  const collab = useOptionalCollab();
   const isHuman = message.type === "human";
+  const senderActorId =
+    isHuman && typeof message.additional_kwargs?.sender_actor_id === "string"
+      ? message.additional_kwargs.sender_actor_id.trim()
+      : "";
+  const senderParticipantId =
+    isHuman &&
+    typeof message.additional_kwargs?.sender_participant_id === "string"
+      ? message.additional_kwargs.sender_participant_id.trim()
+      : "";
+  const senderDisplayName =
+    isHuman &&
+    typeof message.additional_kwargs?.sender_display_name === "string"
+      ? message.additional_kwargs.sender_display_name.trim()
+      : "";
+  const selfActorId = currentActorId(auth?.user);
+  const selfParticipantId =
+    collab?.currentUser?.id?.trim() || readStoredTeamParticipantId() || "";
+  const hasKnownSelf = Boolean(selfActorId || selfParticipantId);
+  const matchesSelf =
+    (Boolean(senderActorId) &&
+      Boolean(selfActorId) &&
+      senderActorId === selfActorId) ||
+    (Boolean(senderParticipantId) &&
+      ((Boolean(selfParticipantId) &&
+        senderParticipantId === selfParticipantId) ||
+        (Boolean(selfActorId) &&
+          senderParticipantId === `actor-${selfActorId}`)));
+  const isOtherHuman =
+    isHuman &&
+    Boolean(senderActorId || senderParticipantId) &&
+    hasKnownSelf &&
+    !matchesSelf;
+  const otherHumanLabel = isOtherHuman
+    ? senderDisplayName || senderActorId || "Teammate"
+    : null;
   const deliveryState = outboundDeliveryState(message);
   const messageMetadata =
     message.type === "ai"
@@ -187,14 +236,22 @@ export const MessageListItem = memo(function MessageListItem({
     messageMetadata?.response_state !== "paused" &&
     messageMetadata?.response_state !== "failed" &&
     messageMetadata?.run_status !== "streaming";
-  const clipboardText = useMemo(() => messageClipboardText(message), [message]);
+  const clipboardText = useMemo(
+    () => (isLoading ? "" : messageClipboardText(message)),
+    [isLoading, message],
+  );
   const showMessageActions =
     !isLoading &&
     deliveryState === null &&
     (isHuman ||
       (assistantIsSettledAnswer && clipboardText.length > 0));
   const params = useParams();
-  const threadIdForFeedback = params.threadId ?? params.thread_id ?? null;
+  const threadIdForFeedback =
+    explicitThreadId ??
+    threadMeta?.threadId ??
+    params.threadId ??
+    params.thread_id ??
+    null;
   const { messageMetadataBySourceId, ...coworkProjectMessageActions } =
     projectMessageActions ?? {};
   const roomMessageForProjectActions = useMemo<CoworkRoomMessage | null>(() => {
@@ -218,19 +275,15 @@ export const MessageListItem = memo(function MessageListItem({
       const content =
         typeof message.content === "string" ? message.content : "";
       try {
-        const res = await fetch(`${getBackendBaseURL()}/api/feedback`, {
-          method: "POST",
-          headers: jsonAuthHeaders(),
-          body: JSON.stringify({
+        await apiFetch("post", "/api/feedback", {
+          body: {
             sentiment,
             message_id: message.id ?? null,
             thread_id: threadIdForFeedback,
             content_preview: content.slice(0, 400),
-          }),
+          },
+          errorMessage: (f) => `feedback http ${f.status}`,
         });
-        if (!res.ok) {
-          throw new Error(`feedback http ${res.status}`);
-        }
 
         toast.success(
           sentiment === "liked"
@@ -278,9 +331,6 @@ export const MessageListItem = memo(function MessageListItem({
           className={cn("min-h-0", projectMessageActions.className)}
         />
       ) : null}
-      {message.type === "ai" && shadowReview ? (
-        <ShadowReviewAction context={shadowReview} showLabel />
-      ) : null}
     </>
   );
   const menuActions: MessageMenuAction[] = showMessageActions
@@ -295,7 +345,7 @@ export const MessageListItem = memo(function MessageListItem({
             }));
           },
         },
-        ...(allowThreadFork && threadIdForFeedback && threadIdForFeedback !== "new" ? [{
+        ...(allowConversationActions && allowThreadFork && threadIdForFeedback && threadIdForFeedback !== "new" ? [{
           id: "side-question",
           label: actionsCopy.sideQuestion,
           icon: <MessageSquareQuoteIcon />,
@@ -331,7 +381,8 @@ export const MessageListItem = memo(function MessageListItem({
               },
             ]
           : []),
-        ...(allowThreadFork &&
+        ...(allowConversationActions &&
+        allowThreadFork &&
         threadIdForFeedback != null &&
         messageIndex != null
           ? [
@@ -343,7 +394,7 @@ export const MessageListItem = memo(function MessageListItem({
               },
             ]
           : []),
-        ...(isHuman || isLastMessage ? [{
+        ...(allowConversationActions && (isHuman ? !isOtherHuman : isLastMessage) ? [{
           id: "edit-or-regenerate",
           label: isHuman
             ? t.conversation.editResend
@@ -358,7 +409,7 @@ export const MessageListItem = memo(function MessageListItem({
     <MessageContextMenu actions={menuActions} extra={additionalActions}>
       <AIElementMessage
         className={cn("group/conversation-message relative w-full", className)}
-        from={isHuman ? "user" : "assistant"}
+        from={isHuman && !isOtherHuman ? "user" : "assistant"}
       >
         <MessageContent
           // Human bubbles used to pass `w-fit` here. Combined with the inner
@@ -368,12 +419,21 @@ export const MessageListItem = memo(function MessageListItem({
           // couldn't break in the middle of a 2-char string.
           // Using `max-w-[85%]` instead keeps the right-aligned cap but
           // gives the flex child room to stay on a single horizontal line.
-          className={isHuman ? "max-w-[85%] items-end" : "w-full"}
+          className={
+            isOtherHuman
+              ? "max-w-[85%] items-start"
+              : isHuman
+                ? "max-w-[85%] items-end"
+                : "w-full"
+          }
           message={message}
           isLoading={isLoading}
           chatFontSize={chatFontSize}
           suppressReasoningPanel={suppressReasoningPanel}
           enableClarificationActions={enableClarificationActions}
+          threadId={threadIdForFeedback}
+          isOtherHuman={isOtherHuman}
+          otherHumanLabel={otherHumanLabel}
         />
         {isHuman ? (
           <HumanMessageDeliveryStatus
@@ -382,7 +442,8 @@ export const MessageListItem = memo(function MessageListItem({
           />
         ) : null}
         {afterContent}
-        {!isLoading &&
+        {allowConversationActions &&
+          !isLoading &&
           isLastMessage &&
           (messageMetadata?.response_state === "interrupted" ||
             messageMetadata?.response_state === "cancelled") && (
@@ -399,10 +460,13 @@ export const MessageListItem = memo(function MessageListItem({
           <div
             data-testid="message-actions"
             className={cn(
-              "flex items-center gap-1.5 text-muted-foreground opacity-0 pointer-events-none transition-opacity duration-150 group-hover/conversation-message:opacity-100 group-hover/conversation-message:pointer-events-auto group-focus-within/conversation-message:opacity-100 group-focus-within/conversation-message:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto motion-reduce:transition-none",
+              "flex items-center gap-1 text-muted-foreground transition-opacity duration-150 group-hover/conversation-message:opacity-100 group-hover/conversation-message:pointer-events-auto group-focus-within/conversation-message:opacity-100 group-focus-within/conversation-message:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto motion-reduce:transition-none",
+              !isHuman && isLastMessage && assistantIsSettledAnswer
+                ? "opacity-75 pointer-events-auto hover:opacity-100"
+                : "opacity-0 pointer-events-none",
               isHuman
-                ? "absolute top-full right-0 z-20 w-auto justify-end rounded-lg bg-background/90 px-1 py-0.5 shadow-[var(--shadow-xs)]"
-                : "mt-2 w-full",
+                ? "absolute top-full right-0 z-20 mt-1 w-auto justify-end rounded-lg border border-border-subtle/80 bg-background/95 px-1 py-0.5 shadow-sm backdrop-blur-md"
+                : "mt-1.5 w-full",
             )}
           >
             {menuActions
@@ -416,7 +480,7 @@ export const MessageListItem = memo(function MessageListItem({
                   onClick={action.onSelect}
                   title={action.label}
                   aria-label={action.label}
-                  className="inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 [&_svg]:size-4 [@media(hover:none)]:hidden"
+                  className="inline-flex size-7 items-center justify-center rounded-md transition-colors hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 [&_svg]:size-3.5 [@media(hover:none)]:hidden"
                 >
                   {action.icon}
                 </button>
@@ -444,6 +508,9 @@ function MessageContent_({
   chatFontSize,
   suppressReasoningPanel = false,
   enableClarificationActions = false,
+  threadId: explicitThreadId,
+  isOtherHuman = false,
+  otherHumanLabel = null,
 }: {
   className?: string;
   message: Message;
@@ -451,13 +518,21 @@ function MessageContent_({
   chatFontSize?: "small" | "medium" | "large";
   suppressReasoningPanel?: boolean;
   enableClarificationActions?: boolean;
+  threadId?: string | null;
+  isOtherHuman?: boolean;
+  otherHumanLabel?: string | null;
 }) {
   const rehypePlugins = useRehypeSplitWordsIntoSpans(isLoading);
   const humanMessagePlugins = useHumanMessagePlugins();
   const { locale, t } = useI18n();
   const isHuman = message.type === "human";
   const params = useParams();
-  const thread_id = params.threadId ?? params.thread_id;
+  const threadMeta = useContext(ThreadMetaContext);
+  const thread_id =
+    explicitThreadId ??
+    threadMeta?.threadId ??
+    params.threadId ??
+    params.thread_id;
 
   // useRehypeSplitWordsIntoSpans now returns the full plugin stack including
   // rehypeRaw and rehypeKatex, so we don't need to add them again.
@@ -653,6 +728,20 @@ function MessageContent_({
     }
   }
 
+  // Compacted history summary turn — collapse raw XML/prose into a clean card.
+  if (!isHuman && !isCurrentlyStreaming && isCompactedSummaryMessage(message, rawContent)) {
+    const parsedSummary = parseCompactedSummary(rawContent);
+    return (
+      <AIElementMessageContent className={className}>
+        <CompactedSummaryCard
+          rawText={rawContent}
+          parsed={parsedSummary}
+          isZh={locale.toLowerCase().startsWith("zh")}
+        />
+      </AIElementMessageContent>
+    );
+  }
+
   // Reasoning-only AI message (no main response content yet) "" just show
   // the collapsible thinking panel on its own.
   if (
@@ -710,6 +799,27 @@ function MessageContent_({
         )}
       />
     ) : null;
+    if (isOtherHuman) {
+      return (
+        <div
+          className={cn("mr-auto flex flex-col items-start gap-1.5", className)}
+          data-teammate-message="true"
+        >
+          {otherHumanLabel ? (
+            <span className="px-1 text-xs font-medium text-muted-foreground">
+              {otherHumanLabel}
+            </span>
+          ) : null}
+          {filesList}
+          {attachmentsList}
+          {messageResponse && (
+            <AIElementMessageContent className="rounded-lg bg-muted/70 px-3.5 py-2.5 text-foreground">
+              {messageResponse}
+            </AIElementMessageContent>
+          )}
+        </div>
+      );
+    }
     return (
       // items-end right-aligns the inner bubble; flex-col keeps files
       // stacked above the message body. Removing the explicit `w-fit` on
@@ -740,7 +850,7 @@ function MessageContent_({
             isLoading={isLoading}
             rehypePlugins={allRehypePlugins}
             className={cn(
-              "my-3",
+              "mt-1 mb-2",
               isCurrentlyStreaming && "kimi-streaming-tail",
             )}
             components={components}

@@ -115,7 +115,52 @@ class _SubagentResultMixin:
         try:
             from runtime.execution.subagents.governance import governance_store
 
-            result.setdefault("governance", governance_store().snapshot(self._subagent_root_id))
+            _gov_store = governance_store()
+            _gov_snapshot = _gov_store.snapshot(self._subagent_root_id)
+            _usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+            _already_counted = (
+                self._gov_tokens_before is not None
+                and int(_gov_snapshot.get("tokens_used", 0)) > self._gov_tokens_before
+            )
+            if (
+                self._gov_tokens_before is not None
+                and result.get("status") != "rejected"
+                and not _already_counted
+            ):
+                _in_tok = int(_usage.get("input_tokens") or 0)
+                _out_tok = int(_usage.get("output_tokens") or 0)
+                _cost_usd = float(_usage.get("cost_usd") or 0.0)
+                if _in_tok == 0 and _out_tok == 0 and (self.prompt or result.get("output")):
+                    _in_tok = max(1, len(str(self.prompt or "")) // 4) if self.prompt else 0
+                    _out_tok = (
+                        max(1, len(str(result.get("output") or "")) // 4)
+                        if result.get("output")
+                        else 0
+                    )
+                if _in_tok > 0 or _out_tok > 0:
+                    _turn_key = (
+                        (self._trace_context.get("turn_id") if isinstance(self._trace_context, dict) else None)
+                        or self._active_session.get("session_id")
+                        or f"{int(self._spawn_started_at * 1_000_000)}"
+                    )
+                    _usage_uid = f"subagent:{_turn_key}:{self.agent_id}"
+                    _gov_snapshot = _gov_store.record_usage(
+                        self._subagent_root_id,
+                        usage_id=_usage_uid,
+                        session_id=str(self._active_session.get("session_id") or ""),
+                        task_id=str(
+                            self._trace_context.get("turn_id")
+                            if isinstance(self._trace_context, dict)
+                            else ""
+                        )
+                        or "",
+                        iteration=int(self._rounds_state.get("max_round") or 0),
+                        model=str(result.get("model") or ""),
+                        input_tokens=_in_tok,
+                        output_tokens=_out_tok,
+                        cost_usd=_cost_usd,
+                    )
+            result.setdefault("governance", _gov_snapshot)
         except Exception:  # noqa: BLE001 — result delivery survives telemetry failure
             pass
         # Lifecycle: finish. Mirrors the spawn event so the frontend

@@ -32,13 +32,58 @@ const RESULT_TEXT_KEYS = [
   "output_preview",
   "stdout",
   "content_text",
+  "error",
 ];
 
-/** Turn a structured result — including legacy JSON-in-a-string envelopes —
- * into the sentence a person is meant to read. Metadata-only envelopes stay
- * blank instead of leaking implementation details into the conversation. */
+/** Recover readable text from a truncated JSON object string (e.g. an older
+ * persisted receipt whose ``"output": "..."`` was sliced before the closing
+ * brace) without exposing raw JSON syntax in the workbench. */
+function extractTruncatedJsonText(raw: string): string | null {
+  for (const key of RESULT_TEXT_KEYS) {
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`"${escapedKey}"\\s*:\\s*"`).exec(raw);
+    if (!match) continue;
+    let cursor = match.index + match[0].length;
+    let decoded = "";
+    while (cursor < raw.length) {
+      const ch = raw[cursor];
+      if (ch === '"') break;
+      if (ch === "\\") {
+        if (cursor + 1 >= raw.length) break;
+        const esc = raw[cursor + 1];
+        if (esc === "n") decoded += "\n";
+        else if (esc === "r") decoded += "\r";
+        else if (esc === "t") decoded += "\t";
+        else if (esc === "b") decoded += "\b";
+        else if (esc === "f") decoded += "\f";
+        else if (esc === '"' || esc === "\\" || esc === "/") decoded += esc;
+        else if (esc === "u") {
+          const hex = raw.slice(cursor + 2, cursor + 6);
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+            decoded += String.fromCharCode(Number.parseInt(hex, 16));
+            cursor += 6;
+            continue;
+          }
+          break;
+        } else {
+          decoded += esc;
+        }
+        cursor += 2;
+        continue;
+      }
+      decoded += ch;
+      cursor += 1;
+    }
+    const clean = decoded.trim();
+    if (clean) return clean;
+  }
+  return null;
+}
+
+/** Turn a structured result — including legacy JSON-in-a-string envelopes
+ *  and Codex MCP contentItems arrays — into the sentence a person is meant to read. */
 function readableResultText(value: unknown, depth = 0): string {
-  if (depth > 2 || value === null || value === undefined) return "";
+  if (depth > 4 || value === null || value === undefined) return "";
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return "";
@@ -48,12 +93,25 @@ function readableResultText(value: unknown, depth = 0): string {
         const readable = readableResultText(parsed, depth + 1);
         if (readable) return readable;
       } catch {
-        // It only looked like JSON; preserve the original public text.
+        const extracted = extractTruncatedJsonText(trimmed);
+        if (extracted) {
+          if (extracted.startsWith("{") || extracted.startsWith("[")) {
+            const nested = readableResultText(extracted, depth + 1);
+            if (nested) return nested;
+          }
+          return extracted;
+        }
       }
     }
     return trimmed;
   }
-  if (typeof value !== "object" || Array.isArray(value)) return "";
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => readableResultText(item, depth + 1))
+      .filter(Boolean);
+    return parts.join("\n");
+  }
+  if (typeof value !== "object") return "";
   // Type predicate instead of an assertion: the ratchet counts `as` casts.
   function isRecord(candidate: unknown): candidate is Record<string, unknown> {
     return (
@@ -62,11 +120,35 @@ function readableResultText(value: unknown, depth = 0): string {
   }
   if (!isRecord(value)) return "";
   const record: Record<string, unknown> = value;
+  const lines = record.lines ?? record.total_lines;
+  const bytes = record.bytes ?? record.byte_size ?? record.size;
+  if (typeof lines === "number" && typeof bytes === "number") {
+    return `${lines} lines, ${bytes} bytes`;
+  }
+  for (const listKey of ["entries", "matches", "files", "items"]) {
+    const arr = record[listKey];
+    if (Array.isArray(arr)) return `${arr.length} ${listKey}`;
+  }
   for (const key of RESULT_TEXT_KEYS) {
     const readable = readableResultText(record[key], depth + 1);
     if (readable) return readable;
   }
   return "";
+}
+
+function isDelegationWrapperTool(name: string): boolean {
+  const normalized = name
+    .toLowerCase()
+    .replace(/^mcp:/, "")
+    .replace(/^[^.]+\./, "");
+  return (
+    normalized === "call_agent" ||
+    normalized === "call_agent_parallel" ||
+    normalized === "delegate_agent" ||
+    normalized === "spawn_agent" ||
+    normalized === "team_swarm" ||
+    normalized === "subagent_progress"
+  );
 }
 
 /** Readable final-answer text for a finished sub-agent event.
@@ -114,6 +196,12 @@ export function subagentMessages(
   // must not keep rendering as "running": fold its output into a real result
   // row instead of leaving a half-open step.
   const settled = agent.status === "done" || agent.status === "error";
+  const hasChildToolBlocks = blocks.some(
+    (block) =>
+      block.event.lifecycle !== "spawned" &&
+      block.event.lifecycle !== "finished" &&
+      !isDelegationWrapperTool(block.event.name),
+  );
   let answerText = "";
   let answerId = `subagent-${agent.id}-answer`;
 
@@ -122,12 +210,16 @@ export function subagentMessages(
     if (event.lifecycle === "spawned") continue;
     if (event.lifecycle === "finished") {
       const text = repairMojibakeText(
-        subagentResultText(event) || agent.resultSummary || agent.error || "",
+        subagentResultText(event) ||
+          readableResultText(agent.resultSummary ?? agent.error ?? ""),
       );
       if (text) {
         answerText = text;
         answerId = `${block.id}-answer`;
       }
+      continue;
+    }
+    if (hasChildToolBlocks && isDelegationWrapperTool(event.name)) {
       continue;
     }
 

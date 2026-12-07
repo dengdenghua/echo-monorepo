@@ -656,7 +656,7 @@ function VideoAssetTile({
           <FilmIcon className="size-7 text-muted-foreground" />
         )}
         <span className="absolute inset-0 grid place-items-center bg-black/0 transition-colors group-hover:bg-black/20">
-          <span className="grid size-8 place-items-center rounded-full bg-card/90 text-foreground opacity-0 shadow-[var(--shadow-xs)] transition-opacity group-hover:opacity-100">
+          <span className="grid size-8 place-items-center rounded-full bg-card/90 text-foreground opacity-0 shadow-[var(--shadow-xs)] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100">
             <PlayIcon className="size-4" />
           </span>
         </span>

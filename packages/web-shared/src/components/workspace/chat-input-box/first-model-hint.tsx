@@ -19,7 +19,7 @@ export function FirstModelHint({
   engineReady,
   className,
 }: {
-  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
   /** The selected engine can answer; null while its readiness loads. */
   engineReady?: boolean | null;
   className?: string;
@@ -27,15 +27,7 @@ export function FirstModelHint({
   const { locale } = useI18n();
   const { models, isLoading, error } = useModels();
   // Codex answers with its own signed-in account, outside this catalog.
-  if (
-    isLoading ||
-    error ||
-    executionEngine === "codex" ||
-    executionEngine === "codebuddy" ||
-    executionEngine === "dsh" ||
-    executionEngine === "gemini"
-  )
-    return null;
+  if (isLoading || error || executionEngine === "codex" || executionEngine === "codebuddy" || executionEngine === "antigravity" || executionEngine === "dsh" || executionEngine === "acp") return null;
   if (engineReady === true || engineReady === null) return null;
   if (hasAnsweringModel(models)) return null;
   const copy = turnFailureCopy(locale);

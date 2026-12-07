@@ -36,6 +36,7 @@ export type ThreadRunStatus =
   | "waiting"
   | "pending"
   | "error"
+  | "completed"
   /** The last turn could not start because no model is connected yet. */
   | "setup";
 
@@ -179,7 +180,14 @@ export function unseenAttentionStatusByHref(
     const href =
       threadHrefById.get(entry.threadId) ??
       `/workspace/realtime/${encodeURIComponent(entry.threadId)}`;
-    byHref.set(href, entry.kind === "failed" ? "error" : "waiting");
+    byHref.set(
+      href,
+      entry.kind === "failed"
+        ? "error"
+        : entry.kind === "completed"
+          ? "completed"
+          : "waiting",
+    );
   }
   return byHref;
 }
@@ -214,8 +222,10 @@ function mergeTaskStatusForThread(
   threadId: string,
   status: ThreadRunStatus,
 ) {
-  const href = threadHrefById.get(threadId);
-  if (!href) return;
+  if (!threadId) return;
+  const href =
+    threadHrefById.get(threadId) ??
+    `/workspace/realtime/${encodeURIComponent(threadId)}`;
   // PauseController/background state is the current realtime objective.
   // It supersedes older team-task projections for the same conversation.
   byHref.set(href, status);
@@ -226,14 +236,35 @@ export function mergeThreadRunStatus(
   next: ThreadRunStatus,
 ): ThreadRunStatus {
   const priority: Record<ThreadRunStatus, number> = {
-    error: 4,
-    waiting: 3,
-    running: 2,
-    pending: 1,
+    error: 5,
+    waiting: 4,
+    running: 3,
+    pending: 2,
+    completed: 1,
     setup: 0,
   };
   if (!current) return next;
   return priority[next] > priority[current] ? next : current;
+}
+
+export function rollupThreadsRunStatus(
+  threads: Pick<ThreadSummary, "href">[],
+  runStatusByHref?: Map<string, ThreadRunStatus>,
+): { status: ThreadRunStatus | undefined; activeCount: number } {
+  if (!runStatusByHref || runStatusByHref.size === 0) {
+    return { status: undefined, activeCount: 0 };
+  }
+  let status: ThreadRunStatus | undefined;
+  let activeCount = 0;
+  for (const thread of threads) {
+    const item = runStatusByHref.get(thread.href);
+    if (!item) continue;
+    status = mergeThreadRunStatus(status, item);
+    if (item === "running" || item === "waiting" || item === "pending") {
+      activeCount += 1;
+    }
+  }
+  return { status, activeCount };
 }
 
 /** Only hide generated task-folder labels, never a user-named project. */
@@ -514,20 +545,25 @@ export function activeTeamTaskRoomId(
 ): string | null {
   const routeId = activeWorkspaceThreadIdFromPathname(pathname);
   if (!routeId) return null;
-  if (/^\/workspace\/team\//.test(pathname)) return routeId;
+  if (/^\/workspace\/team\//.test(pathname)) {
+    return routeId === "join" ? null : routeId;
+  }
 
   const metadata: Record<string, unknown> = thread?.metadata ?? {};
   const values: Record<string, unknown> = thread?.values ?? {};
   if (firstString(metadata["mode"], values["mode"]) !== "team") {
     return null;
   }
-  return firstString(
+  const explicitRoomId = firstString(
     metadata["team_room_id"],
     metadata["room_id"],
     values["team_room_id"],
     values["room_id"],
-    thread?.thread_id,
   );
+  if (explicitRoomId) return explicitRoomId;
+  const fallbackId = firstString(thread?.thread_id);
+  if (!fallbackId) return null;
+  return fallbackId.startsWith("collab-") ? fallbackId : `collab-${fallbackId}`;
 }
 
 export function syncedSidebarPathname(

@@ -1,10 +1,11 @@
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
+  FileDiffIcon,
   GitBranchIcon,
   Loader2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { PersonaGlyph } from "@/components/brand/persona-glyph";
 import { cn } from "@/lib/utils";
@@ -12,7 +13,6 @@ import { useI18n } from "@/core/i18n/hooks";
 import {
   type AgentTile,
   type DiffEntry,
-  DIFF_TAB_LABEL,
   roleDescription,
   subagentAvatarSrc,
 } from "./agent-workbench-utils";
@@ -230,16 +230,20 @@ export function DiffText({ text }: { text: string }) {
 export function AgentDiffPage({
   entries,
   onBackToSummary,
+  emptyActions,
 }: {
   entries: DiffEntry[];
   onBackToSummary?: () => void;
+  emptyActions?: ReactNode;
 }) {
   const { t } = useI18n();
   if (entries.length === 0) {
     return (
       <WorkbenchEmptyPage
-        title={DIFF_TAB_LABEL}
+        icon={FileDiffIcon}
+        title={t.agentWorkbenchPages.diffTab}
         description={t.agentWorkbenchPages.noDiffEntriesDescription}
+        actions={emptyActions}
       />
     );
   }
@@ -257,7 +261,7 @@ export function AgentDiffPage({
               {t.agentWorkbenchPages.dashboardOverview}
             </button>
             <span className="min-w-0 truncate text-xs text-muted-foreground">
-              {DIFF_TAB_LABEL}
+              {t.agentWorkbenchPages.diffTab}
             </span>
           </div>
         )}

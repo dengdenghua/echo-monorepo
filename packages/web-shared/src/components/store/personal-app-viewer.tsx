@@ -122,7 +122,7 @@ export function PersonalAppViewer({
     clearTimeout(pending.current.timer);
     const task: PersonalAppTask = {
       id: `app_${crypto.randomUUID()}`,
-      clientItemId: `app_input_${crypto.randomUUID()}`,
+      clientItemId: `itm_app_${crypto.randomUUID().replace(/-/g, "")}`,
       appName: item.app.name,
       appId: item.app.id,
       deploymentId: item.id,

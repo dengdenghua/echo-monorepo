@@ -138,7 +138,20 @@ if (process.argv.includes("--check")) {
       );
       launch(
         process.execPath,
-        [electronCli, resolve(settings.frontendRoot, "electron/main.cjs")],
+        [
+          electronCli,
+          resolve(settings.frontendRoot, "electron/main.cjs"),
+        ],
+        settings.frontendRoot,
+      );
+    } else if (process.argv.includes("--echo-shell")) {
+      const devFrontendUrl = `http://127.0.0.1:${settings.ports.frontend}`;
+      launch(
+        process.execPath,
+        [
+          resolve(settings.frontendRoot, "scripts/echo-shell-main.mjs"),
+          `--url=${devFrontendUrl}`,
+        ],
         settings.frontendRoot,
       );
     }

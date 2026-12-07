@@ -62,16 +62,6 @@ export const MODULE_CATALOG: ModuleDescriptor[] = [
     removable: true,
   },
 
-  // ─── 成长与运营 ────────────────────────────────────────────
-  {
-    id: "evolution",
-    to: "/workspace/evolution?surface=chat",
-    labelKey: "navEvolution",
-    group: "growth",
-    section: "chatCapability",
-    removable: true,
-  },
-
   // ─── 社区与发现 ────────────────────────────────────────────
   {
     id: "community",

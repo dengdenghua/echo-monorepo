@@ -1,0 +1,1128 @@
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import os
+import shutil
+import time
+import tomllib
+from pathlib import Path
+from threading import Event
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+
+from runtime.execution.codex_backend import responses_proxy as responses_proxy_module
+from runtime.execution.codex_backend.backend import CodexExecutionRequest, CodexExecutionSession
+from runtime.execution.codex_backend.command import resolve_codex_app_server_command
+from runtime.execution.codex_backend.responses_proxy import (
+    CodexResponsesScope,
+    ScopedResponsesProxy,
+    load_or_create_compaction_key,
+)
+from runtime.execution.codex_backend.security import CodexSecurityPolicy, CodexSidecarSecurity
+from runtime.execution.codex_backend.types import (
+    ApprovalRequest,
+    CodexAppServerConfig,
+    ConfigurationError,
+)
+from runtime.platform.models.llm import ModelRequest, ModelResponse, ModelStreamEvent, ToolCall
+from runtime.platform.process.session import Session, current_session
+from runtime.safety.approval.approval_gate import AutoDenyProvider
+
+
+class _RecordingRouter:
+    def __init__(self, *, tools: bool = True) -> None:
+        self.requests: list[ModelRequest] = []
+        self.sessions: list[Session | None] = []
+        self._tools = tools
+
+    def call(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        self.sessions.append(current_session())
+        calls = (
+            [
+                ToolCall(id="call-function", name="lookup", input={"query": "echo"}),
+                ToolCall(
+                    id="call-custom",
+                    name="apply_patch",
+                    input={"input": "*** Begin Patch\n*** End Patch"},
+                ),
+                ToolCall(
+                    id="call-shell",
+                    name="local_shell",
+                    input={"action": {"type": "exec", "command": ["pwd"]}},
+                ),
+            ]
+            if self._tools
+            else []
+        )
+        return ModelResponse(
+            text="proxy response",
+            tool_calls=calls,
+            input_tokens=17,
+            output_tokens=9,
+            cache_read_tokens=3,
+            model=request.model,
+            provider="test",
+        )
+
+
+class _RealToolLoopRouter:
+    def __init__(self) -> None:
+        self.requests: list[ModelRequest] = []
+        self.first_text_received = Event()
+
+    def call_stream(self, request):
+        response = self.call(request)
+        if response.text:
+            yield ModelStreamEvent(type="text_delta", delta=response.text[:5])
+            if not self.first_text_received.wait(timeout=5):
+                raise TimeoutError("Codex buffered the first text until completion")
+            yield ModelStreamEvent(type="text_delta", delta=response.text[5:])
+        yield ModelStreamEvent(type="done", final=response)
+
+    def call(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        if len(self.requests) == 1:
+            names = {tool.name for tool in request.tools}
+            if "probe" not in names:
+                raise AssertionError(f"real Codex request omitted dynamic tool: {sorted(names)}")
+            return ModelResponse(
+                text="",
+                tool_calls=[ToolCall(id="call-probe", name="probe", input={"value": "ping"})],
+                input_tokens=11,
+                output_tokens=4,
+            )
+        return ModelResponse(
+            text="real proxy tool loop complete",
+            input_tokens=13,
+            output_tokens=6,
+        )
+
+
+class _BlockingFailRouter:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.calls = 0
+        self.started = Event()
+        self.release = Event()
+        self.error = error or RuntimeError("private provider failure")
+
+    def call(self, _request: ModelRequest) -> ModelResponse:
+        self.calls += 1
+        self.started.set()
+        if not self.release.wait(timeout=5.0):
+            raise TimeoutError("test did not release provider")
+        raise self.error
+
+
+def _scope(*, turn: str = "turn-a", model: str = "deepseek-chat") -> CodexResponsesScope:
+    return CodexResponsesScope(
+        tenant_id="tenant-a",
+        principal_id="alice",
+        thread_id="thread-a",
+        turn_id=turn,
+        model=model,
+    )
+
+
+def _tool_history_payload(*, model: str = "deepseek-chat", suffix: str = "") -> dict[str, Any]:
+    return {
+        "model": model,
+        "instructions": "Act as the Coder role.",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": f"fix it{suffix}"}],
+            },
+            {
+                "type": "function_call",
+                "call_id": "prior-function",
+                "name": "lookup",
+                "arguments": '{"query":"before"}',
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "prior-function",
+                "output": "lookup result",
+            },
+            {
+                "type": "custom_tool_call",
+                "call_id": "prior-patch",
+                "name": "apply_patch",
+                "input": "*** Begin Patch\n*** End Patch",
+            },
+            {
+                "type": "custom_tool_call_output",
+                "call_id": "prior-patch",
+                "output": [{"type": "input_text", "text": "patch applied"}],
+            },
+            {
+                "type": "local_shell_call",
+                "call_id": "prior-shell",
+                "action": {"type": "exec", "command": ["pwd"]},
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "prior-shell",
+                "output": "/workspace",
+            },
+            {
+                "type": "reasoning",
+                "encrypted_content": "ignored-but-not-rejected",
+                "summary": [],
+            },
+            {"type": "response_metadata", "safe_future_field": True},
+        ],
+        "tools": [
+            {
+                "type": "function",
+                "name": "lookup",
+                "description": "Look up a value.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "type": "custom",
+                "name": "apply_patch",
+                "description": "Apply a patch.",
+                "format": {"type": "text"},
+            },
+            {"type": "local_shell"},
+        ],
+        "reasoning": {"effort": "high"},
+        "stream": True,
+    }
+
+
+async def _post(
+    profile: Any,
+    payload: dict[str, Any],
+    *,
+    token: str | None = None,
+    endpoint: str = "responses",
+) -> tuple[int, dict[str, str], bytes]:
+    parsed = urlsplit(profile.base_url)
+    reader, writer = await asyncio.open_connection(parsed.hostname, parsed.port)
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    bearer = token if token is not None else profile.scoped_bearer_token
+    request = (
+        f"POST {parsed.path}/{endpoint} HTTP/1.1\r\n"
+        f"Host: {parsed.hostname}:{parsed.port}\r\n"
+        f"Authorization: Bearer {bearer}\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        "Connection: close\r\n\r\n"
+    ).encode() + body
+    writer.write(request)
+    await writer.drain()
+    response = await reader.read()
+    writer.close()
+    await writer.wait_closed()
+    head, response_body = response.split(b"\r\n\r\n", 1)
+    lines = head.decode("ascii").split("\r\n")
+    status = int(lines[0].split(" ", 2)[1])
+    headers = {
+        name.strip().lower(): value.strip()
+        for name, value in (line.split(":", 1) for line in lines[1:])
+    }
+    return status, headers, response_body
+
+
+class _GatedStreamRouter:
+    def __init__(self, *, fail: bool = False, invalid_tool: bool = False) -> None:
+        self.release = Event()
+        self.closed = Event()
+        self.calls = 0
+        self.sessions = []
+        self.fail = fail
+        self.invalid_tool = invalid_tool
+
+    def call(self, request):
+        raise AssertionError("streaming must not call the buffered API")
+
+    def call_stream(self, request):
+        self.calls += 1
+        self.sessions.append(current_session())
+        try:
+            yield ModelStreamEvent(type="text_delta", delta="首字")
+            if not self.release.wait(timeout=5):
+                raise TimeoutError("test stream was not released")
+            if self.fail:
+                raise RuntimeError("private-provider-token")
+            yield ModelStreamEvent(type="text_delta", delta="到了")
+            yield ModelStreamEvent(
+                type="done",
+                final=ModelResponse(
+                    text="首字到了",
+                    input_tokens=17,
+                    output_tokens=9,
+                    tool_calls=[
+                        ToolCall(
+                            id="call-1",
+                            name="unadvertised" if self.invalid_tool else "lookup",
+                            input={"query": "echo"},
+                        )
+                    ],
+                ),
+            )
+        finally:
+            self.closed.set()
+
+
+async def _open_stream(profile, payload):
+    parsed = urlsplit(profile.base_url)
+    reader, writer = await asyncio.open_connection(parsed.hostname, parsed.port)
+    body = json.dumps(payload).encode()
+    writer.write(
+        (
+            f"POST {parsed.path}/responses HTTP/1.1\r\n"
+            f"Host: {parsed.hostname}:{parsed.port}\r\n"
+            f"Authorization: Bearer {profile.scoped_bearer_token}\r\n"
+            f"Content-Length: {len(body)}\r\n\r\n"
+        ).encode()
+        + body
+    )
+    await writer.drain()
+    return reader, writer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_live_stream_first_text_precedes_completion_and_retry_is_deduplicated(disconnect):
+    router = _GatedStreamRouter()
+    trusted = Session(
+        actor="alice", thread_id="thread-a", turn_id="turn-a", metadata={"tenant_id": "tenant-a"}
+    )
+    async with ScopedResponsesProxy(router, scope=_scope(), trusted_session=trusted) as proxy:
+        payload = _tool_history_payload()
+        reader, writer = await _open_stream(proxy.provider_profile, payload)
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=2)
+        assert b"200 OK" in head
+        prefix = await asyncio.wait_for(reader.readuntil("首字".encode()), timeout=2)
+        assert b"response.output_text.delta" in prefix
+        assert not router.release.is_set()  # deterministic TTFT regression gate
+        if disconnect:
+            writer.close()
+            await writer.wait_closed()
+        retry = asyncio.create_task(_post(proxy.provider_profile, payload))
+        router.release.set()
+        status, _, replay = await retry
+        if not disconnect:
+            rest = await reader.read()
+            assert prefix + rest == replay
+            writer.close()
+            await writer.wait_closed()
+        assert status == 200 and router.calls == 1
+        assert router.sessions == [trusted]
+        events = [
+            json.loads(line[6:])
+            for line in replay.decode().splitlines()
+            if line.startswith("data: ")
+        ]
+        assert [event["sequence_number"] for event in events] == list(range(len(events)))
+        assert (
+            "".join(e["delta"] for e in events if e["type"] == "response.output_text.delta")
+            == "首字到了"
+        )
+        assert events[-1]["type"] == "response.completed"
+        assert events[-1]["response"]["usage"]["total_tokens"] == 26
+        assert events[-1]["response"]["output"][1]["name"] == "lookup"
+    assert router.closed.wait(timeout=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_tool", [False, True])
+async def test_live_stream_failure_is_sanitized_and_never_completed(invalid_tool):
+    router = _GatedStreamRouter(fail=not invalid_tool, invalid_tool=invalid_tool)
+    router.release.set()
+    async with ScopedResponsesProxy(router, scope=_scope(), trusted_session=None) as proxy:
+        first = await _post(proxy.provider_profile, _tool_history_payload())
+        retry = await _post(proxy.provider_profile, _tool_history_payload())
+    assert first[0] == retry[0] == 200
+    assert first[2] == retry[2]
+    assert router.calls == 1
+    assert b"response.failed" in first[2]
+    assert b"response.completed" not in first[2]
+    assert b"private-provider-token" not in first[2]
+    assert b"unadvertised" not in first[2]
+
+
+@pytest.mark.asyncio
+async def test_closing_live_proxy_revokes_connections_and_stops_stream_worker():
+    router = _GatedStreamRouter()
+    proxy = ScopedResponsesProxy(router, scope=_scope(), trusted_session=None)
+    await proxy.start()
+    reader, writer = await _open_stream(proxy.provider_profile, _tool_history_payload())
+    try:
+        await asyncio.wait_for(reader.readuntil("首字".encode()), timeout=2)
+        await asyncio.wait_for(proxy.close(), timeout=3)
+        assert not proxy._writers and not proxy._handlers
+    finally:
+        router.release.set()
+        writer.close()
+        await writer.wait_closed()
+        await proxy.close()
+    assert await asyncio.to_thread(router.closed.wait, 2)
+
+
+@pytest.mark.asyncio
+async def test_live_stream_size_limit_ends_with_failure(monkeypatch):
+    router = _GatedStreamRouter()
+    async with ScopedResponsesProxy(router, scope=_scope(), trusted_session=None) as proxy:
+        reader, writer = await _open_stream(proxy.provider_profile, _tool_history_payload())
+        await asyncio.wait_for(reader.readuntil("首字".encode()), timeout=2)
+        monkeypatch.setattr(responses_proxy_module, "_MAX_RESPONSE_BYTES", 1)
+        router.release.set()
+        rest = await reader.read()
+        writer.close()
+        await writer.wait_closed()
+        assert b"response.failed" in rest
+        assert b"response.completed" not in rest
+
+
+@pytest.mark.asyncio
+async def test_proxy_normalizes_real_tool_history_and_emits_codex_sse() -> None:
+    router = _RecordingRouter()
+    trusted = Session(
+        actor="alice",
+        thread_id="thread-a",
+        turn_id="turn-a",
+        metadata={"tenant_id": "tenant-a"},
+    )
+    async with ScopedResponsesProxy(
+        router,
+        scope=_scope(),
+        trusted_session=trusted,
+    ) as proxy:
+        status, headers, body = await _post(proxy.provider_profile, _tool_history_payload())
+
+    assert status == 200
+    assert headers["content-type"] == "text/event-stream"
+    rendered = body.decode()
+    assert "response.output_item.done" in rendered
+    assert '"type":"message"' in rendered
+    assert '"phase":"commentary"' in rendered
+    assert '"type":"function_call"' in rendered
+    assert '"type":"custom_tool_call"' in rendered
+    assert '"type":"local_shell_call"' in rendered
+    assert '"total_tokens":26' in rendered
+    request = router.requests[0]
+    assert request.model == "deepseek-chat"
+    assert request.reasoning_effort == "high"
+    assert [tool.name for tool in request.tools] == ["lookup", "apply_patch", "local_shell"]
+    structured = [
+        message.content for message in request.messages if isinstance(message.content, list)
+    ]
+    assert any(blocks[0].get("name") == "apply_patch" for blocks in structured)
+    assert any(blocks[0].get("name") == "local_shell" for blocks in structured)
+    assert sum(blocks[0].get("type") == "tool_result" for blocks in structured) == 3
+    assert router.sessions == [trusted]
+
+
+def test_responses_translation_preserves_assistant_phase_metadata() -> None:
+    from runtime.execution.codex_backend.responses_proxy import (
+        model_response_to_responses,
+        responses_payload_to_model_request,
+    )
+
+    payload = {
+        "model": "deepseek-chat",
+        "input": [
+            {
+                "type": "message",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{"type": "output_text", "text": "working"}],
+            },
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "continue"}],
+            },
+        ],
+        "stream": False,
+    }
+
+    request, projections = responses_payload_to_model_request(
+        payload,
+        expected_model="deepseek-chat",
+    )
+    assert request.messages[0].phase == "commentary"
+    assert request.messages[1].phase is None
+
+    rendered = model_response_to_responses(
+        ModelResponse(text="done"),
+        model="deepseek-chat",
+        projections=projections,
+    )
+    assert rendered["output"][0]["phase"] == "final_answer"
+
+
+def test_responses_translation_keeps_plaintext_compaction_state() -> None:
+    from runtime.execution.codex_backend.responses_proxy import (
+        responses_payload_to_model_request,
+    )
+
+    request, _ = responses_payload_to_model_request(
+        {
+            "model": "deepseek-chat",
+            "input": [
+                {
+                    "type": "compaction",
+                    "summary": "Goal fixed; runtime/a.py edited; tests still pending.",
+                },
+                {"type": "message", "role": "user", "content": "continue"},
+            ],
+        },
+        expected_model="deepseek-chat",
+    )
+
+    rendered = "\n".join(str(message.content) for message in request.messages)
+    assert "<provider-compaction>" in rendered
+    assert "runtime/a.py edited" in rendered
+
+
+def test_responses_translation_marks_opaque_compaction_for_regrounding() -> None:
+    from runtime.execution.codex_backend.responses_proxy import (
+        responses_payload_to_model_request,
+    )
+
+    request, _ = responses_payload_to_model_request(
+        {
+            "model": "deepseek-chat",
+            "input": [
+                {"type": "compaction", "encrypted_content": "opaque"},
+                {"type": "message", "role": "user", "content": "continue"},
+            ],
+        },
+        expected_model="deepseek-chat",
+    )
+
+    assert "provider-compaction-unavailable" in str(request.messages[0].content)
+
+
+@pytest.mark.asyncio
+async def test_proxy_compact_endpoint_roundtrips_encrypted_continuation_state() -> None:
+    router = _RecordingRouter(tools=False)
+    compact_payload = {
+        "model": "deepseek-chat",
+        "instructions": "Keep verified file receipts and unfinished work.",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "fix the long task runtime"}],
+            },
+            {
+                "type": "message",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{"type": "output_text", "text": "runtime/a.py was inspected"}],
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "call-check",
+                "output": "12 tests passed",
+            },
+        ],
+    }
+
+    async with ScopedResponsesProxy(
+        router,
+        scope=_scope(),
+        trusted_session=None,
+    ) as proxy:
+        status, headers, body = await _post(
+            proxy.provider_profile,
+            compact_payload,
+            endpoint="responses/compact",
+        )
+        assert status == 200
+        assert headers["content-type"] == "application/json"
+        compacted = json.loads(body)
+        assert compacted["object"] == "response.compaction"
+        assert compacted["output"][0]["role"] == "user"
+        item = compacted["output"][-1]
+        assert item["type"] == "compaction"
+        assert item["encrypted_content"].startswith("echo.compaction.v1.")
+        assert "proxy response" not in item["encrypted_content"]
+
+        status, _, _ = await _post(
+            proxy.provider_profile,
+            {
+                "model": "deepseek-chat",
+                "input": [
+                    *compacted["output"],
+                    {"type": "message", "role": "user", "content": "continue"},
+                ],
+                "stream": False,
+            },
+        )
+
+    assert status == 200
+    compact_request, resumed_request = router.requests
+    assert compact_request.tools == []
+    assert "historical evidence" in str(compact_request.messages[0].content)
+    resumed = "\n".join(str(message.content) for message in resumed_request.messages)
+    assert "<provider-compaction>" in resumed
+    assert "proxy response" in resumed
+    assert "provider-compaction-unavailable" not in resumed
+
+
+@pytest.mark.asyncio
+async def test_proxy_tampered_local_compaction_is_never_trusted() -> None:
+    router = _RecordingRouter(tools=False)
+    async with ScopedResponsesProxy(
+        router,
+        scope=_scope(),
+        trusted_session=None,
+    ) as proxy:
+        status, _, body = await _post(
+            proxy.provider_profile,
+            {
+                "model": "deepseek-chat",
+                "input": [{"type": "message", "role": "user", "content": "compact me"}],
+            },
+            endpoint="responses/compact",
+        )
+        assert status == 200
+        item = json.loads(body)["output"][-1]
+        encrypted = item["encrypted_content"]
+        replacement = "A" if encrypted[-1] != "A" else "B"
+        item["encrypted_content"] = encrypted[:-1] + replacement
+        status, _, _ = await _post(
+            proxy.provider_profile,
+            {
+                "model": "deepseek-chat",
+                "input": [item, {"type": "message", "role": "user", "content": "continue"}],
+                "stream": False,
+            },
+        )
+
+    assert status == 200
+    resumed = "\n".join(str(message.content) for message in router.requests[-1].messages)
+    assert "provider-compaction-unavailable" in resumed
+    assert "proxy response" not in resumed
+
+
+@pytest.mark.asyncio
+async def test_compaction_survives_turn_proxy_rotation_and_backend_key_reload(
+    tmp_path: Path,
+) -> None:
+    state_root = tmp_path / "state"
+    key_a = load_or_create_compaction_key(
+        state_root,
+        tenant_id="tenant-a",
+        principal_id="alice",
+        thread_id="thread-a",
+    )
+    key_b = load_or_create_compaction_key(
+        state_root,
+        tenant_id="tenant-a",
+        principal_id="alice",
+        thread_id="thread-a",
+    )
+    other_thread_key = load_or_create_compaction_key(
+        state_root,
+        tenant_id="tenant-a",
+        principal_id="alice",
+        thread_id="thread-b",
+    )
+    assert key_a == key_b
+    assert key_a != other_thread_key
+    master_path = state_root / "responses-compaction" / "master.key"
+    assert master_path.read_bytes() != key_a
+    if os.name == "posix":
+        assert master_path.stat().st_mode & 0o777 == 0o600
+
+    first_router = _RecordingRouter(tools=False)
+    async with ScopedResponsesProxy(
+        first_router,
+        scope=_scope(turn="turn-a"),
+        trusted_session=None,
+        compaction_key=key_a,
+    ) as first:
+        status, _, body = await _post(
+            first.provider_profile,
+            {
+                "model": "deepseek-chat",
+                "input": [{"type": "message", "role": "user", "content": "durable goal"}],
+            },
+            endpoint="responses/compact",
+        )
+    assert status == 200
+    compacted = json.loads(body)
+
+    second_router = _RecordingRouter(tools=False)
+    async with ScopedResponsesProxy(
+        second_router,
+        scope=_scope(turn="turn-b"),
+        trusted_session=None,
+        compaction_key=key_b,
+    ) as second:
+        status, _, _ = await _post(
+            second.provider_profile,
+            {
+                "model": "deepseek-chat",
+                "input": [
+                    *compacted["output"],
+                    {"type": "message", "role": "user", "content": "continue next turn"},
+                ],
+                "stream": False,
+            },
+        )
+
+    assert status == 200
+    resumed = "\n".join(str(message.content) for message in second_router.requests[0].messages)
+    assert "<provider-compaction>" in resumed
+    assert "proxy response" in resumed
+
+
+@pytest.mark.asyncio
+async def test_proxy_token_allows_multi_round_idempotent_retry_cross_scope_and_expiry() -> None:
+    first_router = _RecordingRouter(tools=False)
+    first = ScopedResponsesProxy(
+        first_router,
+        scope=_scope(turn="turn-a"),
+        trusted_session=None,
+    )
+    second = ScopedResponsesProxy(
+        _RecordingRouter(tools=False),
+        scope=_scope(turn="turn-b"),
+        trusted_session=None,
+    )
+    await first.start()
+    await second.start()
+    try:
+        first_profile = first.provider_profile
+        second_profile = second.provider_profile
+        assert (await _post(first_profile, _tool_history_payload()))[0] == 200
+        assert (await _post(first_profile, _tool_history_payload()))[0] == 200
+        assert len(first_router.requests) == 1
+        assert (await _post(first_profile, _tool_history_payload(suffix=" second model round")))[
+            0
+        ] == 200
+        assert (await _post(first_profile, _tool_history_payload(model="other-model")))[0] == 403
+        assert (await _post(first_profile, _tool_history_payload(), token="x" * 64))[0] == 401
+        assert (
+            await _post(
+                second_profile,
+                _tool_history_payload(),
+                token=first_profile.scoped_bearer_token,
+            )
+        )[0] == 401
+        first._expires_at = time.monotonic() - 1.0
+        assert (await _post(first_profile, _tool_history_payload(suffix=" after expiry")))[0] == 401
+    finally:
+        await first.close()
+        await second.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [None, 400, 401, 402, 403, 404, 422, 429, 500])
+async def test_concurrent_failed_retry_gets_sanitized_http_response_and_can_retry(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: int | None,
+) -> None:
+    from runtime.platform.models.provider_errors import ModelProviderHTTPError
+
+    error = (
+        ModelProviderHTTPError(
+            "private provider failure", status_code=status, response_body="Model is unavailable"
+        )
+        if status is not None
+        else None
+    )
+    router = _BlockingFailRouter(error)
+    async with ScopedResponsesProxy(
+        router,
+        scope=_scope(),
+        trusted_session=None,
+    ) as proxy:
+        profile = proxy.provider_profile
+        duplicate_reserved = asyncio.Event()
+        authorize = proxy._authorize_and_reserve
+
+        async def observe_duplicate(headers: Any, payload: Any) -> Any:
+            result = await authorize(headers, payload)
+            if result[1] is not None:
+                duplicate_reserved.set()
+            return result
+
+        monkeypatch.setattr(proxy, "_authorize_and_reserve", observe_duplicate)
+        first = asyncio.create_task(_post(profile, _tool_history_payload()))
+        assert await asyncio.to_thread(router.started.wait, 2.0)
+        duplicate = asyncio.create_task(_post(profile, _tool_history_payload()))
+        await asyncio.wait_for(duplicate_reserved.wait(), timeout=2.0)
+        router.release.set()
+        first_result, duplicate_result = await asyncio.gather(first, duplicate)
+        retry_result = await _post(profile, _tool_history_payload())
+
+    expected_status = error.public_failure()[0] if error else 502
+    assert first_result[0] == expected_status
+    assert duplicate_result[0] == expected_status
+    assert retry_result[0] == expected_status
+    assert first_result[2] == duplicate_result[2] == retry_result[2]
+    assert router.calls == 2
+    assert b"private provider failure" not in first_result[2]
+    assert b"private provider failure" not in duplicate_result[2]
+    assert "private provider failure" not in caplog.text
+    assert f"error_type={type(router.error).__name__}" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_completed_idempotency_cache_is_bounded() -> None:
+    router = _RecordingRouter(tools=False)
+    async with ScopedResponsesProxy(
+        router,
+        scope=_scope(),
+        trusted_session=None,
+    ) as proxy:
+        profile = proxy.provider_profile
+        for index in range(33):
+            assert (
+                await _post(
+                    profile,
+                    _tool_history_payload(suffix=f" request-{index}"),
+                )
+            )[0] == 200
+        assert len(proxy._request_results) <= 32
+        assert proxy._completed_request_bytes <= 32 * 1024 * 1024
+        assert (await _post(profile, _tool_history_payload(suffix=" request-0")))[0] == 200
+
+    assert len(router.requests) == 34
+
+
+@pytest.mark.asyncio
+async def test_completed_idempotency_cache_enforces_byte_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(responses_proxy_module, "_MAX_IDEMPOTENT_CACHE_BYTES", 10)
+    proxy = ScopedResponsesProxy(
+        _RecordingRouter(tools=False),
+        scope=_scope(),
+        trusted_session=None,
+    )
+    first = b"first"
+    second = b"second"
+    proxy._request_results[first] = asyncio.get_running_loop().create_future()
+    proxy._complete_request(first, (200, {}, b"123456"))
+    proxy._request_results[second] = asyncio.get_running_loop().create_future()
+    proxy._complete_request(second, (200, {}, b"abcdef"))
+
+    assert first not in proxy._request_results
+    assert second in proxy._request_results
+    assert proxy._completed_request_bytes == 6
+
+
+@pytest.mark.asyncio
+async def test_proxy_token_only_enters_app_server_environment(tmp_path: Path) -> None:
+    router = _RecordingRouter(tools=False)
+    async with ScopedResponsesProxy(
+        router,
+        scope=_scope(),
+        trusted_session=None,
+    ) as proxy:
+        profile = proxy.provider_profile
+        token = profile.scoped_bearer_token
+        assert token is not None
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        security = CodexSidecarSecurity(
+            CodexSecurityPolicy(
+                state_root=tmp_path / "state",
+                allowed_workspace_roots=(tmp_path,),
+            )
+        )
+        context = security.prepare(
+            realm_id="realm",
+            tenant_id="tenant-a:alice",
+            thread_id="thread-a",
+            task_id="turn-a",
+            workspace=workspace,
+            provider_profile=profile,
+            host_env={"UPSTREAM_API_KEY": "must-not-enter", "PATH": "/usr/bin:/bin"},
+        )
+        launch_env = context.launch_env()
+        config_text = context.config_path.read_text(encoding="utf-8")
+        parsed = tomllib.loads(config_text)
+
+        assert launch_env["ECHO_CODEX_PROXY_TOKEN"] == token
+        assert launch_env["NO_PROXY"] == "127.0.0.1,localhost,::1"
+        assert launch_env["no_proxy"] == "127.0.0.1,localhost,::1"
+        assert "UPSTREAM_API_KEY" not in launch_env
+        assert parsed["model_providers"]["echo_proxy"]["env_key"] == ("ECHO_CODEX_PROXY_TOKEN")
+        assert "ECHO_CODEX_PROXY_TOKEN" not in parsed["shell_environment_policy"]["set"]
+        assert token not in config_text
+        assert token not in repr(profile)
+        assert token not in repr(context)
+        app_server_config = CodexAppServerConfig(
+            env_allowlist=frozenset({"ECHO_CODEX_PROXY_TOKEN"}),
+            env_overrides={"ECHO_CODEX_PROXY_TOKEN": token},
+            source_environment={},
+        )
+        assert token not in repr(app_server_config)
+        context.validate_effective_config({"config": parsed})
+
+
+@pytest.mark.asyncio
+async def test_proxy_rejects_remote_image_urls() -> None:
+    async with ScopedResponsesProxy(
+        _RecordingRouter(tools=False),
+        scope=_scope(),
+        trusted_session=None,
+    ) as proxy:
+        payload = {
+            "model": "deepseek-chat",
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "inspect"},
+                        {"type": "input_image", "image_url": "https://example.test/secret.png"},
+                    ],
+                }
+            ],
+            "stream": True,
+        }
+        status, _headers, body = await _post(proxy.provider_profile, payload)
+    assert status == 400
+    assert b"Remote image URLs are not allowed" in body
+
+
+def _real_codex_command() -> tuple[str, ...] | None:
+    try:
+        command = resolve_codex_app_server_command()
+    except ConfigurationError:
+        return None
+    executable = command[0]
+    if Path(executable).is_file() or shutil.which(executable):
+        return command
+    return None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_real_codex_does_not_retry_unavailable_model(tmp_path: Path) -> None:
+    from runtime.platform.models.provider_errors import (
+        MODEL_UNAVAILABLE_MESSAGE,
+        ModelProviderHTTPError,
+    )
+
+    command = _real_codex_command()
+    if command is None:
+        pytest.skip("real Codex App Server executable is unavailable")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    router = _BlockingFailRouter(
+        ModelProviderHTTPError(
+            "private provider body", status_code=400, response_body="Model is unavailable"
+        )
+    )
+    router.release.set()
+    async with ScopedResponsesProxy(router, scope=_scope(), trusted_session=None) as proxy:
+        execution = CodexExecutionSession(
+            CodexExecutionRequest(
+                outer_thread_id="thread-a",
+                outer_turn_id="turn-a",
+                realm_id="test",
+                tenant_id="tenant-a",
+                principal_id="alice",
+                workspace=workspace,
+                prompt="Reply OK.",
+                command=command,
+                model="deepseek-chat",
+                provider_profile=proxy.provider_profile,
+            ),
+            security=CodexSidecarSecurity(
+                CodexSecurityPolicy(
+                    state_root=tmp_path / "state", allowed_workspace_roots=(tmp_path,)
+                )
+            ),
+            approval_provider=AutoDenyProvider(),
+            is_interrupted=lambda: False,
+        )
+        notifications = []
+        try:
+            async with asyncio.timeout(20):
+                await execution.start()
+                while True:
+                    notification = await execution.next_notification(timeout_s=10)
+                    notifications.append(notification)
+                    if notification.method == "turn/completed":
+                        break
+        finally:
+            await execution.close()
+    assert router.calls == 1
+    assert not any(
+        event.params.get("willRetry") for event in notifications if event.method == "error"
+    )
+    assert MODEL_UNAVAILABLE_MESSAGE in json.dumps(notifications[-1].params, ensure_ascii=False)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra_tool_count", [0, 127])
+async def test_real_codex_app_server_completes_scoped_text_and_tool_loop(
+    tmp_path: Path,
+    extra_tool_count: int,
+) -> None:
+    """Exercise the locally installed App Server, skipping hosts without Codex."""
+
+    command = _real_codex_command()
+    if command is None:
+        pytest.skip("real Codex App Server executable is unavailable")
+    assert command is not None
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    router = _RealToolLoopRouter()
+    tool_calls: list[ApprovalRequest] = []
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 16), "purple").save(buffer, format="PNG")
+    encoded_image = base64.b64encode(buffer.getvalue()).decode()
+
+    async def _dynamic_tool(request: ApprovalRequest) -> dict[str, Any]:
+        tool_calls.append(request)
+        return {
+            "contentItems": [
+                {"type": "inputText", "text": "probe succeeded"},
+                {"type": "inputImage", "imageUrl": "data:image/png;base64," + encoded_image},
+            ],
+            "success": True,
+        }
+
+    async with ScopedResponsesProxy(
+        router,
+        scope=CodexResponsesScope(
+            tenant_id="tenant-e2e",
+            principal_id="alice",
+            thread_id="thread-e2e",
+            turn_id="turn-e2e",
+            model="echo-e2e-model",
+        ),
+        trusted_session=None,
+        ttl_s=120.0,
+    ) as proxy:
+        request = CodexExecutionRequest(
+            outer_thread_id="thread-e2e",
+            outer_turn_id="turn-e2e",
+            workspace=workspace,
+            realm_id="realm-e2e",
+            tenant_id="tenant-e2e",
+            principal_id="alice",
+            prompt="Call probe exactly once, then report completion.",
+            command=command,
+            model="echo-e2e-model",
+            provider_profile=proxy.provider_profile,
+            developer_instructions="Use the advertised probe tool before answering.",
+            dynamic_tools=(
+                {
+                    "type": "function",
+                    "name": "probe",
+                    "description": "Return a deterministic probe result.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                        "additionalProperties": False,
+                    },
+                },
+            ),
+            dynamic_tool_handler=_dynamic_tool,
+        )
+        request = dataclasses.replace(
+            request,
+            dynamic_tools=request.dynamic_tools
+            + tuple(
+                {
+                    "type": "function",
+                    "name": f"extra_{index}",
+                    "description": "Unused tool for catalog capacity verification.",
+                    "inputSchema": {"type": "object", "properties": {}},
+                }
+                for index in range(extra_tool_count)
+            ),
+        )
+        security = CodexSidecarSecurity(
+            CodexSecurityPolicy(
+                state_root=tmp_path / "state",
+                allowed_workspace_roots=(tmp_path,),
+            )
+        )
+        execution = CodexExecutionSession(
+            request,
+            security=security,
+            approval_provider=AutoDenyProvider(),
+            is_interrupted=lambda: False,
+        )
+        notifications = []
+        try:
+            async with asyncio.timeout(60.0):
+                await execution.start()
+                while True:
+                    notification = await execution.next_notification(timeout_s=10.0)
+                    notifications.append(notification)
+                    if notification.method == "item/agentMessage/delta":
+                        router.first_text_received.set()
+                    if notification.method == "turn/completed":
+                        break
+                compact_result = await execution._require_client().request(
+                    "thread/compact/start",
+                    {"threadId": execution.inner_thread_id},
+                    timeout_s=20.0,
+                )
+                # The RPC acknowledges scheduling; keep the server alive until
+                # it reports the compaction item completed (0.162 protocol).
+                while True:
+                    # Compaction gets a fresh turn ID, so it is outside the
+                    # completed execution turn's notification filter.
+                    notification = await execution._require_client().next_notification(
+                        timeout_s=10.0
+                    )
+                    notifications.append(notification)
+                    item = notification.params.get("item")
+                    if notification.method == "thread/compacted" or (
+                        notification.method == "item/completed"
+                        and isinstance(item, dict)
+                        and item.get("type") == "contextCompaction"
+                    ):
+                        break
+        finally:
+            await execution.close()
+
+    assert isinstance(compact_result, dict)
+    assert router.first_text_received.is_set()
+    assert router.requests[1].images_b64 == [encoded_image]
+    assert encoded_image not in str(router.requests[1].messages)
+    assert len(router.requests) == 3
+    compact_prompt = "\n".join(
+        str(message.content) for message in router.requests[-1].messages
+    ).casefold()
+    assert "compaction" in compact_prompt
+    assert len(tool_calls) == 1
+    assert tool_calls[0].params["tool"] == "probe"
+    agent_texts: list[str] = []
+    for notification in notifications:
+        item = notification.params.get("item")
+        if (
+            notification.method == "item/completed"
+            and isinstance(item, dict)
+            and item.get("type") == "agentMessage"
+        ):
+            agent_texts.append(str(item.get("text") or ""))
+    assert any("real proxy tool loop complete" in text for text in agent_texts)

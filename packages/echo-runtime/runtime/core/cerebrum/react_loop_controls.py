@@ -460,14 +460,24 @@ def _cancel_pause_guard(
                 iteration,
                 react_task_id,
             )
+            active_task = (
+                pause_controller.get_active(task_id_str)
+                if hasattr(pause_controller, "get_active")
+                else None
+            )
+            prior_req = pause_controller.get_request(task_id_str)
             # Auto-request pause so the normal pause flow handles checkpoint/journal
             pause_controller.request_pause(
                 task_id=task_id_str,
                 reason="external",
                 requested_by="system",
                 note=f"wall-time limit exceeded ({reason})",
-                thread_id=getattr(pause_controller.get_request(task_id_str), "thread_id", ""),
-                agent_id=getattr(pause_controller.get_request(task_id_str), "agent_id", ""),
+                thread_id=(
+                    getattr(active_task, "thread_id", "") or getattr(prior_req, "thread_id", "")
+                ),
+                agent_id=(
+                    getattr(active_task, "agent_id", "") or getattr(prior_req, "agent_id", "")
+                ),
             )
 
     # User follow-ups are durable, high-priority inputs. Consume them at

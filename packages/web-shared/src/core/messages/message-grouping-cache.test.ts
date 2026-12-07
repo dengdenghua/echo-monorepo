@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Message } from "@/core/api/types";
+import type * as VisibleContent from "./visible-content";
 
 const extractCalls = vi.hoisted(() => [] as string[]);
 
 vi.mock("./visible-content", async () => {
-  const actual = await vi.importActual<typeof import("./visible-content")>(
+  const actual = await vi.importActual<typeof VisibleContent>(
     "./visible-content",
   );
   return {

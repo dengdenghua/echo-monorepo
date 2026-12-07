@@ -39,6 +39,7 @@ class FrameType(IntEnum):
     H264 = 0x01  # H.264 NAL 单元
     JPEG = 0x02  # JPEG 图片
     WEBP = 0x03  # WebP 图片
+    PCM_AUDIO = 0x04  # 16kHz mono Int16 PCM 音频帧
 
 
 class FrameFlags(IntEnum):
@@ -291,13 +292,14 @@ class ScreenRelay:
             state.last_jpeg = frame_data
             state.last_jpeg_ts = time.time()
 
-        # 帧率控制
-        now = time.time()
-        min_interval = 1.0 / self._max_fps if self._max_fps > 0 else 0
-        last_ts = self._last_relay_ts.get(tentacle_id, 0)
-        if now - last_ts < min_interval:
-            return  # 跳过此帧（帧率过高）
-        self._last_relay_ts[tentacle_id] = now
+        # 帧率控制（音频帧与 H.264 关键帧不参与丢帧限速）
+        if frame_type != FrameType.PCM_AUDIO and not (flags & FrameFlags.KEYFRAME):
+            now = time.time()
+            min_interval = 1.0 / self._max_fps if self._max_fps > 0 else 0
+            last_ts = self._last_relay_ts.get(tentacle_id, 0)
+            if now - last_ts < min_interval:
+                return  # 跳过此帧（帧率过高）
+            self._last_relay_ts[tentacle_id] = now
 
         # 获取订阅者并转发
         subscribers = self._subscribers.get(tentacle_id, [])
@@ -326,7 +328,10 @@ class ScreenRelay:
             data: 二进制帧数据
         """
         try:
-            await ws.send(data)
+            if hasattr(ws, "send_bytes"):
+                await ws.send_bytes(data)
+            else:
+                await ws.send(data)
         except Exception as e:
             logger.debug("send frame error: %s", e)
             raise

@@ -3,7 +3,10 @@
  * (P3 decomposition). Behavior-preserving move.
  */
 import type { useAgent } from "@/core/agents";
-import { getAssistantDisplayName } from "@/core/agents/assistant-naming";
+import { isEchoAgentId } from "@/components/brand/persona-glyph";
+import type { CompanionMood } from "@/components/companion/companion-clips";
+import { EchoPetAvatar } from "@/components/companion/echo-pet-avatar";
+import { useAssistantDisplayName } from "@/core/agents/assistant-naming";
 import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { getBackendBaseURL } from "@/core/config";
 import { cn } from "@/lib/utils";
@@ -14,15 +17,20 @@ export function ChatHeaderAgentBadge({
   agent,
   agentId,
   collaborators,
+  petMood,
+  animatedPet = false,
 }: {
   agent: ReturnType<typeof useAgent>["agent"];
   agentId: string;
   collaborators?: ChatCollaborationRosterEntry[];
+  petMood?: CompanionMood;
+  animatedPet?: boolean;
 }) {
-  const label =
-    agentId === "echo"
-      ? getAssistantDisplayName()
-      : agent?.display_name?.trim() || agent?.name?.trim() || agentId;
+  const isEcho = isEchoAgentId(agentId);
+  const assistantDisplayName = useAssistantDisplayName();
+  const label = isEcho
+    ? assistantDisplayName
+    : agent?.display_name?.trim() || agent?.name?.trim() || agentId;
   const icon = agent?.icon?.trim() || "";
   const initial = label.trim().charAt(0).toUpperCase() || "A";
   const avatarUrl = agent?.avatar_url
@@ -72,7 +80,9 @@ export function ChatHeaderAgentBadge({
                   index === 2 && "z-10",
                 )}
               >
-                {collabAvatar ? (
+                {isEchoAgentId(collab.agent_id) ? (
+                  <EchoPetAvatar size="fill" alt={collab.display_name} />
+                ) : collabAvatar ? (
                   <img
                     src={collabAvatar}
                     alt={collab.display_name}
@@ -105,15 +115,25 @@ export function ChatHeaderAgentBadge({
       className="inline-flex h-8 max-w-[180px] shrink-0 items-center gap-1.5 px-1.5 text-xs text-foreground/88"
       title={label}
     >
-      <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold text-muted-foreground">
-        {avatarUrl ? (
-          <img src={avatarUrl} alt={label} className="size-full object-cover" />
-        ) : icon ? (
-          icon
-        ) : (
-          initial
-        )}
-      </span>
+      {isEcho ? (
+        <EchoPetAvatar
+          size="xs"
+          mood={petMood}
+          animated={animatedPet}
+          showStatusDot={Boolean(petMood)}
+          alt={label}
+        />
+      ) : (
+        <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold text-muted-foreground">
+          {avatarUrl ? (
+            <img src={avatarUrl} alt={label} className="size-full object-cover" />
+          ) : icon ? (
+            icon
+          ) : (
+            initial
+          )}
+        </span>
+      )}
       <span className="truncate">{label}</span>
     </div>
   );

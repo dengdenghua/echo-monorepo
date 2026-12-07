@@ -32,6 +32,7 @@ type MermaidRuntime = {
 
 // Mermaid configuration is global: serialize initialize + render across blocks.
 let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+const _MERMAID_SVG_CACHE = new Map<string, string>();
 
 type MermaidBlockProps = {
   code: string;
@@ -74,6 +75,7 @@ export function MermaidBlock({
   }, []);
 
   const trimmedCode = code.trim();
+  const mermaidCacheKey = `${dark ? "d" : "l"}\0${trimmedCode}`;
   // DOMPurify sanitizes the rendered SVG before insertion (audit C3/M4):
   // Mermaid's strict security mode is good, but this is an independent layer
   // against injected <script>/event handlers surviving render.
@@ -111,6 +113,14 @@ export function MermaidBlock({
   useEffect(() => {
     if (isStreaming || !trimmedCode) {
       setSvg("");
+      setError(null);
+      setBindFunctions(null);
+      return;
+    }
+
+    const cachedSvg = _MERMAID_SVG_CACHE.get(mermaidCacheKey);
+    if (cachedSvg) {
+      setSvg(cachedSvg);
       setError(null);
       setBindFunctions(null);
       return;
@@ -166,6 +176,11 @@ export function MermaidBlock({
         mermaidRenderQueue = job.catch(() => undefined);
         const result = await job;
         if (cancelled || !result) return;
+        if (_MERMAID_SVG_CACHE.size >= 64) {
+          const oldest = _MERMAID_SVG_CACHE.keys().next().value;
+          if (oldest !== undefined) _MERMAID_SVG_CACHE.delete(oldest);
+        }
+        _MERMAID_SVG_CACHE.set(mermaidCacheKey, result.svg);
         setSvg(result.svg);
         setBindFunctions(() => result.bindFunctions ?? null);
       } catch (caught) {
@@ -179,7 +194,7 @@ export function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [isStreaming, rootId, trimmedCode, dark]);
+  }, [isStreaming, mermaidCacheKey, rootId, trimmedCode, dark]);
 
   useEffect(() => {
     if (!svg || !containerRef.current) return;

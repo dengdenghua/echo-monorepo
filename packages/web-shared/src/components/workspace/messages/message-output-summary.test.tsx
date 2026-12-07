@@ -11,10 +11,7 @@ import { renderWithProviders } from "@/test/harness";
 import { AGENT_WORKBENCH_OPEN_EVENT } from "../agent-workbench-events";
 import { ThreadProviders } from "./context";
 import { MessageList } from "./message-list";
-import {
-  extractResultUrl,
-  MessageOutputSummary,
-} from "./message-output-summary";
+import { MessageOutputSummary } from "./message-output-summary";
 
 const selectArtifact = vi.fn();
 const setArtifactsOpen = vi.fn();
@@ -646,145 +643,6 @@ describe("MessageOutputSummary", () => {
   });
 });
 
-describe("extractResultUrl", () => {
-  it("matches Cloudflare Pages deploy URLs on *.pages.dev", () => {
-    const message: AIMessage = {
-      id: "ai-1",
-      type: "ai",
-      content: "Deployed to https://myapp.pages.dev/ for preview.",
-    };
-    expect(extractResultUrl([message])).toBe("https://myapp.pages.dev/");
-  });
-
-  it("ignores unrelated hosts", () => {
-    const message: AIMessage = {
-      id: "ai-1",
-      type: "ai",
-      content: "See https://example.com/docs for details.",
-    };
-    expect(extractResultUrl([message])).toBeNull();
-  });
-
-  it("stops before prose punctuation and renderer markup", () => {
-    const message: AIMessage = {
-      id: "ai-proxy",
-      type: "ai",
-      content: "代理地址是 `http://127.0.0.1:1`，但连接失败。",
-    };
-    expect(extractResultUrl([message])).toBe("http://127.0.0.1:1");
-  });
-
-  it("does not expose a failed proxy endpoint as a result link", () => {
-    const message: AIMessage = {
-      id: "ai-failed-proxy",
-      type: "ai",
-      content: "代理地址 http://127.0.0.1:1 连接失败。",
-    };
-
-    renderWithProviders(
-      <MessageOutputSummary
-        messages={[message]}
-        failure={{
-          message: "任务未完成",
-          detail: "代理连接失败",
-          kind: "environment",
-        }}
-      />,
-      { locale: "zh-CN" },
-    );
-
-    expect(
-      screen.queryByRole("link", { name: "打开结果" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("keeps network authorization actions on an environment-blocked change receipt", () => {
-    const onAuthorizeNetwork = vi.fn();
-    const human: Message = {
-      id: "user-environment",
-      type: "human",
-      content: "安装依赖并完成改动",
-    };
-    const changed: AIMessage = {
-      id: "ai-environment",
-      type: "ai",
-      content: "",
-      tool_calls: [
-        {
-          id: "change-environment",
-          name: "file_change",
-          args: {
-            changes: [
-              {
-                path: "src/config.ts",
-                op: "update",
-                diff: "--- a/src/config.ts\n+++ b/src/config.ts\n@@\n-old\n+new",
-              },
-            ],
-          },
-        },
-      ],
-    };
-
-    renderWithProviders(
-      <MessageOutputSummary
-        messages={[changed]}
-        turnMessages={[human, changed]}
-        failure={{
-          message: "环境受限",
-          detail: "网络访问未授权",
-          kind: "environment",
-        }}
-        onAuthorizeNetwork={onAuthorizeNetwork}
-      />,
-      { locale: "zh-CN" },
-    );
-
-    fireEvent.click(screen.getByText("授权「常用域名」并重试"));
-    fireEvent.click(screen.getByText("授权完整网络并重试"));
-
-    expect(onAuthorizeNetwork).toHaveBeenNthCalledWith(1, "common");
-    expect(onAuthorizeNetwork).toHaveBeenNthCalledWith(2, "full");
-    expect(
-      screen.queryByRole("button", { name: "重试" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("locks both network grants while authorization is being persisted", () => {
-    const onAuthorizeNetwork = vi.fn();
-    renderWithProviders(
-      <MessageOutputSummary
-        messages={[]}
-        turnMessages={[
-          { id: "user-environment-busy", type: "human", content: "run" },
-        ]}
-        failure={{
-          message: "Environment blocked",
-          detail: "Network access is not authorized",
-          kind: "environment",
-        }}
-        onAuthorizeNetwork={onAuthorizeNetwork}
-        authorizingNetworkTier="common"
-      />,
-      { locale: "en-US" },
-    );
-
-    const common = screen.getByRole("button", {
-      name: 'Authorize "common domains" and retry',
-    });
-    const full = screen.getByRole("button", {
-      name: "Authorize full network and retry",
-    });
-    expect(common).toBeDisabled();
-    expect(common).toHaveAttribute("aria-busy", "true");
-    expect(full).toBeDisabled();
-    expect(full).toHaveAttribute("aria-busy", "false");
-    fireEvent.click(common);
-    fireEvent.click(full);
-    expect(onAuthorizeNetwork).not.toHaveBeenCalled();
-  });
-});
-
 describe("MessageList receipt wiring", () => {
   it("renders the verification list without a make-similar action", () => {
     const { human, verificationAi, verificationResult, finalAnswer } =
@@ -1230,4 +1088,64 @@ it('raw quota failure renders actual reset time',()=>{
  expect(screen.getByText(/Nov 14th, 2026 8:33 AM/)).toBeTruthy();
  expect(screen.getByRole('button',{name:'切换引擎'})).toBeTruthy();
  expect(screen.queryByRole('button',{name:'重试'})).toBeNull();
+});
+
+it("clears stale error banner when a same-turn retry produces a settled non-error assistant answer", () => {
+  const messages: Message[] = [
+    { id: "retry-user", type: "human", content: "派发只读 subagent 巡检" },
+    {
+      id: "retry-failed-ai",
+      type: "ai",
+      content: "",
+      additional_kwargs: {
+        error: {
+          message: "turn failed during earlier attempt",
+          info: { code: "turn_failed" },
+        },
+      },
+    },
+    {
+      id: "retry-settled-ai",
+      type: "ai",
+      content: "已完成只读巡检汇总。",
+    },
+  ];
+
+  renderMessageList(
+    mockThread({
+      messages,
+      error: new Error("turn failed during earlier attempt"),
+    }),
+  );
+
+  expect(screen.getByText("已完成只读巡检汇总。")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText(/turn failed during earlier attempt/)).not.toBeInTheDocument();
+});
+
+it("still renders the structured error when an error occurs after an earlier assistant answer", () => {
+  const messages: Message[] = [
+    { id: "after-user", type: "human", content: "修改并验证" },
+    { id: "after-ok-ai", type: "ai", content: "先说明一下上下文。" },
+    {
+      id: "after-failed-ai",
+      type: "ai",
+      content: "",
+      additional_kwargs: {
+        error: {
+          message: "Sandbox denied write permission.",
+          info: { code: "permission_denied", failure_kind: "environment" },
+        },
+      },
+    },
+  ];
+
+  renderMessageList(
+    mockThread({
+      messages,
+      error: new Error("Sandbox denied write permission."),
+    }),
+  );
+
+  expect(screen.getByText(/Sandbox denied write permission\./)).toBeInTheDocument();
 });

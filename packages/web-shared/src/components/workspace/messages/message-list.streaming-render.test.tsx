@@ -39,7 +39,6 @@ vi.mock("./message-list-item", async () => {
     (props: {
       message: Message;
       messageIndex?: number;
-      shadowReview?: unknown;
     }) => {
       renderTracker.itemRender(props);
       return ReactModule.createElement("div", {
@@ -181,7 +180,6 @@ describe("MessageList streaming render isolation", () => {
     expect(trackedItemProps("assistant-history")).toHaveLength(1);
     expect(trackedItemProps("assistant-history")[0]).toMatchObject({
       messageIndex: 1,
-      shadowReview: undefined,
     });
 
     renderTracker.extractText.mockClear();
@@ -223,18 +221,11 @@ describe("MessageList streaming render isolation", () => {
     view.rerender(messageListTree(mockThread(settledMessages, null, false)));
 
     expect(settledIndexOf).not.toHaveBeenCalled();
-    expect(parsedAssistantIds()).toEqual(["assistant-active"]);
+    expect(parsedAssistantIds()).toEqual([]);
     expect(trackedItemProps("assistant-history")).toHaveLength(0);
     expect(trackedItemProps("assistant-active")).toHaveLength(1);
     expect(trackedItemProps("assistant-active")[0]).toMatchObject({
       messageIndex: 3,
-      shadowReview: {
-        goal: "second request",
-        messageId: "assistant-active",
-        primaryEngine: "echo",
-        primaryOutput: "complete answer",
-        threadId: "thread-1",
-      },
     });
 
     // Realtime projection can return a new messages array while preserving all

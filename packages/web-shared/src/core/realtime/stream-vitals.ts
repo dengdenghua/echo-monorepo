@@ -44,8 +44,10 @@ export interface VitalsMarks {
   /** Most recent text delta — drives "streaming" freshness. */
   lastDeltaAt: number | null;
   /** Most recent activity of ANY kind (delta, tool progress, heartbeat).
-   * Drives stall detection. */
+   * Drives transport/server liveness detection. */
   lastActivityAt: number | null;
+  /** Most recent substantive model/tool progress (excludes bare heartbeats). */
+  lastProgressAt: number | null;
   /** First observable agent-side item for this turn. Heartbeats and the
    * user's own message do not count: until this is set, the server is alive
    * but the user is still honestly waiting for the model's first response. */
@@ -85,6 +87,8 @@ export interface VitalsThresholds {
   streamingFreshMs: number;
   /** Total silence (no activity, no running tool) beyond this → "slow". */
   activityStaleMs: number;
+  /** Prolonged lack of substantive model/tool progress despite heartbeats → "slow". */
+  progressStaleMs: number;
 }
 
 export const DEFAULT_VITALS_THRESHOLDS: VitalsThresholds = {
@@ -95,6 +99,7 @@ export const DEFAULT_VITALS_THRESHOLDS: VitalsThresholds = {
   // working" stops being a safe assumption — matches the pre-existing
   // 12s "waitingForModel" intuition while leaving headroom for a tick.
   activityStaleMs: 10_000,
+  progressStaleMs: 60_000,
 };
 
 // A live connection can keep heartbeating while the provider has not emitted
@@ -139,6 +144,7 @@ export function emptyVitalsMarks(): VitalsMarks {
     firstDeltaAt: null,
     lastDeltaAt: null,
     lastActivityAt: null,
+    lastProgressAt: null,
     firstAgentActivityAt: null,
     lastHeartbeatAt: null,
     heartbeatElapsedS: null,
@@ -206,6 +212,7 @@ export function applyVitalNotification(
     marks.firstDeltaAt = null;
     marks.lastDeltaAt = null;
     marks.lastActivityAt = now;
+    marks.lastProgressAt = null;
     marks.firstAgentActivityAt = null;
     marks.lastHeartbeatAt = null;
     marks.heartbeatElapsedS = null;
@@ -225,14 +232,18 @@ export function applyVitalNotification(
     if (marks.firstAgentActivityAt == null) marks.firstAgentActivityAt = now;
     marks.lastDeltaAt = now;
     marks.lastActivityAt = now;
+    marks.lastProgressAt = now;
     return;
   }
 
   if (method === "turn/heartbeat") {
     marks.lastHeartbeatAt = now;
-    const elapsed = params?.elapsedS;
-    if (typeof elapsed === "number" && Number.isFinite(elapsed)) {
-      marks.heartbeatElapsedS = elapsed;
+    const elapsedS = params?.elapsedS;
+    const elapsedMs = params?.elapsedMs;
+    if (typeof elapsedS === "number" && Number.isFinite(elapsedS)) {
+      marks.heartbeatElapsedS = elapsedS;
+    } else if (typeof elapsedMs === "number" && Number.isFinite(elapsedMs)) {
+      marks.heartbeatElapsedS = elapsedMs / 1000;
     }
     marks.lastActivityAt = now;
     return;
@@ -246,6 +257,7 @@ export function applyVitalNotification(
       marks.firstAgentActivityAt = now;
     }
     marks.lastActivityAt = now;
+    marks.lastProgressAt = now;
   }
 }
 
@@ -302,6 +314,7 @@ export function seedVitalsFromResumedTurn(
       )
     ) {
       marks.firstAgentActivityAt = now;
+      marks.lastProgressAt = now;
     }
   }
   // The resume response is positive evidence from the server and starts a
@@ -377,9 +390,15 @@ export function classifyVitals(
   }
 
   // Past this point we have seen agent output. Silent too long with
-  // nothing running → the honest "maybe stuck" state. A running tool or
-  // a fresh activity/heartbeat keeps us out of here.
-  if (!hasRunningWork && sinceActivityMs >= thresholds.activityStaleMs) {
+  // nothing running, or repeated heartbeats without substantive progress → slow.
+  const sinceProgressMs =
+    marks.lastProgressAt != null ? Math.max(0, now - marks.lastProgressAt) : 0;
+  if (
+    !hasRunningWork &&
+    (sinceActivityMs >= thresholds.activityStaleMs ||
+      (marks.lastProgressAt != null &&
+        sinceProgressMs >= thresholds.progressStaleMs))
+  ) {
     return { ...base, phase: "slow", stalled: true };
   }
 

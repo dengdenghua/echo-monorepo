@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   BugIcon,
@@ -10,10 +10,100 @@ import {
 import { toast } from "sonner";
 
 import type { LiveToolEvent } from "./live-tool-timeline";
+import type { Locale } from "@/core/i18n";
+import { I18nContext } from "@/core/i18n/context";
 import { useStreamingDebugEnabled } from "@/core/observability/streaming-debug-flag";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+
+interface StreamingDebuggerCopy {
+  triggerTitle: string;
+  panelTitle: string;
+  statsSummary: (total: number, running: number, done: number, error: number) => string;
+  exportAll: string;
+  filterPlaceholder: string;
+  filterAll: string;
+  filterRunning: string;
+  filterError: string;
+  copyEvent: string;
+  copiedToast: string;
+  exportSequence: string;
+  exportedSequenceToast: string;
+  exportedAllToast: (count: number) => string;
+  emptySelection: string;
+}
+
+const STREAMING_DEBUGGER_COPY: Record<Locale, StreamingDebuggerCopy> = {
+  "zh-CN": {
+    triggerTitle: "流式调试面板 (Ctrl+Shift+D)",
+    panelTitle: "流式事件追踪",
+    statsSummary: (total, running, done, error) =>
+      `共 ${total} 个事件 · 运行 ${running} · 完成 ${done} · 错误 ${error}`,
+    exportAll: "导出全部",
+    filterPlaceholder: "筛选事件（名称 / ID / 智能体）…",
+    filterAll: "全部",
+    filterRunning: "运行中",
+    filterError: "错误",
+    copyEvent: "复制事件",
+    copiedToast: "事件已复制到剪贴板",
+    exportSequence: "导出序列",
+    exportedSequenceToast: "事件序列已导出",
+    exportedAllToast: (count) => `已导出 ${count} 个事件`,
+    emptySelection: "选择事件查看详情",
+  },
+  "en-US": {
+    triggerTitle: "Streaming debugger (Ctrl+Shift+D)",
+    panelTitle: "Streaming event trace",
+    statsSummary: (total, running, done, error) =>
+      `${total} events · Running ${running} · Done ${done} · Errors ${error}`,
+    exportAll: "Export all",
+    filterPlaceholder: "Filter events (name / ID / agent)…",
+    filterAll: "All",
+    filterRunning: "Running",
+    filterError: "Errors",
+    copyEvent: "Copy event",
+    copiedToast: "Event copied to clipboard",
+    exportSequence: "Export sequence",
+    exportedSequenceToast: "Event sequence exported",
+    exportedAllToast: (count) => `Exported ${count} events`,
+    emptySelection: "Select an event to inspect details",
+  },
+  "ja-JP": {
+    triggerTitle: "ストリーミングデバッガー (Ctrl+Shift+D)",
+    panelTitle: "ストリーミングイベント追跡",
+    statsSummary: (total, running, done, error) =>
+      `合計 ${total} 件 · 実行中 ${running} · 完了 ${done} · エラー ${error}`,
+    exportAll: "すべてエクスポート",
+    filterPlaceholder: "イベントを検索（名前 / ID / エージェント）…",
+    filterAll: "すべて",
+    filterRunning: "実行中",
+    filterError: "エラー",
+    copyEvent: "イベントをコピー",
+    copiedToast: "イベントをクリップボードにコピーしました",
+    exportSequence: "シーケンスをエクスポート",
+    exportedSequenceToast: "イベントシーケンスをエクスポートしました",
+    exportedAllToast: (count) => `${count} 件のイベントをエクスポートしました`,
+    emptySelection: "イベントを選択して詳細を表示",
+  },
+  "ko-KR": {
+    triggerTitle: "스트리밍 디버거 (Ctrl+Shift+D)",
+    panelTitle: "스트리밍 이벤트 추적",
+    statsSummary: (total, running, done, error) =>
+      `총 ${total}개 · 실행 중 ${running} · 완료 ${done} · 오류 ${error}`,
+    exportAll: "전체 내보내기",
+    filterPlaceholder: "이벤트 필터 (이름 / ID / 에이전트)…",
+    filterAll: "전체",
+    filterRunning: "실행 중",
+    filterError: "오류",
+    copyEvent: "이벤트 복사",
+    copiedToast: "이벤트를 클립보드에 복사했습니다",
+    exportSequence: "시퀀스 내보내기",
+    exportedSequenceToast: "이벤트 시퀀스를 내보냈습니다",
+    exportedAllToast: (count) => `이벤트 ${count}개 내보냄`,
+    emptySelection: "세부 정보를 보려면 이벤트를 선택하세요",
+  },
+};
 
 interface StreamingDebuggerProps {
   events: LiveToolEvent[];
@@ -66,6 +156,8 @@ function EnabledStreamingDebugger({
   events,
   className,
 }: StreamingDebuggerProps) {
+  const locale = useContext(I18nContext)?.locale ?? "zh-CN";
+  const copy = STREAMING_DEBUGGER_COPY[locale] ?? STREAMING_DEBUGGER_COPY["en-US"];
   const [isOpen, setIsOpen] = useState(false);
 
   // Only mounted while the debugger is enabled (dev builds, or the
@@ -119,7 +211,7 @@ function EnabledStreamingDebugger({
   const handleCopyEvent = () => {
     if (!selectedEvent) return;
     void navigator.clipboard.writeText(JSON.stringify(selectedEvent, null, 2));
-    toast.success("事件已复制到剪贴板");
+    toast.success(copy.copiedToast);
   };
 
   const handleExportSequence = () => {
@@ -136,7 +228,7 @@ function EnabledStreamingDebugger({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast.success("事件序列已导出");
+    toast.success(copy.exportedSequenceToast);
   };
 
   const handleExportAll = () => {
@@ -150,7 +242,7 @@ function EnabledStreamingDebugger({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast.success(`已导出 ${events.length} 个事件`);
+    toast.success(copy.exportedAllToast(events.length));
   };
 
   return (
@@ -175,7 +267,7 @@ function EnabledStreamingDebugger({
               "opacity-100 border-primary/40 bg-primary/10 text-primary",
             className,
           )}
-          title="流式调试面板 (Ctrl+Shift+D)"
+          title={copy.triggerTitle}
         >
           <BugIcon className="size-3.5" />
         </button>,
@@ -193,10 +285,14 @@ function EnabledStreamingDebugger({
             <div className="flex shrink-0 items-center gap-3 border-b border-border-subtle bg-muted/30 px-4 py-3">
               <BugIcon className="size-5 text-primary" />
               <div className="flex-1">
-                <h3 className="text-sm font-semibold">流式事件追踪</h3>
+                <h3 className="text-sm font-semibold">{copy.panelTitle}</h3>
                 <p className="text-xs text-muted-foreground">
-                  共 {stats.total} 个事件 · 运行 {stats.running} · 完成{" "}
-                  {stats.done} · 错误 {stats.error}
+                  {copy.statsSummary(
+                    stats.total,
+                    stats.running,
+                    stats.done,
+                    stats.error,
+                  )}
                 </p>
               </div>
               <Button
@@ -206,7 +302,7 @@ function EnabledStreamingDebugger({
                 className="shrink-0"
               >
                 <DownloadIcon className="size-4 mr-1.5" />
-                导出全部
+                {copy.exportAll}
               </Button>
               <Button
                 size="sm"
@@ -222,7 +318,7 @@ function EnabledStreamingDebugger({
             <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle bg-background px-4 py-2">
               <FilterIcon className="size-4 text-muted-foreground" />
               <Input
-                placeholder="筛选事件（名称 / ID / 智能体）…"
+                placeholder={copy.filterPlaceholder}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 className="h-8 flex-1 text-xs"
@@ -240,9 +336,9 @@ function EnabledStreamingDebugger({
                         : "text-muted-foreground hover:bg-muted",
                     )}
                   >
-                    {type === "all" && "全部"}
-                    {type === "running" && "运行中"}
-                    {type === "error" && "错误"}
+                    {type === "all" && copy.filterAll}
+                    {type === "running" && copy.filterRunning}
+                    {type === "error" && copy.filterError}
                   </button>
                 ))}
               </div>
@@ -319,7 +415,7 @@ function EnabledStreamingDebugger({
                     <div className="flex shrink-0 items-center gap-2 border-t border-border-subtle bg-muted/30 px-4 py-3">
                       <Button size="sm" onClick={handleCopyEvent}>
                         <CopyIcon className="size-3.5 mr-1.5" />
-                        复制事件
+                        {copy.copyEvent}
                       </Button>
                       <Button
                         size="sm"
@@ -327,13 +423,13 @@ function EnabledStreamingDebugger({
                         onClick={handleExportSequence}
                       >
                         <DownloadIcon className="size-3.5 mr-1.5" />
-                        导出序列
+                        {copy.exportSequence}
                       </Button>
                     </div>
                   </>
                 ) : (
                   <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                    选择事件查看详情
+                    {copy.emptySelection}
                   </div>
                 )}
               </div>

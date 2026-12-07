@@ -18,6 +18,17 @@
     "test:os": "pnpm --filter @echo/os-desktop exec vitest run src/appliance/intent-desktop-surface.test.tsx src/appliance/ambient-memory-sentinel-sheet.test.tsx src/appliance/dock.test.tsx src/appliance/macos-shell.test.tsx src/app/tv ../../packages/web-shared/src/core/ambient/ambient-os.test.ts",
     "test:ai": "pnpm --filter @echo/ai-web exec vitest run",
     "test:electron-shared": "node packages/electron-shared/automation-feedback.node-test.cjs && node packages/electron-shared/companion-animation.node-test.cjs && node packages/electron-shared/companion-controller.node-test.cjs && node packages/electron-shared/companion-conversation.node-test.cjs && node packages/electron-shared/companion.node-test.cjs",
+    "package:wheels": "uv build --package echo-ai-runtime --out-dir dist/wheels && uv build --package echo-os --out-dir dist/wheels",
+    "package:ai:win": "pnpm --filter @echo/ai-web run electron:build:win",
+    "package:ai:mac": "pnpm --filter @echo/ai-web run electron:build:mac",
+    "package:ai:linux": "pnpm --filter @echo/ai-web run electron:build:linux",
+    "package:os:win": "pnpm --filter @echo/os-desktop run electron:build:win",
+    "package:os:mac": "pnpm --filter @echo/os-desktop run electron:build:mac",
+    "package:os:linux": "pnpm --filter @echo/os-desktop run electron:build:linux",
+    "package:portable:win:ai": "node scripts/package-windows-portable.mjs --app ai",
+    "package:portable:win:os": "node scripts/package-windows-portable.mjs --app os",
+    "package:portable:linux": "node scripts/package-linux-portable.mjs",
+    "verify:packaging": "uv run pytest tests/scripts/test_monorepo_packaging.py -q",
     "audit:convergence": "uv run python scripts/convergence_audit.py --verify-monorepo"
   },
   "pnpm": {

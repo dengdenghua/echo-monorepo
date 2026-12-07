@@ -660,7 +660,7 @@ def record_codex(agent_src: Path, identity_path: Path, dist: Path) -> dict[str, 
 
 def _resource_files(agent_src: Path) -> list[str]:
     args = ["--", *RESOURCE_INPUTS]
-    tracked = _nul_paths(_run_git(agent_src, "ls-files", "-z", *args))
+    tracked = _nul_paths(_run_git(agent_src, "ls-files", "--recurse-submodules", "-z", *args))
     untracked = _nul_paths(
         _run_git(
             agent_src,
@@ -723,11 +723,13 @@ def export_resources(agent_src: Path, identity_path: Path, dist: Path) -> dict[s
     identity = _verify_source(agent_src, identity_path)
     dist = dist.expanduser().resolve()
     dist.parent.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix=f".{dist.name}.", dir=dist.parent))
+    stage = Path(tempfile.mkdtemp(prefix=f".{dist.name}."))
     try:
         for rel in _resource_files(agent_src):
             source = agent_src / rel
-            if not source.exists() and not source.is_symlink():
+            if (not source.exists() and not source.is_symlink()) or (
+                source.is_dir() and not source.is_symlink()
+            ):
                 continue
             target = stage / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -752,12 +754,11 @@ def export_resources(agent_src: Path, identity_path: Path, dist: Path) -> dict[s
         _write_json(stage / PARTIAL_MANIFEST, partial)
         _verify_source(agent_src, identity_path)
         _normalize_tree_mtime(stage, int(identity["source_date_epoch"]))
-        _promote_dir(stage, dist)
+        promote_dir(stage, dist)
         return partial
-    except Exception:
+    finally:
         if stage.exists():
             shutil.rmtree(stage)
-        raise
 
 
 def _verify_partial(root: Path, partial: dict[str, Any]) -> None:

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+from copy import deepcopy
 from typing import Any
 
 from runtime.execution.suckers import Skill
 from runtime.memory.journal import Journal
-from runtime.platform.models import ArmId, TaskId
+from runtime.platform.models import ArmId, SkillId, TaskId, ToolCall
+from runtime.safety.auth import strip_model_controlled_overrides
 
 # ───────────────────────────────────────────────────────────────
 # FileOp extraction
@@ -283,3 +285,46 @@ def _emit_file_op_from_step(
         diff=diff,
         rollback=rollback,
     )
+
+
+def _apply_pre_tool_hook(
+    sucker_id: SkillId | str,
+    args: dict[str, Any],
+    call: ToolCall,
+    caller: Any,
+    policy_session: Any,
+    trusted_browser_loopback: bool,
+    stripped_overrides: list[str],
+    span: Any,
+) -> tuple[str | None, dict[str, Any], ToolCall, list[str]]:
+    """Run public pre-tool hooks and re-apply trusted loopback / override strips."""
+    from runtime.execution.tool_engine._executor_helpers import (
+        _restore_trusted_browser_loopback_access,
+    )
+
+    try:
+        from runtime.safety.hooks.runner import dispatch_pre_tool
+
+        pre_decision = dispatch_pre_tool(
+            sucker_id=str(sucker_id),
+            args=deepcopy(args),
+            caller=caller,
+            session=policy_session,
+        )
+        if pre_decision.cancelled:
+            reason = pre_decision.reason or "pre_tool_hook_cancelled"
+            return reason, args, call, stripped_overrides
+        if pre_decision.modified_args is not None:
+            args = deepcopy(pre_decision.modified_args)
+    except (TypeError, ValueError, RuntimeError):  # best-effort public hooks
+        pass
+
+    args, final_stripped = strip_model_controlled_overrides(args)
+    stripped_overrides = sorted(set(stripped_overrides) | set(final_stripped))
+    args = _restore_trusted_browser_loopback_access(
+        sucker_id, args, trusted_runtime_grant=trusted_browser_loopback
+    )
+    call = call.model_copy(update={"args": deepcopy(args)})
+    if stripped_overrides:
+        span.set_attribute("echo.args.stripped_overrides", ",".join(stripped_overrides))
+    return None, args, call, stripped_overrides

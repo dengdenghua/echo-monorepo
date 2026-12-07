@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import time
 from collections.abc import Callable
@@ -40,9 +41,17 @@ class CoordinationService:
         self.logs_root = None
         self.runner_available: Callable[[], bool] | None = None
         self.task_queued: Callable[[], None] | None = None
+        self.event_sink: Callable[[str, dict[str, Any]], None] | None = None
         from .delivery import CoordinationDelivery
 
         self.delivery = CoordinationDelivery(self)
+
+    def emit_live(self, thread_id: str, payload: dict[str, Any]) -> None:
+        sink = self.event_sink
+        if sink is None or not thread_id:
+            return
+        with contextlib.suppress(Exception):
+            sink(thread_id, payload)
 
     def members(self, thread: str) -> list[dict[str, Any]]:
         result = []
@@ -59,13 +68,23 @@ class CoordinationService:
             )
         return result
 
-    def delegate_agent(self, member: str, prompt: str) -> dict[str, Any]:
+    def delegate_agent(
+        self,
+        member: str,
+        prompt: str,
+        *,
+        dependencies: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Compatibility entry for call_agent; acknowledgements are not deliveries."""
         if not prompt.strip():
             raise ValueError("member task prompt is required")
         request_id = "call-agent-" + hashlib.sha256(f"{member}\0{prompt}".encode()).hexdigest()
         response = self.tool(
-            action="delegate", assignee=member, message=prompt, request_id=request_id
+            action="delegate",
+            assignee=member,
+            message=prompt,
+            request_id=request_id,
+            dependencies=dependencies,
         )
         task = response["task"]
         return {
@@ -172,6 +191,17 @@ class CoordinationService:
                 self.ledger.release(resource, token)
         if changed and parent_id:
             self.delivery.notify(record["thread_id"])
+        if changed and record is not None:
+            self.emit_live(
+                record["thread_id"],
+                {
+                    "event": "completed" if record["status"] == "done" else record["status"],
+                    "task_id": task_id,
+                    "member_id": record["member_id"],
+                    "status": record["status"],
+                    "result": record["result"],
+                },
+            )
 
     def sync(self, thread: str) -> None:
         foreground = []
@@ -183,6 +213,8 @@ class CoordinationService:
             if task is not None and task.status in {"pending", "working", *TERMINAL}:
                 if task.status in TERMINAL:
                     self.finish(task.task_id, task.status, task.result or "")
+                elif task.status == "pending" and record["status"] == "waiting":
+                    continue
                 elif record["status"] != task.status or record["result"] != (task.result or ""):
                     self.ledger.transition(task.task_id, task.status, task.result or "")
         if foreground and self.logs_root:
@@ -215,6 +247,7 @@ class CoordinationService:
             ]
             task["background"] = bool(contexts.get(task["id"], {}).get("background"))
             task["parent_task_id"] = contexts.get(task["id"], {}).get("parent_task_id")
+            task["dismissed"] = bool(contexts.get(task["id"], {}).get("dismissed"))
             if task["waiting_for"] and task["status"] == "pending":
                 task["status"] = "waiting"
         data["mode"] = self.groups.state(thread).mode

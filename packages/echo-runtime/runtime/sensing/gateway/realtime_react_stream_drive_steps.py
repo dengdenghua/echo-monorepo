@@ -67,6 +67,34 @@ class _ReactBudgetKwargs(TypedDict, total=False):
 
 
 _INTERRUPT_PRODUCER_DRAIN_TIMEOUT_S = 0.75
+_FAST_STREAMING_DELTA_TYPES = frozenset({"text_delta", "thinking_delta", "commentary_delta"})
+
+
+def _try_enqueue_fast_delta(
+    loop: asyncio.AbstractEventLoop,
+    queue: asyncio.Queue[Any],
+    event: dict[str, Any],
+) -> bool:
+    """Enqueue prose deltas via ``call_soon_threadsafe`` when the queue has headroom."""
+    if loop.is_closed() or queue.qsize() >= max(1, queue.maxsize // 2):
+        return False
+    try:
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+    except (RuntimeError, asyncio.QueueFull):
+        return False
+    return True
+
+
+async def _cleanup_turn_bridge_tasks(runtime: CerebrumRuntime, turn_id: Any) -> None:
+    tasks_by_turn: dict[str, set[asyncio.Task]] = getattr(
+        runtime, "_orchestrator_bridge_tasks_by_turn", {}
+    )
+    bridge_tasks = tasks_by_turn.pop(str(turn_id), set())
+    for task in list(bridge_tasks):
+        task.cancel()
+    if bridge_tasks:
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.gather(*bridge_tasks, return_exceptions=True)
 
 
 async def _drive_react(
@@ -94,7 +122,7 @@ async def _drive_react(
         scoped_cancellation,
     )
 
-    queue: asyncio.Queue[_QueuedReactEvent | dict[str, Any]] = asyncio.Queue(maxsize=64)
+    queue: asyncio.Queue[_QueuedReactEvent | dict[str, Any]] = asyncio.Queue(maxsize=256)
     loop = asyncio.get_running_loop()
     producer_done = asyncio.Event()
     interrupt_requested = asyncio.Event()
@@ -123,25 +151,9 @@ async def _drive_react(
                 receipt.set_exception(error)
 
     def _safe_put(event: dict[str, Any], *, timeout: float | None = None) -> None:
-        """Bounded blocking ``queue.put`` from the worker thread.
-
-        ``run_coroutine_threadsafe(...).result()`` without a timeout
-        deadlocks the worker if the consumer exits early (exception
-        in the dispatch loop, ws error, etc.). Bounded blocking
-        preserves backpressure for the normal case while leaving a
-        kill-switch when something downstream is wedged.
-
-        Coalescable decorative deltas bypass the blocking put: they are
-        high-frequency and individually disposable, so on a full queue we
-        drop the newest delta instead of stalling the producer 10s (which
-        used to cascade and lose *structural* events downstream).
-        """
+        """Bounded enqueue from the worker thread with fast-path for prose deltas."""
         event_kind = str(event.get("type") or "")
         if consumer_closed.is_set():
-            # Never let a provider that wakes up after the turn was already
-            # cancelled advance past ``yield tool_start`` into the real side
-            # effect. Decorative/prose/terminal events are simply abandoned;
-            # the turn already has an authoritative terminal snapshot.
             if event_kind == "tool_start":
                 raise _ToolStartAuditError(
                     "tool execution blocked because the interrupted turn already closed"
@@ -152,26 +164,24 @@ async def _drive_react(
         if _is_coalescable_delta(event):
             coalesce_future: Future[None] | None = None
             try:
-                # put_nowait is a plain method, so wrap it in a coroutine that
-                # swallows QueueFull: on a full queue the decorative delta is
-                # dropped rather than making the producer block 10s.
                 async def _coalesce() -> None:
                     with contextlib.suppress(asyncio.QueueFull):
                         queue.put_nowait(event)
 
-                coalesce_future = asyncio.run_coroutine_threadsafe(
-                    _coalesce(),
-                    loop,
-                )
+                coalesce_future = asyncio.run_coroutine_threadsafe(_coalesce(), loop)
                 coalesce_future.result(timeout=0.05)
             except (RuntimeError, TimeoutError):
                 if coalesce_future is not None:
                     coalesce_future.cancel()
-                # Loop closed or consumer wedged — drop the decorative delta.
                 _logger.debug(
                     "react bridge coalesced-delta drop (consumer slow) event=%s",
                     event.get("type") if isinstance(event, dict) else None,
                 )
+            return
+
+        if event_kind in _FAST_STREAMING_DELTA_TYPES and _try_enqueue_fast_delta(
+            loop, queue, event
+        ):
             return
 
         apply_receipt: Future[None] | None = None
@@ -352,14 +362,14 @@ async def _drive_react(
                     "error": payload.get("error"),
                 }
 
-                # Schedule notification on the event loop (emitter.notify is async)
-                import asyncio
-
-                asyncio.create_task(
+                # Schedule notification on the owning event loop (this callback
+                # runs inside a synchronous worker thread).
+                asyncio.run_coroutine_threadsafe(
                     emitter.notify(
                         ServerMethod.WORKFLOW_COMPLETED,
                         notification_payload,
-                    )
+                    ),
+                    loop,
                 )
             except Exception:  # noqa: BLE001 — notification is best-effort
                 pass
@@ -770,11 +780,7 @@ async def _drive_react(
         # subscribes to a parallel batch that already terminated (the loop
         # consumed its synthetic observation), so leaving them running would
         # only leak tasks idling until batch GC.
-        bridge_tasks: set[asyncio.Task] = getattr(runtime, "_orchestrator_bridge_tasks", set())
-        for task in list(bridge_tasks):
-            task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.gather(*bridge_tasks, return_exceptions=True)
+        await _cleanup_turn_bridge_tasks(runtime, turn.id)
 
     # Finalize anything still open. Wrapped in suppress so a torn-
     # down ws doesn't take the whole turn-completion path with it.

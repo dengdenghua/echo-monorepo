@@ -1,0 +1,34 @@
+[Unit]
+Description=Echo OS narrow privileged native-storage broker (RK3588)
+After=local-fs.target
+Before=echo-agent-rk3588.service
+ConditionPathExists=/opt/echo-agent/site-packages
+
+[Service]
+Type=simple
+User=root
+Group=echo
+RuntimeDirectory=echo-storage-broker
+RuntimeDirectoryMode=0750
+UMask=0007
+Environment=PYTHONPATH=/opt/echo-agent/site-packages
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=ECHO_NATIVE_OS=1
+Environment=ECHO_HW_PLATFORM=rk3588
+ExecStart=/usr/bin/python3 -m appliance.native_storage_broker --socket /run/echo-storage-broker/broker.sock --user echo --group echo
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=130s
+
+NoNewPrivileges=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

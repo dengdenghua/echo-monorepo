@@ -113,6 +113,10 @@ const BATCHED_METHODS = new Set([
   "item/commandExecution/outputDelta",
   "item/fileChange/hunkDelta",
 ]);
+const LEADING_FLUSH_METHODS = new Set([
+  "item/agentMessage/delta",
+  "item/reasoning/textDelta",
+]);
 
 export class RealtimeClient {
   private companionActivity = createCompanionActivityObserver();
@@ -132,6 +136,8 @@ export class RealtimeClient {
   // them together in a single animation frame to reduce React re-renders.
   private deltaBuffer: Notification[] = [];
   private deltaFlushPending = false;
+  private leadingFlushScheduled = false;
+  private lastBatchFlushAt = 0;
   // Heartbeat timer — cleared on close and reconnect.
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   // Timestamp of the last pong (or open). Used by the heartbeat tick to
@@ -219,6 +225,17 @@ export class RealtimeClient {
       // transport epoch. Replaying any of them after reconnect could start
       // duplicate work or deliver stale control messages.
       this.outbox.length = 0;
+      const authRejected =
+        ev.code === 4401 || ev.code === 4403 || ev.code === 1008;
+      if (authRejected) {
+        this.closed = true;
+        if (
+          typeof window !== "undefined" &&
+          window.sessionStorage?.getItem("echo_auth_token") !== "__account_free__"
+        ) {
+          window.dispatchEvent(new CustomEvent("echo:auth-expired"));
+        }
+      }
       if (!this.closed) {
         this.scheduleReconnect();
       }
@@ -382,6 +399,13 @@ export class RealtimeClient {
       this.pending.delete(env.id);
       this.clearPendingTimeout(handler);
       if (env.error) {
+        if (
+          env.error.code === -32001 &&
+          typeof window !== "undefined" &&
+          window.sessionStorage?.getItem("echo_auth_token") !== "__account_free__"
+        ) {
+          window.dispatchEvent(new CustomEvent("echo:auth-expired"));
+        }
         handler.reject(env.error);
       } else {
         handler.resolve(env.result);
@@ -428,7 +452,7 @@ export class RealtimeClient {
       }
       if (BATCHED_METHODS.has(env.method)) {
         this.deltaBuffer.push(env);
-        this.scheduleFlush();
+        this.scheduleFlush(LEADING_FLUSH_METHODS.has(env.method));
       } else {
         // Ordering invariant: a non-batched notification must never
         // overtake events still sitting in the delta buffer. Within the
@@ -460,19 +484,34 @@ export class RealtimeClient {
   // Hidden tab: rAF callbacks are suspended, so fall back to a
   // macrotask — otherwise the buffer grows unbounded and immediately-
   // dispatched methods reorder past the buffered item events.
-  private scheduleFlush(): void {
+  private scheduleFlush(isTextDelta = false): void {
+    if (typeof document !== "undefined" && document.hidden) {
+      if (this.deltaFlushPending) return;
+      this.deltaFlushPending = true;
+      setTimeout(() => this.flushDeltaBuffer(), 0);
+      return;
+    }
+    if (
+      isTextDelta &&
+      (this.lastBatchFlushAt === 0 ||
+        performance.now() - this.lastBatchFlushAt >= 16)
+    ) {
+      if (!this.leadingFlushScheduled) {
+        this.leadingFlushScheduled = true;
+        queueMicrotask(() => this.flushDeltaBuffer());
+      }
+      return;
+    }
     if (this.deltaFlushPending) return;
     this.deltaFlushPending = true;
-    if (typeof document !== "undefined" && document.hidden) {
-      setTimeout(() => this.flushDeltaBuffer(), 0);
-    } else {
-      requestAnimationFrame(() => this.flushDeltaBuffer());
-    }
+    requestAnimationFrame(() => this.flushDeltaBuffer());
   }
 
   private flushDeltaBuffer(): void {
     this.deltaFlushPending = false;
+    this.leadingFlushScheduled = false;
     if (this.deltaBuffer.length === 0) return;
+    this.lastBatchFlushAt = performance.now();
     const batch = coalesceDeltaNotifications(this.deltaBuffer.splice(0));
     if (this.opts.onNotificationBatch) {
       try {

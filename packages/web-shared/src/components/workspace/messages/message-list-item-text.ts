@@ -63,7 +63,8 @@ export function splitInlineThinkingDetails(content: string) {
  * none of them is guaranteed to pass through every stage unchanged, so we
  * can skip the entire chain. First-mark test is O(n) with zero allocation.
  */
-const PROTOCOL_FIRST_MARK_RE = /[<`TAFONS质量（({[]/;
+const PROTOCOL_FIRST_MARK_RE =
+  /<|```|\[|\(sub-agent|^\s*\{|(?:Thought|Action|Observation|Final Answer)\s*:|(?:resume\s+state|continuation\s+note|恢复状态|恢复摘要)\s*:|\b(?:token|secret|api[_-]?key|password|authorization)\s*[:=]|^\s*(?:fs_writer|fs_writen|fs_written|write_file|write_text_file|edit_file|edit_text_file|str_replace|apply_patch|todo_write|todo_update|exec_shell|shell_command|run_command|web_search|fetch_url|web_fetch|read_file|read_text_file|glob_files|find_files|grep_text|list_cwd|search_capabilities|query_skill|browser_open|browser_get_content|artifact|present_files)\s*(?:\n|\()/im;
 
 export function containsProtocolMarkers(content: string): boolean {
   return PROTOCOL_FIRST_MARK_RE.test(content);

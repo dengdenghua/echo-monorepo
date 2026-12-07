@@ -1,7 +1,6 @@
 import {
   apiGet,
   apiPost,
-  untypedApi,
   type ApiFailure,
 } from "@/core/api/request";
 import { looseBody } from "@/core/api/response";
@@ -351,32 +350,22 @@ export async function saveChannelCredentials(
   name: ChannelName,
   credentials: ChannelCredentials,
 ): Promise<{ message: string }> {
-  return untypedApi.post<{ message: string }>(
-    `/api/channels/credentials/${name}`,
-    {
-      reason:
-        "the snapshot declares no request body for " +
-        "POST /api/channels/credentials/{platform}",
-      body: credentials,
-      errorMessage: failed(`Failed to save credentials for ${name}`),
-    },
-  );
+  return (await apiPost("/api/channels/credentials/{platform}", {
+    path: { platform: name },
+    body: credentials,
+    errorMessage: failed(`Failed to save credentials for ${name}`),
+  })) as { message: string };
 }
 
 export async function assignChannelAgent(
   name: ChannelName,
   agentName: string,
 ): Promise<{ message: string }> {
-  return untypedApi.post<{ message: string }>(
-    `/api/channels/${name}/assistant`,
-    {
-      reason:
-        "the snapshot declares no request body for " +
-        "POST /api/channels/{channel_id}/assistant",
-      body: { agent_id: agentName },
-      errorMessage: failed(`Failed to assign agent for ${name}`),
-    },
-  );
+  return (await apiPost("/api/channels/{channel_id}/assistant", {
+    path: { channel_id: name },
+    body: { agent_id: agentName },
+    errorMessage: failed(`Failed to assign agent for ${name}`),
+  })) as { message: string };
 }
 
 export async function getWechatQRCode(): Promise<WechatQRResponse> {
@@ -397,16 +386,13 @@ export async function getWechatQRCode(): Promise<WechatQRResponse> {
 export async function pollWechatLoginStatus(
   sessionId: string,
 ): Promise<WechatQRResponse> {
-  const data = await untypedApi.post<{
-    confirmed?: boolean;
-    status?: WechatQRResponse["status"];
-  }>("/api/channels/wechat/qr/poll", {
-    reason:
-      "the snapshot declares no request body for " +
-      "POST /api/channels/wechat/qr/poll",
+  const data = (await apiPost("/api/channels/wechat/qr/poll", {
     body: { qrcode: sessionId },
     errorMessage: failed("Failed to poll WeChat status"),
-  });
+  })) as {
+    confirmed?: boolean;
+    status?: WechatQRResponse["status"];
+  };
   return {
     session_id: sessionId,
     qr_url: "",

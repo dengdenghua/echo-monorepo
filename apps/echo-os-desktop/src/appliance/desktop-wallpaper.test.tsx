@@ -5,6 +5,8 @@ import {
   DesktopWallpaperToneContext,
   DesktopWallpaperVariantContext,
   desktopWallpaperSources,
+  getWallpaperAdaptivePalette,
+  wallpaperAdaptiveCssVariables,
 } from "./desktop-wallpaper";
 import { MacDesktopWallpaperArtwork } from "./macos-shell";
 
@@ -84,5 +86,35 @@ describe("desktop wallpaper choices", () => {
       "src",
       "/echo/wallpaper-sunset-snow-2560.webp",
     );
+  });
+
+  it("computes adaptive accent tokens per wallpaper and crossfades on change", () => {
+    const aurora = getWallpaperAdaptivePalette("aurora", "graphite");
+    const sunset = getWallpaperAdaptivePalette("sunset", "snow");
+    expect(aurora.accent).not.toBe(sunset.accent);
+    expect(wallpaperAdaptiveCssVariables("orbit", "graphite")).toHaveProperty(
+      "--echo-wallpaper-accent",
+    );
+
+    const { container, rerender } = render(
+      <DesktopWallpaperToneContext.Provider value="graphite">
+        <DesktopWallpaperVariantContext.Provider value="orbit">
+          <MacDesktopWallpaperArtwork />
+        </DesktopWallpaperVariantContext.Provider>
+      </DesktopWallpaperToneContext.Provider>,
+    );
+    rerender(
+      <DesktopWallpaperToneContext.Provider value="graphite">
+        <DesktopWallpaperVariantContext.Provider value="aurora">
+          <MacDesktopWallpaperArtwork />
+        </DesktopWallpaperVariantContext.Provider>
+      </DesktopWallpaperToneContext.Provider>,
+    );
+    expect(
+      container.querySelector(".desktop-wallpaper-art-layer-prev"),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector(".desktop-wallpaper-art-crossfade-in img"),
+    ).toHaveAttribute("src", "/echo/wallpaper-aurora-2560.webp");
   });
 });

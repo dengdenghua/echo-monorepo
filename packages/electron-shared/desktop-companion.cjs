@@ -85,7 +85,8 @@ function createDesktopCompanion({app,BrowserWindow,ipcMain,screen,Menu,getMainWi
     const c=screen.getCursorScreenPoint(),b=win.getBounds(),x=c.x-b.x,y=c.y-b.y;
     const onBody=((x-105)/76)**2+((y-123)/89)**2<=1;
     const onBubble=x>=8&&x<=202&&y>=5&&y<=36;
-    const ignore=!(drag||onBody||onBubble);
+    const onQuickAction=x>=24&&x<=186&&y>=188&&y<=220;
+    const ignore=!(drag||onBody||onBubble||onQuickAction);
     if(ignore!==mouseIgnored){mouseIgnored=ignore;win.setIgnoreMouseEvents(ignore,{forward:true});if(!ignore)win.moveTop();}
   },50);
   hitTimer?.unref?.();
@@ -113,7 +114,11 @@ function createDesktopCompanion({app,BrowserWindow,ipcMain,screen,Menu,getMainWi
  function buildMenuTemplate(){
   const mw=getMainWindow?.();
   const targetOpener=typeof source.openCompanionTarget==="function"?(t)=>void source.openCompanionTarget(mw,devURL,t):(t)=>void openConversation(mw,devURL,t?.threadId||"");
-  const items=[{label:"和 "+brand+" 聊聊",click:()=>void openConversation(mw,devURL,state.threadId||"")}];
+  const items=[
+   {label:"和 "+brand+" 聊聊",click:()=>void openConversation(mw,devURL,state.threadId||"")},
+   {label:"打开任务与审批",click:()=>targetOpener({action:"open-task-space",taskId:state.taskId||""})},
+   {label:"打开超级中转站",click:()=>targetOpener({action:"superhub"})}
+  ];
   if((state.continuityApprovalCount||0)>0){
    items.push({label:`处理跨设备待确认 (${state.continuityApprovalCount})`,click:()=>targetOpener({route:state.continuityRoute||"devices"})});
   }
@@ -135,6 +140,20 @@ function createDesktopCompanion({app,BrowserWindow,ipcMain,screen,Menu,getMainWi
    return source.openCompanionTarget(mw,devURL,{route:state.continuityRoute||"devices"});
   }
   return openConversation(mw,devURL,state.threadId);
+ });
+ handle("companion:quick-action",(action)=>{
+  const mw=getMainWindow?.();
+  if(typeof source.openCompanionTarget==="function"){
+   return source.openCompanionTarget(mw,devURL,{action:action||"open-task-space",taskId:state.taskId||"",threadId:state.threadId||"",route:(state.continuityApprovalCount||0)>0&&!state.threadId?(state.continuityRoute||"devices"):""});
+  }
+  return openConversation(mw,devURL,state.threadId);
+ });
+ handle("companion:drop-payload",(payload)=>{
+  const mw=getMainWindow?.();
+  if(typeof source.forwardCompanionDrop==="function"){
+   return source.forwardCompanionDrop(mw,devURL,payload||{});
+  }
+  return false;
  });
  handle("companion:drag-start",point=>{
   stopDrag();const bounds=win.getBounds(),valid=point&&Number.isFinite(point.x)&&Number.isFinite(point.y)&&point.x>=bounds.x&&point.x<=bounds.x+bounds.width&&point.y>=bounds.y&&point.y<=bounds.y+bounds.height;

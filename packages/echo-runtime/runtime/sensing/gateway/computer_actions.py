@@ -23,7 +23,7 @@ from runtime.execution.suckers import computer_macos, computer_skills, computer_
 
 from .computer_router_state import _PENDING_TTL_SECONDS, ComputerRouterState
 
-_VALID_ACTIONS = {"click", "move", "type", "key", "wait"}
+_VALID_ACTIONS = {"click", "move", "scroll", "drag", "type", "key", "wait", "focus_window"}
 
 
 def _normalize_action(body: dict[str, Any]) -> dict[str, Any]:
@@ -51,6 +51,34 @@ def _normalize_action(body: dict[str, Any]) -> dict[str, Any]:
             if isinstance(value, (str, dict)):
                 normalized[key] = value
         return _with_automation_target(normalized, body)
+    if action == "scroll":
+        normalized_scroll: dict[str, Any] = {
+            "action": "scroll",
+            "clicks": int(body.get("clicks") or 0),
+            "direction": str(body.get("direction") or "vertical"),
+        }
+        if body.get("x") is not None and body.get("y") is not None:
+            normalized_scroll["x"] = int(body["x"])
+            normalized_scroll["y"] = int(body["y"])
+        return _with_automation_target(normalized_scroll, body)
+    if action == "drag":
+        return _with_automation_target(
+            {
+                "action": "drag",
+                "start_x": int(body.get("start_x", -1)),
+                "start_y": int(body.get("start_y", -1)),
+                "end_x": int(body.get("end_x", -1)),
+                "end_y": int(body.get("end_y", -1)),
+                "button": str(body.get("button") or "left"),
+                "duration": float(body.get("duration") or 0.3),
+            },
+            body,
+        )
+    if action == "focus_window":
+        query = str(body.get("query") or "").strip()
+        if not query:
+            raise HTTPException(400, "focus_window requires non-empty query")
+        return {"action": "focus_window", "query": query}
     if action == "type":
         return _with_automation_target(
             {
@@ -95,7 +123,7 @@ def _risk_for(action: dict[str, Any]) -> dict[str, str]:
             "level": "high",
             "reason": "will type text into the currently focused application",
         }
-    if kind in {"click", "key"}:
+    if kind in {"click", "key", "drag", "focus_window"}:
         return {
             "level": "medium",
             "reason": "can trigger UI actions in the active application",
@@ -106,14 +134,15 @@ def _risk_for(action: dict[str, Any]) -> dict[str, str]:
 def _execute(action: dict[str, Any]) -> dict[str, Any]:
     kind = action["action"]
     target = action.get("automation_target")
-    if kind != "wait" and isinstance(target, dict):
+    if kind not in {"wait", "focus_window"} and isinstance(target, dict):
         from runtime.execution.suckers import computer_macos
 
         if sys.platform == "win32" and not computer_macos.MACOS_NATIVE_AVAILABLE:
             from runtime.execution.suckers.computer_windows import activate_window_target
 
             activated = activate_window_target(
-                target, point=(int(action["x"]), int(action["y"])) if kind in {"click", "move"} else None,
+                target,
+                point=(int(action["x"]), int(action["y"])) if kind in {"click", "move"} else None,
             )
             if activated.get("error"):
                 return {**activated, "automation_target": target}
@@ -169,6 +198,24 @@ def _execute(action: dict[str, Any]) -> dict[str, Any]:
             y=int(action["y"]),
             duration=float(action.get("duration") or 0.2),
         )
+    if kind == "scroll":
+        return computer_skills._mouse_scroll(
+            clicks=int(action.get("clicks") or 0),
+            x=int(action["x"]) if action.get("x") is not None else None,
+            y=int(action["y"]) if action.get("y") is not None else None,
+            direction=str(action.get("direction") or "vertical"),
+        )
+    if kind == "drag":
+        return computer_skills._mouse_drag(
+            start_x=int(action.get("start_x", -1)),
+            start_y=int(action.get("start_y", -1)),
+            end_x=int(action.get("end_x", -1)),
+            end_y=int(action.get("end_y", -1)),
+            button=str(action.get("button") or "left"),
+            duration=float(action.get("duration") or 0.3),
+        )
+    if kind == "focus_window":
+        return computer_skills._focus_window(query=str(action.get("query") or ""))
     if kind == "type":
         return computer_skills._keyboard_type(
             text=str(action.get("text") or ""),
@@ -275,6 +322,12 @@ def _stable_action_payload(action: dict[str, Any]) -> dict[str, Any]:
         "action",
         "x",
         "y",
+        "start_x",
+        "start_y",
+        "end_x",
+        "end_y",
+        "direction",
+        "query",
         "button",
         "clicks",
         "duration",
@@ -535,6 +588,32 @@ def _plan_actions(goal: str) -> list[dict[str, Any]]:
         )
     elif semantic_actions := (_macos_actions_for_goal(goal) or _uia_actions_for_goal(goal)):
         actions.extend(semantic_actions)
+    elif coord_m := re.search(
+        r"(?:click|点击)\s*\(?\s*(\d{1,5})\s*[,，]\s*(\d{1,5})\s*\)?",
+        goal,
+        re.IGNORECASE,
+    ):
+        actions.append(
+            {
+                "action": "click",
+                "x": int(coord_m.group(1)),
+                "y": int(coord_m.group(2)),
+                "button": "left",
+                "clicks": 1,
+            }
+        )
+    elif any(word in text for word in ("scroll down", "向下滚动", "往下滚", "下滚")):
+        actions.append({"action": "scroll", "clicks": -360, "direction": "vertical"})
+    elif any(word in text for word in ("scroll up", "向上滚动", "往上滚", "上滚")):
+        actions.append({"action": "scroll", "clicks": 360, "direction": "vertical"})
+    elif focus_m := re.match(
+        r"^\s*(?:切换窗口|聚焦窗口|focus(?:\s+window)?)\s+(.+)$",
+        goal,
+        re.IGNORECASE,
+    ):
+        actions.append({"action": "focus_window", "query": focus_m.group(1).strip()})
+    elif type_m := re.match(r"^\s*(?:输入|键入|type)\s+(.+)$", goal, re.IGNORECASE):
+        actions.append({"action": "type", "text": type_m.group(1).strip(), "interval": 0.01})
     elif any(word in text for word in ("browser", "chrome", "edge", "浏览器", "网页")):
         actions.extend(
             [

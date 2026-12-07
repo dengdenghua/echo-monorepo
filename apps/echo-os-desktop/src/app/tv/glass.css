@@ -6,25 +6,140 @@
   --tv-glass-control-tint: #142235c4;
   --tv-glass-text: #f4f7fa;
   --tv-glass-edge: #ffffff3b;
-  --tv-glass-blur: blur(clamp(14px, 1.5vw, 28px)) saturate(120%);
+  --tv-glass-blur: blur(5px) saturate(142%) brightness(0.92);
   --tv-glass-reflection: linear-gradient(
     135deg,
-    #ffffff24,
-    #ffffff04 40%,
-    #ffffff0c 100%
+    #ffffff1c,
+    #ffffff03 42%,
+    #ffffff0a 100%
   );
   --tv-glass-shadow:
-    inset 0 1px 1px #ffffff52, inset 0 -1px 1px #0015251a, 0 12px 34px #061b2b2e;
+    inset 0 1px 1px #ffffff3d, inset 0 -1px 1px #0015251a, 0 12px 34px #061b2b2e;
   /* The broad Dock uses clear glass; small text controls retain their own tint. */
-  --tv-dock-tint: #e7f2ff38;
-  --tv-dock-blur: blur(clamp(12px, 1.15vw, 22px)) saturate(140%);
+  --tv-dock-tint: #e7f2ff2c;
+  --tv-dock-blur: blur(5px) saturate(142%) brightness(0.92);
   --tv-dock-reflection: linear-gradient(
     115deg,
-    #ffffff65,
-    #ffffff16 27%,
+    #ffffff4d,
+    #ffffff12 27%,
     transparent 58%,
-    #eff9ff32
+    #eff9ff24
   );
+  --tv-lg-spot-x: 0%;
+  --tv-lg-spot-y: 24%;
+  --tv-lg-bright: 0.80;
+  --tv-lg-sat: 134%;
+  --tv-lg-tint-alpha: 0.34;
+  --tv-lg-tint-light-alpha: 0.28;
+  --tv-lg-clear-bright: 0.88;
+  --tv-lg-clear-alpha: 0.24;
+  --tv-lg-edge-hi: 0.46;
+  --tv-lg-sheen-top: 0.038;
+  --tv-lg-rim-ambient: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(190, 232, 255, 0.20) 28%,
+    rgba(255, 255, 255, 0.06) 54%,
+    rgba(186, 224, 255, 0.16) 78%,
+    rgba(255, 255, 255, 0.40) 100%
+  );
+  --tv-lg-rim:
+    radial-gradient(
+      240px circle at var(--tv-lg-spot-x, 0%) var(--tv-lg-spot-y, 24%),
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(186, 232, 255, 0.54) 34%,
+      rgba(216, 198, 255, 0.20) 56%,
+      transparent 78%
+    ),
+    var(--tv-lg-rim-ambient);
+  /* Regular / Smoked Liquid Glass for text-bearing flush drawers & sheets */
+  --tv-lg-surface:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, var(--tv-lg-sheen-top, 0.038)) 0%,
+      rgba(255, 255, 255, 0.006) 26%,
+      rgba(6, 10, 18, 0.06) 100%
+    ),
+    rgba(8, 12, 20, var(--tv-lg-tint-alpha, 0.34));
+  --tv-lg-surface-light:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, var(--tv-lg-sheen-top, 0.034)) 0%,
+      rgba(255, 255, 255, 0.005) 24%,
+      rgba(6, 10, 18, 0.04) 100%
+    ),
+    rgba(8, 12, 20, var(--tv-lg-tint-light-alpha, 0.28));
+  /* Clear Liquid Glass for small floating chrome pills & HUDs */
+  --tv-lg-clear-surface:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.075),
+      rgba(255, 255, 255, 0.014) 48%,
+      rgba(6, 10, 18, 0.08)
+    ),
+    rgba(10, 15, 24, var(--tv-lg-clear-alpha, 0.24));
+  --tv-lg-card:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.055),
+      rgba(255, 255, 255, 0.018) 58%,
+      rgba(6, 10, 18, 0.10)
+    ),
+    rgba(6, 10, 18, 0.16);
+  --tv-lg-card-active:
+    linear-gradient(165deg, rgba(125, 211, 252, 0.26), rgba(56, 189, 248, 0.12));
+  --tv-lg-blur: blur(8px) saturate(var(--tv-lg-sat, 134%)) contrast(1.04)
+    brightness(var(--tv-lg-bright, 0.80));
+  --tv-lg-blur-right: var(--tv-lg-blur);
+  --tv-lg-blur-bottom: var(--tv-lg-blur);
+  --tv-lg-blur-bottom-wide: var(--tv-lg-blur);
+  --tv-lg-blur-left: var(--tv-lg-blur);
+  --tv-lg-clear-blur: blur(4.5px) saturate(148%) contrast(1.04)
+    brightness(var(--tv-lg-clear-bright, 0.88));
+  --tv-lg-blur-card: blur(6px) saturate(var(--tv-lg-sat, 134%))
+    brightness(var(--tv-lg-bright, 0.80));
+  --tv-lg-border: rgba(255, 255, 255, 0.13);
+  --tv-lg-card-border: rgba(255, 255, 255, 0.10);
+  --tv-lg-shadow-right:
+    inset 1px 0 0 rgba(255, 255, 255, var(--tv-lg-edge-hi, 0.46)),
+    inset 12px 0 22px -18px rgba(255, 255, 255, 0.14),
+    -20px 0 54px rgba(0, 0, 0, 0.40),
+    -3px 0 12px rgba(0, 0, 0, 0.22);
+  --tv-lg-shadow-bottom:
+    inset 0 1px 0 rgba(255, 255, 255, var(--tv-lg-edge-hi, 0.48)),
+    inset 0 12px 22px -18px rgba(255, 255, 255, 0.14),
+    0 -18px 50px rgba(0, 0, 0, 0.38),
+    0 -3px 12px rgba(0, 0, 0, 0.20);
+  --tv-lg-shadow-left:
+    inset -1px 0 0 rgba(255, 255, 255, var(--tv-lg-edge-hi, 0.46)),
+    inset -12px 0 22px -18px rgba(255, 255, 255, 0.14),
+    18px 0 46px rgba(0, 0, 0, 0.36);
+  --tv-lg-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, var(--tv-lg-edge-hi, 0.50)),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.14),
+    0 14px 38px rgba(0, 0, 0, 0.34),
+    0 2px 10px rgba(0, 0, 0, 0.18);
+  --tv-lg-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.62), 0 2px 10px rgba(0, 0, 0, 0.40);
+}
+@supports (backdrop-filter: url(#tv-lg-lens-right)) {
+  .echo-tv {
+    --tv-lg-blur: url(#tv-lg-lens-pill) blur(7.5px) saturate(var(--tv-lg-sat, 134%))
+      contrast(1.04) brightness(var(--tv-lg-bright, 0.80));
+    --tv-lg-blur-right: url(#tv-lg-lens-right) blur(7.5px)
+      saturate(var(--tv-lg-sat, 134%)) contrast(1.04)
+      brightness(var(--tv-lg-bright, 0.80));
+    --tv-lg-blur-bottom: url(#tv-lg-lens-bottom) blur(7.5px)
+      saturate(var(--tv-lg-sat, 134%)) contrast(1.04)
+      brightness(var(--tv-lg-bright, 0.80));
+    --tv-lg-blur-bottom-wide: url(#tv-lg-lens-bottom-wide) blur(7.5px)
+      saturate(var(--tv-lg-sat, 134%)) contrast(1.04)
+      brightness(var(--tv-lg-bright, 0.80));
+    --tv-lg-blur-left: url(#tv-lg-lens-left) blur(7.5px)
+      saturate(var(--tv-lg-sat, 134%)) contrast(1.04)
+      brightness(var(--tv-lg-bright, 0.80));
+    --tv-lg-clear-blur: url(#tv-lg-lens-pill) blur(4px) saturate(150%)
+      contrast(1.04) brightness(var(--tv-lg-clear-bright, 0.88));
+  }
 }
 .echo-tv[data-wallpaper="lake"] {
   --tv-glass-solid: #e3eef2;
@@ -151,54 +266,55 @@
   box-shadow: 0 0 0 5px #142c4566;
 }
 
-/* Floating Ambient Liquid Glass Echo Overlay (Apple TV / Siri style sheet over
-   live 4K scenery, overriding full-screen modal rules in atv.css). */
+/* Bottom-edge flush Liquid Glass Echo Sheet over live 4K scenery,
+   overriding full-screen modal rules in atv.css. */
 .tv-dialog-backdrop:has(.tv-conversation) {
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: clamp(16px, 3.6vh, 48px) clamp(16px, 4vw, 64px);
+  padding: 0;
   z-index: 50;
-  background: radial-gradient(
-    ellipse at 50% 100%,
-    rgba(6, 12, 24, 0.58),
-    rgba(6, 12, 24, 0.24)
-  );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: linear-gradient(to top, rgba(6, 12, 24, 0.22), transparent 55%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .tv-dialog-backdrop .tv-conversation {
+  --tv-lg-spot-x: 50%;
+  --tv-lg-spot-y: 0%;
   position: relative;
+  isolation: isolate;
   width: 100%;
-  max-width: min(52em, 88vw);
+  max-width: min(64em, 100vw);
   height: auto;
-  max-height: 88svh;
+  max-height: 76svh;
   margin: 0;
-  padding: clamp(20px, 3vh, 44px) clamp(22px, 3.2vw, 52px);
-  border-radius: 28px;
-  background: linear-gradient(
-    165deg,
-    rgba(22, 32, 48, 0.72),
-    rgba(10, 16, 28, 0.82)
-  );
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 32px 80px rgba(0, 0, 0, 0.55);
+  padding: clamp(18px, 2.2vh, 28px) var(--tv-safe-x)
+    max(18px, calc(var(--tv-safe-y) * 0.72));
+  border-radius: 28px 28px 0 0;
+  background: var(--tv-lg-surface);
+  backdrop-filter: var(--tv-lg-blur-bottom);
+  -webkit-backdrop-filter: var(--tv-lg-blur-bottom);
+  border: 1px solid var(--tv-lg-border);
+  border-bottom: 0;
+  box-shadow: var(--tv-lg-shadow-bottom);
+  text-shadow: var(--tv-lg-text-shadow);
   overflow-y: auto;
   overflow-x: hidden;
-  animation: tv-echo-sheet-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  scrollbar-width: none;
+  animation: tv-echo-sheet-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-/* Release containing-block filter while the full-viewport 10-foot keyboard is open. */
-.tv-dialog-backdrop .tv-conversation:has(.tv-keyboard-backdrop) {
+.tv-dialog-backdrop .tv-conversation::-webkit-scrollbar {
+  display: none;
+}
+/* Release containing-block filter while fullscreen confirmations or the 10-foot keyboard are open. */
+.tv-dialog-backdrop
+  .tv-conversation:has(.tv-keyboard-backdrop, .tv-confirm-backdrop) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 @keyframes tv-echo-sheet-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 0.85em, 0) scale(0.975);
+    transform: translate3d(0, 2em, 0);
   }
   to {
     opacity: 1;
@@ -461,10 +577,10 @@
   flex-direction: column;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(7, 13, 24, 0.56);
+  background: rgba(8, 16, 28, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 14px 34px rgba(0, 0, 0, 0.3);
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 12px 28px rgba(0, 0, 0, 0.24);
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease,
@@ -472,7 +588,7 @@
 }
 .tv-pod-shell:focus-within {
   border-color: rgba(165, 224, 255, 0.72);
-  background: rgba(8, 16, 30, 0.68);
+  background: rgba(8, 16, 28, 0.28);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 0 0 3px rgba(143, 211, 255, 0.18),
@@ -567,8 +683,8 @@
   gap: 0.22em;
   padding: 0.18em;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(8, 14, 24, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(8, 16, 28, 0.16);
 }
 .tv-engine-pills::-webkit-scrollbar {
   display: none;
@@ -851,10 +967,10 @@
   z-index: 2;
   padding: 0.36em 0.9em;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  background: rgba(18, 28, 44, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-clear-surface);
+  backdrop-filter: var(--tv-lg-clear-blur);
+  -webkit-backdrop-filter: var(--tv-lg-clear-blur);
   font-size: 0.72em;
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
@@ -862,8 +978,8 @@
 .tv-conversation .tv-transcript {
   height: min(42svh, 15.5em);
   border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(6, 12, 22, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 16, 28, 0.14);
 }
 .tv-ambience-veil {
   position: fixed;
@@ -908,8 +1024,9 @@
 }
 .tv-voice-hud {
   position: fixed;
+  isolation: isolate;
   left: 50%;
-  bottom: 3.6vh;
+  bottom: var(--tv-safe-y);
   transform: translateX(-50%);
   z-index: 90;
   display: inline-flex;
@@ -918,12 +1035,12 @@
   max-width: min(42em, 88vw);
   padding: 0.5em 1.05em;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(12, 18, 30, 0.86);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-clear-surface);
+  backdrop-filter: var(--tv-lg-clear-blur);
+  -webkit-backdrop-filter: var(--tv-lg-clear-blur);
   color: #f4f7ff;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--tv-lg-shadow);
   font-size: 0.78em;
 }
 .tv-voice-hud[data-tone="feedback"] {
@@ -963,7 +1080,7 @@
   padding: 0.6em 0.78em;
   border-radius: 16px;
   border: 1px solid rgba(143, 211, 255, 0.34);
-  background: rgba(10, 20, 34, 0.62);
+  background: rgba(10, 22, 38, 0.22);
 }
 .tv-pod-frame-thumb {
   width: 6.4em;
@@ -1086,51 +1203,99 @@
 }
 .tv-dialog-backdrop:has(.tv-remote-pair-modal) {
   z-index: 56;
-  align-items: center;
-  justify-content: center;
-  padding: clamp(16px, 3.6vh, 48px) clamp(16px, 4vw, 64px);
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 64%,
+    rgba(6, 10, 18, 0.14) 100%
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .tv-remote-pair-modal {
   position: relative;
-  width: min(760px, 92vw);
-  max-height: 86vh;
-  overflow: auto;
-  border-radius: 1.35em;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(16, 23, 36, 0.88);
-  backdrop-filter: blur(28px) saturate(1.25);
-  -webkit-backdrop-filter: blur(28px) saturate(1.25);
-  padding: 1.25em 1.4em;
-  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.52);
+  isolation: isolate;
+  width: clamp(390px, 36vw, 500px);
+  max-width: 100vw;
+  height: 100%;
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: 26px 0 0 26px;
+  border: 0;
+  border-left: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-surface);
+  backdrop-filter: var(--tv-lg-blur-right);
+  -webkit-backdrop-filter: var(--tv-lg-blur-right);
+  padding: var(--tv-safe-y) clamp(20px, 2.2vw, 34px) var(--tv-safe-y)
+    clamp(20px, 2vw, 28px);
+  box-shadow: var(--tv-lg-shadow-right);
+  text-shadow: var(--tv-lg-text-shadow);
   color: #f4f6fb;
+  display: flex;
+  flex-direction: column;
+  animation: tv-settings-drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.tv-remote-pair-modal .tv-panel-header {
+.tv-remote-pair-modal::-webkit-scrollbar {
+  display: none;
+}
+.tv-remote-pair-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85em;
+}
+.tv-remote-pair-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1em;
+  gap: 0.65em;
 }
-.tv-remote-pair-modal .tv-panel-header button {
+.echo-tv .tv-remote-pair-modal .tv-remote-pair-topbar button {
   position: static;
   display: inline-flex;
   align-items: center;
-  gap: 0.45em;
+  gap: 0.35em;
+  min-height: 2.15em;
+  padding: 0.34em 0.82em;
+  border-radius: 999px;
+  font-size: 0.78em;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
-.tv-remote-pair-modal .tv-panel-header h2 {
+.tv-remote-pair-titleblock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22em;
+}
+.tv-remote-pair-titleblock h2 {
   display: inline-flex;
   align-items: center;
   gap: 0.45em;
   margin: 0;
-  font-size: 1.08em;
+  font-size: 1.18em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tv-remote-pair-subtitle {
+  margin: 0;
+  font-size: 0.76em;
+  color: rgba(214, 224, 240, 0.82);
 }
 .tv-remote-pair-body {
   display: flex;
-  align-items: center;
-  gap: 1.5em;
-  margin-top: 1em;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1.15em;
+  margin-top: 1.05em;
 }
 .tv-remote-qr-plate {
   flex: none;
+  align-self: center;
   padding: 14px;
   border-radius: 16px;
   background: #ffffff;
@@ -1150,38 +1315,56 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 0.7em;
+  gap: 0.72em;
 }
 .tv-remote-pair-lead {
   margin: 0;
   color: #e2e8f0;
-  line-height: 1.48;
-  font-size: 0.92em;
+  line-height: 1.5;
+  font-size: 0.86em;
 }
 .tv-remote-url-box {
-  padding: 0.55em 0.8em;
-  border-radius: 0.6em;
-  background: rgba(8, 13, 24, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 0.56em 0.82em;
+  border-radius: 0.65em;
+  background: rgba(8, 16, 28, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .tv-remote-url-box code {
+  display: block;
+  width: 100%;
   font-size: 0.78em;
   color: #bae6fd;
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tv-remote-open-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45em;
-  padding: 0.55em 0.95em;
+  padding: 0.58em 1em;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.1);
   color: #f8fafc;
   text-decoration: none;
-  font-size: 0.86em;
+  font-size: 0.84em;
+  white-space: nowrap;
+}
+.tv-remote-pair-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.55em;
+  width: 100%;
+}
+.echo-tv .tv-remote-pair-actions > :is(a, button) {
+  width: 100%;
+  min-height: 2.55em;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 0.84em;
 }
 .tv-screensaver {
   position: fixed;
@@ -1221,8 +1404,8 @@
 }
 .tv-screensaver-footer {
   position: absolute;
-  inset-inline: 4.5vw;
-  bottom: 6vh;
+  inset-inline: var(--tv-safe-x);
+  bottom: var(--tv-safe-y);
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -1248,14 +1431,18 @@
   gap: 0.5em;
 }
 .tv-screensaver-pill {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 0.45em;
   padding: 0.4em 0.85em;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(18px);
+  background: var(--tv-lg-clear-surface);
+  border: 1px solid var(--tv-lg-border);
+  backdrop-filter: var(--tv-lg-clear-blur);
+  -webkit-backdrop-filter: var(--tv-lg-clear-blur);
+  box-shadow: var(--tv-lg-shadow);
   font-size: 0.86em;
 }
 .tv-screensaver-pill-accent {
@@ -1266,6 +1453,823 @@
   color: rgba(248, 250, 252, 0.62);
   font-size: 0.82em;
 }
+
+/* Live non-destructive TV picture & colour grading layers (never filter `.tv-settings`). */
+.tv-picture-tint-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 41;
+  pointer-events: none;
+  background: var(--tv-picture-tint, transparent);
+  transition: background 180ms ease;
+}
+.echo-tv::before,
+.echo-tv .tv-main,
+.echo-tv .tv-player video {
+  filter: var(--tv-picture-filter, none);
+  transition: filter 160ms ease;
+}
+
+/* Google TV / Projector-style flush right-edge Liquid Glass Settings drawer. */
+.tv-dialog-backdrop.tv-settings-backdrop,
+.tv-dialog-backdrop:has(.tv-settings) {
+  z-index: 55;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 66%,
+    rgba(6, 10, 18, 0.14) 100%
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.tv-dialog-backdrop .tv-settings {
+  position: relative;
+  isolation: isolate;
+  width: clamp(360px, 33vw, 480px);
+  max-width: 100vw;
+  height: 100%;
+  margin: 0;
+  padding: var(--tv-safe-y) clamp(18px, 2.2vw, 34px) var(--tv-safe-y)
+    clamp(18px, 1.8vw, 28px);
+  border-radius: 26px 0 0 26px;
+  border: 0;
+  border-left: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-surface-light);
+  backdrop-filter: var(--tv-lg-blur-right);
+  -webkit-backdrop-filter: var(--tv-lg-blur-right);
+  box-shadow: var(--tv-lg-shadow-right);
+  text-shadow: var(--tv-lg-text-shadow);
+  color-scheme: dark;
+  color: #f5f7fb;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: tv-settings-drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes tv-settings-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(2.2em, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.tv-dialog-backdrop .tv-settings:has(.tv-cinema-hub) {
+  width: clamp(500px, 46vw, 680px);
+}
+.tv-dialog-backdrop .tv-settings:has(.tv-confirm-backdrop, .tv-keyboard-backdrop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform: none;
+  animation: none;
+}
+.echo-tv[data-reduce-motion="true"] .tv-dialog-backdrop .tv-settings {
+  animation: none;
+}
+.tv-dialog-backdrop .tv-settings .tv-panel-header {
+  flex-shrink: 0;
+  margin-bottom: 0.45em;
+  flex-wrap: nowrap;
+  gap: 0.6em;
+}
+.tv-settings-status-pill {
+  margin-left: auto;
+  padding: 0.28em 0.78em;
+  border-radius: 999px;
+  border: 1px solid var(--tv-lg-card-border);
+  background: var(--tv-lg-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  color: rgba(241, 246, 255, 0.94);
+  font-size: clamp(12px, 0.7em, 16px);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 15em;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  gap: 0.62em;
+  padding-top: 0;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-intro {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.78em;
+  padding: 0.1em 0 0.72em;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-intro-copy {
+  min-width: 0;
+  flex: 1;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-intro h2 {
+  font-size: 1.28em;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: 0;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-intro p {
+  font-size: clamp(13px, 0.78em, 18px);
+  margin: 0.2em 0 0;
+  color: rgba(235, 241, 252, 0.82);
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-symbol {
+  width: 2.35em;
+  height: 2.35em;
+  border-radius: 0.68em;
+  flex-shrink: 0;
+}
+.echo-tv .tv-dialog-backdrop .tv-settings .tv-settings-symbol svg {
+  width: 58%;
+  height: 58%;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-overview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  gap: 0.62em;
+  padding: 0.2em 0.15em 0.75em 0.1em;
+  scrollbar-width: none;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-overview::-webkit-scrollbar {
+  display: none;
+}
+.tv-quick-picture {
+  display: grid;
+  gap: 0.55em;
+  padding: 0.75em 0.85em;
+  border-radius: 16px;
+  border: 1px solid var(--tv-lg-card-border);
+  background: var(--tv-lg-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  flex-shrink: 0;
+}
+.tv-quick-picture-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+.tv-quick-picture-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: clamp(13px, 0.78em, 19px);
+  font-weight: 600;
+  color: rgba(235, 241, 252, 0.94);
+}
+.echo-tv .tv-quick-link {
+  min-height: 2em;
+  padding: 0.25em 0.78em;
+  border-radius: 999px;
+  font-size: clamp(13px, 0.76em, 19px);
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.tv-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55em;
+  flex-shrink: 0;
+}
+.echo-tv .tv-dialog-backdrop .tv-settings .tv-quick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.25em;
+  min-height: 4.1em;
+  padding: 0.65em 0.85em;
+  border-radius: 14px;
+  border: 1px solid var(--tv-lg-card-border);
+  background: var(--tv-lg-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  text-align: left;
+}
+.echo-tv
+  .tv-dialog-backdrop
+  .tv-settings
+  .tv-quick-tile[aria-pressed="true"] {
+  border-color: rgba(143, 211, 255, 0.68);
+  background: var(--tv-lg-card-active);
+}
+.tv-quick-tile strong {
+  display: block;
+  font-size: clamp(14px, 0.84em, 19px);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.tv-quick-tile small {
+  display: block;
+  font-size: clamp(12px, 0.72em, 16px);
+  color: rgba(219, 234, 254, 0.84);
+  line-height: 1.3;
+}
+.tv-settings-group-label {
+  margin: 0.25em 0 0;
+  font-size: clamp(12px, 0.72em, 16px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(219, 228, 242, 0.78);
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-layout nav[aria-label="设置分类"] {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  padding: 0;
+  gap: 0.4em;
+}
+.tv-dialog-backdrop
+  .tv-settings
+  .tv-settings-layout
+  nav[aria-label="设置分类"]
+  button {
+  min-height: 2.65em;
+  padding: 0.58em 0.85em;
+  border-radius: 14px;
+  border: 1px solid var(--tv-lg-card-border);
+  background: var(--tv-lg-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  font-size: clamp(14px, 0.86em, 20px);
+  justify-content: flex-start;
+  text-align: left;
+}
+.tv-dialog-backdrop
+  .tv-settings
+  .tv-settings-layout
+  nav[aria-label="设置分类"]
+  button
+  span {
+  flex: 1;
+}
+.tv-dialog-backdrop
+  .tv-settings
+  .tv-settings-layout
+  nav[aria-label="设置分类"]
+  button
+  > svg:first-child {
+  opacity: 0.85;
+  width: 1.1em;
+}
+.tv-dialog-backdrop
+  .tv-settings
+  .tv-settings-layout
+  nav[aria-label="设置分类"]
+  button
+  > svg:last-child {
+  width: 0.85em;
+  opacity: 0.55;
+}
+.tv-settings-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65em 0.9em;
+  padding: 0.75em 0.25em 0.4em;
+  margin-top: 0.5em;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: clamp(12px, 0.7em, 15px);
+  color: rgba(226, 234, 246, 0.78);
+}
+.tv-settings-footer kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12em 0.48em;
+  margin-right: 0.28em;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(248, 251, 255, 0.94);
+  font-family: inherit;
+  font-size: 0.92em;
+  font-weight: 600;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-content {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 0.35em 0.2em 2.4em 0.15em;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 calc(100% - 2.4em),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 calc(100% - 2.4em),
+    transparent 100%
+  );
+}
+.tv-knowledge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55em 0.8em;
+  margin-bottom: 0.72em;
+  padding: 0.55em 0.82em;
+  border-radius: 14px;
+  border: 1px solid var(--tv-lg-card-border);
+  background: var(--tv-lg-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+.tv-knowledge-bar-status {
+  margin: 0;
+  font-size: clamp(13px, 0.78em, 17px);
+  font-weight: 500;
+  color: rgba(241, 246, 255, 0.94);
+}
+.tv-knowledge-bar .tv-actions {
+  margin: 0;
+  gap: 0.45em;
+}
+.echo-tv .tv-knowledge-bar .tv-actions button {
+  min-height: 2.1em;
+  padding: 0.3em 0.82em;
+  font-size: clamp(12px, 0.72em, 15px);
+  border-radius: 999px;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-content::-webkit-scrollbar {
+  display: none;
+}
+.tv-dialog-backdrop .tv-settings .tv-settings-content .tv-muted {
+  font-size: clamp(13px, 0.78em, 18px);
+  color: rgba(219, 228, 242, 0.82);
+}
+.tv-dialog-backdrop .tv-settings .tv-wallpaper-picker {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65em;
+}
+.tv-dialog-backdrop .tv-settings .tv-profile-grid {
+  grid-template-columns: repeat(auto-fit, minmax(6.6em, 1fr));
+}
+.tv-dialog-backdrop .tv-settings .tv-ha-inputs,
+.tv-dialog-backdrop .tv-settings .tv-plugin-grid {
+  grid-template-columns: 1fr;
+}
+
+/* Picture & colour grading card inside TV Settings */
+.tv-picture-card {
+  display: grid;
+  gap: 0.72em;
+  margin: 0.4em 0 1.25em;
+  padding: 0.85em 0.9em;
+  border-radius: 16px;
+  border: 1px solid var(--tv-lg-card-border);
+  background: var(--tv-lg-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+.tv-picture-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+.tv-picture-head h4 {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42em;
+}
+.echo-tv .tv-picture-reset {
+  min-height: 2em;
+  padding: 0.25em 0.72em;
+  border-radius: 999px;
+  font-size: clamp(13px, 0.76em, 19px);
+  background: rgba(255, 255, 255, 0.1);
+}
+.tv-picture-presets {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(6, 10, 18, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.tv-picture-presets::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 20px) / 4);
+  border-radius: 9px;
+  background: linear-gradient(
+    170deg,
+    rgba(165, 224, 255, 0.34),
+    rgba(56, 189, 248, 0.16)
+  );
+  border: 1px solid rgba(186, 230, 253, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 4px 12px rgba(0, 0, 0, 0.24);
+  transform: translateX(calc(var(--preset-index, 0) * (100% + 4px)));
+  transition:
+    transform 320ms cubic-bezier(0.22, 1.24, 0.36, 1),
+    opacity 180ms ease;
+  pointer-events: none;
+  z-index: 0;
+}
+.tv-picture-presets[data-active-index="-1"]::before {
+  opacity: 0;
+}
+.echo-tv[data-reduce-motion="true"] .tv-picture-presets::before {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-picture-presets::before {
+    transition: none;
+  }
+}
+.echo-tv .tv-picture-presets button {
+  position: relative;
+  z-index: 1;
+  min-height: 2.2em;
+  padding: 0.34em 0.45em;
+  border-radius: 9px;
+  font-size: clamp(12px, 0.72em, 17px);
+  white-space: nowrap;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.echo-tv .tv-picture-presets button[aria-pressed="true"] {
+  border-color: transparent;
+  background: transparent;
+  color: #ffffff;
+  font-weight: 600;
+}
+.tv-picture-sliders {
+  display: grid;
+  gap: 0.46em;
+}
+.tv-picture-slider-row {
+  display: grid;
+  gap: 0.3em;
+  padding: 0.36em 0.46em;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease;
+}
+.tv-picture-slider-row:focus-within {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(143, 211, 255, 0.62);
+}
+.tv-picture-slider-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  font-size: clamp(13px, 0.76em, 19px);
+}
+.tv-picture-slider-meta span {
+  color: rgba(241, 245, 255, 0.9);
+}
+.tv-picture-slider-meta output {
+  font-variant-numeric: tabular-nums;
+  color: rgba(186, 230, 253, 0.94);
+}
+.tv-picture-slider-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+}
+.echo-tv .tv-picture-step {
+  min-width: 1.9em;
+  min-height: 1.9em;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 0.68em;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+.tv-picture-slider-controls input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 0.38em;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(110, 211, 255, 0.94) 0%,
+    rgba(110, 211, 255, 0.94) var(--slider-pct, 50%),
+    rgba(255, 255, 255, 0.18) var(--slider-pct, 50%),
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  accent-color: #7dd3fc;
+  cursor: pointer;
+}
+.tv-picture-slider-controls input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 0.95em;
+  height: 0.95em;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 2px solid #38bdf8;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.tv-picture-slider-controls input[type="range"]:focus::-webkit-slider-thumb {
+  transform: scale(1.22);
+  border-color: #ffffff;
+  box-shadow:
+    0 0 0 4px rgba(125, 211, 252, 0.45),
+    0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* Google TV high-contrast D-Pad focus pill across all settings controls */
+.echo-tv
+  .tv-dialog-backdrop
+  .tv-settings
+  :is(
+    .tv-panel-header button,
+    .tv-settings-layout nav[aria-label="设置分类"] button,
+    .tv-quick-tile,
+    .tv-quick-link,
+    .tv-picture-presets button,
+    .tv-picture-reset,
+    .tv-picture-step,
+    .tv-settings-list button,
+    .tv-profile-grid button,
+    .tv-actions button
+  )[data-tv-focus]:focus {
+  background: #f5f7fb;
+  color: #111827;
+  text-shadow: none;
+  border-color: #ffffff;
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.92),
+    0 10px 24px rgba(0, 0, 0, 0.42);
+  transform: scale(1.03);
+}
+.echo-tv
+  .tv-dialog-backdrop
+  .tv-settings
+  :is(
+    .tv-panel-header button,
+    .tv-settings-layout nav[aria-label="设置分类"] button,
+    .tv-quick-tile,
+    .tv-quick-link,
+    .tv-picture-presets button,
+    .tv-picture-reset,
+    .tv-picture-step,
+    .tv-settings-list button,
+    .tv-profile-grid button,
+    .tv-actions button
+  )[data-tv-focus]:focus
+  :is(small, svg) {
+  color: #334155;
+  opacity: 1;
+}
+.echo-tv
+  .tv-dialog-backdrop
+  .tv-settings
+  :is(
+    .tv-quick-tile,
+    .tv-picture-presets button,
+    .tv-settings-list button,
+    .tv-profile-grid button,
+    .tv-actions button
+  )[aria-pressed="true"][data-tv-focus]:focus {
+  background: #f5f7fb;
+  color: #111827;
+  text-shadow: none;
+  box-shadow:
+    inset 0 0 0 2px #0284c7,
+    0 0 0 2px #ffffff,
+    0 10px 24px rgba(0, 0, 0, 0.42);
+}
+.echo-tv
+  .tv-dialog-backdrop
+  :is(.tv-conversation, .tv-remote-pair-modal, .tv-confirm, .tv-keyboard, .tv-organize-panel)
+  button[data-tv-focus]:focus {
+  text-shadow: none;
+}
+.tv-dialog-backdrop .tv-settings :is(.tv-scene-card, .tv-ha-setup-card) {
+  background: var(--tv-lg-card);
+  border-color: var(--tv-lg-card-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+.tv-dialog-backdrop
+  .tv-settings
+  :is(
+    .tv-scene-editor input,
+    .tv-parent-gate-input,
+    .tv-parent-pin-row input,
+    .tv-ha-inputs input
+  ) {
+  background: rgba(8, 16, 28, 0.22);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.tv-dialog-backdrop .tv-settings .tv-wallpaper-picker button[data-tv-focus]:focus {
+  text-shadow: none;
+}
+.echo-tv
+  .tv-dialog-backdrop
+  .tv-settings
+  .tv-wallpaper-picker
+  button[data-tv-focus]:focus {
+  transform: scale(1.04);
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 10px 24px rgba(0, 0, 0, 0.45);
+}
+.echo-tv[data-reduce-motion="true"]
+  .tv-dialog-backdrop
+  .tv-settings
+  [data-tv-focus]:focus {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .echo-tv .tv-dialog-backdrop .tv-settings [data-tv-focus]:focus {
+    transform: none;
+  }
+}
+
+/* Unified Bottom-Flush Liquid Glass confirmations, virtual keyboard & subpage containers */
+.echo-tv :is(.tv-confirm-backdrop, .tv-keyboard-backdrop) {
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  background: linear-gradient(to top, rgba(6, 10, 18, 0.24), transparent 58%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.echo-tv :is(.tv-confirm, .tv-keyboard) {
+  position: relative;
+  isolation: isolate;
+  background: var(--tv-lg-surface);
+  border: 1px solid var(--tv-lg-border);
+  border-bottom: 0;
+  box-shadow: var(--tv-lg-shadow-bottom);
+  text-shadow: var(--tv-lg-text-shadow);
+}
+.echo-tv .tv-keyboard {
+  --tv-lg-spot-x: 50%;
+  --tv-lg-spot-y: 0%;
+  width: 100%;
+  max-width: 100vw;
+  max-height: 58vh;
+  overflow-x: hidden;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 26px 26px 0 0;
+  backdrop-filter: var(--tv-lg-blur-bottom-wide);
+  -webkit-backdrop-filter: var(--tv-lg-blur-bottom-wide);
+  padding: 2vh var(--tv-safe-x) max(16px, calc(var(--tv-safe-y) * 0.72));
+}
+.echo-tv .tv-confirm {
+  --tv-lg-spot-x: 50%;
+  --tv-lg-spot-y: 0%;
+  width: min(44em, 100vw);
+  max-width: 100vw;
+  margin: 0;
+  overflow-x: hidden;
+  border-radius: 24px 24px 0 0;
+  backdrop-filter: var(--tv-lg-blur-bottom);
+  -webkit-backdrop-filter: var(--tv-lg-blur-bottom);
+  padding: 1.4em var(--tv-safe-x) max(1.4em, calc(var(--tv-safe-y) * 0.78));
+}
+.echo-tv .tv-keyboard button[data-tv-focus]:focus,
+.echo-tv .tv-confirm button[data-tv-focus]:focus {
+  text-shadow: none;
+}
+.echo-tv .tv-apps-page:not(.tv-store .tv-apps-page) {
+  position: relative;
+  isolation: isolate;
+  background: var(--tv-lg-surface-light);
+  backdrop-filter: var(--tv-lg-blur);
+  -webkit-backdrop-filter: var(--tv-lg-blur);
+  border: 1px solid var(--tv-lg-border);
+  box-shadow: var(--tv-lg-shadow);
+}
+.echo-tv
+  :is(
+    .tv-apps-page:not(.tv-store .tv-apps-page),
+    .tv-library,
+    .tv-store
+  ):has(
+    .tv-store-detail-backdrop,
+    .tv-confirm-backdrop,
+    .tv-keyboard-backdrop
+  ) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.echo-tv .tv-app-card,
+.echo-tv .tv-search-field input {
+  background: var(--tv-lg-card);
+  border: 1px solid var(--tv-lg-card-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+/* Prismatic Liquid Glass specular rim around curved optical surfaces */
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  :is(
+    .tv-dialog-backdrop .tv-settings,
+    .tv-remote-pair-modal,
+    .tv-organize-panel,
+    .tv-store-detail,
+    .tv-dialog-backdrop .tv-conversation,
+    .echo-tv .tv-confirm,
+    .echo-tv .tv-keyboard,
+    .tv-cinema-detail-dialog,
+    .tv-cinema-sidebar
+  ) {
+    border-color: transparent;
+  }
+  :is(
+    .tv-dialog-backdrop .tv-settings,
+    .tv-dialog-backdrop .tv-conversation,
+    .tv-remote-pair-modal,
+    .echo-tv .tv-confirm,
+    .echo-tv .tv-keyboard,
+    .tv-organize-panel,
+    .tv-store-detail,
+    .tv-cinema-detail-dialog,
+    .tv-store-hero,
+    .tv-handoff-strip,
+    .tv-ambient-whisper,
+    .tv-voice-hud,
+    .tv-screensaver-pill,
+    .tv-player-toast,
+    .tv-cinema-sidebar
+  )::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    padding: 1.25px;
+    border-radius: inherit;
+    background: var(--tv-lg-rim);
+    pointer-events: none;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  :is(
+    .tv-dialog-backdrop .tv-settings,
+    .tv-remote-pair-modal,
+    .tv-organize-panel
+  )::before {
+    inset: 0;
+    padding: 0 0 0 1.5px;
+  }
+  .tv-store-detail::before {
+    inset: 0;
+    padding: 1px 0 1px 1.25px;
+  }
+  :is(.tv-dialog-backdrop .tv-conversation, .echo-tv .tv-confirm)::before {
+    inset: 0;
+    padding: 1.35px 1.25px 0 1.25px;
+  }
+  :is(.echo-tv .tv-keyboard, .tv-cinema-detail-dialog)::before {
+    inset: 0;
+    padding: 1.5px 0 0 0;
+  }
+  .tv-cinema-sidebar::before {
+    inset: 0;
+    padding: 0 1.5px 0 0;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .echo-tv:is([data-wallpaper="beach"], [data-wallpaper="lake"])
     .tv-tone-computer
@@ -1288,8 +2292,25 @@
     background: #edf4f7;
     backdrop-filter: none;
   }
-  .tv-dialog-backdrop .tv-conversation {
+  .tv-dialog-backdrop .tv-conversation,
+  .tv-dialog-backdrop .tv-settings,
+  .tv-remote-pair-modal,
+  .tv-confirm,
+  .tv-keyboard,
+  .tv-organize-panel,
+  .tv-store-detail,
+  .tv-cinema-detail-dialog,
+  .tv-cinema-sidebar,
+  .tv-photo-gallery,
+  .tv-apps-page {
     background: #141c29;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .tv-quick-picture,
+  .tv-quick-tile,
+  .tv-settings-status-pill {
+    background: #1b2434;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -1302,8 +2323,26 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  .tv-picture-presets::before,
   .tv-launcher::after,
-  .tv-computer-screen::after {
+  .tv-computer-screen::after,
+  :is(
+    .tv-dialog-backdrop .tv-settings,
+    .tv-dialog-backdrop .tv-conversation,
+    .tv-remote-pair-modal,
+    .echo-tv .tv-confirm,
+    .echo-tv .tv-keyboard,
+    .tv-organize-panel,
+    .tv-store-detail,
+    .tv-cinema-detail-dialog,
+    .tv-store-hero,
+    .tv-handoff-strip,
+    .tv-ambient-whisper,
+    .tv-voice-hud,
+    .tv-screensaver-pill,
+    .tv-player-toast,
+    .tv-cinema-sidebar
+  )::before {
     display: none;
   }
 }
@@ -1332,6 +2371,19 @@
     backdrop-filter: none;
   }
   .tv-dialog-backdrop .tv-conversation,
+  .tv-dialog-backdrop .tv-settings,
+  .tv-remote-pair-modal,
+  .tv-confirm,
+  .tv-keyboard,
+  .tv-organize-panel,
+  .tv-store-detail,
+  .tv-cinema-detail-dialog,
+  .tv-cinema-sidebar,
+  .tv-photo-gallery,
+  .tv-apps-page,
+  .tv-quick-picture,
+  .tv-quick-tile,
+  .tv-settings-status-pill,
   .tv-pod-shell,
   .tv-pod-frame-preview,
   .tv-voice-hud,
@@ -1344,8 +2396,26 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  .tv-picture-presets::before,
   .tv-launcher::after,
-  .tv-computer-screen::after {
+  .tv-computer-screen::after,
+  :is(
+    .tv-dialog-backdrop .tv-settings,
+    .tv-dialog-backdrop .tv-conversation,
+    .tv-remote-pair-modal,
+    .echo-tv .tv-confirm,
+    .echo-tv .tv-keyboard,
+    .tv-organize-panel,
+    .tv-store-detail,
+    .tv-cinema-detail-dialog,
+    .tv-store-hero,
+    .tv-handoff-strip,
+    .tv-ambient-whisper,
+    .tv-voice-hud,
+    .tv-screensaver-pill,
+    .tv-player-toast,
+    .tv-cinema-sidebar
+  )::before {
     display: none;
   }
 }

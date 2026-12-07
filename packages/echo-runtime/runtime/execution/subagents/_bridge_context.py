@@ -30,6 +30,13 @@ _INHERITED_WORK_CONTEXT_KEYS: tuple[str, ...] = (
     "verification_policy",
     "default_skill_packs",
     "default_plugins",
+    "permission_mode",
+    "approval_policy",
+    "sandbox_mode",
+    "execution_environment",
+    "extra_workspaces",
+    "approvals_reviewer",
+    "approval_risk_policy",
     "_read_only_turn_enforced",
 )
 
@@ -72,6 +79,32 @@ def _inherit_parent_work_context(
                 # audit into develop (or otherwise change the selected task
                 # strategy) while spawning a worker.
                 merged[key] = metadata[key]
+
+    if session is not None:
+        exec_task = metadata.get("_execution_task") if isinstance(metadata, dict) else None
+        owner_actor_id = str(
+            (metadata.get("owner_actor_id") if isinstance(metadata, dict) else "")
+            or getattr(session, "actor", None)
+            or getattr(exec_task, "actor_id", None)
+            or ""
+        ).strip()
+        tenant_id = str(
+            (metadata.get("tenant_id") if isinstance(metadata, dict) else "")
+            or getattr(exec_task, "tenant_id", None)
+            or ""
+        ).strip()
+        parent_thread_id = str(
+            getattr(session, "thread_id", None)
+            or getattr(exec_task, "thread_id", None)
+            or ""
+        ).strip()
+        if owner_actor_id:
+            merged.setdefault("owner_actor_id", owner_actor_id)
+        if tenant_id:
+            merged.setdefault("tenant_id", tenant_id)
+        if parent_thread_id:
+            merged.setdefault("caller_thread_id", parent_thread_id)
+            merged.setdefault("thread_id", parent_thread_id)
 
     from runtime.execution.misc.skill_policy import is_enforced_read_only_context
 

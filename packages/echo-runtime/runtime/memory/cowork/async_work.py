@@ -645,6 +645,29 @@ class AsyncWorkStore:
             ).fetchall()
         return [self._row_to_task(row) for row in rows]
 
+    def working_older_than(
+        self,
+        *,
+        max_age_seconds: float,
+        min_attempts: int = 1,
+    ) -> list[AsyncTask]:
+        """Read expired working leases that will hit ``failed`` on recovery."""
+
+        try:
+            max_age_seconds = max(0.0, float(max_age_seconds))
+        except (TypeError, ValueError):
+            max_age_seconds = 900.0
+        cutoff = (datetime.now(UTC) - timedelta(seconds=max_age_seconds)).isoformat()
+        with self._lock, self._connect() as conn:
+            self._ensure_schema(conn)
+            rows = conn.execute(
+                "SELECT * FROM async_tasks WHERE status='working' "
+                "AND COALESCE(updated_at, created_at) <= ? "
+                "AND COALESCE(attempts, 0) >= ? ORDER BY created_at",
+                (cutoff, max(1, int(min_attempts))),
+            ).fetchall()
+        return [self._row_to_task(row) for row in rows]
+
     def get(self, task_id: str) -> AsyncTask | None:
         task_id = require_cowork_id(task_id, label="task_id")
         with self._lock, self._connect() as conn:

@@ -1,6 +1,6 @@
 import type { components } from "@/core/api/openapi-types";
 import { swallow } from "@/core/utils/log";
-import { basename, joinPath } from "@/lib/path-utils";
+import { basename, isAbsolutePath, joinPath } from "@/lib/path-utils";
 
 export type FsTreeEntry = components["schemas"]["FsTreeEntry"];
 const RECENT_WORKDIRS_KEY = "echo:recentWorkdirs";
@@ -96,7 +96,8 @@ export function avatarTile(path: string): {
 }
 
 export function browseEntryPath(base: string, entryPath: string): string {
-  return base ? joinPath(base, entryPath) : entryPath;
+  if (!base || isAbsolutePath(entryPath)) return entryPath;
+  return joinPath(base, entryPath);
 }
 
 export function entryDisplayName(entry: FsTreeEntry): string {

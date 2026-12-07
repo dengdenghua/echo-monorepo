@@ -9,6 +9,14 @@ import { renderWithProviders } from "@/test/harness";
 
 import IntelligencePage from "./page";
 
+vi.mock("@/components/workspace/automation/agent-automations-tab", () => ({
+  AgentAutomationsTab: () => <div>agent-automations-stub</div>,
+}));
+
+vi.mock("@/components/workspace/automation/agent-automation-dialog", () => ({
+  AgentAutomationDialog: () => null,
+}));
+
 vi.mock("@/components/workspace/automation/automation-configured-tab", () => ({
   AutomationConfiguredTab: () => <div>configured-stub</div>,
 }));
@@ -59,5 +67,10 @@ describe("IntelligencePage", () => {
     // Both the host header and the panel's own title carry the name, which
     // ships localized as "运行诊断".
     expect(screen.getAllByText("运行诊断").length).toBeGreaterThan(0);
+
+    // Computer Use, Swarm, and Subagent consoles belong to chat/workbench & Agents hub, not IntelligencePage.
+    expect(screen.queryByRole("tab", { name: "电脑操控" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Swarm 蜂群" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Subagent 子代理" })).toBeNull();
   });
 });

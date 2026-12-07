@@ -76,3 +76,37 @@ it("keeps legacy filename deletion callers working", async () => {
   await deleteUploadedFile("thread-1", "old.txt");
   expect(String(fetchSpy.mock.calls[0]?.[0])).toContain("/uploads/old.txt");
 });
+
+it("sends credentials and X-CSRF-Token on uploadFilesWithProgress", async () => {
+  const prevCookie = document.cookie;
+  document.cookie = "csrf_token=tok_upload_123; path=/";
+  const headers: Record<string, string> = {};
+  let withCredentials = false;
+  class CapturingXHR {
+    timeout = 0;
+    withCredentials = false;
+    status = 200;
+    responseText = JSON.stringify({ success: true, files: [] });
+    upload: { onprogress?: (e: ProgressEvent) => void } = {};
+    onload?: () => void;
+    open() {}
+    setRequestHeader(name: string, value: string) {
+      headers[name] = value;
+    }
+    send() {
+      withCredentials = this.withCredentials;
+      this.onload?.();
+    }
+  }
+  vi.stubGlobal("XMLHttpRequest", CapturingXHR);
+  try {
+    await uploadFilesWithProgress("thread-a", [new File(["x"], "note.txt")]);
+    expect(withCredentials).toBe(true);
+    expect(headers["X-CSRF-Token"]).toBe("tok_upload_123");
+  } finally {
+    document.cookie = "csrf_token=; max-age=0; path=/";
+    if (prevCookie && !prevCookie.includes("csrf_token=")) {
+      document.cookie = prevCookie;
+    }
+  }
+});

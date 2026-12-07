@@ -196,10 +196,20 @@ class _RealtimeGatewaySessionMixin:
                         payload_bytes,
                         self._max_inbound_msg_bytes,
                     )
-                    await conn.notify("error", {
-                        "error": {"code": -32600, "message": "消息超过传输大小限制，请改用文件附件或拆分发送。", "data": {"kind": "inbound_frame_too_large", "limitBytes": self._max_inbound_msg_bytes}},
-                        "willRetry": False,
-                    })
+                    await conn.notify(
+                        "error",
+                        {
+                            "error": {
+                                "code": -32600,
+                                "message": "消息超过传输大小限制，请改用文件附件或拆分发送。",
+                                "data": {
+                                    "kind": "inbound_frame_too_large",
+                                    "limitBytes": self._max_inbound_msg_bytes,
+                                },
+                            },
+                            "willRetry": False,
+                        },
+                    )
                     continue
                 if _inbound_limiter is not None and not _inbound_limiter.allow(
                     actor_id or "<anon>"

@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { getBackendBaseURL } from "@/core/config";
+import { apiPost } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 
 export interface AutomationTemplate {
@@ -43,21 +43,6 @@ interface AutomationCreateDialogProps {
   onOpenChange: (open: boolean) => void;
   presetTemplate?: AutomationTemplate | null;
   onCreated?: () => void;
-}
-
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getBackendBaseURL()}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Request failed: ${res.status}`);
-  }
-  return (await res.json()) as T;
 }
 
 export function AutomationCreateDialog({
@@ -148,9 +133,10 @@ export function AutomationCreateDialog({
         body.instructions = instructions.trim();
       }
 
-      await apiFetch("/api/intelligence/subscriptions", {
-        method: "POST",
-        body: JSON.stringify(body),
+      await apiPost("/api/intelligence/subscriptions", {
+        credentials: "include",
+        body,
+        errorMessage: (f) => `Request failed: ${f.status}`,
       });
 
       toast.success(t.intelligence.createTaskSuccess);

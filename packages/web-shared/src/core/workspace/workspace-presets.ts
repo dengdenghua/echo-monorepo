@@ -43,15 +43,24 @@ export type PersonaThemeId =
 
 export type PersonaWorkbenchTab =
   | "agent"
+  | "artifacts"
+  | "diff"
   | "terminal"
-  | "browser"
-  | "workspace";
+  | "browser";
+
 
 const BASE_PRESET: WorkspacePreset = {
   id: "general",
   direction: "通用协作",
   themeId: "eve",
-  defaultHiddenModuleIds: [],
+  defaultHiddenModuleIds: [
+    "design",
+    "narrative",
+    "library.apps",
+    "library.images",
+    "library.videos",
+    "library.computer",
+  ],
   defaultWorkbenchTab: "agent",
   workbenchLabel: "协作工作台",
   workbenchSummary: "围绕当前对话组织任务、材料与交付。",
@@ -99,7 +108,8 @@ export const PERSONA_WORKSPACE_PRESETS: Readonly<
     id: "growth-creative",
     direction: "增长与品牌内容",
     themeId: "luna",
-    defaultWorkbenchTab: "workspace",
+    defaultVisibleModuleIds: ["design", "narrative"],
+    defaultWorkbenchTab: "agent",
     workbenchLabel: "增长工作台",
     workbenchSummary: "从洞察、内容到投放复盘组织增长任务。",
     workbenchLanes: ["洞察", "内容", "复盘"],
@@ -114,7 +124,7 @@ export const PERSONA_WORKSPACE_PRESETS: Readonly<
     id: "ecommerce-operations",
     direction: "电商与供应链",
     themeId: "shion",
-    defaultWorkbenchTab: "workspace",
+    defaultWorkbenchTab: "agent",
     workbenchLabel: "电商运营台",
     workbenchSummary: "围绕商品、渠道和履约组织电商经营工作。",
     workbenchLanes: ["商品", "渠道", "履约"],
@@ -129,8 +139,7 @@ export const PERSONA_WORKSPACE_PRESETS: Readonly<
     id: "market-trading",
     direction: "交易与市场研究",
     themeId: "noah",
-    defaultHiddenModuleIds: [],
-    defaultWorkbenchTab: "workspace",
+    defaultWorkbenchTab: "agent",
     workbenchLabel: "交易研究台",
     workbenchSummary: "围绕市场研究、标的跟踪和研究报告组织任务。",
     workbenchLanes: ["研究", "跟踪", "报告"],
@@ -145,7 +154,13 @@ export const PERSONA_WORKSPACE_PRESETS: Readonly<
     id: "media-production",
     direction: "AI 影视与创意制作",
     themeId: "zero",
-    defaultWorkbenchTab: "workspace",
+    defaultVisibleModuleIds: [
+      "design",
+      "narrative",
+      "library.images",
+      "library.videos",
+    ],
+    defaultWorkbenchTab: "agent",
     workbenchLabel: "AI 影视工作台",
     workbenchSummary: "按素材、制作和交付组织 AI 影视生产流程。",
     workbenchLanes: ["素材", "制作", "交付"],

@@ -23,6 +23,7 @@ that persistent team rooms have onto our one-shot fan-out.
 from __future__ import annotations
 
 import concurrent.futures as _cf
+import contextvars as _ctxvars
 import logging
 import re
 from collections.abc import Callable
@@ -326,19 +327,50 @@ def _pattern_role_instruction(pattern_role: str | None) -> str:
     return f"本轮职责：{pattern_role_label(role)}。{instructions.get(role, '')}\n"
 
 
+_ORTHOGONAL_ANGLES: tuple[tuple[str, str], ...] = (
+    ("核心结论与量化指标", "聚焦最关键的决策结论、硬指标对比和可执行标准，避免泛泛科普。"),
+    ("底层技术与实现原理", "聚焦架构、物理/技术机制、边界条件或核心参数差异，少谈情绪化体验。"),
+    ("真实场景与体验取舍", "聚焦具体使用环境、日常痛点、实际观感与性价比取舍，给出场景化判断。"),
+    (
+        "风险边界与避坑反例",
+        "优先指出常见误区、隐藏代价、失效条件和容易踩坑的宣传话术，不附和他人。",
+    ),
+)
+
+
+def _member_angle_instruction(
+    index: int,
+    total_members: int,
+    member: dict[str, Any],
+    pattern_id: str,
+) -> str:
+    if total_members < 2 or pattern_id not in {"", "parallel_roundtable", "brainstorm"}:
+        return ""
+    title, guide = _ORTHOGONAL_ANGLES[index % len(_ORTHOGONAL_ANGLES)]
+    desc = str(member.get("description") or "").strip()[:120]
+    specialty = f"（结合你的专长：{desc}）" if desc else ""
+    return (
+        f"本轮专属视角：{title}{specialty}。{guide}"
+        "请只提供你的独特增量信息，禁止复述其他成员大概率会提到的通用常识。\n"
+    )
+
+
 def build_fanout_prompt(
     message: str,
     speaker: str,
     roster: list[str],
     *,
     pattern_role: str | None = None,
+    member_angle: str | None = None,
 ) -> str:
     """The per-member instruction: answer the actual question in persona."""
     names = "、".join(roster) if roster else "(只有你)"
+    angle_block = str(member_angle or "")
     return (
         f"你在一个团队群聊里,群成员有:{names}。\n"
         f"群里有人（{speaker or '老板'}）说:「{message}」\n\n"
         f"{_pattern_role_instruction(pattern_role)}"
+        f"{angle_block}"
         f"请用你自己的人设、第一人称,像在微信群里冒泡那样自然地接一句切题的话"
         f"(1-3 句即可):围绕这句话本身给出你的观点、信息或能直接帮上的具体动作。\n"
         f"硬性要求:\n"
@@ -394,6 +426,48 @@ def build_debate_prompt(
         f"2) 如果你认同某人，可以点名支持并补一句你的角度；\n"
         f"3) 不要复述别人已经说过的话，不要长篇大论。"
     )
+
+
+def _drain_round_futures(
+    pool: _cf.ThreadPoolExecutor,
+    futures: dict[_cf.Future[dict[str, Any]], tuple[int, dict[str, Any]]],
+    *,
+    cancelled: Callable[[], bool],
+    cancelled_reply: Callable[[int, dict[str, Any]], dict[str, Any]],
+    emit: Callable[[dict[str, Any]], None],
+) -> list[dict[str, Any]]:
+    import time
+
+    results: list[dict[str, Any]] = []
+    pending = set(futures)
+    stopped = False
+    last_cancel_check = 0.0
+    try:
+        while pending:
+            now = time.monotonic()
+            if now - last_cancel_check >= 0.25:
+                last_cancel_check = now
+                if cancelled():
+                    stopped = True
+                    for future in pending:
+                        future.cancel()
+                    cancelled_rows = [cancelled_reply(*futures[future]) for future in pending]
+                    results.extend(cancelled_rows)
+                    for reply in cancelled_rows:
+                        emit(reply)
+                    break
+            done, pending = _cf.wait(
+                pending,
+                timeout=0.1,
+                return_when=_cf.FIRST_COMPLETED,
+            )
+            for future in done:
+                reply = future.result()
+                results.append(reply)
+                emit(reply)
+    finally:
+        pool.shutdown(wait=not stopped, cancel_futures=stopped)
+    return results
 
 
 def run_group_fanout(
@@ -505,11 +579,9 @@ def run_group_fanout(
             display = str(member.get("display_name") or agent_id)
             pattern_role = pattern_member_role(pattern_id, index)
             if round_no == 1:
+                angle = _member_angle_instruction(index, len(clean), member, pattern_id)
                 prompt = build_fanout_prompt(
-                    msg,
-                    speaker,
-                    roster,
-                    pattern_role=pattern_role,
+                    msg, speaker, roster, pattern_role=pattern_role, member_angle=angle
                 )
             else:
                 prompt = build_debate_prompt(
@@ -695,7 +767,6 @@ def run_group_fanout(
             except Exception as exc:  # noqa: BLE001 - observability must not fail work
                 _LOG.warning("group fanout reply collector failed: %s", exc, exc_info=True)
 
-        results: list[dict[str, Any]] = []
         if _cancelled():
             results = [_cancelled_reply(index, member) for index, member in enumerate(clean)]
             for reply in results:
@@ -703,37 +774,15 @@ def run_group_fanout(
             return results
 
         pool = _cf.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="group-fanout")
-        futures = {
-            pool.submit(_one, index, member): (index, member) for index, member in enumerate(clean)
-        }
-        pending = set(futures)
-        stopped = False
-        try:
-            while pending:
-                if _cancelled():
-                    stopped = True
-                    for future in pending:
-                        future.cancel()
-                    # Treat every not-yet-collected lane as cancelled even if
-                    # its provider thread is still unwinding. Late values are
-                    # deliberately ignored and never reach ``on_reply``.
-                    cancelled_rows = [_cancelled_reply(*futures[future]) for future in pending]
-                    results.extend(cancelled_rows)
-                    for reply in cancelled_rows:
-                        _emit(reply)
-                    break
-                done, pending = _cf.wait(
-                    pending,
-                    timeout=0.05,
-                    return_when=_cf.FIRST_COMPLETED,
-                )
-                for future in done:
-                    reply = future.result()
-                    results.append(reply)
-                    _emit(reply)
-        finally:
-            pool.shutdown(wait=not stopped, cancel_futures=stopped)
-
+        run_ctx = _ctxvars.copy_context
+        futures = {pool.submit(run_ctx().run, _one, i, m): (i, m) for i, m in enumerate(clean)}
+        results = _drain_round_futures(
+            pool,
+            futures,
+            cancelled=_cancelled,
+            cancelled_reply=_cancelled_reply,
+            emit=_emit,
+        )
         order = {str(m.get("name") or m.get("agent_id")): i for i, m in enumerate(clean)}
         results.sort(key=lambda r: order.get(r["agent_id"], len(order)))
         return results

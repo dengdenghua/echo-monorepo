@@ -36,13 +36,6 @@ import { useAuth } from "@/providers/AuthProvider";
 
 import { resolvePricingAccountLabel } from "./settings-resilience";
 
-/** The /api/account/* subscription and profile records exist only in the
- * no-sign-in compatibility layer; signed-in plans come from the ECHO account
- * service below, so asking for them there only produces 404s. */
-function useLocalAccountRecords(): boolean {
-  return useAuth().authStatus?.enabled === false;
-}
-
 export default function SubscriptionSettingsPage() {
   const { t } = useI18n();
   const {
@@ -50,7 +43,7 @@ export default function SubscriptionSettingsPage() {
     isLoading: subscriptionLoading,
     isError: subscriptionError,
     refetch: refetchSubscription,
-  } = useSubscription({ enabled: useLocalAccountRecords() });
+  } = useSubscription({ enabled: false });
   const cancelSubscription = useCancelSubscription();
   const [cancelOpen, setCancelOpen] = useState(false);
 
@@ -247,7 +240,7 @@ function OfficialPricingSection() {
   const linked = Boolean(link.data);
   const goodsQuery = useOctGoods(linked);
   const createOrder = useCreateOrder();
-  const { data: profile } = useProfile({ enabled: useLocalAccountRecords() });
+  const { data: profile } = useProfile({ enabled: false });
   const accountLabel = resolvePricingAccountLabel({
     profileName: profile?.display_name || profile?.username,
     userName: user?.username,

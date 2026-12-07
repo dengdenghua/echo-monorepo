@@ -9,6 +9,8 @@ import {
   SEMANTIC_ICON_RULES,
 } from "./echo-entity-icon-spec.generated";
 import type { EchoGlassIconId, EchoGlassTone } from "./echo-glass-icons";
+import { RichEntityGlyph } from "./rich-entity-icon";
+import { resolveRichEntityIcon } from "./rich-entity-icon-catalog";
 
 export { ECHO_GLASS_TONE_PALETTES };
 
@@ -32,6 +34,7 @@ export interface EchoEntityIconInput {
   id?: string | null;
   name?: string | null;
   category?: string | null;
+  description?: string | null;
   tags?: readonly string[] | null;
   kind?: EchoEntityKind | string | null;
   iconKey?: string | null;
@@ -64,8 +67,9 @@ export function resolveEchoEntityIcon({
 }: EchoEntityIconInput): EchoEntityIconSpec {
   for (const candidate of [iconKey, id]) {
     const key = candidate?.trim().toLowerCase();
-    if (key && EXACT_ENTITY_ICONS[key]) {
-      return EXACT_ENTITY_ICONS[key]!;
+    const exact = key ? EXACT_ENTITY_ICONS[key] : undefined;
+    if (exact) {
+      return exact;
     }
   }
 
@@ -101,6 +105,7 @@ export type EchoEntityIconSize = keyof typeof SIZE_CLASSES;
 export interface EchoEntityIconProps extends EchoEntityIconInput {
   iconUrl?: string | null;
   brandSlot?: ReactNode;
+  appearance?: "glass" | "rich";
   size?: EchoEntityIconSize;
   className?: string;
   imgTestId?: string;
@@ -110,11 +115,13 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
   id,
   name,
   category,
+  description,
   tags,
   kind,
   iconKey,
   iconUrl,
   brandSlot,
+  appearance = "glass",
   size = "md",
   className,
   imgTestId,
@@ -136,6 +143,18 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
 
   const showImage = !brandSlot && Boolean(iconUrl) && !imgFailed;
   const showFrostedPlate = Boolean(brandSlot) || showImage;
+  const showRich = !brandSlot && !showImage && appearance === "rich";
+  const rich = showRich
+    ? resolveRichEntityIcon({
+        id,
+        name,
+        category,
+        description,
+        tags,
+        kind,
+        iconKey,
+      })
+    : null;
 
   return (
     <span
@@ -143,8 +162,10 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
       data-slot="echo-entity-icon"
       data-echo-glass-icon={resolved.icon}
       data-echo-tone={resolved.tone}
+      data-rich-glyph={rich?.glyph}
+      data-rich-palette={rich?.palette}
       className={cn(
-        "relative inline-grid shrink-0 place-items-center overflow-hidden rounded-[22.5%] select-none",
+        "relative isolate inline-grid shrink-0 place-items-center overflow-hidden rounded-[22.5%] select-none",
         "shadow-[0_1px_2px_rgba(0,0,0,0.14),0_4px_10px_-3px_rgba(0,0,0,0.22)]",
         SIZE_CLASSES[size],
         showFrostedPlate &&
@@ -156,7 +177,7 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
         <span className="pointer-events-none absolute inset-x-[12%] top-0 h-[1px] bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/35" />
       )}
       {brandSlot ? (
-        <span className="relative z-10 grid size-full place-items-center p-[14%]">
+        <span className="relative z-[1] grid size-full place-items-center p-[14%]">
           {brandSlot}
         </span>
       ) : showImage ? (
@@ -164,13 +185,16 @@ export const EchoEntityIcon = memo(function EchoEntityIcon({
           src={iconUrl ?? undefined}
           alt=""
           data-testid={imgTestId}
-          className="relative z-10 size-full object-contain p-[14%]"
+          className="relative z-[1] size-full object-contain p-[14%]"
           loading="lazy"
           onError={() => setImgFailed(true)}
         />
+      ) : rich ? (
+        <RichEntityGlyph glyph={rich.glyph} palette={rich.palette} />
       ) : (
         <EchoAppIcon
           icon={resolved.icon}
+          tone={resolved.tone}
           variant="square"
           className="block size-full"
         />

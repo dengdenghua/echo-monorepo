@@ -1,0 +1,456 @@
+"""_drive_swarm_mesh — auto-selecting swarm driver (mesh vs team) + fallback."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from runtime.platform.models import BudgetSpec, SkillId, TaskGraph, TaskNode
+from runtime.platform.models.pipeline import WorkflowEdge
+from runtime.sensing.gateway import realtime_team_stream as mod
+
+
+class _Emitter:
+    def __init__(self) -> None:
+        self.calls: list = []
+
+    async def notify(self, method, params):
+        self.calls.append((method, params))
+
+
+class _Log:
+    def item_started(self, *a):
+        pass
+
+    def item_completed(self, *a):
+        pass
+
+
+def _graph(nodes, edges):
+    return TaskGraph(
+        nodes=[TaskNode(node_id=n, skill_ref=SkillId("x"), args_template={}) for n in nodes],
+        edges=[WorkflowEdge(from_node=a, to_node=b) for a, b in edges],
+        budget=BudgetSpec(tokens=1, usd=0.1),
+        task_type="mixed",
+    )
+
+
+def _to_thread_seq(*returns):
+    """Fake asyncio.to_thread: yield each value for successive calls; an
+    Exception value is raised."""
+    state = {"i": 0}
+
+    async def fake(fn, *a):
+        i = min(state["i"], len(returns) - 1)
+        state["i"] += 1
+        val = returns[i]
+        if isinstance(val, Exception):
+            raise val
+        return val
+
+    return fake
+
+
+# ── _graph_favors_mesh: the auto-select decision ─────────────────
+
+
+def test_graph_favors_mesh_decision() -> None:
+    assert mod._graph_favors_mesh(_graph(["a", "b"], [])) is False  # too small
+    assert mod._graph_favors_mesh(_graph(["a", "b", "c"], [])) is True  # 3 parallel
+    assert (
+        mod._graph_favors_mesh(  # 3-node chain
+            _graph(["a", "b", "c"], [("a", "b"), ("b", "c")])
+        )
+        is False
+    )
+
+
+def test_result_rendering_preserves_values_and_bounds_untrusted_output():
+    from runtime.sensing.gateway._realtime_team_stream_mesh import _render_mesh_outputs
+
+    graph = _graph(["n0", "n1"], [])
+    arms = [
+        SimpleNamespace(
+            outputs={"n0": {"content": "```\n<script>do_not_execute()</script>"}, "n1": False}
+        )
+    ]
+    rendered = _render_mesh_outputs(graph, arms)
+    assert "n0 · x" in rendered
+    assert '    "content":' in rendered
+    assert "    false" in rendered
+    huge = [SimpleNamespace(outputs={"n0": "X" * 20000, "n1": "omitted"})]
+    clipped = _render_mesh_outputs(graph, huge, limit=200)
+    assert "Output truncated." in clipped
+    assert "omitted" not in clipped
+    assert len(clipped) <= 220
+
+
+def test_result_rendering_failure_does_not_retry_completed_tools():
+    from runtime.sensing.gateway._realtime_team_stream_mesh import _render_mesh_outputs
+
+    recursive = {}
+    recursive["self"] = recursive
+    rendered = _render_mesh_outputs(
+        _graph(["n0"], []), [SimpleNamespace(outputs={"n0": recursive})]
+    )
+    assert "result could not be rendered" in rendered
+
+
+def test_mesh_workers_keep_host_task_permissions_and_budget(monkeypatch):
+    from runtime.execution.host_boundary import create_host_execution_boundary
+    from runtime.execution.request import current_execution_request, execution_request_scope
+    from runtime.platform.config.schema import BudgetConfig
+    from runtime.platform.process.session import current_session, session_scope
+
+    boundary = create_host_execution_boundary(
+        task_id="t1",
+        thread_id="th",
+        goal="inspect files",
+        timeout_s=60,
+        metadata={"mode": "plan", "permission_mode": "plan"},
+        budget=BudgetConfig(max_tokens=500, max_usd=0.02),
+    )
+    seen = []
+
+    def check_boundary():
+        request = current_execution_request()
+        session = current_session()
+        assert request is boundary.request
+        assert session.metadata["_execution_task"] is boundary.request.task
+        assert session.metadata["permission_mode"] == "plan"
+        assert session.metadata["source"] == "realtime_swarm_mesh"
+        seen.append(request)
+
+    def plan(*args, **kwargs):
+        check_boundary()
+        return _graph(["a", "b", "c"], [])
+
+    def run(graph, budget, **kwargs):
+        check_boundary()
+        assert budget.limits.tokens == 500
+        assert budget.limits.usd == 0.02
+        return SimpleNamespace(arm_results=[])
+
+    monkeypatch.setattr("runtime.core.graph_runtime.GraphRuntime", lambda **kwargs: object())
+    monkeypatch.setattr(
+        "runtime.execution.swarm.drive.build_arm_pool_from_registry", lambda *a, **kw: []
+    )
+    monkeypatch.setattr("runtime.execution.swarm.drive.run_swarm", run)
+    monkeypatch.delenv("ECHO_SERVE_MESH", raising=False)
+    stack = SimpleNamespace(
+        planner=SimpleNamespace(plan=plan), executor=object(), registry=object(), journal=object()
+    )
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    # Ordinary model/client context cannot replace trusted permissions.
+    intent = SimpleNamespace(user_context={"permission_mode": "bypassPermissions"})
+    with session_scope(boundary.session), execution_request_scope(boundary.request):
+        asyncio.run(
+            mod._drive_swarm_mesh(
+                SimpleNamespace(_stack=stack), turn, _Log(), _Emitter(), intent, text="inspect"
+            )
+        )
+    assert len(seen) == 2
+    assert boundary.session.metadata.get("source") != "realtime_swarm_mesh"
+
+
+@pytest.mark.parametrize("mismatch", ["thread", "principal", "request"])
+def test_mesh_rejects_mismatched_boundary_before_planning(monkeypatch, mismatch):
+    from dataclasses import replace
+
+    from runtime.execution.host_boundary import create_host_execution_boundary
+    from runtime.execution.request import execution_request_scope
+    from runtime.platform.process.session import session_scope
+
+    boundary = create_host_execution_boundary(
+        task_id="t1", thread_id="th", goal="inspect", timeout_s=60
+    )
+    request = boundary.request
+    if mismatch == "request":
+        request = replace(request, task=replace(request.task, task_id="other"))
+    turn = SimpleNamespace(
+        thread_id="other" if mismatch == "thread" else "th",
+        id="t1",
+        items=[],
+        params=SimpleNamespace(
+            owner_actor_id="other" if mismatch == "principal" else None,
+            tenant_id=None,
+        ),
+    )
+    with (
+        session_scope(boundary.session),
+        execution_request_scope(request),
+        pytest.raises(ValueError, match="match"),
+    ):
+        asyncio.run(
+            mod._drive_swarm_mesh(
+                SimpleNamespace(),
+                turn,
+                _Log(),
+                _Emitter(),
+                SimpleNamespace(user_context={}),
+                text="inspect",
+            )
+        )
+
+
+# ── mesh path: parallel graph runs the swarm + emits ─────────────
+
+
+def test_parallel_graph_runs_mesh_and_emits(monkeypatch) -> None:
+    parallel = _graph(["a", "b", "c"], [])  # favors mesh
+    result = SimpleNamespace(
+        arm_results=[
+            SimpleNamespace(arm_id="builtin_arm", status="success", reason="ok"),
+            SimpleNamespace(arm_id="code_intel_arm", status="success", reason="done"),
+        ]
+    )
+    monkeypatch.setattr(asyncio, "to_thread", _to_thread_seq(parallel, (result, 5)))
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    intent = SimpleNamespace(user_context={})
+    asyncio.run(
+        mod._drive_swarm_mesh(
+            SimpleNamespace(), turn, _Log(), _Emitter(), intent, text="g", topology_id="topo"
+        ),
+    )
+    assert len(turn.items) == 1  # all succeeded → just the plain summary
+    assert "本次并行协同完成 2/2 路任务" in turn.items[0].text
+    assert "共享 5 条进度信号" in turn.items[0].text
+
+
+def test_failed_agent_surfaces_a_plain_line(monkeypatch) -> None:
+    parallel = _graph(["a", "b", "c"], [])
+    result = SimpleNamespace(
+        arm_results=[
+            SimpleNamespace(arm_id="x", status="success", reason=""),
+            SimpleNamespace(arm_id="y", status="failed", reason="timeout"),
+        ]
+    )
+    monkeypatch.setattr(asyncio, "to_thread", _to_thread_seq(parallel, (result, 3)))
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    intent = SimpleNamespace(user_context={})
+    asyncio.run(
+        mod._drive_swarm_mesh(
+            SimpleNamespace(), turn, _Log(), _Emitter(), intent, text="g", topology_id="topo"
+        ),
+    )
+    bodies = [it.text for it in turn.items]
+    assert any("部分协作分支未完成" in b and "timeout" in b for b in bodies)
+    assert any("本次并行协同完成 1/2 路任务" in b and "1 路需关注" in b for b in bodies)
+
+
+# ── auto-select: small/sequential graph routes to the team ───────
+
+
+def test_small_graph_routes_to_team(monkeypatch) -> None:
+    small = _graph(["a", "b"], [])  # too small → team
+    monkeypatch.setattr(asyncio, "to_thread", _to_thread_seq(small))
+    team = {"called": None}
+
+    async def fake_team(runtime, turn, log, emitter, intent, *, text, topology_id):
+        team["called"] = topology_id
+
+    monkeypatch.setattr(mod, "_drive_team_topology", fake_team)
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    intent = SimpleNamespace(user_context={})
+    asyncio.run(
+        mod._drive_swarm_mesh(
+            SimpleNamespace(), turn, _Log(), _Emitter(), intent, text="g", topology_id="topo-7"
+        ),
+    )
+    assert team["called"] == "topo-7"  # delegated to the sequential team
+    assert turn.items == []  # no mesh items emitted
+
+
+# ── fallback: a mesh fault never breaks the turn ─────────────────
+
+
+def test_mesh_fault_falls_back_to_react(monkeypatch) -> None:
+    parallel = _graph(["a", "b", "c"], [])
+    monkeypatch.setattr(
+        asyncio,
+        "to_thread",
+        _to_thread_seq(parallel, RuntimeError("boom")),
+    )
+    monkeypatch.setattr(mod, "GatewayApprovalProvider", lambda *a, **k: object())
+    react = {"called": False}
+
+    async def fake_drive_react(*a, **k):
+        react["called"] = True
+
+    runtime = SimpleNamespace(
+        _trace_store=None,
+        _wrap_with_policy=lambda p: p,
+        _resolve_agent=lambda *a, **k: None,
+        _drive_react=fake_drive_react,
+    )
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    intent = SimpleNamespace(user_context={})
+    asyncio.run(
+        mod._drive_swarm_mesh(
+            runtime, turn, _Log(), _Emitter(), intent, text="g", topology_id="topo"
+        ),
+    )
+    assert react["called"] is True
+
+
+# ── per-turn override: the 集群/蜂群 UI pick wins over the auto-decision ──
+
+
+@pytest.mark.parametrize(
+    "context_choice,environment_choice",
+    [("0", "1"), ("false", "1"), ("no", "1"), ("off", "1"), (None, "0")],
+)
+def test_serve_mesh_0_forces_team_even_for_parallel(
+    monkeypatch, context_choice, environment_choice
+) -> None:
+    """集群: serve_mesh="0" routes to the sequential team even when the graph
+    would otherwise favor the mesh."""
+    monkeypatch.setenv("ECHO_SERVE_MESH", environment_choice)
+    planner_access = []
+
+    class Stack:
+        @property
+        def planner(self):
+            planner_access.append(True)
+            raise AssertionError("sequential routing must not query the native planner")
+
+    team = {"called": None}
+
+    async def fake_team(runtime, turn, log, emitter, intent, *, text, topology_id):
+        team["called"] = topology_id
+
+    monkeypatch.setattr(mod, "_drive_team_topology", fake_team)
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    intent = SimpleNamespace(user_context={"serve_mesh": context_choice})
+    asyncio.run(
+        mod._drive_swarm_mesh(
+            SimpleNamespace(_stack=Stack()),
+            turn,
+            _Log(),
+            _Emitter(),
+            intent,
+            text="g",
+            topology_id="topo-c",
+        ),
+    )
+    assert team["called"] == "topo-c"  # forced to the cluster (sequential) team
+    assert turn.items == []
+    assert planner_access == []
+
+
+def test_serve_mesh_1_forces_mesh_even_for_small(monkeypatch) -> None:
+    """蜂群: serve_mesh="1" runs the mesh even for a small/sequential graph that
+    would otherwise route to the team."""
+    monkeypatch.delenv("ECHO_SERVE_MESH", raising=False)
+    small = _graph(["a", "b"], [])  # too small → would go to team
+    result = SimpleNamespace(
+        arm_results=[
+            SimpleNamespace(arm_id="x", status="success", reason="ok"),
+        ]
+    )
+    monkeypatch.setattr(asyncio, "to_thread", _to_thread_seq(small, (result, 2)))
+    turn = SimpleNamespace(thread_id="th", id="t1", items=[])
+    intent = SimpleNamespace(user_context={"serve_mesh": "1"})
+    asyncio.run(
+        mod._drive_swarm_mesh(
+            SimpleNamespace(), turn, _Log(), _Emitter(), intent, text="g", topology_id="topo"
+        ),
+    )
+    assert any("本次并行协同完成 1/1 路任务" in it.text for it in turn.items)  # mesh actually ran
+
+
+def test_budget_scales_with_graph_size() -> None:
+    """④ 预算随节点数动态伸缩, 单节点用基线, 大图放大并封顶."""
+    single = _graph(["a"], [])
+    t1, u1 = mod._budget_for_graph(single)
+    assert t1 == 140_000  # 100k + 40k*1
+    assert u1 == 1.5
+
+    big = _graph(["a", "b", "c", "d", "e"], [])
+    t5, u5 = mod._budget_for_graph(big)
+    assert t5 == 300_000  # 100k + 40k*5
+    assert u5 == 3.5
+
+    # 封顶: 100+ 节点也不超过 800k / 8.0
+    huge = _graph([f"n{i}" for i in range(200)], [])
+    th, uh = mod._budget_for_graph(huge)
+    assert th == 800_000
+    assert uh == 8.0
+
+
+def test_format_mesh_readable_outputs_prefers_prose_over_raw_json() -> None:
+    from runtime.sensing.gateway._realtime_team_stream_mesh import (
+        _format_mesh_readable_outputs,
+    )
+
+    graph = _graph(["kane", "luna"], [])
+    arms = [
+        SimpleNamespace(
+            outputs={
+                "kane": {"summary": "建议将状态收口在服务端"},
+                "luna": "交互层应在输入框上方给出按需点名提示",
+            }
+        )
+    ]
+    formatted = _format_mesh_readable_outputs(graph, arms)
+    assert "- **kane · x**: 建议将状态收口在服务端" in formatted
+    assert "- **luna · x**: 交互层应在输入框上方给出按需点名提示" in formatted
+    assert '"summary":' not in formatted
+
+
+def test_missing_cowork_topology_routes_to_group_fanout_when_multi_member(
+    monkeypatch,
+) -> None:
+    import runtime.sensing.gateway._team_stream_group_fanout as fanout_mod
+    import runtime.sensing.gateway._team_stream_topology as topo_mod
+
+    called: dict[str, Any] = {}
+
+    async def _fake_fanout(runtime, turn, log, emitter, intent, *, text):
+        called["text"] = text
+        called["thread_id"] = turn.thread_id
+
+    monkeypatch.setattr(fanout_mod, "_drive_group_fanout", _fake_fanout)
+    monkeypatch.setattr(
+        "runtime.safety.organization.forge.load_registry",
+        lambda: {},
+    )
+    turn = SimpleNamespace(thread_id="th-cowork", id="turn-1", items=[])
+    intent = SimpleNamespace(
+        user_context={
+            "agent_roster": [
+                {"agent_id": "eve", "display_name": "Eve"},
+                {"agent_id": "kane", "display_name": "Kane"},
+            ]
+        }
+    )
+    asyncio.run(
+        topo_mod._drive_team_topology(
+            SimpleNamespace(_max_iterations=3),
+            turn,
+            _Log(),
+            _Emitter(),
+            intent,
+            text="请大家协作拆解",
+            topology_id="cowork",
+        )
+    )
+    assert called == {"text": "请大家协作拆解", "thread_id": "th-cowork"}
+
+
+def test_group_fanout_wants_debate_detects_multi_angle_cross_review_cues() -> None:
+    from runtime.sensing.gateway._team_stream_group_fanout_member import (
+        _GroupFanoutMemberMixin,
+    )
+
+    class _Dummy(_GroupFanoutMemberMixin):
+        def __init__(self, text: str) -> None:
+            self.team_pattern = {}
+            self.ctx = {}
+            self.text = text
+
+    assert _Dummy("请各位分别从架构设计、交互体验与边界风险三个角度给出建议")._wants_debate() == 2
+    assert _Dummy("请交叉核查这个方案的权衡与优缺点")._wants_debate() == 2
+    assert _Dummy("测试新建群聊，请简短回复收到")._wants_debate() == 0

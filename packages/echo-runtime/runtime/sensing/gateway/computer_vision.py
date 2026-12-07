@@ -38,9 +38,31 @@ def _load_custom_model(model_id: str) -> dict[str, Any] | None:
     return entry if isinstance(entry, dict) else None
 
 
+def _first_valid_custom_model() -> tuple[str, dict[str, Any]] | None:
+    path = Path("data/custom_models.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    for model_id, entry in data.items():
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("base_url") or "").strip() and (
+            entry.get("models") or entry.get("model")
+        ):
+            return str(model_id), entry
+    return None
+
+
 def _vision_model_config(model_id: str) -> dict[str, Any] | None:
     selected = model_id or os.getenv("ECHO_COMPUTER_VISION_MODEL", "")
     entry = _load_custom_model(selected)
+    if entry is None and not selected and not os.getenv("ECHO_COMPUTER_VISION_BASE_URL", ""):
+        found = _first_valid_custom_model()
+        if found is not None:
+            selected, entry = found
     if entry:
         # Pick the first upstream model id from the new
         # ``models`` list, falling back to the legacy ``model``
@@ -87,6 +109,7 @@ def _call_openai_vision(
     config: dict[str, Any],
     goal: str,
     data_url: str,
+    grounding_text: str = "",
 ) -> str:
     if not HTTPX_AVAILABLE or httpx is None:
         raise HTTPException(503, "httpx not installed")
@@ -110,13 +133,20 @@ def _call_openai_vision(
     if isinstance(default_headers, dict):
         headers.update({str(k): str(v) for k, v in default_headers.items()})
 
+    grounding_block = f"\n\n{grounding_text}" if grounding_text.strip() else ""
     prompt = (
         "You are a desktop UI grounding model. "
         "Inspect the screenshot and return only JSON. "
-        'Schema: {"actions":[{"action":"click","x":number,"y":number,'
-        '"button":"left"}]} or type/key/wait actions. '
-        "Coordinates must use the screenshot's native pixel coordinate system. "
-        f"Task: {goal}"
+        'Schema: {"actions":[{"action":"click_element","element_id":1}]} '
+        'or {"actions":[{"action":"click","x":number,"y":number,"button":"left"}]} '
+        'or scroll({"action":"scroll","clicks":-300}), '
+        'drag({"action":"drag","start_x":10,"start_y":10,"end_x":100,"end_y":100}), '
+        'focus_window({"action":"focus_window","query":"title"}), '
+        'ask_user({"action":"ask_user","reason":"login or captcha"}), '
+        "type/key/wait actions. "
+        "Prefer click_element when matching Interactive UIA elements are listed. "
+        "Coordinates must use the screenshot's native pixel coordinate system."
+        f"{grounding_block}\n\nTask: {goal}"
     )
     payload = {
         "model": model,

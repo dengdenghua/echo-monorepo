@@ -1,4 +1,10 @@
-import { LogOutIcon, UserIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  LogOutIcon,
+  UserIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -38,6 +44,7 @@ import {
   BrowserAutomationSettingsPage,
   ConversationSettingsPage,
   DesktopAutomationSettingsPage,
+  HotspotSettingsPage,
   McpSettingsPage,
   MemorySettingsPage,
   ModelSettingsPage,
@@ -47,7 +54,11 @@ import {
   SubscriptionSettingsPage,
   preloadSettingsPages,
 } from "./settings-dialog-pages";
-import { buildSettingsSections } from "./settings-dialog-sections";
+import {
+  buildSettingsSections,
+  isAdvancedSettingsSection,
+  type SettingsNavSection,
+} from "./settings-dialog-sections";
 import { SettingsObservabilitySection } from "./settings-observability-section";
 import { MIN_W, useSettingsDialogSize } from "./use-settings-dialog-size";
 
@@ -58,6 +69,7 @@ export {
 } from "./settings-sections";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useAuth } from "@/providers/AuthProvider";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -109,6 +121,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const queryClient = useQueryClient();
   const [activeSection, setActiveSection] =
     useState<SettingsSection>(defaultSection);
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    isAdvancedSettingsSection(defaultSection),
+  );
 
   const { size, onResizeStart, onResizeKeyDown } = useSettingsDialogSize();
   const contentScrollRootRef = useRef<HTMLDivElement>(null);
@@ -152,6 +167,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
     // This allows triggers like "About" to open the dialog directly on that page.
     if (dialogProps.open) {
       setActiveSection(defaultSection);
+      if (isAdvancedSettingsSection(defaultSection)) {
+        setAdvancedOpen(true);
+      }
       // Let the requested page paint first, then warm the remaining tabs while
       // the browser is idle. Starting every settings chunk synchronously made
       // the first dialog open compete with its own rendering work.
@@ -197,22 +215,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
     }
   };
 
+  const dialogCopy = settingsPagesCopy(locale).dialog;
   const sections = useMemo(() => {
-    const toolsLabel = locale.toLowerCase().startsWith("zh")
-      ? "工具与集成"
-      : locale.toLowerCase().startsWith("ja")
-        ? "ツールと連携"
-        : locale.toLowerCase().startsWith("ko")
-          ? "도구 및 통합"
-          : "Tools & integrations";
-    const automationSecurityLabel = locale.toLowerCase().startsWith("zh")
-      ? "执行与安全"
-      : locale.toLowerCase().startsWith("ja")
-        ? "自動化とセキュリティ"
-        : locale.toLowerCase().startsWith("ko")
-          ? "자동화 및 보안"
-          : "Automation & security";
-
     return buildSettingsSections(
       {
         account: t.settings.sections.account,
@@ -220,17 +224,14 @@ export function SettingsDialog(props: SettingsDialogProps) {
         general: t.settings.sections.general,
         conversation: t.settings.sections.conversation,
         models: t.settings.model.title,
+        hotspot: settingsUxCopy.hotspot.navLabel,
         memory: t.settings.sections.memory,
         notification: t.settings.sections.notification,
-        coding: locale.toLowerCase().startsWith("zh") ? "编码" : "Coding",
-        tools: toolsLabel,
-        browserAutomation: locale.toLowerCase().startsWith("zh")
-          ? "浏览器自动化"
-          : "Browser automation",
-        desktopAutomation: locale.toLowerCase().startsWith("zh")
-          ? "桌面自动化"
-          : "Desktop automation",
-        automationSecurity: automationSecurityLabel,
+        coding: dialogCopy.coding,
+        tools: dialogCopy.tools,
+        browserAutomation: dialogCopy.browserAutomation,
+        desktopAutomation: dialogCopy.desktopAutomation,
+        automationSecurity: dialogCopy.automationSecurity,
         privacy: t.settings.sections.privacy,
         observability: t.settings.sections.observability,
         about: t.settings.sections.about,
@@ -243,8 +244,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
     t.settings.sections.general,
     t.settings.sections.conversation,
     t.settings.model.title,
+    settingsUxCopy.hotspot.navLabel,
     t.settings.sections.memory,
-    locale,
+    dialogCopy,
     t.settings.sections.notification,
     t.settings.sections.about,
     t.settings.sections.observability,
@@ -262,7 +264,66 @@ export function SettingsDialog(props: SettingsDialogProps) {
         .includes(normalizedSettingsQuery),
     );
   }, [normalizedSettingsQuery, sections]);
+  const isSearching = Boolean(normalizedSettingsQuery);
+  const primarySections = useMemo(
+    () =>
+      isSearching ? visibleSections : visibleSections.filter((s) => !s.advanced),
+    [isSearching, visibleSections],
+  );
+  const advancedSections = useMemo(
+    () => (isSearching ? [] : visibleSections.filter((s) => s.advanced)),
+    [isSearching, visibleSections],
+  );
   const hasSettingsResults = visibleSections.length > 0;
+
+  useEffect(() => {
+    if (isAdvancedSettingsSection(activeSection)) {
+      setAdvancedOpen(true);
+    }
+  }, [activeSection]);
+
+  const renderSectionNavItem = ({
+    id,
+    label,
+    icon: Icon,
+    disabled,
+    disabledReason,
+  }: SettingsNavSection) => {
+    const active = activeSection === id;
+    return (
+      <li key={id} className="shrink-0 md:w-full">
+        <button
+          type="button"
+          onClick={() => {
+            if (disabled) return;
+            setActiveSection(id);
+          }}
+          disabled={disabled}
+          title={disabled ? disabledReason : undefined}
+          aria-disabled={disabled || undefined}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            // Keep the nav quiet: one active tint and a
+            // slim leading accent are enough for hierarchy.
+            "group/sec relative flex h-12 w-auto min-w-max items-center gap-2 rounded-lg px-2.5 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:h-9 md:w-full",
+            disabled
+              ? "cursor-not-allowed opacity-40"
+              : "cursor-pointer text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+            active &&
+              "bg-primary/8 font-medium text-foreground after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-t after:bg-primary/75 md:after:hidden md:before:absolute md:before:bottom-2 md:before:left-0 md:before:top-2 md:before:w-[2px] md:before:rounded-r md:before:bg-primary/70",
+          )}
+        >
+          <Icon className="size-4" />
+          <span className="flex-1 truncate text-left">{label}</span>
+          {disabled && (
+            <span className="rounded border border-border-default px-1 py-0.5 text-xs font-medium leading-none text-muted-foreground">
+              {t.common.guest}
+            </span>
+          )}
+        </button>
+      </li>
+    );
+  };
 
   useEffect(() => {
     if (!dialogProps.open) return;
@@ -303,41 +364,15 @@ export function SettingsDialog(props: SettingsDialogProps) {
     visibleSections.length,
   ]);
 
-  const sectionGroupLabels = useMemo(() => {
-    const isZh = locale.toLowerCase().startsWith("zh");
-    const isJa = locale.toLowerCase().startsWith("ja");
-    const isKo = locale.toLowerCase().startsWith("ko");
-    return {
-      account: isZh
-        ? "账户与方案"
-        : isJa
-          ? "アカウントとプラン"
-          : isKo
-            ? "계정 및 요금제"
-            : "Account & plan",
-      workspace: isZh
-        ? "体验与工作方式"
-        : isJa
-          ? "体験とワークフロー"
-          : isKo
-            ? "경험 및 작업 방식"
-            : "Experience & workflow",
-      capabilities: isZh
-        ? "能力与安全"
-        : isJa
-          ? "機能とセキュリティ"
-          : isKo
-            ? "기능 및 보안"
-            : "Capabilities & security",
-      system: isZh
-        ? "支持与诊断"
-        : isJa
-          ? "サポートと診断"
-          : isKo
-            ? "지원 및 진단"
-            : "Support & diagnostics",
-    } as const;
-  }, [locale]);
+  const sectionGroupLabels = useMemo(
+    () => ({
+      account: dialogCopy.groupAccount,
+      workspace: dialogCopy.groupWorkspace,
+      capabilities: dialogCopy.groupCapabilities,
+      system: dialogCopy.groupSystem,
+    }),
+    [dialogCopy],
+  );
 
   useEffect(() => {
     if (!dialogProps.open || !normalizedSettingsQuery || !hasSettingsResults) {
@@ -494,67 +529,46 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 className="h-full min-h-0 overflow-x-auto overflow-y-hidden overscroll-x-contain scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-x-hidden md:overflow-y-auto md:[scrollbar-width:thin]"
               >
                 <ul className="flex w-max min-w-full flex-nowrap gap-0.5 pr-6 md:block md:w-full md:min-w-0 md:space-y-1 md:pr-0">
-                  {visibleSections.map(
-                    (
-                      {
-                        id,
-                        label,
-                        icon: Icon,
-                        group,
-                        disabled,
-                        disabledReason,
-                      },
-                      index,
-                    ) => {
-                      const active = activeSection === id;
-                      return (
-                        <Fragment key={id}>
-                          {index === 0 ||
-                          visibleSections[index - 1]?.group !== group ? (
-                            <li
-                              aria-hidden="true"
-                              className="hidden items-center px-2 pb-1.5 pt-4 text-ui-caption font-medium text-muted-foreground first:pt-1 md:flex"
-                            >
-                              <span>{sectionGroupLabels[group]}</span>
-                            </li>
-                          ) : null}
-                          <li className="shrink-0 md:w-full">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (disabled) return;
-                                setActiveSection(id);
-                              }}
-                              disabled={disabled}
-                              title={disabled ? disabledReason : undefined}
-                              aria-disabled={disabled || undefined}
-                              aria-current={active ? "page" : undefined}
-                              className={cn(
-                                // Keep the nav quiet: one active tint and a
-                                // slim leading accent are enough for hierarchy.
-                                "group/sec relative flex h-12 w-auto min-w-max items-center gap-2 rounded-lg px-2.5 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:h-9 md:w-full",
-                                disabled
-                                  ? "cursor-not-allowed opacity-40"
-                                  : "cursor-pointer text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                                active &&
-                                  "bg-primary/8 font-medium text-foreground after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-t after:bg-primary/75 md:after:hidden md:before:absolute md:before:bottom-2 md:before:left-0 md:before:top-2 md:before:w-[2px] md:before:rounded-r md:before:bg-primary/70",
-                              )}
-                            >
-                              <Icon className="size-4" />
-                              <span className="flex-1 truncate text-left">
-                                {label}
-                              </span>
-                              {disabled && (
-                                <span className="rounded border border-border-default px-1 py-0.5 text-xs font-medium leading-none text-muted-foreground">
-                                  {t.common.guest}
-                                </span>
-                              )}
-                            </button>
-                          </li>
-                        </Fragment>
-                      );
-                    },
-                  )}
+                  {primarySections.map((section, index) => (
+                    <Fragment key={section.id}>
+                      {index === 0 ||
+                      primarySections[index - 1]?.group !== section.group ? (
+                        <li
+                          aria-hidden="true"
+                          className="hidden items-center px-2 pb-1.5 pt-4 text-ui-caption font-medium text-muted-foreground first:pt-1 md:flex"
+                        >
+                          <span>{sectionGroupLabels[section.group]}</span>
+                        </li>
+                      ) : null}
+                      {renderSectionNavItem(section)}
+                    </Fragment>
+                  ))}
+                  {advancedSections.length > 0 ? (
+                    <>
+                      <li className="shrink-0 md:w-full md:pt-3">
+                        <button
+                          type="button"
+                          data-testid="settings-advanced-toggle"
+                          aria-expanded={advancedOpen}
+                          onClick={() => setAdvancedOpen((prev) => !prev)}
+                          className="flex h-12 w-auto min-w-max cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-ui-caption font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:h-8 md:w-full md:justify-between"
+                        >
+                          <span>
+                            {dialogCopy.groupAdvanced} ({advancedSections.length})
+                          </span>
+                          <ChevronDownIcon
+                            className={cn(
+                              "size-3.5 transition-transform",
+                              advancedOpen && "rotate-180",
+                            )}
+                          />
+                        </button>
+                      </li>
+                      {advancedOpen
+                        ? advancedSections.map(renderSectionNavItem)
+                        : null}
+                    </>
+                  ) : null}
                 </ul>
                 {!hasSettingsResults ? (
                   <div className="text-muted-foreground px-2 py-8 text-center text-xs">
@@ -624,6 +638,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   <ModelSettingsPage />
                 </Suspense>
               )}
+              {hasSettingsResults && activeSection === "hotspot" && (
+                <Suspense fallback={<SettingsPageSkeleton />}>
+                  <HotspotSettingsPage />
+                </Suspense>
+              )}
               {hasSettingsResults && activeSection === "coding" && (
                 <section
                   aria-labelledby="settings-coding-title"
@@ -634,14 +653,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
                       id="settings-coding-title"
                       className="text-lg font-semibold tracking-tight"
                     >
-                      {locale.toLowerCase().startsWith("zh")
-                        ? "编码"
-                        : "Coding"}
+                      {dialogCopy.coding}
                     </h2>
                     <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-                      {locale.toLowerCase().startsWith("zh")
-                        ? "管理编码工作流、项目连接、执行环境与并行工作树。"
-                        : "Manage coding workflows, project connections, execution environments, and parallel worktrees."}
+                      {dialogCopy.codingDescription}
                     </p>
                   </header>
                   <CodingToolboxPanel

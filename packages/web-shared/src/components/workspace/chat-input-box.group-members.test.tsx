@@ -71,7 +71,7 @@ describe("GroupMemberAvatarStack & Input Box Group Members", () => {
     expect(screen.getByText("+2")).toBeInTheDocument();
   });
 
-  it("renders in ChatInputBox status strip when isGroupConversation is true", () => {
+  it("keeps ChatInputBox status strip free of duplicate group member avatars", () => {
     renderWithProviders(
       <ChatInputBox
         mode="react"
@@ -81,7 +81,7 @@ describe("GroupMemberAvatarStack & Input Box Group Members", () => {
       />,
     );
 
-    expect(screen.getByTestId("group-member-avatar-stack")).toBeInTheDocument();
+    expect(screen.queryByTestId("group-member-avatar-stack")).toBeNull();
   });
 
   it("does not render group avatar stack in personal/non-group conversation", () => {
@@ -101,14 +101,7 @@ describe("GroupMemberAvatarStack & Input Box Group Members", () => {
     const focusSpy = vi.fn();
     window.addEventListener("echo:agent-workbench-focus", focusSpy);
 
-    renderWithProviders(
-      <ChatInputBox
-        mode="react"
-        threadId="group-thread-2"
-        isGroupConversation={true}
-        mentionMembers={mockMembers}
-      />,
-    );
+    renderWithProviders(<GroupMemberAvatarStack members={mockMembers} />);
 
     const leaderButton = screen.getByRole("button", {
       name: copy.agentAria("组长"),
@@ -127,9 +120,19 @@ describe("GroupMemberAvatarStack & Input Box Group Members", () => {
   it("mentions human members without opening a fictitious agent process", () => {
     const focusSpy = vi.fn();
     window.addEventListener("echo:agent-workbench-focus", focusSpy);
+    const humanMember: MentionMemberInput[] = [
+      { name: "owner", display_name: "群主", mention_value: "群主", kind: "human" },
+    ];
     renderWithProviders(
-      <ChatInputBox mode="react" threadId="human-member-test" isGroupConversation
-        mentionMembers={[{ name: "owner", display_name: "群主", mention_value: "群主", kind: "human" }]} />,
+      <>
+        <GroupMemberAvatarStack members={humanMember} />
+        <ChatInputBox
+          mode="react"
+          threadId="human-member-test"
+          isGroupConversation
+          mentionMembers={humanMember}
+        />
+      </>,
     );
     fireEvent.click(screen.getByRole("button", { name: copy.mentionMember("群主") }));
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toContain("@群主");
@@ -139,13 +142,16 @@ describe("GroupMemberAvatarStack & Input Box Group Members", () => {
 
   it("right-clicking a member avatar inserts mention into the composer draft", () => {
     renderWithProviders(
-      <ChatInputBox
-        mode="react"
-        threadId="group-thread-3"
-        isGroupConversation={true}
-        mentionMembers={mockMembers}
-        defaultValue="已有内容"
-      />,
+      <>
+        <GroupMemberAvatarStack members={mockMembers} />
+        <ChatInputBox
+          mode="react"
+          threadId="group-thread-3"
+          isGroupConversation={true}
+          mentionMembers={mockMembers}
+          defaultValue="已有内容"
+        />
+      </>,
     );
 
     const leaderButton = screen.getByRole("button", {
@@ -161,12 +167,15 @@ describe("GroupMemberAvatarStack & Input Box Group Members", () => {
     const focusSpy = vi.fn();
     window.addEventListener("echo:agent-workbench-focus", focusSpy);
     renderWithProviders(
-      <ChatInputBox
-        mode="react"
-        threadId="group-thread-4"
-        isGroupConversation={true}
-        mentionMembers={mockMembers}
-      />,
+      <>
+        <GroupMemberAvatarStack members={mockMembers} />
+        <ChatInputBox
+          mode="react"
+          threadId="group-thread-4"
+          isGroupConversation={true}
+          mentionMembers={mockMembers}
+        />
+      </>,
     );
 
     const leaderButton = screen.getByRole("button", {

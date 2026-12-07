@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+echo "== Verifying ARM64 rootfs architecture =="
+ARCH="$(dpkg --print-architecture)"
+if [[ "$ARCH" != "arm64" ]]; then
+  echo "Expected arm64 target rootfs, got: $ARCH" >&2
+  exit 1
+fi
+
+echo "== Configuring Echo OS RK3588 identity =="
+cat >/etc/os-release <<'EOF'
+PRETTY_NAME="Echo OS 0.3.0 (Debian 13 ARM64 RK3588)"
+NAME="Echo OS"
+VERSION_ID="0.3.0"
+VERSION="0.3.0 (Trixie RK3588)"
+VERSION_CODENAME=trixie
+ID=debian
+ID_LIKE=debian
+HOME_URL="https://echoos.local/"
+ECHO_HW_PLATFORM="rk3588"
+EOF
+
+if [[ -f /etc/locale.gen ]]; then
+  sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' /etc/locale.gen
+  sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+  locale-gen || true
+fi
+
+echo "== Provisioning echo user and directories =="
+for grp in video render audio input sudo; do
+  getent group "$grp" >/dev/null 2>&1 || groupadd -r "$grp" || true
+done
+if ! id -u echo >/dev/null 2>&1; then
+  useradd -m -u 1000 -s /bin/bash -G video,render,audio,input,sudo echo
+fi
+echo "echo:echo" | chpasswd || true
+echo "echo ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/90-echo-nopasswd
+chmod 0440 /etc/sudoers.d/90-echo-nopasswd
+install -d -m 0755 -o echo -g echo /home/echo /var/lib/echo-agent
+
+if [[ -f /usr/lib/echo-os/echo-rk3588-session.sh ]]; then
+  chmod 0755 /usr/lib/echo-os/echo-rk3588-session.sh
+fi
+if [[ -f /usr/lib/echo-os/rk3588-hardware-health ]]; then
+  chmod 0755 /usr/lib/echo-os/rk3588-hardware-health
+fi
+if [[ -f /usr/lib/echo-os/echo-remote-gateway ]]; then
+  chmod 0755 /usr/lib/echo-os/echo-remote-gateway
+  ln -sf ../lib/echo-os/echo-remote-gateway /usr/bin/echo-remote-gateway
+fi
+find /usr/lib/systemd/system -maxdepth 1 \( -name 'echo-*.service' -o -name 'echo-*.timer' \) -exec chmod 0644 {} + || true
+find /etc/systemd/system -type f -name '*.conf' -exec chmod 0644 {} + || true
+for cfg in \
+  /etc/dbus-1/system.d/99-echo-localed-root.conf \
+  /etc/udev/rules.d/99-rk3588-hardware.rules \
+  /etc/sddm.conf.d/10-echo-rk3588.conf \
+  /etc/environment.d/60-echo-rk3588.conf \
+  /etc/tmpfiles.d/echo-rk3588-storage.conf \
+  /etc/echo-os/hdd-isolation.conf \
+  /usr/lib/sysusers.d/echo-rk3588.conf \
+  /etc/fstab; do
+  [[ -f "$cfg" ]] && chmod 0644 "$cfg"
+done
+install -d -m 0755 /srv/echo-data /etc/echo-os /var/log/echo-os
+install -d -m 0755 -o echo -g echo /var/cache/echo-os
+if [[ -f /opt/echo-os/frontend/release/linux-arm64-unpacked/chrome-sandbox ]]; then
+  chown root:root /opt/echo-os/frontend/release/linux-arm64-unpacked/chrome-sandbox
+  chmod 4755 /opt/echo-os/frontend/release/linux-arm64-unpacked/chrome-sandbox
+fi
+
+echo "== Indexing RK3588 modules, DTBs, kernel, and shared libraries =="
+if [[ -d /usr/lib/modules ]]; then
+  for moddir in /usr/lib/modules/*; do
+    [[ -d "$moddir" ]] || continue
+    depmod -a "$(basename "$moddir")" || true
+  done
+fi
+
+install -d -m 0755 /boot/dtb/rockchip /boot/extlinux
+shopt -s nullglob
+for dtb_src in /usr/lib/linux-image-*/rockchip/*rk3588*.dtb; do
+  dtb_dst="/boot/dtb/rockchip/$(basename "$dtb_src")"
+  if [[ ! -e "$dtb_dst" ]]; then
+    cp -a "$dtb_src" "$dtb_dst"
+  fi
+done
+
+KERNEL_TARGET=""
+for cand in /boot/Image-* /boot/Image /boot/vmlinuz-*; do
+  [[ -e "$cand" ]] || continue
+  KERNEL_TARGET="/$(basename "$cand")"
+  if [[ "$(basename "$cand")" != "Image" && ! -e /boot/Image ]]; then
+    cp -a "$cand" /boot/Image || true
+    KERNEL_TARGET="/Image"
+  fi
+  break
+done
+
+INITRD_TARGET=""
+for init_cand in /boot/uInitrd* /boot/initrd.img-*; do
+  [[ -e "$init_cand" ]] || continue
+  if [[ "$(basename "$init_cand")" == initrd.img-* ]] && command -v mkimage >/dev/null 2>&1; then
+    mkimage -A arm64 -O linux -T ramdisk -C none -d "$init_cand" /boot/uInitrd >/dev/null 2>&1 || true
+    if [[ -f /boot/uInitrd ]]; then
+      INITRD_TARGET="/uInitrd"
+      break
+    fi
+  fi
+  INITRD_TARGET="/$(basename "$init_cand")"
+  break
+done
+shopt -u nullglob
+
+cat >/boot/extlinux/extlinux.conf <<EOF
+DEFAULT echo-rk3588
+TIMEOUT 30
+
+LABEL echo-rk3588
+    MENU LABEL Echo OS 0.3.0 (Debian 13 ARM64 + RK3588 BSP)
+    LINUX ${KERNEL_TARGET:-/Image}
+EOF
+if [[ -n "$INITRD_TARGET" ]]; then
+  printf '    INITRD %s\n' "$INITRD_TARGET" >>/boot/extlinux/extlinux.conf
+fi
+cat >>/boot/extlinux/extlinux.conf <<'EOF'
+    FDTDIR /dtb/rockchip/
+    APPEND root=LABEL=echo-rk-root rootwait rw console=ttyS2,1500000 console=tty1 clk_ignore_unused pd_ignore_unused irqchip.gicv3_pseudo_nmi=0 systemd.unified_cgroup_hierarchy=1
+EOF
+
+ldconfig || true
+
+echo "== Enabling RK3588 systemd services =="
+for unit in \
+  sddm.service \
+  NetworkManager.service \
+  ssh.service \
+  avahi-daemon.service \
+  echo-rk3588-hardware-health.service \
+  echo-native-storage-broker-rk3588.service \
+  echo-disk-idle-rk3588.service \
+  echo-remote-gateway-status.service \
+  echo-agent-rk3588.service \
+  echo-smart-self-test-rk3588.timer \
+  echo-nas-data-backup-rk3588.timer \
+  echo-mdraid-check-rk3588.timer \
+  smbd.service \
+  wsdd2.service \
+  smartmontools.service; do
+  systemctl enable "$unit" || true
+done
+systemctl set-default graphical.target || true
+
+echo "== Post-installation finished =="

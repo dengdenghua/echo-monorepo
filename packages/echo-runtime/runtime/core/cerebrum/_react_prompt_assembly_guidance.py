@@ -185,6 +185,43 @@ def _fix_authorization_present(state: _AssemblyState) -> bool:
     return any(token in lowered for token in _FIX_AUTHORIZATION_EN)
 
 
+def _append_project_workspace_context(state: _AssemblyState) -> None:
+    if not (isinstance(state.effective_wp, str) and state.effective_wp.strip()):
+        return
+    _effective_wp_text = state.effective_wp.strip()
+    _workspace_label = (
+        "个人隔离工作目录"
+        if not (isinstance(state.wp, str) and state.wp.strip())
+        else "当前工作目录"
+    )
+    state.system_parts.append(
+        f"\n{_workspace_label}: {_effective_wp_text}\n"
+        "所有文件操作（list_cwd / read_file / write 等）的相对路径都基于此目录。"
+        "分析或编程时请从这个目录开始,不要使用其他目录。"
+    )
+    if not (isinstance(state.wp, str) and state.wp.strip()):
+        return
+    _rules = _load_project_rules(_effective_wp_text)
+    if _rules:
+        state.system_parts.append("\n<project-rules>\n" + _rules + "\n</project-rules>")
+    _profile = _build_project_profile_prompt(
+        _effective_wp_text,
+        include_diagnostics=state.is_code_mode,
+    )
+    if _profile:
+        # Keep live git/diagnostic status in volatile_parts so file
+        # edits or commits do not bust the byte-stable system prefix.
+        state.volatile_parts.append("\n<project-profile>\n" + _profile + "\n</project-profile>")
+
+
+def _ephemeral_ui_supported(state: _AssemblyState) -> bool:
+    """Whether the caller surface renders desktop ephemeral ``echo-ui`` widgets."""
+    for source in (state.user_context, state.metadata):
+        if isinstance(source, dict) and bool(source.get("ephemeral_ui_supported")):
+            return True
+    return False
+
+
 def _assemble_core_guidance(state: _AssemblyState) -> None:
     """Approval gate + workspace / project / code-mode / cadence sections."""
     from runtime.projectos.sizing_policy import PROJECT_SIZING_POLICY
@@ -202,29 +239,7 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
             "确认;应把 `approval_denied` 等事实准确写入安全计划,完成仍可安全完成的收尾"
         )
     if isinstance(state.effective_wp, str) and state.effective_wp.strip():
-        _effective_wp_text = state.effective_wp.strip()
-        _workspace_label = (
-            "个人隔离工作目录"
-            if not (isinstance(state.wp, str) and state.wp.strip())
-            else "当前工作目录"
-        )
-        state.system_parts.append(
-            f"\n{_workspace_label}: {_effective_wp_text}\n"
-            "所有文件操作（list_cwd / read_file / write 等）的相对路径都基于此目录。"
-            "分析或编程时请从这个目录开始,不要使用其他目录。"
-        )
-        if isinstance(state.wp, str) and state.wp.strip():
-            _rules = _load_project_rules(_effective_wp_text)
-            if _rules:
-                state.system_parts.append("\n<project-rules>\n" + _rules + "\n</project-rules>")
-            _profile = _build_project_profile_prompt(
-                _effective_wp_text,
-                include_diagnostics=state.is_code_mode,
-            )
-            if _profile:
-                state.system_parts.append(
-                    "\n<project-profile>\n" + _profile + "\n</project-profile>"
-                )
+        _append_project_workspace_context(state)
         if state.is_code_mode:
             state.system_parts.append(
                 "\n<code-mode>\n"
@@ -432,6 +447,19 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
                 "  参数 → 必须串行(分两轮 emit),不要塞一起。\n"
                 "</tool-choice-policy>"
             )
+
+
+    if _ephemeral_ui_supported(state):
+        state.system_parts.append(
+            "\n<desktop-ephemeral-ui>\n"
+            "当前任务来自桌面意图面板，完成后会在桌面「瞬态微 UI」浮层中渲染你的 Final Answer。\n"
+            "如回复包含结构化指标看板、参数配置表单或阶段时间线，可在 Final Answer 中附带**至多 1 个**严格合法的 `echo-ui` 围栏 JSON 代码块（以 ```echo-ui 开头、``` 结尾，禁止注释、尾逗号或 HTML）：\n"
+            "- 指标 (`metrics`): `{\"kind\":\"metrics\",\"title\":\"...\",\"intro\":\"...\",\"items\":[{\"label\":\"...\",\"value\":\"...\",\"delta\":\"...\",\"tone\":\"up|down|neutral\",\"numeric\":82,\"unit\":\"%\"}]}`\n"
+            "- 表单 (`form`): `{\"kind\":\"form\",\"title\":\"...\",\"intro\":\"...\",\"submitLabel\":\"...\",\"fields\":[{\"name\":\"...\",\"label\":\"...\",\"type\":\"text|number|select|toggle\",\"defaultValue\":\"...\",\"options\":[\"...\"],\"required\":true}]}`\n"
+            "- 时间线 (`timeline`): `{\"kind\":\"timeline\",\"title\":\"...\",\"intro\":\"...\",\"steps\":[{\"title\":\"...\",\"time\":\"...\",\"detail\":\"...\",\"status\":\"done|current|upcoming|blocked\"}]}`\n"
+            "多方案对比亦可直接输出标准 Markdown 表格（系统会自动转为可点选对比卡片）。普通问答或短摘要保持简洁 Markdown 即可，勿强行输出 JSON。\n"
+            "</desktop-ephemeral-ui>"
+        )
 
 
 def _assemble_delegation_guidance(state: _AssemblyState) -> None:

@@ -4,6 +4,7 @@ import {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -84,8 +85,12 @@ function GalleryLightbox({
   state: LightboxState | null;
   setState: React.Dispatch<React.SetStateAction<LightboxState | null>>;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const isOpen = Boolean(state && state.images.length > 0);
   useEffect(() => {
-    if (!state) return;
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement;
+    dialogRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setState(null);
       if (event.key === "ArrowRight")
@@ -111,18 +116,26 @@ function GalleryLightbox({
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = previousOverflow;
+      if (
+        previouslyFocused instanceof HTMLElement &&
+        previouslyFocused.isConnected
+      ) {
+        previouslyFocused.focus();
+      }
     };
-  }, [state, setState]);
+  }, [isOpen, setState]);
   if (!state || state.images.length === 0) return null;
   const images = state.images;
   const current = images[Math.min(state.index, images.length - 1)]!;
   const many = images.length > 1;
   return createPortal(
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={current.alt || "图片预览"}
-      className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-background/95 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-background/95 p-4 backdrop-blur-sm outline-none"
       onClick={() => setState(null)}
     >
       <button

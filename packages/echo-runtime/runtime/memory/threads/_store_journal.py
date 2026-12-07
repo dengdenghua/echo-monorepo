@@ -300,88 +300,90 @@ class ThreadJournalMixin:
         when ``fcntl``/``msvcrt`` aren't importable (e.g. WASM build).
         """
         import os as _os
+        import time as _time
 
-        with self._lock, target.open("a", encoding="utf-8") as handle:
-            fd = handle.fileno()
+        sidecar_lock = None
+        sidecar_fd = -1
+        with self._lock:
             locked = False
             try:
-                try:
-                    if _os.name == "nt":
+                if _os.name == "nt":
+                    lock_path = target.with_name(f".{target.name}.lock")
+                    try:
                         import msvcrt as _msvcrt
 
-                        # ``msvcrt.locking`` locks 1 byte at the CURRENT
-                        # file position, and mode "a" positions the fd
-                        # at EOF-at-open — a size that differs per
-                        # writer. Two writers opening at different sizes
-                        # would each lock a different byte and never
-                        # actually contend. Seek to a fixed offset (0)
-                        # first so every writer locks the *same* byte;
-                        # the append-position seek below then restores
-                        # the correct write cursor.
-                        handle.seek(0, 0)
+                        sidecar_lock = lock_path.open("a+b")
+                        sidecar_fd = sidecar_lock.fileno()
+                        sidecar_lock.seek(0, 0)
                         _msvcrt.locking(  # type: ignore[attr-defined]
-                            fd,
+                            sidecar_fd,
                             _msvcrt.LK_LOCK,  # type: ignore[attr-defined]
                             1,
                         )
                         locked = True
-                    else:
-                        import fcntl as _fcntl
-
-                        _fcntl.flock(fd, _fcntl.LOCK_EX)
-                        locked = True
-                except (OSError, ImportError) as lock_exc:
-                    locked = False
-                    # Degrading to an unlocked append re-opens the very
-                    # interleaving window this helper exists to close —
-                    # say so, or field corruption is undiagnosable.
-                    logger.warning(
-                        "thread-store: file lock unavailable for %s (%s); "
-                        "appending without cross-process lock",
-                        target.name,
-                        lock_exc,
-                    )
-                # Seek to end: another process may have extended the file
-                # since our ``open("a")`` computed the cursor. ``tell()``
-                # then reports the current size — zero means we are the
-                # writer that gets to lay down the ``session_meta`` header.
-                try:  # noqa: SIM105
-                    handle.seek(0, 2)
-                except OSError:  # best-effort · handle already at append position on most platforms
-                    pass
-                if header_line is not None and handle.tell() == 0:
-                    handle.write(header_line)
-                handle.write(line)
-                handle.flush()
-                try:  # noqa: SIM105
-                    _os.fsync(fd)
-                except OSError:  # best-effort · data already flushed to the OS buffer above
-                    pass
-            finally:
-                if locked:
+                    except (OSError, ImportError) as lock_exc:
+                        locked = False
+                        logger.warning(
+                            "thread-store: file lock unavailable for %s (%s); "
+                            "appending without cross-process lock",
+                            target.name,
+                            lock_exc,
+                        )
+                handle = None
+                for attempt in range(10):
                     try:
-                        if _os.name == "nt":
-                            import msvcrt as _msvcrt
+                        handle = target.open("a", encoding="utf-8")
+                        break
+                    except PermissionError:
+                        if _os.name != "nt" or attempt >= 9:
+                            raise
+                        _time.sleep(0.01 * (attempt + 1))
+                assert handle is not None
+                with handle:
+                    fd = handle.fileno()
+                    if _os.name != "nt":
+                        try:
+                            import fcntl as _fcntl
 
-                            try:  # noqa: SIM105
-                                handle.seek(0, 0)
-                            except (
-                                OSError
-                            ):  # best-effort · unlock below still targets the intended byte
-                                pass
-                            _msvcrt.locking(  # type: ignore[attr-defined]
-                                fd,
-                                _msvcrt.LK_UNLCK,  # type: ignore[attr-defined]
-                                1,
+                            _fcntl.flock(fd, _fcntl.LOCK_EX)
+                            locked = True
+                        except (OSError, ImportError) as lock_exc:
+                            locked = False
+                            logger.warning(
+                                "thread-store: file lock unavailable for %s (%s); "
+                                "appending without cross-process lock",
+                                target.name,
+                                lock_exc,
                             )
-                        else:
+                    with contextlib.suppress(OSError):
+                        handle.seek(0, 2)
+                    if header_line is not None and handle.tell() == 0:
+                        handle.write(header_line)
+                    handle.write(line)
+                    handle.flush()
+                    with contextlib.suppress(OSError):
+                        _os.fsync(fd)
+                    if locked and _os.name != "nt":
+                        with contextlib.suppress(OSError):
                             import fcntl as _fcntl
 
                             _fcntl.flock(fd, _fcntl.LOCK_UN)
-                    except (
-                        OSError
-                    ):  # best-effort · closing the handle below releases the OS lock anyway
-                        pass
+                        locked = False
+            finally:
+                if locked and _os.name == "nt" and sidecar_lock is not None:
+                    with contextlib.suppress(OSError):
+                        import msvcrt as _msvcrt
+
+                        with contextlib.suppress(OSError):
+                            sidecar_lock.seek(0, 0)
+                        _msvcrt.locking(  # type: ignore[attr-defined]
+                            sidecar_fd,
+                            _msvcrt.LK_UNLCK,  # type: ignore[attr-defined]
+                            1,
+                        )
+                if sidecar_lock is not None:
+                    with contextlib.suppress(OSError):
+                        sidecar_lock.close()
 
     def _session_meta(self, thread: dict[str, Any]) -> dict[str, Any]:
         """Build a ``session_meta`` header. The first line of each

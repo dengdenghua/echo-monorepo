@@ -694,14 +694,38 @@ def _conversation_messages_for_react(
         if tool_note is not None:
             history.append({"role": "system", "content": tool_note, "_tool_note": True})
     if max_messages > 0 and len(history) > max_messages:
-        dropped = len(history) - max_messages
-        history = history[-max_messages:]
-        image_carrying_indices = [i - dropped for i in image_carrying_indices if i >= dropped]
-        # Truncation can behead a note's assistant message. A note about a turn
-        # the model can no longer see is just noise, so drop it.
-        while history and history[0].get("_tool_note"):
-            history.pop(0)
-            image_carrying_indices = [i - 1 for i in image_carrying_indices if i >= 1]
+        has_compacted_summary = bool(
+            history
+            and turns
+            and (
+                "_compacted_" in str(turns[0].id or "")
+                or str(history[0].get("content") or "").startswith(("<sticky-facts>", "<summary>"))
+            )
+        )
+        if has_compacted_summary and max_messages >= 2:
+            # Keep the durable compaction summary & <sticky-facts> pinned at
+            # index 0 while trimming intermediate history to fit max_messages.
+            tail_keep = max_messages - 1
+            dropped = len(history) - tail_keep
+            pinned = history[0]
+            history = [pinned, *history[dropped:]]
+            image_carrying_indices = [
+                i - dropped + 1 for i in image_carrying_indices if i >= dropped
+            ]
+            while len(history) > 1 and history[1].get("_tool_note"):
+                history.pop(1)
+                image_carrying_indices = [
+                    i - 1 if i > 1 else i for i in image_carrying_indices if i != 1
+                ]
+        else:
+            dropped = len(history) - max_messages
+            history = history[-max_messages:]
+            image_carrying_indices = [i - dropped for i in image_carrying_indices if i >= dropped]
+            # Truncation can behead a note's assistant message. A note about a turn
+            # the model can no longer see is just noise, so drop it.
+            while history and history[0].get("_tool_note"):
+                history.pop(0)
+                image_carrying_indices = [i - 1 for i in image_carrying_indices if i >= 1]
     # Spend the image budget newest-first: a recent picture is far more likely
     # to be what a follow-up question refers to. The final entry is skipped —
     # it is the message being sent right now, and prompt assembly rebuilds it

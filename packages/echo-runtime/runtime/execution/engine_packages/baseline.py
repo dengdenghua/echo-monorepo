@@ -11,13 +11,17 @@ import uuid
 from pathlib import Path
 
 from . import versions
+from .acp_catalog import MANAGED_ACP_SPECS as _MANAGED_ACP_SPECS
 from .lock import ENGINES, platform_key
 from .store import EXECUTABLE_ENV, MANIFEST_NAME, MANIFEST_SCHEMA
 
-
 _NPM_BASELINES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "codebuddy": ("codebuddy", "@tencent-ai/codebuddy-code", ("bin/codebuddy",)),
-    "gemini": ("gemini", "@google/gemini-cli", ("bundle/gemini.js", "dist/index.js")),
+    "dsh": ("dsh", "@deepseek-ai/dsh", ("lib/bin.js",)),
+    **{
+        spec.id: (spec.bin_names[0], spec.package, spec.entrypoints)
+        for spec in _MANAGED_ACP_SPECS.values()
+    },
 }
 
 
@@ -68,15 +72,21 @@ def capture(root: Path, engine: str):
     staged = root / ".staging" / (engine + "-baseline-" + uuid.uuid4().hex)
     try:
         shutil.copytree(source, staged)
-        from .releases import verify
+        from .releases import verify, verify_node_entrypoint
 
-        command = [str(staged / entry)]
-        if engine in _NPM_BASELINES:
+        if engine in _MANAGED_ACP_SPECS:
             node = shutil.which("node")
             if not node:
                 raise RuntimeError("Node.js is required")
-            command.insert(0, node)
-        verify(command, version)
+            verify_node_entrypoint(node, staged / entry)
+        else:
+            command = [str(staged / entry)]
+            if engine in _NPM_BASELINES:
+                node = shutil.which("node")
+                if not node:
+                    raise RuntimeError("Node.js is required")
+                command.insert(0, node)
+            verify(command, version)
         files = {}
         for path in staged.rglob("*"):
             if path.is_file():

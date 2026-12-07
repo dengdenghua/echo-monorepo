@@ -56,6 +56,26 @@ class VideoFaceSearchRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=100)
 
 
+def _indexed_video_paths(db_path: str | None) -> list[str]:
+    """List ``video_path`` values from the video_meta table (or [])."""
+    import sqlite3
+
+    from runtime.platform.io.sqlite import connect_wal
+
+    path = db_path or "data/video_index.db"
+    if not Path(path).exists():
+        return []
+    try:
+        conn = connect_wal(path)
+        try:
+            rows = conn.execute("SELECT video_path FROM video_meta").fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    return [str(r[0]) for r in rows]
+
+
 class VideoClassifyRequest(BaseModel):
     directory: str = "."
     top_k: int = Field(default=5, ge=1, le=50)
@@ -180,24 +200,6 @@ def create_media_router(
         if not directory or directory.strip() in (".", ""):
             return None
         return str(Path(directory).expanduser() / "data" / "video_index.db")
-
-    def _indexed_video_paths(db_path: str | None) -> list[str]:
-        """List ``video_path`` values from the video_meta table (or [])."""
-        import sqlite3
-        from pathlib import Path
-
-        path = db_path or "data/video_index.db"
-        if not Path(path).exists():
-            return []
-        try:
-            conn = sqlite3.connect(path)
-            try:
-                rows = conn.execute("SELECT video_path FROM video_meta").fetchall()
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            return []
-        return [str(r[0]) for r in rows]
 
     @router.post("/video/index")
     def video_index(request: Request, req: VideoIndexRequest) -> dict[str, Any]:

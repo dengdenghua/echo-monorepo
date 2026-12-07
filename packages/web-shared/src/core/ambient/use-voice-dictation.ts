@@ -37,6 +37,32 @@ interface SpeechRecognitionInstanceLike {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionInstanceLike;
 
+export type VoiceControlCommand =
+  | "stop"
+  | "region_capture"
+  | "open_tasks"
+  | "open_superhub";
+
+export function detectVoiceControlCommand(
+  rawText: string,
+): VoiceControlCommand | null {
+  const clean = rawText.trim().replace(/[。！？，,.!?\s]+$/g, "");
+  if (!clean) return null;
+  if (/^(停止聆听|停止语音|关闭语音|闭嘴|别说了|暂停说话)$/.test(clean)) {
+    return "stop";
+  }
+  if (/^(圈选屏幕|框选屏幕|屏幕圈选|点选屏幕)$/.test(clean)) {
+    return "region_capture";
+  }
+  if (/^(打开任务|查看任务|打开任务视图)$/.test(clean)) {
+    return "open_tasks";
+  }
+  if (/^(打开中转站|超级中转站)$/.test(clean)) {
+    return "open_superhub";
+  }
+  return null;
+}
+
 function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
   if (typeof window === "undefined") return null;
   const candidate = window as unknown as {
@@ -69,6 +95,10 @@ function mapSpeechError(code?: string): string {
 export interface UseVoiceDictationOptions {
   lang?: string;
   onTranscript: (finalText: string) => void;
+  duplex?: boolean;
+  autoSubmitDelayMs?: number;
+  onUtteranceComplete?: (finalUtterance: string) => void;
+  onVoiceCommand?: (command: VoiceControlCommand) => boolean | void;
 }
 
 export interface VoiceDictationState {
@@ -76,6 +106,11 @@ export interface VoiceDictationState {
   listening: boolean;
   interimTranscript: string;
   error: string | null;
+  duplex: boolean;
+  setDuplex: (enabled: boolean) => void;
+  speaking: boolean;
+  speak: (text: string) => boolean;
+  interrupt: () => void;
   toggle: () => boolean;
   stop: () => void;
 }
@@ -83,6 +118,10 @@ export interface VoiceDictationState {
 export function useVoiceDictation({
   lang = "zh-CN",
   onTranscript,
+  duplex: initialDuplex = false,
+  autoSubmitDelayMs = 1400,
+  onUtteranceComplete,
+  onVoiceCommand,
 }: UseVoiceDictationOptions): VoiceDictationState {
   const [supported] = useState<boolean>(
     () => getSpeechRecognitionConstructor() !== null,
@@ -90,11 +129,42 @@ export function useVoiceDictation({
   const [listening, setListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [duplex, setDuplex] = useState(initialDuplex);
+  const [speaking, setSpeaking] = useState(false);
+
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+  const onUtteranceCompleteRef = useRef(onUtteranceComplete);
+  onUtteranceCompleteRef.current = onUtteranceComplete;
+  const onVoiceCommandRef = useRef(onVoiceCommand);
+  onVoiceCommandRef.current = onVoiceCommand;
+  const duplexRef = useRef(duplex);
+  duplexRef.current = duplex;
+
+  const utteranceBufferRef = useRef("");
+  const autoSubmitTimerRef = useRef<number | null>(null);
+
+  const clearAutoSubmitTimer = useCallback(() => {
+    if (autoSubmitTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(autoSubmitTimerRef.current);
+      autoSubmitTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelSpeechSynthesis = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      // Ignore speechSynthesis availability errors.
+    }
+    setSpeaking(false);
+  }, []);
 
   const stop = useCallback(() => {
+    clearAutoSubmitTimer();
+    utteranceBufferRef.current = "";
     const active = recognitionRef.current;
     if (!active) return;
     try {
@@ -104,10 +174,43 @@ export function useVoiceDictation({
     }
     setListening(false);
     setInterimTranscript("");
-  }, []);
+  }, [clearAutoSubmitTimer]);
+
+  const interrupt = useCallback(() => {
+    cancelSpeechSynthesis();
+    stop();
+  }, [cancelSpeechSynthesis, stop]);
+
+  const speak = useCallback(
+    (text: string): boolean => {
+      const clean = text.trim();
+      if (!clean || typeof window === "undefined") return false;
+      const synth = window.speechSynthesis;
+      if (!synth || typeof SpeechSynthesisUtterance === "undefined") {
+        return false;
+      }
+      try {
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance(clean.slice(0, 320));
+        utterance.lang = lang;
+        utterance.onstart = () => setSpeaking(true);
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+        setSpeaking(true);
+        synth.speak(utterance);
+        return true;
+      } catch {
+        setSpeaking(false);
+        return false;
+      }
+    },
+    [lang],
+  );
 
   useEffect(() => {
     return () => {
+      clearAutoSubmitTimer();
+      cancelSpeechSynthesis();
       const active = recognitionRef.current;
       recognitionRef.current = null;
       if (active) {
@@ -118,7 +221,7 @@ export function useVoiceDictation({
         }
       }
     };
-  }, []);
+  }, [cancelSpeechSynthesis, clearAutoSubmitTimer]);
 
   const toggle = useCallback((): boolean => {
     const Ctor = getSpeechRecognitionConstructor();
@@ -133,15 +236,23 @@ export function useVoiceDictation({
 
     setError(null);
     setInterimTranscript("");
+    utteranceBufferRef.current = "";
+    clearAutoSubmitTimer();
+    cancelSpeechSynthesis();
+
     const instance = new Ctor();
     instance.lang = lang;
-    instance.continuous = false;
+    instance.continuous = duplexRef.current;
     instance.interimResults = true;
 
     instance.onstart = () => {
       setListening(true);
     };
     instance.onresult = (event) => {
+      // Any user speech immediately interrupts ongoing TTS output (barge-in).
+      cancelSpeechSynthesis();
+      clearAutoSubmitTimer();
+
       let finalChunk = "";
       let interimChunk = "";
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -155,17 +266,47 @@ export function useVoiceDictation({
         }
       }
       setInterimTranscript(interimChunk.trim());
-      if (finalChunk.trim()) {
-        onTranscriptRef.current(finalChunk.trim());
+
+      const cleanedFinal = finalChunk.trim();
+      if (!cleanedFinal) return;
+
+      const command = detectVoiceControlCommand(cleanedFinal);
+      if (command) {
+        if (command === "stop") {
+          stop();
+          return;
+        }
+        if (onVoiceCommandRef.current?.(command) === true) {
+          utteranceBufferRef.current = "";
+          return;
+        }
+      }
+
+      onTranscriptRef.current(cleanedFinal);
+
+      if (duplexRef.current && onUtteranceCompleteRef.current) {
+        utteranceBufferRef.current = utteranceBufferRef.current
+          ? `${utteranceBufferRef.current} ${cleanedFinal}`
+          : cleanedFinal;
+        autoSubmitTimerRef.current = window.setTimeout(() => {
+          const ready = utteranceBufferRef.current.trim();
+          utteranceBufferRef.current = "";
+          autoSubmitTimerRef.current = null;
+          if (ready) {
+            onUtteranceCompleteRef.current?.(ready);
+          }
+        }, autoSubmitDelayMs);
       }
     };
     instance.onerror = (event) => {
+      clearAutoSubmitTimer();
       const msg = mapSpeechError(event.error);
       if (msg) setError(msg);
       setListening(false);
       setInterimTranscript("");
     };
     instance.onend = () => {
+      clearAutoSubmitTimer();
       recognitionRef.current = null;
       setListening(false);
       setInterimTranscript("");
@@ -182,13 +323,25 @@ export function useVoiceDictation({
       setError("无法启动语音听写，请检查麦克风占用状态");
       return false;
     }
-  }, [lang, listening, stop]);
+  }, [
+    autoSubmitDelayMs,
+    cancelSpeechSynthesis,
+    clearAutoSubmitTimer,
+    lang,
+    listening,
+    stop,
+  ]);
 
   return {
     supported,
     listening,
     interimTranscript,
     error,
+    duplex,
+    setDuplex,
+    speaking,
+    speak,
+    interrupt,
     toggle,
     stop,
   };

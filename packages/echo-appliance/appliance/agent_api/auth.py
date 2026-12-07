@@ -11,6 +11,8 @@ from runtime.safety.auth.principal import (
     SESSION_COOKIE_NAME,
     clear_session_cookie,
     resolve_principal,
+    session_cookie_name,
+    session_cookie_names,
 )
 
 from .passwords import hash_password, verify_password
@@ -78,6 +80,8 @@ __all__ = [
     "hash_password",
     "provision_owner_identity",
     "resolve_principal",
+    "session_cookie_name",
+    "session_cookie_names",
     "verify_jwt_hs256",
     "verify_password",
 ]

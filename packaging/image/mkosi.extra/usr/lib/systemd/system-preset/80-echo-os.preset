@@ -28,6 +28,7 @@ enable echo-removable-storage-health.service
 enable cups.service
 enable echo-printing-health.service
 disable saned.socket
+disable saned@.service
 enable echo-scanning-health.service
 enable echo-core-apps-health.service
 enable echo-restore-transaction-health.service

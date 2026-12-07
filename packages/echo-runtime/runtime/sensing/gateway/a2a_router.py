@@ -93,11 +93,21 @@ async def _resolve_agent_card(url: str, bearer_token: str | None = None) -> dict
     except ImportError as exc:  # pragma: no cover
         raise HTTPException(500, "a2a-sdk not installed") from exc
 
+    from runtime.sensing.gateway.remote_credentials import remote_client, validate_a2a_url
+
+    is_real_sdk = getattr(ClientFactory.create_from_url, "__module__", "").startswith("a2a.")
+    try:
+        validate_a2a_url(
+            url,
+            allow_loopback_http=bool(bearer_token),
+            resolve_dns=is_real_sdk,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
     factory = ClientFactory()
     try:
         if bearer_token:
-            from runtime.sensing.gateway.remote_credentials import remote_client
-
             client = await remote_client({"base_url": url}, token=bearer_token)
         else:
             client = await factory.create_from_url(url)

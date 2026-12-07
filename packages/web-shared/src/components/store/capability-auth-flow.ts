@@ -7,27 +7,68 @@ import { oauthStatus } from "@/core/mcp/api";
 
 // 插件市场的授权轮询:网页 OAuth 回调轮询 + CLI 设备流监控。
 
+export interface PollOAuthOptions {
+  signal?: AbortSignal;
+  popup?: Window | null;
+}
+
 export function pollOAuth(
   server: string,
   timeoutMs = 90_000,
+  opts?: PollOAuthOptions,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const startedAt = Date.now();
+    let timer: number | null = null;
+    let popupClosedAt: number | null = null;
+    let settled = false;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onAbort);
+      resolve(ok);
+    };
+
+    const onAbort = () => finish(false);
+    if (opts?.signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    opts?.signal?.addEventListener("abort", onAbort, { once: true });
+
     const tick = async () => {
+      if (settled || opts?.signal?.aborted) {
+        finish(false);
+        return;
+      }
       try {
         const st = await oauthStatus(server);
         if (st.authorized) {
-          resolve(true);
+          finish(true);
           return;
         }
       } catch {
         // 网络抖动忽略,继续轮询
       }
-      if (Date.now() - startedAt >= timeoutMs) {
-        resolve(false);
+      if (settled || opts?.signal?.aborted) {
+        finish(false);
         return;
       }
-      window.setTimeout(() => void tick(), 1500);
+      const now = Date.now();
+      if (opts?.popup?.closed) {
+        popupClosedAt ??= now;
+        if (now - popupClosedAt >= 3_000) {
+          finish(false);
+          return;
+        }
+      }
+      if (now - startedAt >= timeoutMs) {
+        finish(false);
+        return;
+      }
+      timer = window.setTimeout(() => void tick(), 1500);
     };
     void tick();
   });

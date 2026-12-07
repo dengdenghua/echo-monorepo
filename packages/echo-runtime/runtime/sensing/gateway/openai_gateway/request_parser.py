@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
 from runtime.platform.models.custom_model_selection import (
@@ -9,6 +12,47 @@ from runtime.platform.models.custom_model_selection import (
 )
 
 _DEFAULT_MAX_TOKENS = 131072
+_CACHE_LOCK = threading.Lock()
+_CUSTOM_MODELS_FILE_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+_CUSTOM_ROUTER_CACHE: OrderedDict[tuple[Any, ...], tuple[Any, str]] = OrderedDict()
+_MAX_ROUTER_CACHE_SIZE = 64
+
+
+def _load_custom_models(custom_path: Path) -> dict[str, Any] | None:
+    if not custom_path.exists():
+        return None
+    stat = custom_path.stat()
+    key = str(custom_path)
+    with _CACHE_LOCK:
+        cached = _CUSTOM_MODELS_FILE_CACHE.get(key)
+        if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+            return cached[2]
+    data = json.loads(custom_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return None
+    with _CACHE_LOCK:
+        _CUSTOM_MODELS_FILE_CACHE[key] = (stat.st_mtime_ns, stat.st_size, data)
+    return data
+
+
+def _router_cache_key(
+    router_cls: Any,
+    provider: str,
+    base_url: str,
+    api_key: str,
+    upstream_model: str,
+    headers: dict[str, Any] | None,
+    entry: dict[str, Any],
+) -> tuple[Any, ...]:
+    return (
+        id(router_cls),
+        provider,
+        base_url,
+        api_key,
+        upstream_model,
+        json.dumps(headers, sort_keys=True, ensure_ascii=False) if headers else "",
+        json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str),
+    )
 
 
 def _resolve_custom_model_router(
@@ -36,9 +80,7 @@ def _resolve_custom_model_router(
         from runtime.platform.process.paths import app_paths as _app_paths
 
         _custom_path = _app_paths().custom_models_path
-        if not _custom_path.exists():
-            return router, model_name
-        _custom_data = json.loads(_custom_path.read_text(encoding="utf-8"))
+        _custom_data = _load_custom_models(_custom_path)
         if not isinstance(_custom_data, dict):
             return router, model_name
         _selection = resolve_custom_model_selection(_custom_data, model_name)
@@ -107,34 +149,50 @@ def _resolve_custom_model_router(
         if _provider in ("anthropic", "claude"):
             from runtime.sensing.model_router.anthropic_router import AnthropicModelRouter
 
-            new_router: Any = AnthropicModelRouter(
-                api_key=_api_key,
-                default_model=_upstream_model,
-                base_url=(_base_url or None),
-            )
+            router_cls: Any = AnthropicModelRouter
+            router_kwargs: dict[str, Any] = {
+                "api_key": _api_key,
+                "default_model": _upstream_model,
+                "base_url": _base_url or None,
+            }
         elif _provider in ("gemini", "google"):
             from runtime.sensing.model_router.gemini_router import GeminiModelRouter
 
-            new_router = GeminiModelRouter(
-                api_key=_api_key,
-                default_model=_upstream_model,
-                base_url=(_base_url or "https://generativelanguage.googleapis.com/v1beta"),
-                extra_headers=_headers,
-            )
+            router_cls = GeminiModelRouter
+            router_kwargs = {
+                "api_key": _api_key,
+                "default_model": _upstream_model,
+                "base_url": _base_url or "https://generativelanguage.googleapis.com/v1beta",
+                "extra_headers": _headers,
+            }
         elif _provider in ("openai", "openai-compatible", "openai_compat"):
             from runtime.sensing.model_router.openai_router import OpenAIModelRouter
 
-            new_router = OpenAIModelRouter(
-                base_url=_base_url,
-                api_key=_api_key,
-                default_model=_upstream_model,
-                extra_headers=_headers,
-                custom_model_entry=_custom_entry,
-            )
+            router_cls = OpenAIModelRouter
+            router_kwargs = {
+                "base_url": _base_url,
+                "api_key": _api_key,
+                "default_model": _upstream_model,
+                "extra_headers": _headers,
+                "custom_model_entry": _custom_entry,
+            }
         else:
             return router, model_name
-        resolved_model = _upstream_model
-        return new_router, resolved_model
+        cache_key = _router_cache_key(
+            router_cls, _provider, _base_url, _api_key, _upstream_model, _headers, _custom_entry
+        )
+        with _CACHE_LOCK:
+            cached_router = _CUSTOM_ROUTER_CACHE.get(cache_key)
+            if cached_router is not None:
+                _CUSTOM_ROUTER_CACHE.move_to_end(cache_key)
+                return cached_router[0], _upstream_model
+        new_router = router_cls(**router_kwargs)
+        with _CACHE_LOCK:
+            _CUSTOM_ROUTER_CACHE[cache_key] = (new_router, _upstream_model)
+            _CUSTOM_ROUTER_CACHE.move_to_end(cache_key)
+            while len(_CUSTOM_ROUTER_CACHE) > _MAX_ROUTER_CACHE_SIZE:
+                _CUSTOM_ROUTER_CACHE.popitem(last=False)
+        return new_router, _upstream_model
     except Exception as _e:  # noqa: BLE001
         _logger = logging.getLogger(__name__)
         _logger.debug("custom model resolution failed for %s: %s", model_name, _e)
@@ -145,10 +203,7 @@ def _custom_model_entry(model_name: str) -> dict[str, Any] | None:
     try:
         from runtime.platform.process.paths import app_paths as _app_paths
 
-        _custom_path = _app_paths().custom_models_path
-        if not _custom_path.exists():
-            return None
-        _custom_data = json.loads(_custom_path.read_text(encoding="utf-8"))
+        _custom_data = _load_custom_models(_app_paths().custom_models_path)
         if not isinstance(_custom_data, dict):
             return None
         selection = resolve_custom_model_selection(_custom_data, model_name)
@@ -185,10 +240,7 @@ def _custom_model_entry_for(model_name: str, resolved_model: str) -> dict[str, A
     try:
         from runtime.platform.process.paths import app_paths as _app_paths
 
-        custom_path = _app_paths().custom_models_path
-        if not custom_path.exists():
-            return None
-        custom_data = json.loads(custom_path.read_text(encoding="utf-8"))
+        custom_data = _load_custom_models(_app_paths().custom_models_path)
         if not isinstance(custom_data, dict):
             return None
         for candidate in custom_data.values():

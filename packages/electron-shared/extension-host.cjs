@@ -108,9 +108,21 @@ function createExtensionHost({
     }
   };
   const extensionBase = (id) => `chrome-extension://${id}/`;
+  const EXTENSION_SAFE_PROTOCOLS = new Set([
+    "http:",
+    "https:",
+    "chrome-extension:",
+    "about:",
+    "echo:",
+  ]);
   // Extensions pass page paths relative to their own root.
-  const extensionUrl = (id, value) =>
-    new URL(String(value ?? ""), extensionBase(id)).href;
+  const extensionUrl = (id, value) => {
+    const resolved = new URL(String(value ?? ""), extensionBase(id));
+    if (!EXTENSION_SAFE_PROTOCOLS.has(resolved.protocol)) {
+      throw new Error(`Blocked extension URL protocol: ${resolved.protocol}`);
+    }
+    return resolved.href;
+  };
   /** A file inside the extension's folder, never outside it. */
   const extensionFile = (ext, relative) => {
     if (!ext || typeof relative !== "string") return null;
@@ -650,14 +662,32 @@ function createExtensionHost({
         : {}),
       title: ext?.name || "",
       autoHideMenuBar: true,
-      webPreferences: { session, sandbox: true, contextIsolation: true },
+      webPreferences: {
+        session,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        webSecurity: true,
+      },
     });
     const windowId = EXTENSION_WINDOW_BASE + win.id;
     extensionWindows.set(windowId, { win, extensionId: id });
     win.webContents.setWindowOpenHandler(({ url }) => {
-      openUrlInTab(url);
+      if (/^(https?:|chrome-extension:|echo:)/i.test(String(url || ""))) {
+        openUrlInTab(url);
+      }
       return { action: "deny" };
     });
+    const guardExtNavigation = (navEvent, targetUrl) => {
+      if (String(targetUrl || "").startsWith(extensionBase(id))) return;
+      navEvent.preventDefault();
+      if (/^(https?:|echo:)/i.test(String(targetUrl || ""))) {
+        openUrlInTab(targetUrl);
+      }
+    };
+    win.webContents.on("will-navigate", guardExtNavigation);
+    win.webContents.on("will-redirect", guardExtNavigation);
     win.on("closed", () => {
       extensionWindows.delete(windowId);
       dispatch(id, "windows.onRemoved", [windowId]);

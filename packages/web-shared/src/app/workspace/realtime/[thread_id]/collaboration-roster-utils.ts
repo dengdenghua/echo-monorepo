@@ -221,7 +221,7 @@ export function buildCollaborationTurnContext({
     team_mode: isCoworkMode ? "cowork" : "chat",
     response_mode_override: teamModeIntent,
     serve_mesh: serveMeshForMode(teamModeIntent),
-    topology_id: teamModeIntent === "cluster" ? "cowork" : undefined,
+    topology_id: undefined,
     agent_roster: collaborationRoster,
     team_members: collaborationRoster.map((agent) => agent.display_name),
     team_leader: collaborationRoster[0]?.display_name ?? effectiveAgentId,

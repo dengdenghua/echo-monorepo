@@ -1,4 +1,5 @@
 """Text normalization for inferring workspace read-only intent, never grants."""
+
 from __future__ import annotations
 
 import re

@@ -132,10 +132,10 @@ async def broadcast_authorized_team_sockets(
     ) -> None:
         operation = socket.close(code=4403) if close else socket.send_json(resolved_payload)
         if owner_loop is None or owner_loop is current_loop:
-            await operation
+            await asyncio.wait_for(operation, timeout=5.0)
         elif not owner_loop.is_closed():
             dispatched = asyncio.run_coroutine_threadsafe(operation, owner_loop)
-            await asyncio.wrap_future(dispatched)
+            await asyncio.wait_for(asyncio.wrap_future(dispatched), timeout=5.0)
         else:
             operation.close()
             raise RuntimeError("WebSocket owner loop is closed")
@@ -145,13 +145,23 @@ async def broadcast_authorized_team_sockets(
             await _dispatch(socket, owner_loop, close=True)
 
     dead: list[tuple[str, WebSocket]] = []
-    for participant_id, socket, owner_loop in authorized:
-        if (exclude and participant_id == exclude) or (include and participant_id != include):
-            continue
-        try:
-            await _dispatch(socket, owner_loop, close=False)
-        except _SOCKET_ERRORS:
-            dead.append((participant_id, socket))
+    targets = [
+        (participant_id, socket, owner_loop)
+        for participant_id, socket, owner_loop in authorized
+        if not ((exclude and participant_id == exclude) or (include and participant_id != include))
+    ]
+    if targets:
+        send_results = await asyncio.gather(
+            *(_dispatch(socket, owner_loop, close=False) for _, socket, owner_loop in targets),
+            return_exceptions=True,
+        )
+        for (participant_id, socket, _owner_loop), outcome in zip(
+            targets, send_results, strict=True
+        ):
+            if isinstance(outcome, _SOCKET_ERRORS):
+                dead.append((participant_id, socket))
+            elif isinstance(outcome, BaseException):
+                raise outcome
     if dead:
         with lock:
             current_room = live_sockets.get(team_id)
@@ -445,10 +455,13 @@ async def _drive_round_robin_twins(ctx: TeamRoomWsContext, team_id: str) -> None
         holder = next((p for p in room.participants if p.id == holder_id), None)
         if holder is None:
             return
-        if not await _twin_speak(ctx, team_id, holder):
-            return
+        try:
+            spoke = await _twin_speak(ctx, team_id, holder)
+        except Exception:  # noqa: BLE001 — failed twin must still advance floor
+            spoke = False
         spoken.add(holder_id)
-        # The twin "spoke" → round_robin hands the floor to the next seat.
+        # The twin "spoke" (or failed cleanly) → round_robin hands the floor
+        # to the next seat so the room never wedges permanently on one twin.
         with ctx.lock:
             room = ctx.teams.get(team_id)
             if room is None:
@@ -457,6 +470,8 @@ async def _drive_round_robin_twins(ctx: TeamRoomWsContext, team_id: str) -> None
             ctx.teams[team_id] = advanced
             ctx.save()
         await ctx.broadcast_floor(team_id, advanced)
+        if not spoke:
+            return
 
 
 async def _dispatch_room_receipt(
@@ -556,6 +571,8 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
     owner_loop = asyncio.get_running_loop()
     ready_payload: dict[str, Any] | None = None
     reject_reason: str | None = None
+    superseded_ws: WebSocket | None = None
+    superseded_loop: asyncio.AbstractEventLoop | None = None
     with lock:
         team = teams.get(team_id)
         if team is not None:
@@ -606,7 +623,7 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
                     # the server-owned name for established members; the
                     # participant endpoint remains the explicit rename path.
                     display_name=resolved_display_name,
-                    role=_normalize_participant_role(existing.role if existing else "viewer"),
+                    role=_normalize_participant_role(existing.role if existing else "member"),
                     actor_id=existing.actor_id if existing and existing.actor_id else actor,
                     joined_at=existing.joined_at if existing else now,
                     last_seen_at=now,
@@ -629,8 +646,14 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
                     }
                 )
                 teams[team_id] = team
-                live_sockets.setdefault(team_id, {})[participant_id] = ws
-                socket_loops.setdefault(team_id, {})[participant_id] = owner_loop
+                room_sockets = live_sockets.setdefault(team_id, {})
+                room_loops = socket_loops.setdefault(team_id, {})
+                prev_ws = room_sockets.get(participant_id)
+                if prev_ws is not None and prev_ws is not ws:
+                    superseded_ws = prev_ws
+                    superseded_loop = room_loops.get(participant_id)
+                room_sockets[participant_id] = ws
+                room_loops[participant_id] = owner_loop
                 ctx.presence_seen[(team_id, participant_id)] = now
                 display_name = participant.display_name
                 _save()
@@ -646,34 +669,41 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
         await ws.close(code=4403 if reject_reason else 4404)
         return
 
-    if ctx.transcript is not None:
-        try:
-            ready_payload["cursor_epoch"] = await asyncio.to_thread(ctx.transcript.epoch, team_id)
-        except Exception:  # noqa: BLE001 - no ready acknowledgement for an unavailable transcript
-            from ._team_room_departure import disconnect_room
+    if superseded_ws is not None:
+        from ._team_room_departure import close_superseded_socket
 
-            disconnect_room(ctx, ws, team_id, participant_id)
-            await ws.send_json(
-                {
-                    "type": "error",
-                    "code": "room_transcript_unavailable",
-                    "message": "Room messages are temporarily unavailable",
-                    "retryable": True,
-                }
-            )
-            await ws.close(code=1013)
-            return
-    await _broadcast(team_id, ready_payload, include=participant_id)
-    await _broadcast_presence(team_id)
+        await close_superseded_socket(superseded_ws, superseded_loop, owner_loop)
 
     # Per-connection anti-flood limiter. Local to the handler, so it's
     # freed when the connection closes — no shared map to leak.
     _msg_limiter = SlidingWindowLimiter(limit=_TEAM_WS_MSG_PER_SEC, window_s=1.0)
 
     try:
+        if ctx.transcript is not None:
+            try:
+                ready_payload["cursor_epoch"] = await asyncio.to_thread(
+                    ctx.transcript.epoch, team_id
+                )
+            except Exception:  # noqa: BLE001 - no ready acknowledgement for an unavailable transcript
+                from ._team_room_departure import disconnect_room
+
+                disconnect_room(ctx, ws, team_id, participant_id)
+                await ws.send_json(
+                    {
+                        "type": "error",
+                        "code": "room_transcript_unavailable",
+                        "message": "Room messages are temporarily unavailable",
+                        "retryable": True,
+                    }
+                )
+                await ws.close(code=1013)
+                return
+        await _broadcast(team_id, ready_payload, include=participant_id)
+        await _broadcast_presence(team_id)
+
         while True:
             raw = await ws.receive_text()
-            ctx.refresh()
+            await asyncio.to_thread(ctx.refresh)
             # Drop oversized or over-rate frames before parsing/broadcast so
             # one client can't amplify a flood across the whole room.
             if len(raw) > _TEAM_WS_MAX_MSG_BYTES:
@@ -955,9 +985,7 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
                         )
                         if granted is not None:
                             await _twin_speak(ctx, team_id, granted)
-    except WebSocketDisconnect:  # noqa: BLE001 — WS closed normally during send; cleanup proceeds
-        pass
-    except (ConnectionError, TimeoutError, OSError):  # noqa: BLE001 — WS send failed; cleanup proceeds
+    except _SOCKET_ERRORS:  # noqa: BLE001 — WS disconnected or send failed; cleanup proceeds
         pass
     finally:
         from ._team_room_departure import disconnect_room

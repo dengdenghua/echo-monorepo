@@ -1,6 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { EchoAppIcon } from "./echo-app-icons";
 import {
   EchoEntityIcon,
   ECHO_GLASS_TONE_PALETTES,
@@ -10,9 +11,10 @@ import {
   ECHO_GLASS_TONES,
   echoGlassIconForApp,
 } from "./echo-glass-icons";
+import { resolveRichEntityIcon } from "./rich-entity-icon-catalog";
 
 describe("EchoEntityIcon & resolver", () => {
-  it("registers all 9 workbench built-ins including mail", () => {
+  it("registers all 8 workbench built-ins including mail", () => {
     expect(echoGlassIconForApp("echo:/workspace/mail")).toEqual({
       icon: "mail",
       tone: "ocean",
@@ -29,10 +31,6 @@ describe("EchoEntityIcon & resolver", () => {
       icon: "kanban",
       tone: "violet",
     });
-    expect(resolveEchoEntityIcon({ id: "paper-trading", kind: "app" })).toEqual({
-      icon: "chart",
-      tone: "lagoon",
-    });
     expect(resolveEchoEntityIcon({ id: "design", kind: "app" })).toEqual({
       icon: "pen",
       tone: "coral",
@@ -40,10 +38,6 @@ describe("EchoEntityIcon & resolver", () => {
     expect(resolveEchoEntityIcon({ id: "narrative", kind: "app" })).toEqual({
       icon: "quill",
       tone: "amber",
-    });
-    expect(resolveEchoEntityIcon({ id: "evolution", kind: "app" })).toEqual({
-      icon: "helix",
-      tone: "brand",
     });
     expect(resolveEchoEntityIcon({ id: "intelligence", kind: "app" })).toEqual({
       icon: "bolt",
@@ -71,10 +65,6 @@ describe("EchoEntityIcon & resolver", () => {
     expect(resolveEchoEntityIcon({ id: "comfyui_bridge" })).toEqual({
       icon: "bolt",
       tone: "violet",
-    });
-    expect(resolveEchoEntityIcon({ id: "mx2025_viewer" })).toEqual({
-      icon: "chat",
-      tone: "ocean",
     });
     expect(resolveEchoEntityIcon({ id: "whale_eye" })).toEqual({
       icon: "search",
@@ -171,5 +161,154 @@ describe("EchoEntityIcon & resolver", () => {
       />,
     );
     expect(container.querySelector('[data-testid="custom-brand"]')).toBeInTheDocument();
+  });
+
+  it("renders unique rich icons for all 13 PluginHub plugins and 25 un-imaged capabilities", () => {
+    const pluginIds = [
+      "computer_control",
+      "documents",
+      "pdf",
+      "presentations",
+      "spreadsheets",
+      "project_wiki",
+      "browser_control",
+      "clip_studio",
+      "director_stage",
+      "comfyui_bridge",
+      "github",
+      "knowledge_storage",
+      "whale_eye",
+    ];
+    const pluginPairs = new Set(
+      pluginIds.map((id) => {
+        const spec = resolveRichEntityIcon({ id, kind: "plugin" });
+        return `${spec.glyph}:${spec.palette}`;
+      }),
+    );
+    expect(pluginPairs.size).toBe(pluginIds.length);
+
+    const unImagedCapIds = [
+      "freebuff-cli",
+      "freebuff2api-community",
+      "codex-app-tools",
+      "unified-computer-use",
+      "codex-hotspot-client",
+      "coating-ai",
+      "projection-optics",
+      "lighttools-control",
+      "solidworks-control",
+      "rea-control",
+      "zemax-control",
+      "blender-control",
+      "kicad-control",
+      "lens-toolkit",
+      "deepnote",
+      "hex",
+      "hubspot",
+      "hugging-face",
+      "neon-postgres",
+      "netlify",
+      "render",
+      "codex-marketplace:adobe@openai-curated",
+      "codex-marketplace:lovable@openai-curated",
+      "codex-marketplace:consensus@openai-curated",
+      "codex-marketplace:higgsfield@openai-curated",
+    ];
+    const capPairs = new Set(
+      unImagedCapIds.map((id) => {
+        const spec = resolveRichEntityIcon({ id, kind: "connector" });
+        return `${spec.glyph}:${spec.palette}`;
+      }),
+    );
+    expect(capPairs.size).toBe(unImagedCapIds.length);
+  });
+
+  it("distributes varied skills across distinct glyph+palette pairs consistently", () => {
+    const sampleSkills = [
+      "academic-paper-expert",
+      "ad-copywriter",
+      "ad-creative",
+      "agent-generator",
+      "skill-creator",
+      "plugin-creator",
+      "app-creator",
+      "api-and-interface-design",
+      "api-doc-gen",
+      "api-shape-explorer",
+      "auto-hypothesis-test",
+      "auto-stat-test",
+      "backend-building",
+      "frontend-design",
+      "agnes-image-generate",
+      "agnes-video-generate",
+      "security-audit-helper",
+      "legal-contract-review",
+      "docker-deploy-helper",
+      "sqlite-backup-tool",
+      "westock-finance",
+      "playwright-crawler",
+      "wechat-article-writer",
+      "feishu-notify-bot",
+      "podcast-tts-studio",
+      "i18n-ocr-translator",
+      "jira-sprint-board",
+      "shopify-growth-helper",
+      "custom-skill-alpha",
+      "custom-skill-beta",
+      "custom-skill-gamma",
+      "custom-skill-delta",
+      "custom-skill-epsilon",
+    ];
+    const counts = new Map<string, number>();
+    for (const id of sampleSkills) {
+      const spec = resolveRichEntityIcon({ id, name: id, kind: "skill" });
+      const pair = `${spec.glyph}:${spec.palette}`;
+      counts.set(pair, (counts.get(pair) ?? 0) + 1);
+    }
+    const maxShare = Math.max(...counts.values()) / sampleSkills.length;
+    expect(counts.size).toBeGreaterThanOrEqual(24);
+    expect(maxShare).toBeLessThanOrEqual(0.15);
+
+    expect(
+      resolveRichEntityIcon({
+        id: "backend-building",
+        name: "后端开发",
+        description: "Node and Python service scaffolding",
+        tags: ["backend"],
+      }),
+    ).toEqual(
+      resolveRichEntityIcon({
+        id: "backend-building",
+        name: "后端开发",
+        description: "Node and Python service scaffolding",
+        tags: ["backend"],
+      }),
+    );
+  });
+
+  it("supports appearance='rich' without SVG blur filters and applies tones in EchoAppIcon", () => {
+    const { container } = render(
+      <EchoEntityIcon
+        id="computer_control"
+        name="电脑控制"
+        kind="plugin"
+        appearance="rich"
+        iconUrl="https://example.test/broken.png"
+        imgTestId="rich-broken-img"
+      />,
+    );
+    const img = container.querySelector('[data-testid="rich-broken-img"]') as HTMLImageElement;
+    fireEvent.error(img);
+
+    const root = container.querySelector('[data-slot="echo-entity-icon"]');
+    expect(root).toHaveAttribute("data-rich-glyph", "Monitor");
+    expect(root).toHaveAttribute("data-rich-palette", "ocean");
+    expect(container.querySelector("svg")).toBeInTheDocument();
+    expect(container.querySelector("filter, feGaussianBlur")).toBeNull();
+
+    const violet = render(<EchoAppIcon icon="bolt" tone="violet" />);
+    const amber = render(<EchoAppIcon icon="bolt" tone="amber" />);
+    expect(violet.container.innerHTML).toContain("#B58BFF");
+    expect(amber.container.innerHTML).toContain("#FFD166");
   });
 });

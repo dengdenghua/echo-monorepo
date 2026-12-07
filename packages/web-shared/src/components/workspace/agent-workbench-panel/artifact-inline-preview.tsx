@@ -19,6 +19,7 @@ import {
 import {
   artifactDisplayPath,
   normalizeWorkspaceArtifactRef,
+  parseWorkspaceOutputRef,
   urlOfArtifact,
 } from "@/core/artifacts/utils";
 import {
@@ -35,6 +36,7 @@ import { ArtifactLink } from "@/components/workspace/citations/artifact-link";
 import { useStreamdownPlugins } from "@/core/streamdown";
 import type { StreamdownProps } from "streamdown";
 import type { DiffEntry } from "../agent-workbench-utils";
+import type { LiveToolEvent } from "../live-tool-timeline";
 
 const LazyStreamdown = lazy(
   () => import("@/components/ai-elements/streamdown-host"),
@@ -49,6 +51,106 @@ const LazyCodeEditor = lazy(() =>
 
 /** Rendering more than this freezes the panel; the full file is a download. */
 const CODE_PREVIEW_LIMIT = 200 * 1024;
+
+function normalizePathKey(raw: string): string {
+  const slash = raw.trim().replaceAll("\\", "/");
+  return /^[A-Za-z]:\//.test(slash) ? slash.toLowerCase() : slash;
+}
+
+function isLocalFilesystemPath(filepath: string): boolean {
+  if (parseWorkspaceOutputRef(filepath)) return false;
+  return (
+    /^[A-Za-z]:[\\/]/.test(filepath) ||
+    (filepath.startsWith("/") && !filepath.startsWith("/mnt/"))
+  );
+}
+
+function isPathInsideDir(filepath: string, dir?: string): boolean {
+  const cleanDir = dir ? normalizePathKey(dir).replace(/\/+$/, "") : "";
+  if (!cleanDir) return false;
+  const cleanFile = normalizePathKey(filepath);
+  return cleanFile === cleanDir || cleanFile.startsWith(`${cleanDir}/`);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("{")) return null;
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+const WRITE_TOOL_NAME_PATTERN =
+  /(?:write_text_file|write_file|create_file|save_file|replace_file|patch_file|edit_file)/i;
+const FILE_PATH_KEYS = [
+  "path",
+  "file_path",
+  "filepath",
+  "filePath",
+  "target_path",
+  "output_path",
+  "artifact_path",
+  "written_path",
+] as const;
+
+function extractWrittenFileSnapshots(
+  allEvents: LiveToolEvent[] | undefined,
+  currentTurnEntries: DiffEntry[],
+  threadId: string,
+) {
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const contentByKey = new Map<string, string>();
+  for (const event of allEvents ?? []) {
+    const rawInput = asRecord(event.input);
+    const args = asRecord(rawInput?.arguments) ?? rawInput;
+    if (!args) continue;
+    let rawPath = "";
+    for (const key of FILE_PATH_KEYS) {
+      const candidate = args[key];
+      if (typeof candidate === "string" && candidate.trim()) {
+        rawPath = candidate.trim();
+        break;
+      }
+    }
+    if (!rawPath) continue;
+    const inlineText =
+      typeof args.content === "string"
+        ? args.content
+        : typeof args.text === "string"
+          ? args.text
+          : undefined;
+    if (inlineText === undefined && !WRITE_TOOL_NAME_PATTERN.test(event.name)) {
+      continue;
+    }
+    const ref = normalizeWorkspaceArtifactRef(rawPath, threadId);
+    const key = normalizePathKey(ref);
+    if (!seen.has(key)) {
+      seen.add(key);
+      paths.push(ref);
+    }
+    if (inlineText !== undefined) {
+      contentByKey.set(key, inlineText);
+    }
+  }
+  for (const entry of currentTurnEntries) {
+    if (!entry.created || !entry.path || !entry.text) continue;
+    const ref = normalizeWorkspaceArtifactRef(entry.path, threadId);
+    const key = normalizePathKey(ref);
+    if (!contentByKey.has(key)) contentByKey.set(key, entry.text);
+  }
+  return { paths, contentByKey };
+}
 
 /**
  * Two-state artifact panel for the workbench's "产物" tab.
@@ -66,12 +168,16 @@ const CODE_PREVIEW_LIMIT = 200 * 1024;
 export function ArtifactInlinePreviewEmbedded({
   threadId,
   currentTurnEntries = [],
+  allEvents,
+  workDir,
   runBlocked,
   runSettled,
   isLoading,
 }: {
   threadId: string;
   currentTurnEntries?: DiffEntry[];
+  allEvents?: LiveToolEvent[];
+  workDir?: string;
   runBlocked?: boolean;
   runSettled?: boolean;
   isLoading?: boolean;
@@ -90,37 +196,68 @@ export function ArtifactInlinePreviewEmbedded({
     const refs: string[] = [];
     for (const entry of currentTurnEntries) {
       const ref = normalizeWorkspaceArtifactRef(entry.path, threadId);
-      if (seen.has(ref)) continue;
-      seen.add(ref);
+      const key = normalizePathKey(ref);
+      if (seen.has(key)) continue;
+      seen.add(key);
       refs.push(ref);
     }
     return refs;
   }, [currentTurnEntries, threadId]);
 
   const currentTurnSet = useMemo(
-    () => new Set(currentTurnRefs),
+    () => new Set(currentTurnRefs.map(normalizePathKey)),
     [currentTurnRefs],
+  );
+
+  const writtenSnapshots = useMemo(
+    () => extractWrittenFileSnapshots(allEvents, currentTurnEntries, threadId),
+    [allEvents, currentTurnEntries, threadId],
   );
 
   // Single flat list: current-turn first (in their natural order), then history.
   const allFiles = useMemo(() => {
+    const seen = new Set<string>();
     const cur: string[] = [];
     const hist: string[] = [];
-    for (const f of artifacts ?? []) {
-      if (currentTurnSet.has(f)) cur.push(f);
-      else hist.push(f);
-    }
+    const add = (raw: string) => {
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith("file-reference:")) return;
+      const key = normalizePathKey(trimmed);
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (currentTurnSet.has(key)) cur.push(trimmed);
+      else hist.push(trimmed);
+    };
+    for (const f of currentTurnRefs) add(f);
+    for (const f of artifacts ?? []) add(f);
+    for (const f of writtenSnapshots.paths) add(f);
+    if (externalSelected) add(externalSelected);
     return [...cur, ...hist];
-  }, [artifacts, currentTurnSet]);
+  }, [
+    artifacts,
+    currentTurnRefs,
+    currentTurnSet,
+    externalSelected,
+    writtenSnapshots.paths,
+  ]);
 
   // Preview state: which file is being viewed full-screen. `null` = list view.
-  const [previewing, setPreviewing] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState<string | null>(() =>
+    externalSelected && !externalSelected.startsWith("file-reference:")
+      ? externalSelected
+      : null,
+  );
 
   // When an external selection arrives (e.g. clicking a filename in chat),
   // jump straight to the preview view for that file.
   useEffect(() => {
-    if (externalSelected && allFiles.includes(externalSelected)) {
-      setPreviewing(externalSelected);
+    if (!externalSelected || externalSelected.startsWith("file-reference:")) {
+      return;
+    }
+    const targetKey = normalizePathKey(externalSelected);
+    const match = allFiles.find((f) => normalizePathKey(f) === targetKey);
+    if (match) {
+      setPreviewing(match);
     }
   }, [externalSelected, allFiles]);
 
@@ -169,6 +306,10 @@ export function ArtifactInlinePreviewEmbedded({
         filepath={previewing}
         threadId={threadId}
         streamdownPlugins={streamdownPlugins}
+        fallbackContent={writtenSnapshots.contentByKey.get(
+          normalizePathKey(previewing),
+        )}
+        workDir={workDir}
         onBack={handleBack}
       />
     );
@@ -182,7 +323,7 @@ export function ArtifactInlinePreviewEmbedded({
           <FileListRow
             key={f}
             filepath={f}
-            isCurrentTurn={currentTurnSet.has(f)}
+            isCurrentTurn={currentTurnSet.has(normalizePathKey(f))}
             onSelect={handleSelect}
           />
         ))}
@@ -245,22 +386,37 @@ export function PreviewPane({
   filepath,
   threadId,
   streamdownPlugins,
+  fallbackContent,
+  workDir,
   onBack,
 }: {
   filepath: string;
   threadId: string;
   streamdownPlugins: Pick<StreamdownProps, "remarkPlugins" | "rehypePlugins">;
+  fallbackContent?: string;
+  workDir?: string;
   onBack: () => void;
 }) {
   const { t, locale } = useI18n();
   const displayPath = artifactDisplayPath(filepath);
   const isWriteFile = filepath.startsWith("write-file:");
-  const { content, url, isLoading, refetch } = useArtifactContent({
+  const localAbs = isLocalFilesystemPath(filepath);
+  // Explicit local paths outside the thread's workspace intentionally 403 on
+  // /api/fs/read; reuse the tool-written snapshot directly when available.
+  const preferInlineFallback =
+    fallbackContent !== undefined && localAbs && !isPathInsideDir(filepath, workDir);
+  const { content, error, url, isLoading, refetch } = useArtifactContent({
     filepath,
     threadId,
-    enabled: !isWriteFile,
+    enabled: !isWriteFile && !preferInlineFallback,
   });
-  const effectiveContent = isWriteFile ? "" : (content ?? "");
+  const effectiveContent = isWriteFile
+    ? ""
+    : preferInlineFallback
+      ? (fallbackContent ?? "")
+      : (content ?? fallbackContent ?? "");
+  const loadFailed =
+    !isWriteFile && !preferInlineFallback && !isLoading && Boolean(error) && !effectiveContent;
 
   const { isCodeFile, language: lang } = checkCodeFile(displayPath);
   const isHtml = lang === "html";
@@ -297,16 +453,39 @@ export function PreviewPane({
             {lang}
           </span>
         )}
-        <a
-          href={urlOfArtifact({ filepath, threadId, download: true })}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={t.common.download}
-          title={t.common.download}
-        >
-          <DownloadIcon className="size-3" aria-hidden="true" />
-        </a>
+        {localAbs ? (
+          <button
+            type="button"
+            disabled={!effectiveContent}
+            onClick={() => {
+              const blob = new Blob([effectiveContent], {
+                type: "text/plain;charset=utf-8",
+              });
+              const objectUrl = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = objectUrl;
+              link.download = getFileName(displayPath) || "download.txt";
+              link.click();
+              URL.revokeObjectURL(objectUrl);
+            }}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t.common.download}
+            title={t.common.download}
+          >
+            <DownloadIcon className="size-3" aria-hidden="true" />
+          </button>
+        ) : (
+          <a
+            href={urlOfArtifact({ filepath, threadId, download: true })}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t.common.download}
+            title={t.common.download}
+          >
+            <DownloadIcon className="size-3" aria-hidden="true" />
+          </a>
+        )}
       </div>
 
       {/* Content */}
@@ -316,7 +495,11 @@ export function PreviewPane({
             {t.common.loading}…
           </div>
         )}
-        {officeKind ? (
+        {loadFailed ? (
+          <div className="flex size-full items-center justify-center p-4 text-xs text-muted-foreground">
+            {locale.startsWith("zh") ? "无法加载文件预览" : "Unable to load file preview"}
+          </div>
+        ) : officeKind ? (
           <OfficePreview
             displayPath={displayPath}
             filepath={filepath}

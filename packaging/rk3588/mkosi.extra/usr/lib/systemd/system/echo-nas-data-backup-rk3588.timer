@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily verified NAS data backup timer (RK3588)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+AccuracySec=15m
+
+[Install]
+WantedBy=timers.target

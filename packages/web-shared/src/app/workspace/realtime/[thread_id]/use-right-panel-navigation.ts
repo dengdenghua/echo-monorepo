@@ -29,7 +29,6 @@ interface WorkbenchPanelOpenersInput extends WorkbenchSurfaceSetters {
   showResearch: boolean;
   researchJob: unknown;
   researchError: string | null;
-  showTeachRepeatPanel: boolean;
   showAutomationPanel: boolean;
   showResearchHistory: boolean;
   artifactsOpen: boolean;
@@ -61,7 +60,6 @@ export function useWorkbenchPanelOpeners({
   showResearch,
   researchJob,
   researchError,
-  showTeachRepeatPanel,
   showAutomationPanel,
   showResearchHistory,
   artifactsOpen,
@@ -91,8 +89,7 @@ export function useWorkbenchPanelOpeners({
   setFocusedWorkbenchProcessEvent,
 }: WorkbenchPanelOpenersInput) {
   const hasResearchPanel = showResearch && (!!researchJob || !!researchError);
-  const hasSpecialUtilityPanel =
-    showTeachRepeatPanel || (isEchoAssistant && showAutomationPanel);
+  const hasSpecialUtilityPanel = isEchoAssistant && showAutomationPanel;
   const activeRightPanel: RightPanelPage | null = hasSpecialUtilityPanel
     ? // RightPanelMenu only needs a non-null value to make its shared button
       // close the currently visible surface. Special utilities have no menu
@@ -130,20 +127,26 @@ export function useWorkbenchPanelOpeners({
         setFocusedWorkbenchEventKind(null);
         setFocusedWorkbenchEventView(null);
         setFocusedWorkbenchProcessEvent(null);
-      } else {
-        setFocusedWorkbenchAgentId(null);
-        setFocusedWorkbenchAgentView(null);
-        setFocusedWorkbenchAgentSnapshot(null);
-        setFocusedWorkbenchTurnIndex(null);
+        setArtifactsOpen(false);
+        setShowAgentPlan(false);
+
+        setAgentWorkbenchManuallyOpened(true);
+        setShowResearchHistory(false);
+        setShowResearch(false);
+        setAgentWorkbenchTab("agent");
+        setAgentWorkbenchTabTouched(true);
+        return;
       }
+      setFocusedWorkbenchAgentId(null);
+      setFocusedWorkbenchAgentView(null);
+      setFocusedWorkbenchAgentSnapshot(null);
+      setFocusedWorkbenchTurnIndex(null);
       setArtifactsOpen(false);
       setShowAgentPlan(false);
 
       setAgentWorkbenchManuallyOpened(true);
       setShowResearchHistory(false);
       setShowResearch(false);
-      setAgentWorkbenchTab("agent");
-      setAgentWorkbenchTabTouched(true);
     },
     [
       closeSpecialUtilityPanels,
@@ -279,9 +282,7 @@ interface RightPanelSwitchesInput extends WorkbenchSurfaceSetters {
   showAgentPlan: boolean;
   showAutomationPanel: boolean;
   showResearchHistory: boolean;
-  showTeachRepeatPanel: boolean;
   setShowAutomationPanel: StateSetter<boolean>;
-  setShowTeachRepeatPanel: StateSetter<boolean>;
 }
 
 /**
@@ -295,9 +296,7 @@ export function useRightPanelSwitches({
   showAgentPlan,
   showAutomationPanel,
   showResearchHistory,
-  showTeachRepeatPanel,
   setShowAutomationPanel,
-  setShowTeachRepeatPanel,
   closeSpecialUtilityPanels,
   setArtifactsOpen,
   setShowResearch,
@@ -380,10 +379,6 @@ export function useRightPanelSwitches({
     // Utility views temporarily take over the one right-side surface. Closing
     // the top view only dismisses that view, allowing the previously open
     // workbench (and its selected tab) to reappear underneath.
-    if (showTeachRepeatPanel) {
-      setShowTeachRepeatPanel(false);
-      return;
-    }
     if (isEchoAssistant && showAutomationPanel) {
       setShowAutomationPanel(false);
       return;
@@ -409,11 +404,9 @@ export function useRightPanelSwitches({
     setShowAutomationPanel,
     setShowResearch,
     setShowResearchHistory,
-    setShowTeachRepeatPanel,
     showAgentPlan,
     showAutomationPanel,
     showResearchHistory,
-    showTeachRepeatPanel,
   ]);
 
   const closeRightPanel = closeUnifiedRightPanel;

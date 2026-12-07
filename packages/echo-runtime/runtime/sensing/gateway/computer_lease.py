@@ -66,22 +66,41 @@ def _effective_owner(body: dict[str, Any] | None, actor: str | None) -> dict[str
 
 def _cleanup_lease(state: ComputerRouterState, now: float | None = None) -> None:
     with state.lease_lock:
-        if not state.lease:
-            return
         current = time.time() if now is None else now
-        if float(state.lease.get("expires_at") or 0) <= current:
+        if state.lease and float(state.lease.get("expires_at") or 0) <= current:
             state.lease.clear()
+        if state.lease_waiters:
+            state.lease_waiters[:] = [
+                w
+                for w in state.lease_waiters
+                if current - float(w.get("requested_at") or current) <= _LEASE_TTL_SECONDS
+            ]
 
 
 def _public_lease(state: ComputerRouterState, now: float | None = None) -> dict[str, Any]:
     with state.lease_lock:
         current = time.time() if now is None else now
         _cleanup_lease(state, current)
+        waiters = [
+            {
+                "owner_id": str(w.get("owner_id") or ""),
+                "owner_label": str(w.get("owner_label") or ""),
+                "requested_at": w.get("requested_at"),
+            }
+            for w in state.lease_waiters
+        ]
+        last_action = (
+            dict(state.last_completed_action)
+            if isinstance(state.last_completed_action, dict)
+            else None
+        )
         if not state.lease:
             return {
                 "held": False,
                 "ttl_seconds": 0,
                 "lease_ttl_seconds": _LEASE_TTL_SECONDS,
+                "waiters": waiters,
+                "last_completed_action": last_action,
             }
         return {
             "held": True,
@@ -92,6 +111,8 @@ def _public_lease(state: ComputerRouterState, now: float | None = None) -> dict[
             "expires_at": state.lease.get("expires_at"),
             "ttl_seconds": max(0, int(round(float(state.lease["expires_at"]) - current))),
             "lease_ttl_seconds": _LEASE_TTL_SECONDS,
+            "waiters": waiters,
+            "last_completed_action": last_action,
         }
 
 
@@ -104,6 +125,16 @@ def _claim_lease(state: ComputerRouterState, owner: dict[str, str]) -> dict[str,
         _cleanup_lease(state, now)
         owner_id = owner["owner_id"]
         if state.lease and state.lease.get("owner_id") != owner_id:
+            state.lease_waiters[:] = [
+                w for w in state.lease_waiters if w.get("owner_id") != owner_id
+            ]
+            state.lease_waiters.append(
+                {
+                    "owner_id": owner_id,
+                    "owner_label": owner["owner_label"],
+                    "requested_at": now,
+                }
+            )
             lease_state = _public_lease(state, now)
             raise HTTPException(
                 status_code=409,
@@ -125,6 +156,9 @@ def _claim_lease(state: ComputerRouterState, owner: dict[str, str]) -> dict[str,
                     "replay_evidence": _computer_replay_evidence(state),
                 },
             )
+        state.lease_waiters[:] = [
+            w for w in state.lease_waiters if w.get("owner_id") != owner_id
+        ]
         acquired_at = float(state.lease.get("acquired_at") or now) if state.lease else now
         state.lease.update(
             {
@@ -167,6 +201,12 @@ def _release_lease(
                 },
             )
         state.lease.clear()
+        if force:
+            state.lease_waiters.clear()
+        else:
+            state.lease_waiters[:] = [
+                w for w in state.lease_waiters if w.get("owner_id") != owner["owner_id"]
+            ]
         return _public_lease(state, now)
 
 

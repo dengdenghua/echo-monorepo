@@ -10,16 +10,18 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from runtime.execution.codebuddy_events import CodeBuddyError, CodeBuddyEvents
-from runtime.execution.host_mcp_connection import HostMCPConnection
+from runtime.execution.engine_packages.node_runtime import node_executable
 from runtime.execution.engine_packages.store import installed_executable
 from runtime.execution.engine_packages.versions import leased
-from runtime.execution.engine_packages.node_runtime import node_executable
+from runtime.execution.host_mcp_connection import HostMCPConnection
 
 
 def executable() -> str | None:
@@ -119,21 +121,57 @@ def _catalog_signature(binary: str) -> tuple:
     return tuple(signature)
 
 
-@lru_cache(maxsize=4)
+_CAPABILITIES_CACHE_LOCK = threading.Lock()
+_CAPABILITIES_CACHE: OrderedDict[tuple[Any, ...], dict[str, bool]] = OrderedDict()
+
+
+def _clear_capabilities_cache() -> None:
+    with _CAPABILITIES_CACHE_LOCK:
+        _CAPABILITIES_CACHE.clear()
+
+
 def _control_capabilities(binary: str, signature: tuple) -> dict:
+    cache_key = (binary, signature)
+    with _CAPABILITIES_CACHE_LOCK:
+        cached = _CAPABILITIES_CACHE.get(cache_key)
+        if cached is not None:
+            _CAPABILITIES_CACHE.move_to_end(cache_key)
+            return dict(cached)
     try:
-        result = subprocess.run(command(binary) + ["--help"], env=child_environment(),
-            capture_output=True, text=True, encoding="utf8", errors="replace", timeout=10,
-            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
-        help_text = result.stdout if result.returncode == 0 else ""
-        return {"effort": "--effort <" in help_text, "autocompact": "--autocompact <" in help_text}
+        result = subprocess.run(
+            command(binary) + ["--help"],
+            env=child_environment(),
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            errors="replace",
+            timeout=10,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+        )
+        if result.returncode != 0:
+            return {"effort": False, "autocompact": False}
+        help_text = result.stdout
+        caps = {"effort": "--effort <" in help_text, "autocompact": "--autocompact <" in help_text}
     except (OSError, subprocess.SubprocessError, CodeBuddyError):
         return {"effort": False, "autocompact": False}
+    with _CAPABILITIES_CACHE_LOCK:
+        _CAPABILITIES_CACHE[cache_key] = caps
+        _CAPABILITIES_CACHE.move_to_end(cache_key)
+        while len(_CAPABILITIES_CACHE) > 4:
+            _CAPABILITIES_CACHE.popitem(last=False)
+    return dict(caps)
+
+
+_control_capabilities.cache_clear = _clear_capabilities_cache  # type: ignore[attr-defined]
 
 
 def control_capabilities() -> dict:
     binary = executable()
-    return _control_capabilities(binary, _catalog_signature(binary)) if binary else {"effort": False, "autocompact": False}
+    return (
+        _control_capabilities(binary, _catalog_signature(binary))
+        if binary
+        else {"effort": False, "autocompact": False}
+    )
 
 
 def model_catalog() -> list[str]:
@@ -185,7 +223,15 @@ def child_environment() -> dict[str, str]:
     env["CODEBUDDY_INTERNET_ENVIRONMENT"] = "internal"
     # Keep the official CLI's login flow and credential storage; do not extract
     # tokens or emulate the provider's private model API.
-    for name in ("CODEBUDDY_PLUGIN_DIRS", "NODE_OPTIONS", "NODE_PATH"):
+    for name in (
+        "CODEBUDDY_PLUGIN_DIRS",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "ELECTRON_RUN_AS_NODE",
+        "ECHO_JWT_SECRET",
+        "COCOLOOP_JWT_SECRET",
+        "ECHO_ADMIN_TOKEN",
+    ):
         env.pop(name, None)
     env.update(
         {
@@ -229,9 +275,18 @@ async def stream_prompt(
     reasoning_effort: str | None = None,
     autocompact: int | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    if reasoning_effort is not None and reasoning_effort not in {"minimal", "low", "medium", "high", "xhigh", "max"}:
+    if reasoning_effort is not None and reasoning_effort not in {
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    }:
         raise CodeBuddyError("不支持的 CodeBuddy 思考等级")
-    if autocompact is not None and (type(autocompact) is not int or not 100000 <= autocompact <= 1000000):
+    if autocompact is not None and (
+        type(autocompact) is not int or not 100000 <= autocompact <= 1000000
+    ):
         raise CodeBuddyError("自动压缩预算必须在 100K 到 1M 之间")
     ready = inspect_readiness()
     if not ready["available"]:
@@ -239,6 +294,7 @@ async def stream_prompt(
     if interrupted():
         raise asyncio.CancelledError()
     from runtime.execution.codebuddy_model_capabilities import model_capabilities
+
     capability = await asyncio.to_thread(model_capabilities, [model])
     selected = capability.get(model)
     if selected is not None:
@@ -251,7 +307,10 @@ async def stream_prompt(
     # Fresh cwd: no repository hooks/configs/plugins; Echo supplies instructions
     # and conversation history explicitly. The temporary MCP bearer never enters
     # process arguments or durable engine configuration.
-    with tempfile.TemporaryDirectory(prefix="echo-codebuddy-") as temp:
+    with tempfile.TemporaryDirectory(
+        prefix="echo-codebuddy-",
+        ignore_cleanup_errors=True,
+    ) as temp:
         root = Path(temp)
         config = {
             "mcpServers": {

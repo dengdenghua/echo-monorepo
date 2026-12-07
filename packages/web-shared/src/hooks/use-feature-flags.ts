@@ -22,7 +22,7 @@
  */
 
 import { swallow } from "@/core/utils/log";
-import { authHeaders } from "@/core/auth/api";
+import { apiGet, apiPost } from "@/core/api/request";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const catalogInFlight = new Map<
@@ -30,16 +30,19 @@ const catalogInFlight = new Map<
   Promise<{ flags: FeatureFlagEntry[] }>
 >();
 
-function fetchCatalogOnce(url: string): Promise<{ flags: FeatureFlagEntry[] }> {
-  const existing = catalogInFlight.get(url);
+function fetchCatalogOnce(
+  baseUrl: string,
+): Promise<{ flags: FeatureFlagEntry[] }> {
+  const key = `${baseUrl}/api/feature-flags`;
+  const existing = catalogInFlight.get(key);
   if (existing) return existing;
-  const request = fetch(url, { method: "GET", headers: authHeaders() })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return (await response.json()) as { flags: FeatureFlagEntry[] };
-    })
-    .finally(() => catalogInFlight.delete(url));
-  catalogInFlight.set(url, request);
+  const request = (
+    apiGet("/api/feature-flags", {
+      baseUrl,
+      errorMessage: (f) => `HTTP ${f.status}`,
+    }) as Promise<{ flags: FeatureFlagEntry[] }>
+  ).finally(() => catalogInFlight.delete(key));
+  catalogInFlight.set(key, request);
   return request;
 }
 
@@ -93,21 +96,13 @@ export function useFeatureFlags(
       setLoading(true);
       setError(null);
       try {
-        const url = `${baseUrl}/api/feature-flags${
-          method === "POST" ? "/reload" : ""
-        }`;
         const body =
           method === "GET"
-            ? await fetchCatalogOnce(url)
-            : await fetch(url, {
-                method,
-                headers: authHeaders(),
-              }).then(async (response) => {
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                return (await response.json()) as {
-                  flags: FeatureFlagEntry[];
-                };
-              });
+            ? await fetchCatalogOnce(baseUrl)
+            : ((await apiPost("/api/feature-flags/reload", {
+                baseUrl,
+                errorMessage: (f) => `HTTP ${f.status}`,
+              })) as { flags: FeatureFlagEntry[] });
         setFlags(Array.isArray(body.flags) ? body.flags : []);
       } catch (exc) {
         swallow(exc);

@@ -37,3 +37,49 @@ it("keeps the member clock running across child results and stops only at lifecy
   act(() => vi.advanceTimersByTime(5000));
   expect(screen.getByLabelText("Elapsed time")).toHaveTextContent("0:14");
 });
+
+it("renders canonical persona portrait via AgentAvatar even when avatarUrl is omitted", () => {
+  const { container } = renderWithProviders(
+    <MemberProcessHeader
+      agent={{
+        id: "zero",
+        name: "Zero",
+        codename: "Zero",
+        label: "Zero",
+        status: "done",
+        blackboardWrites: [],
+        filesTouched: [],
+        eventCount: 0,
+        startedAt: 0,
+      }}
+      onOpenMain={vi.fn()}
+    />,
+  );
+  const avatar = container.querySelector('[data-agent-avatar="zero"]');
+  expect(avatar).not.toBeNull();
+  const img = avatar?.querySelector("img");
+  expect(img).not.toBeNull();
+  expect(img?.getAttribute("src")).toContain("/api/agents/zero/avatar");
+});
+
+it("renders semantic vector role icon instead of monogram for virtual subagents", () => {
+  const { container } = renderWithProviders(
+    <MemberProcessHeader
+      agent={{
+        id: "deps-auditor",
+        name: "deps-auditor",
+        role: "reviewer",
+        label: "deps-auditor",
+        status: "done",
+        blackboardWrites: [],
+        filesTouched: [],
+        eventCount: 0,
+        startedAt: 0,
+      }}
+      onOpenMain={vi.fn()}
+    />,
+  );
+  const icon = container.querySelector('[data-subagent-icon="reviewer"]');
+  expect(icon).not.toBeNull();
+  expect(container.querySelector('[data-persona-glyph="monogram"]')).toBeNull();
+});

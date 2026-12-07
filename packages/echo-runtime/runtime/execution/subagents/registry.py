@@ -18,10 +18,16 @@ user definitions with the same name.
 
 from __future__ import annotations
 
+import os
+import re
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+_SUBAGENT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_RESERVED_SUBAGENT_NAMES = frozenset({"sessions", "governance", "dispatch", "stream"})
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,9 @@ class SubagentRegistry:
 
     def register(self, definition: SubagentDefinition) -> None:
         self._defs[definition.name] = definition
+
+    def unregister(self, name: str) -> bool:
+        return self._defs.pop(name, None) is not None
 
     def has(self, name: str) -> bool:
         return name in self._defs
@@ -237,9 +246,119 @@ def load_subagent_registry(
     return registry
 
 
+def validate_subagent_name(name: str) -> str:
+    cleaned = str(name or "").strip()
+    if cleaned in _RESERVED_SUBAGENT_NAMES or not _SUBAGENT_NAME_RE.match(cleaned):
+        raise ValueError(
+            "subagent name must match ^[a-z0-9][a-z0-9_-]{0,47}$ and cannot be reserved"
+        )
+    return cleaned
+
+
+def _resolve_agents_dir(
+    *,
+    scope: str,
+    project_root: Path | None = None,
+    user_home: Path | None = None,
+) -> Path:
+    if scope == "project":
+        if project_root is None:
+            from runtime.platform.process.paths import project_root as _project_root
+
+            project_root = _project_root()
+        return Path(project_root).resolve() / ".claude" / "agents"
+    if scope == "user":
+        home = Path(user_home).resolve() if user_home is not None else Path.home().resolve()
+        return home / ".claude" / "agents"
+    raise ValueError(f"unsupported persistent subagent scope: {scope!r}")
+
+
+def _yaml_scalar(value: str) -> str:
+    cleaned = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+    if not cleaned or any(ch in cleaned for ch in (":", "#", '"', "'", "[", "]", ",")):
+        return f'"{cleaned.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
+    return cleaned
+
+
+def render_subagent_markdown(definition: SubagentDefinition) -> str:
+    lines = ["---", f"name: {_yaml_scalar(definition.name)}"]
+    if definition.description:
+        lines.append(f"description: {_yaml_scalar(definition.description)}")
+    if definition.tools:
+        lines.append(f"tools: {', '.join(definition.tools)}")
+    if definition.model:
+        lines.append(f"model: {_yaml_scalar(definition.model)}")
+    if definition.backend:
+        lines.append(f"backend: {_yaml_scalar(definition.backend)}")
+    if definition.capabilities:
+        lines.append(f"capabilities: {', '.join(definition.capabilities)}")
+    if definition.display_name:
+        lines.append(f"display_name: {_yaml_scalar(definition.display_name)}")
+    lines.extend(["---", "", definition.system_prompt.strip(), ""])
+    return "\n".join(lines)
+
+
+def save_subagent_file(
+    definition: SubagentDefinition,
+    *,
+    project_root: Path | None = None,
+    user_home: Path | None = None,
+) -> SubagentDefinition:
+    safe_name = validate_subagent_name(definition.name)
+    scope = definition.scope if definition.scope in {"project", "user"} else "project"
+    target_dir = _resolve_agents_dir(scope=scope, project_root=project_root, user_home=user_home)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = (target_dir / f"{safe_name}.md").resolve()
+    if target_path.parent != target_dir:
+        raise ValueError("subagent file path escapes agents directory")
+    canonical = SubagentDefinition(
+        name=safe_name,
+        description=definition.description.strip(),
+        system_prompt=definition.system_prompt.strip(),
+        tools=tuple(t.strip() for t in definition.tools if t.strip()),
+        model=definition.model.strip() if definition.model else None,
+        backend=definition.backend.strip() if definition.backend else None,
+        source_path=str(target_path),
+        scope=scope,
+        capabilities=tuple(c.strip().lower() for c in definition.capabilities if c.strip()),
+        display_name=definition.display_name.strip(),
+        avatar_url=definition.avatar_url.strip(),
+    )
+    rendered = render_subagent_markdown(canonical)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{safe_name}-", suffix=".tmp", dir=str(target_dir))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(rendered)
+        os.replace(tmp_name, target_path)
+    except OSError:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+    return load_subagent_file(target_path, scope=scope)
+
+
+def delete_subagent_file(
+    name: str,
+    *,
+    scope: str = "project",
+    project_root: Path | None = None,
+    user_home: Path | None = None,
+) -> bool:
+    safe_name = validate_subagent_name(name)
+    target_dir = _resolve_agents_dir(scope=scope, project_root=project_root, user_home=user_home)
+    target_path = (target_dir / f"{safe_name}.md").resolve()
+    if target_path.parent != target_dir or not target_path.exists():
+        return False
+    target_path.unlink()
+    return True
+
+
 __all__ = [
     "SubagentDefinition",
     "SubagentRegistry",
+    "delete_subagent_file",
     "load_subagent_file",
     "load_subagent_registry",
+    "render_subagent_markdown",
+    "save_subagent_file",
+    "validate_subagent_name",
 ]

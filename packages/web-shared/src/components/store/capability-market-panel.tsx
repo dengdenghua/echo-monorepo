@@ -30,7 +30,7 @@ import {
   uninstallCapability,
   type CapabilityInfo,
   type CapabilityInstallPlan,
-  type CapabilitySource,
+  type CapabilitySourceFilter,
 } from "@/core/agents/agent-world-api";
 import { ACCOUNT_FREE_TOKEN, getToken } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -78,7 +78,7 @@ export interface CapabilityMarketPanelProps {
   /** 是否显示原有类型、搜索和刷新工具栏。 */
   showToolbar?: boolean;
   /** 只展示指定来源；Codex 插件与连接器仍复用同一套生命周期。 */
-  source?: CapabilitySource | "";
+  source?: CapabilitySourceFilter;
   /** 使用接近 Codex 桌面端插件目录的紧凑双列列表。 */
   compact?: boolean;
   /** Exact role requirements, including manual-token connectors. No fuzzy replacements. */
@@ -118,6 +118,8 @@ export function CapabilityMarketPanel({
   const queryClient = useQueryClient();
   const { confirm, confirmDialog } = useConfirmDialog();
   const isAccountFree = getToken() === ACCOUNT_FREE_TOKEN;
+  const oauthAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => oauthAbortRef.current?.abort(), []);
   const [actionError, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -607,6 +609,10 @@ export function CapabilityMarketPanel({
     try {
       await disconnectCapability(cap.id);
       setStatusMap((m) => ({ ...m, [cap.id]: false }));
+      void queryClient.invalidateQueries({
+        queryKey: CAPABILITY_SURFACE_QUERY_KEY,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["mcp-config"] });
     } catch (err) {
       setError(serviceErrorMessage(err));
     } finally {
@@ -664,10 +670,20 @@ export function CapabilityMarketPanel({
       setError("授权窗口被浏览器拦截,请允许弹窗后重试");
       return;
     }
-    const ok = await pollOAuth(server);
+    oauthAbortRef.current?.abort();
+    const controller = new AbortController();
+    oauthAbortRef.current = controller;
+    const ok = await pollOAuth(server, 90_000, {
+      popup,
+      signal: controller.signal,
+    });
     if (ok) {
       setStatusMap((m) => ({ ...m, [cap.id]: true }));
-    } else {
+      void queryClient.invalidateQueries({
+        queryKey: CAPABILITY_SURFACE_QUERY_KEY,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["mcp-config"] });
+    } else if (!controller.signal.aborted) {
       setError("未完成网页授权(超时或取消),可重试或改用手动填写凭据");
     }
   };

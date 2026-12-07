@@ -16,6 +16,17 @@ from runtime.execution.model_services import native_model_services
 from ._app_context import AppContext
 
 
+def _ctx_auth_kwargs(ctx: AppContext) -> dict[str, Any]:
+    """Return the shared auth keyword arguments forwarded to collaboration routers."""
+    return {
+        "identity_store": ctx.identity_store,
+        "require_auth": ctx.require_auth,
+        "jwt_secret": ctx.jwt_secret,
+        "jwt_issuer": ctx.jwt_issuer,
+        "jwt_audience": ctx.jwt_audience,
+    }
+
+
 def mount_collaboration(
     ctx: AppContext,
     *,
@@ -33,15 +44,12 @@ def mount_collaboration(
     from runtime.sensing.gateway.wiki_router import create_wiki_router
 
     _wiki_router, _wiki_model = native_model_services(stack)
+    _auth_kw = _ctx_auth_kwargs(ctx)
     app.include_router(
         create_wiki_router(
             model_router=_wiki_router,
             model=_wiki_model,
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
+            **_auth_kw,
         )
     )
 
@@ -49,44 +57,20 @@ def mount_collaboration(
     # non-technical user can wire the whole stack to run locally.
     from runtime.sensing.gateway.local_brain_router import create_local_brain_router
 
-    app.include_router(
-        create_local_brain_router(
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
+    app.include_router(create_local_brain_router(**_auth_kw))
 
     # Same-origin Storage gateway.  Browsers use /api/storage/v1/* on the
     # agent; the private 8767 service and its bearer token remain server-side.
     from runtime.sensing.gateway.storage_proxy_router import create_storage_proxy_router
 
-    app.include_router(
-        create_storage_proxy_router(
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
+    app.include_router(create_storage_proxy_router(**_auth_kw))
 
     # Team role-model tiering · per-role cheap/primary override (cost control).
     from runtime.sensing.gateway.team_role_models_router import (
         create_team_role_models_router,
     )
 
-    app.include_router(
-        create_team_role_models_router(
-            identity_store=ctx.identity_store,
-            require_auth=ctx.require_auth,
-            jwt_secret=ctx.jwt_secret,
-            jwt_issuer=ctx.jwt_issuer,
-            jwt_audience=ctx.jwt_audience,
-        )
-    )
+    app.include_router(create_team_role_models_router(**_auth_kw))
 
     # Mobile (tentacle) · phones running echo-mobile connect over WebSocket
     # via the existing tentacle bridge and appear in the team. Mount the device
@@ -146,7 +130,10 @@ def mount_collaboration(
 
             if env_flag(PER_DEVICE_AUTH_ENV, True):
                 try:
-                    install_per_device_auth(_tentacle_coordinator.ws_server)
+                    _tentacle_auth = install_per_device_auth(_tentacle_coordinator.ws_server)
+                    _remote_host = getattr(_tentacle_coordinator, "remote_desktop", None)
+                    if _remote_host is not None:
+                        _remote_host.bind_device_credentials(_tentacle_auth)
                 except Exception:  # noqa: BLE001
                     logging.getLogger(__name__).warning(
                         "tentacle per-device credentials unavailable; shared-token mode only",

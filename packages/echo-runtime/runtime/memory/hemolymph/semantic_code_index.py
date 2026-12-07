@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.memory.hemolymph.embedding_backend import embed_texts
+from runtime.platform.io.sqlite import connect_wal
 
 # The same artifact the work-mode KB agent writes (code_intelligence_skills /
 # index_router). Reusing this path IS the reuse.
@@ -48,7 +49,7 @@ def _load_rows(db_path: Path) -> list[tuple[str, str, list[float]]]:
     if not db_path.exists():
         return []
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = connect_wal(str(db_path))
         try:
             rows = conn.execute("SELECT path, chunk, embedding FROM code_chunks").fetchall()
         finally:

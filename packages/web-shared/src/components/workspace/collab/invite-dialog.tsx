@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/select";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { coworkQueryKeys } from "@/core/cowork";
+import { groupBotBridgeCopy } from "@/core/i18n/locales/group-bot-bridge";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   createTeamInvite,
@@ -69,9 +70,19 @@ const EXPIRATION_OPTIONS = [
 export function inviteLinkFromResponse(
   invite: Pick<TeamInvite, "invite_hash_path" | "invite_path">,
   origin: string,
+  pathname?: string,
 ) {
   const path = invite.invite_hash_path || invite.invite_path;
-  return new URL(path, origin).toString();
+  const currentPath =
+    pathname ??
+    (typeof window !== "undefined" ? window.location.pathname : "");
+  const underBuiltUi =
+    currentPath === "/ui" ||
+    currentPath === "/ui/" ||
+    currentPath.startsWith("/ui/");
+  const scopedPath =
+    underBuiltUi && path.startsWith("/#/") ? `/ui${path}` : path;
+  return new URL(scopedPath, origin).toString();
 }
 
 export function InviteDialog({
@@ -434,6 +445,14 @@ export function InviteDialog({
                   );
                 })}
               </div>
+              {role === "member" ? (
+                <p
+                  data-testid="invite-bring-agent-hint"
+                  className="mt-1.5 text-xs text-muted-foreground"
+                >
+                  {groupBotBridgeCopy(locale).inviteBringAgentHint}
+                </p>
+              ) : null}
             </fieldset>
 
             <div className="space-y-2">

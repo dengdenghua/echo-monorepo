@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import {
   DesktopWallpaperToneContext,
   desktopWallpaperSources,
+  getWallpaperAdaptivePalette,
   type DesktopWallpaperVariant,
 } from "./desktop-wallpaper";
 import {
@@ -431,6 +432,10 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {WALLPAPERS.map((item) => {
                 const selected = props.wallpaper === item.id;
+                const palette = getWallpaperAdaptivePalette(
+                  item.id,
+                  wallpaperTone,
+                );
                 return (
                   <button
                     key={item.id}
@@ -439,8 +444,8 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                     onClick={() => props.onWallpaperChange?.(item.id)}
                     className={`overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
                       selected
-                        ? "border-core/30 ring-2 ring-core/30"
-                        : "border-border hover:border-border"
+                        ? "border-core/40 ring-2 ring-core/30"
+                        : "border-border hover:border-core/45 hover:bg-foreground/[0.03]"
                     }`}
                   >
                     <span
@@ -455,10 +460,19 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                         loading="lazy"
                       />
                     </span>
-                    <span className="mt-2 flex items-center justify-between px-1 text-xs font-medium">
-                      {item.label}
+                    <span className="mt-2 flex items-center justify-between gap-1.5 px-1 text-xs font-medium">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          data-testid={`wallpaper-accent-${item.id}`}
+                          className="size-2 shrink-0 rounded-full ring-1 ring-white/25"
+                          style={{ backgroundColor: palette.accent }}
+                          title={palette.label}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
                       {selected ? (
-                        <CheckCircle2Icon className="size-4 text-core" />
+                        <CheckCircle2Icon className="size-4 shrink-0 text-core" />
                       ) : null}
                     </span>
                   </button>

@@ -271,7 +271,11 @@ class CodexAccountService(CodexAccountCatalogMixin):
         different event loop`` and makes a valid login look disconnected.
         """
 
-        runtime = self._runtimes.get(self._scope_key(scope))
+        scope_key = self._scope_key(scope)
+        runtime = self._runtimes.get(scope_key)
+        if runtime is not None and not runtime.loop.is_running():
+            self._runtimes.pop(scope_key, None)
+            runtime = None
         current_loop = asyncio.get_running_loop()
         owner_loop = runtime.loop if runtime is not None else (
             self._reaper_task.get_loop() if self._reaper_task is not None and not self._reaper_task.done() else current_loop
@@ -342,7 +346,12 @@ class CodexAccountService(CodexAccountCatalogMixin):
                 status = _normalize_account_response(response, runtime)
             return status
 
-    async def refresh_for_execution(self, scope: TenantScope | None) -> Path | None:
+    async def refresh_for_execution(
+        self,
+        scope: TenantScope | None,
+        *,
+        force_refresh: bool = False,
+    ) -> Path | None:
         """Check master credentials and refresh when needed under the control lease.
 
         Execution homes receive a copy of ``auth.json``. Rotating its refresh
@@ -354,9 +363,16 @@ class CodexAccountService(CodexAccountCatalogMixin):
         async with runtime.lock:
             await self._drain_notifications(runtime)
             managed = self.account_home(scope)
-            response = await runtime.client.account_read(
-                refresh_token=not _has_fresh_chatgpt_access_token(managed / "auth.json")
-            )
+            try:
+                response = await runtime.client.account_read(
+                    refresh_token=force_refresh
+                    or not _has_fresh_chatgpt_access_token(managed / "auth.json")
+                )
+            except RemoteError as exc:
+                if _is_unusable_account_error(exc):
+                    _quarantine_unusable_auth(managed)
+                    return None
+                raise
             status = _normalize_account_response(response, runtime)
             runtime.last_used = time.monotonic()
             if status.account is None:
@@ -366,10 +382,15 @@ class CodexAccountService(CodexAccountCatalogMixin):
     async def refresh_for_execution_any_loop(
         self,
         scope: TenantScope | None,
+        *,
+        force_refresh: bool = False,
     ) -> Path | None:
         """Route refresh to the event loop that owns the persistent client."""
 
-        return await self.run_on_runtime_loop(scope, lambda: self.refresh_for_execution(scope))
+        return await self.run_on_runtime_loop(
+            scope,
+            lambda: self.refresh_for_execution(scope, force_refresh=force_refresh),
+        )
 
     async def login(
         self,
@@ -869,6 +890,8 @@ async def refresh_codex_execution_auth_home(
     *,
     state_root: str | Path,
     scope: TenantScope | None,
+    force_refresh: bool = False,
+    legacy_source_home: str | Path | None = None,
 ) -> Path | None:
     """Refresh the managed master using its persistent control process.
 
@@ -890,14 +913,20 @@ async def refresh_codex_execution_auth_home(
     lease_error: CodexAccountLeaseError | None = None
     for service in candidates:
         try:
-            return await service.refresh_for_execution_any_loop(scope)
+            return await service.refresh_for_execution_any_loop(
+                scope,
+                force_refresh=force_refresh,
+            )
         except CodexAccountLeaseError as exc:
             lease_error = exc
     if lease_error is not None:
         raise lease_error
-    transient = CodexAccountService(root, legacy_source_home=None)
+    transient = CodexAccountService(root, legacy_source_home=legacy_source_home)
     try:
-        return await transient.refresh_for_execution_any_loop(scope)
+        return await transient.refresh_for_execution_any_loop(
+            scope,
+            force_refresh=force_refresh,
+        )
     finally:
         await transient.close_all()
 

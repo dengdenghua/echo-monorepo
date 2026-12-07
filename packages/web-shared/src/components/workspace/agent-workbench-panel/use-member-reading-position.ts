@@ -47,7 +47,11 @@ export function useMemberReadingPosition(
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(() => {
-            if (following.current) node.scrollTop = node.scrollHeight;
+            if (following.current) {
+              node.scrollTop = node.scrollHeight;
+            } else if (initiallyFollowing || node.scrollTop > 0) {
+              setShowLatest(node.scrollHeight - node.clientHeight - node.scrollTop > 80);
+            }
           });
     if (node.firstElementChild) resize?.observe(node.firstElementChild);
     return () => {
@@ -61,8 +65,9 @@ export function useMemberReadingPosition(
     const node = containerRef.current;
     if (!node) return;
     if (following.current) node.scrollTop = node.scrollHeight;
-    setShowLatest(node.scrollHeight - node.clientHeight - node.scrollTop > 80);
-  }, [revision]);
+    const away = node.scrollHeight - node.clientHeight - node.scrollTop > 80;
+    setShowLatest(away && (initiallyFollowing || node.scrollTop > 0));
+  }, [initiallyFollowing, revision]);
 
   const scrollToLatest = () => {
     following.current = true;

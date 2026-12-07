@@ -222,7 +222,10 @@ describe("per-task engine preference", () => {
     },
   );
 
-  it("runs Auto on Echo's own models while OpenCode is not installed", async () => {
+  it("runs Auto on Echo's own models when no external engine is available", async () => {
+    vi.mocked(getCoderModelProfile).mockResolvedValue({
+      execution_available: false,
+    } as never);
     serve(
       {
         available: false,
@@ -230,12 +233,6 @@ describe("per-task engine preference", () => {
         reason_code: "not_installed",
       },
       [custom],
-    );
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(
       () =>
@@ -246,17 +243,37 @@ describe("per-task engine preference", () => {
           orchestrated: false,
           enabled: true,
         }),
-      { wrapper },
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider
+            client={
+              new QueryClient({
+                defaultOptions: { queries: { retry: false } },
+              })
+            }
+          >
+            {children}
+          </QueryClientProvider>
+        ),
+      },
     );
     await waitFor(() => expect(result.current.preference).toBe("auto"));
-    expect(result.current.engine).toBe("echo");
-    // Echo's own model answers before a signed-in Codex, as Auto does.
     await settled(result);
+    expect(result.current.preference).toBe("auto");
     expect(result.current.engine).toBe("echo");
     expect(result.current.engineReady).toBe(true);
     // A choice the person made stays theirs.
     act(() => result.current.setPreference("opencode"));
     expect(result.current.engine).toBe("opencode");
+  });
+
+  it("prefers ready external engines over Echo even when a custom model exists", async () => {
+    serveEngines({ codebuddyAvailable: true, models: [custom] });
+    const { result } = renderEngine();
+    await settled(result);
+    expect(result.current.preference).toBe("codebuddy");
+    expect(result.current.engine).toBe("codebuddy");
+    expect(result.current.engineReady).toBe(true);
   });
 
   it("uses team orchestration before an unset task is sent and pins the sent choice", () => {
@@ -437,7 +454,7 @@ describe("a new conversation starts on an engine that can answer", () => {
   );
 
   it("keeps the usual start and the setup line when nothing can answer", async () => {
-    serve({ available: true, reason: null });
+    serveEngines({ opencodeAvailable: true });
     vi.mocked(getCoderModelProfile).mockResolvedValue({
       execution_available: false,
       execution_unavailable_reason: "account_required",
@@ -449,12 +466,12 @@ describe("a new conversation starts on an engine that can answer", () => {
   });
 
   it("keeps OpenCode when it can serve the conversation's picked model", async () => {
-    serve({ available: true, reason: null }, [custom]);
+    serveEngines({ opencodeAvailable: true, models: [custom] });
     const { result, rerender } = renderEngine({ modelName: "deepseek-chat" });
     await settled(result);
     expect(result.current.preference).toBe("opencode");
     expect(result.current.engineReady).toBe(true);
-    // Auto needs a Zen connection; Echo's own engine runs the custom model.
+    // Auto needs a Zen connection; Echo's own engine runs the custom model when no external engine is available.
     rerender({ modelName: "auto" });
     expect(result.current.preference).toBe("auto");
     expect(result.current.engine).toBe("echo");
@@ -523,6 +540,99 @@ it("retains a CodeBuddy preference and gates it on its own local readiness", asy
   expect(result.current.codebuddyAvailable).toBe(true);
 });
 
+function serveEngines({
+  opencodeAvailable = false,
+  codebuddyAvailable = false,
+  antigravityAvailable = false,
+  codexAvailable = false,
+  models = [],
+}: {
+  opencodeAvailable?: boolean;
+  codebuddyAvailable?: boolean;
+  antigravityAvailable?: boolean;
+  codexAvailable?: boolean;
+  models?: Model[];
+}) {
+  vi.mocked(getCoderModelProfile).mockResolvedValue({
+    source: "codex_account",
+    selected_model: null,
+    effective_model: null,
+    system_model: null,
+    reasoning_effort: null,
+    model_source: "codex_default",
+    compatible: true,
+    compatibility_reason: null,
+    provider: null,
+    proxy_required: false,
+    execution_available: codexAvailable,
+  });
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const url = String(input);
+    let body: unknown = { available: false, reason: "not configured" };
+    if (url.includes("/api/llm-models")) body = { models };
+    else if (url.includes("/api/config/opencode/status"))
+      body = {
+        available: opencodeAvailable,
+        reason: opencodeAvailable ? null : "not configured",
+      };
+    else if (url.includes("/api/config/codebuddy/status"))
+      body = {
+        available: codebuddyAvailable,
+        reason: codebuddyAvailable ? null : "not logged in",
+      };
+    else if (url.includes("/api/config/antigravity/status"))
+      body = {
+        available: antigravityAvailable,
+        reason: antigravityAvailable ? null : "not logged in",
+      };
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+}
+
+it.each([
+  ["codebuddy/hy4flash-free", "codebuddy"],
+  ["antigravity/gemini-4-neon", "antigravity"],
+] as const)(
+  "aligns unpicked thread engine to modelName %s despite stale lastChoice",
+  async (modelName, expectedEngine) => {
+    localStorage.setItem("echo:execution-engine-last:alice", "codex");
+    serveEngines({
+      codebuddyAvailable: true,
+      antigravityAvailable: true,
+      codexAvailable: false,
+    });
+    const { result } = renderEngine({ modelName });
+    await waitFor(() => {
+      expect(result.current.preference).toBe(expectedEngine);
+      expect(result.current.engine).toBe(expectedEngine);
+      expect(result.current.engineReady).toBe(true);
+    });
+  },
+);
+
+it.each([
+  [true, true, "codebuddy"],
+  [false, true, "antigravity"],
+] as const)(
+  "falls back to ready local official CLIs when OpenCode, Echo, and Codex are unavailable (codebuddy=%s, agy=%s)",
+  async (codebuddyAvailable, antigravityAvailable, expectedEngine) => {
+    serveEngines({
+      codebuddyAvailable,
+      antigravityAvailable,
+      codexAvailable: false,
+    });
+    const { result } = renderEngine();
+    await waitFor(() => {
+      expect(result.current.preference).toBe(expectedEngine);
+      expect(result.current.engine).toBe(expectedEngine);
+      expect(result.current.engineReady).toBe(true);
+    });
+  },
+);
+
 it("applies a settings default to an unpicked chat and preserves an explicit conversation engine", async () => {
   serve({ available: true });
   const { result } = renderEngine();
@@ -547,8 +657,7 @@ it("retains a DeepSeek DSH preference and gates readiness on /api/config/dsh/sta
             return {
               available: true,
               reason: null,
-              default_model: "deepseek-chat",
-              profile: "strict",
+              api_key_configured: true,
             };
           }
           return { available: false, reason: "not configured" };
@@ -560,6 +669,5 @@ it("retains a DeepSeek DSH preference and gates readiness on /api/config/dsh/sta
   expect(result.current.engine).toBe("dsh");
   expect(result.current.engineReady).toBe(true);
   expect(result.current.dshAvailable).toBe(true);
-  expect(result.current.dshDefaultModel).toBe("deepseek-chat");
-  expect(result.current.dshProfile).toBe("strict");
+  expect(result.current.dshUnavailableReason).toBeNull();
 });

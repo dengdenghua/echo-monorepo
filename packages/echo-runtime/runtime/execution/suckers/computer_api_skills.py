@@ -228,8 +228,12 @@ def _computer_observe(
         from runtime.execution.tool_engine.tool_images import MAX_SOURCE_BYTES
 
         header, separator, pixels = raw_image.partition(",")
-        if (separator and header in {"data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"}
-                and len(raw_image) <= 4 * ((MAX_SOURCE_BYTES + 2) // 3) + 100):
+        if (
+            separator
+            and header
+            in {"data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64"}
+            and len(raw_image) <= 4 * ((MAX_SOURCE_BYTES + 2) // 3) + 100
+        ):
             out["_mcp_images"] = [{"mimeType": header[5:].split(";")[0], "data": pixels}]
     if uia_tree is not None:
         out["uia"] = uia_tree
@@ -254,7 +258,9 @@ def _computer_plan_next(
     return _compact_result(data)
 
 
-def _computer_preview_action(action: dict[str, Any] | str | None = None, **_kw: Any) -> dict[str, Any]:
+def _computer_preview_action(
+    action: dict[str, Any] | str | None = None, **_kw: Any
+) -> dict[str, Any]:
     """Validate and queue one action, returning a short-lived confirmation token."""
     # Some model tool schemas serialize an unconstrained object as JSON text.
     # Decode only at the preview boundary; the gateway still validates the

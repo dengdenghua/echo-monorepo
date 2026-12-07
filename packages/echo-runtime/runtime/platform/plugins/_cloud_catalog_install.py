@@ -167,7 +167,6 @@ class CloudCatalogInstallMixin:
                 extracted = Path(tmp) / safe
                 remote_backend = {
                     "narrative_studio": "narrative_studio",
-                    "paper-trading": "paper_trading",
                 }.get(safe)
                 if plugin_kind == "workbench" and remote_backend:
                     backend_source = Path(__file__).resolve().parent / "bundled" / remote_backend

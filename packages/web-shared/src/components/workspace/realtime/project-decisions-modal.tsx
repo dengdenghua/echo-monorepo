@@ -96,25 +96,6 @@ export function ProjectDecisionsModal({
             长项目多人多智能体协同固化的核心技术决策与既定事实（共 {decisions.length} 项），为全员统一认知基准。
           </DialogDescription>
 
-          {decisions.length > 0 && (
-            <div className="mt-2 flex items-center justify-between rounded-md bg-muted/60 border border-border px-2.5 py-1.5 text-xs text-muted-foreground">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <ZapIcon className="size-3.5 shrink-0 text-core" />
-                <span className="truncate">
-                  <strong>自进化规则联动：</strong>
-                  已将 {decisions.length} 条项目决议编译为动态约束，全员协作者自动遵守
-                </span>
-              </div>
-              <a
-                href="#/workspace/evolution"
-                className="inline-flex items-center gap-1 font-medium hover:underline shrink-0 text-core ml-2"
-              >
-                <span>自进化面板</span>
-                <ExternalLinkIcon className="size-3" />
-              </a>
-            </div>
-          )}
-
           <div className="relative mt-2">
             <SearchIcon className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
             <Input

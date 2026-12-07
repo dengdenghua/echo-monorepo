@@ -305,6 +305,34 @@ class PauseController:
             # GC stale/orphan records immediately after load so the
             # persisted file stays clean and /api/tasks doesn't serve
             # yellow-light data for threads that finished long ago.
+            raw_grants = data.get("grants")
+            raw_grants_ts = data.get("grants_ts")
+            if isinstance(raw_grants, dict):
+                for gid, gval in raw_grants.items():
+                    if isinstance(gid, str) and isinstance(gval, dict):
+                        self._grants[gid] = {
+                            "extra_iterations": int(gval.get("extra_iterations") or 0),
+                            "extra_tokens": int(gval.get("extra_tokens") or 0),
+                            "extra_usd": float(gval.get("extra_usd") or 0.0),
+                        }
+                        ts_val = raw_grants_ts.get(gid) if isinstance(raw_grants_ts, dict) else None
+                        self._grants_ts[gid] = (
+                            float(ts_val) if isinstance(ts_val, (int, float)) else time.time()
+                        )
+            raw_resumes = data.get("pending_resumes")
+            raw_resumes_ts = data.get("pending_resumes_ts")
+            if isinstance(raw_resumes, dict):
+                for rtid, rtask in raw_resumes.items():
+                    if isinstance(rtid, str) and isinstance(rtask, str) and rtid and rtask:
+                        self._pending_resumes[rtid] = rtask
+                        ts_val = (
+                            raw_resumes_ts.get(rtid) if isinstance(raw_resumes_ts, dict) else None
+                        )
+                        self._pending_resumes_ts[rtid] = (
+                            float(ts_val) if isinstance(ts_val, (int, float)) else time.time()
+                        )
+            self._gc_grants_locked()
+            self._gc_pending_resumes_locked()
             removed = self._gc_stale_pauses_locked()
             removed += self._deduplicate_system_pauses_locked()
             if removed:
@@ -313,7 +341,7 @@ class PauseController:
                     removed,
                 )
                 self._persist_locked()
-        except (OSError, json.JSONDecodeError, TypeError) as exc:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
             _log.warning(
                 "pause_control load failed (%s: %s) — starting empty",
                 type(exc).__name__,
@@ -325,9 +353,15 @@ class PauseController:
         if path is None:
             return
         try:
+            self._gc_grants_locked()
+            self._gc_pending_resumes_locked()
             payload = {
                 "pending": [asdict(r) for r in self._pending.values()],
                 "paused": [asdict(r) for r in self._paused.values()],
+                "grants": dict(self._grants),
+                "grants_ts": dict(self._grants_ts),
+                "pending_resumes": dict(self._pending_resumes),
+                "pending_resumes_ts": dict(self._pending_resumes_ts),
             }
             atomic_write_json(path, payload)
         except Exception as exc:  # noqa: BLE001
@@ -355,6 +389,15 @@ class PauseController:
             agent_id=agent_id,
         )
         with self._lock:
+            if not thread_id or not agent_id:
+                active = self._active.get(task_id)
+                if active is not None:
+                    if not thread_id and active.thread_id:
+                        thread_id = active.thread_id
+                        req.thread_id = thread_id
+                    if not agent_id and active.agent_id:
+                        agent_id = active.agent_id
+                        req.agent_id = agent_id
             # Deduplicate: if this exact task_id already has a pause request
             # (pending or paused), update it instead of creating a duplicate.
             # This prevents multiple "Continue" buttons for the same task.
@@ -403,7 +446,16 @@ class PauseController:
         with self._lock:
             req = self._pending.pop(task_id, None)
             if req is None:
-                req = PauseRequest(task_id=task_id, reason="external")
+                existing = self._paused.get(task_id)
+                if existing is not None:
+                    return existing
+                active = self._active.get(task_id)
+                req = PauseRequest(
+                    task_id=task_id,
+                    reason="external",
+                    thread_id=active.thread_id if active is not None else "",
+                    agent_id=active.agent_id if active is not None else "",
+                )
             self._paused[task_id] = req
             self._persist_locked()
         return req
@@ -433,18 +485,20 @@ class PauseController:
             }
             self._grants_ts[task_id] = time.time()
             self._gc_grants_locked()
+            self._persist_locked()
 
     def consume_grant(self, task_id: str) -> dict[str, int | float]:
         with self._lock:
             self._grants_ts.pop(task_id, None)
-            return self._grants.pop(
-                task_id,
-                {
-                    "extra_iterations": 0,
-                    "extra_tokens": 0,
-                    "extra_usd": 0.0,
-                },
-            )
+            grant = self._grants.pop(task_id, None)
+            if grant is not None:
+                self._persist_locked()
+                return grant
+            return {
+                "extra_iterations": 0,
+                "extra_tokens": 0,
+                "extra_usd": 0.0,
+            }
 
     def set_pending_resume(self, thread_id: str, task_id: str) -> None:
         if not thread_id or not task_id:
@@ -453,13 +507,17 @@ class PauseController:
             self._pending_resumes[thread_id] = task_id
             self._pending_resumes_ts[thread_id] = time.time()
             self._gc_pending_resumes_locked()
+            self._persist_locked()
 
     def consume_pending_resume(self, thread_id: str) -> str | None:
         if not thread_id:
             return None
         with self._lock:
             self._pending_resumes_ts.pop(thread_id, None)
-            return self._pending_resumes.pop(thread_id, None)
+            task_id = self._pending_resumes.pop(thread_id, None)
+            if task_id is not None:
+                self._persist_locked()
+            return task_id
 
     # ─── Journal-based recovery (D3) ──────────────────
 
@@ -510,22 +568,13 @@ class PauseController:
         recovered = 0
         with self._lock:
             for tid, ckpt in last_ckpt.items():
-                if tid in self._pending or tid in self._paused:
+                if tid in self._pending or tid in self._paused or tid in self._active:
                     continue  # Implementation note.
                 if tid in terminal_tids:
                     continue  # Terminal trajectory written after this checkpoint.
                 if getattr(ckpt, "has_final_answer", False):
                     continue  # Implementation note.
                 state = last_state_ts.get(tid)
-                if state is not None and state[1] == "resumed":
-                    # Task was paused then later resumed — the resume means
-                    # the pause was resolved. It either ran to completion
-                    # (which has_final_answer would have caught above) or
-                    # is still in the active list. Either way, it should
-                    # NOT be re-added as paused/pending, otherwise every
-                    # "pause → resume → complete" sequence leaves a stale
-                    # yellow light forever.
-                    continue
                 if state is not None and state[1] == "paused":
                     self._paused[tid] = PauseRequest(
                         task_id=tid,
@@ -539,10 +588,8 @@ class PauseController:
                     recovered += 1
                     continue
 
-                # No paused/resumed events: task was mid-execution when the
-                # checkpoint was saved. We recover it as pending so the user
-                # sees a Continue button, but we stamp it with the checkpoint
-                # time (not now()) so the TTL GC can sweep it if abandoned.
+                # No terminal trajectory and not currently paused/active: either
+                # crashed mid-flight or crashed after a resume before finishing.
                 ckpt_ts = float(
                     getattr(ckpt, "timestamp", 0) or getattr(ckpt, "created_at", 0) or time.time()
                 )
@@ -671,6 +718,10 @@ class PauseController:
         with self._lock:
             self._active.pop(task_id, None)
 
+    def get_active(self, task_id: str) -> ActiveTask | None:
+        with self._lock:
+            return self._active.get(task_id)
+
     def list_active(self) -> list[ActiveTask]:
         with self._lock:
             # Opportunistically GC stale active tasks on read
@@ -741,6 +792,16 @@ class PauseController:
         with self._lock:
             self._gc_stale_pauses_locked()
             return list(self._paused.values())
+
+    def list_resumable(self) -> list[PauseRequest]:
+        """Return paused tasks plus journal-recovered mid-flight crash tasks."""
+        with self._lock:
+            self._gc_stale_pauses_locked()
+            by_task: dict[str, PauseRequest] = dict(self._paused)
+            for tid, req in self._pending.items():
+                if tid not in by_task and req.requested_by == "journal_recovery":
+                    by_task[tid] = req
+            return list(by_task.values())
 
     # ─── ownership helpers (router-side enforcement) ───────────────
     #

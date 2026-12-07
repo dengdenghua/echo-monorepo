@@ -42,17 +42,14 @@ def readonly_execution_parent(session: Any) -> Any:
 
 
 def delegated_write_root(parent: Any, explicit: Any, context: Any) -> str:
-    """An inherited read coordinate is not a requested write capability."""
-    root = str(
-        explicit or (context.get("workspace_path") if isinstance(context, dict) else "") or ""
-    ).strip()
-    task = parent_execution_task(parent)
-    # The trusted parent ceiling still bounds every child effect. Preserve
-    # the shared artifact output root instead of demanding writes to a
-    # project that the parent only granted as reference material.
-    if root and not explicit and task is not None and not task.permissions.allows_write(Path(root)):
-        return ""
-    return root
+    """Only an explicit worktree/write boundary locks writes to one root.
+
+    An ambient inherited ``context['workspace_path']`` stays a default working
+    directory coordinate rather than a confined worktree root (otherwise
+    non-isolated Full Access children have ``writable_roots`` narrowed down
+    to a single folder and are ejected from ``react_drive``).
+    """
+    return str(explicit or "").strip()
 
 
 @contextmanager

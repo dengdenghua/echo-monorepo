@@ -9,7 +9,6 @@ capturing the factory's closure state.
 
 from __future__ import annotations
 
-import base64
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -773,45 +772,9 @@ def _filesystem_roots(scope_roots: list[Path] | None = None) -> list[dict[str, A
 
 
 def _pick_directory_windows(default_path: str | None) -> str | None:
-    selected_path = ""
-    if default_path:
-        try:
-            candidate = Path(default_path).expanduser().resolve(strict=False)
-            if candidate.exists() and candidate.is_dir():
-                selected_path = str(candidate)
-        except (OSError, RuntimeError):
-            selected_path = ""
+    from ._fs_local_picker import pick_directory_windows
 
-    selected_path_b64 = base64.b64encode(selected_path.encode("utf-8")).decode("ascii")
-    script = rf"""
-Add-Type -AssemblyName System.Windows.Forms
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = '选择工作区文件夹'
-$dialog.ShowNewFolderButton = $true
-$selectedPath = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{selected_path_b64}'))
-if ($selectedPath) {{ $dialog.SelectedPath = $selectedPath }}
-if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{
-  [Console]::Out.Write($dialog.SelectedPath)
-}}
-"""
-    completed = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-STA",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(completed.stderr.strip() or "folder picker failed")
-    value = completed.stdout.strip()
-    return value or None
+    return pick_directory_windows(default_path)
 
 
 def _pick_directory_macos(default_path: str | None) -> str | None:

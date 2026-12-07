@@ -5,7 +5,17 @@ import { copyTextToClipboard } from "@/core/clipboard";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { horizontalScrollKey } from "@/components/ui/horizontal-scroll-region";
-import { ArrowLeftRight, CheckIcon, CopyIcon, WrapText } from "lucide-react";
+import {
+  ArrowLeftRight,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Code2Icon,
+  CopyIcon,
+  EyeIcon,
+  HashIcon,
+  WrapText,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import {
@@ -56,6 +66,37 @@ const lineNumberTransformer: ShikiTransformer = {
     });
   },
 };
+
+const _HIGHLIGHT_HTML_CACHE_MAX = 200;
+const _HIGHLIGHT_HTML_CACHE = new Map<string, string>();
+
+function highlightCacheKey(
+  theme: string,
+  showLineNumbers: boolean,
+  language: string,
+  code: string,
+): string {
+  return `${theme}\0${showLineNumbers ? "1" : "0"}\0${language}\0${code}`;
+}
+
+function getCachedSanitizedHighlight(key: string): string | undefined {
+  const hit = _HIGHLIGHT_HTML_CACHE.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh LRU order on read.
+  _HIGHLIGHT_HTML_CACHE.delete(key);
+  _HIGHLIGHT_HTML_CACHE.set(key, hit);
+  return hit;
+}
+
+function setCachedSanitizedHighlight(key: string, html: string): void {
+  if (_HIGHLIGHT_HTML_CACHE.has(key)) {
+    _HIGHLIGHT_HTML_CACHE.delete(key);
+  } else if (_HIGHLIGHT_HTML_CACHE.size >= _HIGHLIGHT_HTML_CACHE_MAX) {
+    const oldest = _HIGHLIGHT_HTML_CACHE.keys().next().value;
+    if (oldest !== undefined) _HIGHLIGHT_HTML_CACHE.delete(oldest);
+  }
+  _HIGHLIGHT_HTML_CACHE.set(key, html);
+}
 
 export async function highlightCode(
   code: string,
@@ -135,6 +176,19 @@ function SettledCodeSkeleton({ code }: { code: string }) {
   );
 }
 
+const FOLD_THRESHOLD_LINES = 26;
+
+function previewSrcDocForLanguage(language: string, code: string): string | null {
+  const norm = String(language || "").trim().toLowerCase();
+  if (norm === "html" || norm === "htm") {
+    return code;
+  }
+  if (norm === "svg") {
+    return `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;">${code}</body></html>`;
+  }
+  return null;
+}
+
 export const CodeBlock = ({
   code,
   language,
@@ -148,7 +202,26 @@ export const CodeBlock = ({
   const { t } = useI18n();
   const isDark = resolvedTheme === "dark";
   const shikiTheme = isDark ? "one-dark-pro" : "one-light";
-  const [html, setHtml] = useState<string>("");
+  const [lineNumbers, setLineNumbers] = useState(showLineNumbers);
+  const [folded, setFolded] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  useEffect(() => {
+    setLineNumbers(showLineNumbers);
+  }, [showLineNumbers]);
+
+  const lineCount = Math.max(1, code.split("\n").length);
+  const canFold = lineCount >= FOLD_THRESHOLD_LINES;
+  const previewDoc = !isStreaming ? previewSrcDocForLanguage(String(language), code) : null;
+
+  const cacheKey = highlightCacheKey(
+    shikiTheme,
+    lineNumbers,
+    language,
+    code,
+  );
+  const [html, setHtml] = useState<string>(() =>
+    !isStreaming ? (getCachedSanitizedHighlight(cacheKey) ?? "") : "",
+  );
   const [wrap, setWrap] = useLocalStorage("echo:code-block-wrap", true);
   const mountedRef = useRef(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -174,10 +247,21 @@ export const CodeBlock = ({
       highlightTimerRef.current = null;
     }
 
+    if (isStreaming) {
+      return;
+    }
+    const cached = getCachedSanitizedHighlight(cacheKey);
+    if (cached !== undefined) {
+      setHtml(cached);
+      return;
+    }
+
     const requestId = ++highlightRequestRef.current;
     const applyHighlight = (result: string) => {
+      const clean = DOMPurify.sanitize(result);
+      setCachedSanitizedHighlight(cacheKey, clean);
       if (mountedRef.current && highlightRequestRef.current === requestId) {
-        setHtml(result);
+        setHtml(clean);
       }
     };
 
@@ -189,26 +273,11 @@ export const CodeBlock = ({
       });
     };
 
-    if (isStreaming) {
-      // Keep the last rendered highlight instead of clearing it on every
-      // token. Clearing per-token made the block flash back to plain text
-      // between debounced re-highlights. The stale highlight is replaced by
-      // the debounced one as soon as the stream pauses.
-      highlightTimerRef.current = setTimeout(() => {
-        highlightTimerRef.current = null;
-        highlightSafely(
-          highlightCode(code, language, showLineNumbers, shikiTheme),
-        );
-      }, 150);
-    } else {
-      // Settled code: highlight immediately and KEEP the stale streaming
-      // highlight on screen until the fresh one arrives. Clearing here used
-      // to flash one frame of unhighlighted plain text between the stream
-      // and the final highlight.
-      highlightSafely(
-        highlightCode(code, language, showLineNumbers, shikiTheme),
-      );
-    }
+    // Settled code: highlight immediately and keep LightweightCodeBlock
+    // visible until the first highlight lands (or cached hits above).
+    highlightSafely(
+      highlightCode(code, language, lineNumbers, shikiTheme),
+    );
 
     return () => {
       if (highlightTimerRef.current) {
@@ -216,10 +285,10 @@ export const CodeBlock = ({
         highlightTimerRef.current = null;
       }
     };
-  }, [code, language, showLineNumbers, isStreaming, shikiTheme]);
+  }, [cacheKey, code, language, lineNumbers, isStreaming, shikiTheme]);
 
-  const showHighlighted = !!html;
-  const streamingHeader = isStreaming && !showHighlighted;
+  const showHighlighted = !isStreaming && !!html;
+  const streamingHeader = isStreaming;
 
   return (
     <CodeBlockContext.Provider value={{ code, isStreaming }}>
@@ -237,6 +306,9 @@ export const CodeBlock = ({
             <span className="text-micro text-muted-foreground font-mono uppercase">
               {language}
             </span>
+            <span className="text-micro text-muted-foreground/80 font-mono">
+              {lineCount} 行
+            </span>
             {streamingHeader && (
               <>
                 <span className="text-micro text-muted-foreground">·</span>
@@ -246,7 +318,46 @@ export const CodeBlock = ({
               </>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
+            {!isStreaming && previewDoc && (
+              <Button
+                type="button"
+                variant={previewOpen ? "secondary" : "ghost"}
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                aria-label={previewOpen ? "查看源码" : "沙箱预览"}
+                onClick={() => setPreviewOpen((v) => !v)}
+              >
+                {previewOpen ? <Code2Icon size={12} /> : <EyeIcon size={12} />}
+                <span>{previewOpen ? "源码" : "预览"}</span>
+              </Button>
+            )}
+            {!isStreaming && canFold && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                aria-label={folded ? "展开代码" : "折叠代码"}
+                onClick={() => setFolded((v) => !v)}
+              >
+                {folded ? <ChevronDownIcon size={12} /> : <ChevronUpIcon size={12} />}
+                <span>{folded ? `展开 (${lineCount} 行)` : "折叠"}</span>
+              </Button>
+            )}
+            {!isStreaming && (
+              <Button
+                type="button"
+                variant={lineNumbers ? "secondary" : "ghost"}
+                size="icon"
+                className="shrink-0 size-8"
+                title={lineNumbers ? "隐藏行号" : "显示行号"}
+                aria-label={lineNumbers ? "隐藏行号" : "显示行号"}
+                onClick={() => setLineNumbers((v) => !v)}
+              >
+                <HashIcon size={12} />
+              </Button>
+            )}
             {!isStreaming && (
               <Button
                 type="button"
@@ -268,8 +379,20 @@ export const CodeBlock = ({
           </div>
         </div>
 
-        <div className="relative min-w-0 w-full">
-          {showHighlighted ? (
+        <div
+          className={cn(
+            "relative min-w-0 w-full",
+            !isStreaming && folded && "max-h-64 overflow-hidden",
+          )}
+        >
+          {previewOpen && previewDoc ? (
+            <iframe
+              sandbox=""
+              srcDoc={previewDoc}
+              title="代码安全预览"
+              className="h-64 w-full border-0 bg-white"
+            />
+          ) : showHighlighted ? (
             <div
               className={cn(
                 "w-full min-w-0 overflow-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -281,8 +404,8 @@ export const CodeBlock = ({
               aria-label={`${language} · ${wrap ? t.streaming.codeBlockWrap : t.streaming.codeBlockScroll}`}
               data-testid="code-block-scroll"
               onKeyDown={horizontalScrollKey}
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized via DOMPurify (audit C3/M4).
-              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}
+              // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized via DOMPurify before state/cache insertion.
+              dangerouslySetInnerHTML={{ __html: html }}
             />
           ) : isStreaming ? (
             <div
@@ -296,6 +419,19 @@ export const CodeBlock = ({
             // highlight: show a geometry-stable placeholder instead of
             // flashing raw text that later "reorganizes" into colors.
             <SettledCodeSkeleton code={code} />
+          )}
+          {!isStreaming && folded && (
+            <div className="absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-background/95 to-transparent pt-6 pb-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => setFolded(false)}
+              >
+                展开全部 ({lineCount} 行)
+              </Button>
+            </div>
           )}
         </div>
       </div>

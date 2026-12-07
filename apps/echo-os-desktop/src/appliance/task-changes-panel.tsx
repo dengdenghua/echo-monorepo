@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from "react";
+import { RotateCcwIcon } from "lucide-react";
 import {
   currentActorId,
   getAuthSessionRevision,
   getToken,
 } from "@/core/auth/api";
+import { requestHighRiskApproval } from "./approval";
 import { desktopActionHref } from "./desktop-actions";
+import {
+  applyOrganizationPlan,
+  isOrganizationPlanId,
+  type OrganizationResult,
+} from "./file-organization";
+import { HighRiskApprovalDialog } from "./high-risk-approval-dialog";
 import {
   captureChangesSession,
   changesFileAction,
@@ -75,6 +83,8 @@ function ChangesList({ view }: { view: TaskChanges }) {
 export function TaskChangesPanel({ taskId }: { taskId: string }) {
   const [view, setView] = useState<TaskChanges | null>(null);
   const [undo, setUndo] = useState<TaskChanges | null>(null);
+  const [undoApprovalOpen, setUndoApprovalOpen] = useState(false);
+  const [undoResult, setUndoResult] = useState<OrganizationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -87,6 +97,9 @@ export function TaskChangesPanel({ taskId }: { taskId: string }) {
   const authRevision = getAuthSessionRevision();
   const token = getToken();
   useEffect(() => {
+    setUndoResult(null);
+  }, [taskId, actor, authRevision, token]);
+  useEffect(() => {
     mounted.current = true;
     const request = new AbortController();
     controller.current?.abort();
@@ -94,6 +107,7 @@ export function TaskChangesPanel({ taskId }: { taskId: string }) {
     session.current = captureChangesSession();
     setView(null);
     setUndo(null);
+    setUndoApprovalOpen(false);
     setError(null);
     setLoading(true);
     setBusy(false);
@@ -155,6 +169,30 @@ export function TaskChangesPanel({ taskId }: { taskId: string }) {
   const visible = current ? view : null;
   const visibleUndo = current ? undo : null;
   const files = visibleUndo ? changesFileAction(visibleUndo) : null;
+  const canExecuteUndo = Boolean(
+    visibleUndo &&
+      isOrganizationPlanId(visibleUndo.planId) &&
+      visibleUndo.changes.some((change) => change.status === "ready"),
+  );
+  const handleExecuteUndo = async (password: string) => {
+    if (!visibleUndo?.planId || !isOrganizationPlanId(visibleUndo.planId)) {
+      throw new Error("当前撤销预演未绑定有效计划，请刷新重试。");
+    }
+    const approval = await requestHighRiskApproval(
+      "files.organize.undo",
+      visibleUndo.planId,
+      password,
+    );
+    const result = await applyOrganizationPlan(
+      visibleUndo.planId,
+      approval.approvalToken,
+    );
+    if (!mounted.current || !session.current.current()) return;
+    setUndoResult(result);
+    setUndoApprovalOpen(false);
+    setUndo(null);
+    setRevision((value) => value + 1);
+  };
   return (
     <section
       aria-label="任务变化记录"
@@ -222,19 +260,56 @@ export function TaskChangesPanel({ taskId }: { taskId: string }) {
         >
           <h4 className="text-xs font-semibold text-blue-800">撤销预演</h4>
           <p className="mt-1 text-[12px] leading-5 text-blue-700">
-            仅生成了新计划，尚未移动文件。确认执行仍需在文件管理器审批；冲突项不会直接恢复。
+            仅生成了新计划，尚未移动文件。核对上方计划位置后可直接在本页输入管理员密码执行回滚；冲突项不会直接覆盖。
           </p>
           <ChangesList key={visibleUndo.planId} view={visibleUndo} />
-          {files && (
-            <a
-              href={desktopActionHref(files)}
-              className="mt-2 inline-block text-[12px] text-blue-700"
-            >
-              在文件管理器查看并确认
-            </a>
-          )}
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {canExecuteUndo && (
+              <button
+                type="button"
+                data-testid="task-undo-execute-btn"
+                onClick={() => setUndoApprovalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground transition hover:opacity-90"
+              >
+                <RotateCcwIcon className="size-3.5" aria-hidden />
+                <span>确认密码并立即回滚</span>
+              </button>
+            )}
+            {files && (
+              <a
+                href={desktopActionHref(files)}
+                className="inline-block text-[12px] text-blue-700"
+              >
+                在文件管理器查看并确认
+              </a>
+            )}
+          </div>
         </section>
       )}
+      {undoResult && current && (
+        <div
+          role="status"
+          data-testid="task-undo-result-banner"
+          className="mt-3 rounded-lg border border-core/30 bg-core/10 px-2.5 py-2 text-[12px] text-foreground"
+        >
+          已执行安全回滚：恢复 {undoResult.counts.moved} 项
+          {undoResult.counts.conflicts > 0
+            ? ` · ${undoResult.counts.conflicts} 项因冲突保留现状`
+            : ""}
+          {undoResult.counts.failed > 0
+            ? ` · ${undoResult.counts.failed} 项未完成`
+            : ""}
+        </div>
+      )}
+      <HighRiskApprovalDialog
+        open={undoApprovalOpen}
+        title="确认执行文件回滚"
+        description="Echo 将严格按照已核验的撤销预演计划，把已移动的文件安全还原回执行前位置，并保留完整审计记录。"
+        targetLabel={visibleUndo?.rootPath || visibleUndo?.planId || undefined}
+        confirmLabel="验证密码并回滚"
+        onCancel={() => setUndoApprovalOpen(false)}
+        onConfirm={handleExecuteUndo}
+      />
     </section>
   );
 }

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from runtime.platform.plugins.codex_exclusions import is_superseded_codex_plugin
 from runtime.platform.plugins.publisher_provenance import (
     SIGNATURE_RELATIVE_PATH,
     verify_plugin_publisher_provenance,
@@ -140,7 +141,7 @@ def sync_codex_cache_to_echo(
             pid = str(meta.get("name") or "")
         except (OSError, json.JSONDecodeError):  # noqa: BLE001
             continue
-        if not pid:
+        if not pid or is_superseded_codex_plugin(pid):
             continue
         version = _version_tuple(str(meta.get("version") or "0.0.0"))
         plugin_root = manifest_path.parent.parent
@@ -609,6 +610,9 @@ def _discovered_manifests(roots: list[Path] | None) -> Iterator[tuple[Path, dict
         for manifest_path in sorted(root.glob("*/.codex-plugin/plugin.json")):
             manifest = _read_manifest(manifest_path)
             if manifest is not None:
+                _, pid, _ = _plugin_identity(manifest_path.parent.parent, manifest)
+                if is_superseded_codex_plugin(pid):
+                    continue
                 yield manifest_path.parent.parent, manifest
 
 

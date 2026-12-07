@@ -3,10 +3,12 @@
 No account identifiers, endpoints, credentials, or raw cached records escape.
 The live CLI model list remains the authority for model availability.
 """
+
 import json
 from pathlib import Path
 
 EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
+
 
 def model_capabilities(models: list[str], storage: Path | None = None) -> dict:
     storage = storage or Path.home() / ".codebuddy/local_storage"
@@ -45,6 +47,7 @@ def model_capabilities(models: list[str], storage: Path | None = None) -> dict:
                 "context_window": window if type(window) is int and window > 0 else None,
                 "context_source": "engine_input",
                 "reasoning_efforts": [e for e in efforts if isinstance(e, str) and e in EFFORTS],
-                "default_reasoning_effort": reasoning.get("defaultEffort") or reasoning.get("effort"),
+                "default_reasoning_effort": reasoning.get("defaultEffort")
+                or reasoning.get("effort"),
             }
     return result

@@ -37,8 +37,13 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiGet,
+  EchoAPIError,
+  isApiErrorStatus,
+  untypedApi,
+  type HttpMethod,
+} from "@/core/api/request";
 import { THREAD_MAP_QUERY_KEY, fetchThreadMap } from "@/core/projects/hooks";
 import { ProjectIcon } from "@/core/projects/project-icons";
 import { cn } from "@/lib/utils";
@@ -130,13 +135,15 @@ export function useBoundProjectState(threadId: string | undefined | null) {
       ) {
         return null;
       }
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/projects/by-thread/${threadId}`,
-        { headers: authHeaders() },
-      );
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`Failed to load project: ${res.status}`);
-      return (await res.json()) as ProjectFullState;
+      try {
+        return (await apiGet("/api/projects/by-thread/{thread_id}", {
+          path: { thread_id: threadId! },
+          errorMessage: (f) => `Failed to load project: ${f.status}`,
+        })) as ProjectFullState;
+      } catch (err) {
+        if (isApiErrorStatus(err, 404)) return null;
+        throw err;
+      }
     },
     enabled: !!threadId,
     retry: false,
@@ -239,10 +246,13 @@ export function ProjectOsTab({
       const detail = (
         event as CustomEvent<{
           projectId?: string;
+          project_id?: string;
           kind?: string;
+          id?: string;
         }>
       ).detail;
-      if (!detail || (detail.projectId && detail.projectId !== project.id)) {
+      const targetProjectId = detail?.projectId ?? detail?.project_id;
+      if (!detail || (targetProjectId && targetProjectId !== project.id)) {
         return;
       }
       const target: Partial<Record<string, ProjectWorkbenchTabId>> = {
@@ -253,6 +263,15 @@ export function ProjectOsTab({
       };
       const tab = detail.kind ? target[detail.kind] : undefined;
       if (tab) setActiveTab(tab);
+      if (detail.id) {
+        const entityId = detail.id;
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector<HTMLElement>(
+            `[data-entity-id="${CSS.escape(entityId)}"]`,
+          );
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+      }
     };
     window.addEventListener("echo:project-entity-focus", handleEntityFocus);
     return () => {
@@ -462,19 +481,27 @@ export function ProjectOsTab({
       }
       if (!spec.api) return;
       setPendingAction(actionKey);
+      const methodMap: Record<string, HttpMethod> = {
+        get: "get",
+        post: "post",
+        put: "put",
+        patch: "patch",
+        delete: "delete",
+      };
+      const httpMethod = methodMap[spec.api.method.toLowerCase()] ?? "post";
       try {
-        const res = await fetch(spec.api.path, {
-          method: spec.api.method,
-          headers: jsonAuthHeaders(),
-          body: spec.api.body ? JSON.stringify(spec.api.body) : undefined,
+        await untypedApi.fetch(httpMethod, spec.api.path, {
+          reason: "Execute project workbench action",
+          baseUrl: spec.api.path.startsWith("http") ? "" : undefined,
+          body: spec.api.body ?? undefined,
         });
-        if (!res.ok) {
+        toast.success(`${displayActionLabel(spec, task)}已执行`);
+        await onRefetch?.();
+      } catch (err) {
+        if (err instanceof EchoAPIError) {
           toast.error("操作未完成，请稍后重试");
           return;
         }
-        toast.success(`${displayActionLabel(spec, task)}已执行`);
-        await onRefetch?.();
-      } catch {
         toast.error("操作未完成，请检查连接后重试");
       } finally {
         setPendingAction(null);
@@ -578,7 +605,7 @@ export function ProjectOsTab({
           />
           <span>{totalTasks} 个事项</span>
           <Link
-            to="/workspace/projects"
+            to={`/workspace/projects?project=${encodeURIComponent(project.id)}`}
             className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             title="打开完整项目管理页"
           >

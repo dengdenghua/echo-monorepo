@@ -28,8 +28,33 @@ _PLAIN_RESUME_RE = re.compile(
     r"^\s*(?:继续(?:吧|任务|执行)?|接着(?:做)?|然后呢|往下(?:做)?|恢复|resume|continue|[?？]{1,4})\s*[。.!！]?\s*$",
     re.IGNORECASE,
 )
+_UI_RESUME_PROMPTS: frozenset[str] = frozenset(
+    {
+        "继续当前任务：保留此前完成的工作，先检查中断位置和现有结果，从未完成部分继续，不要重复已成功的操作。",
+        "Continue the current task: keep the work already done, check where it stopped and what it produced, continue from the unfinished part, and do not repeat steps that already succeeded.",
+        "現在のタスクを続けてください。これまでの作業は残したまま、中断した位置と既存の結果を確認し、未完了の部分から続行し、成功した操作は繰り返さないでください。",
+        "현재 작업을 이어서 하세요. 이미 끝난 작업은 그대로 두고, 멈춘 위치와 기존 결과를 먼저 확인한 뒤 끝나지 않은 부분부터 계속하고, 이미 성공한 단계는 반복하지 마세요.",
+    }
+)
 _DEFAULT_RESUME_ITERATION_GRANT = 15
 _DEFAULT_RESUME_TOKEN_GRANT = 100_000
+
+
+def _is_resume_trigger(text: str, *, user_item_id: str | None = None) -> bool:
+    if isinstance(user_item_id, str) and (
+        user_item_id.startswith("itm_ui_resume_") or user_item_id.startswith("ui-resume-")
+    ):
+        return True
+    stripped = (text or "").strip()
+    if stripped in _UI_RESUME_PROMPTS:
+        return True
+    return _PLAIN_RESUME_RE.fullmatch(text or "") is not None
+
+
+def _resumable_requests(controller: Any) -> list[Any]:
+    if hasattr(controller, "list_resumable"):
+        return list(controller.list_resumable())
+    return list(controller.list_paused())
 
 
 async def _record_pending_resume_intent(
@@ -102,7 +127,9 @@ def _latest_paused_task_for_thread(thread_id: str) -> Any | None:
     from runtime.core.cerebrum.pause_control import get_pause_controller
 
     controller = get_pause_controller()
-    candidates = [request for request in controller.list_paused() if request.thread_id == thread_id]
+    candidates = [
+        request for request in _resumable_requests(controller) if request.thread_id == thread_id
+    ]
     if not candidates:
         return None
     return max(candidates, key=lambda request: request.requested_at)
@@ -115,7 +142,7 @@ def _unambiguous_paused_task_for_thread(thread_id: str) -> Any | None:
 
     candidates = [
         request
-        for request in get_pause_controller().list_paused()
+        for request in _resumable_requests(get_pause_controller())
         if request.thread_id == thread_id
     ]
     if len(candidates) == 1:
@@ -126,26 +153,15 @@ def _unambiguous_paused_task_for_thread(thread_id: str) -> Any | None:
 def _resume_checkpoint_metadata(
     runtime: CerebrumRuntime,
     task_id: str,
-    *,
-    strict: bool = False,
-    scope: Any = None,
 ) -> dict[str, Any] | None:
     """Read only the sanitized fields needed to resume a ReAct checkpoint."""
-    _ = strict
+
     trace_store = runtime._trace_store
     if trace_store is not None and hasattr(trace_store, "latest_checkpoint"):
         with contextlib.suppress(Exception):
-            checkpoint = (
-                trace_store.latest_checkpoint(
-                    task_id=task_id,
-                    checkpoint_type="react",
-                    scope=scope,
-                )
-                if scope is not None
-                else trace_store.latest_checkpoint(
-                    task_id=task_id,
-                    checkpoint_type="react",
-                )
+            checkpoint = trace_store.latest_checkpoint(
+                task_id=task_id,
+                checkpoint_type="react",
             )
             if isinstance(checkpoint, dict):
                 state = checkpoint.get("state")
@@ -155,6 +171,7 @@ def _resume_checkpoint_metadata(
                     "iteration": _safe_int(
                         state.get("iteration_completed") or checkpoint.get("iteration"),
                     ),
+                    "max_iterations": _safe_int(state.get("max_iterations")) or 0,
                     "phase": str(state.get("current_phase") or ""),
                     "working_set": [
                         str(item.get("path"))
@@ -177,6 +194,7 @@ def _resume_checkpoint_metadata(
             return {
                 "checkpoint_id": 0,
                 "iteration": int(getattr(checkpoint, "iteration_completed", 0) or 0),
+                "max_iterations": int(getattr(checkpoint, "max_iterations", 0) or 0),
                 "phase": str(getattr(checkpoint, "current_phase", "") or ""),
                 "working_set": [
                     str(item.get("path"))
@@ -191,6 +209,8 @@ async def _consume_paused_task_resume_intent(
     runtime: CerebrumRuntime,
     thread_id: str,
     text: str,
+    *,
+    user_item_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Turn a strict short Continue message into a durable task resume.
 
@@ -200,7 +220,7 @@ async def _consume_paused_task_resume_intent(
     word "继续" inside a longer instruction cannot hijack a new turn.
     """
 
-    if _PLAIN_RESUME_RE.fullmatch(text or "") is None:
+    if not _is_resume_trigger(text, user_item_id=user_item_id):
         return None
 
     from runtime.core.cerebrum.pause_control import get_pause_controller
@@ -230,7 +250,13 @@ async def _consume_paused_task_resume_intent(
 
     if not selected_from_banner:
         pause_reason = getattr(pause_request, "reason", "")
-        if pause_reason == "iteration_near_limit":
+        ckpt_max_iters = _safe_int(checkpoint.get("max_iterations")) or 0
+        ckpt_iter = _safe_int(checkpoint.get("iteration")) or 0
+        if pause_reason == "iteration_near_limit" or (
+            pause_reason in {"external", "user_request", "approval_required", "client_disconnect"}
+            and ckpt_max_iters > 0
+            and (ckpt_max_iters - ckpt_iter) <= 3
+        ):
             controller.set_grant(
                 task_id,
                 extra_iterations=_DEFAULT_RESUME_ITERATION_GRANT,
@@ -247,7 +273,7 @@ async def _consume_paused_task_resume_intent(
 
     # Clean up duplicate system auto-pauses left by the old "继续 creates a
     # new task" bug. User-requested pauses remain independent.
-    for stale in controller.list_paused():
+    for stale in _resumable_requests(controller):
         if (
             stale.thread_id == thread_id
             and stale.task_id != task_id

@@ -19,11 +19,17 @@ class RolePreparationError(RuntimeError):
         }
 
 
-def inspect_connector(cid: str, registry: Any) -> dict[str, str]:
+def inspect_connector(
+    cid: str,
+    registry: Any,
+    *,
+    item: dict[str, Any] | None = None,
+) -> dict[str, str]:
     """Read current scoped state. Never install, enable, connect or grant access."""
     result = {"id": cid, "state": "unknown"}
     try:
-        item = registry.get(cid)
+        if item is None:
+            item = registry.get(cid)
         if item is None:
             return {**result, "state": "missing"}
         if item.get("id") != cid or item.get("source") != "connector":

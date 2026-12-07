@@ -97,6 +97,13 @@ if /usr/bin/systemctl --user show-environment >/dev/null 2>&1; then
   /usr/bin/systemctl --user import-environment \
     GTK_IM_MODULE QT_IM_MODULE XMODIFIERS SDL_IM_MODULE QT_ACCESSIBILITY
 fi
+display_env_vars=(QT_QPA_PLATFORM)
+[[ -n "${DISPLAY:-}" ]] && display_env_vars+=(DISPLAY)
+[[ -n "${XAUTHORITY:-}" ]] && display_env_vars+=(XAUTHORITY)
+/usr/bin/dbus-update-activation-environment "${display_env_vars[@]}"
+if /usr/bin/systemctl --user show-environment >/dev/null 2>&1; then
+  /usr/bin/systemctl --user import-environment "${display_env_vars[@]}"
+fi
 
 session_name_has_owner() {
   gdbus call --session \
@@ -324,7 +331,7 @@ command -v gdbus >/dev/null 2>&1 || {
 }
 "$POWERDEVIL" &
 POWERDEVIL_PID=$!
-for _attempt in $(seq 1 100); do
+for _attempt in $(seq 1 300); do
   if session_name_has_owner org.kde.Solid.PowerManagement && \
      system_name_has_owner org.freedesktop.UPower && \
      system_name_has_owner net.hadess.PowerProfiles; then
@@ -399,40 +406,122 @@ else
 fi
 
 cd "$APP_DIR"
-if [[ -n "${ECHO_DESKTOP_EXECUTABLE:-}" ]]; then
-  [[ -x "$ECHO_DESKTOP_EXECUTABLE" ]] || {
-    echo "ECHO_DESKTOP_EXECUTABLE is not executable: $ECHO_DESKTOP_EXECUTABLE" >&2
-    exit 1
-  }
-  SHELL_COMMAND=("$ECHO_DESKTOP_EXECUTABLE")
-else
-  PACKAGED_BIN="$(
-    find "$APP_DIR/release" -maxdepth 3 -type f -name echo-os-desktop \
-      -perm -111 -print -quit 2>/dev/null || true
-  )"
-  if [[ -n "$PACKAGED_BIN" ]]; then
-    SHELL_COMMAND=("$PACKAGED_BIN")
-  else
-    # Developer fallback. The installer requires a packaged binary, so a
-    # production device does not normally take this branch.
-    SHELL_COMMAND=(npx --no-install electron electron/main.cjs)
+USE_ZERO_ELECTRON_SHELL=0
+ECHO_SHELL_BIN=""
+for candidate in \
+  "${ECHO_SHELL_EXE:-}" \
+  "/opt/echo-shell/echo_shell" \
+  "$OS_DIR/runtime/echo-shell/echo_shell"; do
+  if [[ -n "$candidate" && -x "$candidate" ]]; then
+    ECHO_SHELL_BIN="$candidate"
+    break
   fi
+done
+ECHO_SHELL_MAIN="$APP_DIR/scripts/echo-shell-main.mjs"
+if [[ "${ECHO_FORCE_ELECTRON:-0}" != "1" ]] \
+  && [[ -n "$ECHO_SHELL_BIN" ]] \
+  && [[ -f "$ECHO_SHELL_MAIN" ]] \
+  && command -v node >/dev/null 2>&1; then
+  USE_ZERO_ELECTRON_SHELL=1
 fi
 
-"${SHELL_COMMAND[@]}" \
-  --class=echo-shell \
-  --ozone-platform=x11 \
-  --force-renderer-accessibility &
-SHELL_PID=$!
+ensure_kwin_echo_shell_rule() {
+  local config_root="${XDG_CONFIG_HOME:-${HOME:-/home/echo}/.config}"
+  local rules_file="$config_root/kwinrulesrc"
+  mkdir -p "$config_root"
+  python3 - "$rules_file" <<'PYEOF'
+import configparser
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+cp = configparser.ConfigParser(interpolation=None)
+cp.optionxform = str
+if path.exists():
+    try:
+        cp.read(path, encoding="utf-8")
+    except Exception:
+        pass
+
+rule_id = "echo-shell-desktop-surface"
+if not cp.has_section("General"):
+    cp.add_section("General")
+
+raw_rules = cp.get("General", "rules", fallback="")
+rules_list = [r.strip() for r in raw_rules.split(",") if r.strip()]
+if rule_id not in rules_list:
+    rules_list.append(rule_id)
+cp.set("General", "rules", ",".join(rules_list))
+cp.set("General", "count", str(len(rules_list)))
+
+if not cp.has_section(rule_id):
+    cp.add_section(rule_id)
+cp.set(rule_id, "Description", "Echo Shell Desktop Surface")
+cp.set(rule_id, "wmclass", "echo_shell")
+cp.set(rule_id, "wmclassmatch", "1")
+cp.set(rule_id, "noborder", "true")
+cp.set(rule_id, "noborderrule", "2")
+cp.set(rule_id, "skippager", "true")
+cp.set(rule_id, "skippagerrule", "2")
+cp.set(rule_id, "skiptaskbar", "true")
+cp.set(rule_id, "skiptaskbarrule", "2")
+cp.set(rule_id, "desktops", r"\0")
+cp.set(rule_id, "desktopsrule", "2")
+
+with path.open("w", encoding="utf-8") as fh:
+    cp.write(fh, space_around_delimiters=False)
+PYEOF
+  gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+}
+
+if [[ "$USE_ZERO_ELECTRON_SHELL" -eq 1 ]]; then
+  ensure_kwin_echo_shell_rule
+  export ECHO_SHELL_EXE="$ECHO_SHELL_BIN"
+  export OZONE_PLATFORM="${OZONE_PLATFORM:-x11}"
+  export ECHO_SHELL_EXTRA_ARGS="--class=echo-shell --force-renderer-accessibility ${ECHO_SHELL_EXTRA_ARGS:-}"
+  node "$ECHO_SHELL_MAIN" &
+  SHELL_PID=$!
+else
+  if [[ -n "${ECHO_DESKTOP_EXECUTABLE:-}" ]]; then
+    [[ -x "$ECHO_DESKTOP_EXECUTABLE" ]] || {
+      echo "ECHO_DESKTOP_EXECUTABLE is not executable: $ECHO_DESKTOP_EXECUTABLE" >&2
+      exit 1
+    }
+    SHELL_COMMAND=("$ECHO_DESKTOP_EXECUTABLE")
+  else
+    PACKAGED_BIN="$(
+      find "$APP_DIR/release" -maxdepth 3 -type f -name echo-os-desktop \
+        -perm -111 -print -quit 2>/dev/null || true
+    )"
+    if [[ -n "$PACKAGED_BIN" ]]; then
+      SHELL_COMMAND=("$PACKAGED_BIN")
+    else
+      # Developer fallback. The installer requires a packaged binary, so a
+      # production device does not normally take this branch.
+      SHELL_COMMAND=(npx --no-install electron electron/main.cjs)
+    fi
+  fi
+
+  "${SHELL_COMMAND[@]}" \
+    --class=echo-shell \
+    --ozone-platform=x11 \
+    --force-renderer-accessibility &
+  SHELL_PID=$!
+fi
 
 # Keep the interactive shell below native applications. Electron also marks it
 # skip-taskbar; EWMH here makes the session behavior explicit at the WM layer.
-# Find the visible window belonging to the exact Electron process. Window-class
+# Find the visible window belonging to the exact shell/renderer process. Window-class
 # strings vary with package metadata, and some X11 visuals are absent from
 # KWin's managed-client list while they are being mapped.
+RENDERER_PID="$SHELL_PID"
 for _attempt in $(seq 1 100); do
+  if [[ "$USE_ZERO_ELECTRON_SHELL" -eq 1 ]]; then
+    CHILD_PID="$(pgrep -P "$SHELL_PID" -n 2>/dev/null || true)"
+    [[ -n "$CHILD_PID" ]] && RENDERER_PID="$CHILD_PID"
+  fi
   SHELL_WINDOW_ID="$(
-    for candidate in $(xdotool search --onlyvisible --pid "$SHELL_PID" 2>/dev/null || true); do
+    for candidate in $(xdotool search --onlyvisible --pid "$RENDERER_PID" 2>/dev/null || true); do
       title="$(xdotool getwindowname "$candidate" 2>/dev/null || true)"
       if [[ -n "$title" && "$title" != "Echo Liquid Glass Background" ]]; then
         printf '0x%x\n' "$candidate"
@@ -461,7 +550,7 @@ done
   exit 1
 }
 timeout 20s python3 "$ACCESSIBILITY_PROBE" \
-  --root-pid "$SHELL_PID" \
+  --root-pid "$RENDERER_PID" \
   --required-name "ECHO OS 桌面" \
   --timeout-seconds 15
 printf 'provider=ewmh-x11 window=%s auth=ready power=ready notifications=ready input=ready clipboard=ready accessibility=ready\n' \

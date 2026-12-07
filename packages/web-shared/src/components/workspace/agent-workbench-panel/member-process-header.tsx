@@ -1,5 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftIcon, BotIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
+import { AgentAvatar } from "@/components/workspace/agent-avatar";
+import { canonicalAgentId } from "@/core/agents/aliases";
+import { useAgents } from "@/core/agents/hooks";
+import { builtinPersonaDisplayName } from "@/core/agents/persona-display";
 import { useI18n } from "@/core/i18n/hooks";
 import { subagentViewCopy } from "@/core/i18n/locales/subagent-view";
 import { cn } from "@/lib/utils";
@@ -43,7 +47,30 @@ export function MemberProcessHeader({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [agent.status]);
-  const avatar = subagentAvatarSrc(agent.avatarUrl);
+  const rawAgentKey = (
+    agent.profileId ||
+    (builtinPersonaDisplayName(agent.id) ? agent.id : "") ||
+    (builtinPersonaDisplayName(agent.codename) ? agent.codename : "") ||
+    (builtinPersonaDisplayName(agent.name) ? agent.name : "") ||
+    agent.id ||
+    agent.codename ||
+    agent.name ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  const { agents: installedAgents } = useAgents();
+  const resolvedAgentId = canonicalAgentId(rawAgentKey);
+  const isRegisteredPersona =
+    Boolean(builtinPersonaDisplayName(resolvedAgentId)) ||
+    installedAgents.some(
+      (item) => canonicalAgentId(item.name) === resolvedAgentId,
+    );
+  const virtualRole = !isRegisteredPersona
+    ? [agent.role, agent.profileId, agent.id, agent.codename, agent.name]
+        .filter(Boolean)
+        .join(" ") || "virtual"
+    : null;
   const elapsed = elapsedLabel(agent, now);
   return (
     <header
@@ -60,15 +87,16 @@ export function MemberProcessHeader({
         >
           <ArrowLeftIcon className="size-4" />
         </button>
-        <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-sm">
-          {avatar ? (
-            <img src={avatar} alt="" className="size-full object-cover" />
-          ) : (
-            (agent.avatar ?? (
-              <BotIcon className="size-4 text-muted-foreground" />
-            ))
-          )}
-        </span>
+        <AgentAvatar
+          agent={{
+            name: resolvedAgentId,
+            display_name: agent.codename ?? agent.name,
+            avatar_url: subagentAvatarSrc(agent.avatarUrl) ?? agent.avatarUrl ?? null,
+            icon: agent.avatar ?? null,
+          }}
+          virtualRole={virtualRole}
+          className="size-8 rounded-lg border-0"
+        />
         <div className="min-w-0 flex-1">
           <h2
             className="truncate text-sm font-semibold"

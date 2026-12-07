@@ -397,6 +397,10 @@ class PerDeviceAuth:
         server._handle_peer_call = self._handle_peer_call
         server.is_per_device_auth = True
         server.device_credentials = self
+        remote_host = getattr(getattr(server, "on_custom", None), "__self__", None)
+        bind_fn = getattr(remote_host, "bind_device_credentials", None)
+        if callable(bind_fn):
+            bind_fn(self)
 
     def check_auth(self, msg: dict[str, Any]) -> bool:
         params = msg.get("params")

@@ -413,6 +413,11 @@ def _project_task(
         getattr(task, "model_name", None) or metadata.get("model_name") or metadata.get("model"),
         limit=160,
     )
+    result_summary = (
+        _optional_text(metadata.get("result_summary"), limit=4000)
+        if status == "completed"
+        else None
+    )
     return {
         "id": _text(getattr(task, "task_id", ""), limit=128),
         "source": "echo-agent",
@@ -420,7 +425,7 @@ def _project_task(
         "parentTaskId": _optional_text(getattr(task, "parent_task_id", None), limit=128),
         "kind": _text(getattr(task, "kind", "task"), limit=64) or "task",
         "title": title or goal or "未命名任务",
-        "summary": goal or _optional_text(getattr(task, "terminal_reason", ""), limit=800),
+        "summary": result_summary or goal or _optional_text(getattr(task, "terminal_reason", ""), limit=800),
         "status": status,
         "displayStatus": display_status,
         "leaseHealth": {

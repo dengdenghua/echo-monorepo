@@ -77,6 +77,7 @@ def mount_meta(
         jwt_audience=ctx.jwt_audience,
     )
     app.include_router(_mcp_bundle.router)
+    app.state.mcp_config_state = _mcp_bundle.config_state
 
     # ─── Config router · identity-lock + providers + custom-models ─
     # These endpoints used to live inline here (~260 lines of nested

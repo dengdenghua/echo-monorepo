@@ -1,0 +1,4 @@
+LABEL=echo-rk-root /          ext4 defaults,noatime 0 1
+LABEL=ECHO-RK-ESP  /boot      vfat defaults,umask=0077 0 2
+LABEL=echo-rk-var  /var       ext4 defaults,noatime 0 2
+LABEL=echo-rk-home /home      ext4 defaults,noatime 0 2

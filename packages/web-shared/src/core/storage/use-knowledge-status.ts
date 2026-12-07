@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { untypedApi } from "@/core/api/request";
+import { apiGet } from "@/core/api/request";
 
 export const KNOWLEDGE_STATUS_QUERY_KEY = ["storage", "status"] as const;
 
@@ -23,9 +23,7 @@ export function useKnowledgeStatus(enabled = true) {
   return useQuery<KnowledgePluginStatus>({
     queryKey: KNOWLEDGE_STATUS_QUERY_KEY,
     queryFn: () =>
-      untypedApi.get<KnowledgePluginStatus>("/api/storage/status", {
-        reason: "knowledge plugin lifecycle status",
-      }),
+      apiGet("/api/storage/status") as Promise<KnowledgePluginStatus>,
     enabled,
     staleTime: 5_000,
     retry: false,

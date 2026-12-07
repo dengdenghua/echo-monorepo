@@ -91,7 +91,22 @@ def _register_tasks(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
         if status in (None, "pending", "all"):
             out["pending"] = [_to_dict(r) for r in ctrl.list_pending() if _is_owned(r)]
         if status in (None, "active", "all"):
-            out["active"] = [t.to_dict() for t in ctrl.list_active() if _is_owned(t)]
+            deduped_active: dict[str, dict[str, Any]] = {}
+            unthreaded_active: list[dict[str, Any]] = []
+            for task in ctrl.list_active():
+                if not _is_owned(task):
+                    continue
+                item = task.to_dict()
+                tid = str(item.get("thread_id") or "")
+                if not tid:
+                    unthreaded_active.append(item)
+                    continue
+                existing = deduped_active.get(tid)
+                if existing is None or (
+                    int(item.get("max_iterations") or 0) > int(existing.get("max_iterations") or 0)
+                ):
+                    deduped_active[tid] = item
+            out["active"] = [*deduped_active.values(), *unthreaded_active]
         return out
 
     @router.get("/api/tasks/{task_id}")

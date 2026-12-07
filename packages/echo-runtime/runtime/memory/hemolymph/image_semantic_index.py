@@ -41,6 +41,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.io.sqlite import connect_wal
 from runtime.platform.process.paths import app_paths
 
 from ._image_index_state import index_job_receipt as index_job_receipt
@@ -499,42 +500,46 @@ def face_capable() -> bool:
 
 def _open(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_clip (path TEXT PRIMARY KEY, clip_embedding BLOB)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_faces (path TEXT, face_index INTEGER, face_embedding BLOB)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_meta (path TEXT PRIMARY KEY, width INTEGER, height INTEGER, "
-        "mtime REAL, exif_time TEXT, file_type TEXT, location TEXT)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_tags (path TEXT, tag TEXT, score REAL, "
-        "PRIMARY KEY (path, tag))"
-    )
-    conn.execute("CREATE TABLE IF NOT EXISTS image_ocr (path TEXT PRIMARY KEY, text TEXT)")
-    conn.execute("CREATE TABLE IF NOT EXISTS image_hashes (path TEXT PRIMARY KEY, dhash TEXT)")
-    conn.execute("CREATE TABLE IF NOT EXISTS image_quality (path TEXT PRIMARY KEY, sharpness REAL)")
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_categories (name TEXT PRIMARY KEY, prototype BLOB)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_people "
-        "(name TEXT PRIMARY KEY, prototype BLOB, threshold REAL NOT NULL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_index_settings (key TEXT PRIMARY KEY, value TEXT)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_fingerprints (path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS image_face_sources "
-        "(path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, model_identity TEXT NOT NULL)"
-    )
-    return conn
+    conn = connect_wal(str(path))
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_clip (path TEXT PRIMARY KEY, clip_embedding BLOB)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_faces (path TEXT, face_index INTEGER, face_embedding BLOB)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_meta (path TEXT PRIMARY KEY, width INTEGER, height INTEGER, "
+            "mtime REAL, exif_time TEXT, file_type TEXT, location TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_tags (path TEXT, tag TEXT, score REAL, "
+            "PRIMARY KEY (path, tag))"
+        )
+        conn.execute("CREATE TABLE IF NOT EXISTS image_ocr (path TEXT PRIMARY KEY, text TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS image_hashes (path TEXT PRIMARY KEY, dhash TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS image_quality (path TEXT PRIMARY KEY, sharpness REAL)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_categories (name TEXT PRIMARY KEY, prototype BLOB)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_people "
+            "(name TEXT PRIMARY KEY, prototype BLOB, threshold REAL NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_index_settings (key TEXT PRIMARY KEY, value TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_fingerprints (path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_face_sources "
+            "(path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, model_identity TEXT NOT NULL)"
+        )
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _iter_images(root: Path, max_files: int = 4000) -> list[Path]:
@@ -655,7 +660,7 @@ def _load_clip_rows(
     if not db_path.exists():
         return []
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = connect_wal(str(db_path))
         try:
             if allowed_paths is None:
                 rows = conn.execute("SELECT path, clip_embedding FROM image_clip").fetchall()
@@ -901,7 +906,7 @@ def search_face(
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             rows = conn.execute(
                 "SELECT path, face_embedding FROM image_faces ORDER BY path"
@@ -961,7 +966,7 @@ def _read_db(db_path, *, table: str, columns: str):
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             return conn.execute(query).fetchall()
         finally:

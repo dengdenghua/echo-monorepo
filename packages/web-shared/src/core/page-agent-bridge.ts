@@ -1,3 +1,5 @@
+import { isRecord } from "./utils/guards";
+
 type PageAgentElementKind = "button" | "link" | "input" | "textarea" | "select";
 type PageAgentRisk = "low" | "medium" | "high";
 
@@ -30,7 +32,7 @@ interface PageAgentElement {
   valueSummary?: string;
 }
 
-interface PageAgentSnapshot {
+export interface PageAgentSnapshot {
   ok: true;
   app: "echo";
   url: string;
@@ -48,9 +50,27 @@ interface PageAgentSnapshot {
   }>;
 }
 
+export interface PageAgentSnapshotOptions {
+  rootSelector?: string;
+}
+
+export interface PageAgentRunResult {
+  ok: boolean;
+  error?: string;
+  result?: unknown;
+  url?: string;
+  title?: string;
+  changed?: boolean;
+  before?: PageAgentRunState;
+  after?: PageAgentRunState;
+  risk?: PageAgentRisk;
+  riskReasons?: string[];
+  requiresConfirmation?: boolean;
+}
+
 interface EchoPageAgentBridge {
   version: string;
-  snapshot: () => PageAgentSnapshot;
+  snapshot: (options?: PageAgentSnapshotOptions) => PageAgentSnapshot;
   run: (
     action:
       | { type: "click"; id: string; confirm?: boolean }
@@ -62,19 +82,7 @@ interface EchoPageAgentBridge {
           input?: Record<string, unknown>;
           confirm?: boolean;
         },
-  ) => Promise<{
-    ok: boolean;
-    error?: string;
-    result?: unknown;
-    url?: string;
-    title?: string;
-    changed?: boolean;
-    before?: PageAgentRunState;
-    after?: PageAgentRunState;
-    risk?: PageAgentRisk;
-    riskReasons?: string[];
-    requiresConfirmation?: boolean;
-  }>;
+  ) => Promise<PageAgentRunResult>;
 }
 
 interface PageAgentRunState {
@@ -256,6 +264,7 @@ function cssPath(el: Element): string {
 }
 
 function isVisible(el: Element): boolean {
+  if (el.closest("[data-echo-agent-ignore='true']")) return false;
   const html = el as HTMLElement;
   const rect = html.getBoundingClientRect();
   const style = window.getComputedStyle(html);
@@ -276,7 +285,7 @@ function ensureAgentId(el: Element, index: number): string {
   return id;
 }
 
-function collectElements(): PageAgentElement[] {
+function collectElements(root: ParentNode = document): PageAgentElement[] {
   const selector = [
     "button",
     "a[href]",
@@ -286,7 +295,7 @@ function collectElements(): PageAgentElement[] {
     "[role='button']",
     "[data-echo-action]",
   ].join(",");
-  return Array.from(document.querySelectorAll(selector))
+  return Array.from(root.querySelectorAll(selector))
     .filter(isVisible)
     .slice(0, 180)
     .map((el, index) => {
@@ -319,41 +328,57 @@ function collectElements(): PageAgentElement[] {
     });
 }
 
-function collectForms(elements: PageAgentElement[]) {
-  return Array.from(document.querySelectorAll("form")).map((form, index) => {
-    const id = ensureAgentId(form, index);
-    const labels = Array.from(form.querySelectorAll("h1,h2,h3,legend"))
-      .map((el) => el.textContent?.trim())
-      .filter(Boolean);
-    const fieldIds = elements
-      .filter((item) => ["input", "textarea", "select"].includes(item.kind))
-      .filter((item) =>
-        form.querySelector(`[data-echo-ai-id="${item.id}"]`),
-      )
-      .map((item) => item.id);
-    const submitIds = elements
-      .filter((item) => item.kind === "button")
-      .filter((item) => {
-        const el = form.querySelector(`[data-echo-ai-id="${item.id}"]`);
-        return el && ((el as HTMLButtonElement).type || "submit") === "submit";
-      })
-      .map((item) => item.id);
-    return {
-      id,
-      label: labels[0] || `form ${index + 1}`,
-      fields: fieldIds,
-      submitActions: submitIds,
-    };
-  });
+function collectForms(
+  elements: PageAgentElement[],
+  root: ParentNode = document,
+) {
+  return Array.from(root.querySelectorAll("form"))
+    .filter((form) => !form.closest("[data-echo-agent-ignore='true']"))
+    .map((form, index) => {
+      const id = ensureAgentId(form, index);
+      const labels = Array.from(form.querySelectorAll("h1,h2,h3,legend"))
+        .map((el) => el.textContent?.trim())
+        .filter(Boolean);
+      const fieldIds = elements
+        .filter((item) => ["input", "textarea", "select"].includes(item.kind))
+        .filter((item) => form.querySelector(`[data-echo-ai-id="${item.id}"]`))
+        .map((item) => item.id);
+      const submitIds = elements
+        .filter((item) => item.kind === "button")
+        .filter((item) => {
+          const el = form.querySelector(`[data-echo-ai-id="${item.id}"]`);
+          return (
+            el && ((el as HTMLButtonElement).type || "submit") === "submit"
+          );
+        })
+        .map((item) => item.id);
+      return {
+        id,
+        label: labels[0] || `form ${index + 1}`,
+        fields: fieldIds,
+        submitActions: submitIds,
+      };
+    });
 }
 
-function snapshot(): PageAgentSnapshot {
-  const elements = collectElements();
+function extractSnapshotText(root: ParentNode): string {
+  if (root instanceof HTMLElement) {
+    return root.innerText || root.textContent || "";
+  }
+  return document.body?.innerText || document.body?.textContent || "";
+}
+
+function snapshot(options?: PageAgentSnapshotOptions): PageAgentSnapshot {
+  const root: ParentNode =
+    (options?.rootSelector
+      ? document.querySelector(options.rootSelector)
+      : null) ?? document;
+  const elements = collectElements(root);
   const fields = elements.filter((item) =>
     ["input", "textarea", "select"].includes(item.kind),
   );
   const actions = elements.filter((item) => !fields.includes(item));
-  const text = (document.body?.innerText || "").replace(/\s+\n/g, "\n").trim();
+  const text = extractSnapshotText(root).replace(/\s+\n/g, "\n").trim();
   return {
     ok: true,
     app: "echo",
@@ -366,7 +391,7 @@ function snapshot(): PageAgentSnapshot {
     capabilities: Array.from(capabilityRegistry.values()).map(
       ({ run: _run, ...capability }) => capability,
     ),
-    forms: collectForms(elements),
+    forms: collectForms(elements, root),
   };
 }
 
@@ -413,11 +438,32 @@ async function run(action: Parameters<EchoPageAgentBridge["run"]>[0]) {
         requiresConfirmation: true,
       };
     }
-    const result = await capability.run(action.input ?? {});
+    let result: unknown;
+    try {
+      result = await capability.run(action.input ?? {});
+    } catch (cause) {
+      result = {
+        ok: false,
+        error:
+          cause instanceof Error
+            ? cause.message
+            : typeof cause === "string"
+              ? cause
+              : undefined,
+      };
+    }
     await new Promise((resolve) => window.setTimeout(resolve, 250));
     const after = runState();
+    const failure =
+      isRecord(result) && result.ok === false ? result : undefined;
     return {
-      ok: true,
+      ok: !failure,
+      ...(failure && {
+        error:
+          typeof failure.error === "string" && failure.error
+            ? failure.error
+            : `page agent capability failed: ${capability.id}`,
+      }),
       result,
       url: location.href,
       title: document.title,
@@ -430,7 +476,7 @@ async function run(action: Parameters<EchoPageAgentBridge["run"]>[0]) {
       after,
       risk: capability.risk,
       riskReasons: capability.riskReasons,
-      requiresConfirmation: capability.requiresConfirmation,
+      requiresConfirmation: !failure && capability.requiresConfirmation,
     };
   }
 

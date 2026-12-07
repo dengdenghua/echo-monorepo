@@ -1,4 +1,5 @@
 import type { ResearchMaterial, ResearchSourceKind } from "@/core/research/api";
+import { dataUrlToFile as decodeDataUrlToFile } from "../browser-preview-api";
 
 export interface ComposerResearchMaterial {
   id: string;
@@ -72,11 +73,7 @@ export async function dataUrlToFile(
   filename: string,
 ): Promise<File | null> {
   try {
-    const response = await fetch(dataUrl);
-    const blob = await response.blob();
-    return new File([blob], filename, {
-      type: blob.type || "image/png",
-    });
+    return await decodeDataUrlToFile(dataUrl, filename);
   } catch {
     return null;
   }

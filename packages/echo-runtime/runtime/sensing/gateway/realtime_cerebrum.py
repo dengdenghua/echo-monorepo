@@ -595,6 +595,8 @@ class CerebrumRuntime:
         thread_id: str,
         log: EventLog,
         intent: ParsedIntent | None = None,
+        *,
+        preloaded_turns: list[Turn] | None = None,
     ) -> None:
         """Flatten the realtime conversation into the legacy
         ``AgentThreadState`` shape and upsert it into ``ThreadStateStore``.
@@ -617,6 +619,7 @@ class CerebrumRuntime:
             log,
             intent=intent,
             session_titles=self._session_titles,
+            preloaded_turns=preloaded_turns,
         )
 
     async def _ensure_thread(self, thread_id: str, emitter: EventEmitter) -> EventLog:
@@ -656,8 +659,15 @@ class CerebrumRuntime:
         self,
         thread_id: str,
         text: str,
+        *,
+        user_item_id: str | None = None,
     ) -> dict[str, Any] | None:
-        return await _consume_paused_task_resume_intent(self, thread_id, text)
+        return await _consume_paused_task_resume_intent(
+            self,
+            thread_id,
+            text,
+            user_item_id=user_item_id,
+        )
 
     async def handle_request(
         self,
@@ -671,9 +681,12 @@ class CerebrumRuntime:
         self,
         thread_id: str,
         emitter: EventEmitter | None = None,
+        *,
+        force: bool = False,
+        focus: str | None = None,
     ) -> dict[str, Any]:
         """Manually compact a thread (body in ``realtime_thread_ops``)."""
-        return await compact_thread(self, thread_id, emitter)
+        return await compact_thread(self, thread_id, emitter, force=force, focus=focus)
 
     async def _handle_hunk_decide(
         self,

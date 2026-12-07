@@ -143,10 +143,12 @@ _BUILTIN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
     (
         "phone",
-        # E.164 (+XX...) or common US shapes.
+        # E.164 (+XX...) or common US shapes, avoiding hex/UUID/ID substrings.
         re.compile(
+            r"(?<![0-9A-Za-z_])(?:"
             r"\+?\d{1,3}[\s\-]?\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,4}"
             r"|\(\d{3}\)\s?\d{3}-\d{4}"
+            r")(?![0-9A-Za-z_])"
         ),
     ),
     (

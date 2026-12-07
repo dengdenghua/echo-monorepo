@@ -1,9 +1,11 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Agent } from "@/core/agents";
+import { eventBus } from "@/core/events/event-bus";
 import { renderWithProviders } from "@/test/harness";
+import { AGENT_WORKBENCH_FOCUS_EVENT } from "@/components/workspace/agent-workbench-events";
 
 import { TaskCollaboratorControl } from "./task-collaborator-control";
 
@@ -113,5 +115,183 @@ describe("TaskCollaboratorControl", () => {
     await user.click(screen.getByRole("button", { name: "创建群聊" }));
     expect(onTeamModeChange).toHaveBeenCalledWith("cluster");
     expect(onSelectedAgentIdsChange).toHaveBeenCalledWith(["research-advisor", "general"]);
+  });
+
+  it("lets users jump from a roster member to its independent process or remove it", async () => {
+    const user = userEvent.setup();
+    const onSelectedAgentIdsChange = vi.fn();
+    const focusSpy = vi.fn();
+    window.addEventListener(AGENT_WORKBENCH_FOCUS_EVENT, focusSpy);
+    try {
+      renderWithProviders(
+        <TaskCollaboratorControl
+          agents={agents}
+          selectedAgents={[agents[0]!]}
+          selectedAgentIds={["coder"]}
+          currentAgentName="general"
+          teamMode="cluster"
+          open
+          onOpenChange={vi.fn()}
+          onSelectedAgentIdsChange={onSelectedAgentIdsChange}
+          onTeamModeChange={vi.fn()}
+          roster={[
+            {
+              agent_id: "general",
+              name: "general",
+              display_name: "Eve",
+              role: "tl",
+            },
+            {
+              agent_id: "coder",
+              name: "coder",
+              display_name: "Kane",
+              role: "member",
+            },
+          ]}
+        />,
+        { locale: "zh-CN" },
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "查看 Kane 独立进程" }),
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect((focusSpy.mock.calls[0]?.[0] as CustomEvent).detail).toMatchObject({
+        agentId: "coder",
+        tab: "agent",
+        view: "screen",
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: "查看 Eve 独立进程" }),
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect((focusSpy.mock.calls[1]?.[0] as CustomEvent).detail).toMatchObject({
+        agentId: "general",
+        tab: "agent",
+        view: "screen",
+      });
+
+      await user.click(screen.getByRole("button", { name: "移除 Kane" }));
+      await user.click(screen.getByRole("button", { name: "确认成员" }));
+      expect(onSelectedAgentIdsChange).toHaveBeenCalledWith([]);
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener(AGENT_WORKBENCH_FOCUS_EVENT, focusSpy);
+    }
+  });
+
+  it("renders inline header avatars in multi-member mode so users can inspect processes or @mention without opening the dropdown", async () => {
+    const user = userEvent.setup();
+    const focusSpy = vi.fn();
+    const mentionSpy = vi.fn();
+    window.addEventListener(AGENT_WORKBENCH_FOCUS_EVENT, focusSpy);
+    const unsubMention = eventBus.on("composer:insert-mention", mentionSpy);
+    try {
+      renderWithProviders(
+        <TaskCollaboratorControl
+          agents={agents}
+          selectedAgents={[agents[0]!]}
+          selectedAgentIds={["coder"]}
+          currentAgentName="general"
+          teamMode="cluster"
+          onSelectedAgentIdsChange={vi.fn()}
+          onTeamModeChange={vi.fn()}
+          roster={[
+            {
+              agent_id: "general",
+              name: "general",
+              display_name: "Eve",
+              role: "tl",
+            },
+            {
+              agent_id: "coder",
+              name: "coder",
+              display_name: "Kane",
+              role: "member",
+            },
+          ]}
+        />,
+        { locale: "zh-CN" },
+      );
+
+      expect(screen.getByTestId("header-member-avatar-strip")).toBeVisible();
+      const kaneAvatar = screen.getByTestId("header-member-avatar-coder");
+      await user.click(kaneAvatar);
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect((focusSpy.mock.calls[0]?.[0] as CustomEvent).detail).toMatchObject({
+        agentId: "coder",
+        tab: "agent",
+        view: "screen",
+      });
+
+      fireEvent.contextMenu(kaneAvatar);
+      expect(mentionSpy).toHaveBeenCalledTimes(1);
+      expect(mentionSpy).toHaveBeenLastCalledWith({ text: "@Kane" });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(kaneAvatar, { key: "Enter", shiftKey: true });
+      expect(mentionSpy).toHaveBeenCalledTimes(2);
+      expect(mentionSpy).toHaveBeenLastCalledWith({ text: "@Kane" });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(AGENT_WORKBENCH_FOCUS_EVENT, focusSpy);
+      unsubMention();
+    }
+  });
+
+  it("hides inline header avatars in single-member mode and renders all 5+ members without truncation", () => {
+    const { rerender } = renderWithProviders(
+      <TaskCollaboratorControl
+        agents={agents}
+        selectedAgents={[]}
+        selectedAgentIds={[]}
+        currentAgentName="general"
+        teamMode="chat"
+        onSelectedAgentIdsChange={vi.fn()}
+        onTeamModeChange={vi.fn()}
+        roster={[
+          {
+            agent_id: "general",
+            name: "general",
+            display_name: "Eve",
+            role: "tl",
+          },
+        ]}
+      />,
+      { locale: "zh-CN" },
+    );
+
+    expect(screen.queryByTestId("header-member-avatar-strip")).toBeNull();
+
+    const sixMembers = [
+      { agent_id: "general", name: "general", display_name: "Eve", role: "tl" as const },
+      { agent_id: "coder", name: "coder", display_name: "Kane", role: "member" as const },
+      { agent_id: "zero", name: "zero", display_name: "Zero", role: "member" as const },
+      { agent_id: "aria", name: "aria", display_name: "Aria", role: "member" as const },
+      { agent_id: "milo", name: "milo", display_name: "Milo", role: "member" as const },
+      { agent_id: "luna", name: "luna", display_name: "Luna", role: "member" as const },
+    ];
+
+    rerender(
+      <TaskCollaboratorControl
+        agents={agents}
+        selectedAgents={[agents[0]!]}
+        selectedAgentIds={["coder", "zero", "aria", "milo", "luna"]}
+        currentAgentName="general"
+        teamMode="cluster"
+        open
+        onOpenChange={vi.fn()}
+        onSelectedAgentIdsChange={vi.fn()}
+        onTeamModeChange={vi.fn()}
+        roster={sixMembers}
+      />,
+    );
+
+    expect(screen.getByTestId("header-member-avatar-strip")).toBeVisible();
+    expect(screen.getByTestId("header-member-avatar-overflow")).toHaveTextContent("+1");
+    expect(screen.queryByTestId("header-member-avatar-luna")).toBeNull();
+    expect(screen.getByRole("button", { name: "查看 Milo 独立进程" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "查看 Luna 独立进程" })).toBeVisible();
   });
 });

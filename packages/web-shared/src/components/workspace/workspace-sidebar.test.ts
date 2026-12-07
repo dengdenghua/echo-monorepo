@@ -648,4 +648,29 @@ describe("workspace sidebar thread status lights", () => {
     expect(__testing.mergeThreadRunStatus("setup", "running")).toBe("running");
     expect(__testing.mergeThreadRunStatus("setup", "pending")).toBe("pending");
   });
+
+  test("rolls up folded project thread statuses and active counts cleanly", async () => {
+    const { rollupThreadsRunStatus } = await import("@/core/threads/sidebar");
+    const statuses = new Map<string, "running" | "waiting" | "error" | "completed">([
+      ["/workspace/realtime/t-completed", "completed"],
+      ["/workspace/realtime/t-running", "running"],
+      ["/workspace/realtime/t-waiting", "waiting"],
+    ]);
+
+    expect(
+      rollupThreadsRunStatus(
+        [
+          { href: "/workspace/realtime/t-idle" },
+          { href: "/workspace/realtime/t-completed" },
+          { href: "/workspace/realtime/t-running" },
+          { href: "/workspace/realtime/t-waiting" },
+        ],
+        statuses,
+      ),
+    ).toEqual({ status: "waiting", activeCount: 2 });
+
+    expect(
+      rollupThreadsRunStatus([{ href: "/workspace/realtime/t-completed" }], statuses),
+    ).toEqual({ status: "completed", activeCount: 0 });
+  });
 });

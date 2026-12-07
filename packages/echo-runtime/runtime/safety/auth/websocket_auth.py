@@ -117,15 +117,6 @@ WEBSOCKET_AUTH_EXEMPTIONS: Mapping[str, WebSocketExemption] = MappingProxyType(
             "else is closed with 1008 before any other message is processed, and the "
             "route refuses outright when no device token is configured.",
         ),
-        "/api/plugins/paper-trading/origin/socket.io/{ws_path:path}": WebSocketExemption(
-            WebSocketCredential.TRUSTED_LOCAL,
-            "Same-origin relay of the third-party platform's socket.io feed for the "
-            "paper-trading iframe. On an authenticated host it exists only with "
-            "trusted_single_user_local_proxy on a validated local + loopback "
-            "single-user host, mirroring the HTTP /origin exemption in "
-            "platform/ui/_app_auth.py; otherwise it requires a host session. The "
-            "upstream credential is the platform's own sign/token, never Echo's.",
-        ),
     }
 )
 

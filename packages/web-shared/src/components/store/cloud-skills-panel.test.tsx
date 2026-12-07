@@ -231,7 +231,7 @@ describe("CloudSkillsPanel", () => {
           : { items: [{ name: "echo-demo", description: "Echo demo" }] },
     );
     const user = userEvent.setup();
-    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
+    renderWithProviders(<CloudSkillsPanel includeExternal />, { locale: "zh-CN" });
     await screen.findByText("Remote Design");
     expect(screen.getByText(/OpenAI 官方：暂不可用/)).toBeVisible();
     const sources = screen.getByRole("combobox", { name: "技能源" });
@@ -262,7 +262,7 @@ describe("CloudSkillsPanel", () => {
           : { items: [] },
     );
     const user = userEvent.setup();
-    renderWithProviders(<CloudSkillsPanel searchQuery="frontend" />, {
+    renderWithProviders(<CloudSkillsPanel searchQuery="frontend" includeExternal />, {
       locale: "zh-CN",
     });
     await screen.findByText("UX Workflow");
@@ -363,7 +363,7 @@ describe("CloudSkillsPanel", () => {
       items: [{ id: "pdf", name: "pdf", kind: "skill", source: "local" }],
     });
     mocks.streamInstallCloudSkill.mockResolvedValue({ installed: true });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel includeExternal />);
     await screen.findByText("echo · 3 个来源版本");
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByText("已安装 1 · 当前目录 1")).toBeVisible();
@@ -426,7 +426,7 @@ describe("CloudSkillsPanel", () => {
       }),
     );
     mocks.fetchUnifiedAssets.mockResolvedValue({ items: [] });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel includeExternal />);
     await screen.findByText("Audit");
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
@@ -455,7 +455,7 @@ describe("CloudSkillsPanel", () => {
       }),
     );
     mocks.fetchUnifiedAssets.mockResolvedValue({ items: [] });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel includeExternal />);
     await screen.findByText("短剧分镜");
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "技能源" }),
@@ -815,5 +815,44 @@ describe("CloudSkillsPanel", () => {
 
     await user.click(within(filterGroup).getByRole("button", { name: "全部" }));
     expect(screen.getByText("remote only")).toBeVisible();
+  });
+
+  it("curates Echo skills by default, skips external sources, and hides locally installed hidden skills", async () => {
+    mocks.fetchCloudSkills.mockResolvedValue({
+      total: 1,
+      items: [{ name: "deep-research", source: "echo", description: "深度研究技能" }],
+      meta: {
+        curated_hidden_skills: ["agnes-image-generate", "westock-data"],
+      },
+    });
+    mocks.fetchCloudInstalled.mockResolvedValue({
+      skills: ["deep-research", "agnes-image-generate", "westock-data", "skill-creator"],
+      plugins: [],
+      local_skills: [
+        { id: "deep-research", name: "deep-research", kind: "skill", source: "builtin" },
+        { id: "agnes-image-generate", name: "agnes-image-generate", kind: "skill", source: "builtin" },
+        { id: "westock-data", name: "westock-data", kind: "skill", source: "builtin" },
+        { id: "skill-creator", name: "skill-creator", kind: "skill", source: "builtin" },
+      ],
+    });
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
+
+    expect(await screen.findByText("已安装 2 · 当前目录 2")).toBeVisible();
+    expect(screen.getByText("深度研究技能")).toBeVisible();
+    expect(screen.getByText("技能创建器")).toBeVisible();
+    expect(screen.queryByText("AI 图像生成")).not.toBeInTheDocument();
+    expect(screen.queryByText("westock data")).not.toBeInTheDocument();
+
+    expect(mocks.fetchCloudSkills).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "echo", limit: 500 }),
+    );
+    expect(mocks.fetchCloudSkills).not.toHaveBeenCalledWith(
+      expect.objectContaining({ source: "external" }),
+    );
+
+    const sourceOptions = Array.from(
+      screen.getByRole("combobox", { name: "技能源" }).querySelectorAll("option"),
+    ).map((option) => option.textContent);
+    expect(sourceOptions).toEqual(["全部来源", "echo", "本地"]);
   });
 });

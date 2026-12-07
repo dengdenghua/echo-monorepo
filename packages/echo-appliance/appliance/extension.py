@@ -594,6 +594,7 @@ def register_app(app: Any, context: Any) -> None:
 
         tv_os_service = TVOSService(data_dir)
         app.state.echo_tv_os_service = tv_os_service
+        device_link.attach_tv_os_service(tv_os_service)
         app.include_router(
             create_tv_os_router(
                 service=tv_os_service,
@@ -643,6 +644,37 @@ def register_app(app: Any, context: Any) -> None:
             audit=audit,
         )
     )
+
+    from appliance.continuity import (
+        ApplianceContinuityService,
+        create_continuity_router,
+        create_sync_bootstrap_router,
+    )
+
+    continuity_service = ApplianceContinuityService(
+        data_dir,
+        supervisor=getattr(app.state, "task_supervisor", None),
+        device_link=device_link,
+        agent_assets=agent_assets,
+        diagnostics=diagnostics,
+        os_profile=os_profile,
+    )
+    app.state.echo_continuity = continuity_service
+    mounted_paths = set(_route_paths(getattr(app, "routes", ())))
+    if "/api/continuity/snapshot" not in mounted_paths:
+        app.include_router(
+            create_continuity_router(
+                continuity_service,
+                authenticator=authenticator,
+            )
+        )
+    if "/api/sync/bootstrap" not in mounted_paths:
+        app.include_router(
+            create_sync_bootstrap_router(
+                continuity_service,
+                authenticator=authenticator,
+            )
+        )
 
     # Echo Storage 同机协同启动:autostart 启用时后台拉起 sibling 项目,
     # 失败只记录日志,不阻塞其余功能。tv-lite 出厂模式下仅在安装知识库包后启动。

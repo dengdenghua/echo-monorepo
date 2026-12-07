@@ -12,6 +12,7 @@ import {
   RotateCw,
   ScanEye,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   Subtitles,
   Volume2,
@@ -160,6 +161,7 @@ export function TVPlayer({
   onRegisterController,
   onXRayCapture,
   onTriggerCinemaScene,
+  onOpenPictureSettings,
   onPlaybackStateChange,
   ambience = "normal",
   preferNativePlayer = false,
@@ -173,6 +175,7 @@ export function TVPlayer({
   onRegisterController?: (controller: TVPlayerController | null) => void;
   onXRayCapture?: (frame: TVCapturedFrame) => void;
   onTriggerCinemaScene?: () => void;
+  onOpenPictureSettings?: () => void;
   onPlaybackStateChange?: (status: "playing" | "paused" | "ended") => void;
   ambience?: TVAmbienceMode;
   preferNativePlayer?: boolean;
@@ -1239,6 +1242,20 @@ export function TVPlayer({
           >
             <Lightbulb />
             观影灯光
+          </button>
+        )}
+        {onOpenPictureSettings && (
+          <button
+            type="button"
+            data-tv-focus
+            aria-label="画质调色"
+            onClick={() => {
+              revealHud();
+              onOpenPictureSettings();
+            }}
+          >
+            <SlidersHorizontal />
+            画质调色
           </button>
         )}
         {nativeMpvAvailable && (

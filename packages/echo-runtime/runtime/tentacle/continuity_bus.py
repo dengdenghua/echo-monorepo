@@ -7,7 +7,9 @@ Tentacles via durable JSON persistence + FastAPI / Tentacle dispatch endpoints.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import socket
 import threading
 import time
 from dataclasses import dataclass, field
@@ -29,6 +31,8 @@ ContinuityKind = Literal[
     "approval_decision",
     "stall_alert",
     "handoff",
+    "airdrop",
+    "clipboard_sync",
 ]
 
 _MAX_EVENTS = 200
@@ -188,6 +192,89 @@ class ContinuityBus:
             self._save()
             return item
 
+    def publish_airdrop(
+        self,
+        *,
+        source_device: str,
+        title: str,
+        payload_kind: str = "text",
+        text: str = "",
+        file_name: str = "",
+        blob_url: str = "",
+        size_bytes: int = 0,
+        target_devices: list[str] | None = None,
+        run_id: str = "",
+    ) -> ContinuityItem:
+        now = time.time()
+        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
+        item_id = f"airdrop:{uuid4().hex[:12]}"
+        summary_text = file_name.strip() or text.strip()[:240]
+        with self._lock:
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="airdrop",
+                run_id=resolved_run_id,
+                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
+                phase="airdrop_received",
+                summary=summary_text,
+                status="received",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=now,
+                updated_at=now,
+                metadata={
+                    "payload_kind": payload_kind.strip() or "text",
+                    "text": text,
+                    "file_name": file_name.strip(),
+                    "blob_url": blob_url.strip(),
+                    "size_bytes": max(0, int(size_bytes)),
+                },
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
+    def publish_clipboard_sync(
+        self,
+        *,
+        source_device: str,
+        text: str,
+        kind: str = "text",
+        target_devices: list[str] | None = None,
+    ) -> ContinuityItem:
+        now = time.time()
+        item_id = "clipboard:latest"
+        cleaned = str(text or "")
+        with self._lock:
+            existing = self._items.get(item_id)
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="clipboard_sync",
+                run_id=f"clip-{int(now * 1000)}",
+                title="通用剪贴板同步",
+                phase="synced",
+                summary=cleaned[:240],
+                status="synced",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=existing.created_at if existing else now,
+                updated_at=now,
+                metadata={
+                    "clipboard_kind": kind.strip() or "text",
+                    "text": cleaned,
+                    "length": len(cleaned),
+                },
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
     def publish_stall_alert(
         self,
         run_id: str,
@@ -218,6 +305,89 @@ class ContinuityBus:
                 created_at=existing.created_at if existing else now,
                 updated_at=now,
                 metadata=dict(metadata or {}),
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
+    def publish_airdrop(
+        self,
+        *,
+        source_device: str,
+        title: str,
+        payload_kind: str = "text",
+        text: str = "",
+        file_name: str = "",
+        blob_url: str = "",
+        size_bytes: int = 0,
+        target_devices: list[str] | None = None,
+        run_id: str = "",
+    ) -> ContinuityItem:
+        now = time.time()
+        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
+        item_id = f"airdrop:{uuid4().hex[:12]}"
+        summary_text = file_name.strip() or text.strip()[:240]
+        with self._lock:
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="airdrop",
+                run_id=resolved_run_id,
+                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
+                phase="airdrop_received",
+                summary=summary_text,
+                status="received",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=now,
+                updated_at=now,
+                metadata={
+                    "payload_kind": payload_kind.strip() or "text",
+                    "text": text,
+                    "file_name": file_name.strip(),
+                    "blob_url": blob_url.strip(),
+                    "size_bytes": max(0, int(size_bytes)),
+                },
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
+    def publish_clipboard_sync(
+        self,
+        *,
+        source_device: str,
+        text: str,
+        kind: str = "text",
+        target_devices: list[str] | None = None,
+    ) -> ContinuityItem:
+        now = time.time()
+        item_id = "clipboard:latest"
+        cleaned = str(text or "")
+        with self._lock:
+            existing = self._items.get(item_id)
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="clipboard_sync",
+                run_id=f"clip-{int(now * 1000)}",
+                title="通用剪贴板同步",
+                phase="synced",
+                summary=cleaned[:240],
+                status="synced",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=existing.created_at if existing else now,
+                updated_at=now,
+                metadata={
+                    "clipboard_kind": kind.strip() or "text",
+                    "text": cleaned,
+                    "length": len(cleaned),
+                },
             )
             self._items[item_id] = item
             self._record_event(item)
@@ -257,6 +427,89 @@ class ContinuityBus:
                 created_at=now,
                 updated_at=now,
                 metadata=dict(metadata or {}),
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
+    def publish_airdrop(
+        self,
+        *,
+        source_device: str,
+        title: str,
+        payload_kind: str = "text",
+        text: str = "",
+        file_name: str = "",
+        blob_url: str = "",
+        size_bytes: int = 0,
+        target_devices: list[str] | None = None,
+        run_id: str = "",
+    ) -> ContinuityItem:
+        now = time.time()
+        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
+        item_id = f"airdrop:{uuid4().hex[:12]}"
+        summary_text = file_name.strip() or text.strip()[:240]
+        with self._lock:
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="airdrop",
+                run_id=resolved_run_id,
+                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
+                phase="airdrop_received",
+                summary=summary_text,
+                status="received",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=now,
+                updated_at=now,
+                metadata={
+                    "payload_kind": payload_kind.strip() or "text",
+                    "text": text,
+                    "file_name": file_name.strip(),
+                    "blob_url": blob_url.strip(),
+                    "size_bytes": max(0, int(size_bytes)),
+                },
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
+    def publish_clipboard_sync(
+        self,
+        *,
+        source_device: str,
+        text: str,
+        kind: str = "text",
+        target_devices: list[str] | None = None,
+    ) -> ContinuityItem:
+        now = time.time()
+        item_id = "clipboard:latest"
+        cleaned = str(text or "")
+        with self._lock:
+            existing = self._items.get(item_id)
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="clipboard_sync",
+                run_id=f"clip-{int(now * 1000)}",
+                title="通用剪贴板同步",
+                phase="synced",
+                summary=cleaned[:240],
+                status="synced",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=existing.created_at if existing else now,
+                updated_at=now,
+                metadata={
+                    "clipboard_kind": kind.strip() or "text",
+                    "text": cleaned,
+                    "length": len(cleaned),
+                },
             )
             self._items[item_id] = item
             self._record_event(item)
@@ -346,6 +599,89 @@ class ContinuityBus:
             self._save()
             return item
 
+    def publish_airdrop(
+        self,
+        *,
+        source_device: str,
+        title: str,
+        payload_kind: str = "text",
+        text: str = "",
+        file_name: str = "",
+        blob_url: str = "",
+        size_bytes: int = 0,
+        target_devices: list[str] | None = None,
+        run_id: str = "",
+    ) -> ContinuityItem:
+        now = time.time()
+        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
+        item_id = f"airdrop:{uuid4().hex[:12]}"
+        summary_text = file_name.strip() or text.strip()[:240]
+        with self._lock:
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="airdrop",
+                run_id=resolved_run_id,
+                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
+                phase="airdrop_received",
+                summary=summary_text,
+                status="received",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=now,
+                updated_at=now,
+                metadata={
+                    "payload_kind": payload_kind.strip() or "text",
+                    "text": text,
+                    "file_name": file_name.strip(),
+                    "blob_url": blob_url.strip(),
+                    "size_bytes": max(0, int(size_bytes)),
+                },
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
+    def publish_clipboard_sync(
+        self,
+        *,
+        source_device: str,
+        text: str,
+        kind: str = "text",
+        target_devices: list[str] | None = None,
+    ) -> ContinuityItem:
+        now = time.time()
+        item_id = "clipboard:latest"
+        cleaned = str(text or "")
+        with self._lock:
+            existing = self._items.get(item_id)
+            item = ContinuityItem(
+                item_id=item_id,
+                kind="clipboard_sync",
+                run_id=f"clip-{int(now * 1000)}",
+                title="通用剪贴板同步",
+                phase="synced",
+                summary=cleaned[:240],
+                status="synced",
+                source_device=source_device.strip() or "desktop",
+                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
+                risk_level="low",
+                route="/superhub",
+                created_at=existing.created_at if existing else now,
+                updated_at=now,
+                metadata={
+                    "clipboard_kind": kind.strip() or "text",
+                    "text": cleaned,
+                    "length": len(cleaned),
+                },
+            )
+            self._items[item_id] = item
+            self._record_event(item)
+            self._save()
+            return item
+
     @staticmethod
     def _visible_to_device(item: ContinuityItem, device_id: str | None) -> bool:
         if not device_id or not item.target_devices:
@@ -380,6 +716,16 @@ class ContinuityBus:
                 for i in visible
                 if i.kind == "handoff"
             ][:limit]
+            airdrops = [
+                i.to_dict()
+                for i in visible
+                if i.kind == "airdrop"
+            ][:limit]
+            clipboard_sync = [
+                i.to_dict()
+                for i in visible
+                if i.kind == "clipboard_sync"
+            ][:limit]
             events = list(self._events[-limit:])
             return {
                 "schema": SCHEMA_CONTINUITY,
@@ -387,6 +733,8 @@ class ContinuityBus:
                 "active_tasks": active_tasks,
                 "stall_alerts": stall_alerts,
                 "handoffs": handoffs,
+                "airdrops": airdrops,
+                "clipboard_sync": clipboard_sync,
                 "events": events,
             }
 
@@ -460,6 +808,63 @@ class ContinuityHandoffBody(BaseModel):
     route: str = Field(default="", max_length=256)
 
 
+class ContinuityAirDropBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    source_device: str = Field(default="desktop", max_length=128)
+    title: str = Field(default="", max_length=240)
+    payload_kind: str = Field(default="text", max_length=64)
+    text: str = Field(default="", max_length=8000)
+    file_name: str = Field(default="", max_length=260)
+    blob_url: str = Field(default="", max_length=1024)
+    size_bytes: int = Field(default=0, ge=0)
+    target_devices: list[str] = Field(default_factory=list)
+    run_id: str = Field(default="", max_length=128)
+
+
+class ContinuityClipboardBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    source_device: str = Field(default="desktop", max_length=128)
+    text: str = Field(min_length=1, max_length=20000)
+    kind: str = Field(default="text", max_length=32)
+    target_devices: list[str] = Field(default_factory=list)
+
+
+def build_lan_discovery_beacon(port: int = 8310) -> dict[str, Any]:
+    """Build LAN/mDNS discovery beacon metadata for mobile & peer Echo nodes."""
+    hostname = socket.gethostname() or "echo-host"
+    lan_ips: list[str] = []
+    try:
+        for _fam, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
+            hostname, None, family=socket.AF_INET
+        ):
+            ip_str = str(sockaddr[0])
+            ip_obj = ipaddress.ip_address(ip_str)
+            if not ip_obj.is_loopback and ip_str not in lan_ips:
+                lan_ips.append(ip_str)
+    except OSError:
+        pass
+    if not lan_ips:
+        lan_ips.append("127.0.0.1")
+
+    primary_ip = lan_ips[0]
+    base_url = f"http://{primary_ip}:{int(port)}"
+    return {
+        "schema": SCHEMA_CONTINUITY,
+        "hostname": hostname,
+        "service_type": "_echo-os._tcp.local.",
+        "instance_name": f"{hostname}._echo-os._tcp.local.",
+        "port": int(port),
+        "lan_ips": lan_ips,
+        "endpoints": {
+            "apiBaseUrl": base_url,
+            "mobilePwaUrl": f"{base_url}/#/mobile",
+            "airdropUrl": f"{base_url}/api/continuity/airdrop",
+            "clipboardUrl": f"{base_url}/api/continuity/clipboard",
+        },
+        "capabilities": ["airdrop", "clipboard_sync", "handoff", "superhub"],
+    }
+
+
 def create_continuity_router(
     *,
     bus_provider: Any = None,
@@ -525,6 +930,39 @@ def create_continuity_router(
         )
         return {"schema": SCHEMA_CONTINUITY, "item": item.to_dict()}
 
+    @router.post("/api/continuity/airdrop")
+    def continuity_airdrop(body: ContinuityAirDropBody, request: Request) -> dict[str, Any]:
+        _actor(request)
+        item = _bus().publish_airdrop(
+            source_device=body.source_device,
+            title=body.title,
+            payload_kind=body.payload_kind,
+            text=body.text,
+            file_name=body.file_name,
+            blob_url=body.blob_url,
+            size_bytes=body.size_bytes,
+            target_devices=body.target_devices,
+            run_id=body.run_id,
+        )
+        return {"schema": SCHEMA_CONTINUITY, "item": item.to_dict()}
+
+    @router.post("/api/continuity/clipboard")
+    def continuity_clipboard(body: ContinuityClipboardBody, request: Request) -> dict[str, Any]:
+        _actor(request)
+        item = _bus().publish_clipboard_sync(
+            source_device=body.source_device,
+            text=body.text,
+            kind=body.kind,
+            target_devices=body.target_devices,
+        )
+        return {"schema": SCHEMA_CONTINUITY, "item": item.to_dict()}
+
+    @router.get("/api/continuity/discover")
+    def continuity_discover(request: Request) -> dict[str, Any]:
+        _actor(request)
+        url_port = request.url.port or 8310
+        return build_lan_discovery_beacon(port=url_port)
+
     return router
 
 
@@ -533,6 +971,7 @@ __all__ = [
     "ContinuityItem",
     "ContinuityKind",
     "SCHEMA_CONTINUITY",
+    "build_lan_discovery_beacon",
     "create_continuity_router",
     "emit_plan_execute_phase",
     "emit_stall_report",

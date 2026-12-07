@@ -2,7 +2,10 @@ import { ChevronDownIcon, ChevronUpIcon, UsersIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline";
 import { isAIMessage, isToolMessage, type Message } from "@/core/api/types";
-import { isTeammateToolName } from "@/components/workspace/messages/action-display";
+import {
+  getActionDisplay,
+  isTeammateToolName,
+} from "@/components/workspace/messages/action-display";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import { isInternalAutoParallelFailure } from "@/components/workspace/agent-workbench-utils";
@@ -15,6 +18,7 @@ import {
   recordArrayFromUnknown,
   roleEmoji,
   stableAgentKey,
+  unwrapMcpToolArgs,
   type InlineSubagentInfo,
   type InlineSubagentStatus,
 } from "./inline-subagent-helpers";
@@ -98,6 +102,7 @@ export function deriveInlineSubagents(
   const activityCount = new Map<string, number>();
   const totalIterations = new Map<string, number>();
   const realProgress = new Map<string, number>();
+  const latestAction = new Map<string, string>();
 
   // Phase 2: Single pass to accumulate counts and build agent records using resolved keys.
   for (const event of events) {
@@ -129,6 +134,14 @@ export function deriveInlineSubagents(
       }
       if (!isLifecycle && !isSubagentMarker && isSubagentEvent) {
         activityCount.set(key, (activityCount.get(key) ?? 0) + 1);
+        const display = getActionDisplay(event.name, event.input);
+        const rawAction = display.object
+          ? `正在${display.verb} ${display.object}`
+          : `正在${display.verb}`;
+        latestAction.set(
+          key,
+          rawAction.length > 42 ? `${rawAction.slice(0, 41)}…` : rawAction,
+        );
       }
     }
 
@@ -218,6 +231,10 @@ export function deriveInlineSubagents(
         estimateProgressFromEventCount(activityCount.get(key) ?? 0);
     }
 
+    const nextStatus =
+      existing?.status === "done" || existing?.status === "error"
+        ? existing.status
+        : status;
     byId.set(key, {
       id: key,
       sessionId:
@@ -235,11 +252,12 @@ export function deriveInlineSubagents(
       role: event.subAgentRole ?? existing?.role,
       avatar: event.subagentAvatar ?? existing?.avatar,
       avatarUrl: event.subagentAvatarUrl ?? existing?.avatarUrl,
-      status:
-        existing?.status === "done" || existing?.status === "error"
-          ? existing.status
-          : status,
+      status: nextStatus,
       task: task || existing?.task || "",
+      currentAction:
+        nextStatus === "running"
+          ? (latestAction.get(key) ?? existing?.currentAction)
+          : undefined,
       summary:
         summary ||
         event.observation?.slice(0, 200) ||
@@ -283,7 +301,8 @@ export function deriveSubagentsFromMessages(
     if (!isAIMessage(message)) continue;
     for (const call of message.tool_calls ?? []) {
       if (!/(?:^|[._])call_agent$/.test(call.name.toLowerCase())) continue;
-      const roleId = firstString(call.args, ["agent_id", "role"]);
+      const callArgs = unwrapMcpToolArgs(call.args);
+      const roleId = firstString(callArgs, ["agent_id", "role"]);
       if (roleId)
         directCallCounts.set(roleId, (directCallCounts.get(roleId) ?? 0) + 1);
     }
@@ -298,7 +317,7 @@ export function deriveSubagentsFromMessages(
       // Legacy "task" tools are handled by SubtaskCard/ParallelSubtasksGrid, not here.
       if (tc.name.toLowerCase() === "task") continue;
 
-      const args = tc.args ?? {};
+      const args = unwrapMcpToolArgs(tc.args);
       if (
         tc.name.toLowerCase() === "subagent" &&
         firstString(args, ["error", "error_type"]).toLowerCase() ===
@@ -752,6 +771,7 @@ export function InlineSubagentCards({
       return {
         ...agent,
         status: failed ? ("error" as const) : ("done" as const),
+        currentAction: undefined,
         progress: failed ? (agent.progress ?? 0.5) : 1,
       };
     });

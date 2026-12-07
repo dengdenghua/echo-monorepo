@@ -15,7 +15,10 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import type { ThreadAttentionSignal } from "@/core/events";
 
-export type ThreadAttentionKind = ThreadAttentionSignal["kind"] | "failed";
+export type ThreadAttentionKind =
+  | ThreadAttentionSignal["kind"]
+  | "failed"
+  | "completed";
 export type ThreadAttentionReason = NonNullable<
   ThreadAttentionSignal["reason"]
 >;

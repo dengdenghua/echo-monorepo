@@ -301,7 +301,6 @@ def _phase_6g_housekeeping(state: _LoopState, *, i: int, max_iterations: int) ->
                 # Stage 1: force convergence/compression on the next iteration.
                 _force_convergence_next = state.iteration.force_convergence_next = True
                 state.iteration.spin_escalation_stage = 1
-                _consecutive_spin_iterations = state.iteration.consecutive_spin_iterations = 0
                 _logger.warning(
                     "react_loop spin-guard stage 1·compress at iter %d · task %s · "
                     "%d consecutive blank steps",
@@ -309,12 +308,12 @@ def _phase_6g_housekeeping(state: _LoopState, *, i: int, max_iterations: int) ->
                     react_task_id,
                     _consecutive_spin_iterations,
                 )
+                _consecutive_spin_iterations = state.iteration.consecutive_spin_iterations = 0
             elif _spin_stage == 1:
                 # Stage 2: request a model switch; the main loop consumes the
                 # flag before the next LLM call.
                 state.iteration.spin_model_switch_requested = True
                 state.iteration.spin_escalation_stage = 2
-                _consecutive_spin_iterations = state.iteration.consecutive_spin_iterations = 0
                 _logger.warning(
                     "react_loop spin-guard stage 2·switch-model at iter %d · task %s · "
                     "%d consecutive blank steps",
@@ -322,6 +321,7 @@ def _phase_6g_housekeeping(state: _LoopState, *, i: int, max_iterations: int) ->
                     react_task_id,
                     _consecutive_spin_iterations,
                 )
+                _consecutive_spin_iterations = state.iteration.consecutive_spin_iterations = 0
             else:
                 # Stage 3: exhausted escalation — pause with a clear reason so
                 # the user can intervene instead of burning remaining iterations.

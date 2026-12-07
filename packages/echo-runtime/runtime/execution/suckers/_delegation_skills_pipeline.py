@@ -12,7 +12,15 @@ time — the same pattern used by ``_delegation_skills_agent`` /
 
 from __future__ import annotations
 
+import concurrent.futures as _cf
+import contextvars as _ctxvars
 from typing import Any
+
+from runtime.safety.approval.cancellation import (
+    CancellationSource,
+    current_cancellation_token,
+    scoped_cancellation,
+)
 
 from ._delegation_skills_common import (
     _DEFAULT_SUBAGENT_TIMEOUT_S,
@@ -32,6 +40,65 @@ from .delegation_budget import (
 
 _PIPELINE_MAX_ITEMS = 16
 _PIPELINE_MAX_STAGES = 4
+
+
+def _execute_pipeline_pool(
+    items: list[Any],
+    run_chain: Any,
+    *,
+    timeout_s: int,
+    num_stages: int,
+    max_workers: int,
+) -> list[dict[str, Any]]:
+    """Run per-item stage chains concurrently without blocking teardown on hung workers."""
+    cancel_source = CancellationSource(parent=current_cancellation_token())
+
+    def _run_scoped(it: Any) -> dict[str, Any]:
+        with scoped_cancellation(cancel_source.token):
+            return run_chain(it)
+
+    item_results: list[dict[str, Any]] = []
+    pool = _cf.ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="pipeline")
+    try:
+        futures = {
+            pool.submit(_ctxvars.copy_context().run, _run_scoped, it): it for it in items
+        }
+        done, not_done = _cf.wait(
+            futures.keys(),
+            timeout=timeout_s * num_stages + 30,
+            return_when=_cf.ALL_COMPLETED,
+        )
+        if not_done:
+            cancel_source.cancel(reason="pipeline timeout")
+        for f in done:
+            try:
+                item_results.append(f.result(timeout=1))
+            except Exception as exc:  # noqa: BLE001
+                it = futures.get(f, "")
+                item_results.append(
+                    {
+                        "item": str(it),
+                        "stages": [],
+                        "final_output": "",
+                        "ok": False,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+        for f in not_done:
+            f.cancel()
+            it = futures.get(f, "")
+            item_results.append(
+                {
+                    "item": str(it),
+                    "stages": [],
+                    "final_output": "",
+                    "ok": False,
+                    "error": "timeout",
+                }
+            )
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return item_results
 
 
 def _run_pipeline(
@@ -58,9 +125,6 @@ def _run_pipeline(
 
     Stage failure halts that item's chain; remaining stages are skipped.
     """
-    import concurrent.futures as _cf
-    import contextvars as _ctxvars
-
     from runtime.execution.subagents import call_subagent
 
     # Resolve the monkeypatch-visible names lazily via the delegation_skills
@@ -143,6 +207,18 @@ def _run_pipeline(
         chain_ok = True
 
         for s_idx, stage_spec in enumerate(stages):
+            if chain_ok and current_cancellation_token().is_cancelled:
+                stage_outputs.append(
+                    {
+                        "stage": s_idx,
+                        "agent_id": str(stage_spec.get("agent_id") or default_role),
+                        "output": "",
+                        "ok": False,
+                        "error": "cancelled",
+                    }
+                )
+                chain_ok = False
+                continue
             if not chain_ok:
                 # Previous stage failed — skip remaining stages for this item
                 stage_outputs.append(
@@ -260,52 +336,15 @@ def _run_pipeline(
         }
 
     # ── concurrent fan-out of item chains ───────────────────────────
-    item_results: list[dict[str, Any]] = []
     max_workers = min(len(items), 8)
-
-    with (
-        _orchestration_budget_scope(max_spawns),
-        _cf.ThreadPoolExecutor(
+    with _orchestration_budget_scope(max_spawns):
+        item_results = _execute_pipeline_pool(
+            items,
+            _run_item_chain,
+            timeout_s=timeout_s,
+            num_stages=len(stages),
             max_workers=max_workers,
-            thread_name_prefix="pipeline",
-        ) as pool,
-    ):
-        # copy_context so each worker thread inherits the orchestration
-        # budget ContextVar from the calling thread.
-        futures = {
-            pool.submit(_ctxvars.copy_context().run, _run_item_chain, it): it for it in items
-        }
-        done, not_done = _cf.wait(
-            futures.keys(),
-            timeout=timeout_s * len(stages) + 30,
-            return_when=_cf.ALL_COMPLETED,
         )
-        for f in done:
-            try:
-                item_results.append(f.result(timeout=1))
-            except Exception as exc:  # noqa: BLE001
-                it = futures.get(f, "")
-                item_results.append(
-                    {
-                        "item": str(it),
-                        "stages": [],
-                        "final_output": "",
-                        "ok": False,
-                        "error": f"{type(exc).__name__}: {exc}",
-                    }
-                )
-        for f in not_done:
-            f.cancel()
-            it = futures.get(f, "")
-            item_results.append(
-                {
-                    "item": str(it),
-                    "stages": [],
-                    "final_output": "",
-                    "ok": False,
-                    "error": "timeout",
-                }
-            )
 
     # Restore original insertion order
     _order = {(it if isinstance(it, str) else str(it)): i for i, it in enumerate(items)}

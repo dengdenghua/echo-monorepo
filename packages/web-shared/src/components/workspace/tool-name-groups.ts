@@ -23,6 +23,7 @@ export const READ_TOOL_NAMES = new Set([
 
 export const WRITE_TOOL_NAMES = new Set([
   "write_text_file",
+  "append_text_file",
   "write_file",
   "create_file",
 ]);

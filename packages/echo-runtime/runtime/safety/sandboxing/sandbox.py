@@ -40,7 +40,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from runtime.safety.sandboxing.sandbox_backends import (
     Backend,
@@ -50,8 +50,22 @@ from runtime.safety.sandboxing.sandbox_backends import (
     LandlockBackend,
     SandboxViolation,
     SeatbeltBackend,
+    _protected_system_paths,
 )
+from runtime.safety.sandboxing.windows_appcontainer import WindowsAppContainerBackend
 from runtime.safety.sandboxing.windows_mxc import WindowsMXCBackend
+from runtime.safety.sandboxing.windows_restricted import WindowsRestrictedBackend
+from runtime.safety.sandboxing.wsl2_sandbox import Wsl2SandboxBackend
+
+HARD_SANDBOX_BACKENDS = (
+    BubblewrapBackend,
+    LandlockBackend,
+    SeatbeltBackend,
+    WindowsMXCBackend,
+    WindowsAppContainerBackend,
+    WindowsRestrictedBackend,
+    Wsl2SandboxBackend,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -212,32 +226,6 @@ _SENSITIVE_ENV_MARKERS = (
 )
 
 
-def _protected_system_paths() -> tuple[Path, ...]:
-    if sys.platform == "darwin":
-        names = (
-            "/System",
-            "/Library",
-            "/Applications",
-            "/usr",
-            "/bin",
-            "/sbin",
-            "/lib",
-            "/etc",
-            "/dev",
-            "/proc",
-            "/sys",
-        )
-    elif os.name == "nt":
-        return tuple(
-            Path(value)
-            for name in ("SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)")
-            if (value := os.environ.get(name))
-        )
-    else:
-        names = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc", "/sys")
-    return tuple(Path(value) for value in names)
-
-
 @dataclass(frozen=True)
 class SandboxPolicy:
     """Knobs the runner enforces for every command."""
@@ -300,6 +288,15 @@ class SandboxPolicy:
     each such directory is validated and mounted/rule-scoped independently so
     callers never widen authority to a common parent merely for convenience.
     """
+
+    max_memory_bytes: int | None = 2 * 1024**3
+    """Committed job-object memory cap (bytes) enforced on Windows Job Objects."""
+
+    max_active_processes: int | None = 64
+    """Concurrent active process cap inside a sandboxed Windows Job Object."""
+
+    restrict_ui: bool = True
+    """Apply basic Windows Job UI restrictions (clipboard/desktop/exitwindows)."""
 
     def __post_init__(self) -> None:
         workspace = self.workspace.expanduser().resolve(strict=False)
@@ -479,111 +476,61 @@ def commercial_execution_mode() -> bool:
 
 
 def process_sandbox_required() -> bool:
-    """Whether a high-risk process caller must provide a hard sandbox.
-
-    Explicit hard backend requests are also treated as required.  This lets
-    ``ECHO_PROCESS_SANDBOX=strict`` fail closed even for a local operator,
-    while leaving the default local ``auto`` behavior backwards compatible.
-    """
-
+    """Whether a high-risk process caller must provide a hard sandbox."""
     raw = os.environ.get("ECHO_PROCESS_SANDBOX", "").strip().lower()
-    return commercial_execution_mode() or raw in {
-        "strict",
-        "mxc",
-        "windows-mxc",
-        "bwrap",
-        "bubblewrap",
-        "seatbelt",
-        "sandbox-exec",
-    }
+    return commercial_execution_mode() or raw in (_HARD_PROCESS_SANDBOX_MODES - {"auto"})
 
 
 def effective_process_sandbox_mode() -> str:
     """Resolve the backend mode with a commercial fail-closed override."""
-
     raw = os.environ.get("ECHO_PROCESS_SANDBOX", "").strip().lower()
     if commercial_execution_mode():
-        # A commercial deployment may select a specific hard backend, but
-        # cannot downgrade itself to ``soft``/``direct``/``auto``.
-        if raw in {
-            "bwrap",
-            "bubblewrap",
-            "seatbelt",
-            "sandbox-exec",
-            "strict",
-            "mxc",
-            "windows-mxc",
-        }:
+        if raw in (_HARD_PROCESS_SANDBOX_MODES - {"auto"}):
             return raw
         return "strict"
     return raw or "auto"
 
 
+_EXPLICIT_BACKEND_ERRORS: dict[str, str] = {
+    "bwrap": "bwrap sandbox requested but bwrap is not installed",
+    "bubblewrap": "bwrap sandbox requested but bwrap is not installed",
+    "seatbelt": "seatbelt sandbox requested but sandbox-exec is not available on this host",
+    "sandbox-exec": "seatbelt sandbox requested but sandbox-exec is not available on this host",
+    "mxc": "Windows MXC needs Echo's verified Codex engine",
+    "windows-mxc": "Windows MXC needs Echo's verified Codex engine",
+    "windows-appcontainer": "Windows AppContainer sandbox is unavailable on this host",
+    "appcontainer": "Windows AppContainer sandbox is unavailable on this host",
+    "windows-restricted": "Windows restricted-token sandbox is unavailable on this host",
+    "win-restricted": "Windows restricted-token sandbox is unavailable on this host",
+    "wsl2": "wsl2 sandbox requested but wsl.exe is unavailable on this host",
+    "wsl": "wsl2 sandbox requested but wsl.exe is unavailable on this host",
+    "landlock": "landlock sandbox requested but the kernel does not expose Landlock (>= 5.13)",
+}
+_HARD_PROCESS_SANDBOX_MODES = frozenset({"auto", "strict", *_EXPLICIT_BACKEND_ERRORS})
+
+
 def select_process_backend(mode: str | None = None) -> BackendChoice:
-    """Resolve the process sandbox backend from env/config.
-
-    ``ECHO_PROCESS_SANDBOX`` values:
-
-    * ``auto`` (default): use the best available hard backend; fall back
-      to soft if none is installed.
-    * ``soft`` / ``direct`` / ``off``: direct subprocess with
-      the soft policy already enforced by callers.
-    * ``strict``: use a hard backend; reject execution if unavailable.
-    * ``bwrap`` / ``bubblewrap`` / ``seatbelt``: require that backend.
-    * ``landlock``: require the Linux Landlock backend (kernel >= 5.13).
-    """
-
+    """Resolve the process sandbox backend from env/config without probing."""
     raw = (mode or os.environ.get("ECHO_PROCESS_SANDBOX") or "auto").strip().lower()
     if raw in {"", "soft", "direct", "off", "false", "0"}:
         return BackendChoice(DirectBackend(), "direct", hard=False)
+    if raw not in _HARD_PROCESS_SANDBOX_MODES:
+        raise SandboxViolation(f"unknown process sandbox mode: {raw}")
 
-    if raw in {"bwrap", "bubblewrap"}:
-        if BubblewrapBackend.available():
-            return BackendChoice(BubblewrapBackend(), "bwrap", hard=True, strict=True)
-        raise SandboxViolation("bwrap sandbox requested but bwrap is not installed")
-
-    if raw in {"seatbelt", "sandbox-exec"}:
-        if SeatbeltBackend.available():
-            return BackendChoice(SeatbeltBackend(), "seatbelt", hard=True, strict=True)
+    strict = raw == "strict" or raw in _EXPLICIT_BACKEND_ERRORS
+    for backend, name in _hard_backend_candidates(raw):
+        if backend.available():
+            return BackendChoice(backend, name, hard=True, strict=strict)
+    if raw in _EXPLICIT_BACKEND_ERRORS:
+        raise SandboxViolation(_EXPLICIT_BACKEND_ERRORS[raw])
+    if raw == "strict":
         raise SandboxViolation(
-            "seatbelt sandbox requested but sandbox-exec is not available on this host"
+            "strict process sandbox requested but no hard backend is available "
+            "(enable Windows Restricted Token / WSL2 / MXC, install bwrap on Linux, "
+            "rely on Landlock >= 5.13, or use sandbox-exec on macOS)"
         )
-
-    if raw in {"mxc", "windows-mxc"}:
-        if WindowsMXCBackend.available():
-            return BackendChoice(WindowsMXCBackend(), "windows-mxc", hard=True, strict=True)
-        raise SandboxViolation("Windows MXC needs Echo's verified Codex engine")
-    if raw == "landlock":
-        if LandlockBackend.available():
-            return BackendChoice(LandlockBackend(), "landlock", hard=True, strict=True)
-        raise SandboxViolation(
-            "landlock sandbox requested but the kernel does not expose Landlock (>= 5.13)"
-        )
-
-    if raw in {"auto", "strict"}:
-        strict = raw == "strict"
-        if sys.platform == "win32" and WindowsMXCBackend.available():
-            return BackendChoice(WindowsMXCBackend(), "windows-mxc", hard=True, strict=strict)
-        if sys.platform.startswith("linux") and BubblewrapBackend.available():
-            return BackendChoice(BubblewrapBackend(), "bwrap", hard=True, strict=strict)
-        if sys.platform.startswith("linux") and LandlockBackend.available():
-            return BackendChoice(LandlockBackend(), "landlock", hard=True, strict=strict)
-        if SeatbeltBackend.available():
-            return BackendChoice(SeatbeltBackend(), "seatbelt", hard=True, strict=strict)
-        if strict:
-            raise SandboxViolation(
-                "strict process sandbox requested but no hard backend is available "
-                "(install bwrap on Linux, rely on Landlock >= 5.13, or use "
-                "sandbox-exec on macOS)"
-            )
-        _warn_soft_fallback_once()
-        # A hard sandbox was requested but none is available. Rather than
-        # silently running with soft constraints only, flag this choice so
-        # execution entry points gate the direct path behind an authorization
-        # prompt (explicit human consent for unconfined execution).
-        return BackendChoice(DirectBackend(), "direct", hard=False, needs_approval=True)
-
-    raise SandboxViolation(f"unknown process sandbox mode: {raw}")
+    _warn_soft_fallback_once()
+    return BackendChoice(DirectBackend(), "direct", hard=False, needs_approval=True)
 
 
 _soft_fallback_warned = False
@@ -608,7 +555,10 @@ def _warn_soft_fallback_once() -> None:
     elif sys.platform == "darwin":
         hint = "sandbox-exec is unavailable on this host"
     elif sys.platform == "win32":
-        hint = "install Echo's verified Codex engine on a Windows host supporting MXC"
+        hint = (
+            "enable Windows Restricted Token / Low-IL isolation, WSL2 sandbox, "
+            "or install Echo's verified Codex engine for MXC"
+        )
     else:
         hint = "no hard sandbox backend exists for this platform yet"
     _logger.warning(
@@ -650,6 +600,12 @@ def _hard_backend_candidates(mode: str) -> list[tuple[Backend, str]]:
     """Priority-ordered (backend, name) hard candidates for ``mode``."""
     if mode in {"mxc", "windows-mxc"}:
         return [(WindowsMXCBackend(), "windows-mxc")]
+    if mode in {"windows-appcontainer", "appcontainer"}:
+        return [(WindowsAppContainerBackend(), "windows-appcontainer")]
+    if mode in {"windows-restricted", "win-restricted"}:
+        return [(WindowsRestrictedBackend(), "windows-restricted")]
+    if mode in {"wsl2", "wsl"}:
+        return [(Wsl2SandboxBackend(), "wsl2")]
     if mode in {"bwrap", "bubblewrap"}:
         return [(BubblewrapBackend(), "bwrap")]
     if mode in {"seatbelt", "sandbox-exec"}:
@@ -660,6 +616,9 @@ def _hard_backend_candidates(mode: str) -> list[tuple[Backend, str]]:
     out: list[tuple[Backend, str]] = []
     if sys.platform == "win32":
         out.append((WindowsMXCBackend(), "windows-mxc"))
+        out.append((WindowsAppContainerBackend(), "windows-appcontainer"))
+        out.append((WindowsRestrictedBackend(), "windows-restricted"))
+        out.append((Wsl2SandboxBackend(), "wsl2"))
     if sys.platform.startswith("linux"):
         out.append((BubblewrapBackend(), "bwrap"))
         out.append((LandlockBackend(), "landlock"))
@@ -749,17 +708,7 @@ def resolve_process_backend(mode: str | None = None) -> BackendChoice:
         if _resolved_choice is not None and _resolved_mode == raw:
             return _resolved_choice
 
-    if raw not in {
-        "auto",
-        "strict",
-        "mxc",
-        "windows-mxc",
-        "bwrap",
-        "bubblewrap",
-        "seatbelt",
-        "sandbox-exec",
-        "landlock",
-    }:
+    if raw not in _HARD_PROCESS_SANDBOX_MODES:
         raise SandboxViolation(f"unknown process sandbox mode: {raw}")
 
     for backend, name in _hard_backend_candidates(raw):
@@ -866,6 +815,7 @@ class SandboxRunner:
         try:
             proc = tree.spawn_in_job(
                 cmd_list,
+                limits=_job_limits_for(self.policy),
                 cwd=str(run_cwd),
                 env=env,
                 stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
@@ -965,6 +915,18 @@ class SandboxRunner:
         return candidate
 
 
+def _job_limits_for(policy: SandboxPolicy) -> Any:
+    """Translate ``SandboxPolicy`` resource bounds into Windows ``JobLimits``."""
+    from runtime.platform.process.win_job import JobLimits
+
+    return JobLimits(
+        kill_on_close=True,
+        job_memory_bytes=policy.max_memory_bytes,
+        active_processes=policy.max_active_processes,
+        restrict_ui=policy.restrict_ui,
+    )
+
+
 def _normalise_argv(argv: Iterable[str] | str) -> list[str]:
     if isinstance(argv, str):
         return shlex.split(argv, posix=(sys.platform != "win32"))
@@ -976,6 +938,7 @@ __all__ = [
     "BackendChoice",
     "BubblewrapBackend",
     "DirectBackend",
+    "HARD_SANDBOX_BACKENDS",
     "LandlockBackend",
     "SandboxEnforcement",
     "SandboxMode",
@@ -984,5 +947,9 @@ __all__ = [
     "SandboxRunner",
     "SandboxViolation",
     "SeatbeltBackend",
+    "WindowsAppContainerBackend",
+    "WindowsMXCBackend",
+    "WindowsRestrictedBackend",
+    "Wsl2SandboxBackend",
     "select_process_backend",
 ]

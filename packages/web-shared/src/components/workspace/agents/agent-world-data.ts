@@ -20,7 +20,11 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 
-import type { Agent, AgentWorldAgent } from "@/core/agents/types";
+import type {
+  Agent,
+  AgentWorldAgent,
+  AgentWorldCategory,
+} from "@/core/agents/types";
 import {
   WHITE_GHOST_AGENT_IDS,
   WHITE_GHOST_AGENT_ORDER,
@@ -135,23 +139,46 @@ export function agentMatchesCategory(
   return category === "all" || getAgentDomains(agent).includes(category);
 }
 
+const KNOWN_WORLD_CATEGORIES = new Set<AgentWorldCategory>([
+  "assistant",
+  "coder",
+  "researcher",
+  "creative",
+  "automation",
+  "specialist",
+  "financial",
+]);
+
+function normalizeWorldCategory(
+  rawCategory: string | null | undefined,
+  toolGroups: string[],
+): AgentWorldCategory {
+  const clean = String(rawCategory ?? "").trim().toLowerCase();
+  if (KNOWN_WORLD_CATEGORIES.has(clean as AgentWorldCategory)) {
+    return clean as AgentWorldCategory;
+  }
+  return toolGroups.length > 0 ? "automation" : "assistant";
+}
+
 export function localAgentToWorldAgent(agent: Agent): AgentWorldAgent {
   const displayName = agent.display_name ?? agent.name;
   const toolGroups = agent.tool_groups ?? [];
+  const tags = agent.tags?.length ? agent.tags : toolGroups;
   return {
     id: agent.name,
     name: agent.name,
     display_name: displayName,
     description: agent.description || `${displayName} Agent`,
     author: "ECHO",
-    category: toolGroups.length > 0 ? "automation" : "assistant",
-    tags: toolGroups,
+    category: normalizeWorldCategory(agent.category, toolGroups),
+    tags,
     icon: agent.icon || "🤖",
     avatar_url: agent.avatar_url ?? undefined,
     visual_urls: agent.visual_urls ?? undefined,
     model: agent.model ?? null,
     soul: agent.soul ?? null,
     tool_groups: toolGroups,
+    character_profile: agent.character_profile ?? null,
     private_skills: [],
     key_skills: [],
     available_skills: [],

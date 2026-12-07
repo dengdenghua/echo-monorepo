@@ -1,0 +1,24 @@
+[Unit]
+Description=Echo OS monthly MDRAID consistency check (RK3588)
+After=local-fs.target
+ConditionPathExists=/opt/echo-agent/runners/mdraid_check_schedule_runner.py
+
+[Service]
+Type=oneshot
+User=root
+Environment=PYTHONPATH=/opt/echo-agent/site-packages:/opt/echo-agent/runners
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m mdraid_check_schedule_runner
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/sys/block
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=echo-mdraid-check

@@ -13,6 +13,20 @@ import {
   type PersonalAppTask,
 } from "@/core/apps/personal-app-task";
 
+function formatTaskErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string" &&
+    error.message.trim()
+  ) {
+    return error.message;
+  }
+  return String(error);
+}
+
 export function PersonalAppTaskRunner({
   task,
   onSnapshot,
@@ -56,7 +70,7 @@ export function PersonalAppTaskRunner({
         deploymentId: task.deploymentId,
       },
     }).catch((error: unknown) =>
-      setSendError(error instanceof Error ? error.message : String(error)),
+      setSendError(formatTaskErrorMessage(error)),
     );
   }, [readyForMutations, startTurn, task, turn, cancelledBeforeStart]);
 
@@ -96,7 +110,7 @@ export function PersonalAppTaskRunner({
     try {
       await interrupt();
     } catch (error) {
-      setControlError(error instanceof Error ? error.message : String(error));
+      setControlError(formatTaskErrorMessage(error));
     } finally {
       setStopping(false);
     }

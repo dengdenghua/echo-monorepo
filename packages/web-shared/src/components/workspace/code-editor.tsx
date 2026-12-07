@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { swallow } from "@/core/utils/log";
-import { getBackendBaseURL } from "@/core/config";
+import { apiPost, failureDetail } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import {
@@ -34,33 +34,27 @@ async function saveFile(
   threadId?: string,
   workspacePath?: string,
 ) {
-  const baseURL = getBackendBaseURL();
   const expectedSha256 = await sha256Text(expectedContent);
-  const response = await fetch(`${baseURL}/api/fs/write`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  return apiPost("/api/fs/write", {
+    body: {
       path,
       content,
       expected_sha256: expectedSha256,
       thread_id: threadId,
       workspace_path: workspacePath,
-    }),
-  });
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ detail: "Save failed" }));
-    const detail = error.detail;
-    throw new Error(
-      typeof detail === "string"
+    },
+    errorMessage: (f) => {
+      const detail = failureDetail(f);
+      return typeof detail === "string"
         ? detail
-        : typeof detail?.message === "string"
-          ? detail.message
-          : "Save failed",
-    );
-  }
-  return response.json();
+        : detail &&
+            typeof detail === "object" &&
+            "message" in detail &&
+            typeof (detail as { message?: unknown }).message === "string"
+          ? (detail as { message: string }).message
+          : "Save failed";
+    },
+  });
 }
 
 async function sha256Text(content: string): Promise<string | undefined> {
@@ -73,19 +67,15 @@ async function sha256Text(content: string): Promise<string | undefined> {
 }
 
 async function runDiagnostics(path: string, workspacePath?: string) {
-  const baseURL = getBackendBaseURL();
-  const response = await fetch(`${baseURL}/api/lsp/diagnostics`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, workspace: workspacePath }),
-  });
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ detail: "Diagnostics failed" }));
-    throw new Error(error.detail ?? "Diagnostics failed");
-  }
-  return response.json();
+  return (await apiPost("/api/lsp/diagnostics", {
+    body: { path, workspace: workspacePath },
+    errorMessage: (f) => {
+      const detail = failureDetail(f);
+      return typeof detail === "string" && detail ? detail : "Diagnostics failed";
+    },
+  })) as {
+    errors: { line?: number; message?: string }[];
+  };
 }
 
 async function runReferences(
@@ -93,19 +83,17 @@ async function runReferences(
   symbol: string,
   workspacePath?: string,
 ) {
-  const baseURL = getBackendBaseURL();
-  const response = await fetch(`${baseURL}/api/lsp/references`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, symbol, workspace: workspacePath }),
-  });
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ detail: "References failed" }));
-    throw new Error(error.detail ?? "References failed");
-  }
-  return response.json();
+  return (await apiPost("/api/lsp/references", {
+    body: { path, symbol, workspace: workspacePath },
+    errorMessage: (f) => {
+      const detail = failureDetail(f);
+      return typeof detail === "string" && detail ? detail : "References failed";
+    },
+  })) as {
+    found?: boolean;
+    count: number;
+    references: { file: string; line: number; context: string }[];
+  };
 }
 
 async function runDefinition(
@@ -113,19 +101,18 @@ async function runDefinition(
   symbol: string,
   workspacePath?: string,
 ) {
-  const baseURL = getBackendBaseURL();
-  const response = await fetch(`${baseURL}/api/lsp/definition`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, symbol, workspace: workspacePath }),
-  });
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({ detail: "Definition failed" }));
-    throw new Error(error.detail ?? "Definition failed");
-  }
-  return response.json();
+  return (await apiPost("/api/lsp/definition", {
+    body: { path, symbol, workspace: workspacePath },
+    errorMessage: (f) => {
+      const detail = failureDetail(f);
+      return typeof detail === "string" && detail ? detail : "Definition failed";
+    },
+  })) as {
+    found?: boolean;
+    file: string;
+    line: number;
+    context?: string;
+  };
 }
 
 function extractSymbolAtSelection(

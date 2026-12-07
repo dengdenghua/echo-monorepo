@@ -10,6 +10,7 @@ import {
 import type { Message } from "@/core/api/types";
 
 vi.mock("@/core/auth/api", () => ({
+  authHeaders: () => ({}),
   jsonAuthHeaders: () => ({ "Content-Type": "application/json" }),
 }));
 vi.mock("@/core/config", () => ({

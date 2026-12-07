@@ -54,7 +54,27 @@ _JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
 _JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 _JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
+_JOB_OBJECT_BASIC_UI_RESTRICTIONS = 4
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+
+_JOB_OBJECT_UILIMIT_HANDLES = 0x00000001
+_JOB_OBJECT_UILIMIT_READCLIPBOARD = 0x00000002
+_JOB_OBJECT_UILIMIT_WRITECLIPBOARD = 0x00000004
+_JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS = 0x00000008
+_JOB_OBJECT_UILIMIT_DISPLAYSETTINGS = 0x00000010
+_JOB_OBJECT_UILIMIT_GLOBALATOMS = 0x00000020
+_JOB_OBJECT_UILIMIT_DESKTOP = 0x00000040
+_JOB_OBJECT_UILIMIT_EXITWINDOWS = 0x00000080
+_DEFAULT_UI_RESTRICTIONS = (
+    _JOB_OBJECT_UILIMIT_HANDLES
+    | _JOB_OBJECT_UILIMIT_READCLIPBOARD
+    | _JOB_OBJECT_UILIMIT_WRITECLIPBOARD
+    | _JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
+    | _JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
+    | _JOB_OBJECT_UILIMIT_GLOBALATOMS
+    | _JOB_OBJECT_UILIMIT_DESKTOP
+    | _JOB_OBJECT_UILIMIT_EXITWINDOWS
+)
 
 _PROCESS_TERMINATE = 0x0001
 _PROCESS_SET_QUOTA = 0x0100
@@ -80,6 +100,7 @@ class JobLimits:
     process_memory_bytes: int | None = None
     job_memory_bytes: int | None = None
     active_processes: int | None = None
+    restrict_ui: bool = False
 
     def limit_flags(self) -> int:
         flags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE if self.kill_on_close else 0
@@ -125,6 +146,10 @@ class _IoCounters(ctypes.Structure):
             "OtherTransferCount",
         )
     ]
+
+
+class _BasicUiRestrictions(ctypes.Structure):
+    _fields_ = [("UIRestrictionsClass", ctypes.c_uint32)]
 
 
 class _ExtendedLimitInformation(ctypes.Structure):
@@ -215,6 +240,8 @@ def _create_job(limits: JobLimits) -> tuple[int | None, JobLimits]:
         _logger.warning("CreateJobObjectW failed (winerror %d); job disabled", _last_error())
         return None, limits
     if _set_limits(handle, limits):
+        if limits.restrict_ui:
+            _set_ui_restrictions(handle)
         return int(handle), limits
     reduced = JobLimits(kill_on_close=limits.kill_on_close)
     if reduced != limits and _set_limits(handle, reduced):
@@ -222,6 +249,19 @@ def _create_job(limits: JobLimits) -> tuple[int | None, JobLimits]:
         return int(handle), reduced
     k32.CloseHandle(handle)
     return None, limits
+
+
+def _set_ui_restrictions(handle: int) -> bool:
+    ui_limits = _BasicUiRestrictions(UIRestrictionsClass=_DEFAULT_UI_RESTRICTIONS)
+    ok = _kernel32().SetInformationJobObject(
+        handle,
+        _JOB_OBJECT_BASIC_UI_RESTRICTIONS,
+        ctypes.byref(ui_limits),
+        ctypes.sizeof(ui_limits),
+    )
+    if not ok:
+        _logger.debug("SetInformationJobObject UI restrictions skipped (winerror %d)", _last_error())
+    return bool(ok)
 
 
 def _set_limits(handle: int, limits: JobLimits) -> bool:

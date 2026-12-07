@@ -20,7 +20,8 @@ function createProjector(now=Date.now()){
  let scope="",seen=new Map(),notice=null,started=now;
  return {reset(){scope="";seen.clear();notice=null;started=Date.now();},
  update(snapshot,at=Date.now(),eco=null){
-  if(!snapshot?.connected){notice=null;return {status:snapshot?.signedOut?"signed_out":"offline",mood:"offline",label:LABELS[snapshot?.signedOut?"signed_out":"offline"],title:"",threadId:"",activeCount:0,agentName:"",executionEngine:"",meta:"",continuityApprovalCount:0,continuityRoute:""};}
+  const assistantName=bounded(snapshot?.assistantName,48)||"Echo";
+  if(!snapshot?.connected){notice=null;return {status:snapshot?.signedOut?"signed_out":"offline",mood:"offline",assistantName,label:LABELS[snapshot?.signedOut?"signed_out":"offline"],title:"",threadId:"",activeCount:0,agentName:"",executionEngine:"",meta:"",continuityApprovalCount:0,continuityRoute:""};}
   if(scope!==snapshot.scope){scope=snapshot.scope;seen.clear();notice=null;started=at;}
   const ecosystem=eco||snapshot?.ecosystem||null;
   const durable=(snapshot.items||[]).slice(0,500), covered=new Set(durable.flatMap(i=>{const t=i.task_run||i;return [t.task_id,t.turn_id]}));
@@ -45,7 +46,7 @@ function createProjector(now=Date.now()){
    const approvalRoute=bounded(first.route||"",160);
    return {status:"waiting_approval",phase:undefined,mood:"waiting",attention:true,label:"跨设备待确认",title:approvalDetail,detail:approvalDetail,threadId:"",taskId:"",eventKey:selected?[selected.id,selected.status,selected.outcomeAt].join("|"):"",activeCount:Math.max(live.length,continuityApprovalCount),continuityApprovalCount,continuityRoute:approvalRoute,agentName:activeAgent,executionEngine:activeEngine,meta};
   }
-  return {status:baseStatus,phase,mood:baseStatus==="running"&&phase==="thinking"?"thinking":mood(baseStatus),label:baseStatus==="running"&&phase==="thinking"?"正在思考":LABELS[baseStatus]||LABELS.unknown,title:selected?.title||"",threadId:selected?.threadId||"",taskId:selected?.id||"",eventKey:selected?[selected.id,selected.status,selected.outcomeAt].join("|"):"",activeCount:live.length,continuityApprovalCount,continuityRoute:"",agentName:activeAgent,executionEngine:activeEngine,meta};
+  return {status:baseStatus,phase,assistantName,mood:baseStatus==="running"&&phase==="thinking"?"thinking":mood(baseStatus),label:baseStatus==="running"&&phase==="thinking"?"正在思考":LABELS[baseStatus]||LABELS.unknown,title:selected?.title||"",threadId:selected?.threadId||"",taskId:selected?.id||"",eventKey:selected?[selected.id,selected.status,selected.outcomeAt].join("|"):"",activeCount:live.length,continuityApprovalCount,continuityRoute:"",agentName:activeAgent,executionEngine:activeEngine,meta};
  }};
 }
 function clampBounds(bounds,area){return {x:Math.round(Math.max(area.x,Math.min(bounds.x,area.x+Math.max(0,area.width-bounds.width)))),y:Math.round(Math.max(area.y,Math.min(bounds.y,area.y+Math.max(0,area.height-bounds.height)))),width:bounds.width,height:bounds.height};}

@@ -1,0 +1,617 @@
+.macos-desktop-root {
+  --mac-menu-height: 25px;
+  --mac-blue: #0a84ff;
+  --mac-text: rgba(20, 20, 22, 0.94);
+  --mac-panel: rgba(241, 242, 246, 0.78);
+  --mac-panel-border: rgba(255, 255, 255, 0.48);
+  --mac-panel-shadow:
+    0 22px 60px rgba(9, 13, 31, 0.26), 0 2px 10px rgba(9, 13, 31, 0.12);
+  font-family: Inter, ui-sans-serif, system-ui, "Segoe UI", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.macos-desktop-root input,
+.macos-desktop-root iframe {
+  user-select: auto;
+}
+
+/* Every wallpaper is an ECHO raster (scripts/generate-echo-wallpaper.mjs)
+   drawn by .desktop-wallpaper-art; the ground shows only while it loads. */
+.macos-desktop-root .desktop-wallpaper {
+  overflow: hidden;
+  background-color: var(--echo-ground);
+  background-image: none;
+}
+
+.macos-desktop-root .desktop-wallpaper::before,
+.macos-desktop-root .desktop-wallpaper::after {
+  display: none !important;
+  content: none !important;
+}
+
+.desktop-wallpaper-art {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 1 !important;
+  pointer-events: none;
+  filter: none !important;
+  mix-blend-mode: normal !important;
+  transform: none !important;
+}
+
+/* Fold layers are disabled to keep the wallpaper crisp and unfiltered. */
+.desktop-wallpaper-fold {
+  display: none !important;
+}
+
+/* Echo 原创默认壁纸（scripts/generate-echo-wallpaper.mjs 生成）。
+   3840 宽的候选覆盖高 DPI 屏，其余屏幕加载 2560 宽版本。 */
+.mac-wallpaper-orbit .desktop-wallpaper {
+  background-color: #0a0b0e;
+  /* Preserve the source colours; surfaces must not wash out the wallpaper. */
+  filter: none;
+  background-image: url("/echo/wallpaper-echo-2560.webp");
+  background-position: center;
+  background-size: cover;
+  animation: none;
+}
+
+@media (min-resolution: 1.5dppx) {
+  .mac-wallpaper-orbit .desktop-wallpaper {
+    background-image: url("/echo/wallpaper-echo-3840.webp");
+  }
+}
+
+/* 雪白桌面底色预先铺设晴空雾底，切回浅色壁纸淡入时不再透黑。 */
+.macos-desktop-root.theme-white .desktop-wallpaper {
+  background-color: #cde3f5;
+}
+
+/* 雪白桌面使用同一构图的雪白版本（同一生成器的 snow 色调）。 */
+.macos-desktop-root.theme-white.mac-wallpaper-orbit .desktop-wallpaper {
+  background-color: #eef0f3;
+  background-image: url("/echo/wallpaper-echo-snow-2560.webp");
+}
+
+@media (min-resolution: 1.5dppx) {
+  .macos-desktop-root.theme-white.mac-wallpaper-orbit .desktop-wallpaper {
+    background-image: url("/echo/wallpaper-echo-snow-3840.webp");
+  }
+}
+
+.mac-wallpaper-orbit .desktop-wallpaper::before,
+.mac-wallpaper-orbit .desktop-wallpaper::after {
+  display: none !important;
+  content: none !important;
+}
+
+.mac-wallpaper-orbit .desktop-wallpaper-art {
+  opacity: 1 !important;
+  filter: none !important;
+  mix-blend-mode: normal !important;
+  animation: none;
+}
+
+.mac-wallpaper-orbit .desktop-wallpaper-fold {
+  display: none !important;
+}
+
+/* The Orbit scene already supplies a detailed source for the compositor. */
+.mac-wallpaper-orbit .mac-surface-lens {
+  display: none;
+}
+
+.macos-desktop-root.theme-dark .mac-app-icon-liquid-backdrop > img {
+  opacity: 0 !important;
+  display: none !important;
+}
+
+/* Menu bar - Base styling */
+.mac-menu-bar,
+/* Side sheets (the workbench's navigation drawer at phone width) portal to
+   <body>, outside the desktop root, and span the whole viewport height. The
+   menu bar (z-index 100) covered their title and close button, and the Dock
+   (z-index 90) their footer, where 设置 sits. On the desktop they fit between
+   the two; raising them above the Dock instead would bury the menus and
+   confirmations they open (z-index 50). */
+body:has(.macos-desktop-root .mac-menu-bar)
+  [data-slot="sheet-content"]:is([data-side="left"], [data-side="right"]) {
+  top: 25px;
+  bottom: 80px;
+  height: auto;
+}
+@media (max-width: 640px) {
+  body:has(.macos-desktop-root .mac-menu-bar)
+    [data-slot="sheet-content"]:is([data-side="left"], [data-side="right"]) {
+    bottom: 61px;
+  }
+}
+
+.macos-desktop-root .mac-menu-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 100;
+  display: flex;
+  height: var(--mac-menu-height);
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 10px;
+  font-size: 13px;
+  line-height: 1;
+  transition:
+    background-color 240ms ease,
+    border-color 240ms ease,
+    color 240ms ease;
+}
+
+.macos-desktop-root .mac-menu-bar[data-liquid-surface]::before,
+.macos-desktop-root .mac-menu-bar[data-liquid-surface]::after {
+  display: none !important;
+}
+
+.mac-menu-bar .mac-menu-logo,
+.mac-menu-bar .mac-menu-button,
+.mac-menu-bar .mac-status-icon,
+.mac-menu-bar .mac-clock {
+  color: inherit;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.mac-menu-left,
+.mac-menu-center,
+.mac-menu-right {
+  display: flex;
+  height: 100%;
+  align-items: center;
+}
+
+.mac-menu-left {
+  flex-shrink: 0;
+  gap: 1px;
+}
+.mac-menu-center {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  justify-content: center;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+.mac-menu-right {
+  flex-shrink: 0;
+  gap: 3px;
+}
+
+.mac-menu-logo,
+.mac-menu-button,
+.mac-status-icon,
+.mac-clock {
+  display: grid;
+  height: 22px;
+  place-items: center;
+  border-radius: 5px;
+  color: inherit;
+  transition: background 80ms ease;
+}
+
+.mac-menu-logo {
+  width: 30px;
+}
+.mac-menu-button {
+  padding: 0 8px;
+}
+.mac-status-icon {
+  width: 25px;
+}
+.mac-clock {
+  display: flex;
+  gap: 6px;
+  padding: 0 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-menu-logo:hover,
+.mac-menu-logo.is-active,
+.mac-menu-button:hover,
+.mac-menu-button.is-active,
+.mac-status-icon:hover,
+.mac-status-icon.is-active,
+.mac-clock:hover,
+.mac-clock.is-active {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.mac-menu-dropdown {
+  position: absolute;
+  top: 23px;
+  left: 0;
+  z-index: 140;
+  width: 252px;
+  padding: 5px;
+  overflow: hidden;
+  color: #202024;
+  background: rgba(238, 239, 244, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 9px;
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.28),
+    0 1px 5px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+}
+
+.mac-menu-dropdown.right-0 {
+  left: auto;
+  right: 0;
+}
+
+.mac-menu-item {
+  display: flex;
+  width: 100%;
+  height: 23px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 13px;
+}
+
+.mac-menu-item:hover:not(:disabled) {
+  color: white;
+  background: var(--mac-blue);
+}
+.mac-menu-item:disabled {
+  opacity: 0.42;
+}
+.mac-menu-shortcut {
+  margin-left: 16px;
+  opacity: 0.7;
+}
+.mac-menu-separator {
+  height: 1px;
+  margin: 4px 7px;
+  background: rgba(0, 0, 0, 0.13);
+}
+
+.mac-desktop-context-menu {
+  position: fixed;
+  z-index: 115;
+  width: 222px;
+  padding: 5px;
+  color: #202024;
+  background: rgba(238, 239, 244, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  border-radius: 9px;
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.28),
+    0 1px 5px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+}
+.mac-desktop-context-menu button {
+  display: flex;
+  width: 100%;
+  height: 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 12px;
+}
+.mac-desktop-context-menu button:hover {
+  color: white;
+  background: var(--mac-blue);
+}
+.mac-desktop-context-menu button span {
+  margin-left: 12px;
+  opacity: 0.68;
+}
+.mac-desktop-context-menu > div {
+  height: 1px;
+  margin: 4px 7px;
+  background: rgba(0, 0, 0, 0.13);
+}
+
+/* App icons */
+.mac-app-icon {
+  position: relative;
+  display: grid;
+  width: 64px;
+  height: 64px;
+  flex: 0 0 auto;
+  place-items: center;
+  overflow: hidden;
+  color: white;
+  background: var(--mac-app-gradient);
+  border: 1px solid rgba(255, 255, 255, 0.44);
+  border-radius: 15px;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.45),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.14),
+    0 5px 12px rgba(5, 8, 26, 0.28);
+}
+
+.mac-app-icon-gloss {
+  position: absolute;
+  inset: 0 0 47%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.33),
+    rgba(255, 255, 255, 0.02)
+  );
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.mac-app-icon-specular {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      132deg,
+      transparent 18%,
+      rgba(255, 255, 255, 0.16) 42%,
+      rgba(255, 255, 255, 0.04) 50%,
+      transparent 68%
+    ),
+    radial-gradient(
+      70% 44% at 18% 4%,
+      rgba(255, 255, 255, 0.22),
+      transparent 72%
+    );
+  border-radius: inherit;
+  mix-blend-mode: screen;
+  opacity: 0.44;
+}
+
+.mac-app-icon::after {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  content: "";
+  pointer-events: none;
+  background:
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.2),
+      transparent 28%,
+      transparent 68%,
+      rgba(5, 10, 30, 0.13)
+    ),
+    linear-gradient(180deg, transparent 62%, rgba(0, 0, 0, 0.08));
+  border-radius: inherit;
+  opacity: 0.78;
+}
+
+.mac-app-icon-glyph {
+  position: relative;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+}
+.mac-app-icon-image {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+}
+
+.mac-app-icon-art {
+  position: relative;
+  z-index: 1;
+  width: 70%;
+  height: 70%;
+  overflow: visible;
+}
+
+.mac-shell-icon-art {
+  filter: drop-shadow(0 1.5px 2px rgba(2, 8, 24, 0.24));
+}
+
+.mac-desktop-icons {
+  position: absolute;
+  top: 42px;
+  right: 16px;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: 86px;
+  gap: 10px;
+}
+
+.mac-desktop-icon {
+  display: flex;
+  min-height: 91px;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 3px;
+  border-radius: 6px;
+  outline: none;
+}
+
+.mac-desktop-icon:focus .mac-desktop-icon-label,
+.mac-desktop-icon:active .mac-desktop-icon-label {
+  background: rgba(24, 105, 214, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+
+.mac-desktop-icon .mac-app-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+}
+.mac-desktop-icon .mac-app-icon-glyph {
+  width: 31px;
+  height: 31px;
+}
+.mac-desktop-icon-label {
+  max-width: 82px;
+  padding: 1px 4px 2px;
+  overflow: hidden;
+  color: white;
+  border-radius: 3px;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.85),
+    0 0 1px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Desktop widgets */
+.mac-widget-stack {
+  position: absolute;
+  top: 45px;
+  left: 18px;
+  z-index: 4;
+  display: flex;
+  width: 178px;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mac-calendar-widget,
+.mac-agent-widget {
+  color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 13px 34px rgba(5, 8, 28, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+}
+
+.mac-calendar-widget {
+  display: flex;
+  height: 148px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(
+    155deg,
+    rgba(19, 20, 28, 0.38),
+    rgba(58, 35, 91, 0.28)
+  );
+  border-radius: 24px;
+}
+
+.mac-widget-eyebrow {
+  color: #ff6961;
+  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 700;
+}
+.mac-widget-date {
+  margin-top: -4px;
+  font-size: 64px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -4px;
+}
+.mac-widget-caption {
+  margin-top: 5px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+}
+
+.mac-agent-widget {
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  background: rgba(19, 20, 29, 0.37);
+  border-radius: 20px;
+  transition:
+    transform 140ms ease,
+    background 140ms ease;
+}
+.mac-agent-widget:hover {
+  background: rgba(30, 31, 43, 0.5);
+  transform: translateY(-1px);
+}
+.mac-agent-widget strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.mac-agent-widget > svg {
+  width: 14px;
+  height: 14px;
+}
+.mac-agent-widget small {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.65);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.mac-agent-orb {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  place-items: center;
+  color: white;
+  background: linear-gradient(145deg, #916cff, #2d58db);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.35),
+    0 4px 9px rgba(13, 19, 60, 0.3);
+}
+.mac-agent-widget.is-checking .mac-agent-orb {
+  opacity: 0.78;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.35),
+    0 4px 9px rgba(13, 19, 60, 0.3),
+    0 0 0 3px rgba(111, 124, 255, 0.12);
+}
+.mac-agent-widget.is-restart-required .mac-agent-orb {
+  background: linear-gradient(145deg, #ffb54c, #d76b24);
+}
+.mac-agent-widget.is-unavailable .mac-agent-orb {
+  color: rgba(255, 255, 255, 0.78);
+  background: linear-gradient(145deg, #737987, #3f4654);
+}
+/* Shared overlays */
+.mac-overlay {
+  position: absolute;
+  inset: var(--mac-menu-height) 0 0;
+  z-index: 85;
+}
+.mac-dialog-overlay {
+  display: grid;
+  place-items: center;
+  /* Centre dialogs in the space above the Dock (it sits over this layer);
+     at 1280x720 About ran its settings button under the Dock. */
+  padding: 12px 12px 96px;
+  background: color-mix(in srgb, var(--echo-scrim) 10%, transparent);
+}
+.mac-spotlight-overlay {
+  display: flex;
+  justify-content: center;
+  background: color-mix(in srgb, var(--echo-scrim) 8%, transparent);
+}
+

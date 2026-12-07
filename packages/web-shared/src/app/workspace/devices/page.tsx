@@ -1,5 +1,7 @@
 import { DeviceTaskSection } from "@/components/device-interconnect/device-task-panel";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { I18nContext } from "@/core/i18n/context";
+import { desktopCopy } from "@/core/workspace/desktop-navigation";
 import {
   useDeviceDirectory,
   refreshDeviceDirectory,
@@ -70,6 +72,7 @@ function deviceName(device: LinkedDevice) {
 }
 
 export default function DevicesPage() {
+  const locale = useContext(I18nContext)?.locale ?? "zh-CN";
   const [params, setParams] = useSearchParams();
   const selected = params.get("device") || "";
   const directory = useDeviceDirectory();
@@ -102,7 +105,7 @@ export default function DevicesPage() {
     <div className="flex h-full min-h-0 flex-col overflow-auto bg-background p-4 pt-[calc(1rem+var(--window-titlebar-reserve,0px))] sm:p-6 sm:pt-[calc(1.5rem+var(--window-titlebar-reserve,0px))]">
       <header className="mb-5 flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">设备互联</h1>
+          <h1 className="text-xl font-semibold">{desktopCopy(locale).devices}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             在电脑上操作手机，拖入文件即可发送。
           </p>

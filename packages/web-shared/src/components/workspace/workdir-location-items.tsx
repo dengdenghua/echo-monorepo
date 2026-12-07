@@ -30,6 +30,7 @@ export function WorkdirLocationItems({
   onSelectPersonalSpace,
   onChooseFolder,
   onPickFolder,
+  onBrowseFolders,
 }: {
   isWorkDirLocked: boolean;
   lockedHint: string;
@@ -43,8 +44,9 @@ export function WorkdirLocationItems({
   onSelectPersonalSpace: () => void;
   onChooseFolder: (dir: string) => void;
   onPickFolder: () => void;
+  onBrowseFolders?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <>
       {isWorkDirLocked ? <LocationNote>{lockedHint}</LocationNote> : null}
@@ -88,6 +90,14 @@ export function WorkdirLocationItems({
       >
         {isWorkDirLocked ? lockedOpenFolderLabel : t.workLocation.openFolder}
       </LocationAction>
+      {onBrowseFolders ? (
+        <LocationAction
+          icon={<FolderIcon className="size-3.5" />}
+          onSelect={onBrowseFolders}
+        >
+          {locale.startsWith("zh") ? "浏览本机目录…" : "Browse folders…"}
+        </LocationAction>
+      ) : null}
     </>
   );
 }

@@ -1,6 +1,5 @@
 import {
   AlertTriangleIcon,
-  ChevronRightIcon,
   RefreshCwIcon,
   SquareTerminalIcon,
   UserRoundIcon,
@@ -10,10 +9,22 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { swallow } from "@/core/utils/log";
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiFetch,
+  apiGet,
+  EchoAPIError,
+  failureDetail,
+} from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { modelSourceCopy } from "@/core/i18n/locales/model-sources";
 import { modelSettingsPageCopy } from "@/core/i18n/locales/model-settings";
@@ -25,15 +36,19 @@ import {
 import { useLocalSettings } from "@/core/settings/hooks";
 import { useModels } from "@/core/models/hooks";
 import { useModelSetupRequests } from "@/core/models/setup";
-import { DefaultModelControl } from "./model-settings/default-model-control";
+import { useOptionalAuth } from "@/providers/AuthProvider";
+import {
+  DefaultModelControl,
+  modelEngineDisplayName,
+  resolveDefaultModelEngine,
+} from "./model-settings/default-model-control";
 import { ModelCookbook } from "@/components/workspace/model-cookbook";
 import { CoderEngineSettings } from "@/components/workspace/coder-engine-settings";
 import { OpenCodeConnections } from "./opencode-connections";
 import { CodeBuddyConnection } from "./codebuddy-connection";
-import { ModelSharingSettings } from "./model-sharing-settings";
+import { AntigravityConnection } from "./antigravity-connection";
+import { DshConnection } from "./dsh-connection";
 
-import { MixSettingsSection } from "./mix-settings-section";
-import { SettingsSection } from "./settings-section";
 import { AddModelForm } from "./model-settings/add-model-form";
 import { AdvancedDisclosure } from "./model-settings/advanced-disclosure";
 import type {
@@ -41,12 +56,12 @@ import type {
   CompatDiagnosticState,
   CompatProfileCatalogState,
 } from "./model-settings/compat-diagnostics";
+import { ConnectedServicesList } from "./model-settings/connected-services-list";
 import {
   customModelEntryId,
   customModelMatchesSelection,
   customModelPreferredSelection,
   customModelReferences,
-  LOCAL_MODEL_SCAN_EVENT,
   type ModelConfig,
 } from "./model-settings/custom-models";
 import { DeleteModelDialog } from "./model-settings/delete-model-dialog";
@@ -59,20 +74,53 @@ import { EditModelForm } from "./model-settings/edit-model-form";
 import { LocalModelsSection } from "./model-settings/local-models-section";
 import { LocalVisionSection } from "./model-settings/local-vision-section";
 import { ModelSettingsOverview } from "./model-settings/overview";
+import { useAccountSourceStatuses } from "./model-settings/use-account-source-statuses";
 import { useCustomModelAgentCapabilities } from "./model-settings/use-custom-model-agent-capabilities";
-import { CodeBuddyIcon } from "@/components/workspace/execution-engine-picker";
+import {
+  AntigravityIcon,
+  CodeBuddyIcon,
+  DshIcon,
+} from "@/components/workspace/execution-engine-picker";
 
 export {
   customModelMatchesSelection,
   customModelPreferredSelection,
 } from "./model-settings/custom-models";
 
+type ModelSettingsTab = "models" | "sources";
+
+function AccountStatusBadge({
+  label,
+  tone,
+}: {
+  label: string;
+  tone: "success" | "muted" | "loading";
+}) {
+  if (tone === "loading") return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium",
+        tone === "success"
+          ? "bg-success/10 text-success dark:bg-success/20"
+          : "border border-border bg-muted/40 text-muted-foreground",
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 // ── Main page ──────────────────────────────────────────────────
 export default function ModelSettingsPage() {
   const { t, locale } = useI18n();
   const pageCopy = modelSettingsPageCopy(locale);
+  const auth = useOptionalAuth();
+  const principal = auth?.user?.actor_id || auth?.user?.user_id || "local";
   const queryClient = useQueryClient();
   const { models: availableModels } = useModels();
+  const [activeTab, setActiveTab] = useState<ModelSettingsTab>("models");
+  const accountStatuses = useAccountSourceStatuses(activeTab === "sources");
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [compatDiagnostics, setCompatDiagnostics] =
     useState<CompatDiagnosticState>({
@@ -87,12 +135,12 @@ export default function ModelSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [modelsLoadError, setModelsLoadError] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
-  const [showLocalModels, setShowLocalModels] = useState(false);
   const [codexOpen, setCodexOpen] = useState(false);
   const [openCodeOpen, setOpenCodeOpen] = useState(false);
   const [codebuddyOpen, setCodebuddyOpen] = useState(false);
-  const [codexAccountSetupRequest, setCodexAccountSetupRequest] = useState(0);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [antigravityOpen, setAntigravityOpen] = useState(false);
+  const [dshOpen, setDshOpen] = useState(false);
+  const [compatDialogOpen, setCompatDialogOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<string | null>(null);
   const [modelToDelete, setModelToDelete] = useState<string | null>(null);
 
@@ -111,20 +159,15 @@ export default function ModelSettingsPage() {
       byId: prev.byId,
     }));
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models/compat-diagnostics`,
+      const data = (await apiGet(
+        "/api/config/custom-models/compat-diagnostics",
         {
-          headers: authHeaders(),
+          errorMessage: (f) =>
+            `Failed to fetch compatibility diagnostics: ${f.status}`,
         },
-      );
-      if (!res.ok) {
-        throw new Error(
-          `Failed to fetch compatibility diagnostics: ${res.status}`,
-        );
-      }
-      const data = await res.json();
+      )) as { diagnostics?: CompatDiagnostic[] };
       const diagnostics = Array.isArray(data?.diagnostics)
-        ? (data.diagnostics as CompatDiagnostic[])
+        ? data.diagnostics
         : [];
       const byId: Record<string, CompatDiagnostic> = {};
       for (const row of diagnostics) {
@@ -152,19 +195,10 @@ export default function ModelSettingsPage() {
       items: prev.items,
     }));
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/openai-compat-profiles`,
-        {
-          headers: authHeaders(),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Failed to fetch profile catalog: ${res.status}`);
-      }
-      const data = await res.json();
-      const items = Array.isArray(data?.diagnostics)
-        ? (data.diagnostics as CompatDiagnostic[])
-        : [];
+      const data = (await apiGet("/api/config/openai-compat-profiles", {
+        errorMessage: (f) => `Failed to fetch profile catalog: ${f.status}`,
+      })) as { diagnostics?: CompatDiagnostic[] };
+      const items = Array.isArray(data?.diagnostics) ? data.diagnostics : [];
       setCompatProfileCatalog({ status: "ready", items });
     } catch (error) {
       swallow(error);
@@ -181,16 +215,9 @@ export default function ModelSettingsPage() {
 
   const fetchModels = useCallback(async () => {
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models`,
-        {
-          headers: authHeaders(),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Failed to fetch models: ${res.status}`);
-      }
-      const data = await res.json();
+      const data = (await apiGet("/api/config/custom-models", {
+        errorMessage: (f) => `Failed to fetch models: ${f.status}`,
+      })) as { models?: ModelConfig[] };
       const list = data.models || [];
       setModels(list);
       setModelsLoadError(false);
@@ -209,14 +236,10 @@ export default function ModelSettingsPage() {
   const checkGateway = useCallback(async () => {
     setGatewayStatus("checking");
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models`,
-        {
-          headers: authHeaders(),
-          signal: AbortSignal.timeout(5000),
-        },
-      );
-      setGatewayStatus(res.ok ? "connected" : "disconnected");
+      await apiFetch("get", "/api/config/custom-models", {
+        signal: AbortSignal.timeout(5000),
+      });
+      setGatewayStatus("connected");
     } catch (e) {
       swallow(e);
       setGatewayStatus("disconnected");
@@ -228,10 +251,15 @@ export default function ModelSettingsPage() {
   }, [fetchModels]);
 
   useEffect(() => {
-    if (!advancedOpen) return;
+    if (!compatDialogOpen) return;
     void fetchCompatDiagnostics();
     void fetchCompatProfileCatalog();
-  }, [advancedOpen, models, fetchCompatDiagnostics, fetchCompatProfileCatalog]);
+  }, [
+    compatDialogOpen,
+    models,
+    fetchCompatDiagnostics,
+    fetchCompatProfileCatalog,
+  ]);
 
   const handleSetDefault = async (name: string) => {
     try {
@@ -307,17 +335,15 @@ export default function ModelSettingsPage() {
   const doDeleteModel = async (modelId: string) => {
     setDeletingModel(true);
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models/${encodeURIComponent(modelId)}`,
-        {
-          method: "DELETE",
-          headers: authHeaders(),
+      await apiFetch("delete", "/api/config/custom-models/{model_id}", {
+        path: { model_id: modelId },
+        errorMessage: (f) => {
+          const detail = failureDetail(f);
+          return typeof detail === "string" && detail
+            ? detail
+            : `Delete failed: ${f.status}`;
         },
-      );
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || `Delete failed: ${res.status}`);
-      }
+      });
       const replacement = reconcileDeletedModel(modelId);
       if (replacement === null) {
         toast.success(t.settings.model.deleteSuccess);
@@ -353,17 +379,16 @@ export default function ModelSettingsPage() {
   const handleDiagnose = useCallback(async () => {
     const issues: string[] = [];
     try {
-      const res = await fetch(
-        `${getBackendBaseURL()}/api/config/custom-models`,
-        {
-          headers: authHeaders(),
-          signal: AbortSignal.timeout(5000),
-        },
-      );
-      if (!res.ok) issues.push(t.settings.model.gatewayReturned(res.status));
+      await apiFetch("get", "/api/config/custom-models", {
+        signal: AbortSignal.timeout(5000),
+      });
     } catch (e) {
       swallow(e);
-      issues.push(t.settings.model.cannotReachGateway);
+      if (e instanceof EchoAPIError) {
+        issues.push(t.settings.model.gatewayReturned(e.status));
+      } else {
+        issues.push(t.settings.model.cannotReachGateway);
+      }
     }
 
     if (issues.length === 0) {
@@ -394,27 +419,34 @@ export default function ModelSettingsPage() {
   }, []);
 
   const handleOverviewAddModel = useCallback(() => {
+    setActiveTab("models");
     setEditingModel(null);
-    setShowLocalModels(false);
     setShowAdd(true);
-    scrollToSection("model-settings-add");
-  }, [scrollToSection]);
+  }, []);
 
   const openOpenCodeSection = useCallback(() => {
-    // CodeBuddy / OpenCode / Codex live inside the advanced disclosure now, so
-    // the entry point has to open it before scrolling to the section.
-    setAdvancedOpen(true);
+    setActiveTab("sources");
     setOpenCodeOpen(true);
     scrollToSection("model-settings-opencode");
   }, [scrollToSection]);
-  useModelSetupRequests(handleOverviewAddModel, openOpenCodeSection);
 
-  const handleOverviewScanLocal = useCallback(() => {
-    setShowAdd(false);
-    setShowLocalModels(true);
-    scrollToSection("model-settings-local");
-    window.dispatchEvent(new Event(LOCAL_MODEL_SCAN_EVENT));
-  }, [scrollToSection]);
+  const openEngineAccountSection = useCallback(
+    (engine: "codex" | "codebuddy" | "antigravity" | "dsh") => {
+      setActiveTab("sources");
+      if (engine === "codex") setCodexOpen(true);
+      if (engine === "codebuddy") setCodebuddyOpen(true);
+      if (engine === "antigravity") setAntigravityOpen(true);
+      if (engine === "dsh") setDshOpen(true);
+      scrollToSection(`model-settings-${engine}`);
+    },
+    [scrollToSection],
+  );
+
+  useModelSetupRequests(
+    handleOverviewAddModel,
+    openOpenCodeSection,
+    openEngineAccountSection,
+  );
 
   // Implementation note.
   const [localSettings] = useLocalSettings();
@@ -452,281 +484,117 @@ export default function ModelSettingsPage() {
     0,
   );
 
+  const editingModelConfig = editingModel
+    ? models.find((model) => customModelEntryId(model) === editingModel)
+    : undefined;
+  const editingDialogLabel =
+    editingModelConfig?.display_name || editingModelConfig?.name || editingModel;
+  const activeEngine = resolveDefaultModelEngine(
+    principal,
+    availableModels,
+    defaultModelName || "auto",
+  );
+  const activeAccountEngine =
+    activeEngine !== "echo" ? modelEngineDisplayName(activeEngine) : null;
+  const gatewayLabel =
+    gatewayStatus === "connected"
+      ? pageCopy.gatewayConnected
+      : gatewayStatus === "checking"
+        ? pageCopy.gatewayChecking
+        : pageCopy.gatewayDisconnected;
+
   return (
-    <div className="min-w-0 max-w-full space-y-6 overflow-x-hidden">
-      <ModelSettingsOverview
-        copy={pageCopy}
-        modelPicker={
-          <DefaultModelControl models={availableModels} value={defaultModelName || "auto"}
-            label={pageCopy.currentDefault} onChange={(name) => void handleSetDefault(name)} />
-        }
-        customModelCount={models.length}
-        modelCount={configuredModelCount}
-        gatewayStatus={gatewayStatus}
-        onAddModel={handleOverviewAddModel}
-        onScanLocal={handleOverviewScanLocal}
-        onOpenZen={openOpenCodeSection}
-        onOpenCodeBuddy={() => {
-          setAdvancedOpen(true);
-          setCodebuddyOpen(true);
-          scrollToSection("model-settings-codebuddy");
-        }}
-        onOpenCodex={() => {
-          setAdvancedOpen(true);
-          setCodexAccountSetupRequest((request) => request + 1);
-          setCodexOpen(true);
-          scrollToSection("model-settings-codex");
-        }}
-      />
-
-      {/* ── Models Section ── */}
-      <SettingsSection
-        className="scroll-mt-6"
-        title={
-          <span id="model-settings-custom">{pageCopy.connectionsTitle}</span>
-        }
-        description={pageCopy.connectionsSubtitle}
-      >
-        {loading ? (
-          <div role="status" className="text-muted-foreground text-sm">
-            {t.common.loading}
+    <div className="min-w-0 max-w-full space-y-5 overflow-x-hidden">
+      {gatewayStatus === "disconnected" &&
+      !(activeTab === "models" && modelsLoadError) ? (
+        <div
+          role="alert"
+          className="flex flex-col items-start justify-between gap-3 rounded-lg border border-destructive/25 bg-destructive/[0.04] px-4 py-3 text-sm sm:flex-row sm:items-center"
+        >
+          <span className="flex items-center gap-2 text-destructive">
+            <AlertTriangleIcon className="size-4 shrink-0" />
+            {pageCopy.gatewayDisconnectedBanner}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleReconnect}>
+              <RefreshCwIcon className="mr-1.5 size-3.5" />
+              {t.settings.model.reconnect}
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleDiagnose}>
+              {t.settings.model.diagnose}
+            </Button>
           </div>
-        ) : (
-          <div className="flex w-full flex-col gap-3">
-            {modelsLoadError ? (
-              <div
-                role="alert"
-                className="flex flex-col items-start justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/[0.04] px-4 py-3 text-sm sm:flex-row sm:items-center"
-              >
-                <span className="flex items-center gap-2 text-destructive">
-                  <AlertTriangleIcon className="size-4 shrink-0" />
-                  {t.settings.model.loadFailed}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full sm:w-auto"
-                  onClick={handleRetryModels}
-                >
-                  <RefreshCwIcon className="mr-1.5 size-3.5" />
-                  {pageCopy.retryLoad}
-                </Button>
-              </div>
-            ) : null}
-            {/* Model list */}
-            {models.length > 0 || !modelsLoadError ? (
-              <ul className="divide-y divide-border rounded-lg border border-border">
-                {models.map((m) => {
-                  const modelId = customModelEntryId(m);
-                  const editRegionId = `model-settings-edit-${encodeURIComponent(modelId)}`;
-                  const list = Array.isArray(m.models) ? m.models : [];
-                  const displayName = m.display_name || m.name;
-                  const isDefault = customModelMatchesSelection(
-                    m,
-                    defaultModelName,
-                  );
-                  const modelSlots = (
-                    <ul className="mt-1.5 space-y-0.5 font-mono text-xs text-foreground/80">
-                      {list.map((id, idx) => (
-                        <li
-                          key={`${modelId}:${idx}:${id}`}
-                          className="flex min-w-0 items-center gap-2"
-                        >
-                          <span className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 font-sans text-xs font-medium text-muted-foreground">
-                            {idx === 0 && idx === list.length - 1
-                              ? t.settings.model.modelList
-                                  .pickerDefaultAndPerformance
-                              : idx === 0
-                                ? t.settings.model.modelList.pickerDefault
-                                : idx === list.length - 1
-                                  ? t.settings.model.modelList.performanceTier
-                                  : t.settings.model.modelList.fallback}
-                          </span>
-                          <code
-                            className={cn(
-                              "truncate rounded bg-muted/60 px-1.5 py-0.5",
-                              (displayName.includes("免费") ||
-                                /(?:^|[-_])free(?:$|[-_])/i.test(id)) &&
-                                "text-success",
-                            )}
-                          >
-                            {id}
-                          </code>
-                        </li>
-                      ))}
-                    </ul>
-                  );
-                  return (
-                    <li
-                      key={modelId}
-                      className={cn(
-                        "overflow-hidden",
-                        isDefault && "bg-success/50/[0.035]",
-                      )}
-                    >
-                      <div className="flex flex-col items-stretch justify-between gap-4 px-4 py-4 sm:flex-row sm:items-start sm:px-5">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <div className="truncate text-sm font-medium">
-                              {displayName}
-                            </div>
-                            <span
-                              className="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground dark:border-muted-foreground/40 dark:bg-muted-foreground/10 dark:text-muted-foreground"
-                              title={t.settings.model.modelList.hint}
-                            >
-                              {t.settings.model.modelCount(list.length)}
-                            </span>
-                          </div>
-                          {m.name !== displayName && (
-                            <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {m.name}
-                            </div>
-                          )}
-                          {list.length === 1 ? modelSlots : null}
-                          {list.length > 1 ? (
-                            <details className="group/models mt-1.5">
-                              <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
-                                查看 {list.length} 个模型
-                              </summary>
-                              {modelSlots}
-                            </details>
-                          ) : null}
-                        </div>
-                        <div className="flex shrink-0 flex-wrap items-center justify-start gap-x-3 gap-y-2 sm:max-w-64 sm:justify-end">
-                          {isDefault ? (
-                            <span className="inline-flex items-center rounded-lg bg-success/10 px-3 py-1 text-xs font-medium text-success dark:bg-success/20 dark:text-success">
-                              {t.settings.model.systemDefault}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="min-h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                              onClick={() =>
-                                handleSetDefault(
-                                  customModelPreferredSelection(m),
-                                )
-                              }
-                              aria-label={`${t.settings.model.setAsDefault}: ${displayName}`}
-                            >
-                              {t.settings.model.setAsDefault}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="min-h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            onClick={() => {
-                              setShowAdd(false);
-                              setEditingModel((current) =>
-                                current === modelId ? null : modelId,
-                              );
-                            }}
-                            aria-label={`${t.common.edit}: ${displayName}`}
-                            aria-expanded={editingModel === modelId}
-                            aria-controls={editRegionId}
-                          >
-                            {t.common.edit}
-                          </button>
-                          <button
-                            type="button"
-                            className="min-h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground shadow-sm transition-colors hover:border-destructive/30 hover:bg-destructive/5 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            onClick={() => handleDelete(modelId)}
-                            aria-label={`${t.common.delete}: ${displayName}`}
-                          >
-                            {t.common.delete}
-                          </button>
-                        </div>
-                      </div>
-                      {editingModel === modelId && (
-                        <div
-                          id={editRegionId}
-                          className="border-t border-border bg-muted/15 px-4 py-4 sm:px-5"
-                        >
-                          <EditModelForm
-                            key={modelId}
-                            modelName={modelId}
-                            onCancel={() => setEditingModel(null)}
-                            onSaved={() => {
-                              setEditingModel(null);
-                              void fetchModels();
-                            }}
-                          />
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-                {models.length === 0 && (
-                  <li className="px-5 py-8 text-center text-sm text-muted-foreground">
-                    {t.settings.model.emptyCustomModels}
-                  </li>
-                )}
-              </ul>
-            ) : null}
-
-            {/* Add form */}
-            {showAdd && (
-              <div id="model-settings-add" className="mt-4 scroll-mt-6">
-                <AddModelForm
-                  onCancel={() => setShowAdd(false)}
-                  onSaved={() => {
-                    setShowAdd(false);
-                    void fetchModels();
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </SettingsSection>
-
-      {/* ── Local-model one-click import ──
-          Sits between the custom-models list and the gateway config
-          because it's the lowest-friction path *into* the
-          custom-models list — a successful import re-runs
-          ``fetchModels`` via ``onImported`` so the new row appears
-          in the section above without a manual refresh. */}
-      <div
-        id="model-settings-local"
-        className="scroll-mt-6"
-        hidden={!showLocalModels}
-      >
-        <div className="mb-2 flex justify-end">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowLocalModels(false)}
-          >
-            {t.common.close}
-          </Button>
         </div>
-        <LocalModelsSection onImported={fetchModels} />
-      </div>
+      ) : null}
 
-      <details
-        className="group rounded-lg border border-border bg-card/40 px-4 py-3"
-        open={advancedOpen}
-        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => {
+          if (next === "models" || next === "sources") {
+            setActiveTab(next);
+          }
+        }}
       >
-        <summary className="cursor-pointer list-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-sm font-semibold">
-                {pageCopy.advancedTitle}
-              </div>
-              <div className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                {pageCopy.advancedSubtitle}
-              </div>
-            </div>
-            <ChevronRightIcon className="mt-2 size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-          </div>
-        </summary>
-        <div className="mt-5 space-y-3">
-          {/* Account sign-ins and sharing used to sit at the top level: the page
-              read as seven stacked cards before the list of connections even
-              started.  They are setup-once surfaces, so they live here now.
-              The three account providers share one card with dividers — as
-              three separate bordered boxes they looked like three unrelated
-              features. */}
+        <div className="border-b border-border/60">
+          <TabsList
+            variant="line"
+            className="mb-0 w-fit justify-start gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <TabsTrigger value="models" className="h-9 px-3 text-ui">
+              {pageCopy.tabModels}
+            </TabsTrigger>
+            <TabsTrigger value="sources" className="h-9 px-3 text-ui">
+              {pageCopy.tabSources}
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="models" className="mt-5 space-y-6">
+          <ModelSettingsOverview
+            copy={pageCopy}
+            modelPicker={
+              <DefaultModelControl
+                models={availableModels}
+                value={defaultModelName || "auto"}
+                label={pageCopy.currentDefault}
+                onChange={(name) => void handleSetDefault(name)}
+              />
+            }
+            customModelCount={models.length}
+            modelCount={configuredModelCount}
+            activeAccountEngine={activeAccountEngine}
+            gatewayStatus={gatewayStatus}
+            onAddModel={handleOverviewAddModel}
+            onOpenEngine={(engine) =>
+              engine === "opencode"
+                ? openOpenCodeSection()
+                : openEngineAccountSection(engine)
+            }
+            onOpenEchoMedia={() => {
+              window.dispatchEvent(new Event("echo:close-settings"));
+              window.location.hash = "#/workspace/agents?tab=plugins&plugin=echo_media";
+            }}
+          />
+
+          <ConnectedServicesList
+            copy={pageCopy}
+            models={models}
+            loading={loading}
+            modelsLoadError={modelsLoadError}
+            defaultModelName={defaultModelName || ""}
+            onRetry={handleRetryModels}
+            onSetDefault={(name) => void handleSetDefault(name)}
+            onEdit={(modelId) => {
+              setShowAdd(false);
+              setEditingModel(modelId);
+            }}
+            onDelete={handleDelete}
+            onAddModel={handleOverviewAddModel}
+            onOpenSources={() => setActiveTab("sources")}
+          />
+        </TabsContent>
+
+        <TabsContent value="sources" className="mt-5 space-y-6">
           <div className="rounded-lg border border-border bg-background/55">
             <div className="border-b border-border px-4 py-3">
               <div className="text-sm font-semibold text-foreground">
@@ -740,6 +608,24 @@ export default function ModelSettingsPage() {
                 id="model-settings-codebuddy"
                 title="CodeBuddy"
                 description={modelSourceCopy(locale).codebuddySettingsDescription}
+                badge={
+                  <AccountStatusBadge
+                    label={
+                      accountStatuses.codebuddy === "verified"
+                        ? pageCopy.statusVerified
+                        : accountStatuses.codebuddy === "ready"
+                          ? pageCopy.statusReady
+                          : pageCopy.statusNotInstalled
+                    }
+                    tone={
+                      accountStatuses.codebuddy === "loading"
+                        ? "loading"
+                        : accountStatuses.codebuddy === "not_installed"
+                          ? "muted"
+                          : "success"
+                    }
+                  />
+                }
                 open={codebuddyOpen}
                 onOpenChange={setCodebuddyOpen}
               >
@@ -748,10 +634,88 @@ export default function ModelSettingsPage() {
 
               <AdvancedDisclosure
                 variant="row"
+                icon={<AntigravityIcon className="size-4" />}
+                id="model-settings-antigravity"
+                title="Antigravity CLI (agy)"
+                description={
+                  modelSourceCopy(locale).antigravitySettingsDescription
+                }
+                badge={
+                  <AccountStatusBadge
+                    label={
+                      accountStatuses.antigravity === "verified"
+                        ? pageCopy.statusVerified
+                        : accountStatuses.antigravity === "ready"
+                          ? pageCopy.statusReady
+                          : pageCopy.statusNotInstalled
+                    }
+                    tone={
+                      accountStatuses.antigravity === "loading"
+                        ? "loading"
+                        : accountStatuses.antigravity === "not_installed"
+                          ? "muted"
+                          : "success"
+                    }
+                  />
+                }
+                open={antigravityOpen}
+                onOpenChange={setAntigravityOpen}
+              >
+                <AntigravityConnection />
+              </AdvancedDisclosure>
+
+              <AdvancedDisclosure
+                variant="row"
+                icon={<DshIcon className="size-4" />}
+                id="model-settings-dsh"
+                title="DeepSeek Harness (DSH)"
+                description={modelSourceCopy(locale).dshSettingsDescription}
+                badge={
+                  <AccountStatusBadge
+                    label={
+                      accountStatuses.dsh === "verified"
+                        ? pageCopy.statusVerified
+                        : accountStatuses.dsh === "ready"
+                          ? pageCopy.statusReady
+                          : pageCopy.statusNotInstalled
+                    }
+                    tone={
+                      accountStatuses.dsh === "loading"
+                        ? "loading"
+                        : accountStatuses.dsh === "not_installed"
+                          ? "muted"
+                          : "success"
+                    }
+                  />
+                }
+                open={dshOpen}
+                onOpenChange={setDshOpen}
+              >
+                <DshConnection />
+              </AdvancedDisclosure>
+
+              <AdvancedDisclosure
+                variant="row"
                 icon={<SquareTerminalIcon className="size-4" />}
                 id="model-settings-opencode"
                 title="OpenCode"
-                description="Zen / Go 连接与 API Key"
+                description={pageCopy.opencodeSubtitle}
+                badge={
+                  <AccountStatusBadge
+                    label={
+                      accountStatuses.opencode === "connected"
+                        ? pageCopy.statusConnected
+                        : pageCopy.statusDisconnected
+                    }
+                    tone={
+                      accountStatuses.opencode === "loading"
+                        ? "loading"
+                        : accountStatuses.opencode === "connected"
+                          ? "success"
+                          : "muted"
+                    }
+                  />
+                }
                 open={openCodeOpen}
                 onOpenChange={setOpenCodeOpen}
               >
@@ -764,69 +728,161 @@ export default function ModelSettingsPage() {
                 id="model-settings-codex"
                 title={pageCopy.codexTitle}
                 description={pageCopy.codexSubtitle}
+                badge={
+                  <AccountStatusBadge
+                    label={
+                      accountStatuses.codex === "signed_in"
+                        ? pageCopy.statusSignedIn
+                        : pageCopy.statusNotSignedIn
+                    }
+                    tone={
+                      accountStatuses.codex === "loading"
+                        ? "loading"
+                        : accountStatuses.codex === "signed_in"
+                          ? "success"
+                          : "muted"
+                    }
+                  />
+                }
                 open={codexOpen}
                 onOpenChange={setCodexOpen}
               >
-                <CoderEngineSettings
-                  authorizationOnly
-                  accountSetupRequest={codexAccountSetupRequest}
-                />
+                <CoderEngineSettings authorizationOnly />
               </AdvancedDisclosure>
             </div>
           </div>
 
-          <ModelSharingSettings onConnected={fetchModels} />
+          <div id="model-settings-local" className="scroll-mt-6">
+            <LocalModelsSection onImported={fetchModels}>
+              <AdvancedDisclosure
+                variant="row"
+                title={pageCopy.localToolsTitle}
+                description={pageCopy.localToolsSubtitle}
+              >
+                <ModelCookbook />
+              </AdvancedDisclosure>
 
-          <AdvancedDisclosure
-            title={pageCopy.visionTitle}
-            description={pageCopy.visionSubtitle}
-          >
-            <LocalVisionSection />
-          </AdvancedDisclosure>
-          <AdvancedDisclosure
-            title={pageCopy.connectionToolsTitle}
-            description={pageCopy.connectionToolsSubtitle}
-          >
-            <div className="space-y-8">
-              <GatewayDiagnosticsSection
-                gatewayStatus={gatewayStatus}
-                copy={pageCopy}
-                onReconnect={handleReconnect}
-                onDiagnose={handleDiagnose}
+              <AdvancedDisclosure
+                variant="row"
+                title={pageCopy.visionTitle}
+                description={pageCopy.visionSubtitle}
+              >
+                <LocalVisionSection />
+              </AdvancedDisclosure>
+            </LocalModelsSection>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-2">
+          <span
+            className={cn(
+              "size-2 rounded-full",
+              gatewayStatus === "connected"
+                ? "bg-success"
+                : gatewayStatus === "checking"
+                  ? "bg-info"
+                  : "bg-destructive",
+            )}
+          />
+          <span>
+            {pageCopy.gateway} · {gatewayLabel}
+          </span>
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setCompatDialogOpen(true)}
+        >
+          {pageCopy.openGatewayAndCompatDiagnostics}
+        </Button>
+      </div>
+
+      <Dialog open={showAdd} onOpenChange={setShowAdd}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="flex max-h-[85vh] flex-col sm:max-w-xl"
+        >
+          <DialogHeader>
+            <DialogTitle>{pageCopy.addApiModel}</DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto pr-1">
+            <AddModelForm
+              embedded
+              onCancel={() => setShowAdd(false)}
+              onSaved={() => {
+                setShowAdd(false);
+                void fetchModels();
+              }}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={editingModel !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setEditingModel(null);
+        }}
+      >
+        <DialogContent
+          aria-describedby={undefined}
+          className="flex max-h-[85vh] flex-col sm:max-w-xl"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {editingDialogLabel
+                ? t.settings.model.editModelTitle(editingDialogLabel)
+                : ""}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto pr-1">
+            {editingModel ? (
+              <EditModelForm
+                key={editingModel}
+                embedded
+                modelName={editingModel}
+                onCancel={() => setEditingModel(null)}
+                onSaved={() => {
+                  setEditingModel(null);
+                  void fetchModels();
+                }}
               />
-              <ConfiguredCompatDiagnosticsCard
-                models={models}
-                diagnostics={compatDiagnostics}
-                copy={pageCopy}
-              />
-            </div>
-          </AdvancedDisclosure>
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
 
-          <AdvancedDisclosure
-            title={pageCopy.localToolsTitle}
-            description={pageCopy.localToolsSubtitle}
-          >
-            <ModelCookbook />
-          </AdvancedDisclosure>
-
-          <AdvancedDisclosure
-            title={pageCopy.mixToolsTitle}
-            description={pageCopy.mixToolsSubtitle}
-          >
-            <MixSettingsSection />
-          </AdvancedDisclosure>
-
-          <AdvancedDisclosure
-            title={pageCopy.providerToolsTitle}
-            description={pageCopy.providerToolsSubtitle}
-          >
+      <Dialog open={compatDialogOpen} onOpenChange={setCompatDialogOpen}>
+        <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>{pageCopy.openGatewayAndCompatDiagnostics}</DialogTitle>
+            <DialogDescription>
+              {pageCopy.compatDialogDescription}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 space-y-6 overflow-y-auto pr-1">
+            <GatewayDiagnosticsSection
+              gatewayStatus={gatewayStatus}
+              copy={pageCopy}
+              onReconnect={handleReconnect}
+              onDiagnose={handleDiagnose}
+            />
+            <ConfiguredCompatDiagnosticsCard
+              models={models}
+              diagnostics={compatDiagnostics}
+              copy={pageCopy}
+            />
             <BuiltInCompatProfilesCard
               catalog={compatProfileCatalog}
               copy={pageCopy}
             />
-          </AdvancedDisclosure>
-        </div>
-      </details>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <DeleteModelDialog
         t={t}

@@ -27,6 +27,18 @@ from runtime.platform.process.session import Session, session_scope
 from runtime.protocol import Turn
 
 
+def _is_swarm_wall_time_mode(context: dict[str, Any]) -> bool:
+    """Return True only when an actual multi-agent cluster/swarm turn is requested."""
+    mesh = str(context.get("serve_mesh") or "").strip().lower()
+    team_mode = str(context.get("team_mode") or "").strip().lower()
+    mode = str(context.get("mode") or "").strip().lower()
+    return (
+        mesh in {"1", "true", "yes", "on", "swarm"}
+        or team_mode in {"cowork", "cluster", "swarm"}
+        or mode in {"team", "swarm"}
+    )
+
+
 @dataclass(slots=True)
 class RealtimeExecutionContext:
     """One task and Session per bound turn; no additional lifecycle store."""
@@ -103,7 +115,7 @@ class RealtimeExecutionContext:
             goal_mode=bool(context.get("goal_mode")),
             research_mode=context.get("personal_mode") == "research"
             or context.get("mode") == "research",
-            swarm_mode=bool(context.get("serve_mesh") or context.get("team_mode")),
+            swarm_mode=_is_swarm_wall_time_mode(context),
         )
         if self.maximum_duration_s is not None:
             cap = min(cap, self.maximum_duration_s) if cap > 0 else self.maximum_duration_s

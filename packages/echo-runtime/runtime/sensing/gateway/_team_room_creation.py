@@ -27,6 +27,7 @@ def create_team_for_actor(
     teams: dict[str, TeamRoomWire],
     save: Callable[[], Any],
     assert_creatable: Callable[[str, str, str], None],
+    owner_display_name: str | None = None,
 ) -> TeamRoomWire:
     """Create once under the state lock; exact ids are idempotent, never suffixed."""
 
@@ -66,6 +67,7 @@ def create_team_for_actor(
                     },
                 )
         now = _now()
+        resolved_owner_name = (owner_display_name or "").strip() or owner
         team = TeamRoomWire(
             id=team_id,
             name=name,
@@ -79,7 +81,7 @@ def create_team_for_actor(
             participants=[
                 TeamParticipantWire(
                     id=f"owner-{owner}",
-                    display_name=owner,
+                    display_name=resolved_owner_name,
                     role="owner",
                     actor_id=actor,
                     joined_at=now,

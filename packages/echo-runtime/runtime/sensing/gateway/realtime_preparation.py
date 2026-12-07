@@ -28,23 +28,32 @@ async def require_role_connections(turn: Any, agent: Any, *, registry: Any = Non
         with use_capability_scope(scope):
             return CapabilityRegistry()
 
-    def inspect(cid: str) -> dict[str, str]:
+    def inspect(cid: str, item: dict[str, Any] | None = None) -> dict[str, str]:
         from runtime.platform.capabilities.tenant_context import use_capability_scope
 
         # Scope is explicit even for local mode: never borrow another active session.
         with use_capability_scope(scope):
-            return inspect_connector(cid, registry)
+            return inspect_connector(cid, registry, item=item)
 
     checks: list[dict[str, str]] = []
     try:
         async with asyncio.timeout(15):
             if registry is None:
                 registry = await asyncio.to_thread(create_registry)
+            items_by_id: dict[str, dict[str, Any]] = {}
+            if len(connectors) > 1 and hasattr(registry, "list"):
+                listed = await asyncio.to_thread(registry.list)
+                if isinstance(listed, list):
+                    items_by_id = {
+                        str(entry["id"]): entry
+                        for entry in listed
+                        if isinstance(entry, dict) and entry.get("id")
+                    }
             for offset in range(0, len(connectors), 4):
                 checks.extend(
                     await asyncio.gather(
                         *(
-                            asyncio.to_thread(inspect, cid)
+                            asyncio.to_thread(inspect, cid, items_by_id.get(cid))
                             for cid in connectors[offset : offset + 4]
                         )
                     )

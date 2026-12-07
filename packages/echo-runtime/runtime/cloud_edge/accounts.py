@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from runtime.platform.io.sqlite import connect_closing
+from runtime.platform.io.sqlite_schema import Migration, migrate
 from runtime.safety.auth.login_throttle import AuthAttemptLimiter
 
 from .security import (
@@ -86,6 +87,90 @@ class SubscribeBody(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=120)
 
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    username_key TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    roles_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    UNIQUE(tenant_id, username_key)
+);
+CREATE TABLE IF NOT EXISTS account_sessions (
+    token_hash TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id),
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions(account_id);
+CREATE TABLE IF NOT EXISTS point_balances (
+    tenant_id TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id),
+    balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(tenant_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS point_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id TEXT NOT NULL UNIQUE,
+    tenant_id TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id),
+    amount INTEGER NOT NULL CHECK(amount != 0),
+    balance_after INTEGER NOT NULL CHECK(balance_after >= 0),
+    kind TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(tenant_id, account_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_point_ledger_account ON point_ledger(tenant_id, account_id, id DESC);
+CREATE TABLE IF NOT EXISTS subscription_products (
+    tenant_id TEXT NOT NULL,
+    sku TEXT NOT NULL,
+    name TEXT NOT NULL,
+    feature TEXT NOT NULL,
+    price_points INTEGER NOT NULL CHECK(price_points >= 0),
+    duration_days INTEGER NOT NULL CHECK(duration_days > 0),
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(tenant_id, sku)
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    subscription_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id),
+    sku TEXT NOT NULL,
+    feature TEXT NOT NULL,
+    price_points INTEGER NOT NULL,
+    starts_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(tenant_id, account_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_account
+    ON subscriptions(tenant_id, account_id, expires_at DESC);
+"""
+_MIGRATIONS = (Migration(1, _SCHEMA),)
+
+
+_DUMMY_BCRYPT_HASH: str | None = None
+
+
+def _dummy_password_hash() -> str:
+    global _DUMMY_BCRYPT_HASH
+    if _DUMMY_BCRYPT_HASH is None:
+        try:
+            _DUMMY_BCRYPT_HASH = hash_password("echo-timing-guard")
+        except Exception:  # noqa: BLE001 — fallback when bcrypt unavailable
+            _DUMMY_BCRYPT_HASH = "sha256:" + ("0" * 64)
+    return _DUMMY_BCRYPT_HASH
+
+
 class AccountStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -102,76 +187,7 @@ class AccountStore:
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS accounts (
-                    account_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    username TEXT NOT NULL,
-                    username_key TEXT NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    roles_json TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    created_at INTEGER NOT NULL,
-                    UNIQUE(tenant_id, username_key)
-                );
-                CREATE TABLE IF NOT EXISTS account_sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    account_id TEXT NOT NULL REFERENCES accounts(account_id),
-                    expires_at INTEGER NOT NULL,
-                    created_at INTEGER NOT NULL,
-                    revoked_at INTEGER
-                );
-                CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions(account_id);
-                CREATE TABLE IF NOT EXISTS point_balances (
-                    tenant_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL REFERENCES accounts(account_id),
-                    balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
-                    updated_at INTEGER NOT NULL,
-                    PRIMARY KEY(tenant_id, account_id)
-                );
-                CREATE TABLE IF NOT EXISTS point_ledger (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    entry_id TEXT NOT NULL UNIQUE,
-                    tenant_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL REFERENCES accounts(account_id),
-                    amount INTEGER NOT NULL CHECK(amount != 0),
-                    balance_after INTEGER NOT NULL CHECK(balance_after >= 0),
-                    kind TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    idempotency_key TEXT NOT NULL,
-                    created_at INTEGER NOT NULL,
-                    UNIQUE(tenant_id, account_id, idempotency_key)
-                );
-                CREATE INDEX IF NOT EXISTS idx_point_ledger_account ON point_ledger(tenant_id, account_id, id DESC);
-                CREATE TABLE IF NOT EXISTS subscription_products (
-                    tenant_id TEXT NOT NULL,
-                    sku TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    feature TEXT NOT NULL,
-                    price_points INTEGER NOT NULL CHECK(price_points >= 0),
-                    duration_days INTEGER NOT NULL CHECK(duration_days > 0),
-                    active INTEGER NOT NULL DEFAULT 1,
-                    updated_at INTEGER NOT NULL,
-                    PRIMARY KEY(tenant_id, sku)
-                );
-                CREATE TABLE IF NOT EXISTS subscriptions (
-                    subscription_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL REFERENCES accounts(account_id),
-                    sku TEXT NOT NULL,
-                    feature TEXT NOT NULL,
-                    price_points INTEGER NOT NULL,
-                    starts_at INTEGER NOT NULL,
-                    expires_at INTEGER NOT NULL,
-                    idempotency_key TEXT NOT NULL,
-                    created_at INTEGER NOT NULL,
-                    UNIQUE(tenant_id, account_id, idempotency_key)
-                );
-                CREATE INDEX IF NOT EXISTS idx_subscriptions_account
-                    ON subscriptions(tenant_id, account_id, expires_at DESC);
-                """
-            )
+            migrate(conn, _MIGRATIONS, name="cloud_edge_accounts", shared=True)
 
     def register(self, *, tenant_id: str, username: str, password: str) -> dict[str, Any]:
         account_id = "usr_" + uuid.uuid4().hex
@@ -216,7 +232,10 @@ class AccountStore:
                 "SELECT * FROM accounts WHERE tenant_id=? AND username_key=? AND status='active'",
                 (tenant_id, username.strip().casefold()),
             ).fetchone()
-        if row is None or not verify_password(password, str(row["password_hash"])):
+        if row is None:
+            verify_password(password, _dummy_password_hash())
+            return None
+        if not verify_password(password, str(row["password_hash"])):
             return None
         return self.account(str(row["account_id"]))
 
@@ -240,6 +259,11 @@ class AccountStore:
             if row is None or row["revoked_at"] is not None or int(row["expires_at"]) < now:
                 return None
             account_id = str(row["account_id"])
+            acct_row = conn.execute(
+                "SELECT status FROM accounts WHERE account_id=?", (account_id,)
+            ).fetchone()
+            if acct_row is None or str(acct_row["status"]) != "active":
+                return None
             if rotate:
                 conn.execute(
                     "UPDATE account_sessions SET revoked_at=? WHERE token_hash=?", (now, digest)

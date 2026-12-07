@@ -9,6 +9,7 @@
  * until the user has looked at it.
  */
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useEvent } from "@/core/events";
 import { useThreadAttentionMap } from "@/core/notification/attention-store";
@@ -34,6 +35,7 @@ export function useThreadRunStatusByHref({
   activeTaskRoomId: string | null;
   threadHrefById: Map<string, string>;
 }): Map<string, ThreadRunStatus> {
+  const queryClient = useQueryClient();
   const activeTeamTasksQuery = useTeamTasks(activeTaskRoomId);
   const activeTeamTasks = useMemo(
     () => activeTeamTasksQuery.data ?? [],
@@ -47,11 +49,18 @@ export function useThreadRunStatusByHref({
   const [liveThreadRunStatusByHref, setLiveThreadRunStatusByHref] = useState<
     Map<string, { status: ThreadRunStatus | "done"; at: number }>
   >(() => new Map());
+  // Subscribe once: `useEvent` always invokes the latest closure via
+  // `listenerRef.current`. Re-subscribing on `threadHrefById` identity changes
+  // unsubscribes WorkspaceSidebar BEFORE `<Outlet />`'s `useSidebarRunStatus`
+  // cleanup runs in the same React commit, dropping `state: null`.
   useEvent(
     "thread:run-status",
     ({ href, state, threadId }) => {
       const status =
         state === "done" ? "done" : normalizeThreadRunStatus(state);
+      if (status === "running" || status === "waiting" || status === "done") {
+        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      }
       const targetHref = href || threadHrefById.get(threadId);
       if (!targetHref) return;
       setLiveThreadRunStatusByHref((prev) => {
@@ -69,7 +78,7 @@ export function useThreadRunStatusByHref({
         return next;
       });
     },
-    [threadHrefById],
+    [],
   );
   useEffect(() => {
     const timer = window.setInterval(() => {

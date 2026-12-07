@@ -1,0 +1,2399 @@
+/* Echo fidelity pass 6: the two remaining transition surfaces (Dock labels
+ * and embedded app frames) should belong to the same pale, quiet material
+ * family as the surrounding desktop instead of falling back to generic white
+ * cards. The iframe remains application-owned; only its Echo OS frame is
+ * tuned here. */
+.macos-desktop-root.mac-liquid-crystal .mac-dock .dock-item:hover::before {
+  padding: 5px 9px;
+  color: rgba(255, 255, 255, 0.96);
+  background-color: rgba(24, 28, 38, 0.78);
+  background-image:
+    radial-gradient(
+      84px 34px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.16),
+      transparent 74%
+    ),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.08), transparent 68%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 9px;
+  box-shadow:
+    0 8px 22px rgba(3, 8, 27, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+  backdrop-filter: url("#echo-liquid-compact-refraction") blur(18px)
+    saturate(150%);
+  -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(18px)
+    saturate(150%);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-window.is-integrated-chrome {
+  background-color: rgba(239, 245, 252, 0.58);
+  border-radius: 18px;
+  clip-path: inset(0 round 18px);
+  contain: paint;
+  border-color: rgba(242, 248, 255, 0.44);
+  box-shadow:
+    0 26px 76px rgba(3, 7, 25, 0.35),
+    0 6px 20px rgba(3, 7, 25, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -1px 0 rgba(24, 47, 76, 0.08);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-window.is-integrated-chrome
+  .mac-window-content {
+  background: transparent;
+  border-radius: inherit;
+  overflow: clip;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-window.is-integrated-chrome
+  .mac-window-content
+  iframe {
+  position: relative;
+  z-index: 1;
+  display: block;
+  background: #fff;
+  border-radius: inherit;
+}
+
+@supports (backdrop-filter: url("#echo-liquid-wide-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal .mac-window.is-integrated-chrome {
+    /* Chromium can flatten a cross-origin iframe when a custom SVG
+     * backdrop-filter is applied to its containing element. Keep the native
+     * blur on the frame itself and leave the embedded surface untouched. */
+    backdrop-filter: blur(34px) saturate(154%);
+    -webkit-backdrop-filter: blur(34px) saturate(154%);
+  }
+}
+
+@supports (backdrop-filter: url("#echo-liquid-wide-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal .mac-finder-window {
+    backdrop-filter: url("#echo-liquid-wide-refraction") blur(42px)
+      saturate(154%);
+    -webkit-backdrop-filter: url("#echo-liquid-wide-refraction") blur(42px)
+      saturate(154%);
+  }
+}
+
+@supports (backdrop-filter: url("#echo-liquid-compact-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal
+    :is(.mac-calendar-widget, .mac-agent-widget) {
+    backdrop-filter: url("#echo-liquid-compact-refraction") blur(30px)
+      saturate(175%);
+    -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(30px)
+      saturate(175%);
+  }
+}
+
+/* The menu bar keeps a small local glint instead of a static white strip, so
+ * the same pointer-driven material language reaches the top chrome. */
+.macos-desktop-root.mac-liquid-crystal .mac-menu-bar {
+  background-image:
+    radial-gradient(
+      210px 54px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(216, 216, 216, 0.18),
+      transparent 64%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12),
+      rgba(255, 255, 255, 0.02)
+    );
+}
+
+/* The material inspector is a first-class Cristal surface too. Neutralize its
+ * body tint so wallpaper color is transmitted optically instead of becoming
+ * a saturated pink panel. */
+.macos-desktop-root.mac-liquid-crystal
+  .mac-liquid-glass-panel[data-liquid-surface] {
+  background-color: rgba(240, 245, 252, 0.44);
+  background-image:
+    radial-gradient(
+      300px 220px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.24),
+      transparent 70%
+    ),
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.14),
+      rgba(200, 200, 200, 0.06)
+    );
+  border-color: rgba(247, 251, 255, 0.4);
+  box-shadow:
+    0 24px 66px rgba(3, 7, 25, 0.22),
+    0 5px 18px rgba(3, 7, 25, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(24, 47, 76, 0.08);
+  backdrop-filter: blur(38px) saturate(152%);
+  -webkit-backdrop-filter: blur(38px) saturate(152%);
+}
+
+/* A narrow Fresnel-like rim is more convincing than a bright card fill. Keep
+ * the highlight concentrated on the upper/outer edge so the component still
+ * transmits the wallpaper through its body. */
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::after {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.68),
+      rgba(255, 255, 255, 0.12) 15%,
+      transparent 34%
+    ),
+    radial-gradient(
+      160px 112px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(235, 235, 235, 0.34),
+      transparent 62%
+    ),
+    conic-gradient(
+      from 205deg at 50% 50%,
+      rgba(200, 200, 200, 0.2),
+      rgba(244, 244, 244, 0.32) 17%,
+      rgba(200, 200, 200, 0.14) 33%,
+      rgba(200, 200, 200, 0.08) 57%,
+      rgba(200, 200, 200, 0.16) 82%,
+      rgba(200, 200, 200, 0.2)
+    );
+  opacity: 0.42;
+  mix-blend-mode: screen;
+  filter: drop-shadow(0 0 6px rgba(223, 223, 223, 0.16));
+}
+
+/* The hover state needs its own shadow plane: the icon rises first, then its
+ * soft reflected shadow catches the glass below it. */
+.macos-desktop-root.mac-liquid-crystal
+  .mac-dock
+  .dock-item:hover
+  .mac-app-icon {
+  filter: drop-shadow(0 9px 10px rgba(4, 14, 43, 0.3))
+    drop-shadow(0 0 4px rgba(206, 237, 255, 0.18));
+}
+
+@supports (backdrop-filter: url("#echo-liquid-wide-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal .mac-menu-dropdown,
+  .macos-desktop-root.mac-liquid-crystal .mac-desktop-context-menu {
+    backdrop-filter: url("#echo-liquid-compact-refraction") blur(42px)
+      saturate(158%);
+    -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(42px)
+      saturate(158%);
+  }
+
+  .macos-desktop-root.mac-liquid-crystal .mac-calendar-panel,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-card,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-empty {
+    backdrop-filter: url("#echo-liquid-wide-refraction") blur(27px)
+      saturate(152%);
+    -webkit-backdrop-filter: url("#echo-liquid-wide-refraction") blur(27px)
+      saturate(152%);
+  }
+
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-date {
+    backdrop-filter: url("#echo-liquid-wide-refraction") blur(22px)
+      saturate(150%);
+    -webkit-backdrop-filter: url("#echo-liquid-wide-refraction") blur(22px)
+      saturate(150%);
+  }
+
+  .macos-desktop-root.mac-liquid-crystal .mac-about-dialog,
+  .macos-desktop-root.mac-liquid-crystal .mac-system-action-dialog {
+    backdrop-filter: url("#echo-liquid-wide-refraction") blur(34px)
+      saturate(154%);
+    -webkit-backdrop-filter: url("#echo-liquid-wide-refraction") blur(34px)
+      saturate(154%);
+  }
+
+  .macos-desktop-root.mac-liquid-crystal .mac-about-dialog dl,
+  .macos-desktop-root.mac-liquid-crystal .mac-about-update {
+    backdrop-filter: url("#echo-liquid-compact-refraction") blur(20px)
+      saturate(145%);
+    -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(20px)
+      saturate(145%);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .macos-desktop-root.mac-liquid-crystal .mac-menu-dropdown,
+  .macos-desktop-root.mac-liquid-crystal .mac-desktop-context-menu,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-date,
+  .macos-desktop-root.mac-liquid-crystal .mac-calendar-panel,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-card,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-empty,
+  .macos-desktop-root.mac-liquid-crystal .mac-about-dialog,
+  .macos-desktop-root.mac-liquid-crystal .mac-system-action-dialog,
+  .macos-desktop-root.mac-liquid-crystal .mac-about-dialog dl,
+  .macos-desktop-root.mac-liquid-crystal .mac-about-update {
+    background-color: rgba(239, 244, 251, 0.9);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+  }
+}
+
+/* Chromium supports the same continuous-corner primitive used by native
+ * macOS surfaces. Keep the authored radii as the fallback, then opt the
+ * crystal treatment into a squircle curve wherever the glass meets an edge. */
+@supports (corner-shape: squircle) {
+  .macos-desktop-root.mac-liquid-crystal .mac-dock,
+  .macos-desktop-root.mac-liquid-crystal .mac-dock::before,
+  .macos-desktop-root.mac-liquid-crystal .mac-dock::after,
+  .macos-desktop-root.mac-liquid-crystal .mac-calendar-widget,
+  .macos-desktop-root.mac-liquid-crystal .mac-agent-widget,
+  .macos-desktop-root.mac-liquid-crystal .mac-agent-orb,
+  .macos-desktop-root.mac-liquid-crystal .mac-app-icon,
+  .macos-desktop-root.mac-liquid-crystal .mac-desktop-icon,
+  .macos-desktop-root.mac-liquid-crystal .mac-dock .dock-item,
+  .macos-desktop-root.mac-liquid-crystal .mac-control-center,
+  .macos-desktop-root.mac-liquid-crystal .mac-control-network,
+  .macos-desktop-root.mac-liquid-crystal .mac-control-tile,
+  .macos-desktop-root.mac-liquid-crystal .mac-control-slider,
+  .macos-desktop-root.mac-liquid-crystal .mac-menu-dropdown,
+  .macos-desktop-root.mac-liquid-crystal .mac-desktop-context-menu,
+  .macos-desktop-root.mac-liquid-crystal .mac-spotlight,
+  .macos-desktop-root.mac-liquid-crystal .mac-liquid-glass-panel,
+  .macos-desktop-root.mac-liquid-crystal .mac-window.is-integrated-chrome,
+  .macos-desktop-root.mac-liquid-crystal .mac-finder-window,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-date,
+  .macos-desktop-root.mac-liquid-crystal .mac-calendar-panel,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-card,
+  .macos-desktop-root.mac-liquid-crystal .mac-notification-empty,
+  .macos-desktop-root.mac-liquid-crystal .mac-about-dialog,
+  .macos-desktop-root.mac-liquid-crystal .mac-system-action-dialog {
+    corner-shape: squircle;
+  }
+}
+
+/* Keep the default crystal treatment clear even when Chromium accepts the
+ * custom lens filter. The lens supplies local color; a shorter blur keeps
+ * the transmitted wallpaper legible through the widgets. */
+@supports (backdrop-filter: url("#echo-liquid-compact-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal
+    :is(.mac-calendar-widget, .mac-agent-widget) {
+    backdrop-filter: url("#echo-liquid-compact-refraction") blur(24px)
+      saturate(158%);
+    -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(24px)
+      saturate(158%);
+  }
+}
+
+/* Keep one authored silhouette per crystal glass surface. The optical layers
+ * live inside that silhouette so a host border and a rim mask cannot create
+ * two competing rounded corners. */
+.macos-desktop-root.mac-liquid-crystal
+  [data-liquid-surface]:not(.mac-dock)::before {
+  transform: translate3d(
+      calc(var(--liquid-local-shift-x) + var(--liquid-motion-x)),
+      calc(var(--liquid-local-shift-y) + var(--liquid-motion-y)),
+      0
+    )
+    scale(1);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  [data-liquid-surface]:not(.mac-dock)::after {
+  inset: 1px;
+  padding: 0;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.32),
+      rgba(255, 255, 255, 0.04) 28%,
+      transparent 58%
+    ),
+    radial-gradient(
+      170px 120px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(235, 235, 235, 0.24),
+      transparent 66%
+    ),
+    linear-gradient(
+      112deg,
+      rgba(200, 200, 200, 0.07),
+      transparent 35%,
+      rgba(200, 200, 200, 0.05) 78%,
+      transparent
+    );
+  border-radius: inherit;
+  corner-shape: squircle;
+  opacity: 0.28;
+  filter: none;
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock {
+  border-radius: 22px;
+  corner-shape: squircle;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock::before,
+.macos-desktop-root.mac-liquid-crystal .mac-dock::after {
+  border-radius: 22px;
+  corner-shape: squircle;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock::after {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16),
+      rgba(255, 255, 255, 0.025) 30%,
+      transparent 62%
+    ),
+    radial-gradient(
+      180px 58px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(244, 244, 244, 0.12),
+      transparent 72%
+    ),
+    linear-gradient(
+      115deg,
+      rgba(200, 200, 200, 0.06),
+      transparent 38%,
+      rgba(200, 200, 200, 0.045) 78%,
+      transparent
+    );
+  box-shadow: none;
+  opacity: 0.28;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-app-icon::after {
+  inset: 0;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  box-shadow: none;
+  opacity: 1;
+  -webkit-mask: none;
+  mask: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock .dock-item::after {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  z-index: 0;
+  width: 72%;
+  height: 11px;
+  content: "";
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse,
+    rgba(5, 14, 38, 0.26),
+    rgba(5, 14, 38, 0.08) 46%,
+    transparent 74%
+  );
+  filter: blur(5px);
+  opacity: 0.16;
+  transform: translateX(-50%) scaleX(0.88);
+  transition:
+    opacity 180ms ease,
+    transform 180ms cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock .dock-item:hover::after {
+  opacity: 0.32;
+  transform: translateX(-50%) scaleX(1.1);
+}
+
+/* Echo Orbit calibration: let the wallpaper carry the color and keep the edge
+ * treatment quiet enough that the surfaces read as glass, not white cards. */
+.macos-desktop-root.mac-liquid-crystal .mac-dock::before {
+  background-color: rgba(238, 245, 255, 0.075);
+  background-image:
+    radial-gradient(
+      160px 80px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(238, 247, 255, 0.26),
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.1),
+      rgba(255, 255, 255, 0.02) 42%,
+      rgba(10, 16, 38, 0.035)
+    ),
+    linear-gradient(
+      118deg,
+      rgba(200, 200, 200, 0.08),
+      transparent 42%,
+      rgba(200, 200, 200, 0.06)
+    ),
+    radial-gradient(
+      150px 22px at 18% 108%,
+      rgba(200, 200, 200, 0.14),
+      transparent 72%
+    ),
+    radial-gradient(
+      170px 24px at 84% -8%,
+      rgba(200, 200, 200, 0.1),
+      transparent 72%
+    );
+  border-color: rgba(237, 237, 237, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.38);
+  box-shadow:
+    0 20px 50px rgba(4, 7, 25, 0.2),
+    0 5px 15px rgba(4, 7, 25, 0.1),
+    inset 0 1px 0 rgba(240, 247, 255, 0.34),
+    inset 1px 0 0 rgba(226, 226, 226, 0.08),
+    inset 0 -2px 0 rgba(10, 16, 38, 0.1),
+    inset 0 -14px 22px rgba(38, 50, 92, 0.035),
+    0 0 0 0.5px rgba(0, 0, 0, 0.018);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+  background-color: rgba(255, 255, 255, 0.18);
+  background-image:
+    radial-gradient(
+      170px 130px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.13),
+      transparent 68%
+    ),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(21, 35, 70, 0.045));
+  border-color: rgba(238, 247, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.3);
+  box-shadow:
+    0 2px 6px rgba(5, 8, 28, 0.14),
+    0 12px 28px rgba(5, 8, 28, 0.1),
+    0 30px 72px rgba(5, 8, 28, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 1px rgba(8, 22, 53, 0.09);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::after {
+  opacity: 0.22;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon::before {
+  filter: blur(10px);
+  opacity: 0.54;
+  transform: translateX(-50%) translateY(3px) scale(0.94);
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon .mac-app-icon {
+  border-radius: 21%;
+  filter: drop-shadow(0 6px 12px rgba(4, 19, 52, 0.18))
+    drop-shadow(0 0 5px rgba(206, 237, 255, 0.1));
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon .mac-app-icon-gloss {
+  opacity: 0.68;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-desktop-icon
+  .mac-app-icon-specular {
+  background:
+    linear-gradient(
+      132deg,
+      transparent 12%,
+      rgba(255, 255, 255, 0.2) 36%,
+      rgba(255, 255, 255, 0.05) 47%,
+      transparent 64%
+    ),
+    radial-gradient(
+      88% 58% at 20% 2%,
+      rgba(255, 255, 255, 0.26),
+      transparent 72%
+    ),
+    radial-gradient(
+      90% 64% at 84% 100%,
+      rgba(255, 255, 255, 0.08),
+      transparent 70%
+    );
+  background-size:
+    220% 180%,
+    130% 120%,
+    130% 120%;
+  background-position:
+    0% 0%,
+    0% 0%,
+    100% 100%;
+  opacity: 0.62;
+  transition: background-position 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-desktop-icon[data-liquid-active="true"]
+  .mac-app-icon-specular {
+  animation: mac-icon-liquid-sweep 420ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-desktop-icon
+  .mac-app-icon-specular {
+  opacity: 0.72;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-dock
+  .mac-app-icon[data-app-id="system:trash"]
+  .mac-app-icon-specular {
+  opacity: 0.62;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon-label {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.68),
+    0 0 6px rgba(0, 0, 0, 0.24);
+}
+
+/* Final silhouette guard: the widget owns the only visible rounded edge.
+ * The former inset sheen looked like a second card when it met the host
+ * radius, especially over Echo Orbit's high-contrast rays. */
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::after {
+  display: none;
+}
+
+/* Desktop app icons keep their authored colours, but carry a faint copy of
+ * the same wallpaper underneath the artwork. This creates optical depth
+ * without adding another border or rounded contour. */
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-liquid-backdrop="true"] {
+  isolation: isolate;
+  background: transparent;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-app-icon-tint {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0.68;
+  pointer-events: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-app-icon-liquid-backdrop {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.38;
+  mix-blend-mode: overlay;
+  filter: url("#echo-liquid-compact-transmission");
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-desktop-icon[data-liquid-active="true"]
+  .mac-app-icon-liquid-backdrop {
+  opacity: 0.5;
+  mix-blend-mode: screen;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-app-icon-liquid-backdrop > img {
+  position: absolute;
+  top: calc(-1 * var(--mac-icon-top, 0px));
+  left: calc(-1 * var(--mac-icon-left, 0px));
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: center;
+  filter: blur(3px) saturate(134%) contrast(1.03);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .macos-desktop-root.mac-liquid-crystal .mac-app-icon-liquid-backdrop {
+    display: none;
+  }
+}
+
+/* Desktop icons remain tactile, but their rim and drop shadow should sit in
+ * the same quiet glass hierarchy as the Dock instead of reading as chrome. */
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon .mac-app-icon {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.1),
+    0 4px 10px rgba(4, 19, 52, 0.14);
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon-label {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.58),
+    0 0 4px rgba(0, 0, 0, 0.18);
+}
+
+@supports (backdrop-filter: url("#echo-liquid-dock-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal .mac-dock::before {
+    backdrop-filter: url("#echo-liquid-dock-refraction") blur(20px)
+      saturate(178%);
+    -webkit-backdrop-filter: url("#echo-liquid-dock-refraction") blur(20px)
+      saturate(178%);
+  }
+
+  .macos-desktop-root.mac-liquid-crystal
+    :is(.mac-calendar-widget, .mac-agent-widget) {
+    backdrop-filter: url("#echo-liquid-compact-refraction") blur(26px)
+      saturate(170%);
+    -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(26px)
+      saturate(170%);
+  }
+}
+
+@keyframes mac-icon-liquid-sweep {
+  from {
+    background-position:
+      0% 0%,
+      0% 0%,
+      100% 100%;
+  }
+  to {
+    background-position:
+      100% 42%,
+      24% 8%,
+      76% 92%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macos-desktop-root .desktop-wallpaper-art,
+  .macos-desktop-root .desktop-wallpaper-fold {
+    animation: none;
+  }
+
+  .macos-desktop-root.mac-liquid-crystal
+    .mac-desktop-icon
+    .mac-app-icon-specular {
+    animation: none;
+  }
+}
+
+/* Final crystal optical calibration: one silhouette, with the depth carried by
+ * broad internal light rather than a second inset ring. The previous inset
+ * made the edge read as two nested cards on bright wallpaper. */
+.macos-desktop-root.mac-liquid-crystal
+  [data-liquid-surface]:not(.mac-dock)::before,
+.macos-desktop-root.mac-liquid-crystal
+  [data-liquid-surface]:not(.mac-dock)::after {
+  inset: 0;
+  border-radius: inherit;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+  border-color: rgba(238, 247, 255, 0.12);
+  border-top-color: rgba(255, 255, 255, 0.36);
+  box-shadow:
+    0 2px 6px rgba(5, 8, 28, 0.14),
+    0 14px 32px rgba(5, 8, 28, 0.11),
+    0 30px 72px rgba(5, 8, 28, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(8, 22, 53, 0.08);
+  backdrop-filter: blur(25px) saturate(166%) contrast(1.025);
+  -webkit-backdrop-filter: blur(25px) saturate(166%) contrast(1.025);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::before {
+  background:
+    radial-gradient(
+      170px 130px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(242, 249, 255, 0.16),
+      transparent 68%
+    ),
+    linear-gradient(
+      112deg,
+      transparent 19%,
+      rgba(209, 209, 209, 0.1) 32%,
+      rgba(255, 255, 255, 0.085) 39%,
+      transparent 51%,
+      rgba(200, 200, 200, 0.06) 77%,
+      transparent 88%
+    ),
+    radial-gradient(
+      130% 72% at 0% 100%,
+      transparent 42%,
+      rgba(12, 30, 74, 0.12) 70%,
+      transparent 78%
+    );
+  opacity: 0.28;
+  mix-blend-mode: screen;
+  filter: blur(0.55px) saturate(118%);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::after {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock::before {
+  border-color: rgba(237, 237, 237, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.38);
+  backdrop-filter: blur(26px) saturate(168%) contrast(1.02);
+  -webkit-backdrop-filter: blur(26px) saturate(168%) contrast(1.02);
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock::after {
+  opacity: 0.2;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.14),
+      rgba(255, 255, 255, 0.02) 28%,
+      transparent 48%
+    ),
+    radial-gradient(
+      180px 58px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(244, 244, 244, 0.08),
+      transparent 72%
+    );
+  box-shadow: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock .mac-app-icon {
+  border-color: rgba(241, 247, 255, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 1px rgba(6, 15, 38, 0.14),
+    inset 0 -6px 8px rgba(116, 178, 255, 0.1),
+    0 5px 12px rgba(5, 9, 28, 0.18),
+    0 0 0 0.5px rgba(4, 12, 30, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac-window,
+  .mac-window[data-window-dragging] {
+    transform: none;
+  }
+
+  .mac-dock .dock-item-spring,
+  [data-liquid-surface]::before,
+  [data-liquid-surface]::after {
+    transition-duration: 0.01ms;
+  }
+
+  .macos-desktop-root.mac-liquid-crystal
+    .mac-desktop-icon[data-liquid-active="true"]
+    .mac-app-icon-specular {
+    animation: none;
+  }
+}
+
+/* Keep the custom SDF lens after the plain-blur fallback. Chromium accepts
+ * the URL filter in the desktop shell; browsers that do not simply keep the
+ * preceding blur/saturation declaration. */
+@supports (backdrop-filter: url("#echo-liquid-dock-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal .mac-dock::before {
+    backdrop-filter: blur(18px) saturate(168%) contrast(1.02)
+      url("#echo-liquid-dock-refraction");
+    -webkit-backdrop-filter: blur(18px) saturate(168%) contrast(1.02)
+      url("#echo-liquid-dock-refraction");
+  }
+
+  .macos-desktop-root.mac-liquid-crystal
+    :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+    backdrop-filter: blur(25px) saturate(166%) contrast(1.025)
+      url("#echo-liquid-compact-refraction");
+    -webkit-backdrop-filter: blur(25px) saturate(166%) contrast(1.025)
+      url("#echo-liquid-compact-refraction");
+  }
+}
+
+/* The desktop icon gets volume from an internal light falloff, not another
+ * outline. This keeps the icon silhouette singular while giving the artwork a
+ * thin glass skin over its own colour. */
+.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon .mac-app-icon::after {
+  background:
+    linear-gradient(
+      154deg,
+      rgba(255, 255, 255, 0.3),
+      transparent 29% 68%,
+      rgba(5, 18, 48, 0.16)
+    ),
+    radial-gradient(
+      80% 52% at 18% 3%,
+      rgba(255, 255, 255, 0.24),
+      transparent 74%
+    );
+  border: 0;
+  border-radius: inherit;
+  box-shadow: none;
+  opacity: 0.58;
+  mix-blend-mode: screen;
+  -webkit-mask: none;
+  mask: none;
+}
+
+/* Keep every app icon to one glass silhouette. The storage/task artwork
+ * already has a database/check glyph; an inset rounded plate reads as a
+ * second icon shell against Echo Orbit's bright wallpaper in both Dock and
+ * desktop contexts. */
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-app-id="echo:/workspace/storage"]::before,
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-app-id="system:tasks"]::before {
+  display: none;
+}
+
+/* Broaden the internal caustic so the wallpaper colour actually travels
+ * through the small widgets. It is deliberately soft and partial: a glass
+ * lens should reveal a colour drift, not draw a neon stripe. */
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::before {
+  background:
+    radial-gradient(
+      170px 130px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(242, 249, 255, 0.18),
+      transparent 68%
+    ),
+    linear-gradient(
+      112deg,
+      transparent 18%,
+      rgba(200, 200, 200, 0.1) 30%,
+      rgba(255, 255, 255, 0.09) 38%,
+      transparent 50%,
+      rgba(200, 200, 200, 0.07) 75%,
+      transparent 90%
+    ),
+    radial-gradient(
+      130% 72% at 0% 100%,
+      transparent 40%,
+      rgba(12, 30, 74, 0.15) 70%,
+      transparent 79%
+    );
+  opacity: 0.28;
+  background-blend-mode: screen, screen, multiply;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+  background-image:
+    radial-gradient(
+      170px 130px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.13),
+      transparent 68%
+    ),
+    linear-gradient(
+      118deg,
+      rgba(255, 255, 255, 0.1),
+      transparent 36%,
+      rgba(255, 255, 255, 0.035) 78%,
+      transparent
+    ),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(21, 35, 70, 0.045));
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(238, 247, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.42);
+}
+
+/* Echo Orbit's reference desktop keeps utility chrome quiet until the tile is
+ * engaged. Preserve the status line and chevron in the DOM for keyboard and
+ * pointer users, but let the resting glass read as one calm surface. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-agent-widget
+  small,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-agent-widget
+  > svg {
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-agent-widget:hover
+  small,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-agent-widget:focus-visible
+  small,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-agent-widget:hover
+  > svg,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-agent-widget:focus-visible
+  > svg {
+  opacity: 0.66;
+}
+
+.macos-desktop-root.mac-liquid-crystal .mac-dock::before {
+  border-color: transparent;
+  border-top-color: rgba(255, 255, 255, 0.25);
+}
+
+/* A clipped, viewport-aligned wallpaper copy is the browser fallback for
+ * compositor paths that flatten custom backdrop displacement. It is kept
+ * below the widget content and below the single optical rim. */
+.macos-desktop-root.mac-liquid-crystal .mac-surface-lens {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.12;
+  mix-blend-mode: soft-light;
+  contain: paint;
+  filter: url("#echo-liquid-compact-transmission");
+  transition:
+    opacity 180ms ease,
+    mix-blend-mode 180ms ease;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  [data-liquid-surface][data-liquid-active="true"]
+  > .mac-surface-lens {
+  opacity: 0.2;
+  mix-blend-mode: screen;
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-surface-lens
+  .desktop-wallpaper-art {
+  position: absolute !important;
+  z-index: 0 !important;
+  top: calc(-1 * var(--mac-lens-top) - 4vh) !important;
+  left: calc(-1 * var(--mac-lens-left) - 4vw) !important;
+  width: 108vw !important;
+  height: 108vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  opacity: 1 !important;
+  animation: none !important;
+  filter: blur(4px) saturate(132%) contrast(1.04);
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macos-desktop-root.mac-liquid-crystal .mac-surface-lens {
+    opacity: 0.1;
+  }
+}
+
+/* Echo Orbit finish: a quiet outer rim and a faint inner falloff supply depth
+ * without reintroducing a second rounded contour. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+  /* One directional border owns the silhouette: brighter toward the light,
+   * cool and quiet on the sides, and slightly darker at the lower edge. */
+  border-color: rgba(255, 255, 255, 0.34) rgba(239, 239, 239, 0.2)
+    rgba(8, 22, 53, 0.08);
+  box-shadow:
+    0 3px 14px rgba(0, 20, 50, 0.15),
+    0 16px 40px rgba(4, 12, 34, 0.08);
+}
+
+@supports (backdrop-filter: url("#echo-liquid-compact-refraction")) {
+  .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+    :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+    backdrop-filter: url("#echo-liquid-compact-refraction") blur(22px)
+      saturate(162%);
+    -webkit-backdrop-filter: url("#echo-liquid-compact-refraction") blur(22px)
+      saturate(162%);
+  }
+}
+
+/* On the detailed Echo Orbit raster, the lens uses a clipped copy of that same
+ * scene. Its low-opacity screen blend gives the glass a real colour seam to
+ * carry through the blur without producing a second card edge. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-surface-lens {
+  display: block;
+  opacity: 0.12;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-surface-lens-raster {
+  position: absolute;
+  top: calc(-1 * var(--mac-lens-top) - 1px);
+  left: calc(-1 * var(--mac-lens-left) - 1px);
+  width: 100vw;
+  height: 100vh;
+  overflow: visible;
+  mix-blend-mode: screen;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-surface-lens-raster
+  > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: center;
+  filter: blur(2px) saturate(126%) contrast(1.02);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-surface-lens
+  .desktop-wallpaper-art {
+  display: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-surface-lens {
+    display: none;
+  }
+}
+
+/* Final Echo Orbit calibration: let the scene carry more of the material than the
+ * white fill. The optical clone is deliberately stronger than its first
+ * pass, while the Dock's icon shadows are softened so its contents sit in one
+ * continuous glass tray instead of reading as nested cards. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+  background-color: rgba(222, 222, 222, 0.11);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-surface-lens {
+  opacity: 0.36;
+  mix-blend-mode: normal;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  [data-liquid-surface][data-liquid-active="true"]
+  > .mac-surface-lens {
+  opacity: 0.44;
+  mix-blend-mode: normal;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-surface-lens-raster
+  > img {
+  filter: blur(8.5px) saturate(138%) contrast(1.025);
+}
+
+/* A real, viewport-aligned scene sample sits under the Dock tint. This is the
+ * same source-clone strategy used by the strongest open-source web lenses:
+ * the transmission filter bends actual wallpaper pixels while the existing
+ * pseudo-elements remain responsible for the one visible glass silhouette. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-dock-lens {
+  position: absolute;
+  bottom: -1px;
+  left: 50%;
+  z-index: -2;
+  display: block;
+  width: var(--dock-glass-width, 100%);
+  height: var(--dock-glass-height);
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 22px;
+  contain: paint;
+  filter: url("#echo-liquid-dock-transmission");
+  opacity: 0.44;
+  transform: translateX(-50%);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock-lens
+  > img {
+  position: absolute;
+  top: calc(-1 * var(--mac-dock-lens-top, 0px));
+  left: calc(-1 * var(--mac-dock-lens-left, 0px));
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: center;
+  filter: blur(6.5px) saturate(138%) contrast(1.025);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-dock-lens {
+    display: none;
+  }
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-dock::before {
+  background-color: rgba(238, 245, 255, 0.18);
+  border-color: rgba(237, 237, 237, 0.12);
+  border-top-color: rgba(255, 255, 255, 0.3);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon {
+  border-color: rgba(241, 247, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 1px rgba(6, 15, 38, 0.1),
+    inset 0 -5px 8px rgba(116, 178, 255, 0.07),
+    0 3px 8px rgba(5, 9, 28, 0.13);
+}
+
+/* Hard single-rim guard for small app icons. The icon artwork owns the only
+ * visible silhouette: a painted host border plus the refracted wallpaper edge
+ * reads as two nested squircles at Dock scale. Keep the box size, but remove
+ * that physical border and every inset edge shadow. Include the wallpaper
+ * class so this rule cannot lose to the Echo Orbit-specific Dock calibration. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
+  .mac-app-icon {
+  border: 0;
+  box-shadow: 0 4px 10px rgba(4, 19, 52, 0.15);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
+  .mac-app-icon::after {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
+  :is(.mac-app-icon-gloss, .mac-app-icon-specular, .mac-app-icon-tint) {
+  border-radius: 0;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
+  .mac-app-icon-gloss {
+  opacity: 0.46;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
+  .mac-app-icon-specular {
+  opacity: 0.38;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-launchpad-app
+  .mac-app-icon {
+  box-shadow: 0 5px 13px rgba(4, 16, 45, 0.16);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-launchpad-app
+  .mac-app-icon-gloss {
+  opacity: 0.34;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-launchpad-app
+  .mac-app-icon-specular {
+  opacity: 0.26;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon {
+  box-shadow: 0 3px 8px rgba(5, 9, 28, 0.13);
+}
+
+/* Echo Orbit's menu items float over the scene; the bar should not read as a
+ * separate frosted rectangle. Retain only a very light local glint and enough
+ * blur to keep text legible over detailed wallpaper. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-menu-bar {
+  background-color: transparent;
+  background-image: none;
+  border-bottom-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-menu-bar[data-liquid-surface]::before,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-menu-bar[data-liquid-surface]::after {
+  opacity: 0;
+}
+
+/* The licensed raster gives the desktop a stable colour field; the original
+ * Echo ribbon artwork adds the finer flowing structure associated with Echo Orbit
+ * without redistributing a third-party wallpaper. Keep it quiet enough that it
+ * reads as atmospheric depth rather than a second competing illustration. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  > .desktop-wallpaper
+  > .desktop-wallpaper-art {
+  opacity: 1 !important;
+  mix-blend-mode: normal !important;
+  filter: none !important;
+  transform: none !important;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  > .desktop-wallpaper
+  > .desktop-wallpaper-fold {
+  display: none !important;
+}
+
+/* WebGL optical compositor -------------------------------------------------
+ * The transparent canvas paints only the pixels covered by a real glass
+ * surface. It sits above the wallpaper and below every DOM control, so text
+ * remains sharp while the scene underneath receives physical refraction. */
+.mac-liquid-webgl {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.mac-liquid-webgl[data-liquid-webgl="ready"] {
+  opacity: 1;
+}
+
+.macos-desktop-root:not(:is(.mac-liquid-crystal, .mac-liquid-softlight))
+  .mac-liquid-webgl {
+  display: none;
+}
+
+/* Once the one-pass compositor is ready, retire the duplicated DOM wallpaper
+ * samples for cards and Dock. They remain in the document as the exact SVG/CSS
+ * fallback for WebGL-disabled or context-lost browsers. */
+.macos-desktop-root.mac-liquid-crystal[data-liquid-webgl="ready"]
+  .mac-surface-lens,
+.macos-desktop-root.mac-liquid-crystal[data-liquid-webgl="ready"]
+  .mac-dock-lens {
+  display: none;
+}
+
+/* A single masked rim replaces the physical card border on the WebGL path.
+ * Its outer geometry is exactly the host geometry (inset: 0), so the pointer
+ * glint can travel around the lens without bringing back nested roundrects. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface] {
+  background-color: rgba(232, 232, 232, 0.075);
+  border-color: transparent;
+  backdrop-filter: blur(15px) saturate(152%) contrast(1.02);
+  -webkit-backdrop-filter: blur(15px) saturate(152%) contrast(1.02);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::before {
+  opacity: 0.34;
+  background:
+    radial-gradient(
+      120px 96px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.2),
+      rgba(208, 208, 208, 0.065) 28%,
+      transparent 66%
+    ),
+    linear-gradient(
+      116deg,
+      transparent 18%,
+      rgba(200, 200, 200, 0.065) 34%,
+      transparent 54%,
+      rgba(200, 200, 200, 0.045) 78%,
+      transparent 90%
+    );
+  mix-blend-mode: screen;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  :is(
+    .mac-calendar-widget,
+    .mac-agent-widget
+  )[data-liquid-surface][data-liquid-active="true"]::before {
+  opacity: 0.58;
+  filter: saturate(118%) brightness(1.035);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  :is(.mac-calendar-widget, .mac-agent-widget)[data-liquid-surface]::after {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: block;
+  padding: 1px;
+  content: "";
+  pointer-events: none;
+  background:
+    radial-gradient(
+      94px 86px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.86),
+      rgba(221, 221, 221, 0.36) 22%,
+      transparent 58%
+    ),
+    conic-gradient(
+      from 214deg,
+      rgba(200, 200, 200, 0.2),
+      rgba(255, 255, 255, 0.58) 15%,
+      rgba(203, 203, 203, 0.16) 30%,
+      rgba(12, 28, 62, 0.08) 60%,
+      rgba(231, 231, 231, 0.34) 84%,
+      rgba(200, 200, 200, 0.2)
+    );
+  border-radius: inherit;
+  corner-shape: squircle;
+  opacity: 0.28;
+  mix-blend-mode: screen;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  transition: opacity 140ms ease;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  :is(
+    .mac-calendar-widget,
+    .mac-agent-widget
+  )[data-liquid-surface][data-liquid-active="true"]::after {
+  opacity: 0.52;
+}
+
+/* The Dock keeps one structural tray edge; WebGL now supplies the moving
+ * colour seam beneath it, while this overlay only adds the local light bloom. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  .mac-dock::before {
+  background-color: rgba(238, 245, 255, 0.035);
+  border-color: transparent;
+  backdrop-filter: blur(7px) saturate(132%) contrast(1.01);
+  -webkit-backdrop-filter: blur(7px) saturate(132%) contrast(1.01);
+  box-shadow:
+    0 10px 28px rgba(4, 12, 32, 0.14),
+    0 2px 7px rgba(4, 12, 32, 0.065);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  .mac-dock::after {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: block;
+  padding: 1px;
+  content: "";
+  pointer-events: none;
+  background:
+    radial-gradient(
+      110px 72px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.7),
+      rgba(221, 221, 221, 0.22) 24%,
+      transparent 62%
+    ),
+    linear-gradient(
+      132deg,
+      rgba(255, 255, 255, 0.34),
+      rgba(255, 255, 255, 0.07) 34%,
+      rgba(20, 37, 68, 0.1) 70%,
+      rgba(237, 237, 237, 0.2)
+    );
+  border-radius: inherit;
+  corner-shape: squircle;
+  opacity: 0.26;
+  mix-blend-mode: screen;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  transition: opacity 140ms ease;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  .mac-dock[data-liquid-active="true"]::after {
+  display: block;
+  opacity: 0.46;
+}
+
+/* On the optical path the shader already paints the only tray edge. The DOM
+ * layer contributes volume and shadow only; a second white inset would read
+ * as a smaller roundrect nested inside the Dock. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-webgl="ready"]
+  .mac-dock::after {
+  box-shadow: none;
+}
+
+/* The trash glyph is content inside the Dock, not another rounded tile. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon[data-app-id="system:trash"] {
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon[data-app-id="system:trash"]
+  :is(.mac-app-icon-gloss, .mac-app-icon-specular, .mac-app-icon-tint) {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon[data-app-id="system:trash"]
+  .mac-app-icon-glyph {
+  width: 62%;
+  height: 72%;
+  color: rgba(58, 74, 96, 0.88);
+  filter: drop-shadow(0 1px 1px rgba(255, 255, 255, 0.34));
+  stroke-width: 1.6;
+}
+
+/* Status glyphs are content, not miniature glass cards. A circle is visually
+ * distinct from the widget's continuous roundrect, so it cannot be mistaken
+ * for a second nested card even at compact desktop scale. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-agent-orb {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  box-shadow: none;
+}
+
+/* Pointer energy belongs to the lens, not the wallpaper. Echo Orbit's large
+ * atmospheric caustics may drift slowly, but they must not translate when the
+ * user crosses the desktop or the whole scene appears to swim. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-liquid-caustic.is-a {
+  transform: rotate(-12deg);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-liquid-caustic.is-b {
+  transform: rotate(18deg);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-liquid-caustic {
+  animation: none;
+  will-change: auto;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .mac-liquid-webgl {
+    display: none;
+  }
+}
+
+/* Native compositor ---------------------------------------------------------
+ * AppKit and the KWin Wayland Effect own the complete material, including
+ * refraction and the single internal highlight. The X11 blur-region fallback
+ * keeps WebGL optics because it cannot install a custom compositor shader. */
+.macos-desktop-root[data-liquid-native="ready"] > .desktop-wallpaper {
+  opacity: 0;
+}
+
+.macos-desktop-root[data-liquid-native="ready"]:is(
+    [data-liquid-native-backend="appkit"],
+    [data-liquid-native-backend="kwin-wayland-effect"]
+  )
+  .mac-liquid-webgl {
+  display: none;
+}
+
+.macos-desktop-root[data-liquid-native="ready"] .mac-surface-lens,
+.macos-desktop-root[data-liquid-native="ready"] .mac-dock-lens {
+  display: none;
+}
+
+.macos-desktop-root[data-liquid-native="ready"]
+  [data-liquid-native-surface="ready"] {
+  background-color: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-native="ready"]
+  :is(
+    .mac-calendar-widget,
+    .mac-agent-widget
+  )[data-liquid-native-surface="ready"] {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-native="ready"]
+  :is(
+    .mac-calendar-widget,
+    .mac-agent-widget,
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-liquid-glass-panel
+  )[data-liquid-native-surface="ready"]::before,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-native="ready"]
+  :is(
+    .mac-calendar-widget,
+    .mac-agent-widget,
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-liquid-glass-panel
+  )[data-liquid-native-surface="ready"]::after {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-native="ready"]
+  .mac-dock[data-liquid-native-surface="ready"]::before {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit[data-liquid-native="ready"]
+  .mac-dock[data-liquid-native-surface="ready"]::after {
+  display: none;
+}
+
+/* User-tunable optical material --------------------------------------------
+ * These final overrides deliberately sit after the calibrated preset rules.
+ * A custom setup stays on the DOM/WebGL path, while untouched defaults may
+ * continue to use the platform-native compositor. */
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  .mac-menu-bar {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-custom-colour) var(--liquid-fill-ultra-thin),
+    transparent
+  ) !important;
+  backdrop-filter: blur(var(--liquid-blur-ultra-thin))
+    saturate(var(--liquid-saturation)) !important;
+  -webkit-backdrop-filter: blur(var(--liquid-blur-ultra-thin))
+    saturate(var(--liquid-saturation)) !important;
+}
+
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  .mac-dock::before {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-custom-colour) var(--liquid-fill-thin),
+    transparent
+  ) !important;
+  backdrop-filter: blur(var(--liquid-blur-thin))
+    saturate(var(--liquid-saturation)) !important;
+  -webkit-backdrop-filter: blur(var(--liquid-blur-thin))
+    saturate(var(--liquid-saturation)) !important;
+}
+
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  :is(
+    .mac-calendar-widget,
+    .mac-agent-widget,
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-liquid-glass-panel
+  ) {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-custom-colour) var(--liquid-fill-thick),
+    transparent
+  ) !important;
+  backdrop-filter: blur(var(--liquid-blur-thick))
+    saturate(var(--liquid-saturation)) !important;
+  -webkit-backdrop-filter: blur(var(--liquid-blur-thick))
+    saturate(var(--liquid-saturation)) !important;
+}
+
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  :is(
+    .mac-window,
+    .mac-about-dialog,
+    .mac-system-action-dialog,
+    .mac-finder-window
+  ) {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-custom-colour) var(--liquid-fill-ultra-thick),
+    transparent
+  ) !important;
+  backdrop-filter: blur(var(--liquid-blur-ultra-thick))
+    saturate(var(--liquid-saturation)) !important;
+  -webkit-backdrop-filter: blur(var(--liquid-blur-ultra-thick))
+    saturate(var(--liquid-saturation)) !important;
+}
+
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  :is(
+    .mac-control-network,
+    .mac-control-tile,
+    .mac-control-slider,
+    .mac-calendar-panel,
+    .mac-notification-card,
+    .mac-keycap
+  ) {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-custom-colour) var(--liquid-fill-inner),
+    transparent
+  ) !important;
+}
+
+/* At 100% the material has no milky paint at all. The WebGL transmission,
+ * clipped wallpaper copy, directional rim and shadow still provide the
+ * refraction and thickness cues, so "clear" does not mean "invisible". */
+.macos-desktop-root[data-liquid-custom="true"][data-liquid-transparency="100"]:not(
+    [data-liquid-native="ready"]
+  )
+  :is(
+    .mac-menu-bar,
+    .mac-calendar-widget,
+    .mac-agent-widget,
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-liquid-glass-panel,
+    .mac-window,
+    .mac-about-dialog,
+    .mac-system-action-dialog,
+    .mac-finder-window,
+    .mac-control-network,
+    .mac-control-tile,
+    .mac-control-slider,
+    .mac-calendar-panel,
+    .mac-notification-card,
+    .mac-keycap
+  ),
+.macos-desktop-root[data-liquid-custom="true"][data-liquid-transparency="100"]:not(
+    [data-liquid-native="ready"]
+  )
+  .mac-dock::before {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* Echo Signal Glass icon system -------------------------------------------
+ * First-party icons use vivid solid colours beneath one optical glass model.
+ * Cobalt, marine, sonar cyan, oxide orange and signal green make the family
+ * fresh and technical without multicolour gradients or decorative pink hues.
+ * Technical grids remain reserved for actual telemetry surfaces. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"] {
+  isolation: isolate;
+  overflow: hidden;
+  color: rgba(241, 249, 255, 0.96);
+  background: var(--echo-app-surface, var(--mac-app-gradient)) !important;
+  border: 0;
+  border-radius: 22%;
+  corner-shape: squircle;
+  box-shadow:
+    inset 0 -13px 19px rgba(12, 34, 67, 0.085),
+    0 1px 2px rgba(3, 9, 25, 0.2),
+    0 5px 12px rgba(3, 9, 25, 0.14),
+    0 14px 27px rgba(3, 9, 25, 0.075),
+    0 0 12px color-mix(in srgb, var(--echo-app-accent) 7%, transparent);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]::before,
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]::after {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-tech-field {
+  position: absolute;
+  inset: 1px;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--echo-app-accent) 10%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--echo-app-accent) 9%, transparent) 1px,
+      transparent 1px
+    ),
+    radial-gradient(
+      circle at 74% 23%,
+      color-mix(in srgb, var(--echo-app-accent) 22%, transparent),
+      transparent 30%
+    );
+  background-size:
+    8px 8px,
+    8px 8px,
+    auto;
+  border-radius: inherit;
+  opacity: 0.26;
+  -webkit-mask-image: linear-gradient(145deg, #000, transparent 72%);
+  mask-image: linear-gradient(145deg, #000, transparent 72%);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-tint {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-echo-signal {
+  position: absolute;
+  inset: 9%;
+  z-index: 1;
+  pointer-events: none;
+  background: conic-gradient(
+    from 42deg,
+    transparent 0deg 50deg,
+    var(--echo-app-accent) 54deg 306deg,
+    transparent 310deg 360deg
+  );
+  border-radius: 50%;
+  filter: drop-shadow(0 0 4px var(--echo-app-glow));
+  opacity: 0.055;
+  -webkit-mask: radial-gradient(
+    circle,
+    transparent 0 75%,
+    #000 77% 81%,
+    transparent 83%
+  );
+  mask: radial-gradient(
+    circle,
+    transparent 0 75%,
+    #000 77% 81%,
+    transparent 83%
+  );
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-echo-signal
+  > span {
+  position: absolute;
+  top: 50%;
+  right: -1%;
+  width: 4px;
+  height: 4px;
+  background: var(--echo-app-accent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 4px var(--echo-app-accent),
+    0 0 9px var(--echo-app-glow);
+  transform: translateY(-50%);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-gloss {
+  z-index: 2;
+  display: block;
+  inset: 0;
+  background:
+    radial-gradient(
+      92% 68% at 16% -8%,
+      rgba(255, 255, 255, 0.2),
+      rgba(198, 231, 255, 0.055) 38%,
+      transparent 68%
+    ),
+    radial-gradient(
+      74% 52% at 88% 112%,
+      color-mix(in srgb, var(--echo-app-accent) 12%, transparent),
+      transparent 70%
+    );
+  border-radius: inherit;
+  opacity: 0.86;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-specular {
+  z-index: 4;
+  display: block;
+  background:
+    radial-gradient(
+      46% 38% at var(--mac-icon-glint-x, 16%) var(--mac-icon-glint-y, 6%),
+      rgba(255, 255, 255, 0.24),
+      rgba(196, 232, 255, 0.07) 42%,
+      transparent 74%
+    ),
+    linear-gradient(
+      126deg,
+      transparent 18% 31%,
+      rgba(255, 255, 255, 0.1) 38%,
+      rgba(143, 214, 255, 0.035) 43%,
+      transparent 51% 100%
+    );
+  border-radius: inherit;
+  mix-blend-mode: screen;
+  opacity: 0.26;
+  transition: opacity 160ms ease;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  [data-liquid-icon][data-liquid-active="true"]
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-specular {
+  opacity: 0.52;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-optical-rim {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  padding: 1px;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      82% 56% at 12% -2%,
+      rgba(255, 255, 255, 0.86),
+      rgba(203, 235, 255, 0.32) 28%,
+      transparent 62%
+    ),
+    radial-gradient(
+      56% 70% at 104% 94%,
+      color-mix(in srgb, var(--echo-app-accent) 68%, transparent),
+      color-mix(in srgb, var(--echo-app-accent) 18%, transparent) 36%,
+      transparent 68%
+    ),
+    conic-gradient(
+      from 218deg,
+      rgba(207, 234, 255, 0.12),
+      rgba(255, 255, 255, 0.52) 14%,
+      rgba(255, 255, 255, 0.07) 31%,
+      transparent 47% 72%,
+      color-mix(in srgb, var(--echo-app-accent) 26%, transparent) 89%,
+      rgba(207, 234, 255, 0.12)
+    );
+  border-radius: inherit;
+  corner-shape: inherit;
+  opacity: 0.38;
+  mix-blend-mode: screen;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"]
+  :is(.mac-app-icon-art, .mac-app-icon-glyph) {
+  z-index: 3;
+  width: 77%;
+  height: 77%;
+  color: rgba(241, 249, 255, 0.96);
+  filter: drop-shadow(0 2px 2px rgba(0, 16, 38, 0.34))
+    drop-shadow(0 6px 8px rgba(0, 16, 38, 0.14))
+    drop-shadow(0 0 3px var(--echo-app-glow));
+}
+
+/* 浅色底座（钛灰、冰川）上，单色图形改用强调色。信号玻璃底色在所有壁纸
+   和主题下都会生效，所以这条规则不能只写在 orbit 作用域里；!important
+   用来压过各主题给图形统一设置的白色。 */
+.macos-desktop-root
+  .mac-app-icon[data-echo-family="true"][data-echo-surface="light"][data-icon-source]
+  :is(.mac-app-icon-art, .mac-app-icon-glyph) {
+  color: var(--echo-app-accent) !important;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.12)) !important;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"][data-app-id="echo:/photos"]
+  .mac-app-icon-art {
+  width: 83%;
+  height: 83%;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"][data-app-id="echo:/browser"]
+  .mac-app-icon-art {
+  width: 80%;
+  height: 80%;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"][data-app-id="echo:/workspace/realtime/new"]
+  .mac-app-icon-echo-signal {
+  inset: 4%;
+  opacity: 0.08;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-app-icon[data-echo-family="true"][data-app-id="echo:/workspace/realtime/new"]
+  .mac-app-icon-art {
+  width: 74%;
+  height: 74%;
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon[data-echo-family="true"] {
+  box-shadow:
+    inset 0 -11px 17px rgba(12, 34, 67, 0.075),
+    0 1px 2px rgba(3, 9, 25, 0.18),
+    0 4px 10px rgba(3, 9, 25, 0.13),
+    0 10px 20px rgba(3, 9, 25, 0.065),
+    0 0 10px color-mix(in srgb, var(--echo-app-accent) 6%, transparent);
+}
+
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+  .mac-dock
+  .mac-app-icon[data-echo-family="true"][data-app-id="system:trash"] {
+  overflow: hidden;
+  color: rgba(241, 249, 255, 0.96);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
+    :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app):hover
+    .mac-app-icon[data-echo-family="true"]
+    .mac-app-icon-echo-signal {
+    opacity: 0.14;
+    transform: rotate(12deg);
+    transition:
+      opacity 180ms ease,
+      transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+/* Shared Echo icon states. These stay independent from the wallpaper so the
+ * same app reads consistently on the desktop, in Launchpad and in the Dock. */
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-echo-family="true"][data-icon-state="active"] {
+  box-shadow:
+    inset 0 -11px 17px rgba(12, 34, 67, 0.075),
+    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 42%, transparent),
+    0 5px 14px rgba(3, 9, 25, 0.16),
+    0 0 18px var(--echo-app-glow);
+}
+
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-echo-family="true"][data-icon-state="thinking"] {
+  box-shadow:
+    inset 0 -11px 17px rgba(12, 34, 67, 0.075),
+    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 52%, transparent),
+    0 5px 14px rgba(3, 9, 25, 0.16),
+    0 0 22px var(--echo-app-glow);
+}
+
+.mac-app-icon-thinking-ring {
+  position: absolute;
+  inset: 3px;
+  z-index: 6;
+  pointer-events: none;
+  border: 2px solid color-mix(in srgb, var(--echo-app-accent) 76%, white);
+  border-color: color-mix(in srgb, var(--echo-app-accent) 76%, white)
+    transparent transparent;
+  border-radius: 20%;
+  corner-shape: squircle;
+}
+
+.mac-app-icon-complete-badge {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 7;
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  color: white;
+  background: #246bfd;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgba(10, 38, 105, 0.32);
+}
+
+.mac-app-icon-complete-badge > svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mac-app-icon[data-icon-state="thinking"] .mac-app-icon-thinking-ring {
+    animation: mac-app-icon-thinking 1.25s linear infinite;
+  }
+}
+
+@keyframes mac-app-icon-thinking {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Legibility floor under the tunable film -----------------------------------
+ * Transparency is a user slider that reaches 96%, at which point the film is
+ * ~4% opaque and text contrast is decided entirely by whatever wallpaper sits
+ * behind it. liquidGlassCssVariables() emits each fill as
+ * max(var(--liquid-fill-floor-*), <computed>), so raising a floor here lifts
+ * only the surfaces that fell below it and leaves louder tuning untouched.
+ * Values are per tier because a thin menu bar carries less text than a thick
+ * panel; they are deliberate minimums, not measured contrast ratios. */
+@media (prefers-contrast: more) {
+  .macos-desktop-root {
+    --liquid-fill-floor-ultra-thin: 34%;
+    --liquid-fill-floor-thin: 42%;
+    --liquid-fill-floor-thick: 62%;
+    --liquid-fill-floor-ultra-thick: 76%;
+    --liquid-fill-floor-inner: 56%;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .macos-desktop-root {
+    --liquid-fill-floor-ultra-thin: 28%;
+    --liquid-fill-floor-thin: 36%;
+    --liquid-fill-floor-thick: 54%;
+    --liquid-fill-floor-ultra-thick: 68%;
+    --liquid-fill-floor-inner: 48%;
+  }
+}
+
+/* Stable application icon contract -----------------------------------------
+ * Glass presets belong to containers, not app identity. Keep the authored
+ * icon shell identical across crystal/softlight, optical tuning and wallpaper
+ * variants; only explicit app activity states may add an outer signal. */
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon {
+  isolation: isolate;
+  border: 0;
+  border-radius: 22%;
+  corner-shape: squircle;
+  box-shadow: 0 4px 10px rgba(4, 19, 52, 0.15);
+  filter: none;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon::after {
+  display: none;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"] {
+  overflow: hidden;
+  color: rgba(248, 251, 255, 0.98);
+  background: var(--echo-app-surface, var(--mac-app-gradient)) !important;
+  box-shadow:
+    0 1px 2px rgba(3, 9, 25, 0.18),
+    0 4px 10px rgba(3, 9, 25, 0.13),
+    0 10px 20px rgba(3, 9, 25, 0.065);
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon-liquid-backdrop,
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon-tint {
+  display: none;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-gloss {
+  display: none;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-specular {
+  display: none;
+  animation: none;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]
+  .mac-app-icon-optical-rim {
+  display: none;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]
+  :is(.mac-app-icon-tech-field, .mac-app-icon-echo-signal) {
+  display: none !important;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"]
+  :is(.mac-app-icon-art, .mac-app-icon-glyph) {
+  z-index: 3;
+  width: 58%;
+  height: 58%;
+  color: rgba(248, 251, 255, 0.98);
+  filter: drop-shadow(0 2px 3px rgba(0, 16, 38, 0.18));
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-app-id="echo:/workspace/realtime/new"]
+  .mac-app-icon-art {
+  width: 70%;
+  height: 70%;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-app-id="system:launchpad"]
+  .mac-app-icon-glyph {
+  color: #667085 !important;
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"][data-icon-state="active"] {
+  box-shadow:
+    inset 0 -10px 16px rgba(12, 34, 67, 0.075),
+    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 42%, transparent),
+    0 5px 14px rgba(3, 9, 25, 0.16),
+    0 0 18px var(--echo-app-glow);
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
+  .mac-app-icon[data-echo-family="true"][data-icon-state="thinking"] {
+  box-shadow:
+    inset 0 -10px 16px rgba(12, 34, 67, 0.075),
+    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 52%, transparent),
+    0 5px 14px rgba(3, 9, 25, 0.16),
+    0 0 22px var(--echo-app-glow);
+}
+
+@media (min-width: 721px) {
+  .macos-desktop-root .mac-liquid-glass-panel {
+    bottom: 96px;
+    max-height: calc(100vh - 128px);
+  }
+
+  .macos-desktop-root .mac-dock {
+    --dock-glass-height: 78px;
+    bottom: 10px;
+    align-items: center;
+    padding: 7px;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item {
+    width: 62px;
+    height: 62px;
+    place-items: center;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item-inner {
+    width: 62px;
+    height: 62px;
+    transform: none !important;
+  }
+
+  .macos-desktop-root .mac-dock .mac-app-icon {
+    width: 60px;
+    height: 60px;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item-spring {
+    transform: none;
+  }
+
+  .macos-desktop-root
+    .mac-dock
+    .dock-item[data-dock-pressed="true"]
+    .dock-item-spring {
+    transform: translateY(0.5px) scale(0.97);
+  }
+}
+
+/* Softlight is diffusion, not geometric refraction. The compositor path can
+ * pull high-contrast Dock pixels far into the inspector panel, producing
+ * displaced app-icon ghosts. Keep softlight on the stable blur fallback. */
+.macos-desktop-root.mac-liquid-softlight .mac-liquid-webgl {
+  display: none;
+}
+
+.macos-desktop-root.mac-liquid-softlight
+  .mac-liquid-glass-panel[data-liquid-surface] {
+  background-color: rgba(232, 242, 249, 0.985) !important;
+  background-image:
+    radial-gradient(
+      360px 260px at var(--liquid-local-x) var(--liquid-local-y),
+      rgba(255, 255, 255, 0.34),
+      transparent 72%
+    ),
+    linear-gradient(145deg, rgba(240, 240, 240, 0.2), rgba(222, 222, 222, 0.18));
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.macos-desktop-root.mac-liquid-softlight
+  .mac-liquid-glass-panel[data-liquid-surface]::before,
+.macos-desktop-root.mac-liquid-softlight
+  .mac-liquid-glass-panel[data-liquid-surface]::after {
+  display: none;
+}
+
+/* Dock geometry contract ---------------------------------------------------
+ * Crystal and softlight may paint different material, but they must never
+ * change the tray silhouette or move its contents. Keep every visual layer on
+ * the same 78px box; in particular, neutralise the optical path's `inset: 0`
+ * overlay and motion transform so switching presets cannot resize or offset
+ * the apparent Dock. */
+@media (min-width: 721px) {
+  .macos-desktop-root .mac-dock {
+    --dock-glass-height: 78px;
+    bottom: 10px;
+    height: 78px;
+    min-height: 78px;
+    max-height: 78px;
+    align-items: center;
+    padding: 7px;
+    border-radius: 22px;
+    box-sizing: border-box;
+  }
+
+  .macos-desktop-root .mac-dock::before,
+  .macos-desktop-root .mac-dock::after,
+  .macos-desktop-root .mac-dock-lens {
+    inset: auto auto 0 50%;
+    width: var(--dock-glass-width, 100%);
+    height: 78px;
+    min-height: 78px;
+    max-height: 78px;
+    padding: 0;
+    border-radius: 22px;
+    box-sizing: border-box;
+    transform: translateX(-50%) !important;
+  }
+
+  .macos-desktop-root .mac-dock::before {
+    display: block !important;
+    background-color: rgba(234, 234, 234, 0.34) !important;
+    background-image: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.22),
+      rgba(255, 255, 255, 0.055) 38%,
+      rgba(20, 35, 66, 0.035)
+    ) !important;
+    border: 1px solid rgba(244, 249, 255, 0.5) !important;
+    box-shadow:
+      0 12px 30px rgba(4, 12, 32, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.5),
+      inset 0 -1px 0 rgba(18, 32, 58, 0.12) !important;
+    opacity: 1 !important;
+    mix-blend-mode: normal !important;
+    filter: none !important;
+    backdrop-filter: blur(24px) saturate(158%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(158%) !important;
+    -webkit-mask: none !important;
+    mask: none !important;
+  }
+
+  .macos-desktop-root .mac-dock::after,
+  .macos-desktop-root .mac-dock-lens {
+    display: none !important;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item,
+  .macos-desktop-root .mac-dock .dock-item-inner,
+  .macos-desktop-root .mac-dock .dock-item-spring {
+    width: 62px;
+    height: 62px;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item {
+    display: grid;
+    align-self: center;
+    place-items: center;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item-inner,
+  .macos-desktop-root .mac-dock .dock-item-spring {
+    margin: 0;
+    translate: none;
+    transform: none !important;
+  }
+
+  .macos-desktop-root .mac-dock .mac-app-icon {
+    width: 60px;
+    height: 60px;
+    min-width: 60px;
+    min-height: 60px;
+    max-width: 60px;
+    max-height: 60px;
+  }
+
+  .macos-desktop-root
+    .mac-dock
+    .mac-app-icon[data-echo-family="true"]
+    :is(.mac-app-icon-art, .mac-app-icon-glyph) {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px;
+    min-height: 34px;
+    max-width: 34px;
+    max-height: 34px;
+    translate: none;
+    transform: none !important;
+    transform-origin: center;
+    color: rgba(248, 251, 255, 0.98) !important;
+    filter: none !important;
+    opacity: 1 !important;
+  }
+
+  .macos-desktop-root
+    .mac-dock
+    .mac-app-icon[data-app-id="system:launchpad"]
+    .mac-app-icon-glyph {
+    color: #667085 !important;
+  }
+
+  .macos-desktop-root
+    .mac-dock
+    .mac-app-icon[data-echo-family="true"]
+    .mac-app-icon-glyph {
+    stroke-width: 2 !important;
+  }
+
+  .macos-desktop-root
+    .mac-dock
+    .mac-app-icon[data-app-id="echo:/workspace/realtime/new"]
+    .mac-app-icon-art {
+    width: 42px !important;
+    height: 42px !important;
+    min-width: 42px;
+    min-height: 42px;
+    max-width: 42px;
+    max-height: 42px;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item,
+  .macos-desktop-root .mac-dock .dock-item-inner,
+  .macos-desktop-root .mac-dock .dock-item-spring,
+  .macos-desktop-root .mac-dock .mac-app-icon {
+    transition-property: none !important;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item::after {
+    display: none !important;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item:hover .mac-app-icon,
+  .macos-desktop-root
+    .mac-dock
+    .dock-item[data-dock-pressed="true"]
+    .mac-app-icon {
+    filter: none !important;
+    transform: none !important;
+  }
+}
+

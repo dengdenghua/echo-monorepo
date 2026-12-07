@@ -1,8 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { coderQueryKeys, type CoderModelProfile } from "@/core/coder/api";
-import { readCodexContextBudget } from "@/core/models/codex-context-budget";
 import { useOptionalAuth } from "@/providers/AuthProvider";
-import { codeBuddyTurnPreferences } from "@/core/models/codebuddy-preferences";
 /**
  * Realtime-backed implementation of `useThreadStream`.
  *
@@ -13,6 +11,11 @@ import { codeBuddyTurnPreferences } from "@/core/models/codebuddy-preferences";
 
 import { executionEnginePreference } from "@/core/realtime/execution-policy";
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTeamThreadUpdateRefresh } from "./use-team-thread-refresh";
+import {
+  buildOutboundMetadataContext,
+  stringValue,
+} from "./outbound-context";
 
 import {
   conversationIsLoading,
@@ -52,7 +55,7 @@ import type {
 
 import type { BaseStream } from "@/core/api/use-stream-types";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline";
-import type { AgentThreadState, ReasoningEffort } from "@/core/threads/types";
+import type { AgentThreadState } from "@/core/threads/types";
 import type { ToolEndEvent } from "@/core/threads/hooks";
 import { getStreamErrorMessage } from "@/core/threads/errors";
 import {
@@ -73,13 +76,11 @@ import {
   commandExecutionToolName,
 } from "./realtime-tool-compat";
 import { liveEventIsReportLike } from "./report-deliverable";
-import {
-  applyCodexComposerModeContext,
-  parseCodexComposerModeMarker,
-} from "./codex-composer-mode";
+import { parseCodexComposerModeMarker } from "./codex-composer-mode";
 import {
   RETRY_PENDING_MESSAGE_EVENT,
   acknowledgedClientMessageIds,
+  dispatchNewConfirmedMessages,
   newClientMessageId,
   mergeOptimisticHumanMessages,
   optimisticMessageReducer,
@@ -163,41 +164,6 @@ export interface UseThreadStreamRealtimeOptions {
   onToolEnd?: (event: ToolEndEvent) => void;
   /** Opaque settings bag surfaced to the server as turn context. */
   context?: unknown;
-}
-
-function reasoningEffortValue(value: unknown): ReasoningEffort | undefined {
-  // `off` is a UI/provider capability value, not a valid public
-  // turn/start effort.  Preserve it in metadata so the selected provider can
-  // disable thinking, but never forward it as the protocol-level `effort`
-  // field (which only accepts concrete reasoning tiers).
-  if (value === "off") return undefined;
-  if (
-    value === "minimal" ||
-    value === "low" ||
-    value === "medium" ||
-    value === "high" ||
-    value === "xhigh" ||
-    value === "max"
-  ) {
-    return value;
-  }
-  return undefined;
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function topologyIdValue(value: Record<string, unknown>): string | undefined {
-  return stringValue(value.topology_id) ?? stringValue(value.topologyId);
-}
-
-function stripUndefinedValues(
-  value: Record<string, unknown>,
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(value).filter(([, entry]) => entry !== undefined),
-  );
 }
 
 function activeConversationThreadId(
@@ -1358,10 +1324,6 @@ export function useThreadStreamRealtime(
   const effectiveSandboxPolicy =
     sandboxPolicy ?? permissionRuntime.sandboxPolicy;
 
-  // Mapped conversation view. Re-derives only when
-  // the underlying `state` object identity changes; the realtime
-  // reducer already short-circuits when nothing changed, so this is
-  // cheap.
   const mapped = useMemo<AgentThreadState>(
     () => conversationToAgentThreadState(state),
     [state],
@@ -1370,16 +1332,11 @@ export function useThreadStreamRealtime(
     () => acknowledgedClientMessageIds(mapped.messages),
     [mapped.messages],
   );
+  const confirmedTrackerRef = useRef({ threadEpoch, ids: new Set<string>() });
   useEffect(() => {
-    for (const clientMessageId of acknowledgedOutboundIds) {
-      window.dispatchEvent(new CustomEvent("echo:message-confirmed", {
-        detail: { threadId, clientMessageId },
-      }));
+    if (dispatchNewConfirmedMessages(confirmedTrackerRef.current, threadEpoch, threadId, acknowledgedOutboundIds)) {
+      updateOptimisticMessages(threadEpoch, { type: "acknowledge", clientMessageIds: acknowledgedOutboundIds });
     }
-    updateOptimisticMessages(threadEpoch, {
-      type: "acknowledge",
-      clientMessageIds: acknowledgedOutboundIds,
-    });
   }, [acknowledgedOutboundIds, threadEpoch, threadId, updateOptimisticMessages]);
   const visibleMessages = useMemo(
     () =>
@@ -1606,6 +1563,7 @@ export function useThreadStreamRealtime(
 
   const refresh = useCallback(() => resume(), [resume]);
   const lastTurnStatus = state.turns.at(-1)?.status;
+  useTeamThreadUpdateRefresh(threadId, lastTurnStatus, resume);
 
   const exposedThread = useMemo<
     ExposedRealtimeThread & { compact: typeof compact; vitals: typeof vitals }
@@ -1620,8 +1578,7 @@ export function useThreadStreamRealtime(
       error,
       stop,
       refresh,
-      // Realtime sends through ``sendMessage`` -> ``startTurn``; this no-op only
-      // keeps the BaseStream contract for code that introspects the shape.
+      // Realtime sends through ``sendMessage`` -> ``startTurn`` (BaseStream shape compat).
       submit: () => {},
       threadId: activeThreadId || null,
       compact,
@@ -1650,10 +1607,14 @@ export function useThreadStreamRealtime(
     ],
   );
 
+  const inFlightDeliveriesRef = useRef<Set<string>>(new Set());
+
   const deliverOutbound = useCallback(
     (outbound: PendingOutboundMessage) => {
       const deliveryEpoch = threadEpoch;
       if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+      if (inFlightDeliveriesRef.current.has(outbound.clientMessageId)) return;
+      inFlightDeliveriesRef.current.add(outbound.clientMessageId);
       const rawText = outbound.message.text.trim();
       const parsedComposerMode = parseCodexComposerModeMarker(rawText);
       const text = parsedComposerMode.text.trim();
@@ -1662,115 +1623,98 @@ export function useThreadStreamRealtime(
       updateOptimisticMessages(deliveryEpoch, {
         type: "set-delivery",
         clientMessageId: outbound.clientMessageId,
-        deliveryState: transportReady ? "sending" : "queued",
+        deliveryState: "sending",
       });
       void (async () => {
-        if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-        setSendErrorForEpoch(deliveryEpoch, null);
-        if (outbound.intent === "steer") {
-          if (!runningTurnId || runningTurnId !== outbound.targetTurnId) {
-            throw new Error(t.conversation.steeringTurnUnavailable);
-          }
-          if (files.length > 0) {
-            throw new Error(
-              "Files cannot be added while the current task is running; send a text correction or stop first.",
-            );
-          }
-          if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-          await steer({ input: text, itemId: outbound.clientMessageId });
-          if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-          window.dispatchEvent(
-            new CustomEvent(STEER_RECEIPT_EVENT, {
-              detail: {
-                threadId: outbound.threadId,
-                clientMessageId: outbound.clientMessageId,
-              },
-            }),
-          );
-          return;
-        }
-        if (isLoading && !queuesGroup) {
-          throw new Error(t.conversation.previousMessagePending);
-        }
-        setUploadingForEpoch(deliveryEpoch, hasFileUploads);
         try {
-          const attachments =
-            outbound.threadId && outbound.threadId !== "new"
-              ? await uploadPromptInputFiles(outbound.threadId, files)
-              : await fallbackFileAttachmentsAsync(files);
-          // Uploads can outlive a route switch. Never let an A upload resume
-          // through useRealtimeThread's now-current B client.
           if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-          // No upload toast here: the composer chip owns that signal now. A
-          // floating "uploaded 1 file" popup fired at send time told the user
-          // about work they had already watched finish, and it appeared
-          // detached from the attachment it described.
-          const rawContext =
-            context && typeof context === "object"
-              ? (context as Record<string, unknown>)
-              : {};
-          const currentModelProfile = modelControlCache?.getQueryData<CoderModelProfile>(coderQueryKeys(modelControlPrincipal).profile);
-          const budgetModel = rawContext.model_scope === "task" ? model : (currentModelProfile?.effective_model || model);
-          const explicitMode = stringValue(rawContext.mode);
-          const selectedMode = explicitMode ?? "code";
-          const explicitCapabilityMode = stringValue(
-            rawContext.capability_mode,
-          );
-          const explicitCodeMode = stringValue(rawContext.code_mode);
-          const shouldDefaultCodeCapability =
-            !explicitMode || selectedMode === "code";
-          const runtimeContext = applyCodexComposerModeContext(
-            stripUndefinedValues({
-              ...rawContext,
-              codex_autocompact: readCodexContextBudget(modelControlPrincipal, budgetModel || "auto"),
-              ...codeBuddyTurnPreferences(modelControlPrincipal, model || "auto", rawContext.execution_engine_preference),
-              mode: selectedMode,
-              capability_mode:
-                explicitCapabilityMode ??
-                (shouldDefaultCodeCapability ? "code" : undefined),
-              code_mode:
-                explicitCodeMode ??
-                (shouldDefaultCodeCapability ? "solo" : undefined),
-              permission_mode: permissionRuntime.mode,
-              approvals_reviewer: permissionRuntime.approvalReviewer,
-              sandbox_mode: permissionRuntime.sandbox_mode,
-              execution_environment: permissionRuntime.execution_environment,
-            }),
-            parsedComposerMode.mode,
-          );
-          const reasoningEffort = reasoningEffortValue(
-            rawContext["reasoning_effort"],
-          );
-          const topologyId = topologyIdValue(rawContext);
-          const metadataContext = reasoningEffort
-            ? { ...runtimeContext, reasoning_effort: reasoningEffort }
-            : runtimeContext;
-          const projectCwd = stringValue(metadataContext.workspace_path);
-          setUploadingForEpoch(deliveryEpoch, false);
-          if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-          await startTurn({
-            input: text,
-            executionEngine: executionEnginePreference(rawContext.execution_engine_preference),
-            ...(projectCwd ? { cwd: projectCwd } : {}),
-            clientItemId: outbound.clientMessageId,
-            attachments,
-            approvalPolicy: effectiveApprovalPolicy,
-            sandboxPolicy: effectiveSandboxPolicy,
-            ...(permissionRuntime.planningMode ? { planningMode: true } : {}),
-            ...(parsedComposerMode.mode === "plan" ||
-            parsedComposerMode.mode === "spec"
-              ? { planningMode: true }
-              : {}),
-            ...(model ? { model } : {}),
-            ...(reasoningEffort ? { effort: reasoningEffort } : {}),
-            ...(topologyId ? { topologyId } : {}),
-            metadata: {
-              context: metadataContext,
-            },
-          });
-          if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+          setSendErrorForEpoch(deliveryEpoch, null);
+          if (outbound.intent === "steer") {
+            if (!runningTurnId || runningTurnId !== outbound.targetTurnId) {
+              throw new Error(t.conversation.steeringTurnUnavailable);
+            }
+            if (files.length > 0) {
+              throw new Error(
+                "Files cannot be added while the current task is running; send a text correction or stop first.",
+              );
+            }
+            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+            await steer({ input: text, itemId: outbound.clientMessageId });
+            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+            window.dispatchEvent(
+              new CustomEvent(STEER_RECEIPT_EVENT, {
+                detail: {
+                  threadId: outbound.threadId,
+                  clientMessageId: outbound.clientMessageId,
+                },
+              }),
+            );
+            return;
+          }
+          if (isLoading && !queuesGroup) {
+            throw new Error(t.conversation.previousMessagePending);
+          }
+          setUploadingForEpoch(deliveryEpoch, hasFileUploads);
+          try {
+            const attachments =
+              outbound.threadId && outbound.threadId !== "new"
+                ? await uploadPromptInputFiles(outbound.threadId, files)
+                : await fallbackFileAttachmentsAsync(files);
+            // Uploads can outlive a route switch. Never let an A upload resume
+            // through useRealtimeThread's now-current B client.
+            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+            // No upload toast here: the composer chip owns that signal now. A
+            // floating "uploaded 1 file" popup fired at send time told the user
+            // about work they had already watched finish, and it appeared
+            // detached from the attachment it described.
+            const rawContext =
+              context && typeof context === "object"
+                ? (context as Record<string, unknown>)
+                : {};
+            const currentModelProfile = modelControlCache?.getQueryData<CoderModelProfile>(
+              coderQueryKeys(modelControlPrincipal).profile,
+            );
+            const budgetModel =
+              rawContext.model_scope === "task"
+                ? model
+                : currentModelProfile?.effective_model || model;
+            const { metadataContext, reasoningEffort, topologyId, projectCwd } =
+              buildOutboundMetadataContext({
+                rawContext,
+                model,
+                budgetModel,
+                modelControlPrincipal,
+                composerMode: parsedComposerMode.mode,
+                permissionRuntime,
+              });
+            setUploadingForEpoch(deliveryEpoch, false);
+            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+            await startTurn({
+              input: text,
+              executionEngine: executionEnginePreference(rawContext.execution_engine_preference),
+              ...(projectCwd ? { cwd: projectCwd } : {}),
+              clientItemId: outbound.clientMessageId,
+              attachments,
+              approvalPolicy: effectiveApprovalPolicy,
+              sandboxPolicy: effectiveSandboxPolicy,
+              ...(permissionRuntime.planningMode ? { planningMode: true } : {}),
+              ...(parsedComposerMode.mode === "plan" ||
+              parsedComposerMode.mode === "spec"
+                ? { planningMode: true }
+                : {}),
+              ...(model ? { model } : {}),
+              ...(reasoningEffort ? { effort: reasoningEffort } : {}),
+              ...(topologyId ? { topologyId } : {}),
+              metadata: {
+                context: metadataContext,
+              },
+            });
+            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+          } finally {
+            setUploadingForEpoch(deliveryEpoch, false);
+          }
         } finally {
-          setUploadingForEpoch(deliveryEpoch, false);
+          inFlightDeliveriesRef.current.delete(outbound.clientMessageId);
         }
       })().catch((err) => {
         if (!isCurrentThreadEpoch(deliveryEpoch)) return;
@@ -1830,12 +1774,7 @@ export function useThreadStreamRealtime(
       context,
       queuesGroup,
       threadEpoch,
-      permissionRuntime.mode,
-      permissionRuntime.approvalReviewer,
-      permissionRuntime.planningMode,
-      permissionRuntime.sandbox_mode,
-      permissionRuntime.execution_environment,
-      transportReady,
+      permissionRuntime,
       t.conversation.previousMessagePending,
       t.conversation.steeringTurnUnavailable,
       t.streaming?.networkLost,

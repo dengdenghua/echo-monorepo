@@ -162,3 +162,70 @@ def test_continuity_http_router(tmp_path: Path) -> None:
     )
     assert r_handoff.status_code == 200
     assert r_handoff.json()["item"]["status"] == "handoff_ready"
+
+
+def test_continuity_airdrop_clipboard_and_lan_discovery(tmp_path: Path) -> None:
+    storage = tmp_path / "airdrop-continuity.json"
+    bus = ContinuityBus(storage_path=storage)
+
+    air = bus.publish_airdrop(
+        source_device="pixel-9",
+        title="Meeting Photo",
+        payload_kind="image",
+        file_name="whiteboard.png",
+        blob_url="/api/appliance/device-link/blobs/b1",
+        size_bytes=2048,
+        target_devices=["desktop-1"],
+    )
+    assert air.kind == "airdrop"
+    assert air.status == "received"
+
+    clip = bus.publish_clipboard_sync(
+        source_device="desktop-1",
+        text="https://example.com/spec",
+        kind="url",
+        target_devices=["pixel-9"],
+    )
+    assert clip.kind == "clipboard_sync"
+    assert clip.metadata["text"] == "https://example.com/spec"
+
+    snap_desktop = bus.snapshot(device_id="desktop-1")
+    assert len(snap_desktop["airdrops"]) == 1
+    assert snap_desktop["airdrops"][0]["metadata"]["file_name"] == "whiteboard.png"
+    assert len(snap_desktop["clipboard_sync"]) == 1
+
+    # Reload from disk preserves airdrop & clipboard sync items
+    reloaded = ContinuityBus(storage_path=storage)
+    assert len(reloaded.snapshot(device_id="desktop-1")["airdrops"]) == 1
+
+    api = FastAPI()
+    api.include_router(create_continuity_router(bus_provider=lambda: bus, require_auth=False))
+    client = TestClient(api)
+
+    r_air = client.post(
+        "/api/continuity/airdrop",
+        json={
+            "source_device": "phone-2",
+            "title": "Invoice PDF",
+            "payload_kind": "file",
+            "file_name": "invoice.pdf",
+            "size_bytes": 4096,
+        },
+    )
+    assert r_air.status_code == 200
+    assert r_air.json()["item"]["kind"] == "airdrop"
+
+    r_clip = client.post(
+        "/api/continuity/clipboard",
+        json={"source_device": "desktop-1", "text": "OTP 948201", "kind": "otp"},
+    )
+    assert r_clip.status_code == 200
+    assert r_clip.json()["item"]["metadata"]["text"] == "OTP 948201"
+
+    r_disc = client.get("/api/continuity/discover")
+    assert r_disc.status_code == 200
+    beacon = r_disc.json()
+    assert beacon["service_type"] == "_echo-os._tcp.local."
+    assert len(beacon["lan_ips"]) >= 1
+    assert "/#/mobile" in beacon["endpoints"]["mobilePwaUrl"]
+

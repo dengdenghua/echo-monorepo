@@ -1,0 +1,71 @@
+name: Build Python Packages
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact_name:
+        description: Artifact name containing wheel and sdist packages
+        value: monorepo-python-packages
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-python-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-wheels:
+    name: Build echo-ai-runtime and echo-os wheels & sdists
+    runs-on: ubuntu-24.04
+    env:
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.25"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Build Python packages into dist/wheels
+        run: |
+          rm -rf dist/wheels
+          uv build --package echo-ai-runtime --out-dir dist/wheels
+          uv build --package echo-os --out-dir dist/wheels
+          ls -lh dist/wheels
+
+      - name: Verify built wheels and sdists
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          out = Path("dist/wheels")
+          files = {p.name for p in out.iterdir() if p.is_file()}
+          required_prefixes = (
+              "echo_ai_runtime-",
+              "echo_os-",
+          )
+          for prefix in required_prefixes:
+              has_whl = any(name.startswith(prefix) and name.endswith(".whl") for name in files)
+              has_sdist = any(name.startswith(prefix) and name.endswith(".tar.gz") for name in files)
+              if not (has_whl and has_sdist):
+                  raise SystemExit(
+                      f"Missing wheel or sdist for {prefix}; found={sorted(files)}"
+                  )
+          print("Verified Python artifacts:", sorted(files))
+          PY
+
+      - name: Upload Python packages artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monorepo-python-packages
+          path: dist/wheels/*
+          if-no-files-found: error
+          retention-days: 14

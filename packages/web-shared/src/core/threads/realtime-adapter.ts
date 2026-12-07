@@ -464,6 +464,19 @@ function turnToMessages(turn: Turn): Message[] {
       }
       case "mcpToolCall": {
         const mcp = item;
+        // Bridged child subagent tool calls (server="subagent" except lifecycle
+        // markers) and progress heartbeats belong only to the right-hand
+        // Workbench process trace. Projecting each child step into main chat
+        // breaks apart the unified cluster card into duplicate "运行中" rows.
+        const isLifecycleMarker =
+          mcp.tool === "__subagent_spawned__" ||
+          mcp.tool === "__subagent_finished__";
+        if (
+          mcp.tool === "__subagent_progress__" ||
+          (mcp.server === "subagent" && !isLifecycleMarker)
+        ) {
+          break;
+        }
         // Sub-agent lifecycle markers carry their identity payload in
         // ``result`` (finish) rather than ``arguments`` (spawn) — see
         // ``_subagent_lifecycle_item_from_journal``. The renderer only reads

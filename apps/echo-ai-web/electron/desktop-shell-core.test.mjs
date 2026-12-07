@@ -172,3 +172,37 @@ describe("journal persistence", () => {
     expect(raw).toContain("\n");
   });
 });
+
+describe("validateOpenItemPath and validateRevealItemPath", () => {
+  it("allows benign files inside allowed roots", () => {
+    const file = path.join(tmpRoot, "note.txt");
+    writeFileSync(file, "ok");
+    expect(desktopCore.validateOpenItemPath(file, [tmpRoot])).toEqual({
+      ok: true,
+      path: path.resolve(file),
+    });
+    expect(desktopCore.validateRevealItemPath(file)).toEqual({
+      ok: true,
+      path: path.resolve(file),
+    });
+  });
+
+  it("blocks dangerous executables, UNC paths, ADS colons, and outside-root escapes", () => {
+    const exe = path.join(tmpRoot, "payload.exe");
+    writeFileSync(exe, "");
+    expect(desktopCore.validateOpenItemPath(exe, [tmpRoot]).ok).toBe(false);
+    expect(desktopCore.validateOpenItemPath("\\\\evil\\share\\doc.pdf").ok).toBe(
+      false,
+    );
+    expect(
+      desktopCore.validateOpenItemPath(path.join(tmpRoot, "x.txt:hidden"), [
+        tmpRoot,
+      ]).ok,
+    ).toBe(false);
+    const outside = path.join(path.dirname(tmpRoot), "outside.txt");
+    expect(desktopCore.validateOpenItemPath(outside, [tmpRoot]).ok).toBe(false);
+    expect(desktopCore.validateRevealItemPath("\\\\evil\\share\\x").ok).toBe(
+      false,
+    );
+  });
+});

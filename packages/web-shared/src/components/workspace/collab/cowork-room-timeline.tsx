@@ -38,6 +38,7 @@ export interface CoworkRoomTimelineProps {
   messages: CoworkRoomMessage[];
   participants?: CoworkRoomParticipant[];
   currentParticipantId?: string | null;
+  threadId?: string | null;
   messageActions?: CoworkRoomMessageActionOptions | false;
   onEntityClick?: (entity: CoworkRoomEntityRef) => void;
   emptyLabel?: ReactNode;
@@ -48,6 +49,7 @@ export interface CoworkRoomTimelineEntryProps {
   message: CoworkRoomMessage;
   participants?: CoworkRoomParticipant[];
   currentParticipantId?: string | null;
+  threadId?: string | null;
   messageActions?: CoworkRoomMessageActionOptions | false;
   onEntityClick?: (entity: CoworkRoomEntityRef) => void;
   className?: string;
@@ -205,6 +207,23 @@ function EntityReferences({
   );
 }
 
+function scrollToRoomSequence(seq: number) {
+  const target = document.querySelector<HTMLElement>(
+    `[data-message-seq="${seq}"]`,
+  );
+  if (!target) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.add(
+    "ring-2",
+    "ring-primary/50",
+    "rounded-xl",
+    "transition-shadow",
+  );
+  window.setTimeout(() => {
+    target.classList.remove("ring-2", "ring-primary/50");
+  }, 1500);
+}
+
 function ReplyReference({
   reply,
   participantById,
@@ -222,8 +241,8 @@ function ReplyReference({
       : "原消息");
   const preview = reply.text?.replace(/\s+/g, " ").trim();
   if (!preview && !reply.seq) return null;
-  return (
-    <div className="mb-2 flex max-w-full items-start gap-1.5 rounded-md border-l-2 border-primary/35 bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
+  const content = (
+    <>
       <span className="shrink-0 font-medium text-foreground/70">
         回复 {author}
       </span>
@@ -233,6 +252,22 @@ function ReplyReference({
         </span>
       ) : null}
       {preview ? <span className="min-w-0 truncate">{preview}</span> : null}
+    </>
+  );
+  if (reply.seq) {
+    return (
+      <button
+        type="button"
+        onClick={() => scrollToRoomSequence(reply.seq!)}
+        className="mb-2 flex max-w-full cursor-pointer items-start gap-1.5 rounded-md border-l-2 border-primary/35 bg-muted/40 px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        {content}
+      </button>
+    );
+  }
+  return (
+    <div className="mb-2 flex max-w-full items-start gap-1.5 rounded-md border-l-2 border-primary/35 bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
+      {content}
     </div>
   );
 }
@@ -250,6 +285,7 @@ function CoworkRoomTimelineEntryContent({
   message,
   participantById,
   currentParticipantId,
+  threadId: explicitThreadId,
   messageActions,
   onEntityClick,
   className,
@@ -312,7 +348,7 @@ function CoworkRoomTimelineEntryContent({
     ),
   );
 
-  const threadId = message.room_id || "";
+  const threadId = explicitThreadId || message.session_id || message.room_id || "";
   const isDigitalRole =
     participant?.kind === "role" || Boolean(participant?.accountable_owner);
   const isTakeover = participant?.driver === "human";
@@ -601,7 +637,7 @@ function CoworkRoomTimelineEntryContent({
                 type="button"
                 aria-label={`查看 ${annotationCount} 条批注`}
                 onClick={() => setShowAnnotations((current) => !current)}
-                className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/15"
+                className="rounded-full bg-primary/10 px-1.5 py-0.5 text-micro font-medium text-primary hover:bg-primary/15"
               >
                 {annotationCount}
               </button>
@@ -628,6 +664,7 @@ export function CoworkRoomTimelineEntry({
   message,
   participants = [],
   currentParticipantId,
+  threadId,
   messageActions,
   onEntityClick,
   className,
@@ -641,6 +678,7 @@ export function CoworkRoomTimelineEntry({
       message={message}
       participantById={participantById}
       currentParticipantId={currentParticipantId}
+      threadId={threadId}
       messageActions={messageActions}
       onEntityClick={onEntityClick}
       className={className}
@@ -652,6 +690,7 @@ export function CoworkRoomTimeline({
   messages,
   participants = [],
   currentParticipantId,
+  threadId,
   messageActions,
   onEntityClick,
   emptyLabel = "还没有协作消息",
@@ -688,6 +727,7 @@ export function CoworkRoomTimeline({
           message={message}
           participantById={participantById}
           currentParticipantId={currentParticipantId}
+          threadId={threadId}
           messageActions={messageActions}
           onEntityClick={onEntityClick}
         />

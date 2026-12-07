@@ -45,7 +45,7 @@ if (lockedPython.toLowerCase() !== expectedLockedPython.toLowerCase()) {
 if (!fs.existsSync(lockedPython) || !fs.statSync(lockedPython).isFile()) {
   throw new Error(
     `locked Windows build interpreter is missing: ${lockedPython}; ` +
-      "run uv sync --locked --python 3.11.9 " +
+      "run uv sync --locked --all-packages --python 3.11.9 " +
       "--extra desktop-core --extra desktop-build",
   );
 }

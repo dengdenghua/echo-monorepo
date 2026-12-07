@@ -348,3 +348,29 @@ def _unique_paths(paths: list[Path]) -> list[Path]:
             seen.add(key)
             out.append(path)
     return out
+
+
+def _protected_system_paths() -> tuple[Path, ...]:
+    if sys.platform == "darwin":
+        names = (
+            "/System",
+            "/Library",
+            "/Applications",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/lib",
+            "/etc",
+            "/dev",
+            "/proc",
+            "/sys",
+        )
+    elif os.name == "nt":
+        return tuple(
+            Path(value)
+            for name in ("SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)")
+            if (value := os.environ.get(name))
+        )
+    else:
+        names = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc", "/sys")
+    return tuple(Path(value) for value in names)

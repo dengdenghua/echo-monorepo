@@ -24,6 +24,7 @@ role prompt builders and critic heuristics in ``_team_runner_prompts``.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 import time
@@ -122,6 +123,49 @@ def _default_role_caller(
     )
 
 
+def _is_cancelled(context: dict[str, Any]) -> bool:
+    """Return True when either the ambient token or host token was cancelled."""
+    try:
+        from runtime.safety.approval.cancellation import current_cancellation_token
+
+        if current_cancellation_token().is_cancelled:
+            return True
+    except (ImportError, LookupError) as exc:
+        _logger.debug("ambient cancellation lookup unavailable: %s", exc)
+    host_token = context.get("_host_cancellation_token")
+    return bool(getattr(host_token, "is_cancelled", False))
+
+
+def _call_role_caller(
+    role_caller: RoleCaller,
+    *,
+    agent_id: str,
+    prompt: str,
+    context: dict[str, Any],
+    timeout_seconds: int | None,
+    use_cheap_model: bool,
+    event_emitter: Callable[[dict[str, Any]], None] | None,
+) -> dict[str, Any]:
+    """Invoke ``role_caller`` with only the optional kwargs its signature accepts."""
+    kwargs: dict[str, Any] = {
+        "agent_id": agent_id,
+        "prompt": prompt,
+        "context": context,
+        "timeout_seconds": timeout_seconds,
+    }
+    try:
+        params = inspect.signature(role_caller).parameters
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if accepts_kw or "use_cheap_model" in params:
+            kwargs["use_cheap_model"] = use_cheap_model
+        if accepts_kw or "event_emitter" in params:
+            kwargs["event_emitter"] = event_emitter
+    except (TypeError, ValueError):
+        kwargs["use_cheap_model"] = use_cheap_model
+        kwargs["event_emitter"] = event_emitter
+    return role_caller(**kwargs)
+
+
 def _context_risk_level(context: dict[str, Any]) -> str:
     for key in (
         "task_risk_level",
@@ -186,10 +230,10 @@ class TeamRunner(_TeamRunnerPromptsMixin):
             from runtime.platform.process.session import current_session
             from runtime.safety.approval.cancellation import current_cancellation_token
 
+            run_context["_host_cancellation_token"] = current_cancellation_token()
             parent = current_session()
             if parent is not None and parent_execution_task(parent) is not None:
                 run_context["_host_execution_session"] = parent
-                run_context["_host_cancellation_token"] = current_cancellation_token()
         except (ImportError, AttributeError, LookupError):  # intentional: Optional parent context.
             pass
         result = TeamRunResult(
@@ -250,64 +294,13 @@ class TeamRunner(_TeamRunnerPromptsMixin):
         ``max_iterations`` 约束。
         """
         prior_outputs: list[RoleOutput] = []
-        ran_critic: RoleOutput | None = None
         for role in _SEQUENTIAL_ORDER:
+            if _is_cancelled(context):
+                result.error = "cancelled"
+                return
             spec = topology.agents.get(role)
             if spec is None:
                 continue
-            # ③ critic → generator 重写：critic 跑完后，若拓扑里有 generator
-            # 且 critic 提出了实质问题，就让 generator 带着批评意见重写。
-            if role == Role.SYNTHESIZER and ran_critic is not None:
-                gen_spec = topology.agents.get(Role.GENERATOR)
-                if gen_spec is not None and _critic_has_issues(ran_critic.output):
-                    for _ in range(max(1, topology.max_iterations)):
-                        gen_spec2 = topology.agents.get(Role.GENERATOR)
-                        if gen_spec2 is None:
-                            break
-                        self._emit(
-                            {
-                                "type": "team_revision_start",
-                                "topology": topology.name,
-                                "round_no": result.revision_rounds + 1,
-                                "agent_id": gen_spec2.agent_id,
-                            }
-                        )
-                        revision_prompt = self._compose_critic_revision_prompt(
-                            task,
-                            prior_outputs,
-                            ran_critic,
-                            round_no=result.revision_rounds + 1,
-                        )
-                        revised = self._invoke_role(
-                            Role.GENERATOR,
-                            gen_spec2,
-                            revision_prompt,
-                            context,
-                            topology,
-                        )
-                        result.revision_rounds += 1
-                        result.role_outputs.append(revised)
-                        prior_outputs.append(revised)
-                        if revised.error:
-                            # 重写失败也隔离：保留部分产出继续，不中断。
-                            break
-                        # 重写后可选再跑一次 critic 复核（如存在该角色），
-                        # 复核无新问题就收手。
-                        critic_spec = topology.agents.get(Role.CRITIC)
-                        if critic_spec is None:
-                            break
-                        recheck = self._invoke_role(
-                            Role.CRITIC,
-                            critic_spec,
-                            self._compose_prompt(Role.CRITIC, task, prior_outputs),
-                            context,
-                            topology,
-                        )
-                        result.role_outputs.append(recheck)
-                        prior_outputs.append(recheck)
-                        if not _critic_has_issues(recheck.output):
-                            break
-                        ran_critic = recheck
             prompt = self._compose_prompt(role, task, prior_outputs)
             role_out = self._invoke_role(role, spec, prompt, context, topology)
             # Auto-parse score on evaluator outputs so the perf log
@@ -316,8 +309,67 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                 role_out.score = _parse_evaluator_score(role_out.output)
             result.role_outputs.append(role_out)
             prior_outputs.append(role_out)
-            if role == Role.CRITIC:
+            # ③ critic → generator 重写：critic 跑完后，若拓扑里有 generator
+            # 且 critic 提出了实质问题，就让 generator 带着批评意见重写
+            # （不再要求必须存在 synthesizer）。
+            if (
+                role == Role.CRITIC
+                and not role_out.error
+                and Role.GENERATOR in topology.agents
+                and _critic_has_issues(role_out.output)
+            ):
                 ran_critic = role_out
+                for _ in range(max(1, topology.max_iterations)):
+                    if _is_cancelled(context):
+                        result.error = "cancelled"
+                        return
+                    gen_spec2 = topology.agents.get(Role.GENERATOR)
+                    if gen_spec2 is None:
+                        break
+                    self._emit(
+                        {
+                            "type": "team_revision_start",
+                            "topology": topology.name,
+                            "round_no": result.revision_rounds + 1,
+                            "agent_id": gen_spec2.agent_id,
+                        }
+                    )
+                    revision_prompt = self._compose_critic_revision_prompt(
+                        task,
+                        prior_outputs,
+                        ran_critic,
+                        round_no=result.revision_rounds + 1,
+                    )
+                    revised = self._invoke_role(
+                        Role.GENERATOR,
+                        gen_spec2,
+                        revision_prompt,
+                        context,
+                        topology,
+                    )
+                    result.revision_rounds += 1
+                    result.role_outputs.append(revised)
+                    prior_outputs.append(revised)
+                    if revised.error or _is_cancelled(context):
+                        # 重写失败也隔离：保留部分产出继续，不中断；取消则中止。
+                        break
+                    # 重写后可选再跑一次 critic 复核（如存在该角色），
+                    # 复核无新问题就收手。
+                    critic_spec = topology.agents.get(Role.CRITIC)
+                    if critic_spec is None:
+                        break
+                    recheck = self._invoke_role(
+                        Role.CRITIC,
+                        critic_spec,
+                        self._compose_prompt(Role.CRITIC, task, prior_outputs),
+                        context,
+                        topology,
+                    )
+                    result.role_outputs.append(recheck)
+                    prior_outputs.append(recheck)
+                    if recheck.error or not _critic_has_issues(recheck.output):
+                        break
+                    ran_critic = recheck
             # ① 失败隔离：角色失败不中断——部分产出与错误一起继续传递。
         if prior_outputs:
             # Final output = last successful role.
@@ -343,6 +395,9 @@ class TeamRunner(_TeamRunnerPromptsMixin):
         last_gen: RoleOutput | None = None
 
         for iteration in range(topology.max_iterations):
+            if _is_cancelled(context):
+                result.error = "cancelled"
+                return
             result.iterations = iteration + 1
             gen_prompt = self._compose_generator_prompt(
                 task,
@@ -357,7 +412,7 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                 topology,
             )
             result.role_outputs.append(last_gen)
-            if last_gen.error:
+            if last_gen.error or _is_cancelled(context):
                 return
 
             eval_prompt = self._compose_evaluator_prompt(task, last_gen.output)
@@ -409,6 +464,9 @@ class TeamRunner(_TeamRunnerPromptsMixin):
         """
         prior_outputs: list[RoleOutput] = []
         for role in _SEQUENTIAL_ORDER:
+            if _is_cancelled(context):
+                result.error = "cancelled"
+                return
             spec = topology.agents.get(role)
             if spec is None:
                 continue
@@ -453,6 +511,9 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                     role_out = future.result()
                     result.role_outputs.append(role_out)
                     prior_outputs.append(role_out)
+            if _is_cancelled(context):
+                result.error = "cancelled"
+                return
             # ② 并行副本交叉验证：多副本角色（如研究员池）跑完后，若拓扑里有
             # critic，就让 critic 对全部副本产出做一次交叉核查（去重/冲突/
             # 覆盖缺口），把核查结论喂给 synthesizer——副本之间"互相看得见"。
@@ -526,6 +587,7 @@ class TeamRunner(_TeamRunnerPromptsMixin):
             )
         if spec.model:
             merged_ctx["model"] = spec.model
+            merged_ctx["model_name"] = spec.model
         if spec.temperature is not None:
             merged_ctx["temperature"] = spec.temperature
         route_decision = self._route_decision(spec.agent_id, context)
@@ -554,16 +616,12 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                 duration_ms=duration,
                 metadata={"subagent_route_decision": route_decision},
             )
-        # Cheap-model routing: roles outside the primary set (planner /
-        # generator / synthesizer) run on the cheap subagent model unless
-        # the spec pinned an explicit ``model`` override above. The
-        # bridge respects ``model_name`` already pinned in context, so an
-        # explicit ``AgentSpec.model`` always wins over auto-cheap.
-        cheap_for_role = _role_uses_cheap_model(role)
-        # Emit role-start so the gateway can open an AgentMessageItem
-        # in the UI before the model spends 30+ seconds churning. Without
-        # this the user sees the first role's output drop in only after
-        # ``_role_caller`` returns.
+        # Cheap-model routing: roles outside the primary set run on the cheap
+        # subagent model unless ``AgentSpec.model`` pinned an explicit model.
+        cheap_for_role = False if spec.model else _role_uses_cheap_model(role)
+        extra_event_fields: dict[str, Any] = (
+            {"replica_index": replica_index} if replica_index is not None else {}
+        )
         self._emit(
             {
                 "type": "team_role_start",
@@ -572,18 +630,21 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                 "agent_id": spec.agent_id,
                 "use_cheap_model": cheap_for_role,
                 "route_decision": route_decision,
+                **extra_event_fields,
             }
         )
-        # Forward subagent lifecycle (spawn / sub_tool_start / sub_tool_end /
-        # subagent_finished) to the caller's emitter. Older role callers
-        # don't accept ``event_emitter``; the TypeError fallback below keeps
-        # those working unchanged.
         caller_emitter = self._event_emitter
+        if caller_emitter is not None and replica_index is not None:
+            _base_emitter = caller_emitter
+
+            def _replica_emitter(evt: dict[str, Any]) -> None:
+                if isinstance(evt, dict) and "replica_index" not in evt:
+                    _base_emitter({**evt, "replica_index": replica_index})
+                else:
+                    _base_emitter(evt)
+
+            caller_emitter = _replica_emitter
         # ── Heartbeat thread ── keep the WS alive while the role runs.
-        # The frontend's pong-timeout is 70s; emit a lightweight
-        # ``team_heartbeat`` every 15s so there's always traffic on the
-        # line even when the subagent is doing a long tool call that
-        # doesn't produce ``sub_text_delta`` chunks.
         stop_heartbeat = threading.Event()
 
         def _heartbeat_loop() -> None:
@@ -607,34 +668,15 @@ class TeamRunner(_TeamRunnerPromptsMixin):
         )
         hb_thread.start()
         try:
-            try:
-                raw = self._role_caller(
-                    agent_id=spec.agent_id,
-                    prompt=prompt,
-                    context=merged_ctx,
-                    timeout_seconds=self._timeout,
-                    use_cheap_model=cheap_for_role,
-                    event_emitter=caller_emitter,
-                )
-            except TypeError:
-                # Pre-emitter / pre-cheap-routing role callers. Try the
-                # next-most-recent signature, then the legacy one, so an
-                # adapter from any era still works.
-                try:
-                    raw = self._role_caller(
-                        agent_id=spec.agent_id,
-                        prompt=prompt,
-                        context=merged_ctx,
-                        timeout_seconds=self._timeout,
-                        use_cheap_model=cheap_for_role,
-                    )
-                except TypeError:
-                    raw = self._role_caller(
-                        agent_id=spec.agent_id,
-                        prompt=prompt,
-                        context=merged_ctx,
-                        timeout_seconds=self._timeout,
-                    )
+            raw = _call_role_caller(
+                self._role_caller,
+                agent_id=spec.agent_id,
+                prompt=prompt,
+                context=merged_ctx,
+                timeout_seconds=self._timeout,
+                use_cheap_model=cheap_for_role,
+                event_emitter=caller_emitter,
+            )
         except Exception as exc:  # noqa: BLE001
             duration = (time.monotonic() - start) * 1000.0
             self._emit(
@@ -646,6 +688,7 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                     "status": "error",
                     "duration_ms": duration,
                     "error": f"{type(exc).__name__}: {exc}",
+                    **extra_event_fields,
                 }
             )
             return RoleOutput(
@@ -678,6 +721,7 @@ class TeamRunner(_TeamRunnerPromptsMixin):
                 "output": output,
                 "error": error,
                 "route_decision": route_decision,
+                **extra_event_fields,
             }
         )
         return RoleOutput(

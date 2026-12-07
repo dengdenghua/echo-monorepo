@@ -84,8 +84,12 @@ function useAssetObjectURL(assetId: string | undefined): string | null {
     let objectURL: string | null = null;
     void loadNASAssetURL(`/v1/files/${encodeURIComponent(assetId)}/content`)
       .then((next) => {
+        if (disposed) {
+          URL.revokeObjectURL(next);
+          return;
+        }
         objectURL = next;
-        if (!disposed) setUrl(next);
+        setUrl(next);
       })
       .catch(() => {
         if (!disposed) setUrl(null);

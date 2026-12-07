@@ -8,6 +8,42 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from runtime.safety.auth.url_guard import check_url
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _allow_private_a2a() -> bool:
+    return os.environ.get("ECHO_A2A_ALLOW_PRIVATE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def validate_a2a_url(
+    url: str,
+    *,
+    allow_loopback_http: bool = False,
+    resolve_dns: bool = True,
+) -> None:
+    parsed = urlsplit(url)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("远程角色地址不能包含凭证或查询参数")
+    if (
+        allow_loopback_http
+        and parsed.scheme == "http"
+        and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+    ):
+        return
+    verdict = check_url(
+        url,
+        allow_private=_allow_private_a2a(),
+        resolve_dns=resolve_dns,
+    )
+    if not verdict.allow:
+        raise ValueError(f"远程角色地址未通过安全校验: {verdict.reason}")
+
 
 def save_token(token: str) -> str:
     from runtime.sensing.gateway import a2a_router
@@ -46,15 +82,38 @@ async def remote_client(entry: dict, *, token: str | None = None):
 
     token = token or read_token(entry)
     url = str(entry["base_url"])
+    is_real_sdk = getattr(ClientFactory.create_from_url, "__module__", "").startswith("a2a.")
+    validate_a2a_url(
+        url,
+        allow_loopback_http=bool(token) or not is_real_sdk,
+        resolve_dns=is_real_sdk,
+    )
     if not token:
-        return await ClientFactory().create_from_url(url)
+        if not is_real_sdk:
+            return await ClientFactory().create_from_url(url)
+        http = httpx.AsyncClient(timeout=330, follow_redirects=False)
+        try:
+            client = await ClientFactory(ClientConfig(httpx_client=http)).create_from_url(url)
+        except BaseException:
+            await http.aclose()
+            raise
+
+        class PublicOwnedClient:
+            def __getattr__(self, name):
+                return getattr(client, name)
+
+            async def close(self):
+                try:
+                    await client.close()
+                finally:
+                    await http.aclose()
+
+        return PublicOwnedClient()
     parsed = urlsplit(url)
     if parsed.scheme != "https" and not (
-        parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        parsed.scheme == "http" and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
     ):
         raise ValueError("带凭证的远程角色需要 HTTPS 或本机 SSH 隧道")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError("远程角色地址不能包含凭证或查询参数")
     http = httpx.AsyncClient(
         headers={"Authorization": "Bearer " + token}, timeout=330, follow_redirects=False
     )

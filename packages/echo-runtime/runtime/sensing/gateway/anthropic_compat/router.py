@@ -223,6 +223,52 @@ async def _start_turn_with_claim(
         claim.release()
 
 
+async def _drive_session_turn(
+    manager: SessionManager,
+    stack: Any,
+    session_id: str,
+    state: Any,
+    text: str,
+) -> None:
+    """Drive one Anthropic compatibility ReAct turn under the session lock."""
+    async with state.turn_lock:
+        await manager.set_status(session_id, SessionStatus.RUNNING)
+        await manager.publish(session_id, turn_started_event())
+        emitter: _SseEmitter | None = None
+        try:
+            from runtime.sensing.gateway.realtime_cerebrum import CerebrumRuntime
+
+            runtime: CerebrumRuntime | None = getattr(stack, "_realtime_runtime", None)
+            if runtime is None:
+                runtime = CerebrumRuntime(stack=stack)
+            params: dict[str, Any] = {
+                "threadId": state.thread_id,
+                "input": [{"type": "text", "text": text, "metadata": {}}],
+                "approvalPolicy": "on-request",
+            }
+            if state.agent_id:
+                params["input"][0]["metadata"] = {"agent_id": state.agent_id}
+            emitter = _SseEmitter(manager, session_id)
+            state.active_emitter = emitter
+            await _start_turn_with_claim(runtime, params, emitter)
+            await manager.publish(
+                session_id,
+                turn_completed_event(interrupted=emitter.interrupted),
+            )
+        except Exception as exc:
+            _logger.exception("anthropic compat: turn failed")
+            from .models import SessionErrorEvent
+
+            await manager.publish(
+                session_id,
+                SessionErrorEvent(error={"message": str(exc)}),
+            )
+        finally:
+            if emitter is not None and getattr(state, "active_emitter", None) is emitter:
+                state.active_emitter = None
+            await manager.set_status(session_id, SessionStatus.IDLE)
+
+
 def create_anthropic_compat_router(
     *,
     stack: Any,
@@ -346,9 +392,11 @@ def create_anthropic_compat_router(
                 if not text:
                     continue
                 # Fire a turn via CerebrumRuntime.
-                asyncio.create_task(
+                task = asyncio.create_task(
                     _run_turn(session_id, state, text, actor),
                 )
+                state.active_tasks.add(task)
+                task.add_done_callback(state.active_tasks.discard)
             elif event_type == "user.interrupt":
                 emitter = getattr(state, "active_emitter", None)
                 if emitter is not None:
@@ -425,55 +473,8 @@ def create_anthropic_compat_router(
 
     # ── Internal: run a turn ─────────────────────────────────
 
-    async def _run_turn(
-        session_id: str,
-        state: Any,
-        text: str,
-        actor: str | None,
-    ) -> None:
-        """Drive a ReAct turn and publish events to SSE subscribers."""
-        await manager.set_status(session_id, SessionStatus.RUNNING)
-        await manager.publish(session_id, turn_started_event())
-
-        try:
-            from runtime.sensing.gateway.realtime_cerebrum import CerebrumRuntime
-
-            runtime: CerebrumRuntime | None = getattr(stack, "_realtime_runtime", None)
-            if runtime is None:
-                # Fallback: build a minimal CerebrumRuntime from the stack.
-                runtime = CerebrumRuntime(stack=stack)
-
-            # Build TurnParams-compatible dict.
-            params = {
-                "threadId": state.thread_id,
-                "input": [{"type": "text", "text": text, "metadata": {}}],
-                "approvalPolicy": "on-request",
-            }
-            if state.agent_id:
-                params["input"][0]["metadata"] = {"agent_id": state.agent_id}
-
-            # Emitter that streams turn events to SSE subscribers and bridges
-            # interrupt / approval from inbound POST events. Pinned on the
-            # session so POST /events can reach this in-flight turn.
-            emitter = _SseEmitter(manager, session_id)
-            state.active_emitter = emitter
-            await _start_turn_with_claim(runtime, params, emitter)
-
-            await manager.publish(
-                session_id,
-                turn_completed_event(interrupted=emitter.interrupted),
-            )
-
-        except Exception as exc:
-            _logger.exception("anthropic compat: turn failed")
-            from .models import SessionErrorEvent
-
-            await manager.publish(
-                session_id,
-                SessionErrorEvent(error={"message": str(exc)}),
-            )
-        finally:
-            state.active_emitter = None
-            await manager.set_status(session_id, SessionStatus.IDLE)
+    async def _run_turn(session_id: str, state: Any, text: str, actor: str | None) -> None:
+        del actor
+        await _drive_session_turn(manager, stack, session_id, state, text)
 
     return router

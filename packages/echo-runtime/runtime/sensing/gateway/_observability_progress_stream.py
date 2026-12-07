@@ -9,6 +9,8 @@ for each snapshot response so aggregated task ids cannot cross ownership.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from typing import Any
 
@@ -24,7 +26,6 @@ from ._observability_helpers import (
     Query,
     Request,
     StreamingResponse,
-    _safe_put,
     _serialize_file_rollback_event,
     _snapshot_to_dict,
 )
@@ -46,7 +47,7 @@ def _drain_queue(q: Any) -> list[Any]:
     while True:
         try:
             out.append(q.get_nowait())
-        except _queue.Empty:
+        except (_queue.Empty, asyncio.QueueEmpty):
             return out
 
 
@@ -169,6 +170,85 @@ def _sse_event_frame(event: Any, *, event_name: str | None) -> str:
     return f"id: {event.event_id}\ndata: {json.dumps(payload)}\n\n"
 
 
+def _safe_put_async(q: asyncio.Queue[Any], item: Any) -> None:
+    """Enqueue on an asyncio queue, dropping one oldest entry when saturated."""
+    if q.full():
+        with contextlib.suppress(asyncio.QueueEmpty):
+            q.get_nowait()
+    with contextlib.suppress(asyncio.QueueFull):
+        q.put_nowait(item)
+
+
+def _collect_replay_events(
+    journal: Any,
+    last_event_id: str | None,
+    *,
+    event_filter: Any = None,
+    catch_up: int = 0,
+) -> list[Any]:
+    """Collect replay or bounded catch-up events without touching the live loop."""
+    if last_event_id:
+        return _replay_events_after(journal, last_event_id, event_filter=event_filter)
+    if catch_up > 0 and event_filter is not None:
+        try:
+            return [ev for ev in journal.read_all() if event_filter(ev)][-catch_up:]
+        except (OSError, ValueError, AttributeError):  # pragma: no cover — journal impl-dependent
+            return []
+    return []
+
+
+def _format_initial_sse_frames(
+    replayed: list[Any],
+    queued: list[Any],
+    *,
+    event_name: str | None = None,
+) -> list[str]:
+    """Build replay, deduped pre-connect queue, and connected frames in order."""
+    queued_ids = {str(ev.event_id) for ev in queued}
+    frames = [
+        _sse_event_frame(ev, event_name=event_name)
+        for ev in replayed
+        if str(ev.event_id) not in queued_ids
+    ]
+    frames.extend(_sse_event_frame(ev, event_name=event_name) for ev in queued)
+    frames.append(": connected\n\n")
+    return frames
+
+
+async def _aiter_sse_frames(
+    journal: Any,
+    q: asyncio.Queue[Any],
+    last_event_id: str | None,
+    *,
+    event_name: str | None = None,
+    event_filter: Any = None,
+    catch_up: int = 0,
+    request: Request | None = None,
+) -> Any:
+    """Async SSE generator reusing one event loop without holding AnyIO threads."""
+    queued = _drain_queue(q)
+    replayed = await asyncio.to_thread(
+        _collect_replay_events,
+        journal,
+        last_event_id,
+        event_filter=event_filter,
+        catch_up=catch_up,
+    )
+    for frame in _format_initial_sse_frames(replayed, queued, event_name=event_name):
+        yield frame
+    while True:
+        if request is not None and await request.is_disconnected():
+            return
+        try:
+            event = await asyncio.wait_for(q.get(), timeout=15.0)
+        except TimeoutError:
+            if request is not None and await request.is_disconnected():
+                return
+            yield ": keepalive\n\n"
+            continue
+        yield _sse_event_frame(event, event_name=event_name)
+
+
 def _iter_sse_frames(
     journal: Any,
     q: Any,
@@ -190,23 +270,13 @@ def _iter_sse_frames(
     import queue as _queue
 
     queued = _drain_queue(q)
-    queued_ids = {str(ev.event_id) for ev in queued}
-    if last_event_id:
-        replayed = _replay_events_after(journal, last_event_id, event_filter=event_filter)
-    elif catch_up > 0 and event_filter is not None:
-        try:
-            replayed = [ev for ev in journal.read_all() if event_filter(ev)][-catch_up:]
-        except (OSError, ValueError, AttributeError):  # pragma: no cover — journal impl-dependent
-            replayed = []
-    else:
-        replayed = []
-    for ev in replayed:
-        if str(ev.event_id) in queued_ids:
-            continue
-        yield _sse_event_frame(ev, event_name=event_name)
-    for ev in queued:
-        yield _sse_event_frame(ev, event_name=event_name)
-    yield ": connected\n\n"
+    replayed = _collect_replay_events(
+        journal,
+        last_event_id,
+        event_filter=event_filter,
+        catch_up=catch_up,
+    )
+    yield from _format_initial_sse_frames(replayed, queued, event_name=event_name)
     while True:
         try:
             event = q.get(timeout=15.0)
@@ -214,6 +284,9 @@ def _iter_sse_frames(
             yield ": keepalive\n\n"
             continue
         yield _sse_event_frame(event, event_name=event_name)
+
+
+_DEFAULT_ITER_SSE_FRAMES = _iter_sse_frames
 
 
 def register_progress_stream_endpoints(router: Any, ctx: ObservabilityContext) -> None:
@@ -253,97 +326,102 @@ def register_progress_stream_endpoints(router: Any, ctx: ObservabilityContext) -
                 "tasks": [_snapshot_to_dict(s) for s in snaps[:50]],
             }
 
+    def _journal_sse_response(
+        request: Request,
+        *,
+        cross_tenant: bool,
+        maxsize: int,
+        event_name: str | None = None,
+        event_filter: Any = None,
+        catch_up: int = 0,
+        predicate: Any = None,
+    ) -> Any:
+        scope = _observability_scope(request, ctx, cross_tenant=cross_tenant)
+        scoped_journal = _scoped_observability_journal(journal, scope)
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue[Any] = asyncio.Queue(maxsize=maxsize)
+
+        def _on_event(event: Any) -> None:
+            if predicate is not None and not predicate(event):
+                return
+            if loop.is_closed():
+                return
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_safe_put_async, q, event)
+
+        unsubscribe = scoped_journal.subscribe(_on_event)
+
+        async def _gen():
+            last_event_id = request.headers.get("last-event-id")
+            try:
+                if _iter_sse_frames is not _DEFAULT_ITER_SSE_FRAMES:
+                    for frame in _iter_sse_frames(
+                        scoped_journal,
+                        q,
+                        last_event_id,
+                        event_name=event_name,
+                        event_filter=event_filter,
+                        catch_up=catch_up,
+                    ):
+                        yield frame
+                    return
+                async for frame in _aiter_sse_frames(
+                    scoped_journal,
+                    q,
+                    last_event_id,
+                    event_name=event_name,
+                    event_filter=event_filter,
+                    catch_up=catch_up,
+                    request=request,
+                ):
+                    yield frame
+            finally:
+                unsubscribe()
+
+        return StreamingResponse(_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
     # ─── /api/stream (SSE) ──────────────────────────────────
     @router.get("/api/stream")
-    def api_stream(
+    async def api_stream(
         request: Request,
         cross_tenant: bool = Query(default=False),
     ) -> Any:
-        import queue as _queue
-
-        scope = _observability_scope(request, ctx, cross_tenant=cross_tenant)
-        scoped_journal = _scoped_observability_journal(journal, scope)
-        q: _queue.Queue[Any] = _queue.Queue(maxsize=500)
-        unsubscribe = scoped_journal.subscribe(
-            lambda event: _safe_put(q, event),
+        return _journal_sse_response(
+            request,
+            cross_tenant=cross_tenant,
+            maxsize=500,
         )
 
-        def _gen():
-            try:
-                yield from _iter_sse_frames(
-                    scoped_journal,
-                    q,
-                    request.headers.get("last-event-id"),
-                )
-            finally:
-                unsubscribe()
-
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
-
     @router.get("/api/preview/stream")
-    def api_preview_stream(
+    async def api_preview_stream(
         request: Request,
         cross_tenant: bool = Query(default=False),
     ) -> Any:
-        import queue as _queue
+        from runtime.memory.journal import PreviewRefreshEvent
 
-        scope = _observability_scope(request, ctx, cross_tenant=cross_tenant)
-        scoped_journal = _scoped_observability_journal(journal, scope)
-        q: _queue.Queue[Any] = _queue.Queue(maxsize=200)
-
-        def _only_preview(event: Any) -> None:
-            if getattr(event, "event_type", "") == "preview_refresh":
-                _safe_put(q, event)
-
-        unsubscribe = scoped_journal.subscribe(_only_preview)
-
-        def _gen():
-            try:
-                from runtime.memory.journal import PreviewRefreshEvent
-
-                yield from _iter_sse_frames(
-                    scoped_journal,
-                    q,
-                    request.headers.get("last-event-id"),
-                    event_name="preview_refresh",
-                    event_filter=lambda e: isinstance(e, PreviewRefreshEvent),
-                    catch_up=5,
-                )
-            finally:
-                unsubscribe()
-
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
+        return _journal_sse_response(
+            request,
+            cross_tenant=cross_tenant,
+            maxsize=200,
+            event_name="preview_refresh",
+            event_filter=lambda e: isinstance(e, PreviewRefreshEvent),
+            catch_up=5,
+            predicate=lambda e: getattr(e, "event_type", "") == "preview_refresh",
+        )
 
     @router.get("/api/files/stream")
-    def api_files_stream(
+    async def api_files_stream(
         request: Request,
         cross_tenant: bool = Query(default=False),
     ) -> Any:
-        import queue as _queue
+        from runtime.memory.journal import FileOpEvent
 
-        scope = _observability_scope(request, ctx, cross_tenant=cross_tenant)
-        scoped_journal = _scoped_observability_journal(journal, scope)
-        q: _queue.Queue[Any] = _queue.Queue(maxsize=500)
-
-        def _only_file_op(event: Any) -> None:
-            if getattr(event, "event_type", "") == "file_op":
-                _safe_put(q, event)
-
-        unsubscribe = scoped_journal.subscribe(_only_file_op)
-
-        def _gen():
-            try:
-                from runtime.memory.journal import FileOpEvent
-
-                yield from _iter_sse_frames(
-                    scoped_journal,
-                    q,
-                    request.headers.get("last-event-id"),
-                    event_name="file_op",
-                    event_filter=lambda e: isinstance(e, FileOpEvent),
-                    catch_up=20,
-                )
-            finally:
-                unsubscribe()
-
-        return StreamingResponse(_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
+        return _journal_sse_response(
+            request,
+            cross_tenant=cross_tenant,
+            maxsize=500,
+            event_name="file_op",
+            event_filter=lambda e: isinstance(e, FileOpEvent),
+            catch_up=20,
+            predicate=lambda e: getattr(e, "event_type", "") == "file_op",
+        )

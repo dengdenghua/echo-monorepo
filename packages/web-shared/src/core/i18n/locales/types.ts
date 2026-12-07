@@ -30,6 +30,7 @@ export interface Translations {
     notAvailableInDemoMode: string;
     loading: string;
     error: string;
+    skipToMainContent: string;
     copy: string;
     copied: string;
     tableContents: string;
@@ -1782,8 +1783,6 @@ export interface Translations {
     navReflex: string;
     navIntelligence: string;
     navAssistant: string;
-    navPaperTrading: string;
-    navPaperTradingDesc: string;
     navCommunity: string;
     navMcp: string;
     navEvolution: string;
@@ -3567,19 +3566,6 @@ export interface Translations {
         tencent: string;
         volcengine: string;
       };
-    };
-    echoMix: {
-      title: string;
-      description: string;
-      proposersLabel: string;
-      noCandidates: string;
-      aggregatorLabel: string;
-      aggregatorDefault: string;
-      nLabel: string;
-      saveButton: string;
-      saveSuccess: string;
-      saveFailed: (status: number) => string;
-      saveFailedFallback: string;
     };
     dialog: {
       dragToResize: string;
@@ -6921,11 +6907,13 @@ export interface Translations {
     runReviewMetricTraj: (count: number) => string;
     runReviewMetricRecipes: (count: number) => string;
     // Regeneration panel
+    refresh: string;
     loading: string;
     errorPrefix: string;
     crossTenantAdminRequired: string;
     trajectoryTotal: string;
     failureCount: string;
+    strategyLabels: Record<string, string>;
     regenProducers: {
       skillForge: string;
       skillForgeHint: string;

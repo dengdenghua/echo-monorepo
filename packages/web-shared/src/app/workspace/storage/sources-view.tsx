@@ -1,7 +1,9 @@
+import { Link } from "react-router-dom";
 import {
   FolderPlusIcon,
   HardDriveIcon,
   LockKeyholeIcon,
+  NetworkIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
 } from "lucide-react";
@@ -9,20 +11,20 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useI18n } from "@/core/i18n/hooks";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import {
-  getNASBaseURL,
   type NASManifest,
   type NASPolicy,
   type NASSource,
 } from "@/core/storage/api";
-import { isAbsolutePath } from "@/lib/path-utils";
 import { cn } from "@/lib/utils";
 
 export function SourcesView({
   sources,
   stats,
   manifest,
-  serviceError,
+  pluginInactiveReason = null,
   isPickingFolder,
   isReconnecting,
   onPickFolder,
@@ -36,7 +38,7 @@ export function SourcesView({
   sources: NASSource[];
   stats: { files: number; chunks: number; sources: number };
   manifest: NASManifest | null;
-  serviceError: string | null;
+  pluginInactiveReason?: "uninstalled" | "disabled" | null;
   isPickingFolder: boolean;
   isReconnecting: boolean;
   onPickFolder: () => void;
@@ -47,6 +49,10 @@ export function SourcesView({
   policy: NASPolicy;
   onRemoveSource: (id: string) => Promise<void>;
 }) {
+  const { locale } = useI18n();
+  const wsCopy = knowledgeWorkspaceCopy(locale).storage;
+  const isPrivacy = policy.mode === "privacy";
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
       <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-muted px-3 py-2 lg:h-12 lg:flex-row lg:items-center lg:justify-between lg:gap-3 lg:py-0">
@@ -61,7 +67,7 @@ export function SourcesView({
             size="sm"
             className="h-8 rounded-md bg-primary px-2.5 text-xs text-primary-foreground hover:bg-primary/90"
             onClick={onPickFolder}
-            disabled={isPickingFolder}
+            disabled={!manifest || isPickingFolder}
           >
             <FolderPlusIcon className="size-3.5" />
             添加
@@ -84,11 +90,10 @@ export function SourcesView({
             aria-label="隐私策略"
             className="size-8 rounded-md"
             onClick={onTogglePrivacy}
-            title={
-              policy.mode === "privacy" ? "切换为效率模式" : "切换为隐私模式"
-            }
+            disabled={!manifest}
+            title={isPrivacy ? "当前隐私模式，点击切换为效率模式" : "当前效率模式，点击切换为隐私模式"}
           >
-            {policy.mode === "privacy" ? (
+            {isPrivacy ? (
               <LockKeyholeIcon className="size-4" />
             ) : (
               <ShieldCheckIcon className="size-4" />
@@ -102,29 +107,6 @@ export function SourcesView({
         <Metric label="扫描文件" value={String(stats.files)} />
         <Metric label="索引片段" value={String(stats.chunks)} />
       </div>
-
-      {!manifest && (
-        <div className="flex shrink-0 flex-col gap-2 border-b border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <div className="font-medium">下一步：重新连接本地知识库服务</div>
-            <div className="mt-0.5 truncate text-warning/80">
-              {serviceError || `当前未连接 ${getNASBaseURL()}`}
-            </div>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 shrink-0 rounded-md border-warning/40 bg-card px-3 text-warning hover:bg-warning/10"
-            onClick={onReconnect}
-            disabled={isReconnecting}
-          >
-            <RefreshCwIcon
-              className={cn("size-3.5", isReconnecting && "animate-spin")}
-            />
-            {isReconnecting ? "连接中" : "重新连接"}
-          </Button>
-        </div>
-      )}
 
       <div className="flex shrink-0 items-center justify-end gap-3 border-b border-border px-3 py-2">
         <div className="hidden shrink-0 items-center gap-2 md:flex">
@@ -150,7 +132,31 @@ export function SourcesView({
           <span>片段</span>
           <span className="text-right">状态</span>
         </div>
-        {sources.length === 0 ? (
+        {pluginInactiveReason ? (
+          <div className="flex min-h-[320px] flex-col items-center justify-center px-8 text-center">
+            <div className="grid size-12 place-items-center rounded-lg bg-muted text-muted-foreground">
+              <FolderPlusIcon className="size-6" />
+            </div>
+            <div className="mt-4 text-base font-semibold">
+              {pluginInactiveReason === "uninstalled"
+                ? wsCopy.uninstalledTitle
+                : wsCopy.disabledTitle}
+            </div>
+            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
+              {pluginInactiveReason === "uninstalled"
+                ? wsCopy.uninstalledBody
+                : wsCopy.disabledBody}
+            </p>
+            <div className="mt-5">
+              <Button asChild size="sm" variant="outline">
+                <Link to="/workspace/knowledge">
+                  <NetworkIcon className="size-3.5" />
+                  {wsCopy.openKnowledgeGraph}
+                </Link>
+              </Button>
+            </div>
+          </div>
+        ) : sources.length === 0 ? (
           <div className="flex min-h-[360px] flex-col items-center justify-center px-8 text-center">
             <div className="grid size-14 place-items-center rounded-lg bg-primary text-primary-foreground shadow-[var(--shadow-xs)]">
               <FolderPlusIcon className="size-7" />
@@ -184,14 +190,16 @@ export function SourcesView({
                     ? "连接中"
                     : "重新连接"}
               </Button>
-              <Button
-                variant="secondary"
-                className="rounded-md bg-muted"
-                onClick={onTogglePrivacy}
-              >
-                <ShieldCheckIcon className="size-4" />
-                查看隐私策略
-              </Button>
+              {manifest ? (
+                <Button
+                  variant="secondary"
+                  className="rounded-md bg-muted"
+                  onClick={onTogglePrivacy}
+                >
+                  <ShieldCheckIcon className="size-4" />
+                  {isPrivacy ? "当前：隐私模式（切至效率）" : "当前：效率模式（切至隐私）"}
+                </Button>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -237,15 +245,16 @@ function SourceRow({
 }) {
   const { confirm, confirmDialog } = useConfirmDialog();
   const isReady = source.status === "ready";
-  const displayPath = isAbsolutePath(source.path) ? source.path : source.path;
   return (
     <div className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[minmax(260px,1fr)_92px_92px_120px] md:items-center md:gap-3">
       <div className="flex min-w-0 items-center gap-3">
         <HardDriveIcon className="size-5 shrink-0 text-muted-foreground" />
         <div className="min-w-0">
-          <div className="truncate font-medium">{source.display_name}</div>
-          <div className="truncate text-xs text-muted-foreground">
-            {displayPath}
+          <div title={source.display_name} className="truncate font-medium">
+            {source.display_name}
+          </div>
+          <div title={source.path} className="truncate text-xs text-muted-foreground">
+            {source.path}
           </div>
         </div>
       </div>

@@ -29,6 +29,7 @@ from runtime.platform.io.file_coordination import (
     coordinate_file_mutations,
 )
 
+from ._fs_local_picker import list_local_browse_dirs
 from ._fs_router_diff import (
     _DiffApplyConflict,
     _DiffFormatError,
@@ -53,6 +54,7 @@ from ._fs_router_helpers import (
     _workspace_relative_path,
 )
 from ._fs_router_models import (
+    FsBrowseDirsResponse,
     FsImportDirectoryResponse,
     FsPickDirectoryResponse,
     FsRootsResponse,
@@ -206,6 +208,20 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
             )
             return {"entries": _filesystem_roots(roots)}
         return {"entries": _filesystem_roots()}
+
+    @router.get("/api/fs/browse-dirs", response_model=FsBrowseDirsResponse)
+    async def api_fs_browse_dirs(
+        path: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        if ctx.require_auth and not ctx.allow_local_workspace_access:
+            raise HTTPException(
+                403,
+                {
+                    "error": "local_workspace_browse_disabled",
+                    "hint": "local directory browsing is only available in local loopback mode",
+                },
+            )
+        return await asyncio.to_thread(list_local_browse_dirs, path)
 
     @router.get("/api/fs/pick-directory", response_model=FsPickDirectoryResponse)
     def api_fs_pick_directory(

@@ -29,13 +29,13 @@ export interface AppMarketplacePanelProps {
 
 export const DEFAULT_FEATURED_APP_IDS = [
   "opencode-zen",
-  "browser",
   "echo-android",
   "echo-ios",
-  "documents",
-  "spreadsheets",
-  "presentations",
-  "pdf",
+  "echo-recorder",
+  "feishu",
+  "tencent-docs",
+  "notion",
+  "dingtalk",
   "visualize",
 ] as const;
 
@@ -107,6 +107,7 @@ export function AppMarketplacePanel({
           view="featured"
           featuredIds={DEFAULT_FEATURED_APP_IDS}
           maxItems={7}
+          source="echo"
           showToolbar={false}
         />
       </TabsContent>
@@ -115,6 +116,7 @@ export function AppMarketplacePanel({
           searchQuery={searchQuery}
           view="all"
           featuredIds={DEFAULT_FEATURED_APP_IDS}
+          source="echo"
           showToolbar={false}
         />
       </TabsContent>

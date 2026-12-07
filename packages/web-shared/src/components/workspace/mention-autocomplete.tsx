@@ -15,6 +15,7 @@
  */
 
 import { swallow } from "@/core/utils/log";
+import { apiGet } from "@/core/api/request";
 import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
@@ -32,6 +33,7 @@ import {
   PackageIcon,
   PuzzleIcon,
   TerminalIcon,
+  UserIcon,
   ZapIcon,
 } from "lucide-react";
 import {
@@ -60,18 +62,8 @@ export interface MentionItem {
 }
 
 export type MentionCategory =
-  | "file"
-  | "symbol"
-  | "folder"
-  | "git"
-  | "docs"
-  | "web"
-  | "terminal"
-  | "agent"
-  | "plugin"
-  | "skill"
-  | "pack"
-  | "session";
+  | "file" | "symbol" | "folder" | "git" | "docs" | "web"
+  | "terminal" | "agent" | "plugin" | "skill" | "pack" | "session";
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
   file: FileIcon,
@@ -84,6 +76,7 @@ const CATEGORY_ICONS: Record<string, React.ElementType> = {
   terminal: TerminalIcon,
   braces: BracesIcon,
   agent: BotIcon,
+  user: UserIcon,
   plugin: PuzzleIcon,
   skill: ZapIcon,
   pack: PackageIcon,
@@ -166,17 +159,16 @@ async function fetchSessionCandidates(
   target: string | undefined,
   signal: AbortSignal,
 ): Promise<MentionItem[]> {
-  const params = new URLSearchParams({ query: search, limit: "20" });
-  if (target) params.set("target", target);
   try {
-    const res = await fetch(`${BASE_URL}/api/subagents/sessions?${params}`, {
+    const data = (await apiGet("/api/subagents/sessions", {
+      query: { query: search, limit: 20, ...(target ? { target } : {}) },
       signal,
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
+    })) as {
+      candidates?: Array<{ session_id?: string; label?: string }>;
+    };
     const candidates = Array.isArray(data.candidates) ? data.candidates : [];
     return candidates.map(
-      (candidate: { session_id?: string; label?: string }) => ({
+      (candidate) => ({
         type: "session",
         label: candidate.label || candidate.session_id || "会话",
         value: candidate.session_id || "",
@@ -277,7 +269,7 @@ function withMemberMentions(
         label,
         value: m.mention_value?.trim() || label,
         description: m.description || "群成员",
-        icon: m.icon?.trim() || "bot",
+        icon: m.icon?.trim() || (m.kind === "human" ? "user" : "bot"),
         avatarUrl: resolveMentionAvatar(
           rawAvatar ? withAgentAvatarVersion(rawAvatar) : null,
         ),
@@ -311,8 +303,6 @@ function withMemberMentions(
 // API
 // ============================================================================
 
-const BASE_URL = getBackendBaseURL();
-
 async function fetchMentionAutocomplete(
   query: string,
   workspace: string,
@@ -320,19 +310,17 @@ async function fetchMentionAutocomplete(
   threadId?: string,
   actor?: string,
 ): Promise<MentionItem[]> {
-  const params = new URLSearchParams({
-    q: query,
-    workspace,
-    limit: "20",
-  });
-  if (threadId) params.set("thread_id", threadId);
-  if (actor) params.set("actor", actor);
   try {
-    const res = await fetch(`${BASE_URL}/api/mentions/autocomplete?${params}`, {
+    const data = (await apiGet("/api/mentions/autocomplete", {
+      query: {
+        q: query,
+        workspace,
+        limit: 20,
+        ...(threadId ? { thread_id: threadId } : {}),
+        ...(actor ? { actor } : {}),
+      },
       signal,
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
+    })) as { items?: MentionItem[] };
     return data.items ?? [];
   } catch (e) {
     swallow(e);
@@ -379,6 +367,7 @@ export function useMentionAutocomplete({
   const triggerPosRef = useRef(-1);
   const abortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismissedAtRef = useRef<{ value: string; atPos: number } | null>(null);
 
   // ---- IME/paste-robust trigger ----
   // The keydown handler only opens the popup when the browser reports
@@ -387,11 +376,20 @@ export function useMentionAutocomplete({
   // fallback, open from the *value*: if it ends with an "@mention" at a word
   // boundary, treat that "@" as the trigger.
   useEffect(() => {
+    if (dismissedAtRef.current && dismissedAtRef.current.value !== value) {
+      dismissedAtRef.current = null;
+    }
     if (isOpen) return;
     const match = /(?:^|[\s\n\t])@([^\s@]*)$/.exec(value);
     if (!match) return;
     const atPos = value.length - (match[1] ?? "").length - 1;
     if (atPos < 0 || value[atPos] !== "@") return;
+    if (
+      dismissedAtRef.current?.value === value &&
+      dismissedAtRef.current?.atPos === atPos
+    ) {
+      return;
+    }
     triggerPosRef.current = atPos;
     setIsOpen(true);
   }, [value, isOpen]);
@@ -648,6 +646,10 @@ export function useMentionAutocomplete({
         // Nothing to navigate — let default behavior through
         if (e.key === "Escape") {
           e.preventDefault();
+          dismissedAtRef.current = {
+            value,
+            atPos: triggerPosRef.current,
+          };
           setIsOpen(false);
           return;
         }
@@ -720,6 +722,10 @@ export function useMentionAutocomplete({
 
         case "Escape":
           e.preventDefault();
+          dismissedAtRef.current = {
+            value,
+            atPos: triggerPosRef.current,
+          };
           setIsOpen(false);
           setMentionQuery("");
           break;

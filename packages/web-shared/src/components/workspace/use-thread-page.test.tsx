@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { toast } from "sonner";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Message } from "@/core/api/types";
@@ -82,6 +83,7 @@ describe("useRegenerateHandler", () => {
   });
 
   it("does not regenerate when stopping the active turn is rejected", async () => {
+    const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
     const stop = vi.fn().mockRejectedValue(new Error("worker rejected stop"));
     const sendMessage = vi.fn();
 
@@ -100,5 +102,41 @@ describe("useRegenerateHandler", () => {
 
     expect(stop).toHaveBeenCalledTimes(1);
     expect(sendMessage).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith("worker rejected stop");
+    errorSpy.mockRestore();
+  });
+
+  it("ignores duplicate regenerate events while an active turn is stopping", async () => {
+    let resolveStop!: () => void;
+    const stop = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStop = resolve;
+        }),
+    );
+    const sendMessage = vi.fn();
+
+    renderHook(() =>
+      useRegenerateHandler(threadWithStop(stop), sendMessage, "thread-1"),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("echo:regenerate", {
+          detail: { threadId: "thread-1" },
+        }),
+      );
+      window.dispatchEvent(
+        new CustomEvent("echo:regenerate", {
+          detail: { threadId: "thread-1" },
+        }),
+      );
+    });
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveStop();
+      await Promise.resolve();
+    });
+    expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 });

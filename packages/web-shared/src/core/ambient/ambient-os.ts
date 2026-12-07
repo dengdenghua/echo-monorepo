@@ -181,6 +181,7 @@ export interface CrossScreenHandoff {
   summary?: string | null;
   prompt?: string | null;
   createdAt: number;
+  updatedAt?: string;
 }
 
 function readAllHandoffs(actor = currentActorId()): CrossScreenHandoff[] {

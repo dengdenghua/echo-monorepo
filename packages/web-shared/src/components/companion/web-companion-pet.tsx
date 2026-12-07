@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { companionActivitySnapshot } from "@/core/realtime/companion-activity";
@@ -6,11 +6,21 @@ import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
 import {
   COMPANION_HIDDEN_KEY,
   COMPANION_POS_KEY,
+  COMPANION_OVERLAY_EVENT,
   COMPANION_PREFS_EVENT,
+  readCompanionOverlayActive,
   COMPANION_TV_POS_KEY,
   type CompanionPrefsDetail,
   emitCompanionPrefsChange,
 } from "./companion-preferences";
+import {
+  COMPANION_FILE_DROP_EVENT,
+  clearCompanionFiles,
+  enqueueCompanionFiles,
+  peekCompanionFiles,
+  subscribeCompanionFiles,
+  type CompanionFileDropDetail,
+} from "./companion-file-queue";
 import {
   COMPANION_PORTAL_CHANNEL,
   COMPANION_PORTAL_HOST_CLOSED_EVENT,
@@ -368,6 +378,8 @@ export function WebCompanionPet({
   const shouldSuppress =
     isElectronShell() ||
     (import.meta.env.MODE === "test" && !forceVisible) ||
+    (!forceVisible && location.pathname.startsWith("/workspace/realtime")) ||
+    location.pathname === "/" ||
     HIDDEN_ROUTES.some((prefix) => location.pathname.startsWith(prefix));
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -419,6 +431,14 @@ export function WebCompanionPet({
   const transferSeqRef = useRef(0);
   const pendingEmbeddedTargetIdRef = useRef<string>("tv-work-preview");
   const prevRealmRef = useRef<"tv" | "work">(location.pathname.startsWith("/tv") ? "tv" : "work");
+  const [fileDropHover, setFileDropHover] = useState(false);
+  const fileDragDepthRef = useRef(0);
+  const [queuedFiles, setQueuedFiles] = useState<File[]>(() => peekCompanionFiles());
+
+  useEffect(() => {
+    setQueuedFiles(peekCompanionFiles());
+    return subscribeCompanionFiles(setQueuedFiles);
+  }, []);
 
   const ecoCacheRef = useRef<{
     fetchedAt: number;
@@ -1278,12 +1298,99 @@ export function WebCompanionPet({
   }
 
   const portalActive = portalPhase !== "idle" || Boolean(hoverTargetLabel);
+  const isTvRoute = location.pathname.startsWith("/tv");
+  const mascotZClass =
+    dragging || portalActive || menuOpen
+      ? "z-[95]"
+      : isTvRoute
+        ? "z-[90]"
+        : "z-[35]";
   const mascotAnimClass =
     portalPhase === "portal-out"
       ? "echo-companion-portal-out"
       : portalPhase === "portal-in"
         ? "echo-companion-portal-in"
         : "";
+
+  const hasPetDraggedPayload = (dt: DataTransfer | null | undefined): boolean => {
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    if (dt.types && dt.types.length > 0) {
+      return (
+        Array.from(dt.types).includes("Files") ||
+        Array.from(dt.types).includes("text/uri-list") ||
+        Array.from(dt.types).includes("text/plain")
+      );
+    }
+    return false;
+  };
+
+  const handlePetDragEnter = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasPetDraggedPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fileDragDepthRef.current += 1;
+    setFileDropHover(true);
+  };
+
+  const handlePetDragOver = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasPetDraggedPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (!fileDropHover) setFileDropHover(true);
+  };
+
+  const handlePetDragLeave = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (!fileDropHover && !hasPetDraggedPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+    const next = e.relatedTarget as Node | null;
+    if (fileDragDepthRef.current === 0 || (next && !e.currentTarget.contains(next))) {
+      fileDragDepthRef.current = 0;
+      setFileDropHover(false);
+    }
+  };
+
+  const handlePetDrop = (e: ReactDragEvent<HTMLDivElement>) => {
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    const getData =
+      typeof e.dataTransfer?.getData === "function"
+        ? (type: string) => e.dataTransfer!.getData(type)
+        : () => "";
+    const droppedText = (
+      getData("text/uri-list") ||
+      getData("text/plain") ||
+      ""
+    ).trim();
+    fileDragDepthRef.current = 0;
+    setFileDropHover(false);
+    if (dropped.length === 0 && !droppedText) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (dropped.length > 0) {
+      const detail: CompanionFileDropDetail = { files: dropped, claimed: false };
+      window.dispatchEvent(
+        new CustomEvent<CompanionFileDropDetail>(COMPANION_FILE_DROP_EVENT, {
+          detail,
+        }),
+      );
+      if (!detail.claimed) {
+        enqueueCompanionFiles(dropped);
+      }
+      return;
+    }
+    const textDetail = { text: droppedText.slice(0, 4000), claimed: false };
+    window.dispatchEvent(
+      new CustomEvent("echo:companion-text-drop", { detail: textDetail }),
+    );
+    if (!textDetail.claimed) {
+      navigate(
+        `/workspace/realtime/new?prompt=${encodeURIComponent(textDetail.text.slice(0, 1200))}`,
+      );
+    }
+  };
 
   return (
     <>
@@ -1295,14 +1402,49 @@ export function WebCompanionPet({
         data-attention={String(projection.attention)}
         data-portal-state={portalPhase}
         data-embedded={embeddedFrame ? "true" : "false"}
+        data-file-drop={fileDropHover ? "true" : undefined}
         style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-        className="group fixed z-[90] flex w-[136px] select-none flex-col items-center"
+        className={`group fixed ${mascotZClass} flex w-[136px] select-none flex-col items-center`}
+        onDragEnter={handlePetDragEnter}
+        onDragOver={handlePetDragOver}
+        onDragLeave={handlePetDragLeave}
+        onDrop={handlePetDrop}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenuOpen((v) => !v);
         }}
       >
-        {/* Drag-to-portal target hint */}
+        {queuedFiles.length > 0 ? (
+          <div
+            data-testid="web-companion-handoff-card"
+            className="mb-1.5 flex items-center gap-1.5 rounded-full border border-cyan-300/80 bg-[#0d2636]/92 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-cyan-50 shadow-lg backdrop-blur-md"
+          >
+            <span>{`已暂存 ${queuedFiles.length} 个文件`}</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate("/desktop");
+              }}
+              className="rounded-full bg-cyan-400/25 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 transition hover:bg-cyan-400/40"
+            >
+              带回意图桌面
+            </button>
+            <button
+              type="button"
+              aria-label="清空暂存文件"
+              onClick={(e) => {
+                e.stopPropagation();
+                clearCompanionFiles();
+              }}
+              className="rounded-full px-1 text-[11px] text-cyan-200/80 hover:bg-white/10 hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        {/* Drag-to-portal or Drag-to-feed file target hint */}
         {hoverTargetLabel ? (
           <div
             data-testid="web-companion-portal-hint"
@@ -1310,6 +1452,14 @@ export function WebCompanionPet({
           >
             <span className="h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_6px_#67e8f9]" />
             <span>{`松手穿入${hoverTargetLabel}`}</span>
+          </div>
+        ) : fileDropHover ? (
+          <div
+            data-testid="web-companion-file-drop-hint"
+            className="pointer-events-none mb-1 flex items-center gap-1 rounded-full border border-cyan-300/85 bg-[#0e3044]/92 px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-cyan-50 shadow-[0_6px_18px_rgba(34,211,238,0.35)] backdrop-blur-md"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-300 shadow-[0_0_6px_#67e8f9]" />
+            <span>松手喂给回芽处理</span>
           </div>
         ) : (
           /* Status Bubble */
@@ -1435,7 +1585,13 @@ export function WebCompanionPet({
             </div>
           ) : null}
 
-          <div className={`relative h-full w-full ${mascotAnimClass}`}>
+          <div
+            className={`relative h-full w-full transition-transform duration-150 ${mascotAnimClass} ${
+              fileDropHover
+                ? "scale-110 drop-shadow-[0_0_20px_rgba(34,211,238,0.72)]"
+                : ""
+            }`}
+          >
             <img
               src="./companion-assets/droplet.png"
               alt={`${brand} 小怪兽`}
@@ -1477,6 +1633,81 @@ export function WebCompanionPet({
             {projection.meta}
           </span>
         ) : null}
+
+        {/* Lightweight Action Micro-Card on attention or completed result */}
+        {queuedFiles.length === 0 &&
+        (projection.attention || projection.mood === "success") &&
+        projection.title ? (
+          <button
+            type="button"
+            data-testid="web-companion-action-card"
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePrimaryClick();
+            }}
+            className={`mt-1 inline-flex max-w-[172px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold shadow-sm backdrop-blur-md transition hover:scale-105 ${
+              projection.attention
+                ? "border-amber-300/85 bg-amber-50/95 text-amber-900"
+                : "border-emerald-300/80 bg-emerald-50/95 text-emerald-900"
+            }`}
+          >
+            <span>{projection.attention ? "立即处理" : "查看结果"}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        ) : null}
+
+        {/* Interactive Companion Organ Quick Pills (Tasks / SuperHub / Intent) */}
+        <div
+          data-testid="web-companion-organ-bar"
+          className={`mt-1 flex items-center gap-1 rounded-full border border-white/75 bg-[#f7fdfd]/92 px-1.5 py-0.5 text-[10px] font-medium text-[#2c4b59] shadow-sm backdrop-blur-md transition-opacity duration-150 ${
+            projection.attention || menuOpen
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              window.dispatchEvent(
+                new CustomEvent("echo:companion-quick-action", {
+                  detail: { action: "open-task-space" },
+                }),
+              );
+            }}
+            className="rounded-full px-1.5 py-0.5 transition hover:bg-sky-500/15"
+          >
+            任务
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              window.dispatchEvent(new Event("echo:open-edge-superhub"));
+            }}
+            className="rounded-full px-1.5 py-0.5 transition hover:bg-sky-500/15"
+          >
+            中转站
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!location.pathname.startsWith("/desktop")) {
+                navigate("/desktop");
+                return;
+              }
+              window.dispatchEvent(
+                new CustomEvent("echo:companion-quick-action", {
+                  detail: { action: "focus-intent" },
+                }),
+              );
+            }}
+            className="rounded-full px-1.5 py-0.5 transition hover:bg-sky-500/15"
+          >
+            意图
+          </button>
+        </div>
 
         {/* Context Menu */}
         {menuOpen ? (

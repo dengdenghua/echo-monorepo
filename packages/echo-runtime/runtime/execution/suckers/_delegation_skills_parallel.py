@@ -18,6 +18,10 @@ import time
 from contextvars import copy_context
 from typing import Any
 
+from ._delegation_skills_agent import (
+    _dispatch_group_delegation,
+    _propagate_hierarchical_delegation,
+)
 from ._delegation_skills_common import (
     _DEFAULT_SUBAGENT_TIMEOUT_S,
     _coerce_timeout_s,
@@ -25,6 +29,7 @@ from ._delegation_skills_common import (
     _derive_error_type,
     _display_name_for_agent_id,
     _empty_parallel_result,
+    _is_registered_persona_id,
     _parallel_route_decision,
     _resolve_custom_agent_id,
     _resolve_session_and_turn,
@@ -157,59 +162,13 @@ def _call_agent_parallel(
 
     coordination = current_group_coordination()
     if coordination is not None:
-        from runtime.memory.cowork.coordination import MAX_TASKS_PER_ROOT
-
-        if completion_policy != "all" or quorum is not None or context:
-            raise ValueError(
-                "Durable group delegation supports completion_policy=all without context overrides"
-            )
-        if len(specs) > MAX_TASKS_PER_ROOT:
-            raise ValueError(
-                f"Group delegation accepts at most {MAX_TASKS_PER_ROOT} tasks per batch"
-            )
-        # Group execution uses the durable runner's configured concurrency;
-        # max_workers applies only to the synchronous non-group path below.
-        # Validate the entire batch before enqueueing anything. Do not apply
-        # global-role fallback or silently replace a selected group member.
-        normalized = []
-        for spec in specs:
-            if not isinstance(spec, dict):
-                raise ValueError("each group delegation must be an object")
-            unsupported = set(spec) - {
-                "agent_id",
-                "agent_name",
-                "agent",
-                "role",
-                "name",
-                "prompt",
-                "task",
-                "message",
-            }
-            if unsupported:
-                raise ValueError(
-                    f"Unsupported group task fields: {sorted(unsupported)}; put delivery requirements in prompt"
-                )
-            member = str(
-                spec.get("agent_id")
-                or spec.get("agent_name")
-                or spec.get("agent")
-                or spec.get("role")
-                or spec.get("name")
-                or ""
-            )
-            brief = str(spec.get("prompt") or spec.get("task") or spec.get("message") or "")
-            source = coordination.current()
-            coordination.check_member(source["thread_id"], member)
-            if not brief.strip():
-                raise ValueError("member task prompt is required")
-            normalized.append((member, brief))
-        results = [coordination.delegate_agent(member, brief) for member, brief in normalized]
-        return {
-            "accepted": True,
-            "completed": all(r["completed"] for r in results),
-            "results": results,
-            "guidance": "Tasks are durable; query collaboration list/inbox for results.",
-        }
+        return _dispatch_group_delegation(
+            coordination,
+            specs,
+            completion_policy=completion_policy,
+            quorum=quorum,
+            context=context,
+        )
     policy = str(completion_policy or "all").strip().lower().replace("-", "_")
     if policy == "first":
         policy = "first_completed"
@@ -247,6 +206,12 @@ def _call_agent_parallel(
             aid_raw = "researcher"
         if not aid_raw or not prm:
             continue
+        if _is_registered_persona_id(str(aid_raw)):
+            return _empty_parallel_result(
+                f"Registered persona {aid_raw!r} is a team member, not a solo subagent. "
+                "Pass virtual temporary roles (e.g. explorer, researcher, reviewer, or a "
+                "custom task role like 'deps-auditor') instead.",
+            )
         # Custom names are resolved to a generic builtin via the
         # fallback chain (see _resolve_custom_agent_id). Only fail
         # when there are NO builtins at all (which would mean the
@@ -306,6 +271,22 @@ def _call_agent_parallel(
         return _empty_parallel_result(
             "no valid {agent_id, prompt} entries in specs",
         )
+
+    id_totals: dict[str, int] = {}
+    for item in cleaned:
+        key = str(item["agent_id_original"]).strip().lower()
+        id_totals[key] = id_totals.get(key, 0) + 1
+    id_seen: dict[str, int] = {}
+    for item in cleaned:
+        raw_name = str(item["agent_id_original"]).strip()
+        key = raw_name.lower()
+        if id_totals.get(key, 0) > 1:
+            idx = id_seen.get(key, 0) + 1
+            id_seen[key] = idx
+            sep = " " if (not raw_name.isascii() or " " in raw_name) else "-"
+            item["lane_requested_id"] = f"{raw_name}{sep}{idx}"
+        else:
+            item["lane_requested_id"] = raw_name
 
     # Budget · pre-check absolute cap. Smart-budget rules apply
     # per-spec inside the worker thread (see _record_delegation calls
@@ -441,54 +422,20 @@ def _call_agent_parallel(
         # ``reader_readme`` and ``reader_pyproject`` -> ``explorer``); using the
         # resolved role as the public id makes those parallel children collapse
         # into one card in live/replay observability.
-        call_context["requested_agent_id"] = str(original_id)
+        call_context["requested_agent_id"] = str(
+            spec.get("lane_requested_id") or original_id
+        )
         call_context["resolved_agent_id"] = str(spec["agent_id"])
-        call_context["_require_installed_market_role"] = True
+        call_context["_virtual_subagent"] = True
 
-        # Hierarchical delegation: propagate depth and budget to sub-agents
-        parent_depth = context.get("delegation_depth", 0) if context else 0
-        parent_budget = context.get("subdelegation_budget", 0) if context else 0
-
-        # ROOT LAYER AUTO-SEEDING: If this is depth=0 and no subdelegation_budget
-        # was explicitly set, but orchestration_token_budget is available,
-        # automatically allocate 1/4 of the orchestration budget for recursive delegation
-        if parent_depth == 0 and parent_budget == 0 and context:
-            orch_budget_val = context.get("orchestration_token_budget", 0)
-            if orch_budget_val > 0:
-                # Auto-seed: allocate 25% of orchestration budget for subdelegation
-                parent_budget = orch_budget_val // 4
-
-        # Always propagate depth (even from depth=0)
-        call_context["delegation_depth"] = parent_depth + 1
-
-        # Propagate budget if available
-        if parent_budget > 0:
-            # Split budget among siblings (simplified: equal distribution)
-            per_node_budget = parent_budget // len(cleaned) if cleaned else 0
-            call_context["orchestration_token_budget"] = per_node_budget
-            call_context["subdelegation_budget"] = per_node_budget // 2
-            # Allow subdelegation if spec explicitly enables it AND depth limit allows
-            # Import MAX_DELEGATION_DEPTH from ephemeral_runner to avoid duplication
-            from runtime.execution.suckers.ephemeral_runner import MAX_DELEGATION_DEPTH
-
-            next_depth = parent_depth + 1
-            can_spawn_further = next_depth < MAX_DELEGATION_DEPTH
-            call_context["allow_subdelegation"] = (
-                spec.get("allow_subdelegation", False) and can_spawn_further
-            )
-
-            # Inject role-specific delegation guidance when subdelegation is allowed
-            if call_context.get("allow_subdelegation"):
-                try:
-                    from runtime.execution.suckers.role_delegation_guidance import (
-                        get_delegation_guidance,
-                    )
-
-                    guidance = get_delegation_guidance(spec["agent_id"])
-                    if guidance:
-                        call_context["delegation_guidance"] = guidance
-                except (ImportError, KeyError, AttributeError) as exc:
-                    _log.debug("optional delegation guidance unavailable", exc_info=exc)
+        _propagate_hierarchical_delegation(
+            call_context,
+            spec,
+            context,
+            parent_meta,
+            len(cleaned),
+            _log,
+        )
         if parent_tool_use_id:
             call_context["parent_tool_use_id"] = parent_tool_use_id
         if call_context.get("react_stack") is None and _ambient_react_stack is not None:
@@ -561,6 +508,7 @@ def _call_agent_parallel(
         # parallel batch — one slow worker shouldn't block faster ones.
         if (
             not spec.get("isolate")
+            and not lane_source.is_cancelled
             and spec.get("input_files") is None
             and spec.get("output_files") is None
             and result.get("retry_allowed") is not False

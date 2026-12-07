@@ -1,0 +1,386 @@
+"""Regression tests for Chat / Flash / Direct-Text conversation mode audit fixes."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from runtime.platform.models import ParsedIntent
+from runtime.protocol.items import TurnParams
+from runtime.sensing.gateway._realtime_react_stream_helpers import (
+    _should_use_direct_text_path,
+)
+from runtime.sensing.gateway._realtime_turn_dispatch import (
+    _select_and_bind_turn_driver,
+)
+from runtime.sensing.gateway.openai_gateway.context_manager import (
+    _build_messages_for_llm,
+)
+from runtime.sensing.gateway.openai_gateway.stream_handler import (
+    _stream_direct_llm_fallback,
+)
+from runtime.sensing.gateway.realtime_turn_input import (
+    _build_intent,
+    _should_default_planning_mode,
+    _should_default_topology,
+)
+from runtime.sensing.gateway.turn_session import (
+    CONVERSATION_MODES,
+    build_turn_metadata,
+    is_conversation_mode,
+)
+
+
+def _make_stream_stack(deltas: list[str], final_text: str):
+    from runtime.sensing.model_router.models import ModelResponse, ModelStreamEvent
+
+    class _Router:
+        def call_stream(self, _req):
+            for delta in deltas:
+                yield ModelStreamEvent(type="text_delta", delta=delta)
+            yield ModelStreamEvent(
+                type="done",
+                final=ModelResponse(
+                    text=final_text,
+                    input_tokens=4,
+                    output_tokens=10,
+                ),
+            )
+
+    return SimpleNamespace(
+        planner=SimpleNamespace(router=_Router(), planner_model="mock-chat"),
+        journal=None,
+    )
+
+
+def test_stream_direct_llm_preserves_chunk_spaces_and_markdown_newlines() -> None:
+    deltas = ["Hello", " world", "!\n", "\n- item 1", "\n- item 2"]
+    stack = _make_stream_stack(deltas, "".join(deltas))
+    intent = ParsedIntent(
+        raw="/raw hi",
+        intent_type="task",
+        normalized_goal="/raw hi",
+        user_context={"conversation_messages": [{"role": "user", "content": "/raw hi"}]},
+    )
+
+    chunks = [
+        delta
+        for kind, delta, _ in _stream_direct_llm_fallback(
+            stack,
+            intent,
+            agent=None,
+            model="mock-chat",
+        )
+        if kind == "text"
+    ]
+    assert "".join(chunks) == "Hello world!\n\n- item 1\n- item 2"
+
+
+def test_stream_direct_llm_strips_split_thinking_and_preserves_normal_html() -> None:
+    deltas = [
+        "<think",
+        "ing>secret plan</think",
+        "ing>\n\n<read_onl",
+        "y>\n</read_only>\n<detai",
+        "ls><summary>思考过程</summary>hidden</details>Visible: 1 < 2 ",
+        "<details><summary>Notes</summary>ok</details>",
+    ]
+    stack = _make_stream_stack(deltas, "".join(deltas))
+    intent = ParsedIntent(
+        raw="/raw hi",
+        intent_type="task",
+        normalized_goal="/raw hi",
+        user_context={"conversation_messages": [{"role": "user", "content": "/raw hi"}]},
+    )
+
+    chunks = [
+        delta
+        for kind, delta, _ in _stream_direct_llm_fallback(
+            stack,
+            intent,
+            agent=None,
+            model="mock-chat",
+        )
+        if kind == "text"
+    ]
+    assert "".join(chunks) == "Visible: 1 < 2 <details><summary>Notes</summary>ok</details>"
+
+
+def test_stream_direct_llm_applies_identity_filter_across_split_deltas() -> None:
+    deltas = ["我是", " Claude", "，由", " Anthropic ", "开发。"]
+    stack = _make_stream_stack(deltas, "".join(deltas))
+    intent = ParsedIntent(
+        raw="你是谁？",
+        intent_type="task",
+        normalized_goal="你是谁？",
+        user_context={"conversation_messages": [{"role": "user", "content": "你是谁？"}]},
+    )
+
+    chunks = [
+        delta
+        for kind, delta, _ in _stream_direct_llm_fallback(
+            stack,
+            intent,
+            agent=None,
+            model="mock-chat",
+        )
+        if kind == "text"
+    ]
+    joined = "".join(chunks)
+    assert "Claude" not in joined
+    assert "Anthropic" not in joined
+    assert "Echo" in joined
+
+
+def test_direct_text_path_rejects_turns_with_attachments_and_accepts_conversation_modes() -> None:
+    for mode in CONVERSATION_MODES:
+        params_plain = TurnParams.model_validate(
+            {
+                "threadId": f"th-{mode}",
+                "input": [
+                    {
+                        "type": "text",
+                        "text": "请解释一下这个架构取舍",
+                        "metadata": {"context": {"mode": mode}},
+                    }
+                ],
+            }
+        )
+        assert _should_use_direct_text_path("请解释一下这个架构取舍", params_plain) is True
+
+        params_img = TurnParams.model_validate(
+            {
+                "threadId": f"th-{mode}-img",
+                "input": [
+                    {
+                        "type": "text",
+                        "text": "这是什么？",
+                        "attachments": [
+                            {
+                                "filename": "a.png",
+                                "mime_type": "image/png",
+                                "data_url": "data:image/png;base64,AAAA",
+                            }
+                        ],
+                        "metadata": {"context": {"mode": mode}},
+                    }
+                ],
+            }
+        )
+        assert _should_use_direct_text_path("这是什么？", params_img) is False
+
+    params_doc = TurnParams.model_validate(
+        {
+            "threadId": "th-doc",
+            "input": [
+                {
+                    "type": "text",
+                    "text": "帮我总结",
+                    "attachments": [
+                        {
+                            "filename": "notes.md",
+                            "mime_type": "text/markdown",
+                            "extracted_text": "# Notes\ncontent",
+                        }
+                    ],
+                    "metadata": {"context": {"mode": "chat"}},
+                }
+            ],
+        }
+    )
+    assert _should_use_direct_text_path("帮我总结", params_doc) is False
+
+
+def test_build_messages_for_llm_preserves_multimodal_history_attachments_and_context() -> None:
+    intent = ParsedIntent(
+        raw="它是什么颜色？",
+        intent_type="task",
+        normalized_goal="它是什么颜色？",
+        user_context={
+            "conversation_messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "看这张图"},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/png;base64,AAA"},
+                        },
+                    ],
+                },
+                {"role": "assistant", "content": "这是一只猫"},
+                {"role": "user", "content": "它是什么颜色？"},
+            ],
+            "attachments": [
+                {
+                    "filename": "cat2.png",
+                    "mime_type": "image/png",
+                    "data_url": "data:image/png;base64,BBB",
+                }
+            ],
+            "personal_instructions": "请始终用粤语回复",
+            "session_reference_context": "Referenced session: auth bug",
+        },
+    )
+
+    messages = _build_messages_for_llm(intent, agent=None)
+    system_text = "\n".join(str(m.content) for m in messages if m.role == "system")
+    assert "请始终用粤语回复" in system_text
+    assert "Referenced session: auth bug" in system_text
+
+    user_messages = [m for m in messages if m.role == "user"]
+    assert len(user_messages) == 2
+    assert isinstance(user_messages[0].content, list)
+    assert user_messages[0].content[0]["text"] == "看这张图"
+    assert isinstance(user_messages[1].content, list)
+    assert any(
+        b.get("type") == "image_url" and b["image_url"]["url"] == "data:image/png;base64,BBB"
+        for b in user_messages[1].content
+    )
+
+
+def test_build_intent_does_not_mutate_conversation_mode_to_code_on_audit_change() -> None:
+    for mode in CONVERSATION_MODES:
+        params = TurnParams.model_validate(
+            {
+                "threadId": f"th-audit-{mode}",
+                "input": [
+                    {
+                        "type": "text",
+                        "text": "帮我修复一下这个审计方案的思路",
+                        "metadata": {"context": {"mode": mode}},
+                    }
+                ],
+            }
+        )
+        intent = _build_intent("帮我修复一下这个审计方案的思路", params)
+        assert intent.user_context["mode"] == mode
+        assert "agent_mode" not in intent.user_context
+
+
+def test_turn_metadata_blocks_all_stale_fields_for_explicit_conversation_modes() -> None:
+    class _Store:
+        def get(self, _thread_id: str) -> dict[str, object]:
+            return {
+                "metadata": {
+                    "mode": "code",
+                    "capability_mode": "code",
+                    "code_mode": "solo",
+                    "agent_mode": "develop",
+                    "interaction_mode": "coding",
+                    "tool_surface": "browser",
+                    "browser_surface": "chrome",
+                    "browser_operation_mode": True,
+                    "chrome_operation_mode": True,
+                    "sandbox_mode": "full",
+                    "project_signals": {"recommended_mode": "develop"},
+                    "subagent_enabled": True,
+                    "is_plan_mode": True,
+                }
+            }
+
+    for body in (
+        {"config": {"metadata": {"mode": "chat"}}, "context": {}},
+        {"context": {"mode": " Chat "}},
+        {"context": {"mode": "FLASH"}},
+        {"context": {"mode": "discuss"}},
+    ):
+        meta = build_turn_metadata(thread_id="th-1", body=body, store=_Store())
+        assert is_conversation_mode(meta["mode"])
+        for leaked_key in (
+            "capability_mode",
+            "code_mode",
+            "agent_mode",
+            "interaction_mode",
+            "tool_surface",
+            "browser_surface",
+            "browser_operation_mode",
+            "chrome_operation_mode",
+            "sandbox_mode",
+            "project_signals",
+            "subagent_enabled",
+            "is_plan_mode",
+        ):
+            assert leaked_key not in meta, f"{leaked_key} leaked for {body}"
+
+
+def test_conversation_mode_aliases_skip_planning_topology_and_clear_residual_topology() -> None:
+    for mode in CONVERSATION_MODES:
+        params = TurnParams.model_validate(
+            {
+                "threadId": f"th-route-{mode}",
+                "topologyId": "research_swarm_v1",
+                "input": [
+                    {
+                        "type": "text",
+                        "text": "完整深度审计并重构这个项目",
+                        "metadata": {
+                            "context": {
+                                "mode": mode,
+                                "enable_auto_topology": True,
+                            }
+                        },
+                    }
+                ],
+            }
+        )
+        assert _should_default_planning_mode("完整深度审计并重构这个项目", params) is False
+        assert _should_default_topology("完整深度审计并重构这个项目", params) is None
+
+    # Verify _select_and_bind_turn_driver clears residual topology_id for flash/discuss
+    captured_topology: list[str | None] = []
+
+    async def _fake_select_turn_route(**kwargs):
+        captured_topology.append(kwargs["topology_id"])
+        return True, SimpleNamespace(engine="echo", driver="reflection_fast_path")
+
+    async def _fake_emit_turn_hints(**_kwargs):
+        return None
+
+    def _fake_bind_turn_execution(*_args, **kwargs):
+        return SimpleNamespace(route=SimpleNamespace(driver=kwargs.get("topology_id")))
+
+    from runtime.sensing.gateway import realtime_turn_lifecycle as lifecycle
+
+    orig_select = lifecycle._select_turn_route
+    orig_hints = lifecycle._emit_turn_hints
+    orig_bind = lifecycle.bind_turn_execution
+    lifecycle._select_turn_route = _fake_select_turn_route
+    lifecycle._emit_turn_hints = _fake_emit_turn_hints
+    lifecycle.bind_turn_execution = _fake_bind_turn_execution
+    try:
+        validated = TurnParams.model_validate(
+            {
+                "threadId": "th-flash-topo",
+                "topologyId": "research_swarm_v1",
+                "input": [
+                    {
+                        "type": "text",
+                        "text": "你好",
+                        "metadata": {"context": {"mode": "flash"}},
+                    }
+                ],
+            }
+        )
+        ctx = SimpleNamespace(
+            validated=validated,
+            intent=SimpleNamespace(user_context={"mode": "flash"}, model_copy=lambda **kw: None),
+            text="你好",
+            explicit_project_command=False,
+            agent=None,
+            runtime=object(),
+            conversation_messages=[],
+            thread_id="th-flash-topo",
+            turn=SimpleNamespace(params=validated),
+            log=None,
+            emitter=None,
+            provider=None,
+            requested_model_before_routing="auto",
+        )
+        asyncio.run(_select_and_bind_turn_driver(ctx))
+        assert captured_topology == [None]
+        assert ctx.topology_id is None
+    finally:
+        lifecycle._select_turn_route = orig_select
+        lifecycle._emit_turn_hints = orig_hints
+        lifecycle.bind_turn_execution = orig_bind

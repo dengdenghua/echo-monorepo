@@ -28,19 +28,29 @@ export interface SlashCommandPickerProps {
 // One catalog fetch per browser session. Slash commands change
 // rarely (file edits in ~/.echo/commands/) so we don't need a
 // per-render refetch — refresh on app reload is fine.
+const BUILTIN_LOCAL_SLASH_COMMANDS: SlashCommand[] = [];
+
 let _cache: SlashCommand[] | null = null;
 let _inflight: Promise<SlashCommand[]> | null = null;
+
+function mergeBuiltinCommands(remote: SlashCommand[]): SlashCommand[] {
+  const seen = new Set(remote.map((c) => c.name.toLowerCase()));
+  const extras = BUILTIN_LOCAL_SLASH_COMMANDS.filter(
+    (c) => !seen.has(c.name.toLowerCase()),
+  );
+  return [...extras, ...remote];
+}
 
 async function loadCatalog(): Promise<SlashCommand[]> {
   if (_cache) return _cache;
   if (!_inflight) {
     _inflight = listSlashCommands()
       .then((res) => {
-        _cache = res.commands || [];
+        _cache = mergeBuiltinCommands(res.commands || []);
         return _cache;
       })
       .catch(() => {
-        _cache = [];
+        _cache = BUILTIN_LOCAL_SLASH_COMMANDS;
         return _cache;
       });
   }
@@ -54,7 +64,9 @@ export function SlashCommandPicker({
   onMatchesChange,
   className,
 }: SlashCommandPickerProps) {
-  const [catalog, setCatalog] = useState<SlashCommand[]>(_cache ?? []);
+  const [catalog, setCatalog] = useState<SlashCommand[]>(
+    _cache ?? BUILTIN_LOCAL_SLASH_COMMANDS,
+  );
 
   useEffect(() => {
     if (_cache) return;

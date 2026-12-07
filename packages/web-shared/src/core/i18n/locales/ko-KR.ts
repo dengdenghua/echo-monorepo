@@ -42,6 +42,7 @@ export const koKR: Translations = {
     notAvailableInDemoMode: "데모 모드에서는 사용할 수 없습니다",
     loading: "로딩 중...",
     error: "오류",
+    skipToMainContent: "본문으로 건너뛰기",
     copy: "복사",
     copied: "복사됨",
     tableContents: "표 내용",
@@ -2010,8 +2011,6 @@ export const koKR: Translations = {
     navReflex: "반사 규칙",
     navIntelligence: "자동화",
     navAssistant: "어시스턴트",
-    navPaperTrading: "모의 주식투자",
-    navPaperTradingDesc: "플랫폼 배자판 · 모의 거래(페이지 플러그인)",
     navCommunity: "광장",
     navMcp: "MCP",
     navEvolution: "자기 진화",
@@ -2020,7 +2019,7 @@ export const koKR: Translations = {
     navDesign: "디자인 캔버스",
     navNarrative: "스토리 공방",
     navPlugins: "플러그인",
-    navHR: "인재",
+    navHR: "HUB",
     navDesktopOrganizer: "데스크톱 정리",
     navArchitecture: "아키텍처",
     groupTools: "도구",
@@ -4232,20 +4231,6 @@ export const koKR: Translations = {
         tencent: "텐센트 클라우드 · 혼위안",
         volcengine: "화산 엔진 · 더우바오 (Ark)",
       },
-    },
-    echoMix: {
-      title: "Echo Mix · 멀티 모델 협업",
-      description:
-        "2개 이상의 모델을 proposer(독립적으로 초안 작성, 도구 없음)로 선택하고, aggregator를 하나 선택해 최종 답변을 합칩니다. 채팅에서 “Echo Mix”를 선택하면 이 설정을 사용하며, proposer 풀이 비어 있으면 기본 모델 × 수량으로 동작합니다.",
-      proposersLabel: "Proposers(초안을 작성하는 모델)",
-      noCandidates: "선택 가능한 모델이 없습니다",
-      aggregatorLabel: "Aggregator",
-      aggregatorDefault: "기본값",
-      nLabel: "풀이 없을 때 수량",
-      saveButton: "저장",
-      saveSuccess: "Echo Mix 설정이 저장되었습니다",
-      saveFailed: (status: number) => `저장 실패 (${status})`,
-      saveFailedFallback: "저장 실패",
     },
     dialog: {
       dragToResize: "드래그하여 크기 조정",
@@ -7744,7 +7729,7 @@ export const koKR: Translations = {
     noConcurrentTasksHint:
       "병렬 협업이 필요한 작업을 시작하면, 서브 Agent의 스킬 호출이 여기에 실시간으로 표시됩니다.",
     nestedSseNote:
-      "참고: 중첩된 sub_tool_start 이벤트는 채팅 SSE 내에 있습니다(단일 턴 내). 여기에 표시되는 것은 전역 저널 Step 이벤트 스트림입니다.",
+      "참고: 중첩된 도구 호출 상세 내역은 대화 스트림에 표시되며, 여기에는 전역 단계 이벤트가 표시됩니다.",
     journalEventStream: "저널 이벤트 스트림",
     // Tab names
     tabRuns: "실행",
@@ -7816,11 +7801,20 @@ export const koKR: Translations = {
     runReviewMetricTraj: (count) => `${count}개 궤적`,
     runReviewMetricRecipes: (count) => `${count}개 레시피`,
     // Regeneration panel
+    refresh: "새로고침",
     loading: "로드 중…",
     errorPrefix: "오류:",
     crossTenantAdminRequired: "테넌트 간 관리자 권한이 필요합니다.",
     trajectoryTotal: "전체 궤적",
     failureCount: "실패 수",
+    strategyLabels: {
+      intel_scan: "정보 스캔",
+      react_loop: "추론 루프",
+      native_tool_loop: "네이티브 도구 루프",
+      swarm: "멀티 에이전트 협업",
+      computer_use: "데스크톱 제어",
+      default: "기본",
+    },
     regenProducers: {
       skillForge: "SkillForge",
       skillForgeHint: "성공적인 궤적에서 추출한 재사용 가능한 스킬",
@@ -7839,7 +7833,7 @@ export const koKR: Translations = {
     latestCompose: "최신 컨텍스트 조합",
     noComposeRecords: "아직 컨텍스트 조합 기록이 없습니다",
     noComposeRecordsHint:
-      "planner가 ContextComposer.compose()를 호출하면 데이터가 나타납니다.",
+      "대화나 작업을 실행하면 예산 영역별 사용량이 여기에 표시됩니다.",
     total: "합계",
     historyPrefix: "기록 · 최근",
     hemolymphTable: {

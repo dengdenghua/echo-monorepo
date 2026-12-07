@@ -36,6 +36,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.io.sqlite import connect_wal
+
 from . import image_semantic_index as _img
 
 # Re-export / reuse the underlying towers and helpers from the image index.
@@ -109,7 +111,7 @@ def hardware_accel() -> dict[str, Any]:
 
 def _open(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = connect_wal(str(path))
     try:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS video_meta (video_path TEXT PRIMARY KEY, "
@@ -415,7 +417,7 @@ def _load_keyframe_rows(db_path: Path) -> list[tuple[int, str, float, list[float
     if not db_path.exists():
         return []
     try:
-        conn = sqlite3.connect(str(db_path))
+        conn = connect_wal(str(db_path))
         try:
             rows = conn.execute(
                 "SELECT id, video_path, time_sec, clip_embedding FROM video_keyframes"
@@ -527,7 +529,7 @@ def search_face_in_videos(
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             rows = conn.execute(
                 "SELECT video_path, kf_time, face_embedding FROM video_faces"
@@ -573,7 +575,7 @@ def group_video_faces(
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             rows = conn.execute(
                 "SELECT video_path, kf_time, face_embedding FROM video_faces"
@@ -634,7 +636,7 @@ def search_video_by_speech(
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             rows = conn.execute(
                 "SELECT video_path, start_sec, end_sec, text, confidence FROM video_transcript"
@@ -686,7 +688,7 @@ def classify_video(
     if not path.exists():
         return None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = connect_wal(str(path))
         try:
             rows = conn.execute(
                 "SELECT clip_embedding FROM video_keyframes WHERE video_path = ?",

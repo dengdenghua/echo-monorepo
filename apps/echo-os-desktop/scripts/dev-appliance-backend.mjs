@@ -118,6 +118,10 @@ const child = spawn(
       PYTHONUTF8: "1",
       ...(codexExecutable ? { ECHO_CODEX_EXECUTABLE: codexExecutable } : {}),
       ECHO_APPLIANCE: "1",
+      // Isolate Echo OS's HttpOnly session cookie from sibling Echo AI dev
+      // instances on other localhost ports (RFC 6265 cookies ignore ports).
+      ECHO_SESSION_COOKIE_NAME:
+        process.env.ECHO_SESSION_COOKIE_NAME || "echo_os_session",
       // Do not serve a partial Agent when the device extension cannot acquire
       // its state directory (for example, while another dev instance owns it).
       ECHO_REQUIRED_APP_EXTENSIONS: "1",

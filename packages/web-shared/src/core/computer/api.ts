@@ -1,4 +1,4 @@
-import { apiGet, apiPost, type ApiFailure } from "@/core/api/request";
+import { apiGet, apiPost, untypedApi, type ApiFailure } from "@/core/api/request";
 import { looseBody } from "@/core/api/response";
 import {
   hasOk,
@@ -28,6 +28,19 @@ export type ComputerLeaseOwner = {
   owner_label: string;
 };
 
+export type ComputerLeaseWaiter = {
+  owner_id: string;
+  owner_label: string;
+  requested_at?: number;
+};
+
+export type ComputerCompletedAction = {
+  action?: string;
+  summary?: string;
+  owner_label?: string;
+  completed_at?: number;
+};
+
 export type ComputerLease = {
   held: boolean;
   owner_id?: string;
@@ -37,6 +50,8 @@ export type ComputerLease = {
   expires_at?: number;
   ttl_seconds: number;
   lease_ttl_seconds: number;
+  waiters?: ComputerLeaseWaiter[];
+  last_completed_action?: ComputerCompletedAction | null;
 };
 
 export type ComputerRuntimeHealth = "ready" | "degraded" | "blocked" | string;
@@ -71,6 +86,38 @@ export type ComputerRuntimeReadiness = {
   replay_evidence?: ComputerReplayEvidenceHint;
 };
 
+export type ComputerPendingPreview = {
+  token: string;
+  action: ComputerActionPayload;
+  risk?: { level?: string; reason?: string };
+  created_at?: number;
+  lease_owner?: ComputerLeaseOwner;
+};
+
+export type ComputerActivityItem = {
+  kind?: string;
+  ok?: boolean;
+  action?: ComputerActionPayload;
+  error?: string;
+  timestamp?: number;
+};
+
+export type ComputerDesktopWindow = {
+  id: string;
+  title: string;
+  app_name: string;
+  frontmost?: boolean;
+  minimized?: boolean;
+  rect?: number[];
+};
+
+export type ComputerWindowsResponse = {
+  ok: boolean;
+  count?: number;
+  windows: ComputerDesktopWindow[];
+  error?: string;
+};
+
 export type ComputerStatus = {
   schema?: "echo.computer_runtime_status.v1" | string;
   ok: boolean;
@@ -85,6 +132,7 @@ export type ComputerStatus = {
     height?: number;
     cursor_x?: number;
     cursor_y?: number;
+    dpi_scale?: number;
     error?: string;
   };
   readiness?: ComputerRuntimeReadiness;
@@ -94,7 +142,9 @@ export type ComputerStatus = {
   recommended_actions?: string[];
   replay_evidence?: ComputerReplayEvidenceHint;
   activity_count?: number;
-  recent_activity?: unknown[];
+  pending_count?: number;
+  pending_previews?: ComputerPendingPreview[];
+  recent_activity?: ComputerActivityItem[];
   skills: string[];
   mode: string;
 };
@@ -190,6 +240,26 @@ export type ComputerAction =
       duration?: number;
     })
   | (ComputerActionMetadata & {
+      action: "scroll";
+      clicks: number;
+      x?: number;
+      y?: number;
+      direction?: "vertical" | "horizontal";
+    })
+  | (ComputerActionMetadata & {
+      action: "drag";
+      start_x: number;
+      start_y: number;
+      end_x: number;
+      end_y: number;
+      button?: "left" | "right" | "middle";
+      duration?: number;
+    })
+  | (ComputerActionMetadata & {
+      action: "focus_window";
+      query: string;
+    })
+  | (ComputerActionMetadata & {
       action: "type";
       text: string;
       interval?: number;
@@ -235,6 +305,23 @@ export type ComputerActionPlan = {
   mode: string;
   limitations: string[];
   lease?: ComputerLease;
+  needs_user_takeover?: boolean;
+  takeover_reason?: string;
+};
+
+export type ComputerUiaNode = {
+  name?: string;
+  control_type?: string;
+  center?: { x: number; y: number } | null;
+  interactive?: boolean;
+  children?: ComputerUiaNode[];
+};
+
+export type ComputerUiaTreeResponse = {
+  ok?: boolean;
+  available?: boolean;
+  tree?: ComputerUiaNode | null;
+  error?: string;
 };
 
 export type ComputerLeaseReleaseResult = {
@@ -467,5 +554,47 @@ export async function releaseComputerLease(
       errorMessage: failedWithBody("Failed to release computer lease"),
     }),
     isComputerLeaseReleaseResult,
+  );
+}
+
+export async function listComputerWindows(
+  limit = 20,
+): Promise<ComputerWindowsResponse> {
+  return untypedApi.get<ComputerWindowsResponse>(
+    `/api/computer/windows?limit=${encodeURIComponent(String(limit))}`,
+    {
+      reason: "List visible desktop windows",
+      credentials: "include",
+    },
+  );
+}
+
+export async function emergencyStopComputer(): Promise<{
+  ok: boolean;
+  cleared_pending: number;
+  lease?: ComputerLease;
+  last_completed_action?: ComputerCompletedAction | null;
+}> {
+  return untypedApi.post<{
+    ok: boolean;
+    cleared_pending: number;
+    lease?: ComputerLease;
+    last_completed_action?: ComputerCompletedAction | null;
+  }>("/api/computer/emergency-stop", {
+    reason: "Emergency stop desktop automation",
+    credentials: "include",
+    body: {},
+  });
+}
+
+export async function getComputerUiaTree(
+  maxNodes = 60,
+): Promise<ComputerUiaTreeResponse> {
+  return untypedApi.get<ComputerUiaTreeResponse>(
+    `/api/computer/uia/tree?root=foreground&max_depth=3&max_nodes=${encodeURIComponent(String(maxNodes))}`,
+    {
+      reason: "Inspect UIA foreground controls",
+      credentials: "include",
+    },
   );
 }

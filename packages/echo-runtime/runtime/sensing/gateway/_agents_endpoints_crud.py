@@ -619,6 +619,7 @@ When making changes, first read the surrounding code.
         still scoped to the agents this instance has on disk · an
         attacker can't enumerate paths outside ``agents/<id>/``.
         """
+        from runtime.execution.agents.aliases import canonical_agent_id
         from runtime.execution.agents.loader import default_agents_root
 
         try:
@@ -630,36 +631,43 @@ When making changes, first read the surrounding code.
         if "/" in agent_id or "\\" in agent_id or agent_id in ("", ".", ".."):
             raise HTTPException(400, "invalid agent_id")
         agent_id = _require_safe_agent_id(agent_id)
-        agent_dir = root / agent_id
-        profile_path = agent_dir / "profile.jsonc"
-        if profile_path.is_file():
-            try:
-                from runtime.platform.process.utils import parse_jsonc
+        candidate_ids = [agent_id]
+        canonical = canonical_agent_id(agent_id)
+        if canonical and canonical != agent_id:
+            candidate_ids.append(canonical)
+        for candidate_id in candidate_ids:
+            agent_dir = root / candidate_id
+            profile_path = agent_dir / "profile.jsonc"
+            if profile_path.is_file():
+                try:
+                    from runtime.platform.process.utils import parse_jsonc
 
-                profile = parse_jsonc(profile_path.read_text(encoding="utf-8"))
-                if "avatar" in profile and (
-                    profile.get("avatar") is None or profile.get("avatar") is False
-                ):
-                    raise HTTPException(404, f"no avatar for agent: {agent_id}")
-            except HTTPException:
-                raise
-            except (OSError, ValueError, TypeError):  # noqa: BLE001 — best-effort profile parse; fall through to file-extension detection
-                pass
-        for ext, mime in (
-            ("png", "image/png"),
-            ("webp", "image/webp"),
-            ("jpg", "image/jpeg"),
-            ("jpeg", "image/jpeg"),
-            ("svg", "image/svg+xml"),
-        ):
-            p = agent_dir / f"avatar.{ext}"
-            if p.is_file():
-                # Unauthenticated and possibly SVG: sandbox if opened top-level.
-                return FileResponse(
-                    str(p),
-                    media_type=mime,
-                    headers={"Cache-Control": "no-store", **untrusted_content_headers(mime)},
-                )
+                    profile = parse_jsonc(profile_path.read_text(encoding="utf-8"))
+                    if "avatar" in profile and (
+                        profile.get("avatar") is None or profile.get("avatar") is False
+                    ):
+                        if candidate_id == agent_id:
+                            raise HTTPException(404, f"no avatar for agent: {agent_id}")
+                        continue
+                except HTTPException:
+                    raise
+                except (OSError, ValueError, TypeError):  # noqa: BLE001 — best-effort profile parse; fall through to file-extension detection
+                    pass
+            for ext, mime in (
+                ("png", "image/png"),
+                ("webp", "image/webp"),
+                ("jpg", "image/jpeg"),
+                ("jpeg", "image/jpeg"),
+                ("svg", "image/svg+xml"),
+            ):
+                p = agent_dir / f"avatar.{ext}"
+                if p.is_file():
+                    # Unauthenticated and possibly SVG: sandbox if opened top-level.
+                    return FileResponse(
+                        str(p),
+                        media_type=mime,
+                        headers={"Cache-Control": "no-store", **untrusted_content_headers(mime)},
+                    )
         raise HTTPException(404, f"no avatar for agent: {agent_id}")
 
     @router.post("/api/agents/{agent_id}/reload")

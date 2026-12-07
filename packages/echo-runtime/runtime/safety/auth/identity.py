@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -189,6 +190,31 @@ class IdentityStore:
             if identity is None:
                 return False
             updated = Identity(actor_id, normalized, identity.metadata)
+            self._by_actor[actor_id] = updated
+            self._by_hash = {
+                key: updated if item.actor_id == actor_id else item
+                for key, item in self._by_hash.items()
+            }
+            return True
+
+    def merge_metadata(self, actor_id: str, updates: Mapping[str, Any]) -> bool:
+        """Update metadata keys on an existing identity; returns whether anything changed."""
+
+        if not updates:
+            return False
+        with self._lock:
+            identity = self._by_actor.get(actor_id)
+            if identity is None:
+                return False
+            merged = dict(identity.metadata)
+            changed = False
+            for key, value in updates.items():
+                if merged.get(key) != value:
+                    merged[key] = value
+                    changed = True
+            if not changed:
+                return False
+            updated = Identity(actor_id, identity.roles, merged)
             self._by_actor[actor_id] = updated
             self._by_hash = {
                 key: updated if item.actor_id == actor_id else item
@@ -394,6 +420,13 @@ class DurableIdentityStore(IdentityStore):
     def set_roles(self, actor_id: str, roles: tuple[str, ...]) -> bool:
         with self._lock:
             updated = super().set_roles(actor_id, roles)
+            if updated:
+                self._save()
+            return updated
+
+    def merge_metadata(self, actor_id: str, updates: Mapping[str, Any]) -> bool:
+        with self._lock:
+            updated = super().merge_metadata(actor_id, updates)
             if updated:
                 self._save()
             return updated

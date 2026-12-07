@@ -36,8 +36,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
@@ -449,11 +448,14 @@ export function ExecutionPlanReview({
     setActionInFlight("approve");
     try {
       // Optimistic API update
-      await fetch(`${getBackendBaseURL()}/api/plan/${plan.plan_id}/approve`, {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({ thread_id: threadId }),
-      });
+      await untypedApi.fetch(
+        "post",
+        `/api/plan/${encodeURIComponent(plan.plan_id)}/approve`,
+        {
+          reason: "Approve execution plan",
+          body: { thread_id: threadId },
+        },
+      );
 
       // Send message to trigger middleware continuation
       _dispatchPlanMessage("execution_plan_approve");
@@ -490,14 +492,17 @@ export function ExecutionPlanReview({
         risk: s.risk,
       }));
 
-      await fetch(`${getBackendBaseURL()}/api/plan/${plan.plan_id}/modify`, {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({
-          thread_id: threadId,
-          modified_steps: modifiedSteps,
-        }),
-      });
+      await untypedApi.fetch(
+        "post",
+        `/api/plan/${encodeURIComponent(plan.plan_id)}/modify`,
+        {
+          reason: "Submit modified execution plan steps",
+          body: {
+            thread_id: threadId,
+            modified_steps: modifiedSteps,
+          },
+        },
+      );
 
       setIsEditing(false);
       _dispatchPlanMessage("execution_plan_modify", {
@@ -527,14 +532,17 @@ export function ExecutionPlanReview({
   const handleReject = useCallback(async () => {
     setActionInFlight("reject");
     try {
-      await fetch(`${getBackendBaseURL()}/api/plan/${plan.plan_id}/reject`, {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({
-          thread_id: threadId,
-          reason: rejectReason,
-        }),
-      });
+      await untypedApi.fetch(
+        "post",
+        `/api/plan/${encodeURIComponent(plan.plan_id)}/reject`,
+        {
+          reason: "Reject execution plan",
+          body: {
+            thread_id: threadId,
+            reason: rejectReason,
+          },
+        },
+      );
 
       setShowRejectInput(false);
       _dispatchPlanMessage("execution_plan_reject", { reason: rejectReason });

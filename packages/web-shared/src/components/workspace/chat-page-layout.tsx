@@ -15,23 +15,39 @@ import {
 
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { workbenchUxCopy } from "@/core/i18n/locales/workbench-ux";
+import {
+  setCompanionOverlayActive,
+  setCompanionRightInset,
+} from "@/components/companion/companion-preferences";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { useElectronTitleBar } from "@/components/electron-title-bar";
 import { useResizablePanel } from "./use-resizable-panel";
 import { createPortal } from "react-dom";
 import { WorkbenchHeaderSlot } from "./workbench-header-slot";
+import {
+  escapeBelongsToNestedControl,
+  isRadixPortalFocus,
+  resolveSidebarWidth,
+} from "./chat-page-layout-helpers";
+import {
+  SESSION_STATUS_RAIL_MIN_CONTAINER_PX,
+  SessionStatusRailAside,
+  SessionStatusRailProvider,
+  useSessionStatusRailHost,
+} from "./session-status-rail-slot";
 
 // Resized drawer width is persisted so it survives reloads / remounts.
 const SIDEBAR_WIDTH_KEY = "echo:chatSidebarWidth";
 const SECONDARY_PANEL_WIDTH_KEY = "echo:chatSecondaryPanelWidth";
 const MIN_SIDEBAR_PX = 280;
 const MAX_SIDEBAR_PX = 800;
-const MIN_SECONDARY_PX = 360;
+const MIN_SECONDARY_PX = 320;
 const MAX_SECONDARY_PX = 800;
 // Usable width the chat column must keep when panels are open. This is measured
 // against ChatPageLayout's own container (after the global navigation), not the
 // browser viewport, so a wide window cannot hide an already-cramped workspace.
-const MIN_CHAT_COLUMN_PX = 620;
+const MIN_CHAT_COLUMN_PX = 460;
 
 /** Clamp a panel width to its absolute range AND to the container, keeping
  *  MIN_CHAT_COLUMN_PX for the chat column plus ``reservedPx`` for the other
@@ -93,7 +109,8 @@ export function ChatPageLayout({
   secondaryPanelWidth = "min(420px, 36vw)",
   onSecondaryClose,
 }: ChatPageLayoutProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const uxCopy = workbenchUxCopy(locale);
   const [workbenchHeaderSlot, setWorkbenchHeaderSlot] =
     useState<HTMLDivElement | null>(null);
   const { controlsSide } = useElectronTitleBar();
@@ -254,6 +271,51 @@ export function ChatPageLayout({
   const drawerWidth = isNarrowViewport
     ? "min(calc(100vw - 0.75rem), 420px)"
     : resolvedWidth;
+
+  const canDockStatusRail =
+    !isNarrowViewport &&
+    !fullWorkbench &&
+    !secondaryPanel &&
+    !sidebarOpen &&
+    (!Number.isFinite(containerWidth) || containerWidth >= SESSION_STATUS_RAIL_MIN_CONTAINER_PX);
+  const statusRail = useSessionStatusRailHost({ canDock: canDockStatusRail, containerWidth });
+  const chatReserveStyle: CSSProperties | undefined =
+    !fullWorkbench && statusRail.chatRightReservePx > 0
+      ? { paddingRight: `${statusRail.chatRightReservePx}px` }
+      : undefined;
+  const companionRightInsetPx =
+    isNarrowViewport || fullWorkbench || (!secondaryPanel && !sidebarOpen)
+      ? 0
+      : secondaryOverlayPresentation === "desktop-drawer"
+        ? Number.parseInt(desktopOverlayWidth, 10) || MIN_SECONDARY_PX
+        : (secondaryOpen ? Math.round(secondaryPx) : 0) +
+          (sidebarOpen ? Math.round(sidebarPx) : 0);
+
+  useEffect(() => {
+    setCompanionOverlayActive(secondaryModalOpen);
+  }, [secondaryModalOpen]);
+
+  useEffect(
+    () => () => {
+      setCompanionOverlayActive(false);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (companionRightInsetPx <= 0) {
+      setCompanionRightInset(0);
+      return;
+    }
+    const rect = secondaryOverlayRef.current?.getBoundingClientRect();
+    const measuredInset =
+      rect && rect.width > 0 && rect.left > 0 && typeof window !== "undefined"
+        ? Math.max(companionRightInsetPx, Math.round(window.innerWidth - rect.left))
+        : companionRightInsetPx;
+    setCompanionRightInset(measuredInset);
+  }, [companionRightInsetPx, containerWidth, secondaryOverlayPresentation]);
+
+  useEffect(() => () => setCompanionRightInset(0), []);
 
   useEffect(() => {
     const update = () => {
@@ -479,6 +541,7 @@ export function ChatPageLayout({
   }, []);
 
   return (
+    <SessionStatusRailProvider value={statusRail.contextValue}>
     <div
       ref={layoutRootRef}
       onPointerDownCapture={(event) => {
@@ -584,6 +647,7 @@ export function ChatPageLayout({
           <div
             aria-hidden={fullWorkbench || undefined}
             inert={fullWorkbench || undefined}
+            style={chatReserveStyle}
             className={cn(
               "flex size-full min-w-0 flex-col items-center overflow-hidden",
               fullWorkbench && "invisible",
@@ -634,6 +698,7 @@ export function ChatPageLayout({
               </button>
             )}
             <div
+              style={chatReserveStyle}
               className={cn(
                 "w-full min-w-0",
                 fullWorkbench && !composerExpanded && "hidden",
@@ -674,6 +739,7 @@ export function ChatPageLayout({
               <ErrorBoundary>{inputArea}</ErrorBoundary>
             </div>
           </div>
+          <SessionStatusRailAside host={statusRail} />
         </section>
       </div>
       {sidebar && (
@@ -712,14 +778,21 @@ export function ChatPageLayout({
               aria-valuenow={Math.round(sidebarPx)}
               aria-valuemin={MIN_SIDEBAR_PX}
               aria-valuemax={MAX_SIDEBAR_PX}
+              title={uxCopy.resetWidthHint}
+              onDoubleClick={sidebarPanel.resetWidth}
               onMouseDown={sidebarPanel.handleMouseDown}
               onKeyDown={sidebarPanel.handleKeyDown}
               className={cn(
-                "absolute top-0 left-0 bottom-0 z-30 w-1 cursor-col-resize transition-colors hover:bg-primary/30 active:bg-primary/50 focus-visible:bg-primary/50 focus-visible:outline-none",
+                "group/resize absolute top-0 left-0 bottom-0 z-30 flex w-1.5 cursor-col-resize items-center justify-center transition-colors hover:bg-primary/20 active:bg-primary/35 focus-visible:bg-primary/35 focus-visible:outline-none",
                 showSidebar ? "pointer-events-auto" : "pointer-events-none",
               )}
               aria-label={t.sidebar.ariaResizeSidebar}
-            />
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none h-8 w-0.5 rounded-full bg-border-default opacity-0 transition-opacity group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100"
+              />
+            </div>
           )}
           <ErrorBoundary>{sidebar}</ErrorBoundary>
         </aside>
@@ -762,11 +835,21 @@ export function ChatPageLayout({
             aria-valuenow={Math.round(secondaryPx)}
             aria-valuemin={MIN_SECONDARY_PX}
             aria-valuemax={MAX_SECONDARY_PX}
+            title={uxCopy.resetWidthHint}
+            onDoubleClick={secondaryPanelCtrl.resetWidth}
             onMouseDown={secondaryPanelCtrl.handleMouseDown}
             onKeyDown={secondaryPanelCtrl.handleKeyDown}
-            className="absolute top-0 left-0 bottom-0 z-30 w-1 cursor-col-resize transition-colors hover:bg-primary/30 active:bg-primary/50 focus-visible:bg-primary/50 focus-visible:outline-none"
+            className={cn(
+              "group/resize absolute top-0 left-0 bottom-0 z-30 w-1.5 cursor-col-resize items-center justify-center transition-colors hover:bg-primary/20 active:bg-primary/35 focus-visible:bg-primary/35 focus-visible:outline-none",
+              fullWorkbench || isWorkbenchOverlayViewport ? "hidden" : "flex",
+            )}
             aria-label={t.sidebar.ariaResizeWorkbench}
-          />
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none h-8 w-0.5 rounded-full bg-border-default opacity-0 transition-opacity group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100"
+            />
+          </div>
           {workbenchHeaderSlot ? (
             createPortal(
               <button
@@ -783,7 +866,7 @@ export function ChatPageLayout({
                 }
                 aria-pressed={fullWorkbench}
                 onClick={() => setContentFullWidth((value) => !value)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {fullWorkbench ? (
                   <Minimize2Icon aria-hidden="true" className="size-3.5" />
@@ -881,44 +964,6 @@ export function ChatPageLayout({
         </>
       )}
     </div>
-  );
-}
-
-/** Map legacy sidebarWidth Tailwind prop values to concrete CSS widths.
- *  Existing callers pass strings like "lg:w-72" / "lg:w-[44rem]"; we
- *  translate those to the underlying rem/px so the overlay drawer can
- *  animate via inline width.  Falls through if the prop is already a
- *  valid CSS length (e.g. "min(380px, 42vw)"). */
-function resolveSidebarWidth(raw: string): string {
-  if (/[()]|vw|%/.test(raw)) return raw;
-
-  const m = raw.match(/w-(?:\[(.+?)\]|(\d+))/);
-  let px: string;
-  if (m) {
-    if (m[1]) px = m[1];
-    else if (m[2]) px = `${Number(m[2]) * 0.25}rem`;
-    else px = raw;
-  } else {
-    px = raw;
-  }
-  // Cap at 40vw so the drawer stays narrow — it's an overlay, so the
-  // main column must still be the primary reading surface underneath.
-  return `min(${px}, 40vw)`;
-}
-
-function escapeBelongsToNestedControl(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return Boolean(
-    target.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="menubar"], [role="listbox"], [role="combobox"]',
-    ),
-  );
-}
-
-function isRadixPortalFocus(element: HTMLElement): boolean {
-  return Boolean(
-    element.closest(
-      '[data-radix-portal], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
-    ),
+    </SessionStatusRailProvider>
   );
 }

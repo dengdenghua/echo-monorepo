@@ -4,7 +4,7 @@
  * the 1000-line god-file ratchet. No JSX, no hooks — safe to unit-test alone.
  */
 
-import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "@/core/models/context-window";
+import { resolveModelContextWindow } from "@/core/models/context-window";
 import type { ReasoningEffort } from "@/core/threads";
 
 /** Minimal slice of the backend model shape used by the picker. */
@@ -160,7 +160,7 @@ export function contextWindowTokens(model: PickerModel): number {
   if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
   return model.context_profile === "1m"
     ? 1_000_000
-    : DEFAULT_CONTEXT_WINDOW_TOKENS;
+    : resolveModelContextWindow(model as Parameters<typeof resolveModelContextWindow>[0]);
 }
 
 export function formatContextWindow(tokens: number): string {
@@ -170,4 +170,59 @@ export function formatContextWindow(tokens: number): string {
   }
   if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
   return tokens.toLocaleString();
+}
+
+const EFFORT_STRENGTH: Record<ReasoningEffort, number> = {
+  off: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5,
+  max: 6,
+  ultra: 7,
+};
+
+/** Pick the nearest supported effort tier when a saved value is unavailable. */
+export function resolveEffectiveEffort(
+  current: ReasoningEffort,
+  offered: ReasoningEffort[],
+): ReasoningEffort {
+  if (offered.includes(current)) return current;
+  const base = EFFORT_STRENGTH[current] ?? 0;
+  for (const tier of offered) {
+    if ((EFFORT_STRENGTH[tier] ?? 0) >= base) return tier;
+  }
+  return offered[offered.length - 1] ?? "high";
+}
+
+/** Deduplicate picker rows by selection key while preserving input order. */
+export function uniquePickerModels(models: PickerModel[]): PickerModel[] {
+  const seen = new Set<string>();
+  return models.filter((model) => {
+    const key = selectionValue(model);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Match picker models against whitespace-split search terms. */
+export function filterPickerModelsByTerms(
+  models: PickerModel[],
+  terms: string[],
+): PickerModel[] {
+  return models.filter((model) => {
+    const text = [
+      model.name,
+      model.display_name,
+      model.model,
+      model.provider,
+      model.source_display_name,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
 }

@@ -57,6 +57,7 @@ from ._request_contract import (
 )
 from ._response_parsers import (
     InlineReasoningSplitter,
+    extract_openai_compat_cache_usage,
     extract_openai_compat_reasoning,
     extract_openai_compat_usage,
     parse_tool_call_arguments,
@@ -515,6 +516,7 @@ __all__ = [
     "audit_openai_compat_profile_catalog",
     "describe_openai_compat_profile",
     "effective_supported_efforts",
+    "extract_openai_compat_cache_usage",
     "extract_openai_compat_reasoning",
     "extract_openai_compat_usage",
     "known_openai_compat_profiles",

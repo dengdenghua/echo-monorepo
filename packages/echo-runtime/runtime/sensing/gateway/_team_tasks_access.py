@@ -56,25 +56,40 @@ class TeamTaskAccess:
             return None, "local"
         return principal.actor_id, principal.tenant_id
 
+    def _resolve_participant(
+        self, actor: str | None, room_id: str, tenant_id: str
+    ) -> dict[str, Any] | None:
+        if not actor or self._room_participant_resolver is None:
+            return None
+        try:
+            participant = self._room_participant_resolver(room_id, actor, tenant_id)
+        except TypeError:
+            try:
+                participant = self._room_participant_resolver(
+                    room_id,
+                    actor,
+                    tenant_id=tenant_id,
+                )
+            except Exception:  # noqa: BLE001 - authorization fails closed
+                return None
+        except Exception:  # noqa: BLE001 - authorization fails closed
+            return None
+        return participant if isinstance(participant, dict) else None
+
+    def canonical_room_id(self, actor: str | None, room_id: str, tenant_id: str) -> str:
+        participant = self._resolve_participant(actor, room_id, tenant_id)
+        if participant is not None:
+            resolved = str(participant.get("room_id") or "").strip()
+            if resolved:
+                return resolved
+        return room_id
+
     def room_role(self, actor: str | None, room_id: str, tenant_id: str) -> str:
         if not actor:
             return ""
-        participant_resolver = self._room_participant_resolver
-        if participant_resolver is not None:
-            try:
-                participant = participant_resolver(room_id, actor, tenant_id)
-            except TypeError:
-                try:
-                    participant = participant_resolver(
-                        room_id,
-                        actor,
-                        tenant_id=tenant_id,
-                    )
-                except Exception:  # noqa: BLE001 - authorization fails closed
-                    return ""
-            except Exception:  # noqa: BLE001 - authorization fails closed
-                return ""
-            if not isinstance(participant, dict):
+        if self._room_participant_resolver is not None:
+            participant = self._resolve_participant(actor, room_id, tenant_id)
+            if participant is None:
                 return ""
             if str(participant.get("status") or "").strip().lower() == "removed":
                 return ""

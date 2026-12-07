@@ -169,6 +169,7 @@ export interface TeamInvitePreview {
 export interface JoinTeamInviteInput {
   display_name?: string;
   participant_id?: string;
+  bring_agents?: Agent[];
 }
 
 export interface JoinedTeamInviteResult {
@@ -178,6 +179,7 @@ export interface JoinedTeamInviteResult {
   participant: TeamParticipant;
   invite?: TeamInvitePreview["invite"];
   thread_id?: string | null;
+  brought_agents?: string[];
 }
 
 export interface PendingTeamInviteResult {
@@ -352,14 +354,16 @@ export async function approveTeamJoinRequest(
     join_request: TeamJoinRequest;
   }
 > {
-  return untypedApi.post(
-    `/api/teams/${encodeURIComponent(teamId)}/join-requests/${encodeURIComponent(requestId)}/approve`,
+  return (await apiPost(
+    "/api/teams/{team_id}/join-requests/{request_id}/approve",
     {
-      reason: "the snapshot declares no body, but the client sends {}",
-      body: {},
+      path: { team_id: teamId, request_id: requestId },
       errorMessage: teamError,
     },
-  );
+  )) as JoinedTeamInviteResult & {
+    changed?: boolean;
+    join_request: TeamJoinRequest;
+  };
 }
 
 export async function rejectTeamJoinRequest(
@@ -408,21 +412,46 @@ export async function joinTeamInvite(
   token: string,
   input: JoinTeamInviteInput,
 ): Promise<JoinTeamInviteResult> {
-  return looseBody(await apiPost("/api/team-invites/{token}/join", {
-    path: { token },
-    body: input,
-    errorMessage: teamError,
-  }), isJoinTeamInviteResult);
+  const body = looseBody(
+    await apiPost("/api/team-invites/{token}/join", {
+      path: { token },
+      body: input,
+      errorMessage: teamError,
+    }),
+    isJoinTeamInviteResult,
+  );
+  if (body.outcome === "joined" && body.participant?.id) {
+    rememberTeamParticipantId(body.participant.id);
+  }
+  return body;
 }
 
 export async function getOwnTeamJoinRequest(
   token: string,
+  participantId?: string | null,
 ): Promise<OwnTeamJoinRequestResult | null> {
   try {
-    return looseBody(await apiGet("/api/team-invites/{token}/join-request", {
-      path: { token },
-      errorMessage: teamError,
-    }), isOwnTeamJoinRequestResult);
+    const cleanParticipantId =
+      (participantId ?? readStoredTeamParticipantId())?.trim() || undefined;
+    const raw = cleanParticipantId
+      ? await untypedApi.get(
+          `/api/team-invites/${encodeURIComponent(token)}/join-request`,
+          {
+            query: { participant_id: cleanParticipantId },
+            reason:
+              "Anonymous local joiners pass participant_id query parameter outside OpenAPI schema",
+            errorMessage: teamError,
+          },
+        )
+      : await apiGet("/api/team-invites/{token}/join-request", {
+          path: { token },
+          errorMessage: teamError,
+        });
+    const parsed = looseBody(raw, isOwnTeamJoinRequestResult);
+    if (parsed.outcome === "joined" && parsed.participant?.id) {
+      rememberTeamParticipantId(parsed.participant.id);
+    }
+    return parsed;
   } catch (error) {
     if (isApiErrorStatus(error, 404)) return null;
     throw error;
@@ -431,11 +460,25 @@ export async function getOwnTeamJoinRequest(
 
 export async function withdrawOwnTeamJoinRequest(
   token: string,
+  participantId?: string | null,
 ): Promise<{ ok: boolean; outcome: string; join_request: TeamJoinRequest }> {
-  return looseBody(await apiDelete("/api/team-invites/{token}/join-request", {
-    path: { token },
-    errorMessage: teamError,
-  }), hasJoinOutcome);
+  const cleanParticipantId =
+    (participantId ?? readStoredTeamParticipantId())?.trim() || undefined;
+  const raw = cleanParticipantId
+    ? await untypedApi.delete(
+        `/api/team-invites/${encodeURIComponent(token)}/join-request`,
+        {
+          query: { participant_id: cleanParticipantId },
+          reason:
+            "Anonymous local joiners pass participant_id query parameter outside OpenAPI schema",
+          errorMessage: teamError,
+        },
+      )
+    : await apiDelete("/api/team-invites/{token}/join-request", {
+        path: { token },
+        errorMessage: teamError,
+      });
+  return looseBody(raw, hasJoinOutcome);
 }
 
 export async function updateTeamParticipant(
@@ -569,6 +612,30 @@ export function dispatchTeamUpdated(team?: Team | null): void {
     team ? { id: team.id, name: team.name } : { id: "", name: "" },
   );
   eventBus.emit("teams:changed");
+}
+
+export function readStoredTeamParticipantId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const existing = window.localStorage.getItem(PARTICIPANT_KEY)?.trim();
+    return existing || null;
+  } catch (e) {
+    swallow(e);
+    return null;
+  }
+}
+
+export function rememberTeamParticipantId(
+  participantId?: string | null,
+): void {
+  if (typeof window === "undefined") return;
+  const clean = participantId?.trim();
+  if (!clean) return;
+  try {
+    window.localStorage.setItem(PARTICIPANT_KEY, clean);
+  } catch (e) {
+    swallow(e);
+  }
 }
 
 export function readOrCreateTeamParticipantId(): string {

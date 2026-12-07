@@ -77,6 +77,21 @@ def build_agent_visual_prompt(
     return f"{base} {identity}"
 
 
+def _echo_media_image_ready() -> bool:
+    from runtime.execution.suckers import media_gateway
+    from runtime.platform.plugins.bundled.echo_media import active_echo_media_config
+
+    if media_gateway.selected():
+        return not media_gateway.configuration_error("image")
+    cfg = active_echo_media_config()
+    if not cfg:
+        return False
+    provider = str(cfg.get("provider") or "auto")
+    return provider in {"volcano", "agnes", "openai"} and bool(
+        str(cfg.get("api_key") or "").strip()
+    )
+
+
 def generate_agent_visuals(
     *,
     agent_id: str,
@@ -88,7 +103,11 @@ def generate_agent_visuals(
     provider: str | None = None,
 ) -> AgentVisualResult:
     output_dir.mkdir(parents=True, exist_ok=True)
-    resolved_provider = (provider or os.getenv("ECHO_IMAGE_GEN_PROVIDER") or "mock").strip()
+    resolved_provider = (
+        provider
+        or os.getenv("ECHO_IMAGE_GEN_PROVIDER")
+        or ("echo_media" if _echo_media_image_ready() else "mock")
+    ).strip()
     prompt = build_agent_visual_prompt(
         agent_id=agent_id,
         display_name=display_name,
@@ -103,6 +122,15 @@ def generate_agent_visuals(
             agent_id=agent_id,
             display_name=display_name,
             output_dir=output_dir,
+        )
+    if resolved_provider == "echo_media":
+        return _generate_with_echo_media(
+            provider=resolved_provider,
+            prompt=prompt,
+            agent_id=agent_id,
+            display_name=display_name,
+            output_dir=output_dir,
+            reference_images=reference_images,
         )
     if resolved_provider in {"agnes", "agnes-ai", "agnes-image"}:
         return _generate_with_agnes(
@@ -122,6 +150,88 @@ def generate_agent_visuals(
             output_dir=output_dir,
         )
     raise ValueError(f"unsupported image generation provider: {resolved_provider}")
+
+
+def _materialize_generated_image(result: dict[str, Any], out: Path, *, timeout: int) -> None:
+    if isinstance(result.get("path"), str) and result["path"]:
+        src = Path(result["path"])
+        if src.is_file():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(src.read_bytes())
+            return
+    url = result.get("url")
+    if isinstance(url, str) and url:
+        req = urllib.request.Request(url, headers={"Accept": "image/*"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(resp.read())
+        return
+    raise RuntimeError(str(result.get("error") or "echo_media generated no image output"))
+
+
+def _generate_with_echo_media(
+    *,
+    provider: str,
+    prompt: str,
+    agent_id: str,
+    display_name: str,
+    output_dir: Path,
+    reference_images: list[str] | None = None,
+) -> AgentVisualResult:
+    from runtime.execution.suckers import kimi_media_skills
+    from runtime.platform.plugins.bundled.echo_media import active_echo_media_config
+
+    cfg = active_echo_media_config() or {}
+    cfg_provider = str(cfg.get("provider") or "auto").strip().lower()
+    raw_provider = cfg_provider if cfg_provider in {"volcano", "agnes"} else ""
+    model = str(cfg.get("image_model") or "").strip() or None
+    refs = [img.strip() for img in (reference_images or []) if img and img.strip()][:3]
+    size = os.getenv("AGNES_IMAGE_SIZE", "").strip() or "1024x1536"
+    avatar_size = os.getenv("AGNES_AVATAR_IMAGE_SIZE", "").strip() or "512x512"
+    timeout = int(os.getenv("ECHO_IMAGE_GEN_TIMEOUT_SECONDS") or "180")
+
+    def invoke(p: str, target_size: str, out_path: Path) -> None:
+        res = kimi_media_skills._generate_image(
+            prompt=p,
+            model=model,
+            size=target_size,
+            image=refs or None,
+            provider=raw_provider,
+            output_path=str(out_path),
+        )
+        if not res.get("ok") and not res.get("url") and not res.get("path"):
+            raise RuntimeError(str(res.get("error") or "echo_media image generation failed"))
+        _materialize_generated_image(res, out_path, timeout=timeout)
+
+    files: dict[str, Path] = {}
+    for view in AGENT_VISUAL_VIEWS:
+        out = output_dir / f"{view}.png"
+        invoke(
+            _agent_visual_view_prompt(
+                base_prompt=prompt, view=view, agent_id=agent_id, display_name=display_name
+            ),
+            size,
+            out,
+        )
+        _postprocess_agent_visual(out)
+        files[view] = out
+
+    avatar_path = output_dir.parent / "avatar.png"
+    try:
+        invoke(
+            _agent_visual_avatar_prompt(
+                base_prompt=prompt, agent_id=agent_id, display_name=display_name
+            ),
+            avatar_size,
+            avatar_path,
+        )
+        _postprocess_avatar_image(avatar_path)
+        avatar = avatar_path
+    except (OSError, RuntimeError, ValueError):
+        avatar = _make_avatar_from_front(output_dir / "front.png", avatar_path)
+    if avatar is not None:
+        files["avatar"] = avatar
+    return AgentVisualResult(provider=provider, prompt=prompt, files=files)
 
 
 def _generate_with_agnes(

@@ -1,5 +1,4 @@
 import { RetainedShellRoutes } from "@/components/retained-shell-routes";
-import { DesktopWorkspaceEntry } from "@/components/desktop-workspace-entry";
 import { useAuth } from "@/providers/AuthProvider";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, useLocation } from "react-router-dom";
@@ -11,7 +10,6 @@ import {
   ElectronTitleBar,
   ElectronTitleBarProvider,
 } from "@/components/electron-title-bar";
-import { WebCompanionPet } from "@/components/companion/web-companion-pet";
 import { useI18n } from "@/core/i18n/hooks";
 import { RouteTitle } from "@/core/navigation/route-title";
 import { createWorkspaceRoute } from "@/app/workspace/workspace-routes";
@@ -26,6 +24,21 @@ const PrivacyPage = lazy(() => import("@/app/privacy/page"));
 const PublicThreadSharePage = lazy(() => import("@/app/share/[token]/page"));
 const DesktopPage = lazy(() => import("@/app/desktop/page"));
 const TopBrowserPage = lazy(() => import("@/components/desktop-browser-entry"));
+const DesktopWorkspaceEntry = lazy(() =>
+  import("@/components/desktop-workspace-entry").then((m) => ({
+    default: m.DesktopWorkspaceEntry,
+  })),
+);
+const WebCompanionPet = lazy(() =>
+  import("@/components/companion/web-companion-pet").then((m) => ({
+    default: m.WebCompanionPet,
+  })),
+);
+const DesktopWorkspaceShell = lazy(() =>
+  import("@/components/workspace/desktop-workspace-shell").then((m) => ({
+    default: m.DesktopWorkspaceShell,
+  })),
+);
 const MediaAppPage = lazy(() => import("@/app/apps/media/page"));
 const TVPage = lazy(() => import("@/app/tv/page"));
 const SLOW_PAGE_LOADING_MS = 8_000;
@@ -54,6 +67,7 @@ function LegacyWorkspaceRouteRedirect({ to }: { to: string }) {
 
 export function PageLoading() {
   const { t } = useI18n();
+  const { pathname } = useLocation();
   const [isSlow, setIsSlow] = useState(false);
 
   useEffect(() => {
@@ -63,6 +77,53 @@ export function PageLoading() {
     );
     return () => window.clearTimeout(timer);
   }, []);
+
+  if (pathname === "/" || pathname.startsWith("/desktop")) {
+    return (
+      <div
+        data-testid="page-loading"
+        className="flex h-full min-h-[320px] w-full flex-col items-center justify-center gap-5 bg-[var(--startup-background,#090a0c)] text-[var(--startup-ink,#eef1f4)]"
+        role="status"
+        aria-label={t.common.loading}
+      >
+        <svg
+          className="size-14"
+          viewBox="0 0 64 64"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M44 14 H18 A6 6 0 0 0 12 20 V44 A6 6 0 0 0 18 50 H44"
+            stroke="currentColor"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect
+            x="44"
+            y="24"
+            width="10"
+            height="16"
+            rx="5"
+            fill="var(--startup-core,#6fe3f0)"
+            className="animate-pulse"
+          />
+        </svg>
+        <span className="font-mono text-[10px] font-medium tracking-[0.24em] text-[var(--startup-muted,#9aa3ae)]">
+          ECHO OS
+        </span>
+        {isSlow ? (
+          <button
+            type="button"
+            className="rounded-md border border-border-default px-3 py-1.5 text-caption text-foreground transition hover:bg-muted"
+            onClick={() => window.location.reload()}
+          >
+            {t.conversation.retry}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <PanelLoading
@@ -146,14 +207,20 @@ export function AppRouter() {
               />
 
               <Route element={<DesktopWorkspaceEntry />}>
-                {createWorkspaceRoute()}
+                <Route element={<DesktopWorkspaceShell />}>
+                  {createWorkspaceRoute()}
+                </Route>
               </Route>
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </RetainedShellRoutes>
+          {!pathname.startsWith("/desktop") && pathname !== "/" ? (
+            <Suspense fallback={null}>
+              <WebCompanionPet brand="Echo OS" />
+            </Suspense>
+          ) : null}
         </Suspense>
-        <WebCompanionPet brand="Echo OS" />
       </ElectronTitleBarProvider>
     </ErrorBoundary>
   );

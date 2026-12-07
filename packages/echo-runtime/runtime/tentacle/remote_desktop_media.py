@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from typing import Any
@@ -39,7 +40,9 @@ class DesktopPeer:
     def configure_video(self, quality):
         self.video_profile = VIDEO_PROFILES[quality]
 
-    def __init__(self, servers, on_input, on_state, capture_factory=DesktopCapture, audio_factory=None):
+    def __init__(
+        self, servers, on_input, on_state, capture_factory=DesktopCapture, audio_factory=None
+    ):
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
 
         self.pc = RTCPeerConnection(
@@ -124,9 +127,13 @@ class DesktopPeer:
         await self.pc.close()
         try:
             if self.capture is None and self.capture_future is not None:
-                self.capture = await self.capture_future
+                with contextlib.suppress(Exception):
+                    self.capture = await self.capture_future
             if self.capture:
-                await asyncio.get_running_loop().run_in_executor(self.worker, self.capture.close)
+                with contextlib.suppress(Exception, RuntimeError):
+                    await asyncio.get_running_loop().run_in_executor(
+                        self.worker, self.capture.close
+                    )
         finally:
             self.worker.shutdown(wait=False, cancel_futures=True)
 
@@ -150,8 +157,10 @@ class RelayedDesktopPeer:
         self.closed = False
         self.video_profile = VIDEO_PROFILES["auto"]
         self.audio_task = None
-        self.audio = SessionAudio(rate=24000, channels=1,
-                                 **({"capture_factory": audio_factory} if audio_factory else {}))
+        self._send_tasks: set[asyncio.Task[Any]] = set()
+        self.audio = SessionAudio(
+            rate=24000, channels=1, **({"capture_factory": audio_factory} if audio_factory else {})
+        )
 
     async def prepare(self):
         loop = asyncio.get_running_loop()
@@ -193,12 +202,17 @@ class RelayedDesktopPeer:
             pcm = await self.audio.read()
             if self.audio.state != "enabled":
                 return
-            await self.emit("remote_desktop/audio", {
-                "pcm": base64.b64encode(pcm).decode(), "rate": 24000,
-                "channels": 1, "seq": sequence,
-            })
+            await self.emit(
+                "remote_desktop/audio",
+                {
+                    "pcm": base64.b64encode(pcm).decode(),
+                    "rate": 24000,
+                    "channels": 1,
+                    "seq": sequence,
+                },
+            )
             sequence += 1
-            deadline = max(deadline + .02, asyncio.get_running_loop().time())
+            deadline = max(deadline + 0.02, asyncio.get_running_loop().time())
             await asyncio.sleep(max(0, deadline - asyncio.get_running_loop().time()))
 
     async def _stream(self):
@@ -217,7 +231,11 @@ class RelayedDesktopPeer:
     def send(self, message):
         import json
 
-        asyncio.create_task(self.emit("remote_desktop/inputAck", json.loads(message)))
+        if self.closed:
+            return
+        task = asyncio.create_task(self.emit("remote_desktop/inputAck", json.loads(message)))
+        self._send_tasks.add(task)
+        task.add_done_callback(self._send_tasks.discard)
 
     async def close(self):
         import contextlib
@@ -225,19 +243,25 @@ class RelayedDesktopPeer:
         if self.closed:
             return
         self.closed = True
-        if self.task:
-            self.task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self.task
-        if self.audio_task:
-            self.audio_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self.audio_task
+        for task in (self.task, self.audio_task):
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        for task in list(self._send_tasks):
+            task.cancel()
+        if self._send_tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.gather(*self._send_tasks, return_exceptions=True)
         try:
             await self.audio.close()
             if self.capture is None and self.capture_future is not None:
-                self.capture = await self.capture_future
+                with contextlib.suppress(Exception):
+                    self.capture = await self.capture_future
             if self.capture:
-                await asyncio.get_running_loop().run_in_executor(self.worker, self.capture.close)
+                with contextlib.suppress(Exception, RuntimeError):
+                    await asyncio.get_running_loop().run_in_executor(
+                        self.worker, self.capture.close
+                    )
         finally:
             self.worker.shutdown(wait=False, cancel_futures=True)

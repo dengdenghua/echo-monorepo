@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 
 import { EchoOrbGlyph } from "@/components/brand/echo-brand-mark";
 import { useI18n } from "@/core/i18n/hooks";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   BROWSER_WORKSPACE_ROUTE,
   workspaceAgentReturnRoute,
@@ -77,7 +78,7 @@ export function WorkspaceSurfaceSwitch({
 
   const items = [
     {
-      to: agentReturnRoute,
+      to: preserveWorkbenchPresentation(agentReturnRoute, location.search),
       label: t.desktop.header.brand,
       value: "agent" as const,
     },
@@ -92,7 +93,7 @@ export function WorkspaceSurfaceSwitch({
   return (
     <div
       className={cn(
-        "relative isolate grid h-8 w-[104px] shrink-0 grid-cols-2 items-center gap-0.5 bg-foreground/[0.05] p-[3px] dark:bg-foreground/[0.07]",
+        "relative isolate grid h-7 w-[104px] shrink-0 grid-cols-2 items-center gap-0.5 bg-foreground/[0.05] p-[3px] dark:bg-foreground/[0.07]",
         "group-data-[collapsible=icon]:hidden",
       )}
       style={{ borderRadius: radiusVar }}
@@ -120,7 +121,7 @@ export function WorkspaceSurfaceSwitch({
             role="tab"
             aria-selected={isActive}
             className={cn(
-              "relative z-10 flex h-[26px] min-w-0 items-center justify-center gap-1.5 px-1 text-xs leading-none after:absolute after:inset-x-0 after:-inset-y-[3px] after:content-['']",
+              "relative z-10 flex h-[22px] min-w-0 items-center justify-center gap-1.5 px-1 text-xs leading-none after:absolute after:inset-x-0 after:-inset-y-[3px] after:content-['']",
               "transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               isActive
                 ? "font-medium text-foreground"

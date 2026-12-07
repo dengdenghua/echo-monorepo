@@ -30,6 +30,10 @@ _VALID_BUTTONS = ("left", "right", "middle")
 
 def _check_pyautogui() -> str | None:
     global _PYAUTOGUI_LOAD_ERROR, pyautogui
+    if sys.platform == "win32":
+        from . import computer_windows
+
+        computer_windows.ensure_dpi_aware()
     if not PYAUTOGUI_AVAILABLE:
         return "pyautogui not installed · `pip install pyautogui`"
     if pyautogui is None and _PYAUTOGUI_LOAD_ERROR is None:
@@ -81,7 +85,7 @@ def _screen_capture(
     path: str,
     *,
     sandbox_dir: str | None = None,
-    region: list = None,
+    region: list[Any] | None = None,
     **_kw: Any,
 ) -> dict[str, Any]:
     if not path:
@@ -137,6 +141,25 @@ def _screen_capture(
     }
 
 
+def _list_monitors() -> list[dict[str, int]]:
+    try:
+        import mss
+
+        with mss.MSS() as sct:
+            return [
+                {
+                    "index": idx,
+                    "left": int(mon.get("left", 0)),
+                    "top": int(mon.get("top", 0)),
+                    "width": int(mon.get("width", 0)),
+                    "height": int(mon.get("height", 0)),
+                }
+                for idx, mon in enumerate(sct.monitors[1:], start=1)
+            ]
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return []
+
+
 def _screen_info(**_kw: Any) -> dict[str, Any]:
     if not PYAUTOGUI_AVAILABLE and computer_macos.MACOS_NATIVE_AVAILABLE:
         return computer_macos.screen_info()
@@ -148,11 +171,18 @@ def _screen_info(**_kw: Any) -> dict[str, Any]:
         pos = pyautogui.position()
     except Exception as e:  # noqa: BLE001
         return {"error": f"screen_info_failed: {type(e).__name__}: {e}"}
+    dpi_scale = 1.0
+    if sys.platform == "win32":
+        from . import computer_windows
+
+        dpi_scale = computer_windows.ensure_dpi_aware()
     return {
         "width": w,
         "height": h,
         "cursor_x": pos.x if hasattr(pos, "x") else pos[0],
         "cursor_y": pos.y if hasattr(pos, "y") else pos[1],
+        "dpi_scale": dpi_scale,
+        "monitors": _list_monitors(),
     }
 
 
@@ -222,6 +252,93 @@ def _mouse_move(
     except Exception as e:  # noqa: BLE001
         return {"error": f"move_failed: {type(e).__name__}: {e}"}
     return {"moved_to": {"x": x, "y": y}, "duration": duration}
+
+
+@desktop_feedback("scroll")
+def _mouse_scroll(
+    clicks: int = 0,
+    *,
+    x: int | None = None,
+    y: int | None = None,
+    direction: str = "vertical",
+    **_kw: Any,
+) -> dict[str, Any]:
+    if not isinstance(clicks, int) or isinstance(clicks, bool) or not (-5000 <= clicks <= 5000):
+        return {"error": f"clicks must be int in [-5000,5000], got {clicks!r}"}
+    if direction not in {"vertical", "horizontal"}:
+        return {"error": f"invalid scroll direction: {direction!r}"}
+    if (x is None) != (y is None):
+        return {"error": "x and y must both be provided or both omitted"}
+    if x is not None and y is not None:
+        err = _check_coord(x, y)
+        if err:
+            return {"error": err}
+    err = _check_pyautogui()
+    if err:
+        return {"error": err}
+    try:
+        kwargs = {"x": x, "y": y} if x is not None and y is not None else {}
+        if direction == "horizontal":
+            pyautogui.hscroll(clicks, **kwargs)
+        else:
+            pyautogui.scroll(clicks, **kwargs)
+    except Exception as e:  # noqa: BLE001 — hardware/UI runtime call may raise display exceptions
+        return {"error": f"scroll_failed: {type(e).__name__}: {e}"}
+    return {"scrolled": clicks, "direction": direction, "x": x, "y": y}
+
+
+@desktop_feedback("drag")
+def _mouse_drag(
+    start_x: int = -1,
+    start_y: int = -1,
+    end_x: int = -1,
+    end_y: int = -1,
+    *,
+    button: str = "left",
+    duration: float = 0.3,
+    **_kw: Any,
+) -> dict[str, Any]:
+    for coord_pair in ((start_x, start_y), (end_x, end_y)):
+        err = _check_coord(*coord_pair)
+        if err:
+            return {"error": err}
+    if button not in _VALID_BUTTONS:
+        return {"error": f"invalid button: {button!r} (allowed: {_VALID_BUTTONS})"}
+    if not isinstance(duration, (int, float)) or not (0 <= duration <= 5.0):
+        return {"error": f"duration must be in [0,5], got {duration!r}"}
+    err = _check_pyautogui()
+    if err:
+        return {"error": err}
+    try:
+        pyautogui.moveTo(x=start_x, y=start_y, duration=0.05)
+        pyautogui.dragTo(end_x, end_y, duration=float(duration), button=button)
+    except Exception as e:  # noqa: BLE001 — hardware/UI runtime call may raise display exceptions
+        return {"error": f"drag_failed: {type(e).__name__}: {e}"}
+    return {
+        "dragged_from": {"x": start_x, "y": start_y},
+        "dragged_to": {"x": end_x, "y": end_y},
+        "button": button,
+        "duration": float(duration),
+    }
+
+
+def _list_windows(limit: int = 40, **_kw: Any) -> dict[str, Any]:
+    if sys.platform != "win32":
+        return {"ok": False, "windows": [], "error": "window listing requires Windows desktop"}
+    from . import computer_windows
+
+    windows = computer_windows.list_desktop_windows(limit=limit)
+    return {"ok": True, "count": len(windows), "windows": windows}
+
+
+def _focus_window(query: str = "", **_kw: Any) -> dict[str, Any]:
+    if not str(query or "").strip():
+        return {"error": "missing window query"}
+    if sys.platform != "win32":
+        return {"error": "window focus requires Windows desktop"}
+    from . import computer_windows
+
+    return computer_windows.focus_window_by_query(query)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -309,14 +426,54 @@ COMPUTER_SKILL_NAMES = [
     "screen_info",
     "mouse_click",
     "mouse_move",
+    "mouse_scroll",
+    "mouse_drag",
     "keyboard_type",
     "keyboard_press",
+    "computer_list_windows",
+    "computer_focus_window",
     "computer_observe",
     "computer_plan_next",
     "computer_preview_action",
     "computer_execute_token",
     *UIA_SKILL_NAMES,
 ]
+
+
+def _register_window_skills(registry: SkillRegistry, *, verify_tests: bool) -> int:
+    registry.register(
+        Skill(
+            name="computer_list_windows",
+            description="List visible desktop windows with their id, title, app_name, and rect.",
+            affinity=["desktop", "windows", "observe"],
+            cost_profile="low",
+            trusted_source="skill://public/computer_list_windows",
+            handler=_list_windows,
+            tests=[],
+        ),
+        verify_tests=verify_tests,
+    )
+    registry.register(
+        Skill(
+            name="computer_focus_window",
+            description="Activate/focus a desktop window by window id or title substring.",
+            affinity=["desktop", "windows", "focus"],
+            cost_profile="low",
+            trusted_source="skill://public/computer_focus_window",
+            handler=_focus_window,
+            exclusive_resource="device:desktop",
+            tests=[
+                SkillTestCase(
+                    name="missing_query",
+                    tier="golden",
+                    args={"query": ""},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        ),
+        verify_tests=verify_tests,
+    )
+    return 2
 
 
 def register_computer_skills(
@@ -327,10 +484,14 @@ def register_computer_skills(
     # The local computer API and UIA status/query tools degrade gracefully
     # when native desktop dependencies are unavailable. Keep those tools
     # registered so capability toggles can be applied without a restart on
-    # headless servers and non-Windows hosts. Only the six direct pyautogui
+    # headless servers and non-Windows hosts. Only the eight direct pyautogui
     # controls are conditional on the optional dependency.
     if not PYAUTOGUI_AVAILABLE:
-        return register_computer_api_skills(registry) + register_computer_uia_skills(registry)
+        return (
+            _register_window_skills(registry, verify_tests=verify_tests)
+            + register_computer_api_skills(registry)
+            + register_computer_uia_skills(registry)
+        )
 
     registry.register(
         Skill(
@@ -440,4 +601,35 @@ def register_computer_skills(
         ),
         verify_tests=verify_tests,
     )
-    return 6 + register_computer_api_skills(registry) + register_computer_uia_skills(registry)
+    registry.register(
+        Skill(
+            name="mouse_scroll",
+            description="Scroll vertical/horizontal mouse wheel by `clicks` (negative scrolls down).",
+            affinity=["desktop", "mouse", "scroll"],
+            cost_profile="low",
+            trusted_source="skill://public/mouse_scroll",
+            handler=_mouse_scroll,
+            exclusive_resource="device:desktop",
+            tests=[],
+        ),
+        verify_tests=verify_tests,
+    )
+    registry.register(
+        Skill(
+            name="mouse_drag",
+            description="Drag mouse from (start_x, start_y) to (end_x, end_y) with optional button/duration.",
+            affinity=["desktop", "mouse", "drag"],
+            cost_profile="low",
+            trusted_source="skill://public/mouse_drag",
+            handler=_mouse_drag,
+            exclusive_resource="device:desktop",
+            tests=[],
+        ),
+        verify_tests=verify_tests,
+    )
+    return (
+        8
+        + _register_window_skills(registry, verify_tests=verify_tests)
+        + register_computer_api_skills(registry)
+        + register_computer_uia_skills(registry)
+    )

@@ -1,6 +1,6 @@
 {
   "schema": "echo.kernel-release.v1",
-  "manifestVersion": "1.0.9",
+  "manifestVersion": "1.0.10",
   "authority": "echo-ai",
   "scope": "selected shared cross-device and safety sources; not the entire runtime or a signed bundle",
   "deviceProtocolVersion": "1.0",
@@ -17,7 +17,7 @@
     },
     {
       "path": "runtime/tentacle/task_workspace.py",
-      "sha256": "57b3a2b95f854d8b24ddb3f20deef15392885d8dc96dda07500fff5b5e36b998"
+      "sha256": "f6f425ada7ea06cc255b1bedde7946229c34eca2b32bbbaf040a08f57a88ea1a"
     },
     {
       "path": "runtime/tentacle/task_workspace_api.py",
@@ -51,7 +51,7 @@
       "sources": [
         {
           "path": "runtime/execution/request.py",
-          "sha256": "bbbf7acfc8ade71f8d3f926564ba488c0026053595d91977bb696b67faf82fc4"
+          "sha256": "bc5d4665dd7b910af39bd5c1a070b59780e6d7f931139b01b86a9104986f2921"
         },
         {
           "path": "runtime/tentacle/execution.py",
@@ -71,7 +71,7 @@
         },
         {
           "path": "runtime/platform/process/streaming.py",
-          "sha256": "bb6b6d35e42fc3a102a7392fd248144192ed6749aefc54e6e3ba8edb21c2d080"
+          "sha256": "3f801de6f1200cbacffeb7dc5d1f607d935695c1953cac86ce4b8ac57663f67b"
         },
         {
           "path": "runtime/safety/sandboxing/windows_mxc.py",
@@ -114,5 +114,5 @@
       ]
     }
   },
-  "revision": "sha256:8fd7d7a067796a5ef5f341ec0273888d4af023c204c2b92c2753b537085a6d86"
+  "revision": "sha256:5e55abef34d1229678d8a8e110a48d7095ee9d7bf7277d3e472a25986b2cbd1e"
 }

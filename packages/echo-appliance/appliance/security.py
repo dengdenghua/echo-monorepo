@@ -21,6 +21,7 @@ from appliance.agent_api.auth import (
     LEGACY_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     JWTError,
+    session_cookie_names,
     verify_jwt_hs256,
 )
 
@@ -100,11 +101,11 @@ def request_token(request: Request) -> str | None:
     if token:
         return token
 
-    value = (
-        request.cookies.get(SESSION_COOKIE_NAME, "").strip()
-        or request.cookies.get(LEGACY_SESSION_COOKIE_NAME, "").strip()
-    )
-    return value or None
+    for cookie_name in session_cookie_names():
+        value = request.cookies.get(cookie_name, "").strip()
+        if value:
+            return value
+    return None
 
 
 def _verified_appliance_claims(token: str, jwt_secret: str) -> dict[str, Any] | None:

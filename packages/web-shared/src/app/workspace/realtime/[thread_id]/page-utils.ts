@@ -171,15 +171,23 @@ export function readRememberedChatWorkDir(): string {
   }
 }
 
+export type CompactOptions = {
+  force?: boolean;
+  focus?: string;
+};
+
 export type CompactResult = {
   compacted: boolean;
   reason?: string;
   turnCount?: number;
   keepRecent?: number;
+  beforeTokens?: number;
+  afterTokens?: number;
+  supersededCount?: number;
 };
 
 export type CompactableThread = {
-  compact?: () => Promise<CompactResult>;
+  compact?: (options?: CompactOptions) => Promise<CompactResult>;
 };
 
 const URL_PATTERN = /https?:\/\/[^\s，,]+/gi;
@@ -277,6 +285,39 @@ export function contextSegmentLabel(
   return labels.messages;
 }
 
+const messageContextDeltaCache = new WeakMap<
+  Message,
+  Partial<Record<ContextBreakdownKey, number>>
+>();
+
+function measureMessageContextDeltas(
+  message: Message,
+): Partial<Record<ContextBreakdownKey, number>> {
+  const cached = messageContextDeltaCache.get(message);
+  if (cached) return cached;
+  const deltas: Partial<Record<ContextBreakdownKey, number>> = {};
+  const add = (key: ContextBreakdownKey, amount: number) => {
+    if (amount > 0) deltas[key] = (deltas[key] ?? 0) + amount;
+  };
+  const contentTokens = Math.ceil(retainedMessageTextLength(message) / 4);
+  if (message.type === "system") {
+    add("systemPrompt", contentTokens);
+  } else if (message.type === "human") {
+    add("messages", contentTokens);
+  } else if (message.type === "tool") {
+    add(classifyToolName(message.name ?? ""), contentTokens);
+  } else {
+    add("messages", contentTokens);
+    const calls = "tool_calls" in message ? message.tool_calls : undefined;
+    for (const call of calls ?? []) {
+      const payload = `${call.name}\n${JSON.stringify(call.args ?? {})}`;
+      add(classifyToolName(call.name), Math.ceil(payload.length / 4));
+    }
+  }
+  messageContextDeltaCache.set(message, deltas);
+  return deltas;
+}
+
 export function breakdownContextSegments(
   messages: Message[],
 ): ContextBreakdownSegment[] {
@@ -289,24 +330,10 @@ export function breakdownContextSegments(
     memory: 0,
   };
   for (const message of messages) {
-    const contentTokens = Math.ceil(retainedMessageTextLength(message) / 4);
-    if (message.type === "system") {
-      tokens.systemPrompt += contentTokens;
-      continue;
-    }
-    if (message.type === "human") {
-      tokens.messages += contentTokens;
-      continue;
-    }
-    if (message.type === "tool") {
-      tokens[classifyToolName(message.name ?? "")] += contentTokens;
-      continue;
-    }
-    tokens.messages += contentTokens;
-    const calls = "tool_calls" in message ? message.tool_calls : undefined;
-    for (const call of calls ?? []) {
-      const payload = `${call.name}\n${JSON.stringify(call.args ?? {})}`;
-      tokens[classifyToolName(call.name)] += Math.ceil(payload.length / 4);
+    const deltas = measureMessageContextDeltas(message);
+    for (const key of CONTEXT_BREAKDOWN_ORDER) {
+      const amount = deltas[key];
+      if (amount) tokens[key] += amount;
     }
   }
   return CONTEXT_BREAKDOWN_ORDER.filter((key) => tokens[key] > 0).map(
@@ -323,20 +350,40 @@ export function useThreadContextSegments(
   const { breakdown: measuredContext } = useContextBreakdown(threadId, {
     refreshKey: `${messages.length}:${lastTurnStatus ?? ""}`,
   });
-  const segments = useMemo(
+  const localSegments = useMemo(
     () =>
-      (measuredContext?.segments ?? breakdownContextSegments(messages)).map(
-        (segment) => ({
-          label: contextSegmentLabel(segment.key, t),
-          tokens: segment.tokens,
-          color: CONTEXT_SEGMENT_COLORS[segment.key],
-        }),
-      ),
-    [measuredContext, messages, t],
+      breakdownContextSegments(messages).map((segment) => ({
+        label: contextSegmentLabel(segment.key, t),
+        tokens: segment.tokens,
+        color: CONTEXT_SEGMENT_COLORS[segment.key],
+      })),
+    [messages, t],
   );
+  const segments = useMemo(() => {
+    const localTotal = localSegments.reduce((sum, s) => sum + s.tokens, 0);
+    const serverSegments = measuredContext?.segments;
+    const serverTotal = (serverSegments ?? []).reduce((sum, s) => sum + s.tokens, 0);
+    const useServer =
+      measuredContext?.source === "request" ||
+      (Boolean(serverSegments?.length) && serverTotal >= localTotal);
+    if (!useServer || !serverSegments) return localSegments;
+    return serverSegments.map((segment) => ({
+      label: contextSegmentLabel(segment.key, t),
+      tokens: segment.tokens,
+      color: CONTEXT_SEGMENT_COLORS[segment.key],
+    }));
+  }, [localSegments, measuredContext, t]);
   // Only the Echo engine records the real outgoing request; every other
   // source is a text estimate.
-  return { segments, measured: measuredContext?.source === "request" };
+  return {
+    segments,
+    localSegments,
+    measured: measuredContext?.source === "request",
+    activeModel: measuredContext?.model ?? null,
+    contextWindow: measuredContext?.contextWindow ?? null,
+    autoCompactTokens: measuredContext?.autoCompactTokens ?? null,
+    keepRecentTurns: measuredContext?.keepRecentTurns ?? null,
+  };
 }
 
 export function recordFromUnknown(value: unknown): Record<string, unknown> | null {

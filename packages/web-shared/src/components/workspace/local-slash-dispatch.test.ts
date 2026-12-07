@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
+import { AGENT_WORKBENCH_OPEN_EVENT } from "./agent-workbench-events";
 import {
   __test,
   tryLocalSlash,
@@ -125,12 +126,6 @@ describe("tryLocalSlash", () => {
     const onSwitchPanel = vi.fn();
     expect(tryLocalSlash("/wiki", { onSwitchPanel })).toBe(true);
     expect(onSwitchPanel).toHaveBeenLastCalledWith("wiki");
-
-    // record/replay both land on the teach-repeat panel.
-    expect(tryLocalSlash("/record", { onSwitchPanel })).toBe(true);
-    expect(onSwitchPanel).toHaveBeenLastCalledWith("teach-repeat");
-    expect(tryLocalSlash("/replay", { onSwitchPanel })).toBe(true);
-    expect(onSwitchPanel).toHaveBeenLastCalledWith("teach-repeat");
   });
 
   test("/skills, /pack, /meta open the skill catalog inside Hub", () => {
@@ -184,5 +179,22 @@ describe("tryLocalSlash", () => {
       true,
     );
     expect(onPersonalityApply).toHaveBeenCalledWith("pirate");
+  });
+
+  test("/computer, /swarm, and /subagents pass straight to chat without opening right-hand panels", () => {
+    const opened: CustomEvent[] = [];
+    const onOpen = (e: Event) => opened.push(e as CustomEvent);
+    window.addEventListener(AGENT_WORKBENCH_OPEN_EVENT, onOpen);
+    try {
+      expect(tryLocalSlash("/computer", {})).toBe(false);
+      expect(tryLocalSlash("/computer 打开计算器", {})).toBe(false);
+      expect(tryLocalSlash("/swarm", {})).toBe(false);
+      expect(tryLocalSlash("/swarm 并发重构认证模块", {})).toBe(false);
+      expect(tryLocalSlash("/subagents", {})).toBe(false);
+      expect(tryLocalSlash("/subagents 创建一个审核员", {})).toBe(false);
+      expect(opened).toHaveLength(0);
+    } finally {
+      window.removeEventListener(AGENT_WORKBENCH_OPEN_EVENT, onOpen);
+    }
   });
 });

@@ -4,6 +4,7 @@ import json
 import os
 from typing import Any
 
+from ._response_parsers import tool_call_from_arguments
 from .models import (
     LLMResponseFormatError,
     ModelRequest,
@@ -102,42 +103,43 @@ class OllamaModelRouter(Provider, ModelRouter):
             pass
         return self._models
 
+    def _build_chat_payload(
+        self,
+        request: ModelRequest,
+        model: str,
+        *,
+        stream: bool,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "stream": stream,
+        }
+        if request.max_tokens:
+            payload["max_tokens"] = request.max_tokens
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                    },
+                }
+                for t in request.tools
+            ]
+            payload["tool_choice"] = "required" if request.require_tool_use else "auto"
+        return payload
+
     def call(self, request: ModelRequest) -> ModelResponse:
         model = request.model or self.default_model
-
-        with self._get_client() as client:
+        client, close_after = self._borrow_client()
+        try:
             try:
-                payload = {
-                    "model": model,
-                    "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-                    "stream": False,
-                }
-                if request.max_tokens:
-                    payload["max_tokens"] = request.max_tokens
-                if request.temperature is not None:
-                    payload["temperature"] = request.temperature
-                # This router advertises ``supports_tool_use=True``, which
-                # makes ``native_tool_use_active()`` return True and puts the
-                # agentic loop into native mode — but the tool catalog was
-                # never forwarded and the response path hardcoded
-                # ``tool_calls=[]``. Native mode therefore could not produce a
-                # single action on ollama: every round came back as prose and
-                # the turn ended through the guard impasse. Ollama serves an
-                # OpenAI-compatible endpoint, so the same wire shape applies.
-                if request.tools:
-                    payload["tools"] = [
-                        {
-                            "type": "function",
-                            "function": {
-                                "name": t.name,
-                                "description": t.description,
-                                "parameters": t.input_schema,
-                            },
-                        }
-                        for t in request.tools
-                    ]
-                    payload["tool_choice"] = "required" if request.require_tool_use else "auto"
-
+                payload = self._build_chat_payload(request, model, stream=False)
                 resp = client.post(
                     f"{self._base_url}/v1/chat/completions",
                     json=payload,
@@ -145,61 +147,111 @@ class OllamaModelRouter(Provider, ModelRouter):
                 )
             except Exception as e:
                 raise OllamaRouterError(f"ollama http_error: {type(e).__name__}: {e}") from e
+        finally:
+            if close_after:
+                client.close()
 
-            if resp.status_code >= 400:
-                raise OllamaRouterError(f"ollama http_{resp.status_code}: {resp.text[:500]}")
+        if resp.status_code >= 400:
+            raise OllamaRouterError(f"ollama http_{resp.status_code}: {resp.text[:500]}")
 
-            try:
-                data = resp.json()
-            except json.JSONDecodeError as exc:
-                raise OllamaRouterError(f"ollama invalid_json: {exc}") from exc
+        try:
+            data = resp.json()
+        except json.JSONDecodeError as exc:
+            raise OllamaRouterError(f"ollama invalid_json: {exc}") from exc
 
-            from runtime.platform.models import CostEntry
+        from runtime.platform.models import CostEntry
 
-            choices = data.get("choices") or []
-            text = ""
-            finish_reason = None
-            raw_calls: list = []
-            if choices:
-                msg = choices[0].get("message", {})
-                text = msg.get("content", "") or ""
-                finish_reason = choices[0].get("finish_reason")
-                raw_calls = msg.get("tool_calls") or []
+        choices = data.get("choices") or []
+        text = ""
+        finish_reason = None
+        raw_calls: list = []
+        if choices:
+            msg = choices[0].get("message", {})
+            text = msg.get("content", "") or ""
+            finish_reason = choices[0].get("finish_reason")
+            raw_calls = msg.get("tool_calls") or []
 
-            # Forwarding the catalog is only half the fix: without parsing the
-            # calls back the loop still observes an actionless round.
-            tool_calls: list[ToolCall] = []
-            for tc in raw_calls:
-                if not isinstance(tc, dict):
-                    continue
-                fn = tc.get("function") or {}
-                args_raw = fn.get("arguments") or ""
-                try:
-                    args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
-                except json.JSONDecodeError:
-                    args = {}
-                tool_calls.append(
-                    ToolCall(
-                        id=str(tc.get("id") or ""),
-                        name=str(fn.get("name") or ""),
-                        input=args if isinstance(args, dict) else {},
-                    )
+        # Forwarding the catalog is only half the fix: without parsing the
+        # calls back the loop still observes an actionless round.
+        tool_calls: list[ToolCall] = []
+        for tc in raw_calls:
+            if not isinstance(tc, dict):
+                continue
+            fn = tc.get("function") or {}
+            tool_calls.append(
+                tool_call_from_arguments(
+                    call_id=str(tc.get("id") or ""),
+                    name=str(fn.get("name") or ""),
+                    value=fn.get("arguments"),
                 )
-
-            usage = data.get("usage") or {}
-            input_tokens = int(usage.get("prompt_tokens", 0) or 0)
-            output_tokens = int(usage.get("completion_tokens", 0) or 0)
-
-            return ModelResponse(
-                text=text,
-                tool_calls=tool_calls,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cost=CostEntry(tokens_in=input_tokens, tokens_out=output_tokens, usd=0.0),
-                finish_reason=finish_reason,
-                model=data.get("model", model),
-                provider="ollama",
             )
+
+        usage = data.get("usage") or {}
+        input_tokens = int(usage.get("prompt_tokens", 0) or 0)
+        output_tokens = int(usage.get("completion_tokens", 0) or 0)
+
+        return ModelResponse(
+            text=text,
+            tool_calls=tool_calls,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost=CostEntry(tokens_in=input_tokens, tokens_out=output_tokens, usd=0.0),
+            finish_reason=finish_reason,
+            model=data.get("model", model),
+            provider="ollama",
+        )
+
+    def call_stream(self, request: ModelRequest):
+        """Stream chat completions over OpenAI-compat SSE."""
+        from runtime.safety.approval.cancellation import current_cancellation_token
+
+        from .openai_compat_stream import iter_openai_sse
+
+        model = request.model or self.default_model
+        client, close_after = self._borrow_client()
+        if not callable(getattr(client, "stream", None)):
+            if close_after:
+                client.close()
+            yield from super().call_stream(request)
+            return
+
+        payload = self._build_chat_payload(request, model, stream=True)
+        cancellation = current_cancellation_token()
+        try:
+            with client.stream(
+                "POST",
+                f"{self._base_url}/v1/chat/completions",
+                json=payload,
+                timeout=self._timeout,
+            ) as resp:
+                if resp.status_code >= 400:
+                    resp.read()
+                    raise OllamaRouterError(
+                        f"ollama http_{resp.status_code}: {resp.text[:500]}"
+                    )
+                yield from iter_openai_sse(
+                    resp,
+                    model=model,
+                    provider="ollama",
+                    cost_usd=0.0,
+                    cancelled=lambda: cancellation.is_cancelled,
+                )
+        except OllamaRouterError:
+            raise
+        except Exception as e:
+            if cancellation.is_cancelled:
+                return
+            raise OllamaRouterError(f"ollama http_error: {type(e).__name__}: {e}") from e
+        finally:
+            if close_after:
+                client.close()
+
+    def _borrow_client(self) -> tuple[Any, bool]:
+        if self._client is not None:
+            return self._client, False
+        from ._http_pool import get_pooled_httpx_client
+
+        return get_pooled_httpx_client(httpx, timeout=self._timeout)
 
     def _get_client(self) -> Any:
         if self._client is not None:

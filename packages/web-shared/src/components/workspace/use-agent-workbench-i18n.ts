@@ -25,6 +25,7 @@ import {
   maxDefined,
   isInternalAutoParallelFailure,
 } from "./agent-workbench-utils";
+import { unwrapMcpToolArgs } from "./messages/inline-subagent-helpers";
 
 export function deriveAgentTilesFromEvents(
   events: LiveToolEvent[],
@@ -139,6 +140,10 @@ export function deriveAgentTilesFromEvents(
       codename: event.subagentCodename ?? existing?.codename,
       role: event.subAgentRole ?? existing?.role,
       profileId: event.subAgentRole ?? existing?.profileId,
+      sessionId:
+        stringFromKeys(event.output, ["session_id", "sessionId"]) ||
+        stringFromKeys(event.input, ["session_id", "sessionId"]) ||
+        existing?.sessionId,
       roleDisplayName:
         event.subagentRoleDisplayName ?? existing?.roleDisplayName,
       roleDescription:
@@ -386,9 +391,18 @@ function addDispatchSpecTiles(
       avatar: existing?.avatar ?? avatarForRole(role),
       codename: existing?.codename,
       role: existing?.role ?? role,
-      profileId: existing?.profileId ?? stringFromKeys(spec, [
-        "subagent_name", "subagent_type", "role", "name", "agent",
-      ]),
+      profileId:
+        existing?.profileId ??
+        (stringFromKeys(spec, [
+          "subagent_name",
+          "subagent_type",
+          "role",
+          "name",
+          "agent",
+        ]) ||
+          (event.name === "call_agent"
+            ? stringFromKeys(spec, ["agent_id"])
+            : undefined)),
       specIndex: existing?.specIndex ?? index,
       taskLabel: existing?.taskLabel ?? taskLabel,
       parentToolUseId: event.id,
@@ -552,6 +566,9 @@ function mergeDispatchResultTile(
     codename: existing?.codename,
     role: existing?.role ?? role,
     profileId: existing?.profileId ?? stringFromKeys(result, ["role", "custom_role", "resolved_to"]),
+    sessionId:
+      stringFromKeys(result, ["session_id", "sessionId"]) ||
+      existing?.sessionId,
     specIndex: numberFromUnknown(result.spec_index) ?? existing?.specIndex,
     taskLabel: resolvedTaskLabel,
     parentToolUseId: existing?.parentToolUseId ?? event.id,
@@ -626,10 +643,11 @@ function numberFromUnknown(value: unknown): number | undefined {
 function dispatchSpecsFromEvent(
   event: LiveToolEvent,
 ): Record<string, unknown>[] {
+  const input = event.input ? unwrapMcpToolArgs(event.input) : undefined;
   if (event.name === "call_agent") {
-    return event.input ? [event.input] : [];
+    return input ? [input] : [];
   }
-  const specs = event.input?.specs;
+  const specs = input?.specs;
   if (!Array.isArray(specs)) return [];
   return specs.filter(isRecord);
 }

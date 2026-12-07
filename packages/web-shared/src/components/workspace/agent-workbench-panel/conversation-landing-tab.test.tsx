@@ -54,12 +54,18 @@ describe("conversationLandingTab", () => {
     dismissed: new Set<never>(),
   };
 
-  it("prefers produced files, then file changes, then the workbench home", () => {
+  it("prefers produced files, then file changes, then artifacts or diff fallback", () => {
     expect(
       conversationLandingTab({ ...base, hasArtifacts: true, hasDiff: true }),
     ).toBe("artifacts");
     expect(conversationLandingTab({ ...base, hasDiff: true })).toBe("diff");
-    expect(conversationLandingTab(base)).toBe("workspace");
+    expect(conversationLandingTab(base)).toBe("artifacts");
+    expect(
+      conversationLandingTab({
+        ...base,
+        dismissed: new Set(["artifacts"] as const),
+      }),
+    ).toBe("diff");
     expect(
       conversationLandingTab({ ...base, isDevelopmentWorkbench: true }),
     ).toBe("diff");
@@ -128,7 +134,7 @@ describe("chat workbench opened without a target", () => {
     expect(screen.getByText("hello.py")).toBeInTheDocument();
   });
 
-  it("keeps an explicitly requested tab", () => {
+  it("keeps an explicitly requested tab", async () => {
     conversation.artifacts = ["workspace-output:final:hello.py"];
     renderWithProviders(
       <AgentWorkbenchPanel
@@ -139,10 +145,10 @@ describe("chat workbench opened without a target", () => {
       />,
       { locale: "zh-CN" },
     );
-    expect(screen.getByTestId("mock-terminal-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("mock-terminal-panel")).toBeInTheDocument();
   });
 
-  it("keeps the workbench home when nothing was produced", () => {
+  it("lands on artifacts empty state without any static workbench home tab when nothing was produced", () => {
     renderWithProviders(
       <AgentWorkbenchPanel
         hideMainOverview
@@ -154,6 +160,16 @@ describe("chat workbench opened without a target", () => {
       />,
       { locale: "zh-CN" },
     );
-    expect(screen.getByLabelText("工作台能力")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "产物" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.queryByRole("tab", { name: /工作台首页|协作工作台/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("工作台能力")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭标签页：产物" }));
+    expect(screen.queryByRole("tab", { name: "产物" })).not.toBeInTheDocument();
   });
 });

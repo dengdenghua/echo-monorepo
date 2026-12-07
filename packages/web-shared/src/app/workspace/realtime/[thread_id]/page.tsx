@@ -1,4 +1,3 @@
-import { InviteDialog } from "@/components/workspace/collab/invite-dialog";
 import {
   lazy,
   Suspense,
@@ -14,7 +13,6 @@ import { FinalArtifactCompletionNotice } from "@/components/workspace/realtime/f
 import { ProjectProposalNotice } from "@/components/workspace/realtime/project-proposal-notice";
 import { RightPanelMenu } from "@/components/workspace/realtime/right-panel-menu";
 import { ConversationEmptyState } from "@/components/workspace/realtime/conversation-empty-state";
-import { TaskDeliveryReview } from "@/components/workspace/task-delivery-review";
 import { resolveGroupProjectCapabilityAction } from "@/components/workspace/realtime/group-project-capability";
 import {
   useLocation,
@@ -44,8 +42,6 @@ import {
 import { LoadOlderTurnsBanner } from "@/components/workspace/messages/load-older-turns-banner";
 import { ThreadProviders } from "@/components/workspace/messages/context";
 import { FileReferenceScope } from "@/core/navigation/file-reference";
-import { AutomationPreviewHost } from "@/components/workspace/automation-preview-host";
-import { TeamWelcomeCard } from "@/components/workspace/team-welcome-card";
 import {
   usePlanActionHandler,
 } from "@/components/workspace/use-thread-page";
@@ -81,14 +77,29 @@ import {
 } from "./realtime-chat-header";
 import { RealtimeChatInput } from "./realtime-chat-input";
 import { RealtimeComposerArea } from "./realtime-composer-area";
+const InviteDialog = lazy(() =>
+  import("@/components/workspace/collab/invite-dialog").then((m) => ({
+    default: m.InviteDialog,
+  })),
+);
+const TaskDeliveryReview = lazy(() =>
+  import("@/components/workspace/task-delivery-review").then((m) => ({
+    default: m.TaskDeliveryReview,
+  })),
+);
+const AutomationPreviewHost = lazy(() =>
+  import("@/components/workspace/automation-preview-host").then((m) => ({
+    default: m.AutomationPreviewHost,
+  })),
+);
+const TeamWelcomeCard = lazy(() =>
+  import("@/components/workspace/team-welcome-card").then((m) => ({
+    default: m.TeamWelcomeCard,
+  })),
+);
 const ChatsDrawer = lazy(() =>
   import("@/components/workspace/chats-drawer").then((m) => ({
     default: m.ChatsDrawer,
-  })),
-);
-const RecRecorderOverlay = lazy(() =>
-  import("@/components/workspace/rec-recorder-overlay").then((m) => ({
-    default: m.RecRecorderOverlay,
   })),
 );
 const PlanPanel = lazy(() =>
@@ -119,11 +130,6 @@ const RealtimeResearchHistorySurface = lazy(() =>
 const RealtimeResearchSurface = lazy(() =>
   import("./realtime-secondary-panel").then((m) => ({
     default: m.RealtimeResearchSurface,
-  })),
-);
-const RealtimeTeachRepeatSurface = lazy(() =>
-  import("./realtime-secondary-panel").then((m) => ({
-    default: m.RealtimeTeachRepeatSurface,
   })),
 );
 const RealtimeWorkbenchSurface = lazy(() =>
@@ -282,19 +288,11 @@ function RealtimePageContent({
   } = useResearchViewState(threadId, activeThreadIdRef);
   const [chatsDrawerOpen, setChatsDrawerOpen] = useState(false);
   const {
-    recorderPluginEnabled,
     showAutomationPanel,
     setShowAutomationPanel,
-    showTeachRepeatPanel,
-    setShowTeachRepeatPanel,
     closeSpecialUtilityPanels,
-    openTeachRepeatPanel,
     toggleAutomationPanel,
-    recOverlayOpen,
-    setRecOverlayOpen,
-    recIsRecording,
-    setRecIsRecording,
-  } = useUtilityPanels({ threadId, isNewThread });
+  } = useUtilityPanels();
   const {
     projectAgentMode,
     setProjectAgentMode,
@@ -431,6 +429,8 @@ function RealtimePageContent({
     focusedWorkbenchEventNonce,
     focusedWorkbenchProcessEvent,
     focusedWorkbenchEffectKey,
+    inspectedWorkbenchAgentId,
+    setInspectedWorkbenchAgentId,
   } = workbenchFocus;
   const routeState = (location.state as ThreadRouteState | null) ?? null;
   const isProjectHomeThread = Boolean(
@@ -504,14 +504,14 @@ function RealtimePageContent({
   // persona. Runtime focus events still take precedence by marking the tab as
   // touched before this passive defaulting effect can run.
   useEffect(() => {
-    if (boundProjectQuery.isPending || agentWorkbenchTabTouched) return;
+    if (boundProjectQuery.isLoading || agentWorkbenchTabTouched) return;
     setAgentWorkbenchTab(
       preferredWorkbenchTab(effectiveAgentId, Boolean(boundProjectQuery.data)),
     );
   }, [
     agentWorkbenchTabTouched,
     boundProjectQuery.data,
-    boundProjectQuery.isPending,
+    boundProjectQuery.isLoading,
     effectiveAgentId,
     setAgentWorkbenchTab,
     threadId,
@@ -654,20 +654,8 @@ function RealtimePageContent({
     canManageGroup: canManageHumanInvites,
   });
   const canPromoteGroupToProject = projectCapabilityAction === "create";
-  const collaborationContext = useMemo(
-    () =>
-      buildCollaborationTurnContext({
-        collaborationEnabled,
-        collaborationRoster,
-        collaborationTeamName,
-        effectiveAgentId,
-        selectedCollaborators,
-        t,
-        teamModeIntent,
-        threadId,
-        replyTarget,
-      }),
-    [
+  const collaborationContext = useMemo(() => {
+    const base = buildCollaborationTurnContext({
       collaborationEnabled,
       collaborationRoster,
       collaborationTeamName,
@@ -677,8 +665,27 @@ function RealtimePageContent({
       teamModeIntent,
       threadId,
       replyTarget,
-    ],
-  );
+    });
+    if (!collabSessionQuery.data?.room_id) return base;
+    return {
+      ...base,
+      cowork_participant_id: realtimeParticipantId,
+      speaker_display_name: realtimeParticipantName,
+    };
+  }, [
+    collabSessionQuery.data?.room_id,
+    collaborationEnabled,
+    collaborationRoster,
+    collaborationTeamName,
+    effectiveAgentId,
+    realtimeParticipantId,
+    realtimeParticipantName,
+    selectedCollaborators,
+    t,
+    teamModeIntent,
+    threadId,
+    replyTarget,
+  ]);
   const {
     collaborationRoomMemberPayload,
     collaborationRoomSignature,
@@ -1314,7 +1321,6 @@ function RealtimePageContent({
     showResearch,
     researchJob,
     researchError,
-    showTeachRepeatPanel,
     showAutomationPanel,
     showResearchHistory,
     artifactsOpen,
@@ -1347,9 +1353,7 @@ function RealtimePageContent({
     showAgentPlan,
     showAutomationPanel,
     showResearchHistory,
-    showTeachRepeatPanel,
     setShowAutomationPanel,
-    setShowTeachRepeatPanel,
   });
 
   const currentAgent = useMemo(
@@ -1378,8 +1382,11 @@ function RealtimePageContent({
 
   const welcomeTeamId = searchParams.get("welcome_team");
   const headerMemberControl =
-    !privateConversation && !isEchoAssistant && canManageHumanInvites ? (
+    !privateConversation &&
+    !isEchoAssistant &&
+    (canManageHumanInvites || isGroupConversation) ? (
       <RealtimeHeaderMemberControl
+        canManageMembers={canManageHumanInvites}
         threadId={threadId}
         isNewThread={isNewThread}
         embeddedDesignChat={embeddedDesignChat}
@@ -1403,11 +1410,15 @@ function RealtimePageContent({
         setHumanInviteDialogOpen={setHumanInviteDialogOpen}
         isEnsuringRoom={ensureCollabRoomMutation.isPending}
         isSavingRoster={replaceCoworkRosterMutation.isPending}
+        activeAgentId={
+          showAgentWorkbench && agentWorkbenchTab === "agent"
+            ? inspectedWorkbenchAgentId
+            : null
+        }
       />
     ) : undefined;
 
   const hasSecondaryPanel =
-    (recorderPluginEnabled && showTeachRepeatPanel) ||
     (isEchoAssistant && showAutomationPanel) ||
     showResearchHistory ||
     (showResearch && (Boolean(researchJob) || Boolean(researchError))) ||
@@ -1417,16 +1428,22 @@ function RealtimePageContent({
   return (
     <SubtasksProvider>
       {resolvedHumanInviteRoomId && (
-        <InviteDialog
-          open={humanInviteDialogOpen}
-          onOpenChange={setHumanInviteDialogOpen}
-          roomId={resolvedHumanInviteRoomId}
-          threadId={threadId}
-        />
+        <Suspense fallback={null}>
+          <InviteDialog
+            open={humanInviteDialogOpen}
+            onOpenChange={setHumanInviteDialogOpen}
+            roomId={resolvedHumanInviteRoomId}
+            threadId={threadId}
+          />
+        </Suspense>
       )}
       <ThreadProviders thread={thread} isMock={false}>
         <FileReferenceScope.Provider value={{ threadId: isNewThread ? undefined : threadId, basePath: effectiveWorkDir || personalWorkspacePath }}>
-        {!embeddedDesignChat && <AutomationPreviewHost threadId={threadId} />}
+        {!embeddedDesignChat && (
+          <Suspense fallback={null}>
+            <AutomationPreviewHost threadId={threadId} />
+          </Suspense>
+        )}
         <ToolEffectsProvider
           enabled={
             !isNewThread && canAccessGlobalControlPlane(authStatus, user)
@@ -1493,7 +1510,7 @@ function RealtimePageContent({
                     }
                     rightPanelMenu={
                       <RightPanelMenu
-                        key={threadId}
+                        key={`right-panel:${threadId}`}
                         threadId={threadId}
                         workbenchTab={agentWorkbenchTab}
                         onRestoreWorkbench={selectAgentWorkbenchTab}
@@ -1513,9 +1530,6 @@ function RealtimePageContent({
                         onOpenResearchHistory={openResearchHistoryPanel}
                       />
                     }
-                    recorderPluginEnabled={recorderPluginEnabled}
-                    recIsRecording={recIsRecording}
-                    setRecOverlayOpen={setRecOverlayOpen}
                     setChatsDrawerOpen={setChatsDrawerOpen}
                     boundProjectState={boundProjectState}
                     boundProjectQuery={boundProjectQuery}
@@ -1528,7 +1542,7 @@ function RealtimePageContent({
                     handleExportReplay={handleExportReplay}
                     isProjectCodeMode={isProjectCodeMode}
                     effectiveWorkDir={effectiveWorkDir}
-                    agentDisplayEvents={agentDisplayEvents}
+                    agentDisplayEvents={agentDisplayEvents} allToolEvents={allToolEvents}
                     lastTurnUserInput={lastTurnUserInput}
                     onOpenDiff={handleOpenDiff}
                     openWorkbenchArtifact={openWorkbenchArtifact}
@@ -1568,7 +1582,11 @@ function RealtimePageContent({
                         : null
                     }
                     header={
-                      welcomeTeamId && !isNewThread ? <TeamWelcomeCard teamId={welcomeTeamId} onLoaded={handleWelcomeTeamLoaded} /> : realtimeApprovals.hasMoreTurns ? (
+                      welcomeTeamId && !isNewThread ? (
+                        <Suspense fallback={null}>
+                          <TeamWelcomeCard teamId={welcomeTeamId} onLoaded={handleWelcomeTeamLoaded} />
+                        </Suspense>
+                      ) : realtimeApprovals.hasMoreTurns ? (
                         <LoadOlderTurnsBanner
                           onLoad={realtimeApprovals.loadOlderTurns}
                         />
@@ -1615,7 +1633,9 @@ function RealtimePageContent({
                     timelineEntries={conversationTimelineEntries}
                     footer={
                       <>
-                        <TaskDeliveryReview events={lastTurnToolEvents} running={thread.isLoading} />
+                        <Suspense fallback={null}>
+                          <TaskDeliveryReview events={lastTurnToolEvents} running={thread.isLoading} />
+                        </Suspense>
                         <ProjectProposalNotice threadId={isNewThread ? "new" : threadId} busy={thread.isLoading || !thread.readyForMutations} onReview={handleSendFollowUp} />
                         {hasCompletedAgentOutput &&
                         hasFinalArtifact &&
@@ -1659,6 +1679,9 @@ function RealtimePageContent({
                     selectedExecutionEngine={selectedExecutionEngine}
                     isStopping={isStopping}
                     handleSubmit={handleSubmit}
+                    onPrefillTemplate={setComposerSeed}
+                    teamModeIntent={teamModeIntent}
+                    onTeamModeIntentChange={handleTeamModeIntentChange}
                     chatInput={
                       <RealtimeChatInput
                         threadId={threadId}
@@ -1682,8 +1705,6 @@ function RealtimePageContent({
                         projectCapabilityAction={projectCapabilityAction}
                         openProjectWorkbenchForEntity={openProjectWorkbenchForEntity}
                         setPromoteGroupDialogOpen={setPromoteGroupDialogOpen}
-                        recorderPluginEnabled={recorderPluginEnabled}
-                        openTeachRepeatPanel={openTeachRepeatPanel}
                         visibleCollaboratorCount={visibleCollaborationRoster.length}
                         teamModeIntent={teamModeIntent}
                         handleTeamModeIntentChange={handleTeamModeIntentChange}
@@ -1740,14 +1761,7 @@ function RealtimePageContent({
                 secondaryPanel={
                   hasSecondaryPanel ? (
                   <Suspense fallback={null}>
-                    {
-                  recorderPluginEnabled && showTeachRepeatPanel ? (
-                    <RealtimeTeachRepeatSurface
-                      t={t}
-                      threadId={threadId}
-                      setShowTeachRepeatPanel={setShowTeachRepeatPanel}
-                    />
-                  ) : isEchoAssistant && showAutomationPanel ? (
+                    {isEchoAssistant && showAutomationPanel ? (
                     <RealtimeAutomationSurface
                       setShowAutomationPanel={setShowAutomationPanel}
                     />
@@ -1785,7 +1799,7 @@ function RealtimePageContent({
                       thread={thread}
                       agentWorkbenchTab={agentWorkbenchTab}
                       effectiveAgentId={effectiveAgentId}
-                      workbenchDisplayEvents={workbenchDisplayEvents}
+                      workbenchDisplayEvents={workbenchDisplayEvents} allToolEvents={allToolEvents}
                       progressOutline={progressOutline}
                       lastTurnUserInput={lastTurnUserInput}
                       focusedWorkbenchTurnIndex={focusedWorkbenchTurnIndex}
@@ -1824,6 +1838,7 @@ function RealtimePageContent({
                       closeAgentWorkbenchPanel={closeAgentWorkbenchPanel}
                       selectAgentWorkbenchTab={selectAgentWorkbenchTab}
                       openWorkbenchArtifact={openWorkbenchArtifact}
+                      onInspectAgentChange={setInspectedWorkbenchAgentId}
                     />
                   ) : null}
                   </Suspense>
@@ -1840,26 +1855,6 @@ function RealtimePageContent({
               onOpenChange={setChatsDrawerOpen}
             />
           </Suspense>
-          {recorderPluginEnabled ? (
-            <Suspense fallback={null}>
-              <RecRecorderOverlay
-              open={recOverlayOpen}
-              threadId={threadId}
-              defaultName={
-                thread?.values?.title ||
-                initialPrompt ||
-                t.realtime.recorder.defaultName
-              }
-              initiallyRecording={recIsRecording}
-              onClose={() => setRecOverlayOpen(false)}
-              onRecordingChange={setRecIsRecording}
-              onOpenLibrary={() => {
-                setRecOverlayOpen(false);
-                openTeachRepeatPanel();
-              }}
-            />
-            </Suspense>
-          ) : null}
         </ToolEffectsProvider>
 
         {/* Host-injected tool-event observers (e.g. desktop photo search) */}

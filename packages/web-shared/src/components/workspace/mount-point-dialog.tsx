@@ -21,6 +21,7 @@ import { toast } from "sonner";
 
 import { currentActorId } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { pickLocalDirectory } from "@/core/workspace/pick-local-directory";
 import {
   checkHealth,
   createWorkspace,
@@ -110,31 +111,6 @@ const PROTOCOL_ITEMS: Array<{
   { value: "s3", labelKey: "typeS3" },
 ];
 
-function hasNativeFolderPicker(): boolean {
-  return (
-    typeof window !== "undefined" && Boolean(window.echo?.dialog?.open)
-  );
-}
-
-async function openNativeFolderPicker(
-  currentDir: string,
-): Promise<string | null> {
-  const api = window.echo;
-  if (!api?.dialog?.open) return null;
-  try {
-    const result = await api.dialog.open({
-      properties: ["openDirectory", "createDirectory"],
-      defaultPath: currentDir || undefined,
-    });
-    if (!result.canceled && result.filePaths.length > 0) {
-      return result.filePaths[0] || null;
-    }
-  } catch (error) {
-    console.error("Electron folder picker failed:", error);
-  }
-  return null;
-}
-
 export function MountPointDialog({
   open,
   onOpenChange,
@@ -149,6 +125,7 @@ export function MountPointDialog({
   const [fields, setFields] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [testResult, setTestResult] = useState<
     { ok: boolean; message: string } | null
   >(null);
@@ -244,8 +221,17 @@ export function MountPointDialog({
   }, [name, builtMountTarget, mountType, fields.filesystemPath]);
 
   const handlePickLocalFolder = async () => {
-    const picked = await openNativeFolderPicker(fields.path ?? "");
-    if (picked) updateField("path", picked);
+    if (pickingFolder) return;
+    setPickingFolder(true);
+    try {
+      const picked = await pickLocalDirectory(fields.path ?? "");
+      if (picked) updateField("path", picked);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      toast.error(message || tr.pathLabel);
+    } finally {
+      setPickingFolder(false);
+    }
   };
 
   const handleCreate = async () => {
@@ -399,18 +385,21 @@ export function MountPointDialog({
                     placeholder={tr.pathPlaceholder}
                     className="h-8 flex-1 font-mono text-xs"
                   />
-                  {hasNativeFolderPicker() && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      onClick={handlePickLocalFolder}
-                      title={tr.pathLabel}
-                      aria-label={tr.pathLabel}
-                    >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    disabled={pickingFolder}
+                    onClick={() => void handlePickLocalFolder()}
+                    title={tr.pathLabel}
+                    aria-label={tr.pathLabel}
+                  >
+                    {pickingFolder ? (
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                    ) : (
                       <FolderOpenIcon className="size-3.5" />
-                    </Button>
-                  )}
+                    )}
+                  </Button>
                 </div>
               </div>
             )}

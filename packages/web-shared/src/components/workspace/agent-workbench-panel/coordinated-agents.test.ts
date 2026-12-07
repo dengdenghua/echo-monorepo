@@ -31,4 +31,21 @@ describe("durable member workbench", () => {
     expect(next?.durationMs).toBeUndefined();
     expect(next?.finishedAt).toBeUndefined();
   });
+  it("projects live streaming deltas into running workbench tiles", () => {
+    const live = new Map([
+      [
+        "job",
+        {
+          text: "## 实时结论",
+          activeTool: "web_search",
+          updatedAtMs: 100,
+          events: [],
+        },
+      ],
+    ]);
+    const [tile] = mergeCoordinatedAgents([], [task], live);
+    expect(tile?.coordinationTaskId).toBe("job");
+    expect(tile?.resultSummary).toBe("## 实时结论");
+    expect(tile?.currentTool).toBe("web_search");
+  });
 });

@@ -304,4 +304,18 @@ describe("classifyVitals", () => {
     const v = classify(m, T0 + DEFAULT_VITALS_THRESHOLDS.streamingFreshMs);
     expect(v.phase).not.toBe("streaming");
   });
+
+  it("parses elapsedMs heartbeats and flags slow when heartbeats arrive without substantive progress", () => {
+    const m = marksAtTurnStart();
+    applyVitalNotification(m, { method: "item/agentMessage/delta" }, T0 + 1_000);
+    applyVitalNotification(
+      m,
+      { method: "turn/heartbeat", params: { elapsedMs: 65_000 } },
+      T0 + 65_000,
+    );
+    expect(m.heartbeatElapsedS).toBe(65);
+    const v = classify(m, T0 + 66_000);
+    expect(v.phase).toBe("slow");
+    expect(v.stalled).toBe(true);
+  });
 });

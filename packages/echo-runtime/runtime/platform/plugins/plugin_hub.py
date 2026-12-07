@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-import inspect
-import json
 import logging
 import sys
 import threading
@@ -32,70 +30,33 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from runtime.platform.io import atomic_write_json
+from runtime.platform.plugins._plugin_hub_helpers import (
+    _ACTIVATION_STARTUP,
+    _manifest_activation_mode,
+    build_plugin_manifest_and_context,
+)
+from runtime.platform.plugins._plugin_hub_lifecycle_mixin import (
+    _EXTERNAL_STATE_SCHEMA as _EXTERNAL_STATE_SCHEMA,
+)
+from runtime.platform.plugins._plugin_hub_lifecycle_mixin import (
+    _PluginHubLifecycleMixin,
+)
+from runtime.platform.plugins._plugin_hub_surface_mixin import (
+    _PluginHubSurfaceMixin,
+)
 from runtime.platform.plugins.contribution_registry import ContributionRegistry
 from runtime.platform.plugins.plugin_base import ModuleContext, ModulePlugin
 from runtime.platform.plugins.reversibility import PluginEffectScope
 from runtime.platform.plugins.workbench_activation import WorkbenchActivationStore
-from runtime.safety.auth.websocket_auth import authenticate_websocket
-
-try:
-    from fastapi import Request as _FastAPIRequest  # noqa: F401 – route annotation
-    from fastapi import WebSocket as _FastAPIWebSocket  # noqa: F401 – route annotation
-    from starlette.websockets import (  # noqa: F401
-        WebSocketDisconnect as _FastAPIWebSocketDisconnect,
-    )
-except ImportError:
-    _FastAPIRequest = None  # type: ignore[assignment,misc]
-    _FastAPIWebSocket = None  # type: ignore[assignment,misc]
-    _FastAPIWebSocketDisconnect = None  # type: ignore[assignment,misc]
 
 _LOG = logging.getLogger("echo.platform.plugin_hub")
 
 # Default plugin directory
 _DEFAULT_PLUGIN_DIR = Path.home() / ".echo" / "plugins"
 _DEFAULT_BUNDLED_PLUGIN_DIR = Path(__file__).resolve().parent / "bundled"
-_EXTERNAL_STATE_SCHEMA = "echo.external_plugin_runtime_state.v1"
-_ACTIVATION_STARTUP = "startup"
-_ACTIVATION_ON_DEMAND = "on_demand"
 
 
-def _manifest_activation_mode(data: dict[str, Any]) -> str:
-    """Normalize when executable plugin code may enter the host process.
-
-    Existing manifests keep their startup behaviour. An invalid explicit
-    value fails closed to on-demand activation so a typo cannot cause an
-    optional plugin to be imported automatically during host startup.
-    """
-
-    raw = str(data.get("activation") or "").strip().lower().replace("-", "_")
-    if not raw:
-        return _ACTIVATION_STARTUP
-    if raw in {_ACTIVATION_STARTUP, _ACTIVATION_ON_DEMAND}:
-        return raw
-    return _ACTIVATION_ON_DEMAND
-
-
-def _normalize_manifest_identity(data: dict[str, Any]) -> dict[str, Any]:
-    """Return a public manifest using current Echo contribution names.
-
-    Early plugin builds used ``contributes.dsh``. Accept that key as an input
-    alias so installed plugins remain loadable, but never expose it through the
-    current PluginHub API. When both keys exist, the explicit current
-    ``echo`` declaration wins.
-    """
-
-    normalized = dict(data)
-    contributes = normalized.get("contributes")
-    if isinstance(contributes, dict) and "dsh" in contributes:
-        current = dict(contributes)
-        legacy = current.pop("dsh")
-        current.setdefault("echo", legacy)
-        normalized["contributes"] = current
-    return normalized
-
-
-class PluginHub:
+class PluginHub(_PluginHubLifecycleMixin, _PluginHubSurfaceMixin):
     """Singleton plugin hub — manages plugin discovery, loading, and lifecycle."""
 
     _instance: PluginHub | None = None
@@ -371,54 +332,14 @@ class PluginHub:
                 )
                 return None
 
-            # 4. Build context
+            # 4. Build manifest, validate consumed services, and assemble context
             instance = plugin_cls()
-
-            # Merge manifest config with class defaults
-            effective_config = dict(manifest_data.get("config", {}))
-
-            # Build PluginManifest from manifest_data
-            from runtime.platform.plugins.plugin_loader import PluginManifest
-
-            manifest = PluginManifest(
-                name=manifest_data.get("name", name),
-                version=manifest_data.get("version", instance.version),
-                description=manifest_data.get("description", instance.description),
-                author=manifest_data.get("author", instance.author),
-                config_schema=manifest_data.get("config_schema", {}),
-                subscribes=manifest_data.get("subscribes", []),
-                provides=manifest_data.get("provides", []),
-                contributes=manifest_data.get("contributes", {}),
-                permissions=manifest_data.get("permissions", []),
-                host_api=manifest_data.get("host_api"),
-                # Composition layer: a plugin may declare the services it
-                # consumes. ``consumes`` is the canonical new key; legacy
-                # ``requires`` is accepted for compatibility.
-                requires=manifest_data.get("consumes", manifest_data.get("requires", [])),
-            )
-
-            # Composition layer pre-check: a block whose consumes are not yet
-            # satisfiable is blocked (warn + skip), never fatal. Mirrors the
-            # "degrade, don't crash" contract of extensions.py.
-            if self._service_bus is not None:
-                from runtime.platform.process.block_manifest import BlockManifest
-
-                block_manifest = BlockManifest.from_plugin_manifest(manifest)
-                ok, missing = self._service_bus.can_bind(block_manifest)
-                if not ok:
-                    _LOG.warning(
-                        "Plugin %s blocked: missing services %s (declared consumes)",
-                        name,
-                        sorted(missing),
-                    )
-                    return None
-
-            effect_scope = PluginEffectScope(name)
-            ctx = ModuleContext(
-                plugin_name=name,
-                plugin_dir=str(plugin_dir),
-                manifest=manifest,
-                logger=_LOG.getChild(name),
+            built = build_plugin_manifest_and_context(
+                name,
+                plugin_dir,
+                manifest_data,
+                instance,
+                hub_logger=_LOG,
                 skill_registry=self._skill_registry,
                 channel_manager=self._channel_manager,
                 fastapi_app=self._fastapi_app,
@@ -429,12 +350,11 @@ class PluginHub:
                 hook_registry=self._hook_registry,
                 jobs_registry=self._jobs_registry,
                 contribution_registry=self._contribution_registry,
-                config=effective_config,
-                data_dir=str(self._activation_store.data_path(name))
-                if self._activation_store.is_factory(name)
-                else None,
-                effect_scope=effect_scope,
+                activation_store=self._activation_store,
             )
+            if built is None:
+                return None
+            manifest, ctx, block_manifest = built
 
             # 5. Call on_load (which triggers register_skills/channels/routes).
             # Snapshot routes first because a plugin may call include_router
@@ -444,7 +364,7 @@ class PluginHub:
                 instance.on_load(ctx)
                 # 5.5 Composition layer: bind the plugin's provided services
                 # so later consumers can resolve them through the ServiceBus.
-                if self._service_bus is not None:
+                if self._service_bus is not None and block_manifest is not None:
                     for service in block_manifest.provides:
                         self._service_bus.register(service, name, instance=instance)
 
@@ -461,7 +381,6 @@ class PluginHub:
             with self._lock_internal:
                 self._plugins[name] = instance
                 self._contexts[name] = ctx
-                self._effect_scopes[name] = effect_scope
                 self._plugin_routes[name] = self._routes_added_since(route_snapshot)
                 if self._plugin_routes[name]:
                     self._invalidate_openapi_schema()
@@ -771,660 +690,6 @@ class PluginHub:
             if self.stop(name):
                 stopped.append(name)
         return stopped
-
-    # ── Persistent install / enable lifecycle ─────────────────
-
-    def migrate_optional_plugins(self) -> list[str]:
-        """Apply the one-time upgrade rule for on-demand seeds before startup loads."""
-        return self._activation_store.migrate_optional_plugins()
-
-    def install_plugin(
-        self,
-        name: str,
-        *,
-        enabled: bool = True,
-        restore_data: bool = False,
-        recovery_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Activate a factory seed and, when enabled, load it immediately."""
-
-        with self._lock_internal:
-            self._require_factory_plugin(name)
-            previous = self._activation_store.state(name)
-            result = self._activation_store.install(
-                name,
-                enabled=enabled,
-                restore_data=restore_data,
-                recovery_id=recovery_id,
-            )
-            try:
-                if enabled:
-                    self._activate_runtime(name)
-            except Exception:
-                self.unload(name)
-                self._activation_store.restore_state(name, previous)
-                raise
-            return self._lifecycle_result(name, result)
-
-    def enable_plugin(self, name: str) -> dict[str, Any]:
-        """Persist enablement and make the plugin live without a restart."""
-
-        with self._lock_internal:
-            # A source checkout may contain a legacy factory activation entry
-            # for a workbench whose reviewed package is delivered remotely.
-            # Once that package is installed under the external plugin root,
-            # its manifest is authoritative and it must use the external
-            # lifecycle instead of the immutable factory lifecycle.
-            candidate = next((item for item in self.discover() if item["id"] == name), None)
-            if candidate is not None and not candidate.get("bundled"):
-                return self._enable_external_plugin(name)
-            if not self._activation_store.is_factory(name):
-                return self._enable_external_plugin(name)
-            self._require_factory_plugin(name)
-            previous = self._activation_store.state(name)
-            result = self._activation_store.enable(name)
-            try:
-                self._activate_runtime(name)
-            except Exception:
-                self.unload(name)
-                self._activation_store.restore_state(name, previous)
-                raise
-            return self._lifecycle_result(name, result)
-
-    def upgrade_plugin(self, name: str) -> dict[str, Any]:
-        """Refresh a factory implementation without changing enablement or data."""
-        with self._lock_internal:
-            self._require_factory_plugin(name)
-            previous = self._activation_store.state(name)
-            if not previous["installed"]:
-                raise ValueError(f"plugin is not installed: {name}")
-            self.unload(name)
-            try:
-                return self.install_plugin(name, enabled=previous["enabled"])
-            except Exception:
-                self._activation_store.restore_state(name, previous)
-                if previous["enabled"]:
-                    self._activate_runtime(name)
-                raise
-
-    def disable_plugin(self, name: str) -> dict[str, Any]:
-        """Stop/unload a plugin and persist its disabled state."""
-
-        with self._lock_internal:
-            # See ``enable_plugin``: an installed remote package wins over a
-            # stale bundled factory registration with the same runtime id.
-            candidate = next((item for item in self.discover() if item["id"] == name), None)
-            if candidate is not None and not candidate.get("bundled"):
-                return self._disable_external_plugin(name)
-            if not self._activation_store.is_factory(name):
-                return self._disable_external_plugin(name)
-            self._require_factory_plugin(name)
-            state = self._activation_store.state(name)
-            if not state["installed"]:
-                raise ValueError(f"workbench is not installed: {name}")
-            was_loaded = name in self._plugins
-            was_started = name in self._started
-            if was_loaded:
-                self.unload(name)
-            try:
-                result = self._activation_store.disable(name)
-            except Exception:
-                if was_loaded:
-                    self.load(name)
-                    if was_started:
-                        self.start(name)
-                raise
-            return self._lifecycle_result(name, result)
-
-    def _enable_external_plugin(self, name: str) -> dict[str, Any]:
-        candidate = next(
-            (item for item in self.discover() if item["id"] == name and not item["bundled"]),
-            None,
-        )
-        if candidate is None:
-            raise KeyError(f"external plugin is unavailable: {name}")
-        previous = self._external_activation(name)
-        self._write_external_enabled(name, True)
-        try:
-            self._activate_runtime(name)
-        except Exception:
-            self.unload(name)
-            self._write_external_enabled(name, bool(previous["enabled"]))
-            raise
-        return self._external_lifecycle_result(name)
-
-    def _disable_external_plugin(self, name: str) -> dict[str, Any]:
-        candidate = next(
-            (item for item in self.discover() if item["id"] == name and not item["bundled"]),
-            None,
-        )
-        if candidate is None:
-            raise KeyError(f"external plugin is unavailable: {name}")
-        previous = self._external_activation(name)
-        was_loaded = name in self._plugins
-        was_started = name in self._started
-        if was_loaded:
-            self.unload(name)
-        try:
-            self._write_external_enabled(name, False)
-        except Exception:
-            self._write_external_enabled(name, bool(previous["enabled"]))
-            if was_loaded:
-                self.load(name)
-                if was_started:
-                    self.start(name)
-            raise
-        return self._external_lifecycle_result(name)
-
-    def _external_lifecycle_result(self, name: str) -> dict[str, Any]:
-        state = self._external_activation(name)
-        return {
-            "ok": True,
-            "plugin_id": name,
-            "installed": True,
-            "enabled": bool(state["enabled"]),
-            "loaded": name in self._plugins,
-            "started": name in self._started,
-            "source": "external",
-            "activation_path": str(self._external_state_path),
-            "recoveries": [],
-            "restart_required": False,
-        }
-
-    def _external_activation(self, name: str) -> dict[str, Any]:
-        enabled = True
-        error = None
-        if self._external_state_path.exists():
-            try:
-                payload = json.loads(self._external_state_path.read_text(encoding="utf-8"))
-                if (
-                    not isinstance(payload, dict)
-                    or payload.get("schema") != _EXTERNAL_STATE_SCHEMA
-                    or not isinstance(payload.get("plugins"), dict)
-                ):
-                    raise ValueError("unsupported state schema")
-                row = payload["plugins"].get(name)
-                if isinstance(row, dict) and "enabled" in row:
-                    enabled = row.get("enabled") is True
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-                enabled = False
-                error = "invalid_external_runtime_state"
-        return {
-            "installed": True,
-            "enabled": enabled,
-            "source": "external",
-            "activation_path": str(self._external_state_path),
-            "data_path": None,
-            "recoveries": [],
-            "error": error,
-        }
-
-    def _write_external_enabled(self, name: str, enabled: bool) -> None:
-        payload: dict[str, Any] = {"schema": _EXTERNAL_STATE_SCHEMA, "plugins": {}}
-        if self._external_state_path.exists():
-            try:
-                current = json.loads(self._external_state_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
-            if (
-                isinstance(current, dict)
-                and current.get("schema") == _EXTERNAL_STATE_SCHEMA
-                and isinstance(current.get("plugins"), dict)
-            ):
-                payload = current
-        payload["plugins"][name] = {"enabled": bool(enabled)}
-        self._external_state_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(self._external_state_path, payload, sort_keys=True)
-
-    def uninstall_plugin(
-        self,
-        name: str,
-        *,
-        data_policy: str = "keep",
-        confirm_data_move: bool = False,
-    ) -> dict[str, Any]:
-        """Deactivate a factory seed; keep works unless trash is explicit."""
-
-        with self._lock_internal:
-            self._require_factory_plugin(name)
-            state = self._activation_store.state(name)
-            if not state["installed"]:
-                raise ValueError(f"workbench is not installed: {name}")
-            was_loaded = name in self._plugins
-            was_started = name in self._started
-            if was_loaded:
-                self.unload(name)
-            try:
-                result = self._activation_store.uninstall(
-                    name,
-                    data_policy=data_policy,
-                    confirm_data_move=confirm_data_move,
-                )
-            except Exception:
-                if was_loaded:
-                    self.load(name)
-                    if was_started:
-                        self.start(name)
-                raise
-            return self._lifecycle_result(name, result)
-
-    def _activate_runtime(self, name: str) -> None:
-        self.activate_plugin(name)
-
-    def _require_factory_plugin(self, name: str) -> None:
-        if not self._activation_store.is_factory(name):
-            raise KeyError(f"plugin does not support persistent lifecycle: {name}")
-        candidate = next((item for item in self.discover() if item["id"] == name), None)
-        if candidate is None or not candidate.get("bundled"):
-            raise KeyError(f"factory plugin is unavailable: {name}")
-
-    def _lifecycle_result(self, name: str, result: dict[str, Any]) -> dict[str, Any]:
-        state = self._activation_store.state(name)
-        return {
-            **result,
-            "ok": True,
-            "plugin_id": name,
-            "installed": state["installed"],
-            "enabled": state["enabled"],
-            "loaded": name in self._plugins,
-            "started": name in self._started,
-            "source": "factory",
-            "activation_path": state["activation_path"],
-            "recoveries": state["recoveries"],
-            "restart_required": False,
-        }
-
-    # ── Config management ──────────────────────────────────────
-
-    def get_plugin_config(self, name: str) -> dict[str, Any]:
-        """Return the current config for a loaded plugin."""
-        ctx = self._contexts.get(name)
-        if ctx is None:
-            return {}
-        return dict(ctx.config)
-
-    def update_plugin_config(self, name: str, config: dict[str, Any]) -> bool:
-        """Update plugin config and persist to plugin.yaml."""
-        ctx = self._contexts.get(name)
-        if ctx is None:
-            return False
-        if self._bundled_dir is not None and Path(ctx.plugin_dir).is_relative_to(self._bundled_dir):
-            _LOG.warning("Bundled plugin config is read-only: %s", name)
-            return False
-        ctx.config.update(config)
-
-        # Persist to plugin.yaml
-        plugin_dir = Path(ctx.plugin_dir)
-        manifest_path = plugin_dir / "plugin.yaml"
-        if manifest_path.exists():
-            try:
-                import yaml
-
-                raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    raw["config"] = ctx.config
-                    manifest_path.write_text(
-                        yaml.dump(raw, default_flow_style=False, allow_unicode=True),
-                        encoding="utf-8",
-                    )
-            except Exception as exc:
-                _LOG.warning("Failed to persist config for %s: %s", name, exc)
-
-        _LOG.info("Config updated for plugin %s", name)
-        return True
-
-    # ── Query ──────────────────────────────────────────────────
-
-    def get_plugin(self, name: str) -> ModulePlugin | None:
-        return self._plugins.get(name)
-
-    def is_started(self, name: str) -> bool:
-        return name in self._started
-
-    @property
-    def contribution_registry(self) -> ContributionRegistry:
-        return self._contribution_registry
-
-    def list_plugins(self) -> list[dict[str, Any]]:
-        """Return discovered plugins, including unloaded lifecycle state."""
-        result: list[dict[str, Any]] = []
-        for discovered in self.discover():
-            pname = discovered["id"]
-            instance = self._plugins.get(pname)
-            ctx = self._contexts.get(pname)
-            caps = []
-            if instance is not None:
-                for c in instance.capabilities:
-                    caps.append({"type": c.type, "name": c.name, "description": c.description})
-            if not discovered["installed"]:
-                lifecycle_state = "uninstalled"
-                unified_lifecycle_state = "available"
-            elif not discovered["enabled"]:
-                lifecycle_state = "disabled"
-                unified_lifecycle_state = "disabled"
-            elif instance is None:
-                lifecycle_state = "installed"
-                unified_lifecycle_state = "installed"
-            else:
-                lifecycle_state = "active"
-                unified_lifecycle_state = "enabled"
-            if discovered.get("activation_error"):
-                unified_lifecycle_state = "broken"
-            manifest_data = self._read_manifest_file(Path(discovered["dir"])) or {}
-            result.append(
-                {
-                    **discovered,
-                    "id": pname,
-                    "name": (
-                        (getattr(instance, "display_name", "") if instance else "")
-                        or discovered["name"]
-                    ),
-                    "display_name": (
-                        (getattr(instance, "display_name", "") if instance else "")
-                        or discovered["display_name"]
-                    ),
-                    "version": (
-                        getattr(instance, "version", discovered["version"])
-                        if instance
-                        else discovered["version"]
-                    ),
-                    "description": (
-                        getattr(instance, "description", discovered["description"])
-                        if instance
-                        else discovered["description"]
-                    ),
-                    "author": (
-                        getattr(instance, "author", discovered["author"])
-                        if instance
-                        else discovered["author"]
-                    ),
-                    "capabilities": caps,
-                    "config_schema": (
-                        ctx.manifest.config_schema
-                        if ctx
-                        else manifest_data.get("config_schema", {})
-                    ),
-                    "config_ui": instance.config_ui_component if instance else None,
-                    "loaded": instance is not None,
-                    "started": pname in self._started,
-                    "error": discovered.get("activation_error"),
-                    "dir": ctx.plugin_dir if ctx else discovered["dir"],
-                    "dependencies": getattr(instance, "dependencies", []) if instance else [],
-                    "state": lifecycle_state,
-                    "lifecycle_state": unified_lifecycle_state,
-                    "contributes": (
-                        ctx.manifest.contributes if ctx else manifest_data.get("contributes", {})
-                    ),
-                    "permissions": (
-                        ctx.manifest.permissions if ctx else manifest_data.get("permissions", [])
-                    ),
-                    "host_api": (ctx.manifest.host_api if ctx else manifest_data.get("host_api")),
-                    "runtime_contributions": [
-                        row.to_public() for row in self._contribution_registry.list(owner=pname)
-                    ],
-                }
-            )
-        return result
-
-    def get_plugin_detail(self, name: str) -> dict[str, Any] | None:
-        return next((item for item in self.list_plugins() if item["id"] == name), None)
-
-    # ── Internal helpers ───────────────────────────────────────
-
-    def _route_snapshot(self) -> tuple[Any, ...]:
-        if self._fastapi_app is None:
-            return ()
-        router = getattr(self._fastapi_app, "router", None)
-        routes = getattr(router, "routes", None)
-        return tuple(routes or ())
-
-    def _routes_added_since(self, snapshot: tuple[Any, ...]) -> list[Any]:
-        if self._fastapi_app is None:
-            return []
-        before = {id(route) for route in snapshot}
-        return [route for route in self._route_snapshot() if id(route) not in before]
-
-    def _remove_route_objects(self, routes: list[Any]) -> None:
-        if self._fastapi_app is None or not routes:
-            return
-        router = getattr(self._fastapi_app, "router", None)
-        current = getattr(router, "routes", None)
-        if current is None:
-            return
-        remove_ids = {id(route) for route in routes}
-        current[:] = [route for route in current if id(route) not in remove_ids]
-        self._invalidate_openapi_schema()
-
-    def _invalidate_openapi_schema(self) -> None:
-        if self._fastapi_app is not None and hasattr(self._fastapi_app, "openapi_schema"):
-            self._fastapi_app.openapi_schema = None
-
-    def _remove_plugin_routes(self, name: str) -> None:
-        self._remove_route_objects(self._plugin_routes.pop(name, []))
-
-    def _rollback_failed_load(
-        self,
-        name: str,
-        instance: ModulePlugin,
-        ctx: ModuleContext,
-        route_snapshot: tuple[Any, ...],
-    ) -> None:
-        if self._service_bus is not None:
-            with suppress(Exception):
-                self._service_bus.unbind(name)
-        with suppress(Exception):
-            instance.on_unload(ctx)
-        with suppress(Exception):
-            ctx.cleanup_registrations()
-        effect_scope = self._effect_scopes.pop(name, None) or getattr(ctx, "effect_scope", None)
-        if effect_scope is not None:
-            with suppress(Exception):
-                effect_scope.dispose_all()
-        self._remove_route_objects(self._routes_added_since(route_snapshot))
-        self._routers.pop(name, None)
-        self._plugin_routes.pop(name, None)
-        self._contexts.pop(name, None)
-        self._plugins.pop(name, None)
-        self._started.discard(name)
-        self._evict_external_module(name)
-
-    def _plugin_roots(self) -> list[tuple[Path, bool]]:
-        roots: list[tuple[Path, bool]] = []
-        roots.append((self._dir / "workbench", False))
-        roots.append((self._dir, False))
-        if self._bundled_dir is not None:
-            roots.append((self._bundled_dir, True))
-        return roots
-
-    def _evict_external_module(self, name: str) -> None:
-        """Forget one external plugin generation and all its submodules."""
-
-        if name not in self._external_module_names and name not in sys.modules:
-            return
-        prefix = f"{name}."
-        for module_name in [
-            module_name
-            for module_name in sys.modules
-            if module_name == name or module_name.startswith(prefix)
-        ]:
-            sys.modules.pop(module_name, None)
-        self._external_module_names.discard(name)
-        importlib.invalidate_caches()
-
-    def _resolve_plugin_dir(self, name: str) -> Path | None:
-        for item in self.discover():
-            if item["id"] == name:
-                return Path(item["dir"])
-        return None
-
-    def _read_manifest_file(self, plugin_dir: Path) -> dict[str, Any] | None:
-        """Read plugin.yaml or plugin.json from the plugin directory."""
-        for filename in ("plugin.yaml", "plugin.json"):
-            path = plugin_dir / filename
-            if path.exists():
-                try:
-                    raw = path.read_text(encoding="utf-8")
-                    if filename.endswith(".yaml"):
-                        import yaml
-
-                        data = yaml.safe_load(raw)
-                    else:
-                        data = json.loads(raw)
-                    if isinstance(data, dict):
-                        return _normalize_manifest_identity(data)
-                except Exception as exc:
-                    _LOG.debug("Failed to parse %s: %s", path, exc)
-        return None
-
-    def _find_plugin_class(self, mod: Any) -> type[ModulePlugin] | None:
-        """Find a ModulePlugin subclass in the imported module."""
-        for attr_name in dir(mod):
-            if attr_name.startswith("_"):
-                continue
-            attr = getattr(mod, attr_name)
-            if (
-                isinstance(attr, type)
-                and issubclass(attr, ModulePlugin)
-                and attr is not ModulePlugin
-            ):
-                return attr
-        return None
-
-    def _mount_webhooks(
-        self,
-        name: str,
-        manifest_data: dict[str, Any],
-        plugin_dir: Path,
-    ) -> None:
-        """Automatically mount routes declared in the manifest.
-
-        ``webhooks`` items mount HTTP routes (path/method/handler); each
-        handler receives ``(body: bytes, headers: dict)`` and may return a
-        sync value or a coroutine. ``websockets`` items mount WebSocket
-        routes (path/handler) for realtime streams — voice, co-editing,
-        shared terminals. The websocket handler is a plugin coroutine
-        receiving the ``WebSocket``; it owns accept/close (the hub closes
-        with 4404 when the handler is missing, 1011 on handler error).
-        """
-        if self._fastapi_app is None:
-            return
-
-        webhooks = manifest_data.get("webhooks", [])
-        websockets = manifest_data.get("websockets", [])
-        if not webhooks and not websockets:
-            return
-
-        try:
-            from fastapi import APIRouter
-
-            route_prefix = f"/api/plugins/webhooks/{name}"
-            router = APIRouter(prefix=route_prefix, tags=[f"webhook:{name}"])
-
-            for wh in webhooks or []:
-                path = wh.get("path", "/")
-                method = wh.get("method", "POST").lower()
-                handler_name = wh.get("handler", "handle_webhook")
-
-                # Use a factory function with default args to capture loop variables
-                def _build_webhook_handler(
-                    _name: str = name,
-                    _handler_name: str = handler_name,
-                ):
-                    async def _handler(request: _FastAPIRequest):  # type: ignore[valid-type]
-                        body = await request.body()
-                        headers = dict(request.headers)
-                        instance = self._plugins.get(_name)
-                        if instance and hasattr(instance, _handler_name):
-                            try:
-                                result = getattr(instance, _handler_name)(body, headers)
-                                if inspect.iscoroutine(result):
-                                    result = await result
-                                return result
-                            except Exception as exc:
-                                _LOG.error(
-                                    "Webhook handler %s/%s failed: %s",
-                                    _name,
-                                    _handler_name,
-                                    exc,
-                                )
-                                return {"error": str(exc)}
-                        return {"error": f"handler {_handler_name} not found"}
-
-                    return _handler
-
-                handler = _build_webhook_handler()
-
-                router.add_api_route(path, handler, methods=[method.upper()])
-
-                _LOG.info(
-                    "Mounted webhook: %s%s [%s] -> %s.%s",
-                    route_prefix,
-                    path,
-                    method.upper(),
-                    name,
-                    handler_name,
-                )
-
-            # WebSocket routes: realtime streams (voice / co-editing / …).
-            # Manifest shape: ``websockets: [{path: "/ws/voice", handler: "…"}]``.
-            for ws_item in websockets or []:
-                path = str(ws_item.get("path", "/"))
-                handler_name = ws_item.get("handler", "handle_websocket")
-
-                def _build_ws_handler(
-                    _name: str = name,
-                    _handler_name: str = handler_name,
-                ):
-                    async def _handler(websocket: _FastAPIWebSocket):  # type: ignore[valid-type]
-                        # Host session + Origin, as for the plugin's HTTP
-                        # webhooks; refused with 1008 before the plugin runs.
-                        # The handler accepts with state.echo_ws_auth.subprotocol.
-                        auth = await authenticate_websocket(websocket)
-                        if auth is None:
-                            return
-                        websocket.state.echo_ws_auth = auth
-                        instance = self._plugins.get(_name)
-                        if instance is None or not hasattr(instance, _handler_name):
-                            await websocket.close(code=4404)
-                            return
-                        try:
-                            result = getattr(instance, _handler_name)(websocket)
-                            if inspect.iscoroutine(result):
-                                await result
-                        except _FastAPIWebSocketDisconnect:
-                            # Client disconnected — normal WebSocket teardown,
-                            # not a handler failure. Propagate so the ASGI
-                            # framework finalizes the connection cleanly.
-                            raise
-                        except Exception as exc:  # noqa: BLE001 — surface, never crash
-                            _LOG.error(
-                                "WebSocket handler %s/%s failed: %s",
-                                _name,
-                                _handler_name,
-                                exc,
-                            )
-                            with suppress(Exception):  # noqa: BLE001 – best-effort close
-                                await websocket.close(code=1011)
-
-                    return _handler
-
-                router.add_websocket_route(path, _build_ws_handler())
-                _LOG.info(
-                    "Mounted websocket: %s%s -> %s.%s",
-                    route_prefix,
-                    path,
-                    name,
-                    handler_name,
-                )
-
-            self._fastapi_app.include_router(router)
-            self._routers[name] = router
-
-        except ImportError:
-            _LOG.debug("FastAPI not available, skipping webhook mounting")
-        except Exception as exc:
-            _LOG.warning("Failed to mount webhooks for %s: %s", name, exc)
-            raise
 
 
 def get_plugin_hub() -> PluginHub:

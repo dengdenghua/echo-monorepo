@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import re
 import uuid
 
 # The bridge's logger: identity lookups moved here from ``bridge.py``.
@@ -243,11 +244,88 @@ def _resolve_cheap_subagent_model() -> str | None:
     return None
 
 
+_VIRTUAL_ACRONYMS: frozenset[str] = frozenset(
+    {
+        "API",
+        "AST",
+        "CD",
+        "CI",
+        "CLI",
+        "CSS",
+        "DB",
+        "DOM",
+        "E2E",
+        "HTML",
+        "HTTP",
+        "JS",
+        "JSON",
+        "LLM",
+        "MCP",
+        "OKR",
+        "PR",
+        "PRD",
+        "PY",
+        "QA",
+        "SDK",
+        "SQL",
+        "SSE",
+        "TS",
+        "UI",
+        "UX",
+        "WS",
+    }
+)
+
+
+def _format_ascii_role_tokens(raw: str) -> str:
+    tokens = [part for part in re.split(r"[-_\s]+", raw.strip()) if part]
+    if not tokens:
+        return ""
+    formatted: list[str] = []
+    for token in tokens:
+        upper = token.upper()
+        if upper in _VIRTUAL_ACRONYMS:
+            formatted.append(upper)
+        elif token.isdigit():
+            formatted.append(token)
+        else:
+            formatted.append(token[0].upper() + token[1:])
+    return " ".join(formatted)[:48].strip()
+
+
+def _format_virtual_subagent_name(
+    requested_id: str,
+    role_label: str,
+    role_display_name: str,
+) -> str:
+    """Return a deterministic, task-aligned label for an ephemeral virtual subagent."""
+    raw = str(requested_id or "").strip()
+    role_clean = str(role_label or "").strip().lower()
+    display_clean = str(role_display_name or "").strip()
+    if raw and raw.lower() != role_clean:
+        if role_clean and display_clean:
+            numbered = re.fullmatch(
+                rf"{re.escape(role_clean)}[-_\s]+(\d+)", raw, re.IGNORECASE
+            )
+            if numbered:
+                return f"{display_clean} {numbered.group(1)}"[:48].strip()
+        if not raw.isascii() or " " in raw:
+            return raw[:48].strip()
+        formatted = _format_ascii_role_tokens(raw)
+        if formatted:
+            return formatted
+    if display_clean:
+        return display_clean[:48].strip()
+    return _format_ascii_role_tokens(role_clean) or "Virtual Agent"
+
+
 def _resolve_display_identity(
     _role_label: str,
     _requested_agent_id: str,
+    *,
+    virtual_subagent: bool = False,
 ) -> tuple[str, str, str, str, str, str]:
-    """Codename, avatar and catalog / installed-HUB identity for a sub-agent tile.
+    """Codename, avatar and catalog / virtual / installed-HUB identity for a sub-agent tile.
 
     Returns ``(codename, avatar, role_display_name, role_description,
     market_avatar_url, identity_source)``.
@@ -269,10 +347,26 @@ def _resolve_display_identity(
             _role_display_name, _role_description = _role_display
     except Exception:  # noqa: BLE001 — identity enrichment is best-effort
         pass
-    # Installed HUB identity supplies the visible name and avatar. Unknown
-    # names must never create a new market installation as a dispatch side effect.
     _market_avatar_url = ""
     _identity_source = ""
+    if virtual_subagent:
+        _codename = _format_virtual_subagent_name(
+            _requested_agent_id,
+            _role_label,
+            _role_display_name,
+        )
+        _role_display_name = _codename
+        _identity_source = "virtual-subagent"
+        return (
+            _codename,
+            _avatar,
+            _role_display_name,
+            _role_description,
+            _market_avatar_url,
+            _identity_source,
+        )
+    # Installed HUB identity supplies the visible name and avatar. Unknown
+    # names must never create a new market installation as a dispatch side effect.
     try:
         from runtime.execution.subagents.market_bridge import resolve_market_identity
 

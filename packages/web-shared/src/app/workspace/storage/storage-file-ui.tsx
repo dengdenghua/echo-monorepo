@@ -1,12 +1,15 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ExternalLinkIcon,
   EyeIcon,
   FileSearchIcon,
   FolderOpenIcon,
   MessageSquarePlusIcon,
+  PanelLeftIcon,
   RefreshCwIcon,
   SearchIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -14,7 +17,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/core/i18n/hooks";
+import { desktopDockCopy } from "@/core/i18n/locales/desktop-dock";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import type { NASFileAsset, NASManifest } from "@/core/storage/api";
+import { workspaceFileTabRoute } from "@/core/workspace/desktop-tabs";
 import { cn } from "@/lib/utils";
 
 import { toneClass, useNASAsset, type FileItem } from "./storage-helpers";
@@ -34,8 +40,9 @@ export function ToolbarSearch({
   isSearching: boolean;
   manifest: NASManifest | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.storage;
+  const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   return (
     <div className="flex min-w-0 max-w-full flex-1 items-center gap-1 rounded-md border border-border bg-card px-2 shadow-[var(--shadow-xs)] sm:min-w-[300px]">
       <div className="flex min-w-0 flex-1 items-center">
@@ -53,6 +60,18 @@ export function ToolbarSearch({
           className="h-8 min-w-36 border-0 bg-transparent px-1 text-sm shadow-none focus-visible:ring-0"
         />
       </div>
+      {query ? (
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label={wsCopy.clearSearch}
+          className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+          onClick={() => setQuery("")}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="sm"
@@ -91,9 +110,13 @@ export function FileCard({
         <Icon className="size-5" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">{item.name}</div>
+        <div title={item.name} className="truncate text-sm font-medium">
+          {item.name}
+        </div>
         <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <span className="truncate">{item.path}</span>
+          <span title={item.path} className="truncate">
+            {item.path}
+          </span>
           <span className="shrink-0">·</span>
           <span className="shrink-0">{item.updated}</span>
         </div>
@@ -126,9 +149,14 @@ export function FileManagerRow({
         >
           <Icon className="size-4" />
         </span>
-        <span className="truncate text-sm font-medium">{item.name}</span>
+        <span title={item.name} className="truncate text-sm font-medium">
+          {item.name}
+        </span>
       </span>
-      <span className="hidden truncate text-xs text-muted-foreground lg:block">
+      <span
+        title={item.path}
+        className="hidden truncate text-xs text-muted-foreground lg:block"
+      >
         {item.path}
       </span>
       <span className="truncate text-xs text-muted-foreground">
@@ -188,8 +216,10 @@ export function QuickFileActions({
   item?: Pick<FileItem, "name" | "path">;
   onPreview?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.storage;
+  const dockCopy = desktopDockCopy(locale);
+  const navigate = useNavigate();
   const openPath = async (path: string) => {
     if (window.echo?.desktop) {
       const result = await window.echo.desktop.openItem(path);
@@ -198,9 +228,19 @@ export function QuickFileActions({
     }
     throw new Error("请在 ECHO AI 桌面端打开本机文件");
   };
+  const revealPath = async (path: string) => {
+    if (window.echo?.desktop) {
+      const reveal =
+        window.echo.desktop.revealItem ?? window.echo.desktop.openItem;
+      const result = await reveal(path);
+      if (!result.ok) throw new Error(result.error || "无法定位文件");
+      return;
+    }
+    throw new Error("请在 ECHO AI 桌面端定位本机文件");
+  };
   const quoteInTask = () => {
     if (!item) return;
-    window.location.hash = "/workspace/realtime/echo-assistant?agent=echo";
+    void navigate("/workspace/realtime/echo-assistant?agent=echo");
     window.setTimeout(() => {
       window.dispatchEvent(
         new CustomEvent("echo:open-file", {
@@ -216,6 +256,16 @@ export function QuickFileActions({
       action: () => (onPreview ? onPreview() : item && openPath(item.path)),
     },
     {
+      label: dockCopy.openInDockTab,
+      icon: PanelLeftIcon,
+      action: () => {
+        if (!item) return;
+        void navigate(
+          workspaceFileTabRoute({ path: item.path, title: item.name }),
+        );
+      },
+    },
+    {
       label: copy.preview.actionQuote,
       icon: MessageSquarePlusIcon,
       action: quoteInTask,
@@ -223,8 +273,7 @@ export function QuickFileActions({
     {
       label: copy.preview.actionLocate,
       icon: ExternalLinkIcon,
-      action: () =>
-        item && openPath(item.path.replace(/[\\/][^\\/]+$/, "") || item.path),
+      action: () => item && revealPath(item.path),
     },
   ];
   return (
@@ -306,9 +355,14 @@ function PreviewPanel({
   subtitle: string;
   item: FileItem;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.storage;
+  const dockCopy = desktopDockCopy(locale);
+  const navigate = useNavigate();
   const Icon = item.icon;
+  const openInDock = () => {
+    void navigate(workspaceFileTabRoute({ path: item.path, title: item.name }));
+  };
   const quoteInTask = () => {
     window.location.hash = "/workspace/realtime/echo-assistant?agent=echo";
     window.setTimeout(() => {
@@ -380,6 +434,14 @@ function PreviewPanel({
       </div>
 
       <div className="mt-3 grid gap-2">
+        <Button
+          variant="secondary"
+          className="justify-start rounded-lg bg-card shadow-[var(--shadow-xs)]"
+          onClick={openInDock}
+        >
+          <PanelLeftIcon className="size-4" />
+          {dockCopy.openInDockTab}
+        </Button>
         <Button
           variant="secondary"
           className="justify-start rounded-lg bg-card shadow-[var(--shadow-xs)]"

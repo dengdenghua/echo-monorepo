@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
@@ -14,6 +15,7 @@ from runtime.safety.approval.cancellation import (
     OperationCancelled,
     current_cancellation_token,
 )
+from runtime.safety.auth.url_guard import check_url
 
 from .types import MCPServerConfig
 
@@ -108,7 +110,10 @@ class MCPClient(ABC):
         self.close()
 
 
-def _connector_injection_for_server(server_name: str) -> dict[str, dict[str, str]]:
+def _connector_injection_for_server(
+    server_name: str,
+    tenant_id: str | None = None,
+) -> dict[str, dict[str, str]]:
     """Resolve connector auth injection (认证编排层) for an MCP server name.
 
     Only connectors that are installed + enabled + connected contribute
@@ -121,17 +126,51 @@ def _connector_injection_for_server(server_name: str) -> dict[str, dict[str, str
             mcp_injection_for_server,
         )
 
+        clean_tenant = str(tenant_id).strip() if tenant_id else ""
+        if clean_tenant:
+            from runtime.platform.capabilities.tenant_context import (
+                current_capability_scope,
+                use_capability_scope,
+            )
+            from runtime.safety.auth.scope import TenantScope
+
+            active = current_capability_scope()
+            if active is None or active.tenant_id != clean_tenant:
+                with use_capability_scope(
+                    TenantScope(tenant_id=clean_tenant, actor_id="system")
+                ):
+                    return mcp_injection_for_server(server_name)
         return mcp_injection_for_server(server_name)
     except Exception:  # noqa: BLE001 - orchestration layer must not block MCP
         return {"headers": {}, "env": {}}
 
 
-def _connector_headers_for(server_name: str) -> dict[str, str]:
-    return _connector_injection_for_server(server_name).get("headers", {})
+def _connector_headers_for(server_name: str, tenant_id: str | None = None) -> dict[str, str]:
+    return _connector_injection_for_server(server_name, tenant_id=tenant_id).get("headers", {})
 
 
-def _connector_env_for(server_name: str) -> dict[str, str]:
-    return _connector_injection_for_server(server_name).get("env", {})
+def _connector_env_for(server_name: str, tenant_id: str | None = None) -> dict[str, str]:
+    return _connector_injection_for_server(server_name, tenant_id=tenant_id).get("env", {})
+
+
+def _call_with_tenant_scope(
+    tenant_id: str | None,
+    fn: Any,
+    server_name: str,
+) -> dict[str, str]:
+    clean_tenant = str(tenant_id).strip() if tenant_id else ""
+    if clean_tenant:
+        from runtime.platform.capabilities.tenant_context import (
+            current_capability_scope,
+            use_capability_scope,
+        )
+        from runtime.safety.auth.scope import TenantScope
+
+        active = current_capability_scope()
+        if active is None or active.tenant_id != clean_tenant:
+            with use_capability_scope(TenantScope(tenant_id=clean_tenant, actor_id="system")):
+                return fn(server_name)
+    return fn(server_name)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -263,7 +302,9 @@ class StdioMCPClient(MCPClient):
     def _stdio_env(self) -> dict[str, str] | None:
         """config env + connector env(认证编排层,仅已安装+启用+连接)。"""
         env = dict(self.config.env) if self.config.env else {}
-        for key, value in _connector_env_for(self.config.name).items():
+        for key, value in _call_with_tenant_scope(
+            self.config.tenant_id, _connector_env_for, self.config.name
+        ).items():
             env.setdefault(key, value)
         return env or None
 
@@ -401,7 +442,9 @@ class HttpMCPClient(MCPClient):
         # are installed + enabled + connected contribute headers. A header
         # the user pasted into the server config always wins (manual beats
         # connector auth, which beats the generic OAuth fallback below).
-        for key, value in _connector_headers_for(self.config.name).items():
+        for key, value in _call_with_tenant_scope(
+            self.config.tenant_id, _connector_headers_for, self.config.name
+        ).items():
             header_values.setdefault(key, value)
         # OAuth-authorized servers (see mcp_router.py's /api/mcp/oauth/*
         # endpoints) get their bearer token injected here rather than
@@ -415,6 +458,15 @@ class HttpMCPClient(MCPClient):
             token = bearer_for_server(self.config.name, self.config.tenant_id)
             if token:
                 header_values["Authorization"] = f"Bearer {token}"
+        url = str(self.config.url or "")
+        allow_private = os.environ.get("ECHO_MCP_ALLOW_PRIVATE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        verdict = check_url(url, allow_private=allow_private, resolve_dns=True)
+        if not verdict.allow:
+            raise MCPClientError(f"MCP URL blocked by SSRF guard: {verdict.reason}")
         headers: dict[str, str] | None = header_values or None
         timeout = max(1.0, self.config.timeout_ms / 1000.0)
         if self.config.transport == "sse":
@@ -447,7 +499,11 @@ class HttpMCPClient(MCPClient):
         try:
             import httpx2
 
-            client = httpx2.AsyncClient(headers=headers, timeout=timeout)
+            client = httpx2.AsyncClient(
+                headers=headers,
+                timeout=timeout,
+                follow_redirects=False,
+            )
         except ImportError:  # pragma: no cover — httpx2 missing, degrade to default
             client = None
         if client is None:

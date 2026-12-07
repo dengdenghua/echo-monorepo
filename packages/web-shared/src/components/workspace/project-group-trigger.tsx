@@ -7,7 +7,11 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { ProjectIcon } from "@/core/projects/project-icons";
-import { isGeneratedWorkspaceProject } from "@/core/threads/sidebar";
+import {
+  isGeneratedWorkspaceProject,
+  type ThreadRunStatus,
+} from "@/core/threads/sidebar";
+import { ThreadRunStatusLight } from "@/components/workspace/thread-run-status-light";
 import { cn } from "@/lib/utils";
 
 /** The icon picked at creation; otherwise the folder-vs-milestone kind. */
@@ -44,6 +48,8 @@ export function ProjectGroupTrigger({
   hasBoundFolder,
   boundWorkspacePath,
   icon,
+  runStatus,
+  activeCount = 0,
 }: {
   project: string;
   threadCount: number;
@@ -52,6 +58,8 @@ export function ProjectGroupTrigger({
   boundWorkspacePath?: string;
   /** Project OS icon id picked when the project was created. */
   icon?: string | null;
+  runStatus?: ThreadRunStatus;
+  activeCount?: number;
 }) {
   const generatedWorkspace = isGeneratedWorkspaceProject(
     project,
@@ -71,17 +79,23 @@ export function ProjectGroupTrigger({
         >
           <ProjectGroupIcon hasBoundFolder={hasBoundFolder} icon={icon} />
           <span className="min-w-0 truncate">{displayName}</span>
+          {runStatus ? (
+            <ThreadRunStatusLight status={runStatus} className="shrink-0" />
+          ) : null}
           {/* Zero-count badges are noise: hide them instead of dimming to a
               sub-AA contrast. Full muted-foreground keeps non-zero counts
               legible in both themes (5.1:1 light / 7.0:1 dark). */}
           {threadCount > 0 ? (
             <span
               className={cn(
-                "ml-auto shrink-0 text-xs text-muted-foreground transition-opacity",
+                "ml-auto shrink-0 text-xs tabular-nums transition-opacity",
+                activeCount > 0
+                  ? "font-medium text-success"
+                  : "text-muted-foreground",
                 deletable && "group-hover/project:opacity-0",
               )}
             >
-              {threadCount}
+              {activeCount > 0 ? `${activeCount}/${threadCount}` : threadCount}
             </span>
           ) : null}
         </CollapsibleTrigger>

@@ -12,6 +12,10 @@ const EXTS = [
   ".json",
 ];
 
+function toPosixPath(filePath) {
+  return filePath.replace(/\\/g, "/");
+}
+
 function resolveExistingFile(basePath) {
   const candidates = [basePath];
   for (const ext of EXTS) {
@@ -23,7 +27,7 @@ function resolveExistingFile(basePath) {
   for (const candidate of candidates) {
     try {
       if (fs.statSync(candidate).isFile()) {
-        return candidate;
+        return toPosixPath(candidate);
       }
     } catch {
       // Try next extension candidate.
@@ -47,8 +51,10 @@ export function createLayeredAliasPlugin({
   const normalizedSharedSrc = path.resolve(sharedSrcDir);
   const resolvedMermaidRealPath =
     mermaidRealPath && fs.existsSync(mermaidRealPath)
-      ? fs.realpathSync(mermaidRealPath)
-      : mermaidRealPath;
+      ? toPosixPath(fs.realpathSync(mermaidRealPath))
+      : mermaidRealPath
+        ? toPosixPath(mermaidRealPath)
+        : mermaidRealPath;
 
   return {
     name: "echo-monorepo-layered-alias",

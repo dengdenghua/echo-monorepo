@@ -39,6 +39,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from runtime.execution.parallel_agents import (
@@ -290,12 +291,44 @@ def get_auto_parallel_orchestrator() -> ParallelAgentOrchestrator:
     """Return the shared orchestrator, creating one wired to real sub-agents."""
     global _ORCHESTRATOR
     if _ORCHESTRATOR is None:
+        # _subagent_task_runner relies on process-global host runners
+        # (set_sub_agent_runner / set_ephemeral_role_runner) wired at bootstrap,
+        # which spawned child processes do not run.
         _ORCHESTRATOR = ParallelAgentOrchestrator(
             max_concurrency=4,
             task_runner=_subagent_task_runner,
             splitter=_heuristic_splitter,
+            worker_isolation="thread",
         )
     return _ORCHESTRATOR
+
+
+_ROLE_ALIASES: dict[str, str] = {
+    "critic": "reviewer",
+    "verifier": "reviewer",
+    "auditor": "reviewer",
+    "general": "researcher",
+    "general-purpose": "researcher",
+}
+
+
+def _resolve_subagent_role(subagent_name: str, *, isolate: bool = False) -> str:
+    """Resolve Swarm/parallel role aliases to a registered or builtin ephemeral role."""
+    raw = str(subagent_name or "").strip()
+    lowered = raw.lower()
+    if raw:
+        with contextlib.suppress(ImportError, AttributeError):
+            from runtime.execution.subagents import get_subagent_registry
+            from runtime.execution.suckers.ephemeral_agents import is_ephemeral_role
+
+            registry = get_subagent_registry()
+            if (registry is not None and registry.has(raw)) or is_ephemeral_role(raw):
+                return raw
+    if lowered in {"coder", "developer"}:
+        return "worktree_writer" if isolate else "implementer"
+    if not lowered:
+        return "researcher"
+    return _ROLE_ALIASES.get(lowered, raw)
 
 
 def _subagent_task_runner(
@@ -311,6 +344,42 @@ def _subagent_task_runner(
     run_context = dict(context) if isinstance(context, dict) else {}
     host_session = run_context.pop("_host_execution_session", None)
     host_cancellation = run_context.pop("_host_cancellation_token", None)
+    isolate = bool(run_context.get("isolate"))
+    resolved_name = _resolve_subagent_role(subagent_name, isolate=isolate)
+
+    if host_session is None:
+        from runtime.execution.host_boundary import create_host_execution_boundary
+
+        swarm_session_id = str(run_context.get("swarm_session_id") or "").strip()
+        actor_id = str(run_context.get("owner_id") or "").strip() or "local"
+        tenant_id = str(run_context.get("tenant_id") or "").strip() or "local"
+        workspace_raw = str(run_context.get("workspace_path") or run_context.get("cwd") or "").strip()
+        workspace_candidate = Path(workspace_raw).expanduser() if workspace_raw else Path.cwd()
+        workspace_dir = (
+            str(workspace_candidate.resolve())
+            if workspace_candidate.is_dir()
+            else str(Path.cwd().resolve())
+        )
+        run_context.setdefault("workspace_path", workspace_dir)
+        boundary = create_host_execution_boundary(
+            task_id=f"swarm-{uuid.uuid4().hex[:12]}",
+            thread_id=str(
+                run_context.get("thread_id")
+                or swarm_session_id
+                or f"parallel-{uuid.uuid4().hex[:8]}"
+            ),
+            goal=(description or "parallel subagent task")[:500],
+            timeout_s=float(_SUBAGENT_TIMEOUT_S),
+            actor_id=actor_id,
+            tenant_id=tenant_id,
+            metadata={
+                "source": "swarm_worker" if swarm_session_id else "auto_parallel",
+                "mode": "code",
+                "workspace_path": workspace_dir,
+                **({"swarm_session_id": swarm_session_id} if swarm_session_id else {}),
+            },
+        )
+        host_session = boundary.session
 
     from runtime.safety.approval.cancellation import CancellationSource, scoped_cancellation
 
@@ -332,20 +401,42 @@ def _subagent_task_runner(
 
     monitor = threading.Thread(
         target=monitor_orchestrator_cancel,
-        name=f"auto-parallel-cancel-{subagent_name}",
+        name=f"auto-parallel-cancel-{resolved_name}",
         daemon=True,
     )
     monitor.start()
     try:
         with scoped_cancellation(cancellation.token):
             result = call_subagent(
-                agent_id=subagent_name,
+                agent_id=resolved_name,
                 prompt=description,
                 context=run_context or None,
                 timeout_s=_SUBAGENT_TIMEOUT_S,
                 session=host_session,
+                isolate=isolate,
             )
-        return str(result.get("output") or "")
+            output = str(result.get("output") or "")
+            if not output.strip() and result.get("success") is False:
+                err_msg = str(result.get("error") or "")
+                if resolved_name != "researcher" and re.search(
+                    r"unknown|not found|unregistered|requires a registered role",
+                    err_msg,
+                    re.I,
+                ):
+                    result = call_subagent(
+                        agent_id="researcher",
+                        prompt=description,
+                        context=run_context or None,
+                        timeout_s=_SUBAGENT_TIMEOUT_S,
+                        session=host_session,
+                        isolate=isolate,
+                    )
+                    output = str(result.get("output") or "")
+            if not output.strip():
+                raise RuntimeError(
+                    str(result.get("error") or "subagent_returned_empty_output")
+                )
+        return output
     finally:
         monitor_stop.set()
         monitor.join(timeout=1.0)

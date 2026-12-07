@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from functools import partial
+import weakref
 from typing import Any
 from uuid import uuid4
 
@@ -26,18 +26,14 @@ from ._openai_gateway_router_synthesize import (
 )
 from .openai_gateway.context_manager import (
     _extract_goal,
+    _message_content_text,
     _normalize_conversation_messages,
-)
-from .openai_gateway.mix import (
-    is_mix_model,
-    mix_model_ids,
-    mix_sse_frames,
-    run_mix_chat,
 )
 from .openai_gateway.request_parser import _resolve_actor
 from .openai_gateway.stream_handler import (
     _reflex_stream_frames,
     _stream_chat_wrapped,
+    workbench_stream_context,
 )
 
 try:
@@ -66,6 +62,162 @@ from .openai_formatting import (  # noqa: E402,I001
     _pick_preview_keys,  # noqa: F401
     _short,  # noqa: F401
 )
+
+WORKBENCH_AGENT_MODEL = "echo-workbench-agent"
+
+
+class _WorkbenchStreamingResponse(StreamingResponse):
+    # ASGI can disconnect between two yields, before the iterator starts
+    # or during send(). Keep the slot for the response's whole lifetime.
+    release_slot: weakref.finalize
+
+    async def __call__(self, scope, receive, send) -> None:
+        import anyio
+
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                aclose = getattr(self.body_iterator, "aclose", None)
+                if callable(aclose):
+                    with anyio.CancelScope(shield=True):
+                        await aclose()
+            finally:
+                self.release_slot()
+
+
+def _agent_owned_by_actor(
+    agent_id: str,
+    actor: str | None,
+    *,
+    agent_registry: Any,
+    require_auth: bool,
+) -> bool:
+    if not agent_id:
+        return True  # no agent scope to police
+    if agent_registry is None:
+        # No registry -> can't check ownership. Fail closed only
+        # if auth is actually required (otherwise authoring with
+        # the global memory namespace stays open).
+        return not require_auth
+    try:
+        owner = None
+        for attr in ("owner_of", "owner", "get_owner", "actor_of"):
+            fn = getattr(agent_registry, attr, None)
+            if callable(fn):
+                owner = fn(agent_id) if attr != "owner" else fn
+                break
+        if owner is None:
+            if actor and not agent_id.startswith(actor):  # noqa: SIM103
+                return False
+            return True
+        return owner == actor
+    except Exception:  # noqa: BLE001 — best-effort; fail-open
+        return False
+
+
+def _collect_profile_memories(
+    body: dict[str, Any],
+    request: Request,
+    messages: list[Any],
+    actor: str | None,
+    *,
+    agent_registry: Any,
+    require_auth: bool,
+) -> tuple[Any, Any, Any, list[dict[str, str]], list[str], int]:
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    tenant_id = getattr(principal, "tenant_id", None)
+    owner_actor_id = getattr(principal, "actor_id", None) or actor
+    from runtime.memory.users.profile import (
+        memories_from_messages,
+        merge_profile_memories,
+    )
+    from runtime.safety.auth.scope import scope_from_principal
+
+    memory_tenant_scope = scope_from_principal(principal)
+    conversation_messages = _normalize_conversation_messages(messages)
+    explicit_memories = memories_from_messages(conversation_messages)
+    stored_memories: list[str] = []
+    written_memory_count = 0
+    raw_context = body.get("context")
+    request_context: dict[str, Any] = raw_context if isinstance(raw_context, dict) else {}
+    page_memory_mode = str(request_context.get("page_agent_memory_mode") or "").strip()
+    agent_name_for_memory = str(
+        request_context.get("agent") or request_context.get("agent_id") or body.get("agent") or "",
+    ).strip()
+    project_for_memory = str(request_context.get("project") or "").strip()
+    allow_memory_read = page_memory_mode != "ephemeral"
+    allow_memory_write = page_memory_mode in ("", "write_allowed")
+    if (
+        allow_memory_write
+        and agent_name_for_memory
+        and not _agent_owned_by_actor(
+            agent_name_for_memory,
+            actor,
+            agent_registry=agent_registry,
+            require_auth=require_auth,
+        )
+    ):
+        agent_name_for_memory = ""
+    try:
+        from runtime.memory.semantics import MemoryAuthor
+        from runtime.memory.users.user_store import (
+            add_fact,
+            read_config,
+            relevant_memory_texts,
+        )
+
+        memory_config = read_config(memory_tenant_scope)
+        if allow_memory_write and memory_config.get("auto_capture_enabled", True):
+            memory_scope = (
+                "project"
+                if project_for_memory
+                else ("agent" if agent_name_for_memory else "global")
+            )
+            source = (
+                f"page-agent:{agent_name_for_memory}"
+                if page_memory_mode == "write_allowed" and agent_name_for_memory
+                else ("page-agent" if page_memory_mode == "write_allowed" else "chat")
+            )
+            for memory in explicit_memories:
+                if (
+                    add_fact(
+                        memory,
+                        category="profile",
+                        source=source,
+                        scope=memory_scope,
+                        agent_id=agent_name_for_memory or None,
+                        project=project_for_memory or None,
+                        tenant_scope=memory_tenant_scope,
+                        author=MemoryAuthor.USER,
+                    )
+                    is not None
+                ):
+                    written_memory_count += 1
+        if allow_memory_read:
+            stored_memories = relevant_memory_texts(
+                _extract_goal(messages),
+                limit=8,
+                agent_id=agent_name_for_memory or None,
+                project=project_for_memory or None,
+                scope=memory_tenant_scope,
+            )
+    except (OSError, ValueError) as _e:
+        logging.getLogger(__name__).warning("memory read/write failed: %s", _e)
+        stored_memories = []
+        written_memory_count = 0
+    profile_memories = merge_profile_memories(
+        stored_memories,
+        explicit_memories if page_memory_mode != "ephemeral" else [],
+    )
+    return (
+        tenant_id,
+        owner_actor_id,
+        memory_tenant_scope,
+        conversation_messages,
+        profile_memories,
+        written_memory_count,
+    )
 
 
 def create_openai_router(
@@ -101,33 +253,6 @@ def create_openai_router(
         per_min_limit=max_completions_per_minute_per_actor,
     )
 
-    def _agent_owned_by_actor(agent_id: str, actor: str | None) -> bool:
-        if not agent_id:
-            return True  # no agent scope to police
-        if agent_registry is None:
-            # No registry -> can't check ownership. Fail closed only
-            # if auth is actually required (otherwise authoring with
-            # the global memory namespace stays open).
-            return not require_auth
-        try:
-            owner = None
-            for attr in ("owner_of", "owner", "get_owner", "actor_of"):
-                fn = getattr(agent_registry, attr, None)
-                if callable(fn):
-                    owner = fn(agent_id) if attr != "owner" else fn
-                    break
-            if owner is None:
-                # Registry doesn't expose ownership at all. Treat
-                # "any registered agent" as global-writable when
-                # unauthenticated, but if we have an actor, only allow
-                # writes against agents prefixed with that actor.
-                if actor and not agent_id.startswith(actor):  # noqa: SIM103
-                    return False
-                return True
-            return owner == actor
-        except Exception:  # noqa: BLE001 — best-effort; fail-open
-            return False
-
     def _list_openai_models() -> dict[str, Any]:
         now = int(time.time())
         return {
@@ -143,20 +268,12 @@ def create_openai_router(
             ]
             + [
                 {
-                    "id": "echo-ai",
+                    "id": model_id,
                     "object": "model",
                     "created": now,
                     "owned_by": "echo-ai",
                 }
-            ]
-            + [
-                {
-                    "id": _mix_id,
-                    "object": "model",
-                    "created": now,
-                    "owned_by": "echo-ai",
-                }
-                for _mix_id in mix_model_ids()
+                for model_id in ("echo-ai", WORKBENCH_AGENT_MODEL)
             ],
         }
 
@@ -195,46 +312,11 @@ def create_openai_router(
             ]
         }
 
-    # ── Mix preset config (proposer pool / aggregator / count) ──
-    # Read+write the user's echo-mix mixture so the settings UI can
-    # compose its own pool. Resolution at run time is config → env →
-    # default (see openai_gateway/mix.py).
-    @router.get("/api/mix-config")
-    def get_mix_config(request: Request) -> dict[str, Any]:
-        _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-            jwt_leeway_seconds=jwt_leeway_seconds,
-        )  # AUTH-OK: actor-agnostic; shared model metadata; configuration writes require operator
-        from .openai_gateway.mix import _DEFAULT_N, load_mix_config
-
-        cfg = load_mix_config()
-        return {
-            "proposers": cfg.get("proposers") or [],
-            "aggregator": cfg.get("aggregator") or "",
-            "n": cfg.get("n") or _DEFAULT_N,
-        }
-
-    @router.put("/api/mix-config")
-    def put_mix_config(body: dict[str, Any], request: Request) -> dict[str, Any]:
-        from runtime.safety.auth.principal import require_operator
-
-        require_operator(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-            jwt_leeway_seconds=jwt_leeway_seconds,
-        )
-        from .openai_gateway.mix import save_mix_config
-
-        return save_mix_config(body if isinstance(body, dict) else {})
+    def _release_slot(slot, retained: bool) -> None:
+        try:  # noqa: SIM105
+            _rate_limiter.release(slot, retained=retained)
+        except Exception:  # noqa: BLE001 — completion slot may already be released
+            pass
 
     @router.post("/v1/chat/completions")
     def chat_completions(body: dict[str, Any], request: Request) -> Any:
@@ -253,14 +335,20 @@ def create_openai_router(
             jwt_audience=jwt_audience,
             jwt_leeway_seconds=jwt_leeway_seconds,
         )
-        _completion_slot = _rate_limiter.acquire(actor, request)
+        retained = body.get("model") == WORKBENCH_AGENT_MODEL and bool(body.get("stream"))
+        _completion_slot = _rate_limiter.acquire(actor, request, retain=retained)
+        release_on_return = True
         try:
-            return _chat_completions_impl(body, request, messages, actor)
+            response = _chat_completions_impl(body, request, messages, actor)
+            if isinstance(response, _WorkbenchStreamingResponse):
+                response.release_slot = weakref.finalize(
+                    response, _release_slot, _completion_slot, retained
+                )
+                release_on_return = False
+            return response
         finally:
-            try:  # noqa: SIM105
-                _rate_limiter.release(_completion_slot)
-            except Exception:  # noqa: BLE001 — completion slot release; lock might already be released
-                pass
+            if release_on_return:
+                _release_slot(_completion_slot, retained)
 
     def _chat_completions_impl(
         body: dict[str, Any],
@@ -268,94 +356,47 @@ def create_openai_router(
         messages: list[Any],
         actor: str | None,
     ) -> Any:
-        principal = getattr(getattr(request, "state", None), "principal", None)
-        tenant_id = getattr(principal, "tenant_id", None)
-        owner_actor_id = getattr(principal, "actor_id", None) or actor
-        from runtime.safety.auth.scope import scope_from_principal
-
-        memory_tenant_scope = scope_from_principal(principal)
-        conversation_messages = _normalize_conversation_messages(messages)
-        from runtime.memory.users.profile import (
-            memories_from_messages,
-            merge_profile_memories,
-        )
-
-        explicit_memories = memories_from_messages(conversation_messages)
-        stored_memories: list[str] = []
-        written_memory_count = 0
-        raw_context = body.get("context")
-        request_context: dict[str, Any] = raw_context if isinstance(raw_context, dict) else {}
-        page_memory_mode = str(request_context.get("page_agent_memory_mode") or "").strip()
-        agent_name_for_memory = str(
-            request_context.get("agent")
-            or request_context.get("agent_id")
-            or body.get("agent")
-            or "",
-        ).strip()
-        project_for_memory = str(request_context.get("project") or "").strip()
-        allow_memory_read = page_memory_mode != "ephemeral"
-        allow_memory_write = page_memory_mode in ("", "write_allowed")
-        # ACL: never let an authenticated actor write into a different
-        # actor's per-agent memory by passing context.agent. When the
-        # ownership check fails, demote to global scope (don't fully
-        # disable writes — backwards compat for non-authed deployments).
-        if (
-            allow_memory_write
-            and agent_name_for_memory
-            and not _agent_owned_by_actor(agent_name_for_memory, actor)
-        ):
-            agent_name_for_memory = ""
-        try:
-            from runtime.memory.semantics import MemoryAuthor
-            from runtime.memory.users.user_store import (
-                add_fact,
-                read_config,
-                relevant_memory_texts,
-            )
-
-            memory_config = read_config(memory_tenant_scope)
-            if allow_memory_write and memory_config.get("auto_capture_enabled", True):
-                memory_scope = (
-                    "project"
-                    if project_for_memory
-                    else ("agent" if agent_name_for_memory else "global")
-                )
-                source = (
-                    f"page-agent:{agent_name_for_memory}"
-                    if page_memory_mode == "write_allowed" and agent_name_for_memory
-                    else ("page-agent" if page_memory_mode == "write_allowed" else "chat")
-                )
-                for memory in explicit_memories:
-                    if (
-                        add_fact(
-                            memory,
-                            category="profile",
-                            source=source,
-                            scope=memory_scope,
-                            agent_id=agent_name_for_memory or None,
-                            project=project_for_memory or None,
-                            tenant_scope=memory_tenant_scope,
-                            author=MemoryAuthor.USER,
-                        )
-                        is not None
-                    ):
-                        written_memory_count += 1
-            if allow_memory_read:
-                stored_memories = relevant_memory_texts(
-                    _extract_goal(messages),
-                    limit=8,
-                    agent_id=agent_name_for_memory or None,
-                    project=project_for_memory or None,
-                    scope=memory_tenant_scope,
-                )
-        except (OSError, ValueError) as _e:
-            _logger = logging.getLogger(__name__)
-            _logger.warning("memory read/write failed: %s", _e)
-            stored_memories = []
-            written_memory_count = 0
-        profile_memories = merge_profile_memories(
-            stored_memories,
-            explicit_memories if page_memory_mode != "ephemeral" else [],
+        workbench_agent = body.get("model") == WORKBENCH_AGENT_MODEL
+        if workbench_agent:
+            # Only a new user turn can start an Echo run. A client-side tool
+            # continuation must never replay a previous user action.
+            latest = messages[-1]
+            if (
+                not isinstance(latest, dict)
+                or latest.get("role") != "user"
+                or latest.get("tool_calls")
+                or latest.get("function_call")
+                or not _message_content_text(latest).strip()
+            ):
+                raise HTTPException(400, "a new user message is required")
+            messages = [
+                message
+                for message in messages
+                if isinstance(message, dict)
+                and message.get("role") in ("user", "assistant")
+                and not message.get("tool_calls")
+                and not message.get("function_call")
+            ]
+            body = {
+                "model": WORKBENCH_AGENT_MODEL,
+                "stream": body.get("stream", False),
+                "conversation_id": body.get("conversation_id"),
+                "context": {"page_agent_memory_mode": "ephemeral"},
+            }
+        (
+            tenant_id,
+            owner_actor_id,
+            memory_tenant_scope,
+            conversation_messages,
+            profile_memories,
+            written_memory_count,
+        ) = _collect_profile_memories(
+            body,
+            request,
+            messages,
+            actor,
+            agent_registry=agent_registry,
+            require_auth=require_auth,
         )
 
         goal = _extract_goal(messages)
@@ -368,7 +409,8 @@ def create_openai_router(
         stream_mode = str(body.get("stream_mode") or "full").lower()
         if stream_mode not in ("full", "values"):
             stream_mode = "full"
-        requested_model = body.get("model", "echo-ai")
+        response_model = body.get("model", "echo-ai")
+        requested_model = "echo-ai" if workbench_agent else response_model
         reasoning_effort = _reasoning_effort_from_body(body) or default_reasoning_effort(
             requested_model
         )
@@ -427,56 +469,11 @@ def create_openai_router(
             },
         )
 
-        # Mix virtual model: explicit request for mixture-of-agents
-        # orchestration. Runs BEFORE reflex so it's never short-circuited by
-        # the trivial-input fast path.
-        if is_mix_model(requested_model):
-            from runtime.sensing.model_router.actor_context import (
-                current_actor as _model_actor_ctx,
-            )
-
-            _mix_agent_ctx = selected_agent.agent_id if selected_agent is not None else None
-            _mix_token = _model_actor_ctx.set(actor)
-            try:
-                with journal_context(
-                    agent_id=_mix_agent_ctx,
-                    conversation_id=conversation_id,
-                    tenant_id=tenant_id,
-                    owner_actor_id=owner_actor_id,
-                ):
-                    mix_result = run_mix_chat(
-                        stack,
-                        intent,
-                        requested_model,
-                        default_arm,
-                        actor=actor,
-                        agent=selected_agent,
-                        run_chat=partial(
-                            _run_chat,
-                            conversation_id=conversation_id,
-                            tenant_id=tenant_id,
-                            owner_actor_id=owner_actor_id,
-                        ),
-                        optimizer=prompt_optimizer,
-                    )
-            finally:
-                _model_actor_ctx.reset(_mix_token)
-            mix_meta = mix_result.setdefault("echo", {})
-            mix_meta["conversation_id"] = conversation_id
-            if selected_agent is not None:
-                mix_meta["agent"] = selected_agent.agent_id
-            if stream:
-                return StreamingResponse(
-                    mix_sse_frames(mix_result, requested_model),
-                    media_type="text/event-stream",
-                )
-            return mix_result
-
         # Deep runs must not be short-circuited by the reflex fast-path —
         # that's what makes a trivial prompt come back with no task_id/trace.
         reflex_response = (
             None
-            if force_deep
+            if force_deep or workbench_agent
             else _maybe_reflex_chat(
                 reflex_router,
                 intent,
@@ -502,22 +499,24 @@ def create_openai_router(
         from runtime.sensing.model_router.actor_context import current_actor as _model_actor_ctx
 
         if stream:
-            return StreamingResponse(
-                _stream_chat_wrapped(
-                    stack,
-                    intent,
-                    requested_model,
-                    default_arm,
-                    actor=actor,
-                    agent=selected_agent,
-                    agent_id=agent_id_for_ctx,
-                    conversation_id=conversation_id,
-                    tenant_id=tenant_id,
-                    owner_actor_id=owner_actor_id,
-                    stream_mode=stream_mode,
-                ),
-                media_type="text/event-stream",
+            frames = _stream_chat_wrapped(
+                stack,
+                intent,
+                response_model,
+                default_arm,
+                actor=actor,
+                agent=selected_agent,
+                agent_id=agent_id_for_ctx,
+                conversation_id=conversation_id,
+                tenant_id=tenant_id,
+                owner_actor_id=owner_actor_id,
+                stream_mode="workbench_final" if workbench_agent else stream_mode,
             )
+            if workbench_agent:
+                return _WorkbenchStreamingResponse(
+                    workbench_stream_context(frames), media_type="text/event-stream"
+                )
+            return StreamingResponse(frames, media_type="text/event-stream")
         _model_actor_token = _model_actor_ctx.set(actor)
         try:
             with journal_context(
@@ -538,10 +537,13 @@ def create_openai_router(
                     conversation_id=conversation_id,
                     tenant_id=tenant_id,
                     owner_actor_id=owner_actor_id,
+                    workbench_agent=workbench_agent,
                 )
         finally:
             _model_actor_ctx.reset(_model_actor_token)
         response.setdefault("echo", {})["conversation_id"] = conversation_id
+        if workbench_agent:
+            response["model"] = response_model
         return response
 
     return router

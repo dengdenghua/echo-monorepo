@@ -52,7 +52,7 @@ describe("sidebar routing helpers", () => {
     expect(
       isNavRouteActive("/workspace/agents/team", "/workspace/agents"),
     ).toBe(true);
-    expect(isNavRouteActive("/workspace/evolution", "/workspace/agents")).toBe(
+    expect(isNavRouteActive("/workspace/design", "/workspace/agents")).toBe(
       false,
     );
   });

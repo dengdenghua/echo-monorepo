@@ -50,6 +50,94 @@ def _period_window(period: str | None) -> tuple[str, datetime | None, datetime |
     return "month", start, end
 
 
+def _engine_for_model(model: str | None) -> str:
+    normalized = (model or "").strip().lower()
+    for engine in ("antigravity", "codebuddy", "dsh", "acp", "opencode", "codex"):
+        if normalized == engine or normalized.startswith(f"{engine}/"):
+            return engine
+    return "echo"
+
+
+_SUPPORTED_ENGINES = frozenset(
+    {"echo", "codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"}
+)
+
+
+def _aware_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value
+    return aware.astimezone(UTC)
+
+
+def _aggregate_engine_buckets(
+    journal: Any,
+    *,
+    engine: str,
+    thread_id: str | None,
+    scope: Any,
+) -> dict[str, dict[str, Any]]:
+    try:
+        token_events = list(journal.read_by_type("token_usage", scope=scope))
+    except (OSError, ImportError, AttributeError, TypeError, ValueError):
+        token_events = []
+
+    now_utc = datetime.now(UTC)
+    today_local = now_utc.astimezone().date()
+    cutoff_5h = now_utc - timedelta(hours=5)
+    cutoff_7d = now_utc - timedelta(days=7)
+
+    def empty_acc() -> dict[str, Any]:
+        return {"in": 0, "out": 0, "req": 0, "cost": 0.0}
+
+    def add(acc: dict[str, Any], in_tok: int, out_tok: int, cost: float) -> None:
+        acc["in"] += in_tok
+        acc["out"] += out_tok
+        acc["req"] += 1
+        acc["cost"] += cost
+
+    today_acc = empty_acc()
+    last_5h_acc = empty_acc()
+    last_7d_acc = empty_acc()
+    thread_acc = empty_acc()
+    target_thread = (thread_id or "").strip()
+
+    for ev in token_events:
+        if _engine_for_model(getattr(ev, "model", None)) != engine:
+            continue
+        in_tok = max(0, int(getattr(ev, "input_tokens", 0) or 0))
+        out_tok = max(0, int(getattr(ev, "output_tokens", 0) or 0))
+        cost = max(0.0, float(getattr(ev, "cost_usd", 0.0) or 0.0))
+        ts_utc = _aware_utc(getattr(ev, "ts", None))
+        if ts_utc is not None:
+            if ts_utc.astimezone().date() == today_local:
+                add(today_acc, in_tok, out_tok, cost)
+            if ts_utc >= cutoff_5h:
+                add(last_5h_acc, in_tok, out_tok, cost)
+            if ts_utc >= cutoff_7d:
+                add(last_7d_acc, in_tok, out_tok, cost)
+        ev_conv = str(getattr(ev, "conversation_id", None) or "").strip()
+        ev_sess = str(getattr(ev, "session_id", None) or "").strip()
+        if target_thread and (ev_conv == target_thread or ev_sess == target_thread):
+            add(thread_acc, in_tok, out_tok, cost)
+
+    def serialize(acc: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "input_tokens": acc["in"],
+            "output_tokens": acc["out"],
+            "total_tokens": acc["in"] + acc["out"],
+            "requests": acc["req"],
+            "cost_usd": _money(float(acc["cost"])),
+        }
+
+    return {
+        "today": serialize(today_acc),
+        "last_5h": serialize(last_5h_acc),
+        "last_7d": serialize(last_7d_acc),
+        "thread": serialize(thread_acc),
+    }
+
+
 def _in_window(
     value: datetime | None,
     start: datetime | None,
@@ -118,6 +206,7 @@ def _usage_rows(
                     "task_id": str(getattr(ev, "task_id", "") or ""),
                     "iteration": int(getattr(ev, "iteration", 0) or 0),
                     "conversation_id": getattr(ev, "conversation_id", None),
+                    "session_id": str(getattr(ev, "session_id", "") or ""),
                     "agent_id": getattr(ev, "agent_id", None),
                 },
             )
@@ -266,6 +355,28 @@ def create_account_usage_router(
                 normalized,
                 user_id=getattr(request.state, "usage_actor", "local"),
             )
+        )
+
+    @router.get("/api/account/usage/engine-summary")
+    def account_engine_usage_summary(
+        request: Request,
+        engine: str = Query(default="echo"),
+        thread_id: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        normalized_engine = engine.strip().lower()
+        if normalized_engine not in _SUPPORTED_ENGINES:
+            raise HTTPException(400, "unsupported engine")
+        buckets = _aggregate_engine_buckets(
+            journal,
+            engine=normalized_engine,
+            thread_id=thread_id,
+            scope=getattr(request.state, "usage_scope", None),
+        )
+        return _envelope(
+            {
+                "engine": normalized_engine,
+                **buckets,
+            }
         )
 
     @router.get("/api/account/usage/events")

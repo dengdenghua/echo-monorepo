@@ -84,6 +84,16 @@ def render_mobile_remote_html(token: str) -> str:
       font-size: 0.95rem;
       resize: none;
     }}
+    input[type="url"] {{
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(8, 13, 24, 0.78);
+      color: var(--text);
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 0.9rem;
+    }}
     button {{
       font: inherit;
       border: 1px solid rgba(255, 255, 255, 0.16);
@@ -150,6 +160,15 @@ def render_mobile_remote_html(token: str) -> str:
       <button type="button" class="primary" onclick="sendText('remote.text')">搜索片库</button>
       <button type="button" class="primary" onclick="sendText('remote.agent_prompt')">问 Echo AI</button>
       <button type="button" id="voice-btn" onclick="dictateToTv()">手机语音</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>超级流转 · 一键甩屏到电视</h2>
+    <input id="cast-url" type="url" placeholder="粘贴视频/直播链接（http/https）直接甩屏播放…" />
+    <div class="row">
+      <button type="button" class="primary" onclick="castUrl()">甩屏播放</button>
+      <button type="button" onclick="sendCastNotice()">发轻提示到电视</button>
     </div>
   </section>
 
@@ -235,6 +254,27 @@ def render_mobile_remote_html(token: str) -> str:
       }}
       const ok = await sendAction(actionType, {{ text }});
       if (ok) inputEl.value = "";
+    }}
+
+    async function castUrl() {{
+      const urlEl = document.getElementById("cast-url");
+      const url = (urlEl?.value || "").trim();
+      if (!url) {{
+        statusEl.textContent = "请先粘贴要甩屏的视频链接";
+        return;
+      }}
+      const ok = await sendAction("cast.media_url", {{ url, title: "来自手机甩屏" }});
+      if (ok && urlEl) urlEl.value = "";
+    }}
+
+    async function sendCastNotice() {{
+      const text = (inputEl.value || "").trim() || "手机伴侣已就绪";
+      const ok = await sendAction("cast.notice", {{
+        title: "来自手机提醒",
+        body: text,
+        sourceDevice: "手机伴侣"
+      }});
+      if (ok && inputEl.value.trim()) inputEl.value = "";
     }}
 
     function dictateToTv() {{

@@ -30,31 +30,35 @@ describe("built-in workbench apps", () => {
       cloudId: "workbench_narrative",
       packageId: "narrative_studio",
       runtimePlugin: "narrative_studio",
+      presentation: "workbench",
+      supportedPresentations: ["standalone", "workbench"],
     });
   });
 
   it("keeps the narrative icon and native browser mount wired", () => {
+    const sharedSrc = resolve(__dirname, "../..");
     const browserHome = readFileSync(
-      resolve("src/components/browser/browser-home.tsx"),
+      resolve(sharedSrc, "components/browser/browser-home.tsx"),
       "utf8",
     );
     const browserTab = readFileSync(
-      resolve("src/components/browser/webview-tab.tsx"),
+      resolve(sharedSrc, "components/browser/webview-tab.tsx"),
       "utf8",
     );
     // Every surface that draws a workbench app reads one shared icon map.
     const sidebar = readFileSync(
-      resolve("src/components/workspace/module-icons.ts"),
+      resolve(sharedSrc, "components/workspace/module-icons.ts"),
       "utf8",
     );
     const hub = readFileSync(
-      resolve("src/components/workspace/agents/agent-world-unified.tsx"),
+      resolve(sharedSrc, "components/workspace/agents/hub-workbench-section.tsx"),
       "utf8",
     );
 
     expect(sidebar).toContain("narrative: BookOpenIcon");
     expect(browserHome).toContain("WORKBENCH_APP_ICONS[app.icon]");
-    expect(hub).toContain("WORKBENCH_APP_ICONS[app.icon]");
+    expect(hub).toContain("EchoEntityIcon");
+    expect(hub).toContain("iconKey={app.icon}");
     expect(browserTab).toContain("<RemoteWorkbenchSurface");
     expect(browserTab).not.toContain(
       'import("@/app/workspace/narrative/page")',

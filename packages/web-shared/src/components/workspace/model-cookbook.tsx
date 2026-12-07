@@ -8,6 +8,10 @@
  */
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  workspaceControlsCopy,
+  type WorkspaceControlsCopy,
+} from "@/core/i18n/locales/workspace-controls";
 import { cn } from "@/lib/utils";
 
 import {
@@ -15,48 +19,6 @@ import {
   useCookbook,
   useCookbookPull,
 } from "@/core/cookbook/use-cookbook";
-
-const LABELS = {
-  zh: {
-    title: "本地模型推荐",
-    subtitle: "按你的硬件估算可运行的模型，一键经 Ollama 拉取",
-    detecting: "检测硬件中…",
-    noOllama: "未检测到 Ollama —— 安装并运行后即可拉取/运行本地模型。",
-    install: "拉取",
-    installed: "已安装",
-    pulling: "拉取中…",
-    speedUnit: "tok/s",
-    estMem: "约",
-    verdict: {
-      fits: "可运行",
-      tight: "勉强可运行",
-      offload: "需 offload（较慢）",
-    } as Record<string, string>,
-    note: "估算仅供参考；带宽表为人工快照，吞吐为粗略估计。",
-    sourceLive: "实时 · HuggingFace 热门",
-    sourceStatic: "内置快照（正在获取最新…）",
-  },
-  en: {
-    title: "Local model recommendations",
-    subtitle: "Models that fit your hardware — pull in one click via Ollama",
-    detecting: "Detecting hardware…",
-    noOllama:
-      "Ollama not detected — install and run it to pull / serve local models.",
-    install: "Pull",
-    installed: "Installed",
-    pulling: "Pulling…",
-    speedUnit: "tok/s",
-    estMem: "~",
-    verdict: {
-      fits: "Runs well",
-      tight: "Tight fit",
-      offload: "Needs offload (slower)",
-    } as Record<string, string>,
-    note: "Estimates only; bandwidth tables are a snapshot and throughput is approximate.",
-    sourceLive: "Live · HuggingFace trending",
-    sourceStatic: "Built-in snapshot (fetching latest…)",
-  },
-};
 
 function hardwareLine(
   hw: NonNullable<ReturnType<typeof useCookbook>["snapshot"]>["hardware"],
@@ -90,7 +52,7 @@ function RecRow({
   disabled,
 }: {
   rec: CookbookRec;
-  t: (typeof LABELS)["en"];
+  t: WorkspaceControlsCopy["cookbook"];
   pulls: Record<string, string>;
   pendingTag: string | null;
   onPull: (tag: string) => void;
@@ -147,8 +109,7 @@ function RecRow({
 
 export function ModelCookbook() {
   const { locale } = useI18n();
-  const t =
-    (locale || "en").slice(0, 2).toLowerCase() === "zh" ? LABELS.zh : LABELS.en;
+  const t = workspaceControlsCopy(locale).cookbook;
   const { snapshot, isLoading } = useCookbook();
   const { pull, pendingTag } = useCookbookPull();
 

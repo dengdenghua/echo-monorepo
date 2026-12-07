@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly MDRAID consistency check timer (RK3588)
+
+[Timer]
+OnCalendar=*-*-01 04:00:00
+Persistent=true
+AccuracySec=30m
+
+[Install]
+WantedBy=timers.target

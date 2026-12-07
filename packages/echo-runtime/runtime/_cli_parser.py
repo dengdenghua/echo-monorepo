@@ -18,6 +18,7 @@ _CLI_COMMANDS = frozenset(
     {
         "demo",
         "code",
+        "acp",
         "mcp",
         "tour",
         "bugfix-demo",
@@ -96,6 +97,30 @@ def _add_project_run_options(run_parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_acp_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    acpp = sub.add_parser(
+        "acp",
+        help="Start Echo AI as a standard ACP (Agent Client Protocol) JSON-RPC stdio server.",
+    )
+    acpp.add_argument(
+        "--cwd", type=Path, default=None, help="default workspace root (default: current directory)"
+    )
+    acpp.add_argument("--model", default=None, help="default model name")
+    acpp.add_argument(
+        "--permission-mode",
+        choices=["default", "bypassPermissions", "plan"],
+        default="default",
+        help="tool approval policy for ACP sessions",
+    )
+    acpp.add_argument(
+        "--sessions-dir",
+        type=Path,
+        default=None,
+        help="optional directory to persist ACP sessions for session/load",
+    )
+    acpp.add_argument("--mock-response", default=None, help=argparse.SUPPRESS)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="echo-ai",
@@ -122,7 +147,7 @@ def _build_parser() -> argparse.ArgumentParser:
     codep.add_argument("--model", default=None, help="model for the selected execution engine")
     codep.add_argument(
         "--engine",
-        choices=["auto", "opencode", "codex", "codebuddy", "dsh", "gemini", "echo"],
+        choices=["auto", "opencode", "codex", "codebuddy", "antigravity", "dsh", "acp", "echo"],
         default="auto",
         help="execution engine (new sessions default to OpenCode)",
     )
@@ -872,5 +897,5 @@ def _build_parser() -> argparse.ArgumentParser:
     bundle_provision.add_argument(
         "--force", action="store_true", help="ignore a matching stamp and re-plan"
     )
-
+    _add_acp_parser(sub)
     return parser

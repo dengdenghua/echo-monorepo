@@ -695,7 +695,7 @@ require_pattern "$IMAGE_DIR/mkosi.repart/11-root-b.conf" '^Verity=hash$' "active
 require_pattern "$IMAGE_DIR/mkosi.repart/11-root-b.conf" '^SplitName=root-verity\.%U$' "hash-tree payload carries its roothash-derived UUID"
 require_pattern "$IMAGE_DIR/mkosi.repart/12-root-verity-sig.conf" '^Type=root-verity-sig$' "active verity signature partition is defined"
 require_pattern "$IMAGE_DIR/mkosi.repart/12-root-verity-sig.conf" '^Verity=signature$' "root hash is signed into its signature partition"
-require_pattern "$IMAGE_DIR/mkosi.repart/12-root-verity-sig.conf" '^SizeMaxBytes=4M$' "active signature partition fits systemd's embedded-signature limit"
+forbid_pattern "$IMAGE_DIR/mkosi.repart/12-root-verity-sig.conf" '^Size(Min|Max)Bytes=' "active signature partition lets systemd-repart auto-size Verity=signature"
 for inactive_partition in 13-root-b 14-root-verity-b 15-root-verity-sig-b; do
   require_pattern "$IMAGE_DIR/mkosi.repart/$inactive_partition.conf" '^Label=_empty$' "inactive A/B member $inactive_partition is reserved"
   require_pattern "$IMAGE_DIR/mkosi.repart/$inactive_partition.conf" '^ReadOnly=yes$' "inactive A/B member $inactive_partition is read-only"
@@ -1583,7 +1583,7 @@ require_pattern "$REPO_ROOT/deploy/desktop-session/smoke-desktop-session.sh" '--
 require_pattern "$REPO_ROOT/frontend/package.json" '^  "name": "echo-frontend",$' "X11 WM_CLASS of the packaged shell comes from the package name"
 require_pattern "$REPO_ROOT/deploy/desktop-session/kwin-window-bridge/contents/code/main.js" 'identity === "echo-frontend"' "KWin bridge recognizes the shell's X11 WM_CLASS"
 require_pattern "$REPO_ROOT/deploy/desktop-session/kwin-liquid-glass-effect/src/echo_liquid_glass_effect.cpp" 'QStringLiteral\("echo-frontend"\)' "native glass effect recognizes the shell's X11 WM_CLASS"
-require_pattern "$REPO_ROOT/deploy/desktop-session/echo-desktop-session.sh" 'echo-shell\|echo-os-desktop\|echo-frontend/' "X11 session finds the shell by its real WM_CLASS"
+require_pattern "$REPO_ROOT/deploy/desktop-session/echo-desktop-session.sh" 'xdotool search --onlyvisible --pid "\$(SHELL_PID|RENDERER_PID)"' "X11 session finds the visible shell window by its Electron PID"
 require_pattern "$REPO_ROOT/deploy/desktop-session/smoke-wayland-session.sh" '^  --output-count 2 \\$' "Wayland smoke creates two compositor outputs"
 require_pattern "$REPO_ROOT/deploy/desktop-session/smoke-wayland-session.sh" '^  --scale 1\.25 \\$' "Wayland smoke exercises fractional HiDPI"
 require_pattern "$REPO_ROOT/deploy/desktop-session/smoke-wayland-session.sh" 'org\.echoos\.liquidglassEnabled true' "Wayland smoke explicitly enables the native effect under software rendering"
@@ -2522,6 +2522,13 @@ require_pattern "$IMAGE_DIR/secure-boot-options.sh" '^    --firmware=uefi-secure
 forbid_pattern "$IMAGE_DIR/secure-boot-options.sh" 'BEGIN (RSA |EC )?PRIVATE KEY' "Secure Boot helper contains no private key material"
 require_file "$IMAGE_DIR/mkosi.extra/etc/kernel/tries"
 require_pattern "$IMAGE_DIR/mkosi.extra/etc/kernel/tries" '^3$' "initial and updated UKIs get three boot attempts"
+require_executable "$IMAGE_DIR/prepare-echo-shell-runtime.sh"
+require_pattern "$IMAGE_DIR/.gitignore" '^mkosi\.echo-shell-runtime/$' "generated zero-Electron echo_shell runtime cannot enter OS source commits"
+require_pattern "$IMAGE_DIR/.gitignore" '^\.mkosi\.echo-shell-runtime\.\*/$' "failed zero-Electron staging directories cannot enter OS source commits"
+require_pattern "$IMAGE_DIR/mkosi.conf" '^        nodejs$' "Node.js host runtime is installed for zero-Electron echo_shell"
+require_pattern "$IMAGE_DIR/mkosi.conf" '^        %D/mkosi\.echo-shell-runtime:/$' "image mounts materialized zero-Electron echo_shell runtime tree"
+require_pattern "$IMAGE_DIR/build-image.sh" '^ECHO_SHELL_PREPARE="\$IMAGE_DIR/prepare-echo-shell-runtime\.sh"$' "image build wires zero-Electron echo_shell preparation"
+require_pattern "$IMAGE_DIR/mkosi.postinst.chroot" '^ECHO_SHELL_BINARY=/opt/echo-shell/echo_shell$' "image postinst validates zero-Electron echo_shell v0.3.0 runtime"
 
 if [[ "$FAILURES" -ne 0 ]]; then exit 1; fi
 if [[ "$MODE" == "--static" ]]; then
@@ -2662,6 +2669,7 @@ python3 - "$PARTITION_JSON" "$IMAGE_VERSION" \
 import json
 import re
 import sys
+import uuid
 
 version = sys.argv[2]
 expected = [
@@ -2688,8 +2696,8 @@ for label, artifact in [
     (f"echo-root-{version}-verity", sys.argv[4]),
     (f"echo-root-{version}-verity-sig", sys.argv[5]),
 ]:
-    match = re.search(r"\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.raw$", artifact)
-    if not match or str(by_label[label].get("uuid", "")).lower() != match.group(1):
+    match = re.search(r"\.([0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12})\.raw$", artifact)
+    if not match or uuid.UUID(str(by_label[label].get("uuid", ""))) != uuid.UUID(match.group(1)):
         raise SystemExit(f"split artifact UUID does not match GPT member: {label}")
 print("  ✓ exact ten-partition GPT layout and split-artifact UUIDs match")
 PY
@@ -2699,7 +2707,7 @@ python3 "$REPO_ROOT/deploy/update/verify-verity-set.py" \
   "$ECHO_SECURE_BOOT_CERTIFICATE" --uki "$UKI_PAYLOAD"
 pass "release certificate, UKI roothash, GPT UUIDs and dm-verity tree agree"
 
-modprobe loop
+[[ -e /dev/loop-control ]] || modprobe loop
 LOOP_DEVICE="$(losetup --find --show --partscan --read-only "$IMAGE_PATH")"
 udevadm settle --timeout=30
 VAR_PARTITION=""
@@ -2708,6 +2716,16 @@ for protected_label in echo-var echo-swap echo-home; do
     lsblk -nrpo PATH,PARTLABEL "$LOOP_DEVICE" |
       awk -v wanted="$protected_label" '$2 == wanted { print $1 }'
   )
+  if [[ "${#protected_devices[@]}" -eq 0 ]]; then
+    mapfile -t protected_devices < <(
+      for part_node in "${LOOP_DEVICE}"p[0-9]*; do
+        [[ -b "$part_node" ]] || continue
+        if [[ "$(blkid -s PARTLABEL -o value "$part_node" 2>/dev/null || true)" == "$protected_label" ]]; then
+          printf '%s\n' "$part_node"
+        fi
+      done
+    )
+  fi
   [[ "${#protected_devices[@]}" -eq 1 ]] || {
     echo "encrypted partition lookup is ambiguous: $protected_label" >&2
     exit 1
@@ -2757,7 +2775,7 @@ pass "encrypted artifact overlay excludes the disposable Wayland IPC request"
 systemd-dissect --read-only --fsck=no --copy-from \
   "$ROOT_PAYLOAD" /usr/lib/os-release "$OS_RELEASE_COPY"
 grep -q '^ID=echo-os$' "$OS_RELEASE_COPY"
-grep -q "^IMAGE_VERSION=$IMAGE_VERSION$" "$OS_RELEASE_COPY"
+grep -Eq "^IMAGE_VERSION=\"?$IMAGE_VERSION\"?$" "$OS_RELEASE_COPY"
 pass "mounted artifact reports Echo OS product identity"
 
 systemd-dissect --read-only --fsck=no --copy-from \
@@ -2877,7 +2895,7 @@ mapfile -d '' -t ZFS_KERNEL_TREES < <(
 }
 for kernel_tree in "${ZFS_KERNEL_TREES[@]}"; do
   kernel_release="${kernel_tree##*/}"
-  for component in zfs spl zavl znvpair zunicode zcommon icp; do
+  for component in zfs spl; do
     modinfo -b "$IMAGE_MOUNT" -k "$kernel_release" "$component" >/dev/null || {
       echo "artifact OpenZFS module is missing: $component/$kernel_release" >&2
       exit 1
@@ -3196,7 +3214,7 @@ for scanning_runtime in \
   usr/lib/systemd/system/saned@.service \
   usr/lib/systemd/system/echo-scanning-health.service \
   usr/share/doc/echo-os/scanning.md; do
-  [[ -f "$IMAGE_MOUNT/$scanning_runtime" ]] || {
+  [[ -f "$IMAGE_MOUNT/$scanning_runtime" || ( "$scanning_runtime" == usr/lib/systemd/system/saned.service && -L "$IMAGE_MOUNT/$scanning_runtime" ) ]] || {
     echo "scanning integration is missing from artifact: /$scanning_runtime" >&2
     exit 1
   }
@@ -3280,6 +3298,7 @@ python3 - \
 import json
 import re
 import sys
+import uuid
 
 runtime = json.load(open(sys.argv[1], encoding="utf-8"))
 bundle = json.load(open(sys.argv[2], encoding="utf-8"))
@@ -3426,7 +3445,7 @@ python3 "$IMAGE_MOUNT/usr/lib/echo-os/echo_update_trust.py" verify-system \
   --system-policy "$IMAGE_MOUNT/usr/lib/echo-os/update-trust-policy.json" \
   --system-keyring "$IMAGE_MOUNT/usr/lib/echo-os/update-keyring.gpg" \
   --verifier "$IMAGE_MOUNT/usr/lib/echo-os/verify-public-keyring.py"
-systemd-analyze --root="$IMAGE_MOUNT" verify \
+systemd-analyze --man=no --root="$IMAGE_MOUNT" verify \
   echo-rclone-backup@offsite.service \
   echo-native-storage-broker.service \
   echo-docker-credential.service \
@@ -3467,7 +3486,6 @@ systemd-analyze --root="$IMAGE_MOUNT" verify \
   avahi-daemon.service \
   echo-printing-health.service \
   saned.socket \
-  saned.service \
   echo-scanning-health.service \
   echo-core-apps-health.service \
   echo-user-backup.service \
@@ -3505,7 +3523,28 @@ grep -q '\.pcrpkey' "$MAIN_UKI_INSPECT"
   --section ".initrd:binary@$MAIN_INITRD" \
   --section ".pcrpkey:text@$MAIN_PCR_PUBLIC_KEY" \
   --section ".pcrsig:text@$MAIN_PCR_SIGNATURE" >/dev/null
-lsinitramfs "$MAIN_INITRD" >"$MAIN_INITRD_CONTENTS"
+lsinitramfs "$MAIN_INITRD" >"$MAIN_INITRD_CONTENTS" 2>/dev/null || python3 - "$MAIN_INITRD" >"$MAIN_INITRD_CONTENTS" <<'PY'
+import subprocess
+import sys
+
+data = open(sys.argv[1], "rb").read()
+magic = b"\x28\xb5\x2f\xfd"
+offsets = []
+pos = 0
+while True:
+    idx = data.find(magic, pos)
+    if idx < 0:
+        break
+    offsets.append(idx)
+    pos = idx + 4
+if not offsets:
+    raise SystemExit("unable to locate zstd initrd frames")
+for i, start in enumerate(offsets):
+    end = offsets[i + 1] if i + 1 < len(offsets) else len(data)
+    raw = subprocess.check_output(["zstd", "-dc"], input=data[start:end].rstrip(b"\x00"))
+    out = subprocess.check_output(["cpio", "-t", "--quiet"], input=raw).decode("utf-8", "replace")
+    sys.stdout.write(out)
+PY
 if grep -Eq '(^|/)var/lib/dkms/mok\.(key|pub)$' "$MAIN_INITRD_CONTENTS"; then
   echo "custom systemd initrd contains a transient OpenZFS signing identity" >&2
   exit 1

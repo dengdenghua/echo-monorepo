@@ -1,8 +1,106 @@
 """Activate and validate a confirmed Windows desktop target before input."""
+
 from __future__ import annotations
 
-from typing import Any
+import contextlib
+import ctypes
+import sys
 import time
+from typing import Any
+
+_DPI_INITIALIZED = False
+
+
+def ensure_dpi_aware() -> float:
+    """Enable per-monitor DPI awareness on Windows and return the primary scale factor."""
+    global _DPI_INITIALIZED
+    if sys.platform != "win32":
+        return 1.0
+    if not _DPI_INITIALIZED:
+        _DPI_INITIALIZED = True
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)  # type: ignore[attr-defined]
+        except (AttributeError, OSError, ValueError):
+            with contextlib.suppress(AttributeError, OSError):
+                ctypes.windll.user32.SetProcessDPIAware()  # type: ignore[attr-defined]
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        dpi = int(ctypes.windll.user32.GetDpiForSystem())  # type: ignore[attr-defined]
+        if dpi > 0:
+            return round(dpi / 96.0, 2)
+    return 1.0
+
+
+def list_desktop_windows(*, limit: int = 40) -> list[dict[str, Any]]:
+    """Return visible top-level Windows desktop windows with non-empty titles."""
+    if sys.platform != "win32":
+        return []
+    import win32gui
+    import win32process
+
+    ensure_dpi_aware()
+    capped = max(1, min(int(limit), 100))
+    foreground = win32gui.GetForegroundWindow()
+    results: list[dict[str, Any]] = []
+
+    def _collect(hwnd: int, _extra: Any) -> bool:
+        if len(results) >= capped:
+            return False
+        if not win32gui.IsWindowVisible(hwnd):
+            return True
+        title = str(win32gui.GetWindowText(hwnd) or "").strip()
+        if not title:
+            return True
+        try:
+            _, pid = win32process.GetWindowThreadProcessId(hwnd)
+            rect = list(win32gui.GetWindowRect(hwnd))
+            app_name = str(win32gui.GetClassName(hwnd) or "")
+        except (OSError, ValueError):
+            return True
+        results.append(
+            {
+                "kind": "desktop_window",
+                "source": "computer",
+                "id": f"win32:{hwnd}:{pid}",
+                "hwnd": hwnd,
+                "pid": pid,
+                "title": title,
+                "app_name": app_name,
+                "rect": rect,
+                "frontmost": hwnd == foreground,
+                "minimized": bool(win32gui.IsIconic(hwnd)),
+            }
+        )
+        return True
+
+    win32gui.EnumWindows(_collect, None)
+    return results
+
+
+def focus_window_by_query(query: str) -> dict[str, Any]:
+    """Activate a Windows desktop window matching an id or title/class substring."""
+    if sys.platform != "win32":
+        return {"error": "desktop window focus helper is only supported on Windows"}
+    needle = str(query or "").strip()
+    if not needle:
+        return {"error": "missing window query"}
+    lower = needle.lower()
+    windows = list_desktop_windows(limit=100)
+    match = next(
+        (
+            win
+            for win in windows
+            if win["id"] == needle
+            or lower in str(win.get("title") or "").lower()
+            or lower in str(win.get("app_name") or "").lower()
+        ),
+        None,
+    )
+    if match is None:
+        return {"error": f"no visible window matches {needle!r}"}
+    activated = activate_window_target(match)
+    if activated.get("error"):
+        return activated
+    return {"ok": True, "window": match}
 
 
 def _target_title_matches(target: dict[str, Any], hwnd: int, gui: Any) -> bool:
@@ -33,19 +131,22 @@ def window_target(hwnd: int) -> dict[str, Any]:
         raise ValueError("target window is no longer available")
     _, pid = win32process.GetWindowThreadProcessId(hwnd)
     return {
-        "kind": "desktop_window", "source": "computer",
-        "id": f"win32:{hwnd}:{pid}", "title": win32gui.GetWindowText(hwnd),
-        "app_id": str(pid), "app_name": win32gui.GetClassName(hwnd),
+        "kind": "desktop_window",
+        "source": "computer",
+        "id": f"win32:{hwnd}:{pid}",
+        "title": win32gui.GetWindowText(hwnd),
+        "app_id": str(pid),
+        "app_name": win32gui.GetClassName(hwnd),
         "frontmost": hwnd == win32gui.GetForegroundWindow(),
         "minimized": bool(win32gui.IsIconic(hwnd)),
     }
 
 
 def _foreground(hwnd: int, gui: Any, processes: Any) -> None:
-    try:
+    import contextlib
+
+    with contextlib.suppress(Exception):
         gui.SetForegroundWindow(hwnd)
-    except Exception:
-        pass
     if gui.GetForegroundWindow() == hwnd:
         return
     # Let the accessibility provider focus its own window. Joining another
@@ -65,7 +166,9 @@ def _foreground(hwnd: int, gui: Any, processes: Any) -> None:
         time.sleep(0.025)
 
 
-def activate_window_target(target: dict[str, Any], *, point: tuple[int, int] | None = None) -> dict[str, Any]:
+def activate_window_target(
+    target: dict[str, Any], *, point: tuple[int, int] | None = None
+) -> dict[str, Any]:
     try:
         import win32con
         import win32gui
@@ -98,16 +201,23 @@ def activate_window_target(target: dict[str, Any], *, point: tuple[int, int] | N
                 if hit_root == hwnd:
                     break
                 if time.monotonic() >= deadline:
-                    return {"error": "click point is not on the confirmed target window; observe again",
-                            "point": list(point), "target_hwnd": hwnd, "hit_hwnd": hit,
-                            "hit_root_hwnd": hit_root, "target_rect": list(win32gui.GetWindowRect(hwnd))}
+                    return {
+                        "error": "click point is not on the confirmed target window; observe again",
+                        "point": list(point),
+                        "target_hwnd": hwnd,
+                        "hit_hwnd": hit,
+                        "hit_root_hwnd": hit_root,
+                        "target_rect": list(win32gui.GetWindowRect(hwnd)),
+                    }
                 time.sleep(0.025)
             if win32gui.GetForegroundWindow() != hwnd:
                 return {"error": "target lost foreground focus before input; no input sent"}
         if not win32gui.IsWindow(hwnd) or win32process.GetWindowThreadProcessId(hwnd)[1] != pid:
             return {"error": "target window changed identity before input; no input sent"}
         if not _target_title_matches(target, hwnd, win32gui):
-            return {"error": "target window title changed during activation; observe again; no input sent"}
+            return {
+                "error": "target window title changed during activation; observe again; no input sent"
+            }
         return {"ok": True, "target_id": target["id"]}
     except Exception as exc:  # noqa: BLE001
         return {"error": f"window activation failed: {type(exc).__name__}: {exc}"}

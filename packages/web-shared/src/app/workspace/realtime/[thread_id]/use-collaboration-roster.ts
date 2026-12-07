@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { TeamMode } from "@/components/workspace/team-mode-picker";
 import { useAgent, type Agent } from "@/core/agents";
 import { currentActorId } from "@/core/auth/api";
+import { readStoredTeamParticipantId } from "@/core/teams";
 import {
   useCoworkTrust,
   type TrustScore,
@@ -263,6 +264,7 @@ export function useCollaborationParticipant({
     firstString(threadIdentityQuery.data?.values?.title, initialPrompt) ||
     t.collab.defaultTeamName;
   const currentInviteActor = currentActorId(user);
+  const storedParticipantId = readStoredTeamParticipantId();
   const currentRoomParticipant = useMemo(
     () =>
       (collabSessionQuery.data?.room_participants ?? []).find((participant) => {
@@ -273,12 +275,20 @@ export function useCollaborationParticipant({
         const participantId =
           typeof participant.id === "string" ? participant.id.trim() : "";
         return (
-          actorId === currentInviteActor ||
-          participantId === currentInviteActor ||
-          participantId === `actor-${currentInviteActor}`
+          (currentInviteActor !== "" &&
+            (actorId === currentInviteActor ||
+              participantId === currentInviteActor ||
+              participantId === `actor-${currentInviteActor}`)) ||
+          (storedParticipantId !== null &&
+            (participantId === storedParticipantId ||
+              actorId === storedParticipantId))
         );
       }),
-    [collabSessionQuery.data?.room_participants, currentInviteActor],
+    [
+      collabSessionQuery.data?.room_participants,
+      currentInviteActor,
+      storedParticipantId,
+    ],
   );
   const canManageHumanInvites = useMemo(() => {
     const participantRole =
@@ -296,10 +306,22 @@ export function useCollaborationParticipant({
       ownerActorId === currentInviteActor
     );
   }, [currentInviteActor, currentRoomParticipant, threadIdentityQuery.data]);
-  const canWriteConversation =
-    !collabSessionQuery.data?.room_id ||
-    canManageHumanInvites ||
-    currentRoomParticipant?.role === "member";
+  const canWriteConversation = useMemo(() => {
+    if (!collabSessionQuery.data?.room_id) return true;
+    if (currentRoomParticipant) {
+      if (currentRoomParticipant.muted === true) return false;
+      const role = String(currentRoomParticipant.role ?? "")
+        .trim()
+        .toLowerCase();
+      if (role === "viewer") return false;
+      return role === "owner" || role === "admin" || role === "member";
+    }
+    return canManageHumanInvites;
+  }, [
+    canManageHumanInvites,
+    collabSessionQuery.data?.room_id,
+    currentRoomParticipant,
+  ]);
   const realtimeRoomParticipant =
     currentRoomParticipant ??
     (canManageHumanInvites

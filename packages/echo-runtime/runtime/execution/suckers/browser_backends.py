@@ -475,4 +475,76 @@ class ExtensionBackend:
         return self._call("screenshot", {})
 
 
-__all__ = ["ElectronBackend", "PlaywrightBackend", "ExtensionBackend"]
+class EchoChromiumBackend:
+    """In-process Echo-Chromium //chrome/browser/ego automation track."""
+
+    track = Track.ECHO_CHROMIUM
+
+    def __init__(
+        self,
+        transport: Transport | None = None,
+        *,
+        available_probe: Callable[[], bool] | None = None,
+        pipe_name: str | None = None,
+    ) -> None:
+        self._pipe_name = pipe_name
+        self._client: Any = None
+        self._transport = transport or self._default_transport
+        self._available_probe = available_probe or self._default_available
+
+    def available(self) -> bool:
+        return bool(self._available_probe())
+
+    def _default_available(self) -> bool:
+        from runtime.execution.suckers.echo_chromium_client import (
+            probe_ego_pipe_available,
+        )
+
+        return bool(probe_ego_pipe_available(self._pipe_name))
+
+    def _default_transport(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from runtime.execution.suckers.echo_chromium_client import EchoChromiumClient
+
+        if self._client is None:
+            self._client = EchoChromiumClient(pipe_name=self._pipe_name)
+        return self._client.execute_action(action, payload)
+
+    def _call(self, action: str, payload: dict[str, Any]) -> BrowserResult:
+        return BrowserResult.from_track(self.track, self._transport(action, payload))
+
+    def navigate(self, url: str) -> BrowserResult:
+        return self._call("navigate", {"url": url})
+
+    def click(self, selector: str) -> BrowserResult:
+        return self._call("click", {"selector": selector})
+
+    def type(self, selector: str, text: str, *, clear: bool = False) -> BrowserResult:
+        return self._call("type", {"selector": selector, "text": text, "clear": clear})
+
+    def scroll(self, *, selector: str | None = None, delta_y: int = 0) -> BrowserResult:
+        payload: dict[str, Any] = {}
+        if selector:
+            payload["selector"] = selector
+        if delta_y:
+            payload["deltaY"] = int(delta_y)
+        return self._call("scroll", payload)
+
+    def wait(self, selector: str, *, timeout_ms: int = 10_000) -> BrowserResult:
+        return self._call("wait", {"selector": selector, "timeout": int(timeout_ms)})
+
+    def state(self, *, max_items: int = 30) -> BrowserResult:
+        return self._call("state", {"max_items": int(max_items)})
+
+    def extract(self) -> BrowserResult:
+        return self._call("extract", {})
+
+    def screenshot(self, path: str = "", *, full_page: bool = False) -> BrowserResult:
+        return self._call("screenshot", {})
+
+
+__all__ = [
+    "EchoChromiumBackend",
+    "ElectronBackend",
+    "ExtensionBackend",
+    "PlaywrightBackend",
+]

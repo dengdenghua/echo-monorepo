@@ -4,6 +4,7 @@ import {
   readFile,
   writeFile,
   mkdir,
+  readdir,
   symlink,
   lstat,
   rm,
@@ -81,7 +82,12 @@ async function fixture(entries: Parameters<typeof zip>[0]) {
   return { root, archive, dir };
 }
 
-it.each(["../outside.txt", "/tmp/outside.txt", "C:\\outside.txt"])(
+const escapingLinkTargets = [
+  "../outside.txt",
+  "/tmp/outside.txt",
+  ...(process.platform === "win32" ? ["C:\\outside.txt"] : []),
+];
+it.each(escapingLinkTargets)(
   "blocks symlink target %s before creating it",
   async (target) => {
     const { root, archive, dir } = await fixture([
@@ -118,8 +124,16 @@ it("rejects a final-component link instead of following it", async () => {
   const outside = path.join(root, "outside");
   await mkdir(outside);
   await symlink(outside, path.join(dir, "entry"), "junction");
-  await expect(extract(archive, { dir })).rejects.toThrow();
-  expect((await lstat(path.join(dir, "entry"))).isSymbolicLink()).toBe(true);
+  if (process.platform === "win32") {
+    await expect(extract(archive, { dir })).rejects.toThrow();
+    expect((await lstat(path.join(dir, "entry"))).isSymbolicLink()).toBe(true);
+  } else {
+    // Native POSIX extraction safely unlinks a pre-existing final symlink and
+    // writes a confined regular file without following into `outside`.
+    await extract(archive, { dir });
+    expect((await lstat(path.join(dir, "entry"))).isFile()).toBe(true);
+    expect(await readdir(outside)).toEqual([]);
+  }
 });
 
 it.each(["parent", "target"])(

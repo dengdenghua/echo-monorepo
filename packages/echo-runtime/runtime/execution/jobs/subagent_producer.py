@@ -111,6 +111,12 @@ def build_subagent_job_start(
         # registry's settle path); snapshot the attribution here while the
         # session is live and hand it over via the shared holder.
         holder["attribution"] = capture_attribution()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            from ._async_bridge import get_background_loop
+
+            loop = get_background_loop()
         thread_id = getattr(parent, "thread_id", None) or ""
         if owner and thread_id:
             try:
@@ -125,7 +131,6 @@ def build_subagent_job_start(
             except Exception:  # noqa: BLE001 — notice lane is best-effort
                 _log.debug("background job report session create failed", exc_info=True)
 
-        loop = asyncio.get_running_loop()
         done: asyncio.Future[JobOutcome] = loop.create_future()
         cancelled = threading.Event()
         # Audit T-03: cancellation must reach the in-flight child run, not

@@ -1,7 +1,6 @@
 import {
   lazy,
   Suspense,
-  useDeferredValue,
   useMemo,
   memo,
   createContext,
@@ -281,11 +280,7 @@ export const MarkdownContent = memo(
     );
     const proseSizeClass =
       CHAT_PROSE_SIZE[chatFontSizeProp ?? settings.display.chat_font_size];
-    // Defer the full-text cleaning so a streaming burst (many content updates
-    // per frame) coalesces into fewer passes instead of re-running the two
-    // whole-string regexes on every single token.
-    const deferredContent = useDeferredValue(content);
-    const renderContent = isLoading ? deferredContent : content;
+    const renderContent = content;
     const publicContent = useMemo(
       () =>
         stabilizeMarkdownTableCodePipes(

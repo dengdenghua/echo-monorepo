@@ -1,0 +1,1950 @@
+/* ==========================================================================
+ * TOP STATUS BAR - DYNAMIC THEME & WALLPAPER HARMONY
+ * ========================================================================== */
+
+/* 1. 象牙白 / theme-white: Apple macOS Light Mode Frosted Glass */
+.mac-menu-bar.theme-white,
+.theme-white .mac-menu-bar,
+.macos-desktop-root.theme-white .mac-menu-bar {
+  background: rgba(255, 255, 255, 0.72) !important;
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.85) 0%,
+    rgba(255, 255, 255, 0.65) 100%
+  ) !important;
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04) !important;
+  color: rgba(15, 23, 42, 0.92) !important;
+}
+
+.mac-menu-bar.theme-white .mac-menu-button,
+.mac-menu-bar.theme-white .mac-status-icon,
+.mac-menu-bar.theme-white .mac-clock,
+.mac-menu-bar.theme-white .mac-menu-logo,
+.theme-white .mac-menu-bar .mac-menu-button,
+.theme-white .mac-menu-bar .mac-status-icon,
+.theme-white .mac-menu-bar .mac-clock,
+.theme-white .mac-menu-bar .mac-menu-logo {
+  color: rgba(15, 23, 42, 0.88) !important;
+}
+
+.mac-menu-bar.theme-white .mac-menu-button:hover,
+.mac-menu-bar.theme-white .mac-menu-button.is-active,
+.mac-menu-bar.theme-white .mac-status-icon:hover,
+.mac-menu-bar.theme-white .mac-status-icon.is-active,
+.mac-menu-bar.theme-white .mac-clock:hover,
+.mac-menu-bar.theme-white .mac-clock.is-active,
+.mac-menu-bar.theme-white .mac-menu-logo:hover,
+.mac-menu-bar.theme-white .mac-menu-logo.is-active,
+.theme-white .mac-menu-bar .mac-menu-button:hover,
+.theme-white .mac-menu-bar .mac-menu-button.is-active,
+.theme-white .mac-menu-bar .mac-status-icon:hover,
+.theme-white .mac-menu-bar .mac-status-icon.is-active,
+.theme-white .mac-menu-bar .mac-clock:hover,
+.theme-white .mac-menu-bar .mac-clock.is-active,
+.theme-white .mac-menu-bar .mac-menu-logo:hover,
+.theme-white .mac-menu-bar .mac-menu-logo.is-active {
+  background: rgba(0, 0, 0, 0.08) !important;
+  color: #0f172a !important;
+}
+
+/* 象牙白状态栏中的 AI Network 胶囊与工作区下拉按钮 */
+.theme-white .mac-menu-bar button[aria-label*="AI Network"],
+.mac-menu-bar.theme-white button[aria-label*="AI Network"] {
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  background-color: rgba(0, 0, 0, 0.06) !important;
+  color: rgba(15, 23, 42, 0.9) !important;
+}
+
+.theme-white .mac-menu-bar button[aria-label*="AI Network"]:hover,
+.mac-menu-bar.theme-white button[aria-label*="AI Network"]:hover {
+  background-color: rgba(0, 0, 0, 0.1) !important;
+  color: #0f172a !important;
+}
+
+.theme-white .mac-menu-bar button[aria-label="空间与模式控制"],
+.mac-menu-bar.theme-white button[aria-label="空间与模式控制"] {
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  background-color: rgba(0, 0, 0, 0.06) !important;
+  color: rgba(15, 23, 42, 0.9) !important;
+}
+
+.theme-white .mac-menu-bar button[aria-label="空间与模式控制"]:hover,
+.mac-menu-bar.theme-white button[aria-label="空间与模式控制"]:hover {
+  background-color: rgba(0, 0, 0, 0.1) !important;
+  color: #0f172a !important;
+}
+
+/* 2. 神经玻璃 / theme-glass: clear graphite glass over the wallpaper */
+.mac-menu-bar.theme-glass,
+.theme-glass .mac-menu-bar,
+.macos-desktop-root.theme-glass .mac-menu-bar {
+  background: rgba(16, 18, 22, 0.36) !important;
+  background-color: rgba(16, 18, 22, 0.36) !important;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06),
+    transparent
+  ) !important;
+  backdrop-filter: blur(28px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(150%) !important;
+  border-bottom: 1px solid var(--echo-line-strong) !important;
+  box-shadow: none !important;
+  color: var(--echo-ink) !important;
+}
+
+.mac-menu-bar.theme-glass .mac-menu-button,
+.mac-menu-bar.theme-glass .mac-status-icon,
+.mac-menu-bar.theme-glass .mac-clock,
+.mac-menu-bar.theme-glass .mac-menu-logo,
+.theme-glass .mac-menu-bar .mac-menu-button,
+.theme-glass .mac-menu-bar .mac-status-icon,
+.theme-glass .mac-menu-bar .mac-clock,
+.theme-glass .mac-menu-bar .mac-menu-logo {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+.mac-menu-bar.theme-glass .mac-menu-button:hover,
+.mac-menu-bar.theme-glass .mac-menu-button.is-active,
+.mac-menu-bar.theme-glass .mac-status-icon:hover,
+.mac-menu-bar.theme-glass .mac-status-icon.is-active,
+.mac-menu-bar.theme-glass .mac-clock:hover,
+.mac-menu-bar.theme-glass .mac-clock.is-active,
+.mac-menu-bar.theme-glass .mac-menu-logo:hover,
+.mac-menu-bar.theme-glass .mac-menu-logo.is-active,
+.theme-glass .mac-menu-bar .mac-menu-button:hover,
+.theme-glass .mac-menu-bar .mac-menu-button.is-active,
+.theme-glass .mac-menu-bar .mac-status-icon:hover,
+.theme-glass .mac-menu-bar .mac-status-icon.is-active,
+.theme-glass .mac-menu-bar .mac-clock:hover,
+.theme-glass .mac-menu-bar .mac-clock.is-active,
+.theme-glass .mac-menu-bar .mac-menu-logo:hover,
+.theme-glass .mac-menu-bar .mac-menu-logo.is-active {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+
+/* 3. 暗夜黑 / theme-dark: Obsidian Night Glass */
+.mac-menu-bar.theme-dark,
+.theme-dark .mac-menu-bar,
+.macos-desktop-root.theme-dark .mac-menu-bar {
+  background: rgba(9, 10, 12, 0.72) !important;
+  background-color: rgba(9, 10, 12, 0.72) !important;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    transparent 100%
+  ) !important;
+  backdrop-filter: blur(32px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(160%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+.mac-menu-bar.theme-dark .mac-menu-button,
+.mac-menu-bar.theme-dark .mac-status-icon,
+.mac-menu-bar.theme-dark .mac-clock,
+.mac-menu-bar.theme-dark .mac-menu-logo,
+.theme-dark .mac-menu-bar .mac-menu-button,
+.theme-dark .mac-menu-bar .mac-status-icon,
+.theme-dark .mac-menu-bar .mac-clock,
+.theme-dark .mac-menu-bar .mac-menu-logo {
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+.mac-menu-bar.theme-dark .mac-menu-button:hover,
+.mac-menu-bar.theme-dark .mac-menu-button.is-active,
+.mac-menu-bar.theme-dark .mac-status-icon:hover,
+.mac-menu-bar.theme-dark .mac-status-icon.is-active,
+.mac-menu-bar.theme-dark .mac-clock:hover,
+.mac-menu-bar.theme-dark .mac-clock.is-active,
+.mac-menu-bar.theme-dark .mac-menu-logo:hover,
+.mac-menu-bar.theme-dark .mac-menu-logo.is-active,
+.theme-dark .mac-menu-bar .mac-menu-button:hover,
+.theme-dark .mac-menu-bar .mac-menu-button.is-active,
+.theme-dark .mac-menu-bar .mac-status-icon:hover,
+.theme-dark .mac-menu-bar .mac-status-icon.is-active,
+.theme-dark .mac-menu-bar .mac-clock:hover,
+.theme-dark .mac-menu-bar .mac-clock.is-active,
+.theme-dark .mac-menu-bar .mac-menu-logo:hover,
+.theme-dark .mac-menu-bar .mac-menu-logo.is-active {
+  background: rgba(255, 255, 255, 0.15) !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+ * SURFACE LENS GHOSTING REMOVAL
+ * 彻底消除小组件错位重影、双重图片采样与反光撕裂
+ * ========================================================================== */
+.mac-surface-lens,
+.mac-surface-lens-raster {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* ==========================================================================
+ * VISUAL QUALITY & PERFORMANCE OPTIMIZATIONS (A11y, Contrast, Drag Framerate)
+ * ========================================================================== */
+
+/* 1. 窗口拖拽时 iframe 捕获防护与 GPU 渲染加速 */
+.mac-window[data-window-dragging] iframe,
+.macos-desktop-root[data-window-dragging] iframe {
+  pointer-events: none !important;
+}
+
+.mac-window[data-window-dragging] {
+  will-change: transform, left, top;
+}
+
+/* 2. 液态玻璃 (theme-glass) 高光壁纸下的文字可读性与 WCAG 边缘对比度增强 */
+.theme-glass .mac-window-title,
+.theme-glass .mac-quick-tile-menu,
+.theme-glass .mac-dock-label {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.theme-glass [data-liquid-surface] .text-slate-400,
+.theme-glass [data-liquid-surface] .text-muted-foreground {
+  color: rgba(226, 232, 240, 0.9) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+/* 3. 减弱动态效果时的无障碍降级与帧率保护 */
+@media (prefers-reduced-motion: reduce) {
+  .mac-window {
+    transition: none !important;
+    animation: none !important;
+  }
+  .mac-window[data-window-dragging] {
+    box-shadow: 0 18px 48px rgba(3, 6, 25, 0.35) !important;
+  }
+}
+
+/* 4. 极简意图态 (is-mode-pure) 下的 Dock 沉浸聚焦：减淡并微移，悬停时即时点亮 */
+.macos-desktop-root.is-mode-pure .mac-dock {
+  opacity: 0.55;
+  transform: translateX(-50%) translateY(4px);
+  transition:
+    opacity 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.macos-desktop-root.is-mode-pure .mac-dock:hover {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Keep the menu's colour close to the wallpaper instead of amplifying it twice.
+   Preserve the user's blur setting while capping the extra saturation. */
+.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit .mac-menu-bar,
+.macos-desktop-root.mac-wallpaper-orbit[data-liquid-custom="true"]:not(
+    [data-liquid-native="ready"]
+  )
+  .mac-menu-bar {
+  backdrop-filter: blur(var(--liquid-blur-ultra-thin, 26px))
+    saturate(min(var(--liquid-saturation, 112%), 112%)) !important;
+  -webkit-backdrop-filter: blur(var(--liquid-blur-ultra-thin, 26px))
+    saturate(min(var(--liquid-saturation, 112%), 112%)) !important;
+}
+
+/* 6. Dock 玻璃底托光泽与反射增强 (Dock Glass Tray Refraction) */
+.mac-dock {
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+
+/* 石墨 (graphite) and 神经玻璃 (neural glass) are one family at two
+ * densities. Graphite: the brand glass token (a 72% graphite film) on the
+ * menu bar and Dock, dense windows and a dimmed wallpaper. Neural glass: the
+ * wallpaper at full strength reads through clear graphite glass (the tuned
+ * film), held apart by blur and hairlines. No navy, no colour cast. */
+.macos-desktop-root.theme-dark {
+  --liquid-fill-floor-ultra-thin: 72%;
+  --liquid-fill-floor-thin: 72%;
+  --liquid-fill-floor-ultra-thick: 92%;
+  --liquid-fill-floor-inner: 62%;
+}
+
+.macos-desktop-root.theme-dark > .desktop-wallpaper {
+  filter: brightness(0.62);
+}
+
+.macos-desktop-root.theme-glass {
+  --liquid-fill-floor-ultra-thin: 24%;
+  --liquid-fill-floor-thin: 30%;
+}
+
+.macos-desktop-root.theme-dark [data-task-card="true"] {
+  background: color-mix(in srgb, var(--echo-surface) 94%, transparent);
+  border: 1px solid var(--echo-line-strong);
+  box-shadow: var(--echo-shadow-raised);
+  backdrop-filter: blur(24px);
+}
+
+.macos-desktop-root.theme-glass [data-task-card="true"] {
+  background: color-mix(in srgb, var(--echo-surface) 46%, transparent);
+  border: 1px solid var(--echo-line-strong);
+  box-shadow: var(--echo-shadow-raised);
+  backdrop-filter: blur(var(--echo-blur-glass)) saturate(140%);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) [data-task-card="true"] h4 {
+  color: var(--echo-ink);
+  font-weight: 500;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  [data-task-card="true"]
+  button.bg-blue-600 {
+  background: var(--echo-action);
+  color: var(--echo-on-action);
+  box-shadow: none;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  [data-task-card="true"]
+  button.bg-blue-600:hover {
+  background: color-mix(in srgb, var(--echo-action) 86%, transparent);
+}
+
+.macos-desktop-root.theme-dark .mac-menu-bar {
+  border-bottom: 1px solid var(--echo-line) !important;
+  box-shadow: none !important;
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root.theme-dark .mac-dock {
+  border-color: var(--echo-line-strong) !important;
+}
+
+.macos-desktop-root.theme-dark .mac-dock .mac-app-icon {
+  filter: saturate(0.7);
+  transition: filter 180ms ease;
+}
+
+.macos-desktop-root.theme-dark .mac-dock .dock-item:hover .mac-app-icon {
+  filter: saturate(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macos-desktop-root.theme-dark .mac-dock .mac-app-icon {
+    transition: none;
+  }
+}
+
+.macos-desktop-root.theme-dark [data-intent-composer] {
+  background: color-mix(in srgb, var(--echo-surface) 92%, transparent);
+  border-color: var(--echo-line-strong);
+  box-shadow: var(--echo-shadow-raised);
+}
+
+.macos-desktop-root.theme-glass [data-intent-composer] {
+  background: color-mix(in srgb, var(--echo-surface) 42%, transparent);
+  border-color: var(--echo-line-strong);
+  box-shadow: var(--echo-shadow-raised);
+  backdrop-filter: blur(var(--echo-blur-glass)) saturate(140%);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  [data-intent-composer]:focus-within {
+  border-color: color-mix(in srgb, var(--echo-core) 55%, transparent);
+  box-shadow:
+    0 0 0 3px var(--echo-core-soft),
+    var(--echo-shadow-raised);
+}
+
+/* ECHO theme-bound floating material ----------------------------------------
+ * The desktop theme decides the glass film, not the OS colour scheme: snow
+ * gets a white film with graphite text, graphite and neural glass a graphite
+ * film with snow text. Menus, Spotlight, Control Center and Notification
+ * Center carry text, and the menu-bar menus cannot blur the wallpaper (the
+ * menu bar is their backdrop root), so their film keeps a legibility floor
+ * instead of letting desktop content read through the copy. Selection and
+ * "on" states use the Echo Core accent instead of system blue; today in the
+ * calendar is a selection, not an alarm. */
+.macos-desktop-root {
+  --mac-blue: var(--echo-core);
+  --liquid-fill-floor-thick: 88%;
+}
+
+.macos-desktop-root.theme-white {
+  --liquid-film-base: #ffffff;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) {
+  --liquid-film-base: #101216;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center
+  ) {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center
+  )
+  :is(span, strong, p, label, button, input, header, svg):not(
+    [class*="text-"],
+    .mac-app-icon-art,
+    .mac-app-icon-glyph,
+    .mac-control-round,
+    .is-today,
+    small,
+    kbd,
+    .mac-menu-shortcut,
+    .mac-spotlight-heading,
+    .mac-result-kind,
+    .mac-spotlight-footer
+  ) {
+  color: inherit !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-menu-dropdown,
+    .mac-desktop-context-menu,
+    .mac-spotlight,
+    .mac-control-center,
+    .mac-notification-center
+  )
+  :is(
+    small,
+    kbd,
+    .mac-menu-shortcut,
+    .mac-spotlight-heading,
+    .mac-result-kind,
+    .mac-spotlight-footer,
+    .mac-spotlight-search-icon,
+    .mac-calendar-week span,
+    .mac-control-footer
+  ) {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-spotlight-input::placeholder {
+  color: var(--echo-ink-faint) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-menu-separator, .mac-desktop-context-menu > div) {
+  background: var(--echo-line-strong) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-control-center
+  .mac-control-round {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root
+  :is(.mac-menu-item, .mac-desktop-context-menu button):hover:not(:disabled),
+.macos-desktop-root .mac-spotlight-result.is-selected {
+  color: var(--echo-ink) !important;
+  background: color-mix(in srgb, var(--echo-core) 22%, transparent) !important;
+  box-shadow: none !important;
+}
+
+/* Spotlight opens Return on the selected row; a hovered row only lightens,
+   so the pointer resting on a result no longer shows two selected rows. */
+.macos-desktop-root .mac-spotlight-result:hover:not(.is-selected) {
+  color: var(--echo-ink) !important;
+  background: color-mix(in srgb, var(--echo-ink) 6%, transparent) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root .mac-spotlight-result::before {
+  background: var(--echo-core) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root
+  .mac-control-center
+  :is(.mac-control-round.is-on, .mac-control-tile.is-on .mac-control-round) {
+  color: var(--echo-on-core) !important;
+  background: var(--echo-core) !important;
+}
+
+.macos-desktop-root .mac-control-center .mac-control-tile.is-on {
+  color: var(--echo-ink) !important;
+  background-color: color-mix(
+    in srgb,
+    var(--echo-core) 22%,
+    transparent
+  ) !important;
+}
+
+.macos-desktop-root .mac-calendar-days span.is-today {
+  color: var(--echo-on-core) !important;
+  background: var(--echo-core) !important;
+}
+
+/* Text menus read like paper, not like a lens: an opaque film
+ * and no specular glare, so nothing behind them competes with the copy.
+ * Menus open inside the menu bar, whose backdrop filter is their backdrop
+ * root, so their own blur never reaches the desktop: with any translucency
+ * the 新手引导 chip read through the snow ECHO menu as crisp ink. */
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  :is(.mac-menu-dropdown, .mac-desktop-context-menu) {
+  background-color: var(--liquid-custom-colour) !important;
+}
+
+.macos-desktop-root
+  :is(.mac-menu-dropdown, .mac-desktop-context-menu) {
+  background-image: none !important;
+}
+
+.macos-desktop-root
+  :is(.mac-menu-dropdown, .mac-desktop-context-menu)::before,
+.macos-desktop-root
+  :is(.mac-menu-dropdown, .mac-desktop-context-menu)::after {
+  opacity: 0 !important;
+}
+
+.macos-desktop-root[data-liquid-custom="true"]:not([data-liquid-native="ready"])
+  .mac-notification-empty {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-custom-colour) var(--liquid-fill-inner),
+    transparent
+  ) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-notification-empty {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-notification-center
+  .mac-notification-empty
+  strong {
+  color: var(--echo-ink) !important;
+}
+
+/* Toasts portal outside the desktop root and take their light/dark palette
+ * from the OS theme, while their surface follows the desktop theme on <html>.
+ * Keep the description on the same scope as the surface so a snow desktop on
+ * a dark OS does not print white text on a white toast. */
+html[data-echo-theme] [data-sonner-toast] [data-description] {
+  color: var(--muted-foreground) !important;
+}
+
+/* Keep toasts safely clear of the top menu bar, desktop shortcut column,
+ * and right-edge drawers (Control Center, Notification Center, Liquid Glass). */
+[data-sonner-toaster][data-y-position="top"] {
+  top: 38px !important;
+}
+
+[data-sonner-toaster][data-y-position="bottom"] {
+  bottom: 44px !important;
+  transition: bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root:has(.macos-desktop-root .mac-dock[data-dock-revealed="true"])
+  [data-sonner-toaster][data-y-position="bottom"],
+:root:has(.macos-desktop-root [data-dock-container][data-dock-revealed="true"])
+  [data-sonner-toaster][data-y-position="bottom"] {
+  bottom: 108px !important;
+}
+
+:root:has(.macos-desktop-root:not(.is-mode-pure) .mac-desktop-icons)
+  [data-sonner-toaster][data-x-position="right"] {
+  right: 116px !important;
+}
+
+:root:has(:is(.mac-control-center, .mac-notification-center))
+  [data-sonner-toaster][data-x-position="right"] {
+  right: calc(8px + 320px + 12px) !important;
+}
+
+:root:has(.mac-liquid-glass-panel)
+  [data-sonner-toaster][data-x-position="right"] {
+  right: calc(8px + 382px + 12px) !important;
+}
+
+@media (max-width: 640px) {
+  :root:has(
+      :is(
+        .mac-control-center,
+        .mac-notification-center,
+        .mac-liquid-glass-panel
+      )
+    )
+    [data-sonner-toaster] {
+    visibility: hidden;
+  }
+}
+
+/* Keyboard focus ------------------------------------------------------------
+ * Menu-bar titles and status items and Dock items only had the base faint 1px
+ * ring (ring at 50%), so keyboard focus was nearly invisible. They show a 2px
+ * Echo Core ring; a focused menu item is highlighted like a hovered one and
+ * keeps an inset ring so it stays distinct from the pointer's row. */
+.macos-desktop-root .mac-menu-bar button:focus-visible {
+  outline: 2px solid var(--echo-core);
+  outline-offset: 0;
+}
+
+.macos-desktop-root .mac-menu-dropdown .mac-menu-item:focus-visible {
+  color: var(--echo-ink) !important;
+  background: color-mix(in srgb, var(--echo-core) 22%, transparent) !important;
+  box-shadow: none !important;
+  outline: 2px solid var(--echo-core);
+  outline-offset: -2px;
+}
+
+.macos-desktop-root .mac-dock :is(.dock-item, button):focus-visible {
+  outline: 2px solid var(--echo-core);
+  outline-offset: 2px;
+}
+
+/* Finder on the graphite and neural-glass desktops ------------------------
+ * The Finder was authored as a light-only window, so on a graphite desktop
+ * it was the one pale window among dark ones. Its panes follow the theme
+ * tokens here; accents (row hover, transfers, drop target) use Echo Core in
+ * every theme instead of system blue. */
+.macos-desktop-root .mac-finder-table > li:not(.mac-finder-table-head):hover {
+  background: var(--echo-core-soft) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root .mac-finder-row-actions button:hover {
+  color: var(--echo-core) !important;
+  background: var(--echo-core-soft) !important;
+}
+
+.macos-desktop-root .mac-finder-transfer {
+  background: var(--echo-core-soft);
+  border-bottom-color: color-mix(in srgb, var(--echo-core) 20%, transparent);
+}
+
+.macos-desktop-root .mac-finder-transfer > svg {
+  color: var(--echo-core);
+}
+
+.macos-desktop-root .mac-finder-transfer-progress {
+  background: color-mix(in srgb, var(--echo-core) 15%, transparent);
+}
+
+.macos-desktop-root .mac-finder-transfer i {
+  background: var(--echo-core);
+}
+
+.macos-desktop-root .mac-finder-drop-overlay {
+  color: var(--echo-core);
+  background: color-mix(in srgb, var(--echo-surface) 92%, transparent);
+  border-color: color-mix(in srgb, var(--echo-core) 55%, transparent);
+}
+
+.macos-desktop-root .mac-finder-drop-overlay span {
+  color: var(--echo-ink-muted);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-window {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-finder-toolbar, .mac-finder-status) {
+  color: var(--echo-ink-muted) !important;
+  background: color-mix(
+    in srgb,
+    var(--echo-surface-raised) 72%,
+    transparent
+  ) !important;
+  border-color: var(--echo-line) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-location {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-finder-traffic, .mac-finder-navigation, .mac-finder-actions)
+  button {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-finder-traffic, .mac-finder-navigation, .mac-finder-actions)
+  button:is(:hover:not(:disabled), .is-active) {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-toolbar-divider {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-sidebar {
+  background: color-mix(
+    in srgb,
+    var(--echo-surface-sunken) 60%,
+    transparent
+  ) !important;
+  border-right-color: var(--echo-line) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-sidebar p {
+  color: var(--echo-ink-faint) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-sidebar button {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-finder-sidebar
+  button:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-finder-sidebar
+  button.is-selected {
+  background: rgba(255, 255, 255, 0.11) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-content {
+  background: color-mix(
+    in srgb,
+    var(--echo-surface) 90%,
+    transparent
+  ) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-table-head {
+  color: var(--echo-ink-muted) !important;
+  background: var(--echo-surface) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-table > li {
+  border-bottom-color: var(--echo-line) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-finder-table li > span, .mac-finder-row-actions button) {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-row-actions {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--echo-surface) 16px
+  ) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-finder-empty,
+    .mac-finder-local-empty,
+    .mac-finder-local-empty span
+  ) {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-finder-empty strong, .mac-finder-local-empty strong) {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-finder-error {
+  color: var(--echo-breach);
+  background: var(--echo-breach-soft);
+  border-color: color-mix(in srgb, var(--echo-breach) 30%, transparent);
+}
+
+.macos-desktop-root .mac-finder-sidebar button.is-selected svg {
+  color: var(--echo-core) !important;
+}
+
+/* About and system confirmations ---------------------------------------------
+ * The ECHO app tile is graphite with the snow mark and its core light, not a
+ * violet gradient; primary buttons are the monochrome action, not system
+ * blue. On the graphite and neural-glass desktops these dialogs sit on the
+ * graphite film with snow text instead of graphite text on grey glass. */
+.macos-desktop-root :is(.mac-about-mark, .mac-system-action-mark) {
+  background: linear-gradient(180deg, #1b1f25, #0c0e11) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 28px rgba(0, 0, 0, 0.35) !important;
+}
+
+.macos-desktop-root
+  :is(
+    .mac-about-settings,
+    .mac-about-update-actions button.is-primary,
+    .mac-system-action-buttons button.is-primary
+  ) {
+  color: var(--echo-on-action) !important;
+  background: var(--echo-action) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root .mac-about-update-icon {
+  color: var(--echo-ink-muted);
+  background: color-mix(in srgb, var(--echo-ink) 8%, transparent);
+}
+
+.macos-desktop-root .mac-system-action-copy .mac-system-action-error {
+  color: var(--echo-breach);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-about-dialog, .mac-system-action-dialog) {
+  color: var(--echo-ink) !important;
+  background-color: color-mix(
+    in srgb,
+    var(--echo-surface) 94%,
+    transparent
+  ) !important;
+  background-image: none !important;
+  border-color: var(--echo-line-strong) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-about-dialog, .mac-system-action-dialog)::before,
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-about-dialog, .mac-system-action-dialog)::after {
+  opacity: 0 !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-about-dialog dl, .mac-about-update) {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid var(--echo-line) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-about-dialog dl, .mac-about-update)::before,
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-about-dialog dl, .mac-about-update)::after {
+  opacity: 0 !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-about-dialog > p,
+    .mac-about-dialog dt,
+    .mac-about-dialog > small,
+    .mac-about-update-heading small,
+    .mac-system-action-copy > p:not(.mac-system-action-error)
+  ) {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-about-update-actions button:not(.is-primary),
+    .mac-system-action-buttons button:not(.is-primary)
+  ) {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: var(--echo-line-strong) !important;
+  box-shadow: none !important;
+}
+
+/* A selected or focused desktop icon highlights its label with Echo Core. */
+.macos-desktop-root
+  .mac-desktop-icon:is(:focus, :active)
+  .mac-desktop-icon-label {
+  color: var(--echo-on-core);
+  background: var(--echo-core);
+  box-shadow: none;
+}
+
+/* 神经玻璃 windows -------------------------------------------------------------
+ * Neural glass is the translucent member of the graphite family: window
+ * bodies are frosted graphite glass, so the wallpaper reads through every
+ * window, panel and the Finder. Graphite keeps them solid. Popovers and menus
+ * stay on their legibility floor. */
+.macos-desktop-root.theme-glass :is(.mac-window, .mac-finder-window) {
+  --background: color-mix(in srgb, var(--echo-surface) 84%, transparent);
+  --card: color-mix(in srgb, var(--echo-surface-raised) 86%, transparent);
+  --sidebar: color-mix(in srgb, var(--echo-surface-sunken) 78%, transparent);
+  background-color: color-mix(
+    in srgb,
+    var(--echo-surface) 78%,
+    transparent
+  ) !important;
+  backdrop-filter: blur(44px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(44px) saturate(140%) !important;
+}
+
+.macos-desktop-root.theme-glass
+  :is(.mac-finder-content, .mac-finder-table-head) {
+  background: color-mix(
+    in srgb,
+    var(--echo-surface) 76%,
+    transparent
+  ) !important;
+}
+
+.macos-desktop-root.theme-glass .mac-finder-sidebar {
+  background: color-mix(
+    in srgb,
+    var(--echo-surface-sunken) 70%,
+    transparent
+  ) !important;
+}
+
+/* Desktop icon labels: consistent pill framing on both Light and Dark themes. */
+.macos-desktop-root .mac-desktop-icon-label {
+  padding: 2px 9px 3px;
+  border-radius: 999px;
+}
+
+.macos-desktop-root.theme-white .mac-desktop-icon-label {
+  color: var(--echo-ink);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  text-shadow: none;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-desktop-icon-label {
+  color: rgba(248, 251, 255, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 16, 24, 0.46);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 2px 8px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* About on short screens -----------------------------------------------------
+ * The full layout is about 610 px tall; at 1280x720 the space above the Dock
+ * is 587 px, so About scrolled and the © line sat on its bottom edge. Below
+ * 800 px of height it tightens instead: a smaller mark, less padding and
+ * shorter rows, so everything down to the © line fits without scrolling.
+ * The scroll cap stays as the fallback for even shorter screens. */
+@media (max-height: 800px) {
+  .macos-desktop-root .mac-about-dialog {
+    min-height: 0;
+    padding: 24px 26px 16px;
+  }
+
+  .macos-desktop-root .mac-about-dialog .mac-about-mark {
+    width: 72px;
+    height: 72px;
+    border-radius: 20px;
+  }
+
+  .macos-desktop-root .mac-about-dialog .mac-about-mark svg {
+    width: 40px;
+    height: 40px;
+  }
+
+  .macos-desktop-root .mac-about-dialog h1 {
+    margin-top: 10px;
+    font-size: 22px;
+  }
+
+  .macos-desktop-root .mac-about-dialog dl {
+    margin-top: 14px;
+    padding: 8px 14px;
+  }
+
+  .macos-desktop-root .mac-about-dialog dl div {
+    min-height: 22px;
+  }
+
+  .macos-desktop-root .mac-about-dialog .mac-about-update {
+    margin-top: 10px;
+    padding: 10px 12px;
+  }
+
+  .macos-desktop-root .mac-about-dialog .mac-about-update-actions {
+    margin-top: 8px;
+  }
+
+  .macos-desktop-root .mac-about-dialog .mac-about-settings {
+    margin-top: 10px;
+  }
+
+  .macos-desktop-root .mac-about-dialog > small {
+    margin-top: 8px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Echo glass glyph icon family (core/icons/echo-glyph-icons.tsx).
+ * Every built-in app shares one frosted-glass plate with a white monochrome
+ * line symbol (styles/echo-glass-icons.css); colour comes from the wallpaper.
+ * Declared last so it outranks the legacy graphite artwork rules above.
+ * -------------------------------------------------------------------------- */
+.macos-desktop-root .mac-app-icon[data-icon-source="glass"][data-echo-tone],
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-icon-source="glass"][data-echo-tone] {
+  overflow: hidden;
+  color: #fff;
+  border: 0 !important;
+  background: var(--echo-glass-plate-fill) !important;
+  box-shadow: var(--echo-glass-plate-shadow) !important;
+  backdrop-filter: var(--echo-glass-plate-blur);
+  -webkit-backdrop-filter: var(--echo-glass-plate-blur);
+}
+
+.macos-desktop-root
+  .mac-app-icon[data-icon-source="glass"][data-echo-tone]::before,
+.macos-desktop-root
+  .mac-app-icon[data-icon-source="glass"][data-echo-tone]::after,
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-icon-source="glass"][data-echo-tone]::before,
+.macos-desktop-root.mac-liquid-crystal
+  .mac-app-icon[data-icon-source="glass"][data-echo-tone]::after {
+  display: none !important;
+  content: none !important;
+}
+
+.macos-desktop-root
+  .mac-app-icon[data-icon-source="glass"]
+  .mac-app-icon-gloss {
+  opacity: 0 !important;
+}
+
+.macos-desktop-root
+  .mac-app-icon[data-icon-source="glass"]
+  .mac-app-icon-symbol {
+  position: relative;
+  z-index: 3;
+  display: block;
+  width: 54% !important;
+  height: 54% !important;
+  color: #fff;
+  filter: var(--echo-glass-symbol-shadow);
+  transition: transform 240ms var(--echo-glass-ease, ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .macos-desktop-root
+    :is(.dock-item:hover, .mac-launchpad-app:hover, .mac-desktop-icon:hover)
+    .mac-app-icon[data-icon-source="glass"]
+    .mac-app-icon-symbol {
+    transform: scale(1.06);
+  }
+}
+
+@media (forced-colors: active) {
+  .macos-desktop-root .mac-app-icon[data-icon-source="glass"] {
+    forced-color-adjust: none;
+  }
+}
+/* Dock label pill: the same frosted pill the TV launcher shows on focus. */
+@media (hover: hover) and (min-width: 641px) {
+  .macos-desktop-root .mac-dock .dock-item[data-label]::before {
+    position: absolute;
+    bottom: calc(100% + 14px);
+    left: 50%;
+    z-index: 6;
+    padding: 4px 11px 5px;
+    border: 1px solid rgb(255 255 255 / 0.42);
+    border-radius: 999px;
+    background:
+      linear-gradient(155deg, rgb(255 255 255 / 0.2), rgb(13 22 36 / 0.55)),
+      rgb(22 30 42 / 0.6);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.32),
+      0 8px 22px rgb(3 9 25 / 0.32);
+    color: #f8fbff;
+    content: attr(data-label);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.96);
+    transition:
+      opacity 160ms ease,
+      transform 220ms var(--echo-glass-ease, ease-out);
+    backdrop-filter: blur(14px) saturate(150%);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+  }
+
+  .macos-desktop-root
+    .mac-dock
+    .dock-item[data-label]:is(:hover, :focus-visible)::before {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Task states on glass icons: a white halo indicates active work. */
+.macos-desktop-root .mac-app-icon[data-icon-source="glass"] {
+  --echo-app-accent: #ffffff;
+  --echo-app-glow: rgb(120 200 255 / 0.45);
+}
+
+.macos-desktop-root
+  .mac-app-icon[data-icon-source="glass"]:is(
+    [data-icon-state="active"],
+    [data-icon-state="thinking"]
+  ) {
+  box-shadow:
+    var(--echo-glass-plate-shadow),
+    0 0 0 2px rgb(255 255 255 / 0.75),
+    0 0 18px var(--echo-app-glow) !important;
+}
+
+/* Dock utilities (Downloads, Trash) share the same plate and squircle. */
+.mac-dock-glass-plate {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 22%;
+  corner-shape: squircle;
+}
+
+.mac-dock-trash .mac-dock-glass-plate > svg.echo-glass-symbol,
+.mac-dock-stack-folder .mac-dock-glass-plate > svg.echo-glass-symbol {
+  width: 54% !important;
+  height: 54% !important;
+  overflow: visible;
+  filter: var(--echo-glass-symbol-shadow) !important;
+  transition: transform 240ms var(--echo-glass-ease, ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mac-dock .dock-item:hover .mac-dock-glass-plate > svg.echo-glass-symbol {
+    transform: scale(1.06);
+  }
+}
+
+.mac-dock-glass-plate .mac-trash-contents {
+  position: absolute;
+  top: 17%;
+  right: 17%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 6px rgb(255 255 255 / 0.85);
+}
+
+@media (min-width: 641px) {
+  .mac-dock-stack-folder {
+    width: 52px;
+    height: 52px;
+  }
+}
+
+/* Control Center & Spotlight Liquid Glass + macOS 26 Capsule Sliders -------- */
+.macos-desktop-root .mac-spotlight-overlay {
+  background: rgba(10, 16, 28, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  :is(
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-spotlight,
+    .mac-liquid-glass-panel
+  ) {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.66),
+    rgba(240, 246, 255, 0.52)
+  ) !important;
+  backdrop-filter: blur(28px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.72) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 24px 64px rgba(8, 18, 42, 0.22) !important;
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  :is(.mac-control-center, .mac-notification-center) {
+  width: 332px;
+  padding: 12px;
+  border-radius: 24px;
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  .mac-liquid-glass-panel {
+  border-radius: 24px;
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  :is(
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-liquid-glass-panel
+  )::before {
+  inset: 0;
+  border-radius: inherit;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  .mac-control-center
+  :is(.mac-control-network, .mac-control-tile, .mac-control-slider) {
+  border-radius: 14px;
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  .mac-notification-center
+  :is(
+    .mac-notification-date,
+    .mac-calendar-panel,
+    .mac-notification-card,
+    .mac-notification-empty
+  ) {
+  border-radius: 14px;
+}
+
+.macos-desktop-root.theme-white .mac-dock-separator {
+  background: linear-gradient(
+    180deg,
+    rgba(15, 20, 30, 0.04) 0%,
+    rgba(15, 20, 30, 0.26) 30%,
+    rgba(15, 20, 30, 0.26) 70%,
+    rgba(15, 20, 30, 0.04) 100%
+  );
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.45);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass):not(
+    [data-liquid-transparency="100"]
+  ):not([data-liquid-native="ready"])
+  :is(
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-spotlight,
+    .mac-liquid-glass-panel
+  ) {
+  background: linear-gradient(
+    155deg,
+    rgba(24, 30, 44, 0.84),
+    rgba(14, 18, 28, 0.8)
+  ) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 26px 68px rgba(0, 0, 0, 0.48) !important;
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-liquid-glass-panel, .mac-glass-panel-header strong) {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-glass-panel-header small,
+    .mac-glass-fieldset legend,
+    .mac-liquid-glass-panel footer
+  ) {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-glass-panel-reset {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-panel-reset:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-style-options
+  button {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-style-options
+  button:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-style-options
+  button
+  small {
+  color: var(--echo-ink-muted) !important;
+  opacity: 1;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-style-options
+  button.is-selected {
+  color: var(--echo-ink) !important;
+  background: color-mix(
+    in srgb,
+    var(--echo-core) 20%,
+    rgba(255, 255, 255, 0.06)
+  ) !important;
+  border-color: color-mix(in srgb, var(--echo-core) 60%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--echo-core) 28%, transparent) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-glass-intensity-options {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-intensity-options
+  button {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-intensity-options
+  button:hover {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-intensity-options
+  button.is-selected {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.18) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-glass-parameter-list {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-glass-parameter > span, .mac-glass-parameter strong) {
+  color: rgba(244, 247, 251, 0.88) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-glass-parameter output {
+  color: var(--echo-core) !important;
+  font-weight: 600;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-parameter
+  input[type="range"] {
+  background: linear-gradient(
+    90deg,
+    var(--echo-core) 0 var(--glass-range-progress),
+    rgba(255, 255, 255, 0.18) var(--glass-range-progress) 100%
+  ) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-glass-tint-options button, .mac-glass-custom-tint) {
+  color: var(--echo-ink-muted) !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-glass-tint-options button:hover, .mac-glass-custom-tint:hover) {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-glass-tint-options
+  button.is-selected {
+  color: var(--echo-ink) !important;
+  background: color-mix(
+    in srgb,
+    var(--echo-core) 18%,
+    rgba(255, 255, 255, 0.08)
+  ) !important;
+  border-color: color-mix(in srgb, var(--echo-core) 60%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--echo-core) 26%, transparent) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-notification-date {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-notification-date span,
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-notification-day-row button {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass):not(
+    [data-liquid-transparency="100"]
+  ):not([data-liquid-native="ready"])
+  :is(.mac-calendar-panel, .mac-notification-card, .mac-notification-empty) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(
+    .mac-notification-card,
+    .mac-notification-card p,
+    .mac-notification-app strong
+  ) {
+  color: var(--echo-ink) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  :is(.mac-notification-card > span, .mac-notification-app small) {
+  color: var(--echo-ink-muted) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-notification-dismiss {
+  color: var(--echo-ink-muted) !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-notification-dismiss:hover {
+  color: var(--echo-ink) !important;
+  background: rgba(255, 255, 255, 0.18) !important;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-notification-list {
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-notification-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-notification-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.macos-desktop-root:not([data-liquid-transparency="100"]):not(
+    [data-liquid-native="ready"]
+  )
+  :is(.mac-control-network, .mac-control-tile:not(.is-on), .mac-control-slider) {
+  background: rgba(255, 255, 255, 0.44) !important;
+  border: 1px solid rgba(255, 255, 255, 0.58) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 2px 8px rgba(8, 18, 42, 0.06);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass):not(
+    [data-liquid-transparency="100"]
+  ):not([data-liquid-native="ready"])
+  :is(.mac-control-network, .mac-control-tile:not(.is-on), .mac-control-slider) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.macos-desktop-root .mac-control-slider input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  margin-top: 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.94) var(--mac-control-progress, 50%),
+    rgba(15, 23, 42, 0.14) var(--mac-control-progress, 50%)
+  );
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass)
+  .mac-control-slider
+  input[type="range"] {
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.9) var(--mac-control-progress, 50%),
+    rgba(255, 255, 255, 0.16) var(--mac-control-progress, 50%)
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.macos-desktop-root
+  .mac-control-slider
+  input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 0.5px solid rgba(15, 23, 42, 0.14);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  cursor: pointer;
+}
+
+.macos-desktop-root .mac-control-slider input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 0.5px solid rgba(15, 23, 42, 0.14);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  cursor: pointer;
+}
+
+.macos-desktop-root .mac-spotlight-footer {
+  padding: 8px 16px 9px;
+  color: rgba(24, 28, 38, 0.68);
+}
+
+.macos-desktop-root:is(.theme-dark, .theme-glass) .mac-spotlight-footer {
+  color: rgba(232, 238, 248, 0.72) !important;
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+
+/* ==========================================================================
+ * APPLE / HARMONYOS SPECULAR LIQUID GLASS & SPRING PHYSICS
+ * ========================================================================== */
+:root {
+  --echo-spring-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --echo-spring-bounce: cubic-bezier(0.16, 1.24, 0.36, 1);
+}
+
+.echo-glass-specular {
+  box-shadow:
+    0 24px 68px -16px rgba(3, 7, 18, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+  transition:
+    transform 240ms var(--echo-spring-snappy),
+    box-shadow 220ms var(--echo-spring-snappy),
+    background-color 180ms ease;
+}
+
+.echo-intent-chip-spring {
+  transition:
+    transform 190ms var(--echo-spring-bounce),
+    background-color 150ms ease,
+    box-shadow 180ms ease;
+  will-change: transform;
+}
+
+.echo-intent-chip-spring:hover {
+  transform: translateY(-1px) scale(1.03);
+}
+
+.echo-intent-chip-spring:active {
+  transform: translateY(0) scale(0.97);
+}
+
+.echo-superhub-drag-halo {
+  box-shadow:
+    0 0 0 3px rgba(245, 158, 11, 0.28),
+    0 26px 76px -14px rgba(245, 158, 11, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  transform: translateY(-50%) scale(1.012);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .echo-glass-specular,
+  .echo-intent-chip-spring {
+    transition: none !important;
+  }
+  .echo-intent-chip-spring:hover,
+  .echo-intent-chip-spring:active {
+    transform: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Visual Craftsmanship Tier:
+ *   1) Unfocused window optical recession & neutral traffic lights
+ *   2) Window minimize-to-dock / restore / graceful close keyframes
+ *   3) Dual-layer 450ms wallpaper crossfade + subtle pointer depth parallax
+ *   4) Anti-banding optical glass micro-grain & unified popover springs
+ *   5) Menu bar Dynamic AI Pill & Sonoma depth Lock Screen
+ * -------------------------------------------------------------------------- */
+:root {
+  --echo-glass-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.026'/%3E%3C/svg%3E");
+}
+
+/* 1) Window optical recession when unfocused */
+.macos-desktop-root .mac-window {
+  transition:
+    box-shadow 220ms ease,
+    filter 220ms ease,
+    border-color 220ms ease;
+}
+
+.macos-desktop-root .mac-window.is-unfocused {
+  filter: saturate(0.88) brightness(0.96);
+}
+
+.macos-desktop-root .mac-window.is-unfocused .mac-window-titlebar {
+  opacity: 0.84;
+}
+
+.macos-desktop-root .mac-window.is-unfocused .mac-window-title {
+  opacity: 0.68;
+}
+
+.macos-desktop-root .mac-window.is-unfocused .mac-traffic-lights:not(:hover) .mac-traffic-light {
+  background: color-mix(in srgb, var(--echo-ink, #9ca3af) 24%, transparent) !important;
+  border-color: color-mix(in srgb, var(--echo-ink, #9ca3af) 18%, transparent) !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root[data-adaptive-accent="true"] .mac-window:not(.is-unfocused) {
+  box-shadow:
+    0 24px 64px -18px rgba(0, 0, 0, 0.42),
+    0 0 0 1px var(--echo-wallpaper-rim, rgba(255, 255, 255, 0.22)),
+    0 10px 34px -14px var(--echo-wallpaper-glow, rgba(56, 189, 248, 0.16));
+}
+
+/* 2) Scale-to-Dock minimize, dock restore, and graceful close */
+@keyframes mac-window-minimize-to-dock {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 46vh, 0) scale(0.24, 0.16);
+  }
+}
+
+@keyframes mac-window-dock-restore {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 36vh, 0) scale(0.32, 0.22);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.012);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mac-window-graceful-close {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+.macos-desktop-root .mac-window.is-minimizing {
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  animation: mac-window-minimize-to-dock 180ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
+}
+
+.macos-desktop-root .mac-window.is-restoring {
+  transform-origin: 50% 100%;
+  animation: mac-window-dock-restore 260ms cubic-bezier(0.22, 1.12, 0.36, 1) both !important;
+}
+
+.macos-desktop-root .mac-window.is-closing {
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  animation: mac-window-graceful-close 150ms ease-out forwards !important;
+}
+
+/* 3) Wallpaper 450ms crossfade & subtle pointer depth parallax */
+.desktop-wallpaper-art-layer-prev,
+.desktop-wallpaper-art-layer-active,
+.desktop-wallpaper-art-crossfade-in {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.desktop-wallpaper-art-layer-prev {
+  z-index: 1;
+}
+
+.desktop-wallpaper-art-layer-active {
+  z-index: 2;
+}
+
+@keyframes mac-wallpaper-crossfade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.desktop-wallpaper-art-crossfade-in {
+  z-index: 3;
+  animation: mac-wallpaper-crossfade-in 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.desktop-wallpaper-art-depth {
+  transform: scale(1.018)
+    translate3d(
+      calc(var(--liquid-shift-x, 0px) * -0.4),
+      calc(var(--liquid-shift-y, 0px) * -0.4),
+      0
+    );
+  transition: transform 320ms ease-out;
+  will-change: transform;
+}
+
+/* 4) Anti-banding optical glass grain & unified spring popovers */
+:is(.mac-control-center, .mac-notification-center, .mac-spotlight) {
+  background-image: var(--echo-glass-grain);
+}
+
+@keyframes mac-popover-spring-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.macos-desktop-root .mac-control-center,
+.macos-desktop-root .mac-notification-center {
+  animation: mac-popover-spring-in 220ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.macos-desktop-root
+  :is(
+    .mac-control-center,
+    .mac-notification-center,
+    .mac-liquid-glass-panel,
+    .mac-spotlight
+  ) {
+  contain: layout style;
+}
+
+.macos-desktop-root .mac-control-tile,
+.macos-desktop-root .mac-notification-card,
+.macos-desktop-root .mac-dynamic-pill-popover {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    background-color 160ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1.08, 0.36, 1);
+}
+
+.macos-desktop-root .mac-dynamic-pill-popover {
+  animation: mac-popover-spring-in 180ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.macos-desktop-root .mac-spotlight,
+[data-testid="spotlight-quicklook-modal"] {
+  animation: mac-popover-spring-in 190ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+/* 5) Menu bar Dynamic AI Pill */
+.mac-dynamic-pill {
+  border: 1px solid color-mix(in srgb, var(--echo-wallpaper-rim, rgba(56, 189, 248, 0.4)) 70%, transparent);
+  background: color-mix(in srgb, var(--echo-wallpaper-accent-soft, rgba(56, 189, 248, 0.16)) 80%, rgba(15, 20, 28, 0.38));
+  color: inherit;
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: 0 2px 10px -4px var(--echo-wallpaper-glow, rgba(56, 189, 248, 0.25));
+  animation: mac-popover-spring-in 220ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.mac-dynamic-pill:hover {
+  filter: brightness(1.08);
+}
+
+.mac-dynamic-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--echo-wallpaper-accent, #38bdf8);
+  box-shadow: 0 0 8px var(--echo-wallpaper-accent, #38bdf8);
+  animation: mac-dock-task-pulse 2s ease-in-out infinite;
+}
+
+.mac-dynamic-pill[data-tone="rose"] .mac-dynamic-pill-dot {
+  background: #f43f5e;
+  box-shadow: 0 0 8px #f43f5e;
+}
+
+.mac-dynamic-pill[data-tone="amber"] .mac-dynamic-pill-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.mac-dynamic-pill[data-tone="emerald"] .mac-dynamic-pill-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px #10b981;
+}
+
+/* 6) Sonoma depth Lock Screen aesthetics */
+@keyframes mac-login-breathe {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.035) translate3d(-0.6%, -0.4%, 0);
+  }
+}
+
+.mac-login-wallpaper-breathe .desktop-wallpaper-art {
+  animation: mac-login-breathe 28s ease-in-out infinite alternate;
+}
+
+.mac-login-screen .mac-login-clock {
+  gap: 2px;
+}
+
+.mac-login-screen .mac-login-clock small {
+  margin-top: 0;
+  margin-bottom: 4px;
+  letter-spacing: 0.08em;
+  opacity: 0.88;
+}
+
+.mac-login-screen .mac-login-clock span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 220;
+  letter-spacing: -0.04em;
+  text-shadow:
+    0 6px 28px rgba(0, 0, 0, 0.36),
+    0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.mac-login-ai-brief {
+  margin-top: 10px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
+}
+
+/* 7) Next-Gen Calm Intent Canvas & Ephemeral Surface */
+.macos-desktop-root .echo-intent-composer-hero {
+  border-color: color-mix(
+    in srgb,
+    var(--echo-wallpaper-rim, rgba(56, 189, 248, 0.32)) 48%,
+    rgba(255, 255, 255, 0.16)
+  );
+  transition:
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.macos-desktop-root .echo-intent-composer-hero:focus-within {
+  box-shadow:
+    0 0 0 1px var(--echo-wallpaper-rim, rgba(56, 189, 248, 0.38)),
+    0 22px 54px -18px var(--echo-wallpaper-glow, rgba(56, 189, 248, 0.24));
+}
+
+.echo-ephemeral-canvas-dialog {
+  border-color: color-mix(
+    in srgb,
+    var(--echo-wallpaper-rim, rgba(56, 189, 248, 0.36)) 65%,
+    rgba(255, 255, 255, 0.2)
+  );
+  animation: mac-popover-spring-in 240ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-wallpaper-art-crossfade-in,
+  .desktop-wallpaper-art-depth,
+  .mac-login-wallpaper-breathe .desktop-wallpaper-art,
+  .macos-desktop-root .mac-window.is-minimizing,
+  .macos-desktop-root .mac-window.is-restoring,
+  .macos-desktop-root .mac-window.is-closing,
+  .macos-desktop-root .mac-control-center,
+  .macos-desktop-root .mac-notification-center,
+  .macos-desktop-root .mac-spotlight,
+  [data-testid="spotlight-quicklook-modal"],
+  .mac-dynamic-pill,
+  .mac-dynamic-pill-dot,
+  .mac-dynamic-pill-popover,
+  .echo-intent-composer-hero,
+  .echo-ephemeral-canvas-dialog {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}

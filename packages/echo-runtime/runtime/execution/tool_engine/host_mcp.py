@@ -100,6 +100,11 @@ class HostMCPBridge:
             )
         # HTTP handlers must not rely on ambient ContextVars inherited from
         # uvicorn. All coordinates and grants are captured from the host turn.
+        tool_name = params.name
+        if tool_name not in self.broker.catalog.names and tool_name.startswith("mcp_echo_"):
+            stripped = tool_name.removeprefix("mcp_echo_")
+            if stripped in self.broker.catalog.names:
+                tool_name = stripped
         with (
             execution_request_scope(self.request),
             session_scope(self.session),
@@ -108,7 +113,7 @@ class HostMCPBridge:
             self.request.task.resources.remaining_seconds()
             task = asyncio.create_task(
                 self.broker.invoke(
-                    params.name,
+                    tool_name,
                     params.arguments or {},
                     call_id=f"mcp:{ctx.request_id}",
                 )

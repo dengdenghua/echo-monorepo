@@ -9,6 +9,7 @@ DSH feature parity: point P1 repeat-tool-reminder (2026-08-14).
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from typing import Any
 
@@ -19,16 +20,32 @@ def _normalize_tool_args(args: dict[str, Any] | str) -> str:
     Sorts keys, stringifies values, and truncates long strings to detect
     "essentially the same call" while allowing minor variations.
     """
+    if isinstance(args, str):
+        stripped = args.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                parsed = json.loads(stripped)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, dict):
+                args = parsed
+            else:
+                return " ".join(stripped.split())[:200]
+        else:
+            return " ".join(stripped.split())[:200]
+
     if not isinstance(args, dict):
         return str(args)
 
     parts = []
     for key in sorted(args.keys()):
         value = args[key]
-        if isinstance(value, str) and len(value) > 200:
-            # Truncate long strings to detect repeated pattern even if
-            # the exact value varies slightly
-            value = value[:200]
+        if isinstance(value, str):
+            value = " ".join(value.split())
+            if len(value) > 200:
+                # Truncate long strings to detect repeated pattern even if
+                # the exact value varies slightly
+                value = value[:200]
         parts.append(f"{key}={value!r}")
     return ", ".join(parts)
 

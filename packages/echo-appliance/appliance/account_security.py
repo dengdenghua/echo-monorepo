@@ -28,6 +28,7 @@ from appliance.agent_api.auth import (
     clear_session_cookie,
     create_local_auth_router,
     hash_password,
+    session_cookie_names,
     verify_jwt_hs256,
     verify_password,
 )
@@ -478,7 +479,7 @@ def _cookie_without_stale_session(raw: str, security: ApplianceAccountSecurity) 
     session_name = next(
         (
             name
-            for name in (SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME)
+            for name in session_cookie_names()
             if parsed.get(name) is not None
         ),
         None,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from typing import Any
 
+from ._tool_bridge_context_budget import NativeContextBudgetError, fit_native_request
 from ._tool_bridge_loop_context import _NativeLoopContext, _NativeLoopDirective
 
 
@@ -66,6 +67,9 @@ def _prepare_model_round(ctx: _NativeLoopContext) -> _NativeLoopDirective:
     ctx._round_timed_out = False
     ctx._round_redirected = False
     ctx._round_text_streamed = 0
+    ctx._round_text_len = 0
+    ctx._round_marker_tail = ""
+    ctx._round_pending_text = ""
     ctx._round_text_stream_suppressed = False
     ctx._round_prefix_decided = False
     ctx._round_stream_event_seen = False
@@ -81,6 +85,13 @@ def _reserve_model_round(
     ctx: _NativeLoopContext,
 ) -> Generator[tuple[str, Any, Any], None, _NativeLoopDirective]:
     from runtime.sensing.gateway import _tool_bridge_loop as bridge
+
+    try:
+        ctx.req = fit_native_request(ctx.req)
+    except NativeContextBudgetError as exc:
+        ctx._finalize_native_trajectory(success=False, disposition="failed")
+        yield ("error", {"kind": "context_budget_exceeded", "message": str(exc)}, None)
+        return _NativeLoopDirective.TERMINAL
 
     try:
         ctx._round_model_reservation = ctx._reserve_native_model_budget(ctx.req)
@@ -120,39 +131,54 @@ def _stream_model_round(
             ctx._round_stream_event_seen = True
             etype = event.type
             if etype == "text_delta":
-                ctx.round_text_chunks.append(event.delta)
+                delta_str = event.delta or ""
+                ctx.round_text_chunks.append(delta_str)
+                ctx._round_text_len += len(delta_str)
                 if not ctx._round_prefix_decided:
                     _joined_prefix_probe = "".join(ctx.round_text_chunks)
                     _prefix_match = bridge._NATIVE_ROUND_TEXT_PREFIX_RE.match(_joined_prefix_probe)
                     if _prefix_match:
-                        ctx.round_text_chunks[:] = [_joined_prefix_probe[_prefix_match.end() :]]
+                        trimmed = _joined_prefix_probe[_prefix_match.end() :]
+                        ctx.round_text_chunks[:] = [trimmed]
+                        ctx._round_text_len = len(trimmed)
+                        ctx._round_pending_text = trimmed
+                        candidate_lower = trimmed.lower()
+                        if any(
+                            m in candidate_lower for m in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
+                        ):
+                            ctx._round_text_stream_suppressed = True
+                        ctx._round_marker_tail = candidate_lower[-24:]
                         ctx._round_prefix_decided = True
                     elif len(_joined_prefix_probe) >= len("Progress: "):
+                        ctx._round_pending_text = _joined_prefix_probe
+                        candidate_lower = _joined_prefix_probe.lower()
+                        if any(
+                            m in candidate_lower for m in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
+                        ):
+                            ctx._round_text_stream_suppressed = True
+                        ctx._round_marker_tail = candidate_lower[-24:]
                         ctx._round_prefix_decided = True
-                if (
-                    ctx._completed_tool_count > 0
-                    and (not ctx._round_text_stream_suppressed)
-                    and event.delta
-                ):
-                    _joined_round = "".join(ctx.round_text_chunks)
-                    _lowered_round = _joined_round.lower()
+                elif delta_str:
+                    ctx._round_pending_text += delta_str
+                    _probe = ctx._round_marker_tail + delta_str.lower()
                     if any(
-                        marker in _lowered_round
-                        for marker in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
+                        marker in _probe for marker in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
                     ):
                         ctx._round_text_stream_suppressed = True
-                    else:
-                        _safe_upto = max(
-                            ctx._round_text_streamed,
-                            len(_joined_round) - bridge._NATIVE_TEXT_STREAM_TAIL_MARGIN,
-                        )
-                        if _safe_upto > ctx._round_text_streamed:
-                            yield (
-                                "text",
-                                _joined_round[ctx._round_text_streamed : _safe_upto],
-                                None,
-                            )
-                            ctx._round_text_streamed = _safe_upto
+                    ctx._round_marker_tail = _probe[-24:]
+                if (
+                    (ctx._completed_tool_count > 0 or not ctx._active_tool_specs)
+                    and ctx._round_prefix_decided
+                    and (not ctx._round_text_stream_suppressed)
+                    and delta_str
+                ):
+                    _margin = bridge._NATIVE_TEXT_STREAM_TAIL_MARGIN
+                    if len(ctx._round_pending_text) > _margin:
+                        _emit_len = len(ctx._round_pending_text) - _margin
+                        _out = ctx._round_pending_text[:_emit_len]
+                        ctx._round_pending_text = ctx._round_pending_text[_emit_len:]
+                        ctx._round_text_streamed += _emit_len
+                        yield ("text", _out, None)
             elif etype == "thinking_delta":
                 ctx.accumulated_reasoning += event.delta
                 yield ("reasoning", event.delta, None)

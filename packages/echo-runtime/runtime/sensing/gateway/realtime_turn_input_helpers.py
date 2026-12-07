@@ -15,6 +15,7 @@ from uuid import UUID
 
 from runtime.platform.models import ParsedIntent, TaskId
 from runtime.protocol import TurnParams
+from runtime.sensing.gateway.turn_session import is_conversation_mode
 
 _logger = logging.getLogger(__name__)
 _RESUME_CONFIRM_RE = re.compile(
@@ -131,7 +132,7 @@ def _should_default_planning_mode(text: str, params: TurnParams) -> bool:
     # Code mode is execution-first: an explicit project workspace plus an
     # implement/fix request must enter the native tool loop. Users can still
     # request planning explicitly with planningMode=true or `/codex plan`.
-    if mode in ("chat", "react", "code"):
+    if mode in ("react", "code") or is_conversation_mode(mode):
         return False
     # Planning-oriented modes always get the plan-first nudge. This mirrors
     # the pre-2026-08 behavior where ``should_require_todo_protocol``
@@ -205,7 +206,7 @@ def _should_default_topology(text: str, params: TurnParams) -> str | None:
         return None
     if "topology_id" in getattr(params, "model_fields_set", set()):
         return None
-    if _turn_mode(params) == "chat":
+    if is_conversation_mode(_turn_mode(params)):
         return None
     metadata = _input_metadata(params)
     user_ctx = metadata.get("context") if isinstance(metadata.get("context"), dict) else metadata
@@ -580,7 +581,7 @@ def _context_requests_code_workspace(context: dict[str, Any]) -> bool:
     capability = str(context.get("capability_mode") or "").strip().lower()
     code_mode = str(context.get("code_mode") or "").strip().lower()
     scope = str(context.get("workspace_scope") or "").strip().lower()
-    if mode in {"chat", "flash", "inspiration", "conversation", "discuss"}:
+    if is_conversation_mode(mode):
         return False
     return (
         mode == "code"
@@ -617,7 +618,7 @@ def _apply_runtime_surface_context(
 
     if "chrome" in surfaces:
         current_mode = str(out.get("mode") or "").strip().lower()
-        if current_mode in {"", "chat", "react", "flash", "conversation", "discuss"}:
+        if current_mode in {"", "react"} or is_conversation_mode(current_mode):
             out["mode"] = "chrome"
         out.setdefault("capability_mode", "browser")
         out.setdefault("mode_preset", "codex.chrome")
@@ -635,7 +636,7 @@ def _apply_runtime_surface_context(
         out.setdefault("native_tool_loop", True)
     elif "browser" in surfaces:
         current_mode = str(out.get("mode") or "").strip().lower()
-        if current_mode in {"", "chat", "react", "flash", "conversation", "discuss"}:
+        if current_mode in {"", "react"} or is_conversation_mode(current_mode):
             out["mode"] = "browser"
         out.setdefault("capability_mode", "browser")
         out.setdefault("mode_preset", "codex.browser")

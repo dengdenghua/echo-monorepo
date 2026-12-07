@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { deriveThreadTitle, threadHeadline } from "./sidebar";
+import { activeTeamTaskRoomId, deriveThreadTitle, threadHeadline } from "./sidebar";
 
 describe("thread title fallback", () => {
   it("turns a long instruction into its headline", () => {
@@ -40,5 +40,22 @@ describe("thread title fallback", () => {
         values: { messages },
       }),
     ).toBe("Hello 脚本：创建、运行与说明");
+  });
+
+  it("normalizes team task room id to collab-<thread_id> when explicit room_id is absent", () => {
+    expect(
+      activeTeamTaskRoomId("/workspace/realtime/t1", {
+        thread_id: "t1",
+        metadata: { mode: "team" },
+        values: { messages: [] },
+      }),
+    ).toBe("collab-t1");
+    expect(
+      activeTeamTaskRoomId("/workspace/realtime/t1", {
+        thread_id: "t1",
+        metadata: { mode: "team", team_room_id: "custom-room" },
+        values: { messages: [] },
+      }),
+    ).toBe("custom-room");
   });
 });

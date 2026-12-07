@@ -29,6 +29,9 @@ from typing import Any, Never, Protocol
 from uuid import uuid4
 
 from runtime.adapters.instrumentation import record_gen_ai_cost, trace_stage
+from runtime.execution.codex_backend._account_auth import (
+    _has_fresh_chatgpt_access_token,
+)
 from runtime.execution.codex_backend._security_support import (
     CodexSecurityError,
     _read_owned_private_file,
@@ -92,12 +95,28 @@ class ChatGPTSubscriptionCredentialBroker:
         scope = _current_tenant_scope()
         state_root = resolve_codex_state_root()
         managed_home = codex_account_home(state_root, scope)
-        if force_refresh or (managed_home / "auth.json").is_file():
+        try:
+            asyncio.get_running_loop()
+            on_running_loop = True
+        except RuntimeError:
+            on_running_loop = False
+        has_managed = (managed_home / "auth.json").is_file()
+        skip_blocking_refresh = (
+            on_running_loop
+            and not force_refresh
+            and has_managed
+            and _has_fresh_chatgpt_access_token(managed_home / "auth.json")
+        )
+        if (force_refresh or has_managed) and not skip_blocking_refresh:
+            mode = _deployment_mode()
+            legacy_home = _legacy_source_home() if mode == "local" else None
             try:
                 refreshed = _run_async(
                     refresh_codex_execution_auth_home(
                         state_root=state_root,
                         scope=scope,
+                        force_refresh=force_refresh,
+                        legacy_source_home=legacy_home,
                     )
                 )
             except Exception as exc:  # noqa: BLE001 - hide auth implementation details
@@ -266,15 +285,19 @@ class ChatGPTSubscriptionModelRouter(Provider, ModelRouter):
         client = self._client
         owned_client = None
         if client is None:
-            owned_client = httpx.Client(
+            from ._http_pool import get_pooled_httpx_client
+
+            client, close_after = get_pooled_httpx_client(
+                httpx,
                 timeout=httpx.Timeout(
                     connect=30.0,
                     read=self._timeout_seconds,
                     write=30.0,
                     pool=10.0,
-                )
+                ),
             )
-            client = owned_client
+            if close_after:
+                owned_client = client
         request = client.build_request(
             "POST",
             self._responses_url,
@@ -361,7 +384,9 @@ def _run_async(awaitable: Any) -> Any:
 
     thread = threading.Thread(target=_worker, name="chatgpt-auth-refresh", daemon=True)
     thread.start()
-    thread.join()
+    thread.join(timeout=20.0)
+    if thread.is_alive():
+        raise TimeoutError("ChatGPT auth refresh timed out after 20s")
     if error:
         raise error[0]
     return result[0] if result else None

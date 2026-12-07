@@ -10,6 +10,12 @@ import { TVModelSettings } from "./model-settings";
 import { parseTVPluginConfig, TVPluginSettings } from "./plugin-settings";
 import { TVConfirm } from "./settings-shared";
 import { detectHostPlatformLabel, TVSettings } from "./settings";
+import {
+  buildTVPictureFilter,
+  buildTVPictureTint,
+  DEFAULT_TV_PICTURE,
+  readTVPreferences,
+} from "@/core/tv/preferences";
 const api = vi.hoisted(() => ({
   request: vi.fn(),
   updateProfile: vi.fn(async () => ({})),
@@ -308,6 +314,17 @@ it("aligns TV plugins with AI optional store plugins without duplicates or retir
     },
     {
       ...basePlugin,
+      id: "project_wiki",
+      name: "project_wiki",
+      display_name: "项目百科",
+      loaded: false,
+      installed: false,
+      enabled: false,
+      optional: true,
+      state: "uninstalled",
+    },
+    {
+      ...basePlugin,
       id: "clip_studio",
       name: "clip_studio",
       display_name: "AI 剪辑工坊",
@@ -344,6 +361,7 @@ it("aligns TV plugins with AI optional store plugins without duplicates or retir
   expect(screen.queryByText(/MX技术小筑|mx2025_viewer/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Paper Trading|模拟炒股/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Whale Eye|鲸鱼之眼/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/项目百科|project_wiki/)).not.toBeInTheDocument();
   expect(screen.getAllByTestId(/^tv-optional-plugin-/)).toHaveLength(2);
 
   fireEvent.click(screen.getByRole("button", { name: "Install AI Clip Studio" }));
@@ -531,7 +549,8 @@ it("aligns TV plugins with Echo AI unified capability catalog across featured, a
 
   expect(await screen.findByTestId("tv-capability-opencode-zen")).toBeInTheDocument();
   expect(screen.getByTestId("tv-capability-browser")).toBeInTheDocument();
-  expect(screen.queryByTestId("tv-capability-feishu")).not.toBeInTheDocument();
+  expect(screen.getByTestId("tv-capability-feishu")).toBeInTheDocument();
+  expect(screen.queryByTestId("tv-capability-figma")).not.toBeInTheDocument();
   expect(screen.getByText(/随 ECHO OS 提供/)).toBeInTheDocument();
 
   const opencodeCard = screen.getByTestId("tv-capability-opencode-zen");
@@ -594,11 +613,16 @@ it("aligns TV plugins with Echo AI unified capability catalog across featured, a
   });
   await waitFor(() =>
     expect(api.listCapabilities).toHaveBeenCalledWith(
-      expect.objectContaining({ search: "飞书" }),
+      expect.objectContaining({ search: "飞书", source: "echo" }),
     ),
   );
 
   fireEvent.click(screen.getByRole("tab", { name: /^已安装/ }));
+  await waitFor(() =>
+    expect(api.listCapabilities).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: "" }),
+    ),
+  );
   expect(await screen.findByTestId("tv-capability-browser")).toBeInTheDocument();
   expect(screen.getByTestId("tv-optional-plugin-clip_studio")).toBeInTheDocument();
   expect(screen.queryByTestId("tv-capability-figma")).not.toBeInTheDocument();
@@ -612,4 +636,106 @@ it("renders tv-alert-row spacing on device control error", async () => {
   const alertRow = msg.closest('[role="alert"]');
   expect(alertRow).toHaveClass("tv-alert-row");
   expect(within(alertRow as HTMLElement).getByRole("button", { name: "重试" })).toBeInTheDocument();
+});
+
+it("closes translucent TV settings on clicking left backdrop and supports live picture grading", () => {
+  expect(buildTVPictureFilter(DEFAULT_TV_PICTURE)).toBe("none");
+  expect(buildTVPictureTint(DEFAULT_TV_PICTURE)).toBe("transparent");
+
+  const onClose = vi.fn();
+  const view = renderWithProviders(
+    <TVSettings onClose={onClose} direct initialSection="general" />,
+  );
+  const backdrop = view.container.querySelector(".tv-settings-backdrop") as HTMLElement;
+  expect(backdrop).toBeInTheDocument();
+
+  const dialog = screen.getByRole("dialog", { name: "娱乐模式设置" });
+  fireEvent.mouseDown(dialog);
+  expect(onClose).not.toHaveBeenCalled();
+
+  const vividBtn = within(dialog).getByRole("button", { name: "鲜艳" });
+  fireEvent.click(vividBtn);
+  expect(vividBtn).toHaveAttribute("aria-pressed", "true");
+  expect(readTVPreferences().picture).toEqual({
+    preset: "vivid",
+    brightness: 106,
+    contrast: 114,
+    saturation: 126,
+    warmth: -4,
+  });
+  expect(buildTVPictureFilter(readTVPreferences().picture)).toContain("saturate(1.26)");
+  expect(buildTVPictureTint(readTVPreferences().picture)).toContain("rgba(110, 185, 255");
+
+  fireEvent.change(within(dialog).getByLabelText("调整亮度"), {
+    target: { value: "115" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "增加对比度" }));
+  fireEvent.change(within(dialog).getByLabelText("调整色温"), {
+    target: { value: "18" },
+  });
+  expect(readTVPreferences().picture).toEqual({
+    preset: "custom",
+    brightness: 115,
+    contrast: 119,
+    saturation: 126,
+    warmth: 18,
+  });
+  expect(buildTVPictureFilter(readTVPreferences().picture)).toContain("sepia(");
+  expect(buildTVPictureTint(readTVPreferences().picture)).toContain("rgba(255, 168, 88");
+
+  const resetBtn = within(dialog).getByRole("button", { name: "重置画质" });
+  expect(resetBtn).toBeEnabled();
+  fireEvent.click(resetBtn);
+  expect(readTVPreferences().picture).toEqual(DEFAULT_TV_PICTURE);
+  expect(resetBtn).toBeDisabled();
+
+  fireEvent.mouseDown(backdrop);
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("exposes Google TV two-tier quick settings in overview and preserves focus when jumping to picture grading", async () => {
+  const onScreensaver = vi.fn();
+  const onRemote = vi.fn();
+  renderWithProviders(
+    <TVSettings
+      onClose={vi.fn()}
+      onEnterScreensaver={onScreensaver}
+      onOpenRemotePair={onRemote}
+    />,
+  );
+
+  const quickPicture = screen.getByTestId("tv-quick-picture");
+  const quickSettings = screen.getByTestId("tv-quick-settings");
+  expect(quickPicture).toBeInTheDocument();
+  expect(quickSettings).toBeInTheDocument();
+
+  fireEvent.click(within(quickPicture).getByRole("button", { name: "电影" }));
+  expect(readTVPreferences().picture?.preset).toBe("cinema");
+  expect(screen.getByTestId("tv-quick-settings")).toBeInTheDocument();
+
+  const ambienceBtn = within(quickSettings).getByRole("button", {
+    name: "切换客厅氛围",
+  });
+  fireEvent.click(ambienceBtn);
+  expect(readTVPreferences().ambience).toBe("cinema");
+  fireEvent.click(ambienceBtn);
+  expect(readTVPreferences().ambience).toBe("night");
+  fireEvent.click(ambienceBtn);
+  expect(readTVPreferences().ambience).toBe("normal");
+
+  fireEvent.click(
+    within(quickSettings).getByRole("button", { name: /大号文字/ }),
+  );
+  expect(readTVPreferences().largeText).toBe(true);
+
+  fireEvent.click(
+    within(quickPicture).getByRole("button", { name: "画质精调" }),
+  );
+  expect(screen.queryByTestId("tv-quick-settings")).not.toBeInTheDocument();
+
+  const grading = screen.getByTestId("tv-picture-grading");
+  expect(grading).toBeInTheDocument();
+  expect(grading.contains(document.activeElement)).toBe(true);
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  expect(grading.contains(document.activeElement)).toBe(true);
 });

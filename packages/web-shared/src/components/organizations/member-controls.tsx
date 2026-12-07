@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { BotIcon, UserIcon } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -14,6 +17,7 @@ import type { OrgAction } from "./use-org-action";
 const roles: OrgRole[] = ["owner", "admin", "member", "viewer"];
 export const selectClass =
   "h-9 max-w-full rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50";
+
 export function RoleOptions({
   copy,
   owner,
@@ -33,8 +37,10 @@ export function RoleOptions({
     </option>
   ));
 }
+
 export function MembershipList({
   entries,
+  details,
   actor,
   eligible,
   copy,
@@ -43,6 +49,7 @@ export function MembershipList({
   remove,
 }: {
   entries: ChannelMember[];
+  details?: readonly OrgMember[];
   actor: string;
   eligible: boolean;
   copy: OrgCopy;
@@ -52,69 +59,106 @@ export function MembershipList({
 }) {
   const permissions = membershipPermissions(entries, actor, eligible);
   return (
-    <ul className="divide-y rounded-lg border">
-      {entries.map((entry) => (
-        <li
-          key={entry.member_id}
-          className="flex flex-wrap items-center gap-3 p-3"
-        >
-          <span className="min-w-0 flex-1 break-all text-sm">
-            {entry.member_id}
-          </span>
-          <select
-            aria-label={`${copy.role}: ${entry.member_id}`}
-            className={selectClass}
-            value={entry.role}
-            disabled={action.busy || !permissions.canEdit(entry)}
-            onChange={(event) => {
-              const next = event.target.value;
-              if (
-                !isOrgRole(next) ||
-                next === entry.role ||
-                !permissions.canSave(entry, next)
-              )
-                return;
-              action.request({
-                title: copy.confirmRole,
-                description: `${entry.member_id}: ${copy[entry.role]} → ${copy[next]}`,
-                destructive: false,
-                run: () => save({ ...entry, role: next }),
-              });
-            }}
+    <ul className="divide-y rounded-xl border border-border bg-card">
+      {entries.map((entry) => {
+        const meta = details?.find((item) => item.member_id === entry.member_id);
+        const isAgent = meta?.kind === "agent";
+        return (
+          <li
+            key={entry.member_id}
+            className="flex flex-wrap items-center gap-3 p-3"
           >
-            <RoleOptions
-              copy={copy}
-              owner={permissions.owner}
-              lastOwner={permissions.lastOwner(entry)}
-            />
-          </select>
-          {permissions.canEdit(entry) && (
-            <Button
-              variant="outline"
-              disabled={action.busy || permissions.lastOwner(entry)}
-              aria-label={`${copy.remove}: ${entry.member_id}`}
-              onClick={() =>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span
+                className={
+                  isAgent
+                    ? "grid size-8 shrink-0 place-items-center rounded-lg bg-violet-500/12 text-violet-700 dark:text-violet-300"
+                    : "grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                }
+              >
+                {isAgent ? (
+                  <BotIcon className="size-4" />
+                ) : (
+                  <UserIcon className="size-4" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {meta?.display_name &&
+                    meta.display_name !== entry.member_id && (
+                      <span className="truncate text-sm font-medium">
+                        {meta.display_name}
+                      </span>
+                    )}
+                  <span className="break-all text-sm text-foreground">
+                    {entry.member_id}
+                  </span>
+                  {meta && (
+                    <Badge variant="outline" className="text-xs font-normal">
+                      {meta.kind === "human" ? copy.human : copy.agent}
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <select
+              aria-label={`${copy.role}: ${entry.member_id}`}
+              className={selectClass}
+              value={entry.role}
+              disabled={action.busy || !permissions.canEdit(entry)}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (
+                  !isOrgRole(next) ||
+                  next === entry.role ||
+                  !permissions.canSave(entry, next)
+                )
+                  return;
                 action.request({
-                  title: copy.confirmMember,
-                  confirmLabel: copy.remove,
-                  description: entry.member_id,
-                  run: () => remove(entry.member_id),
-                })
-              }
+                  title: copy.confirmRole,
+                  description: `${entry.member_id}: ${copy[entry.role]} → ${copy[next]}`,
+                  destructive: false,
+                  run: () => save({ ...entry, role: next }),
+                });
+              }}
             >
-              {copy.remove}
-            </Button>
-          )}
-          {permissions.lastOwner(entry) && (
-            <span className="w-full text-xs text-muted-foreground">
-              {copy.lastOwner}
-            </span>
-          )}
-        </li>
-      ))}
+              <RoleOptions
+                copy={copy}
+                owner={permissions.owner}
+                lastOwner={permissions.lastOwner(entry)}
+              />
+            </select>
+            {permissions.canEdit(entry) && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={action.busy || permissions.lastOwner(entry)}
+                aria-label={`${copy.remove}: ${entry.member_id}`}
+                onClick={() =>
+                  action.request({
+                    title: copy.confirmMember,
+                    confirmLabel: copy.remove,
+                    description: entry.member_id,
+                    run: () => remove(entry.member_id),
+                  })
+                }
+              >
+                {copy.remove}
+              </Button>
+            )}
+            {permissions.lastOwner(entry) && (
+              <span className="w-full text-xs text-muted-foreground">
+                {copy.lastOwner}
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
+
 export function OrgMemberForm({
   orgMembers,
   actor,
@@ -140,7 +184,7 @@ export function OrgMemberForm({
     (!existing || permissions.canSave(existing, role));
   return (
     <form
-      className="flex flex-wrap items-end gap-3 rounded-lg border p-3"
+      className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/20 p-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (!id.trim() || !allowed || action.busy) return;
@@ -165,16 +209,16 @@ export function OrgMemberForm({
           });
       }}
     >
-      <label className="min-w-0 flex-1 basis-40 text-sm">
-        {copy.memberId}
+      <label className="min-w-0 flex-1 basis-40 space-y-1 text-sm">
+        <span className="block font-medium">{copy.memberId}</span>
         <Input required value={id} onChange={(e) => setId(e.target.value)} />
       </label>
-      <label className="min-w-0 flex-1 basis-40 text-sm">
-        {copy.displayName}
+      <label className="min-w-0 flex-1 basis-40 space-y-1 text-sm">
+        <span className="block font-medium">{copy.displayName}</span>
         <Input value={name} onChange={(e) => setName(e.target.value)} />
       </label>
       <label className="grid gap-1 text-sm">
-        {copy.kind}
+        <span className="font-medium">{copy.kind}</span>
         <select
           className={selectClass}
           value={kind}
@@ -188,7 +232,7 @@ export function OrgMemberForm({
         </select>
       </label>
       <label className="grid gap-1 text-sm">
-        {copy.role}
+        <span className="font-medium">{copy.role}</span>
         <select
           className={selectClass}
           value={role}

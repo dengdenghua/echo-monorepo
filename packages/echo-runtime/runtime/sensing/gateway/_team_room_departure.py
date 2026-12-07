@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from ._team_room_presence import room_presence_scope
@@ -75,3 +77,18 @@ def disconnect_room(ctx: Any, ws: Any, team_id: str, participant_id: str) -> Tea
             if "current_speaker_id" in updates or "floor_requests" in updates:
                 floor_broadcast = new_team
     return floor_broadcast
+
+
+async def close_superseded_socket(ws: Any, loop: Any, current_loop: Any) -> None:
+    """Best-effort close when a participant opens a replacement tab/socket."""
+    if ws is None:
+        return
+    with contextlib.suppress(Exception):
+        if loop is None or loop is current_loop:
+            await asyncio.wait_for(ws.close(code=4001, reason="superseded"), timeout=1.0)
+        elif not loop.is_closed():
+            closed = asyncio.run_coroutine_threadsafe(
+                ws.close(code=4001, reason="superseded"),
+                loop,
+            )
+            await asyncio.wait_for(asyncio.wrap_future(closed), timeout=1.0)

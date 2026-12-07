@@ -7,7 +7,11 @@ import json
 
 import pytest
 
-from appliance.remote_access import RemoteAccessService
+from appliance.remote_access import (
+    RemoteAccessService,
+    _probe_native_tailscale,
+    _probe_native_wireguard,
+)
 
 
 def test_remote_access_is_off_by_default() -> None:
@@ -114,6 +118,9 @@ def test_failed_or_raising_health_probe_is_a_safe_connecting_state() -> None:
         ("tailscale-sidecar", "https://user:password@echo.example.ts.net"),
         ("tailscale-sidecar", "https://echo.example.ts.net/path"),
         ("tailscale-sidecar", "https://echo.example.ts.net:8443"),
+        ("native-wireguard", "ftp://10.88.0.1:8765"),
+        ("native-wireguard", "http://user:pw@10.88.0.1:8765"),
+        ("native-tailscale", "http://echo.example.ts.net"),
     ],
 )
 def test_remote_access_configuration_fails_closed(provider: str, endpoint: str) -> None:
@@ -132,3 +139,54 @@ def test_environment_selects_only_the_supported_provider(monkeypatch) -> None:
 
     assert service.configured is True
     assert service.status()["endpoint"] == "https://echo-os.tailnet-name.ts.net"
+
+
+def test_native_wireguard_provider_projects_native_mode_and_features() -> None:
+    service = RemoteAccessService(
+        provider="native-wireguard",
+        endpoint="http://10.88.0.1:8765/",
+        probe=lambda: True,
+        clock=lambda: 3_000,
+    )
+    service.set_sync_available(True)
+    service.set_device_link_available(True)
+
+    status = asyncio.run(service.refresh())
+
+    assert status["provider"] == "wireguard"
+    assert status["mode"] == "native"
+    assert status["endpoint"] == "http://10.88.0.1:8765"
+    assert status["transport"] == {
+        "protocol": "wireguard",
+        "encrypted": True,
+        "tailnetOnly": False,
+    }
+    assert status["features"] == {
+        "desktopWeb": True,
+        "deviceLink": True,
+        "fileSync": True,
+        "photoSync": True,
+    }
+
+
+def test_native_tailscale_and_status_file_probes(tmp_path) -> None:
+    status_path = tmp_path / "remote-access.json"
+    status_path.write_text(
+        json.dumps({"provider": "tailscale", "available": True}),
+        encoding="utf-8",
+    )
+    assert _probe_native_tailscale(status_path) is True
+    assert _probe_native_wireguard(status_path, iface="missing_wg0") is False
+
+    status_path.write_text(
+        json.dumps({"provider": "wireguard", "available": True}),
+        encoding="utf-8",
+    )
+    assert _probe_native_wireguard(status_path, iface="missing_wg0") is True
+
+    service = RemoteAccessService(
+        provider="native-tailscale",
+        endpoint="https://rk3588.tailnet.ts.net",
+        probe=lambda: _probe_native_tailscale(tmp_path / "missing.json"),
+    )
+    assert asyncio.run(service.refresh())["mode"] == "native"

@@ -12,13 +12,16 @@ __pycache__/
 # JavaScript / pnpm
 node_modules/
 dist/
+dist-portable/
 release/
 .turbo/
 
 # Runtime & local state
+config.yaml
+permissions.json
 data/
 logs/
-artifacts/
+/artifacts/
 test-results/
 playwright-report/
 *.db
@@ -27,6 +30,7 @@ playwright-report/
 *.sqlite3-shm
 *.log
 *.jsonl
+!packages/web-shared/src/**/__fixtures__/*.jsonl
 vite-transform-trace.log
 
 # OS
@@ -41,3 +45,21 @@ extras/desktop/build/
 .echo-config/
 .echo-data/
 .echo-tmp/
+.workbuddy/
+/agents/
+
+# Local secrets & runtime overrides
+.env
+.env.*
+!.env.example
+.env.local
+.env.*.local
+config.local.yaml
+config.local.*.yaml
+
+# TypeScript incremental build caches
+*.tsbuildinfo
+**/tsconfig.tsbuildinfo
+
+# Runtime lock artifacts
+..scores.jsonl.transaction.lock

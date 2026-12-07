@@ -11,15 +11,22 @@ function isOfficialModel(model: Model): boolean {
   );
 }
 
+/** Defensive guard so removed echo-mix virtual rows never resurface in pickers. */
+function isRemovedVirtualModel(model: Model): boolean {
+  return model.id === "echo-mix" || model.name === "echo-mix";
+}
+
 export async function loadModels(): Promise<Model[]> {
   // Use the LLM catalog endpoint, not /api/models — the latter aliases
   // the OpenAI-compat gateway which exposes *skills* (e.g.
   // "echo-ai/list_cwd") as "models" for external clients that
   // want to call a skill via model= routing. For the in-app
-  // ModelPicker we want real LLM options (Echo Mix + configured custom models).
+  // ModelPicker we want real LLM options (configured custom models).
   const { models } = (await apiGet("/api/llm-models", {
     errorMessage: (failure) =>
       `Failed to load models: ${failure.status} ${failure.statusText}`,
   })) as { models: Model[] };
-  return (models ?? []).filter((model) => !isOfficialModel(model));
+  return (models ?? []).filter(
+    (model) => !isOfficialModel(model) && !isRemovedVirtualModel(model),
+  );
 }

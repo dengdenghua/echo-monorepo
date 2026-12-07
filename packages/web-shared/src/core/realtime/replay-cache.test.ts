@@ -4,9 +4,12 @@
 // pin the in-memory backend's merge/trim semantics (shared contract with
 // the IDB one) and the hook's cold-start hydration flow end to end.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createMemoryReplayCache } from "./replay-cache";
+import {
+  clearReplayCacheForActor,
+  createMemoryReplayCache,
+} from "./replay-cache";
 import type { SequencedLoggedEvent } from "./replay";
 
 function evt(
@@ -102,5 +105,59 @@ describe("createMemoryReplayCache", () => {
 
     expect(await owner.load("shared-thread-id")).not.toBeNull();
     expect(await reader.load("shared-thread-id")).toBeNull();
+  });
+});
+
+describe("clearReplayCacheForActor", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("closes the IndexedDB connection even when cursor clearing fails", async () => {
+    const closeSpy = vi.fn();
+    const fakeTx = {
+      oncomplete: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onabort: null as (() => void) | null,
+      error: null,
+      objectStore: () => ({
+        openCursor: () => {
+          const cursorReq = {
+            onsuccess: null as (() => void) | null,
+            onerror: null as (() => void) | null,
+            error: new Error("cursor failure"),
+            result: null,
+          };
+          queueMicrotask(() => {
+            cursorReq.onerror?.();
+          });
+          return cursorReq;
+        },
+        delete: vi.fn(),
+      }),
+    };
+    const fakeDb = {
+      transaction: () => fakeTx,
+      close: closeSpy,
+    };
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const openReq = {
+          onupgradeneeded: null,
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          result: fakeDb,
+        };
+        queueMicrotask(() => {
+          openReq.onsuccess?.();
+        });
+        return openReq;
+      },
+    });
+
+    await expect(clearReplayCacheForActor("local:tester")).rejects.toThrow(
+      "cursor failure",
+    );
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 });

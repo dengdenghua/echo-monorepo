@@ -1,7 +1,16 @@
-import { useEffect, useCallback, type ReactNode } from "react";
-import { AppWindowIcon, LayoutGridIcon, LaptopIcon, XIcon } from "lucide-react";
+import { useEffect, useCallback, useState, type ReactNode } from "react";
+import {
+  AppWindowIcon,
+  LayoutGridIcon,
+  LaptopIcon,
+  Maximize2Icon,
+  PanelLeftIcon,
+  PanelRightIcon,
+  XIcon,
+} from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { dispatchWindowTile } from "./app-window";
 import { getEchoAppArtwork } from "./echo-app-artworks";
 
 export interface MissionControlWindow {
@@ -83,14 +92,74 @@ export function MissionControl({
   onCloseWindow,
   onClose,
 }: MissionControlProps) {
-  // ESC 键退出调度中心
+  const [focusedIndex, setFocusedIndex] = useState(0);
+
+  useEffect(() => {
+    if (!open || windows.length === 0) {
+      setFocusedIndex(0);
+      return;
+    }
+    const activeIdx = activeWindowId
+      ? windows.findIndex((win) => win.id === activeWindowId)
+      : -1;
+    setFocusedIndex(activeIdx >= 0 ? activeIdx : 0);
+  }, [open, activeWindowId, windows.length]);
+
+  useEffect(() => {
+    if (windows.length > 0 && focusedIndex >= windows.length) {
+      setFocusedIndex(windows.length - 1);
+    }
+  }, [focusedIndex, windows.length]);
+
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
+        return;
+      }
+      if (windows.length === 0) return;
+
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setFocusedIndex((prev) => (prev + 1) % windows.length);
+        return;
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocusedIndex((prev) => (prev - 1 + windows.length) % windows.length);
+        return;
+      }
+      if (e.key === "Enter") {
+        const target = windows[focusedIndex] ?? windows[0];
+        if (target) {
+          e.preventDefault();
+          onSelectWindow(target.id);
+        }
+        return;
+      }
+      if (e.key === "Backspace" || e.key === "Delete") {
+        const target = windows[focusedIndex];
+        if (target) {
+          e.preventDefault();
+          onCloseWindow(target.id);
+        }
+        return;
+      }
+      if (
+        /^[1-9]$/.test(e.key) &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        const idx = Number(e.key) - 1;
+        const target = windows[idx];
+        if (target) {
+          e.preventDefault();
+          onSelectWindow(target.id);
+        }
       }
     },
-    [onClose],
+    [focusedIndex, onClose, onCloseWindow, onSelectWindow, windows],
   );
 
   useEffect(() => {
@@ -125,7 +194,10 @@ export function MissionControl({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <span className="hidden rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] text-muted-foreground md:inline">
+            ←/→ 选择 · 1-9 直达 · Enter 切换
+          </span>
           <span className="hidden rounded-lg border border-border bg-card px-2.5 py-1 text-[12px] text-muted-foreground sm:inline">
             按 <kbd className="font-mono">Esc</kbd> 退出
           </span>
@@ -170,26 +242,36 @@ export function MissionControl({
               windows.length >= 5 && "max-w-5xl grid-cols-2 md:grid-cols-3",
             )}
           >
-            {windows.map((win) => {
+            {windows.map((win, index) => {
               const isActive = activeWindowId === win.id;
+              const isKeyboardFocused = focusedIndex === index;
               return (
                 <div
                   key={win.id}
                   data-testid={`mission-card-${win.id}`}
+                  data-focused={isKeyboardFocused ? "true" : undefined}
+                  onMouseEnter={() => setFocusedIndex(index)}
                   onClick={() => onSelectWindow(win.id)}
                   className={cn(
                     "group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-card shadow-[var(--echo-shadow-raised)] transition-all duration-300 ease-out hover:scale-[1.03] active:scale-[0.99]",
-                    isActive
-                      ? "border-core/50 ring-2 ring-core/30"
-                      : "border-border hover:border-[var(--echo-line-strong)]",
+                    isKeyboardFocused
+                      ? "border-core/60 ring-2 ring-core/40"
+                      : isActive
+                        ? "border-core/40 ring-1 ring-core/25"
+                        : "border-border hover:border-[var(--echo-line-strong)]",
                   )}
                   style={{
                     height: windows.length <= 2 ? "320px" : "240px",
                   }}
                 >
-                  {/* 卡片顶部标题栏：应用图标 + 窗口标题 */}
+                  {/* 卡片顶部标题栏：序号 + 应用图标 + 窗口标题 */}
                   <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
                     <div className="flex min-w-0 items-center gap-2">
+                      {index < 9 && (
+                        <span className="grid size-4 shrink-0 place-items-center rounded bg-foreground/10 font-mono text-[10px] font-semibold text-muted-foreground">
+                          {index + 1}
+                        </span>
+                      )}
                       <MissionControlAppIcon win={win} size="sm" />
                       <span className="truncate text-[12px] font-semibold">
                         {win.title}
@@ -226,6 +308,36 @@ export function MissionControl({
                         {win.title}
                       </span>
                     </div>
+                  </div>
+
+                  {/* 快捷分屏栏 */}
+                  <div
+                    className="flex items-center justify-center gap-1.5 border-t border-border/60 bg-background/40 px-3 py-1.5 opacity-85 transition-opacity group-hover:opacity-100"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {(
+                      [
+                        { mode: "left", label: "左半屏", icon: PanelLeftIcon },
+                        { mode: "right", label: "右半屏", icon: PanelRightIcon },
+                        { mode: "maximize", label: "最大化", icon: Maximize2Icon },
+                      ] as const
+                    ).map(({ mode, label, icon: TileIcon }) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-testid={`btn-tile-${mode}-${win.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          dispatchWindowTile(win.id, mode);
+                          onSelectWindow(win.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-core/15 hover:text-core"
+                        title={`将该窗口排列到${label}`}
+                      >
+                        <TileIcon className="size-3" aria-hidden />
+                        <span>{label}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               );

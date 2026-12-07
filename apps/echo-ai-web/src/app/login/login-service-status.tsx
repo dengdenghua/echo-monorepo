@@ -14,7 +14,8 @@ export function LoginServiceStatus({
 }) {
   const { locale, t } = useI18n();
   const copy = desktopStartupCopy(locale);
-  const desktop = window.echo?.isElectron === true;
+  const desktop =
+    window.echo?.isElectron === true || window.echo?.isEchoShell === true;
   const [failed, setFailed] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const epoch = useRef(0);

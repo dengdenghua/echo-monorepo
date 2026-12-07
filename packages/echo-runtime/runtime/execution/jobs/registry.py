@@ -170,7 +170,12 @@ class LocalJobRegistry:
                     f"wait for it to finish, then retry"
                 )
         hooks = spec.run()
-        loop = asyncio.get_running_loop()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            from ._async_bridge import get_background_loop
+
+            loop = get_background_loop()
         with self._lock:
             count = self._counters.get(spec.kind, 0) + 1
             self._counters[spec.kind] = count
@@ -215,7 +220,18 @@ class LocalJobRegistry:
                 return
             self.settle(job, task.result())
 
-        asyncio.ensure_future(hooks.done).add_done_callback(_on_done)
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+
+        def _attach_done() -> None:
+            asyncio.ensure_future(hooks.done, loop=loop).add_done_callback(_on_done)
+
+        if current_loop is loop:
+            _attach_done()
+        else:
+            loop.call_soon_threadsafe(_attach_done)
         self._notify_changed(spec.owner)
         return job_id
 

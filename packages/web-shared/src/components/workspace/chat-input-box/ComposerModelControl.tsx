@@ -7,6 +7,7 @@ import { UnifiedModelControl } from "../unified-model-control";
 type Props = Pick<
   ChatInputBoxProps,
   | "executionEngine"
+  | "executionEngineReady"
   | "onExecutionEngineChange"
   | "modelProfileControl"
   | "modelName"
@@ -23,6 +24,7 @@ type Props = Pick<
 
 export function ComposerModelControl({
   executionEngine,
+  executionEngineReady,
   onExecutionEngineChange,
   modelProfileControl,
   modelName,
@@ -40,10 +42,12 @@ export function ComposerModelControl({
       <UnifiedModelControl
         models={models}
         engine={executionEngine ?? "echo"}
+        engineReady={executionEngineReady}
         value={modelName}
         disabled={disabled}
         onEngineChange={onExecutionEngineChange}
         onChange={onModelChange}
+        onModelSwitchNotice={onModelSwitchNotice}
         reasoningEffort={reasoningEffort}
         onReasoningEffortChange={onReasoningEffortChange}
       />
@@ -56,8 +60,9 @@ export function ComposerModelControl({
     />
   ) : modelProfileControl &&
     executionEngine !== "opencode" &&
+    executionEngine !== "antigravity" &&
     executionEngine !== "dsh" &&
-    executionEngine !== "gemini" ? (
+    executionEngine !== "acp" ? (
     <div className="composer-footer__model min-w-0">
       <CoderEngineControl
         systemModels={models}

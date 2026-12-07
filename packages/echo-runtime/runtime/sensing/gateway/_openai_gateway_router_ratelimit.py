@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from typing import Any
 
 from fastapi import HTTPException
@@ -32,6 +32,7 @@ class _PerActorRateLimiter:
         per_min_limit: int = 30,
     ) -> None:
         self._semaphores: dict[str, threading.Semaphore] = {}
+        self._retained: Counter[threading.Semaphore] = Counter()
         self._windows: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
         self._concurrent = max(1, int(concurrent_limit))
@@ -56,12 +57,11 @@ class _PerActorRateLimiter:
         if not over_cap and elapsed < self._sweep_interval:
             return
         self._last_sweep[0] = now
-        # Only keys with an empty window (no call in 60s) are dropped, so in
-        # the normal case no slot is held. The one edge case — a single
-        # completion running >60s — would at worst reset that key's
-        # concurrency cap once; the later release() lands on an orphaned
-        # semaphore, which is harmless.
-        _evict_idle_rate_buckets(self._windows, self._semaphores, now - 60.0)
+        # A long workbench stream may still own a slot after its entry has
+        # aged out of the rate window. Keep its semaphore until it closes.
+        _evict_idle_rate_buckets(
+            self._windows, self._semaphores, now - 60.0, retained=self._retained
+        )
 
     def _bucket_key(self, actor: str | None, request: Any) -> str:
         if actor:
@@ -74,7 +74,9 @@ class _PerActorRateLimiter:
             host = "anon"
         return f"anon:{host}"
 
-    def acquire(self, actor: str | None, request: Any) -> threading.Semaphore:
+    def acquire(
+        self, actor: str | None, request: Any, *, retain: bool = False
+    ) -> threading.Semaphore:
         key = self._bucket_key(actor, request)
         with self._lock:
             sem = self._semaphores.get(key)
@@ -98,14 +100,19 @@ class _PerActorRateLimiter:
             window.append(now)
             # Bound the bucket dicts against a rotating-IP flood.
             self._prune_locked(now)
-        # Acquire outside the lock so a saturated actor doesn't block
-        # everyone else.
-        if not sem.acquire(blocking=False):
-            raise HTTPException(
-                429,
-                f"rate limit: max {self._concurrent} concurrent completions per actor",
-            )
+            if not sem.acquire(blocking=False):
+                raise HTTPException(
+                    429,
+                    f"rate limit: max {self._concurrent} concurrent completions per actor",
+                )
+            if retain:
+                self._retained[sem] += 1
         return sem
 
-    def release(self, sem: threading.Semaphore) -> None:
-        sem.release()
+    def release(self, sem: threading.Semaphore, *, retained: bool = False) -> None:
+        with self._lock:
+            if retained:
+                self._retained[sem] -= 1
+                if self._retained[sem] <= 0:
+                    del self._retained[sem]
+            sem.release()

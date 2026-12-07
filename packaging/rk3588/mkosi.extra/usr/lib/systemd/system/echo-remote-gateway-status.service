@@ -1,0 +1,15 @@
+[Unit]
+Description=Echo OS zero-config remote gateway & LAN PWA probe (RK3588)
+After=network.target echo-native-storage-broker-rk3588.service
+Wants=echo-native-storage-broker-rk3588.service
+ConditionPathExists=/usr/lib/echo-os/echo-remote-gateway
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=echo-os
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /usr/lib/echo-os/echo-remote-gateway status --output /run/echo-os/remote-access.json --json
+
+[Install]
+WantedBy=multi-user.target

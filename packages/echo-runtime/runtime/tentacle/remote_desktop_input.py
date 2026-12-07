@@ -169,7 +169,11 @@ class DesktopInput:
                 raise ValueError("Unsupported desktop action")
             if sys.platform.startswith("linux"):
                 subprocess.run(
-                    ["/usr/bin/python3", str(Path(__file__).with_name("remote_desktop_x11_actions.py")), command],
+                    [
+                        "/usr/bin/python3",
+                        str(Path(__file__).with_name("remote_desktop_x11_actions.py")),
+                        command,
+                    ],
                     check=True,
                     timeout=8,
                     stdout=subprocess.DEVNULL,

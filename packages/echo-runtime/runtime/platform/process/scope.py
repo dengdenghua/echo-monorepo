@@ -533,7 +533,13 @@ def _restrict_scope(scope: ExecutionScope, ceiling: ExecutionScope) -> Execution
         order = {"deny": 0, "ask": 1, "allow": 2}
         return min((requested, allowed), key=lambda value: order.get(value, 0))
 
-    permission_order = {"plan": 0, "default": 1, "acceptEdits": 2, "bypassPermissions": 3}
+    permission_order = {
+        "plan": 0,
+        "default": 1,
+        "acceptEdits": 2,
+        "autoSandbox": 2,
+        "bypassPermissions": 3,
+    }
     permission = min(
         (scope.permission_mode, ceiling.permission_mode),
         key=lambda value: permission_order.get(value, 0),

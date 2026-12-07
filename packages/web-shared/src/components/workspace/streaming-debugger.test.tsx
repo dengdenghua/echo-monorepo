@@ -125,4 +125,15 @@ describe("<StreamingDebugger />", () => {
       screen.getByTitle("流式调试面板 (Ctrl+Shift+D)"),
     ).toBeInTheDocument();
   });
+
+  it("stays hidden by default even in dev builds unless explicitly enabled", () => {
+    vi.stubEnv("DEV", true);
+
+    const { container } = render(
+      <StreamingDebugger events={[event("running", "running")]} />,
+    );
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByTitle("流式调试面板 (Ctrl+Shift+D)")).toBeNull();
+  });
 });

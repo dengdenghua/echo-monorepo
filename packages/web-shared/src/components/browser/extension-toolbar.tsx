@@ -180,7 +180,7 @@ export function ExtensionToolbar({
                     type="button"
                     title={`${action.name} 选项`}
                     aria-label={`${action.name} 选项`}
-                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                     onClick={() => {
                       setMenuOpen(false);
                       void api.openOptions(action.id);

@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test/harness";
+import { AGENT_WORKBENCH_FOCUS_EVENT } from "../agent-workbench-events";
 
 vi.mock("@/core/config", () => ({
   getBackendBaseURL: () => "http://localhost:8001",
 }));
 
-import { AgentMessageHeader } from "./agent-message-header";
+import { AgentAvatar, AgentMessageHeader } from "./agent-message-header";
 
 describe("AgentMessageHeader", () => {
   it("renders agent display name", () => {
@@ -59,5 +60,38 @@ describe("AgentMessageHeader", () => {
   it("does not render TL badge when role is undefined", () => {
     renderWithProviders(<AgentMessageHeader agentDisplayName="Worker" />);
     expect(screen.queryByText("TL")).not.toBeInTheDocument();
+  });
+
+  it("renders the synced echo-imp little monster portrait for Echo and falls back to the ECHO mark on error", () => {
+    const { container } = renderWithProviders(
+      <AgentAvatar agentDisplayName="Echo" agentId="echo" icon="🤖" />,
+    );
+    expect(container.querySelector('[data-echo-pet="echo-imp"]')).toBeInTheDocument();
+    const img = screen.getByRole("img", { name: "Echo" });
+    expect(img).toHaveAttribute("src", "/companion-assets/droplet.png?v=5");
+    expect(screen.queryByText("🤖")).not.toBeInTheDocument();
+
+    fireEvent.error(img);
+    expect(container.querySelector("[data-echo-core]")).toBeInTheDocument();
+  });
+
+  it("emits workbench focus when agentId is provided and header is clicked", () => {
+    const events: CustomEvent[] = [];
+    const listener = (event: Event) => events.push(event as CustomEvent);
+    window.addEventListener(AGENT_WORKBENCH_FOCUS_EVENT, listener);
+    try {
+      renderWithProviders(
+        <AgentMessageHeader agentDisplayName="Coder" agentId="coder" />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Coder" }));
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toMatchObject({
+        agentId: "coder",
+        tab: "agent",
+        view: "screen",
+      });
+    } finally {
+      window.removeEventListener(AGENT_WORKBENCH_FOCUS_EVENT, listener);
+    }
   });
 });

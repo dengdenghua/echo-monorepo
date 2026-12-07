@@ -123,12 +123,24 @@ export function reduce(
         changedTurnIds: [],
         changedItemIds: [],
       };
-    case "thread/tokenUsage/updated":
+    case "thread/tokenUsage/updated": {
+      const incoming = evt.params.tokenUsage;
+      const hasContextFields =
+        incoming &&
+        ("last" in incoming ||
+          "last_token_usage" in incoming ||
+          "modelContextWindow" in incoming ||
+          "model_context_window" in incoming);
+      const nextTokenUsage =
+        !hasContextFields && state.tokenUsage
+          ? { ...state.tokenUsage, ...incoming }
+          : incoming;
       return {
-        next: { ...state, tokenUsage: evt.params.tokenUsage },
+        next: { ...state, tokenUsage: nextTokenUsage },
         changedTurnIds: [],
         changedItemIds: [],
       };
+    }
     case "thread/status/changed":
       return { next: state, changedTurnIds: [], changedItemIds: [] };
     case "turn/started": {

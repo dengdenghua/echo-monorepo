@@ -220,6 +220,141 @@ def _history_provider(thread_store: Any):
     return _history
 
 
+def _resolve_cowork_workspace(
+    workspace_root: Any,
+    *,
+    thread_id: str,
+    thread_metadata: dict[str, Any],
+    owner: str,
+    tenant: str,
+) -> Any:
+    if workspace_root is None:
+        return None
+    from pathlib import Path
+
+    from runtime.platform.runtime_policy.workspaces import (
+        MANAGED_WORKSPACE_DELETION_KEY,
+        MANAGED_WORKSPACE_DELETION_MARKER,
+        WorkspaceManager,
+        managed_workspace_path,
+        verified_managed_workspace,
+    )
+
+    if thread_metadata.get(MANAGED_WORKSPACE_DELETION_KEY) == MANAGED_WORKSPACE_DELETION_MARKER:
+        return None
+    manager = WorkspaceManager(Path(workspace_root))
+    verified = verified_managed_workspace(
+        workspace_root,
+        thread_id=thread_id,
+        metadata=thread_metadata,
+    )
+    if verified is not None:
+        return manager.bind_managed(thread_id, verified).root
+    if owner and tenant:
+        managed = managed_workspace_path(
+            workspace_root,
+            tenant_id=tenant,
+            actor_id=owner,
+            thread_id=thread_id,
+        )
+        return manager.bind_managed(thread_id, managed).root
+    return manager.layout(thread_id).root
+
+
+def _coordination_stream_forwarder(coordination: Any, task: AsyncTask):
+    import time
+
+    emit_live = getattr(coordination, "emit_live", None)
+    if not callable(emit_live):
+        return None
+    emit_live(
+        task.thread_id,
+        {
+            "event": "started",
+            "task_id": task.task_id,
+            "member_id": task.assignee,
+            "status": "working",
+        },
+    )
+    buf: list[str] = []
+    lock = threading.Lock()
+    last_flush = [time.monotonic()]
+    last_stage = [0.0]
+
+    def flush(force: bool = False) -> None:
+        chunk = ""
+        with lock:
+            joined = "".join(buf)
+            if joined and (force or len(joined) >= 24 or time.monotonic() - last_flush[0] >= 0.08):
+                chunk = joined
+                buf.clear()
+                last_flush[0] = time.monotonic()
+        if chunk:
+            emit_live(
+                task.thread_id,
+                {
+                    "event": "delta",
+                    "task_id": task.task_id,
+                    "member_id": task.assignee,
+                    "delta": chunk,
+                },
+            )
+
+    def _emit_stage(label: str, *, throttle: bool = False) -> None:
+        now = time.monotonic()
+        if throttle and now - last_stage[0] < 1.2:
+            return
+        last_stage[0] = now
+        emit_live(
+            task.thread_id,
+            {
+                "event": "stage",
+                "task_id": task.task_id,
+                "member_id": task.assignee,
+                "stage": label[:80],
+            },
+        )
+
+    def on_event(event: dict[str, Any]) -> None:
+        kind = str(event.get("type") or "")
+        if kind == "text_delta":
+            delta = str(event.get("delta") or "")
+            if delta:
+                with lock:
+                    buf.append(delta)
+                flush(False)
+            return
+        if kind in {"tool_start", "tool_end"}:
+            flush(True)
+            status = (
+                "started"
+                if kind == "tool_start"
+                else ("completed" if event.get("success") is True else "failed")
+            )
+            emit_live(
+                task.thread_id,
+                {
+                    "event": "tool",
+                    "task_id": task.task_id,
+                    "member_id": task.assignee,
+                    "tool_name": str(event.get("tool_name") or "tool"),
+                    "tool_status": status,
+                },
+            )
+        elif kind == "stage":
+            label = str(event.get("label") or event.get("stage") or "").strip()
+            if label:
+                _emit_stage(label)
+        elif kind in {"thinking_delta", "commentary_delta"}:
+            snippet = " ".join(str(event.get("delta") or "").split())
+            label = f"思考中 · {snippet[:36]}" if snippet else "思考中…"
+            _emit_stage(label, throttle=True)
+        elif kind in {"react_completed", "react_cancelled"}:
+            flush(True)
+
+    return on_event
+
+
 def _execute_subagent_task(
     task: AsyncTask,
     context: dict[str, Any],
@@ -235,6 +370,9 @@ def _execute_subagent_task(
 
     actor: str | None = None
     tenant: str | None = None
+    thread_metadata: dict[str, Any] = {}
+    owner = ""
+    stored_tenant = ""
     metadata: dict[str, Any] = {"source": "cowork_async_task"}
     coordinated_task = coordination.ledger.get(task.task_id) if coordination is not None else None
     if coordinated_task:
@@ -249,23 +387,20 @@ def _execute_subagent_task(
         stored_tenant = str(thread_metadata.get("tenant_id") or "").strip()
         if owner and stored_tenant:
             actor, tenant = (task.created_by if coordinated_task else owner), stored_tenant
-        if workspace_root is not None:
-            # Import the definition, not the sensing.gateway re-export:
-            # memory must not reach up into sensing (import_direction),
-            # and the platform module owns this function anyway.
-            from runtime.platform.runtime_policy.workspaces import verified_managed_workspace
-
-            workspace = verified_managed_workspace(
-                workspace_root,
-                thread_id=task.thread_id,
-                metadata=thread_metadata,
+    if workspace_root is not None and not metadata.get("workspace_path"):
+        workspace = _resolve_cowork_workspace(
+            workspace_root,
+            thread_id=task.thread_id,
+            thread_metadata=thread_metadata,
+            owner=owner,
+            tenant=stored_tenant,
+        )
+        if workspace is not None:
+            metadata.update(
+                workspace_path=str(workspace),
+                _host_workspace_read_root=workspace,
+                _artifact_output_root=str(workspace / "output" / "final"),
             )
-            if workspace is not None:
-                metadata.update(
-                    workspace_path=str(workspace),
-                    _artifact_output_root=str(workspace / "output" / "final"),
-                )
-
     recorder = None
     if logs_root is not None:
         from runtime.execution.artifact_contracts import HandoffRecorder
@@ -284,7 +419,6 @@ def _execute_subagent_task(
             log.execution_handoff(task.thread_id, task.task_id, receipt)
 
         recorder = HandoffRecorder(write_handoff, read_handoffs)
-
     from runtime.execution.host_boundary import create_host_execution_boundary
 
     host_session = create_host_execution_boundary(
@@ -314,37 +448,56 @@ def _execute_subagent_task(
             boundary_task,
             permissions=restore_scope(policy),
             resources=resources,
+            server_auto_approve=bool(policy.get("server_auto_approve", False)),
         )
-
     binding = (
         collaboration_store.collaboration_collector_retry_task(task.task_id)
         if collaboration_store is not None
         else None
     )
     steering_cursor = 0
+    seen_messages: set[str] = set()
+
+    def _is_user_steering(row: dict[str, Any]) -> bool:
+        return str(row.get("source_id") or "").startswith("user:")
 
     def drain_steering() -> list[str]:
         nonlocal steering_cursor
-        if collaboration_store is None or binding is None:
-            return []
-        rows = collaboration_store.collaboration_collector_steering(
-            str(binding["run_id"]),
-            child_id=str(binding["child_id"]),
-            generation=int(binding["generation"]),
-            after_seq=steering_cursor,
-        )
-        if rows:
-            steering_cursor = max(int(row.get("seq") or 0) for row in rows)
-        return [str(row.get("text") or "").strip() for row in rows if row.get("text")]
+        corrections_batch: list[str] = []
+        if collaboration_store is not None and binding is not None:
+            rows = collaboration_store.collaboration_collector_steering(
+                str(binding["run_id"]),
+                child_id=str(binding["child_id"]),
+                generation=int(binding["generation"]),
+                after_seq=steering_cursor,
+            )
+            if rows:
+                steering_cursor = max(int(row.get("seq") or 0) for row in rows)
+            corrections_batch.extend(
+                str(row.get("text") or "").strip() for row in rows if row.get("text")
+            )
+        if coordinated_task:
+            for row in coordination.ledger.inbox(task.task_id):
+                msg_id = str(row.get("id") or "")
+                if msg_id in seen_messages or not _is_user_steering(row):
+                    continue
+                seen_messages.add(msg_id)
+                body = str(row.get("body") or "").strip()
+                if body:
+                    corrections_batch.append(body)
+        return corrections_batch
 
     corrections = drain_steering()
     base_prompt = task.prompt
-    seen_messages: set[str] = set()
 
     def drain_coordination() -> list[dict[str, Any]]:
         if not coordinated_task:
             return []
-        rows = [m for m in coordination.ledger.inbox(task.task_id) if m["id"] not in seen_messages]
+        rows = [
+            m
+            for m in coordination.ledger.inbox(task.task_id)
+            if m["id"] not in seen_messages and not _is_user_steering(m)
+        ]
         seen_messages.update(m["id"] for m in rows)
         return rows
 
@@ -432,6 +585,7 @@ def _execute_subagent_task(
     monitor.start()
     result: dict[str, Any] = {}
     continuation_id: str | None = None
+    on_member_event = _coordination_stream_forwarder(coordination, task)
     try:
         with scoped_cancellation(cancellation.token):
             for restart in range(3):
@@ -444,6 +598,7 @@ def _execute_subagent_task(
                         "source": "cowork_async_task",
                         "cowork": context,
                         "steering_drain": drain_steering,
+                        **({"on_member_event": on_member_event} if on_member_event else {}),
                     },
                     session=host_session,
                     timeout_s=900,
@@ -489,7 +644,12 @@ def _collector_completion_observer(collaboration_store: CollaborationStore, coor
 
     def observe(task: AsyncTask, success: bool, result: str) -> None:
         if coordination is not None:
-            coordination.finish(task.task_id, "done" if success else "failed", result)
+            terminal_status = (
+                "done"
+                if success
+                else ("cancelled" if getattr(task, "status", "") == "cancelled" else "failed")
+            )
+            coordination.finish(task.task_id, terminal_status, result)
         binding = collaboration_store.collaboration_collector_retry_task(task.task_id)
         if binding is None:
             return

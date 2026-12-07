@@ -32,10 +32,18 @@ def _resolved(engine_id: str) -> str | None:
             from runtime.execution.codebuddy_backend import executable
 
             return executable()
-        if engine_id == "gemini":
-            from runtime.execution.gemini_backend import executable
+        if engine_id == "antigravity":
+            from runtime.execution.antigravity_backend import executable
 
             return executable()
+        if engine_id == "dsh":
+            from runtime.execution.dsh_backend import executable
+
+            return executable()
+        from .acp_catalog import MANAGED_ACP_SPECS, resolve_managed_acp_executable
+
+        if engine_id in MANAGED_ACP_SPECS:
+            return resolve_managed_acp_executable(engine_id)
         from runtime.execution.opencode_backend import executable
 
         return executable()
@@ -123,21 +131,33 @@ def engine_status(engine_id: str, installer: EngineInstaller | None = None) -> d
         if isinstance(entry, dict) and isinstance(entry.get("error"), str)
         else None
     )
-    update_available = False if state in {"installing", "pending_activation"} else (
-        (installed is not None and not current)
-        or bool(
-            latest_version
-            and detected_version
-            and is_newer_version(latest_version, detected_version)
+    update_available = (
+        False
+        if state in {"installing", "pending_activation"}
+        else (
+            (installed is not None and not current)
+            or bool(
+                latest_version
+                and detected_version
+                and is_newer_version(latest_version, detected_version)
+            )
         )
     )
+    from .acp_catalog import MANAGED_ACP_SPECS
+    from .lock import PRIMARY_ENGINES
+
     return {
         "id": spec.id,
         "name": spec.name,
+        "tier": "primary" if spec.id in PRIMARY_ENGINES else "acp_preset",
         "version": spec.version,
         "license": spec.license,
         "homepage": spec.homepage,
-        "supported": artifact is not None or engine_id in {"codebuddy", "gemini"},
+        "supported": (
+            artifact is not None
+            or engine_id in {"codebuddy", "antigravity", "dsh"}
+            or engine_id in MANAGED_ACP_SPECS
+        ),
         "download_size": artifact.size if artifact else None,
         "state": state,
         "source": source,

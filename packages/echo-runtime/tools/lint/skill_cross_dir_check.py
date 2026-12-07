@@ -44,8 +44,10 @@ PUBLIC_DIR = REPO_ROOT / "skills" / "public"
 # Files at the skill-pack root that mark a SKILL.md-backed dir.
 _SKILL_MD = "SKILL.md"
 
-# Baseline count of cross-dir duplicates. Update when you migrate or
-# resolve duplicates. Audited 2026-06-25 (skills/local/ retired).
+# Baseline count of cross-dir duplicates. Retained at 4 because these
+# four entries (`skills.lock.json` packs synced into gitignored
+# `skills/public/*/`) are SHA-256-pinned offline bundle assets in
+# `runtime/bundle.json` under `runtime/execution/all_skills/`.
 BASELINE_DUPLICATE_COUNT = 4
 
 

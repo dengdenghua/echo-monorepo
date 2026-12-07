@@ -248,6 +248,14 @@ def _register_active_turn(runtime: CerebrumRuntime, turn: Turn, log: EventLog) -
         previous.timeline_sequence or 0 if previous is not None else 0,
         previous.id if previous is not None else None,
     )
+    from runtime.core.cerebrum.pause_control import get_pause_controller
+
+    with contextlib.suppress(Exception):
+        get_pause_controller().register_active(
+            turn.id,
+            thread_id=turn.thread_id,
+            agent_id=str(getattr(turn, "execution_agent_id", None) or ""),
+        )
     _write_active_turn_lease(runtime, turn)
 
     async def _refresh_lease() -> None:
@@ -283,6 +291,10 @@ def _unregister_active_turn(runtime: CerebrumRuntime, turn_id: str) -> None:
     task = runtime._active_turn_lease_tasks.pop(turn_id, None)
     if task is not None:
         task.cancel()
+    from runtime.core.cerebrum.pause_control import get_pause_controller
+
+    with contextlib.suppress(Exception):
+        get_pause_controller().unregister_active(turn_id)
     _remove_active_turn_lease(runtime, turn_id)
 
 

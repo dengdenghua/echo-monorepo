@@ -6,6 +6,16 @@ import logging
 from pathlib import Path
 from typing import Any
 
+CONVERSATION_MODES: frozenset[str] = frozenset(
+    {"chat", "flash", "inspiration", "conversation", "discuss"}
+)
+
+
+def is_conversation_mode(mode: Any) -> bool:
+    """Return True when ``mode`` names a pure conversation mode."""
+    return isinstance(mode, str) and mode.strip().lower() in CONVERSATION_MODES
+
+
 _ADAPTIVE_TEAM_ORCHESTRATION_CONTRACT = """## Adaptive team orchestration
 
 This is a temporary coordination capability granted because the current turn has a real multi-agent roster. It does not change any agent's permanent identity or skills.
@@ -55,7 +65,7 @@ def _grant_adaptive_team_orchestration(metadata: dict[str, Any]) -> None:
     mode = str(metadata.get("mode") or "").strip().lower()
     mesh = str(metadata.get("serve_mesh") or "").strip().lower()
     team_mode = str(metadata.get("team_mode") or "").strip().lower()
-    if mode != "team" and mesh not in {"cluster", "swarm"} and team_mode != "cowork":
+    if mode != "team" and mesh not in {"cluster", "swarm", "0", "1", "true"} and team_mode != "cowork":
         return
 
     existing = str(metadata.get("mode_contract") or "").strip()
@@ -90,6 +100,101 @@ def thread_owner_agent_id(*, thread_id: str, store: Any) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
+
+
+def _apply_mode_and_browser_fields(
+    metadata: dict[str, Any],
+    ctx: dict[str, Any],
+    stored_meta: dict[str, Any],
+    *,
+    authoritative_workspace: Path | None,
+    explicit_conversation_mode: bool,
+) -> None:
+    """Populate capability, mode, and browser policy metadata fields on a turn."""
+    for key in (
+        "capability_mode",
+        "code_mode",
+        "agent_mode",
+        "personal_mode",
+        "workflow_mode",
+        "completion_policy",
+        "goal_mode",
+        "budget_auto_pause",
+        "pause_on_unavailable_review",
+        "mode_preset",
+        "workflow_preset",
+        "skill_pack_profile",
+        "verification_policy",
+        "mode_contract",
+        "workspace_scope",
+        "personal_workspace_path",
+        "interaction_mode",
+        "tool_surface",
+        "browser_surface",
+        "browser_session_policy",
+        "browser_track_preference",
+        "browser_permission_policy",
+        "browser_evidence_policy",
+        "browser_operation_mode",
+        "chrome_operation_mode",
+    ):
+        if authoritative_workspace is not None and key == "personal_workspace_path":
+            continue
+        if explicit_conversation_mode:
+            value = ctx.get(key)
+        else:
+            value = ctx[key] if key in ctx and ctx[key] is not None else stored_meta.get(key)
+        if isinstance(value, str) and value.strip():
+            metadata[key] = value.strip()
+        elif isinstance(value, bool):
+            metadata[key] = value
+    if metadata.get("agent_mode") == "uxui":
+        from runtime.core.cerebrum.design_capabilities import design_preferences
+
+        metadata["design_capabilities"] = design_preferences(
+            ctx.get("design_capabilities", stored_meta.get("design_capabilities"))
+        )
+    else:
+        metadata.pop("design_capabilities", None)
+
+
+def _merge_execution_context_fields(
+    metadata: dict[str, Any],
+    ctx: dict[str, Any],
+    stored_meta: dict[str, Any],
+    *,
+    explicit_conversation_mode: bool,
+) -> None:
+    """Merge per-turn sandbox/team/project fields without leaking into chat."""
+    sb_mode = (
+        ctx.get("sandbox_mode")
+        if explicit_conversation_mode
+        else (ctx.get("sandbox_mode") or stored_meta.get("sandbox_mode"))
+    )
+    if isinstance(sb_mode, str) and sb_mode in ("sandbox", "full"):
+        metadata["sandbox_mode"] = sb_mode
+
+    project_signals = (
+        ctx.get("project_signals")
+        if explicit_conversation_mode
+        else (ctx.get("project_signals") or stored_meta.get("project_signals"))
+    )
+    if isinstance(project_signals, dict):
+        metadata["project_signals"] = project_signals
+
+    for key in ("serve_mesh", "team_mode"):
+        value = ctx.get(key) or stored_meta.get(key)
+        if isinstance(value, str) and value.strip():
+            metadata[key] = value.strip()
+    for key in ("subagent_enabled", "is_plan_mode"):
+        value = ctx.get(key)
+        if value is None and not explicit_conversation_mode:
+            value = stored_meta.get(key)
+        if isinstance(value, bool):
+            metadata[key] = value
+    roster = ctx.get("agent_roster") or stored_meta.get("agent_roster")
+    if isinstance(roster, list) and roster:
+        metadata["agent_roster"] = roster
 
 
 def build_turn_metadata(
@@ -138,13 +243,8 @@ def build_turn_metadata(
     mode_val = config_meta.get("mode") or ctx.get("mode") or stored_meta.get("mode") or "chat"
     if isinstance(mode_val, str) and mode_val:
         metadata["mode"] = mode_val
-    explicit_conversation_mode = isinstance(ctx.get("mode"), str) and ctx.get("mode") in {
-        "chat",
-        "flash",
-        "inspiration",
-        "conversation",
-        "discuss",
-    }
+    explicit_mode_val = config_meta.get("mode") or ctx.get("mode")
+    explicit_conversation_mode = is_conversation_mode(explicit_mode_val)
 
     for key in ("team_id", "team_name", "project"):
         value = config_meta.get(key) or ctx.get(key) or stored_meta.get(key)
@@ -199,62 +299,13 @@ def build_turn_metadata(
             if isinstance(wp, str) and wp.strip():
                 metadata["workspace_path"] = wp.strip()
 
-    sb_mode = ctx.get("sandbox_mode") or stored_meta.get("sandbox_mode")
-    if isinstance(sb_mode, str) and sb_mode in ("sandbox", "full"):
-        metadata["sandbox_mode"] = sb_mode
-
-    for key in (
-        "capability_mode",
-        "code_mode",
-        "agent_mode",
-        "personal_mode",
-        "mode_preset",
-        "workflow_preset",
-        "skill_pack_profile",
-        "verification_policy",
-        "mode_contract",
-        "workspace_scope",
-        "personal_workspace_path",
-        "interaction_mode",
-        "tool_surface",
-        "browser_surface",
-        "browser_session_policy",
-        "browser_track_preference",
-        "browser_permission_policy",
-        "browser_evidence_policy",
-        "browser_operation_mode",
-        "chrome_operation_mode",
-    ):
-        if authoritative_workspace is not None and key == "personal_workspace_path":
-            continue
-        if explicit_conversation_mode and key in {
-            "capability_mode",
-            "code_mode",
-            "agent_mode",
-            "personal_mode",
-            "mode_preset",
-            "workflow_preset",
-            "skill_pack_profile",
-            "verification_policy",
-            "mode_contract",
-            "workspace_scope",
-            "personal_workspace_path",
-        }:
-            value = ctx.get(key)
-        else:
-            value = ctx.get(key) or stored_meta.get(key)
-        if isinstance(value, str) and value.strip():
-            metadata[key] = value.strip()
-        elif isinstance(value, bool):
-            metadata[key] = value
-    if metadata.get("agent_mode") == "uxui":
-        from runtime.core.cerebrum.design_capabilities import design_preferences
-
-        metadata["design_capabilities"] = design_preferences(
-            ctx.get("design_capabilities", stored_meta.get("design_capabilities"))
-        )
-    else:
-        metadata.pop("design_capabilities", None)
+    _apply_mode_and_browser_fields(
+        metadata,
+        ctx,
+        stored_meta,
+        authoritative_workspace=authoritative_workspace,
+        explicit_conversation_mode=explicit_conversation_mode,
+    )
     personal_instructions = ctx.get("personal_instructions")
     if personal_instructions is None and not explicit_conversation_mode:
         personal_instructions = stored_meta.get("personal_instructions")
@@ -326,27 +377,12 @@ def build_turn_metadata(
             if clean_write_paths:
                 metadata["allowed_write_paths"] = clean_write_paths
 
-    project_signals = ctx.get("project_signals") or stored_meta.get("project_signals")
-    if isinstance(project_signals, dict):
-        metadata["project_signals"] = project_signals
-
-    # Team-room turn context. Without these the team turn silently degrades to
-    # single-agent ReAct: serve_mesh drives 蜂群 (fan-out) vs 集群 routing,
-    # team_mode tags the turn, and agent_roster is the member list the
-    # fan-out / planner / swarm need.
-    for key in ("serve_mesh", "team_mode"):
-        value = ctx.get(key) or stored_meta.get(key)
-        if isinstance(value, str) and value.strip():
-            metadata[key] = value.strip()
-    for key in ("subagent_enabled", "is_plan_mode"):
-        value = ctx.get(key)
-        if value is None:
-            value = stored_meta.get(key)
-        if isinstance(value, bool):
-            metadata[key] = value
-    roster = ctx.get("agent_roster") or stored_meta.get("agent_roster")
-    if isinstance(roster, list) and roster:
-        metadata["agent_roster"] = roster
+    _merge_execution_context_fields(
+        metadata,
+        ctx,
+        stored_meta,
+        explicit_conversation_mode=explicit_conversation_mode,
+    )
 
     # Real multi-agent turns temporarily grant their owner the ability to
     # plan, route, review, and re-plan work. Run this after effective roster
@@ -377,4 +413,10 @@ def build_turn_session(
     )
 
 
-__all__ = ["build_turn_metadata", "build_turn_session", "thread_owner_agent_id"]
+__all__ = [
+    "CONVERSATION_MODES",
+    "build_turn_metadata",
+    "build_turn_session",
+    "is_conversation_mode",
+    "thread_owner_agent_id",
+]

@@ -36,6 +36,6 @@ export function ProfessionPicker({ onSelect }: { onSelect: (profession: { name: 
         {query.trim() && <Button variant="ghost" className="mt-1 w-full justify-start border-t" onClick={() => choose(query.trim(), "", "")}>使用自定义职业：{query.trim()}</Button>}
       </PopoverContent>
     </Popover>
-    <p className="text-xs text-muted-foreground">与 HUB 数字员工共用职业目录，选择后带入职责，可继续编辑。</p>
+    <p className="text-xs text-muted-foreground">与组织 · AI 数字员工共用职业目录，选择后带入职责，可继续编辑。</p>
   </div>;
 }

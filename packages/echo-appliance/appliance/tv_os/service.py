@@ -60,10 +60,103 @@ _REMOTE_ACTION_ALLOWLIST = frozenset(
         "scene.trigger",
         "navigate.section",
         "hardware.volume_delta",
+        "cast.media_url",
+        "cast.phone_mirror",
+        "cast.privacy",
+        "cast.notice",
     }
 )
 _REMOTE_KEYS_ALLOWLIST = frozenset({"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Escape", "Home"})
 _REMOTE_SECTIONS_ALLOWLIST = frozenset({"home", "library", "apps", "search"})
+_PAIRED_DEVICE_TV_ACTIONS = frozenset(
+    {
+        "cast.media_url",
+        "cast.phone_mirror",
+        "cast.privacy",
+        "cast.notice",
+        "remote.key",
+        "player.pause",
+        "player.resume",
+        "player.mute",
+        "player.seek_by",
+        "scene.trigger",
+    }
+)
+
+
+def _sanitize_remote_action_payload(action_type: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    raw = dict(payload or {})
+    clean_payload: dict[str, Any] = {}
+    if action_type == "remote.key":
+        key = str(raw.get("key") or "")
+        if key not in _REMOTE_KEYS_ALLOWLIST:
+            raise ValueError(f"无效遥控按键: {key}")
+        clean_payload["key"] = key
+    elif action_type in {"remote.text", "remote.agent_prompt"}:
+        text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(raw.get("text") or "")).strip()[:500]
+        if not text:
+            raise ValueError("输入文本不能为空")
+        clean_payload["text"] = text
+    elif action_type == "player.seek_by":
+        delta = float(raw.get("deltaSeconds", 15))
+        clean_payload["deltaSeconds"] = max(-300.0, min(300.0, delta))
+    elif action_type == "player.mute":
+        clean_payload["muted"] = bool(raw.get("muted", True))
+    elif action_type == "scene.trigger":
+        scene_id = str(raw.get("sceneId") or "cinema")
+        if scene_id not in {"cinema", "bright", "night"}:
+            raise ValueError("无效场景 ID")
+        clean_payload["sceneId"] = scene_id
+    elif action_type == "navigate.section":
+        section = str(raw.get("section") or "home")
+        if section not in _REMOTE_SECTIONS_ALLOWLIST:
+            raise ValueError("无效页面标识")
+        clean_payload["section"] = section
+    elif action_type == "hardware.volume_delta":
+        delta_int = int(raw.get("delta", 5))
+        clean_payload["delta"] = max(-30, min(30, delta_int))
+    elif action_type == "cast.media_url":
+        raw_url = re.sub(r"[\x00-\x1f\x7f\s]+", "", str(raw.get("url") or "")).strip()
+        if not raw_url or len(raw_url) > 2048 or not re.match(r"^https?://", raw_url, re.IGNORECASE):
+            raise ValueError("甩屏播放仅支持有效的 http/https 链接")
+        title = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get("title") or "")).strip()[:160]
+        clean_payload["url"] = raw_url
+        clean_payload["title"] = title or "来自跨端甩屏"
+    elif action_type == "cast.phone_mirror":
+        mode = str(raw.get("mode") or "pip").strip().lower()
+        if mode not in {"pip", "full", "close"}:
+            raise ValueError("无效投屏模式")
+        device_id = re.sub(r"[^A-Za-z0-9._:-]", "", str(raw.get("deviceId") or ""))[:128]
+        if mode != "close" and not device_id:
+            raise ValueError("投屏手机设备 ID 不能为空")
+        device_name = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get("deviceName") or "")).strip()[:80]
+        clean_payload["mode"] = mode
+        clean_payload["deviceId"] = device_id
+        if device_name:
+            clean_payload["deviceName"] = device_name
+    elif action_type == "cast.privacy":
+        clean_payload["active"] = bool(raw.get("active", False))
+        package_name = re.sub(r"[^A-Za-z0-9._-]", "", str(raw.get("packageName") or ""))[:128]
+        app_label = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get("appLabel") or "")).strip()[:60]
+        device_id = re.sub(r"[^A-Za-z0-9._:-]", "", str(raw.get("deviceId") or ""))[:128]
+        if package_name:
+            clean_payload["packageName"] = package_name
+        if app_label:
+            clean_payload["appLabel"] = app_label
+        if device_id:
+            clean_payload["deviceId"] = device_id
+    elif action_type == "cast.notice":
+        title = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get("title") or "")).strip()[:80]
+        if not title:
+            raise ValueError("跨端提醒标题不能为空")
+        body = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get("body") or "")).strip()[:240]
+        source_device = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get("sourceDevice") or "")).strip()[:60]
+        clean_payload["title"] = title
+        if body:
+            clean_payload["body"] = body
+        if source_device:
+            clean_payload["sourceDevice"] = source_device
+    return clean_payload
 
 _BLOCKED_WEBHOOK_NETS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("169.254.0.0/16"),
@@ -915,7 +1008,8 @@ class TVOSService:
             self._commands.append(entry)
             self._commands = self._commands[-_MAX_COMMANDS:]
             result = deepcopy(entry)
-        self._publish_event(actor, "command", {"command": result, "latest_seq": result["seq"]})
+        target_actor = None if actor == "*" else actor
+        self._publish_event(target_actor, "command", {"command": result, "latest_seq": result["seq"]})
         return result
 
     def poll_commands(self, *, actor: str, since_seq: int = 0) -> dict[str, Any]:
@@ -925,7 +1019,7 @@ class TVOSService:
             matched = [
                 deepcopy(cmd)
                 for cmd in self._commands
-                if cmd["actor"] == actor and int(cmd["seq"]) > since_seq
+                if cmd["actor"] in {actor, "*"} and int(cmd["seq"]) > since_seq
             ]
             latest_seq = self._command_seq
             return {"commands": matched, "latest_seq": latest_seq}
@@ -1010,38 +1104,32 @@ class TVOSService:
         if action_type not in _REMOTE_ACTION_ALLOWLIST:
             raise ValueError(f"不支持的手机遥控指令: {action_type}")
 
-        raw = dict(payload or {})
-        clean_payload: dict[str, Any] = {}
-        if action_type == "remote.key":
-            key = str(raw.get("key") or "")
-            if key not in _REMOTE_KEYS_ALLOWLIST:
-                raise ValueError(f"无效遥控按键: {key}")
-            clean_payload["key"] = key
-        elif action_type in {"remote.text", "remote.agent_prompt"}:
-            text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(raw.get("text") or "")).strip()[:500]
-            if not text:
-                raise ValueError("输入文本不能为空")
-            clean_payload["text"] = text
-        elif action_type == "player.seek_by":
-            delta = float(raw.get("deltaSeconds", 15))
-            clean_payload["deltaSeconds"] = max(-300.0, min(300.0, delta))
-        elif action_type == "player.mute":
-            clean_payload["muted"] = bool(raw.get("muted", True))
-        elif action_type == "scene.trigger":
-            scene_id = str(raw.get("sceneId") or "cinema")
-            if scene_id not in {"cinema", "bright", "night"}:
-                raise ValueError("无效场景 ID")
-            clean_payload["sceneId"] = scene_id
-        elif action_type == "navigate.section":
-            section = str(raw.get("section") or "home")
-            if section not in _REMOTE_SECTIONS_ALLOWLIST:
-                raise ValueError("无效页面标识")
-            clean_payload["section"] = section
-        elif action_type == "hardware.volume_delta":
-            delta_int = int(raw.get("delta", 5))
-            clean_payload["delta"] = max(-30, min(30, delta_int))
-
+        clean_payload = _sanitize_remote_action_payload(action_type, payload)
         return self.enqueue_command(actor=actor, action_type=action_type, payload=clean_payload)
+
+    def dispatch_paired_device_cast(
+        self,
+        *,
+        device_id: str,
+        device_name: str = "",
+        action_type: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Dispatch a TV cast/remote action from an authenticated paired mobile device."""
+        if action_type not in _PAIRED_DEVICE_TV_ACTIONS:
+            raise ValueError(f"不支持的跨端投屏指令: {action_type}")
+        raw = dict(payload or {})
+        if action_type == "cast.phone_mirror":
+            mode = str(raw.get("mode") or "pip").strip().lower()
+            if mode != "close":
+                # Force caller device ID so a paired phone cannot cast another device's stream.
+                raw["deviceId"] = device_id
+                if not str(raw.get("deviceName") or "").strip():
+                    raw["deviceName"] = device_name or device_id
+        elif action_type == "cast.notice" and not str(raw.get("sourceDevice") or "").strip():
+            raw["sourceDevice"] = device_name or device_id or "Echo Phone"
+        clean_payload = _sanitize_remote_action_payload(action_type, raw)
+        return self.enqueue_command(actor="*", action_type=action_type, payload=clean_payload)
 
     def save_frame_snapshot(
         self,

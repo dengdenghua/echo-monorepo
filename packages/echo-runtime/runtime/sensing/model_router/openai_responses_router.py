@@ -143,16 +143,21 @@ class OpenAIResponsesModelRouter(Provider, ModelRouter):
         }
         client = self._client
         owned_client = None
+        close_after = False
         if client is None:
-            owned_client = httpx.Client(
+            from ._http_pool import get_pooled_httpx_client
+
+            client, close_after = get_pooled_httpx_client(
+                httpx,
                 timeout=httpx.Timeout(
                     connect=30.0,
                     read=self._timeout_seconds,
                     write=30.0,
                     pool=10.0,
-                )
+                ),
             )
-            client = owned_client
+            if close_after:
+                owned_client = client
         request = client.build_request(
             "POST",
             self._responses_url,

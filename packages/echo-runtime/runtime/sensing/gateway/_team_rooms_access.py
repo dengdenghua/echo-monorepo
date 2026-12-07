@@ -31,6 +31,18 @@ class TeamRoomAccess:
         self._http_exception = http_exception
         self._refresh = refresh
 
+    def _lookup_team_locked(self, room_id: str) -> TeamRoomWire | None:
+        team = self._teams.get(room_id)
+        if team is not None or room_id.startswith("collab-"):
+            return team
+        candidate = self._teams.get(f"collab-{room_id}")
+        if candidate is None:
+            return None
+        candidate_thread = getattr(candidate, "thread_id", None)
+        if candidate_thread in (None, "", room_id):
+            return candidate
+        return None
+
     def _current_participant(
         self,
         room_id: str,
@@ -38,7 +50,7 @@ class TeamRoomAccess:
         tenant_id: str | None,
     ) -> dict[str, Any] | None:
         with self._lock:
-            team = self._teams.get(room_id)
+            team = self._lookup_team_locked(room_id)
             if team is None or (tenant_id is not None and team.tenant_id != tenant_id):
                 return None
             matched = next(
@@ -74,7 +86,7 @@ class TeamRoomAccess:
 
         self._refresh()
         with self._lock:
-            team = self._teams.get(team_id)
+            team = self._lookup_team_locked(team_id)
             if team is None:
                 return []
             actors: list[str] = []

@@ -105,7 +105,7 @@ class CloudCatalogValidationMixin:
             ),
             None,
         )
-        if official is None and not installed:
+        if not installed and official is None:
             official = next(
                 (
                     item

@@ -639,17 +639,17 @@ describe("HUB market shell", () => {
     apiGetMock.mockResolvedValue({
       engines: [
         {
-          id: "gemini",
-          name: "Gemini CLI",
-          version: "0.1.0",
-          license: "Apache-2.0",
-          homepage: "https://github.com/google-gemini/gemini-cli",
+          id: "antigravity",
+          name: "Antigravity CLI",
+          version: "1.5.15",
+          license: "Proprietary",
+          homepage: "https://antigravity.google/docs/cli/reference",
           supported: true,
           download_size: null,
           state: "ready",
           source: "system",
-          detected_version: "0.69.0",
-          latest_version: "0.70.0",
+          detected_version: "1.5.14",
+          latest_version: "1.5.15",
           installed_version: null,
           installed_size: null,
           update_available: true,
@@ -700,7 +700,7 @@ describe("HUB market shell", () => {
       },
     );
 
-    // Update badge sums workbench update (design) + engine update (gemini) = 2
+    // Update badge sums workbench update (design) + engine update (antigravity) = 2
     await waitFor(() =>
       expect(screen.getByTestId("hub-apps-update-badge")).toHaveTextContent(
         "2",
@@ -710,11 +710,11 @@ describe("HUB market shell", () => {
       await screen.findByRole("button", { name: "更新设计画布" }),
     ).toBeVisible();
 
-    // Searching Gemini matches Gemini CLI without showing false "没有与 Gemini 匹配的应用"
+    // Searching Antigravity matches Antigravity CLI without showing false "没有与 Antigravity 匹配的应用"
     const searchInput = screen.getByTestId("agents-search-input");
-    await user.type(searchInput, "Gemini");
-    expect(screen.getByTestId("engine-gemini")).toBeVisible();
-    expect(screen.queryByText(/没有与“Gemini”匹配的应用/)).toBeNull();
+    await user.type(searchInput, "Antigravity");
+    expect(screen.getByTestId("engine-antigravity")).toBeVisible();
+    expect(screen.queryByText(/没有与“Antigravity”匹配的应用/)).toBeNull();
     expect(screen.queryByTestId("hub-apps-empty-state")).toBeNull();
 
     // Unknown search shows unified empty state with cross-tab jump links
@@ -731,7 +731,7 @@ describe("HUB market shell", () => {
     // Filtering by 可更新 shows only updatable items and clears query on normal tab switch
     await user.clear(searchInput);
     await user.click(screen.getByTestId("hub-apps-filter-updatable"));
-    expect(screen.getByTestId("engine-gemini")).toBeVisible();
+    expect(screen.getByTestId("engine-antigravity")).toBeVisible();
     expect(screen.getByRole("button", { name: "更新设计画布" })).toBeVisible();
 
     await user.type(searchInput, "temporary");

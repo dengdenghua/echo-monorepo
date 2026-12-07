@@ -24,6 +24,7 @@ from __future__ import annotations
 import atexit
 import concurrent.futures
 import contextlib
+import os
 import queue
 import threading
 import time
@@ -34,6 +35,48 @@ from runtime.execution.suckers.browser_launch import (
     launch_chromium,
     launch_persistent_chromium,
 )
+from runtime.safety.auth.url_guard import check_url
+
+_PASSTHROUGH_SCHEMES = ("data:", "blob:", "about:", "javascript:")
+
+
+def _allow_private_browser() -> bool:
+    return os.environ.get("ECHO_BROWSER_ALLOW_PRIVATE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _route_url_allowed(req_url: str, *, allow_private: bool) -> bool:
+    if req_url.strip().lower().startswith(_PASSTHROUGH_SCHEMES):
+        return True
+    return check_url(req_url, allow_private=allow_private, resolve_dns=True).allow
+
+
+def install_context_ssrf_guard(context: Any, *, allow_private: bool = False) -> list[bool] | None:
+    """Install a per-context Playwright route interceptor blocking SSRF/redirects/subframes."""
+    if context is None or not hasattr(context, "route"):
+        return None
+    effective = bool(allow_private or _allow_private_browser())
+    existing = getattr(context, "_echo_ssrf_state", None)
+    if isinstance(existing, list) and existing:
+        existing[0] = effective
+        return existing
+    state = [effective]
+
+    def _guard_route(route: Any) -> None:
+        req_url = str(getattr(getattr(route, "request", None), "url", "") or "")
+        if _route_url_allowed(req_url, allow_private=state[0]):
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    context.route("**/*", _guard_route)
+    with contextlib.suppress(AttributeError, TypeError):
+        context._echo_ssrf_state = state
+    return state
+
 
 _OP_TIMEOUT_S = 60.0
 _IDLE_TTL_S = 300.0
@@ -66,6 +109,7 @@ def _default_page_factory(headless: bool) -> tuple[Any, Callable[[], None]]:
             user_data_dir=profile,
             headless=headless,
         )
+        install_context_ssrf_guard(context)
         page = context.pages[0] if context.pages else context.new_page()
 
         def _close_ctx() -> None:
@@ -77,7 +121,9 @@ def _default_page_factory(headless: bool) -> tuple[Any, Callable[[], None]]:
         return page, _close_ctx
 
     browser = launch_chromium(pw.chromium, headless=headless)
-    page = browser.new_context().new_page()
+    ctx = browser.new_context()
+    install_context_ssrf_guard(ctx)
+    page = ctx.new_page()
 
     def _close() -> None:
         try:

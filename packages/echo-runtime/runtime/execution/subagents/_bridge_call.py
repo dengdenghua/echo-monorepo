@@ -77,6 +77,7 @@ class _SubagentCall(_SubagentRunMixin, _SubagentResultMixin):
     _memory_thread_id: Any
     _session_turn_prompt: Any
     _active_session: Any
+    _gov_tokens_before: int | None = None
 
     # Track the highest round number seen via the emitter so we can
     # report rounds_completed on timeout.

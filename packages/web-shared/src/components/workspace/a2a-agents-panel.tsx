@@ -21,9 +21,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { swallow } from "@/core/utils/log";
-import { authHeaders, jsonAuthHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import {
+  apiFetch,
+  apiGet,
+  apiPost,
+  failureDetail,
+  type ApiFailure,
+} from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
+import { useVisibilityPolling } from "@/hooks/use-visibility-polling";
 import { cn } from "@/lib/utils";
 import { PublishedRolesPanel } from "./published-roles-panel";
 
@@ -40,103 +46,88 @@ import type {
 // API helpers
 // ---------------------------------------------------------------------------
 
+function detailOr(
+  fallback: (failure: ApiFailure) => string,
+): (failure: ApiFailure) => string {
+  return (failure) => {
+    const detail = failureDetail(failure);
+    return typeof detail === "string" && detail ? detail : fallback(failure);
+  };
+}
+
 const api = {
-  async listAgents(): Promise<{ agents: RemoteAgent[]; count: number }> {
-    const res = await fetch(`${getBackendBaseURL()}/api/a2a/agents`, {
-      headers: authHeaders(),
-    });
-    if (!res.ok) throw new Error(`Failed to list agents: ${res.statusText}`);
-    return res.json();
+  listAgents(): Promise<{ agents: RemoteAgent[]; count: number }> {
+    return apiGet("/api/a2a/agents", {
+      errorMessage: (failure) =>
+        `Failed to list agents: ${failure.statusText}`,
+    }) as Promise<{ agents: RemoteAgent[]; count: number }>;
   },
 
-  async registerAgent(url: string, bearerToken?: string): Promise<RemoteAgent> {
-    const res = await fetch(`${getBackendBaseURL()}/api/a2a/agents/register`, {
-      method: "POST",
-      headers: jsonAuthHeaders(),
-      body: JSON.stringify({
+  registerAgent(url: string, bearerToken?: string): Promise<RemoteAgent> {
+    return apiPost("/api/a2a/agents/register", {
+      body: {
         url,
         ...(bearerToken ? { bearer_token: bearerToken } : {}),
-      }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Registration failed: ${res.statusText}`);
-    }
-    return res.json();
+      },
+      errorMessage: detailOr(
+        (failure) => `Registration failed: ${failure.statusText}`,
+      ),
+    }) as Promise<RemoteAgent>;
   },
 
   async unregisterAgent(agentId: string): Promise<void> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/a2a/agents/${agentId}`,
-      { method: "DELETE", headers: authHeaders() },
-    );
-    if (!res.ok) throw new Error(`Unregister failed: ${res.statusText}`);
+    await apiFetch("delete", "/api/a2a/agents/{agent_id}", {
+      path: { agent_id: agentId },
+      errorMessage: (failure) => `Unregister failed: ${failure.statusText}`,
+    });
   },
 
-  async healthCheck(
+  healthCheck(
     agentId: string,
   ): Promise<{ healthy: boolean; status: string; error?: string }> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/a2a/agents/${agentId}/health`,
-      { method: "POST", headers: jsonAuthHeaders() },
-    );
-    if (!res.ok) throw new Error(`Health check failed: ${res.statusText}`);
-    return res.json();
+    return apiPost("/api/a2a/agents/{agent_id}/health", {
+      path: { agent_id: agentId },
+      errorMessage: (failure) => `Health check failed: ${failure.statusText}`,
+    }) as Promise<{ healthy: boolean; status: string; error?: string }>;
   },
 
-  async sendTask(agentId: string, text: string): Promise<TaskResult> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/a2a/agents/${agentId}/send`,
-      {
-        method: "POST",
-        headers: jsonAuthHeaders(),
-        body: JSON.stringify({
-          text,
-          stream: false,
-          local_task_id: `web_${crypto.randomUUID()}`,
-        }),
+  sendTask(agentId: string, text: string): Promise<TaskResult> {
+    return apiPost("/api/a2a/agents/{agent_id}/send", {
+      path: { agent_id: agentId },
+      body: {
+        text,
+        stream: false,
+        local_task_id: `web_${crypto.randomUUID()}`,
       },
-    );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Send failed: ${res.statusText}`);
-    }
-    return res.json();
+      errorMessage: detailOr((failure) => `Send failed: ${failure.statusText}`),
+    }) as Promise<TaskResult>;
   },
 
   async listTasks(agentId: string): Promise<RemoteTaskRecord[]> {
-    const query = new URLSearchParams({ agent_id: agentId, limit: "20" });
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/a2a/tasks?${query.toString()}`,
-      { headers: authHeaders() },
-    );
-    if (!res.ok) throw new Error(`Failed to list tasks: ${res.statusText}`);
-    const payload = await res.json();
+    const payload = (await apiGet("/api/a2a/tasks", {
+      query: { agent_id: agentId, limit: 20 },
+      errorMessage: (failure) =>
+        `Failed to list tasks: ${failure.statusText}`,
+    })) as { tasks?: RemoteTaskRecord[] };
     return payload.tasks ?? [];
   },
 
-  async refreshTask(localTaskId: string): Promise<RemoteTaskRecord> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/a2a/tasks/${encodeURIComponent(localTaskId)}/refresh`,
-      { method: "POST", headers: jsonAuthHeaders() },
-    );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Refresh failed: ${res.statusText}`);
-    }
-    return res.json();
+  refreshTask(localTaskId: string): Promise<RemoteTaskRecord> {
+    return apiPost("/api/a2a/tasks/{local_task_id}/refresh", {
+      path: { local_task_id: localTaskId },
+      errorMessage: detailOr(
+        (failure) => `Refresh failed: ${failure.statusText}`,
+      ),
+    }) as Promise<RemoteTaskRecord>;
   },
 
-  async cancelTask(localTaskId: string): Promise<RemoteTaskRecord> {
-    const res = await fetch(
-      `${getBackendBaseURL()}/api/a2a/tasks/${encodeURIComponent(localTaskId)}/cancel`,
-      { method: "POST", headers: jsonAuthHeaders() },
-    );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Cancel failed: ${res.statusText}`);
-    }
-    return res.json();
+  cancelTask(localTaskId: string): Promise<RemoteTaskRecord> {
+    return apiPost("/api/a2a/tasks/{local_task_id}/cancel", {
+      path: { local_task_id: localTaskId },
+      errorMessage: detailOr(
+        (failure) => `Cancel failed: ${failure.statusText}`,
+      ),
+    }) as Promise<RemoteTaskRecord>;
   },
 };
 
@@ -166,11 +157,7 @@ export function A2AAgentsPanel({ className }: { className?: string }) {
     }
   }, []);
 
-  useEffect(() => {
-    void fetchAgents();
-    const timer = setInterval(() => void fetchAgents(), 30000);
-    return () => clearInterval(timer);
-  }, [fetchAgents]);
+  useVisibilityPolling(fetchAgents, { intervalMs: 30000 });
 
   const selected = useMemo(
     () => agents.find((a) => a.agent_id === selectedAgent) ?? null,
@@ -396,11 +383,11 @@ function AgentDetailView({
     void fetchTasks();
   }, [fetchTasks]);
 
-  useEffect(() => {
-    if (!sending) return;
-    const timer = setInterval(() => void fetchTasks(), 2000);
-    return () => clearInterval(timer);
-  }, [sending, fetchTasks]);
+  useVisibilityPolling(fetchTasks, {
+    intervalMs: 2000,
+    enabled: sending,
+    immediate: false,
+  });
 
   const handleHealthCheck = async () => {
     setChecking(true);

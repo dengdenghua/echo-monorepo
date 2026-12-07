@@ -159,7 +159,44 @@ def measure_request(messages: Any, tools: Any) -> dict[str, int]:
     return tokens
 
 
-def record_request_context(thread_id: str, messages: Any, tools: Any) -> dict[str, Any] | None:
+def _record_snapshot(
+    thread_id: str,
+    tokens: dict[str, int],
+    *,
+    model: str | None = None,
+    context_window: int | None = None,
+) -> dict[str, Any]:
+    normalized_model = (
+        model.strip()
+        if isinstance(model, str) and model.strip() and model.strip().lower() != "auto"
+        else None
+    )
+    normalized_window = (
+        int(context_window)
+        if isinstance(context_window, int) and not isinstance(context_window, bool) and context_window > 0
+        else None
+    )
+    snapshot = {
+        "tokens": tokens,
+        "measured_at": time.time(),
+        "model": normalized_model,
+        "context_window": normalized_window,
+    }
+    with _LOCK:
+        _SNAPSHOTS[thread_id] = snapshot
+        if len(_SNAPSHOTS) > _MAX_THREADS:
+            oldest = min(_SNAPSHOTS, key=lambda key: _SNAPSHOTS[key]["measured_at"])
+            _SNAPSHOTS.pop(oldest, None)
+    return snapshot
+
+
+def record_request_context(
+    thread_id: str,
+    messages: Any,
+    tools: Any,
+    *,
+    model: str | None = None,
+) -> dict[str, Any] | None:
     """Measure one assembled request and remember it for ``thread_id``.
 
     Called from the ReAct loop, so it must never raise: a display cache that
@@ -171,13 +208,27 @@ def record_request_context(thread_id: str, messages: Any, tools: Any) -> dict[st
         tokens = measure_request(messages, tools)
     except Exception:  # pragma: no cover - defensive: never break a turn
         return None
-    snapshot = {"tokens": tokens, "measured_at": time.time()}
-    with _LOCK:
-        _SNAPSHOTS[thread_id] = snapshot
-        if len(_SNAPSHOTS) > _MAX_THREADS:
-            oldest = min(_SNAPSHOTS, key=lambda key: _SNAPSHOTS[key]["measured_at"])
-            _SNAPSHOTS.pop(oldest, None)
-    return snapshot
+    return _record_snapshot(thread_id, tokens, model=model)
+
+
+def record_engine_context_usage(
+    thread_id: str,
+    context_tokens: int,
+    *,
+    context_window: int | None = None,
+    model: str | None = None,
+) -> dict[str, Any] | None:
+    """Persist an external engine's measured context usage (e.g. Codex)."""
+    if not thread_id or context_tokens <= 0:
+        return None
+    tokens = {key: 0 for key in MEASURED_KEYS}
+    tokens["messages"] = int(context_tokens)
+    return _record_snapshot(
+        thread_id,
+        tokens,
+        model=model,
+        context_window=context_window,
+    )
 
 
 def get_request_context(thread_id: str) -> dict[str, Any] | None:
@@ -188,7 +239,12 @@ def get_request_context(thread_id: str) -> dict[str, Any] | None:
         snapshot = _SNAPSHOTS.get(thread_id)
         if snapshot is None:
             return None
-        return {"tokens": dict(snapshot["tokens"]), "measured_at": snapshot["measured_at"]}
+        return {
+            "tokens": dict(snapshot["tokens"]),
+            "measured_at": snapshot["measured_at"],
+            "model": snapshot.get("model"),
+            "context_window": snapshot.get("context_window"),
+        }
 
 
 def clear_request_context(thread_id: str | None = None) -> None:

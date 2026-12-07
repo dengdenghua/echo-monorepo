@@ -2,7 +2,10 @@ import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { installPageAgentBridge } from "./page-agent-bridge";
+import {
+  installPageAgentBridge,
+  registerPageAgentCapability,
+} from "./page-agent-bridge";
 
 beforeAll(() => {
   if (!globalThis.CSS) {
@@ -32,6 +35,51 @@ beforeAll(() => {
 });
 
 describe("page agent bridge", () => {
+  it.each([
+    {
+      outcome: "an asynchronous business failure",
+      run: async () => ({ ok: false, error: "application unavailable" }),
+      error: "application unavailable",
+    },
+    {
+      outcome: "a rejected native request",
+      run: async () => {
+        throw new Error("native window was closed");
+      },
+      error: "native window was closed",
+    },
+    {
+      outcome: "a failure without a message",
+      run: () => ({ ok: false }),
+      error: "page agent capability failed: test.unavailable",
+    },
+  ])("reports $outcome to the caller", async ({ run, error }) => {
+    const unregister = registerPageAgentCapability({
+      id: "test.unavailable",
+      label: "Open",
+      description: "Open a local application",
+      risk: "low",
+      riskReasons: [],
+      requiresConfirmation: false,
+      run,
+    });
+    try {
+      installPageAgentBridge();
+      await expect(
+        window.__echoPageAgent!.run({
+          type: "capability",
+          id: "test.unavailable",
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        requiresConfirmation: false,
+        error,
+      });
+    } finally {
+      unregister();
+    }
+  });
+
   it("updates React controlled inputs through the native value setter", async () => {
     function ControlledInput() {
       const [value, setValue] = useState("");
@@ -67,5 +115,56 @@ describe("page agent bridge", () => {
     expect(screen.getByTestId("mirror")).toHaveTextContent(
       "person@example.test",
     );
+  });
+
+  it("ignores data-echo-agent-ignore regions and scopes snapshots via rootSelector", () => {
+    const unregister = registerPageAgentCapability({
+      id: "test.stageCapability",
+      label: "Stage Capability",
+      description: "Verifies capability inclusion inside scoped snapshots",
+      risk: "low",
+      riskReasons: [],
+      requiresConfirmation: false,
+      run: () => ({ ok: true }),
+    });
+
+    try {
+      render(
+        <div>
+          <header>
+            <button type="button">HeaderOutside</button>
+          </header>
+          <div data-testid="workbench-stage">
+            <button type="button">StageAction</button>
+            <input aria-label="StageFilter" />
+            <div data-echo-agent-ignore="true">
+              <button type="button">IgnoredInside</button>
+            </div>
+          </div>
+          <aside data-echo-agent-ignore="true">
+            <button type="button">AssistantControl</button>
+          </aside>
+        </div>,
+      );
+      installPageAgentBridge();
+
+      const full = window.__echoPageAgent!.snapshot();
+      expect(full.actions.some((a) => a.label === "AssistantControl")).toBe(
+        false,
+      );
+      expect(full.actions.some((a) => a.label === "IgnoredInside")).toBe(false);
+      expect(full.actions.some((a) => a.label === "HeaderOutside")).toBe(true);
+
+      const scoped = window.__echoPageAgent!.snapshot({
+        rootSelector: "[data-testid='workbench-stage']",
+      });
+      expect(scoped.actions.map((a) => a.label)).toEqual(["StageAction"]);
+      expect(scoped.fields.map((f) => f.label)).toEqual(["StageFilter"]);
+      expect(
+        scoped.capabilities.some((c) => c.id === "test.stageCapability"),
+      ).toBe(true);
+    } finally {
+      unregister();
+    }
   });
 });

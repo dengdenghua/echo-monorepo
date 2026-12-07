@@ -150,7 +150,13 @@ export type TVAction =
   | { type: "remote.agent_prompt"; text: string }
   | { type: "hardware.volume_delta"; delta: number }
   | { type: "hardware.brightness_delta"; delta: number }
-  | { type: "hardware.cec"; action: "power_on" | "standby" | "active_source" | "volume_up" | "volume_down" | "mute" };
+  | { type: "hardware.cec"; action: "power_on" | "standby" | "active_source" | "volume_up" | "volume_down" | "mute" }
+  | { type: "picture.preset"; presetId: "standard" | "cinema" }
+  | { type: "navigate.desktop" }
+  | { type: "cast.media_url"; url: string; title?: string }
+  | { type: "cast.phone_mirror"; deviceId?: string; deviceName?: string; mode: "pip" | "full" | "close" }
+  | { type: "cast.privacy"; active: boolean; packageName?: string; appLabel?: string; deviceId?: string }
+  | { type: "cast.notice"; title: string; body?: string; sourceDevice?: string };
 
 export async function fetchTVOSState(signal?: AbortSignal): Promise<TVOSState> {
   return tvRequest<TVOSState>("/api/appliance/tv-os/state", "GET", undefined, signal);
@@ -559,6 +565,14 @@ export function parseTVVoiceCommand(
     return { type: "profile.switch", profileId: "owner" };
   }
 
+  // Picture presets
+  if (/(?:切换(?:到)?|开启|打开|进入|使用)?(?:影院画质|电影画质)/.test(stripped)) {
+    return { type: "picture.preset", presetId: "cinema" };
+  }
+  if (/(?:切换(?:到)?|开启|打开|恢复|使用)?(?:标准画质|正常画质|默认画质)/.test(stripped)) {
+    return { type: "picture.preset", presetId: "standard" };
+  }
+
   // Smart-home scenes
   if (/(进入|打开|开启|切换(?:到)?)(?:观影模式|电影模式|影院模式|影院氛围|拉窗帘关灯)/.test(stripped)) {
     return { type: "scene.trigger", sceneId: "cinema" };
@@ -596,6 +610,9 @@ export function parseTVVoiceCommand(
   }
 
   // Navigation
+  if (/^(?:回|回到|返回|切回|切换到|打开|进入)?(?:我的)?(?:工作桌面|电脑桌面|工作台桌面|桌面(?:模式)?)$/.test(stripped)) {
+    return { type: "navigate.desktop" };
+  }
   if (/^(?:回|返回|打开)?(?:娱乐模式)?(?:首页|主页)$/.test(stripped)) {
     return { type: "navigate.section", section: "home" };
   }
@@ -668,6 +685,12 @@ const ALLOWED_ACTION_TYPES = new Set<string>([
   "hardware.volume_delta",
   "hardware.brightness_delta",
   "hardware.cec",
+  "picture.preset",
+  "navigate.desktop",
+  "cast.media_url",
+  "cast.phone_mirror",
+  "cast.privacy",
+  "cast.notice",
 ]);
 
 export function validateTVActionObject(candidate: unknown): TVAction | null {
@@ -675,6 +698,59 @@ export function validateTVActionObject(candidate: unknown): TVAction | null {
   const record = candidate as Record<string, unknown>;
   if (typeof record.type !== "string" || !ALLOWED_ACTION_TYPES.has(record.type)) {
     return null;
+  }
+  if (record.type === "cast.media_url") {
+    const url = typeof record.url === "string" ? record.url.trim() : "";
+    if (!/^https?:\/\/\S+$/i.test(url)) return null;
+    return {
+      type: "cast.media_url",
+      url,
+      ...(typeof record.title === "string" && record.title.trim()
+        ? { title: record.title.trim().slice(0, 160) }
+        : {}),
+    };
+  }
+  if (record.type === "cast.phone_mirror") {
+    const mode = record.mode === "full" || record.mode === "close" ? record.mode : "pip";
+    const deviceId = typeof record.deviceId === "string" ? record.deviceId.trim() : "";
+    if (mode !== "close" && !deviceId) return null;
+    return {
+      type: "cast.phone_mirror",
+      mode,
+      ...(deviceId ? { deviceId } : {}),
+      ...(typeof record.deviceName === "string" && record.deviceName.trim()
+        ? { deviceName: record.deviceName.trim().slice(0, 80) }
+        : {}),
+    };
+  }
+  if (record.type === "cast.privacy") {
+    return {
+      type: "cast.privacy",
+      active: Boolean(record.active),
+      ...(typeof record.packageName === "string" && record.packageName.trim()
+        ? { packageName: record.packageName.trim().slice(0, 128) }
+        : {}),
+      ...(typeof record.appLabel === "string" && record.appLabel.trim()
+        ? { appLabel: record.appLabel.trim().slice(0, 60) }
+        : {}),
+      ...(typeof record.deviceId === "string" && record.deviceId.trim()
+        ? { deviceId: record.deviceId.trim().slice(0, 128) }
+        : {}),
+    };
+  }
+  if (record.type === "cast.notice") {
+    const title = typeof record.title === "string" ? record.title.trim() : "";
+    if (!title) return null;
+    return {
+      type: "cast.notice",
+      title: title.slice(0, 80),
+      ...(typeof record.body === "string" && record.body.trim()
+        ? { body: record.body.trim().slice(0, 240) }
+        : {}),
+      ...(typeof record.sourceDevice === "string" && record.sourceDevice.trim()
+        ? { sourceDevice: record.sourceDevice.trim().slice(0, 60) }
+        : {}),
+    };
   }
   return record as unknown as TVAction;
 }
@@ -774,6 +850,20 @@ export function formatTVActionLabel(action: TVAction): string {
       return action.delta >= 0 ? "提高屏幕亮度" : "降低屏幕亮度";
     case "hardware.cec":
       return action.action === "standby" ? "电视待机 (CEC)" : "电视电源/信号控制 (CEC)";
+    case "picture.preset":
+      return action.presetId === "cinema" ? "切换影院画质预设" : "恢复标准画质预设";
+    case "navigate.desktop":
+      return "返回工作桌面";
+    case "cast.media_url":
+      return `甩屏播放《${action.title || "跨端视频"}》`;
+    case "cast.phone_mirror":
+      return action.mode === "close"
+        ? "关闭手机投屏"
+        : `手机${action.mode === "full" ? "全屏" : "画中画"}投屏`;
+    case "cast.privacy":
+      return action.active ? "开启投屏隐私保护" : "恢复投屏画面显示";
+    case "cast.notice":
+      return `跨端提醒：${action.title}`;
   }
 }
 

@@ -21,6 +21,7 @@ class SchedulerConfig:
     initial_delay_sec: int = 30
     output_dir: str = "data"
     enabled: bool = True
+    learning_scope: Any = None
 
 
 def _to_jsonable(obj: Any) -> Any:
@@ -135,6 +136,25 @@ class RegenerationScheduler:
         self._last_summary: dict[str, Any] = {}
         self._drift_monitors: dict[str, Any] = {}
         self._lock = threading.RLock()
+        self._tick_run_lock = threading.Lock()
+
+    def _learning_scope_meta(self) -> dict[str, Any]:
+        scope = self._config.learning_scope
+        if scope is None:
+            return dict(_BACKGROUND_LEARNING_SCOPE)
+        if getattr(scope, "allow_cross_tenant", False) and getattr(scope, "is_legacy", False):
+            return {
+                "mode": "local_single_user",
+                "tenant_auto_learning": False,
+                "local_single_user_learning": True,
+                "tenant_request_learning": "governed_candidate_only",
+            }
+        return {
+            "mode": "explicit_tenant_scope",
+            "tenant_auto_learning": True,
+            "tenant_id": str(getattr(scope, "tenant_id", "")),
+            "tenant_request_learning": "governed_candidate_only",
+        }
 
     def start(
         self,
@@ -232,8 +252,17 @@ class RegenerationScheduler:
                 "tick_count": self._tick_count,
                 "last_summary": dict(self._last_summary),
                 "interval_sec": self._config.interval_sec,
-                "learning_scope": dict(_BACKGROUND_LEARNING_SCOPE),
+                "learning_scope": self._learning_scope_meta(),
             }
+
+    def run_tick_now(self) -> dict[str, Any]:
+        """Run one synchronous regeneration learning pass when bound to a stack."""
+        with self._lock:
+            stack = self._stack
+        if stack is None or getattr(stack, "journal", None) is None:
+            return {"ran": False, "reason": "scheduler_not_bound", "status": self.status()}
+        self._tick_once()
+        return {"ran": True, "status": self.status()}
 
     def _run_loop(self) -> None:
         if self._stop_event.wait(timeout=self._config.initial_delay_sec):
@@ -247,13 +276,19 @@ class RegenerationScheduler:
                 return
 
     def _tick_once(self) -> None:
+        with self._tick_run_lock:
+            self._tick_once_locked()
+
+    def _tick_once_locked(self) -> None:
         with self._lock:
             self._tick_count += 1
             n = self._tick_count
+            learning_scope = self._config.learning_scope
+            learning_scope_meta = self._learning_scope_meta()
         summary: dict[str, Any] = {
             "tick": n,
             "ts": time.time(),
-            "learning_scope": dict(_BACKGROUND_LEARNING_SCOPE),
+            "learning_scope": learning_scope_meta,
         }
         out_dir = Path(self._config.output_dir)
         journal = self._stack.journal
@@ -262,7 +297,12 @@ class RegenerationScheduler:
         try:
             from runtime.safety.recovery.rule_extractor import RuleExtractor
 
-            rule_report = RuleExtractor(journal=journal).extract()
+            extractor = (
+                RuleExtractor(journal=journal, scope=learning_scope)
+                if learning_scope is not None
+                else RuleExtractor(journal=journal)
+            )
+            rule_report = extractor.extract()
             rules_obj = getattr(rule_report, "rules_produced", []) or []
             payload = {
                 "tick": n,
@@ -291,7 +331,12 @@ class RegenerationScheduler:
                 MemoryConsolidator,
             )
 
-            memory_report = MemoryConsolidator(journal=journal).consolidate()
+            consolidator = (
+                MemoryConsolidator(journal=journal, scope=learning_scope)
+                if learning_scope is not None
+                else MemoryConsolidator(journal=journal)
+            )
+            memory_report = consolidator.consolidate()
             # ``ConsolidationReport`` exposes the durable memories through
             # ``memories_produced``.  Older duck-typed test reports happened
             # to provide ``memories`` and masked this mismatch, leaving the
@@ -332,7 +377,12 @@ class RegenerationScheduler:
                     _rl = json.load(fh).get("rules", []) or []
             except (OSError, json.JSONDecodeError):
                 _rl = []
-            workflow_report = WorkflowRewriter(journal=journal).analyze(rules=_rl)
+            rewriter = (
+                WorkflowRewriter(journal=journal, scope=learning_scope)
+                if learning_scope is not None
+                else WorkflowRewriter(journal=journal)
+            )
+            workflow_report = rewriter.analyze(rules=_rl)
             payload = {
                 "tick": n,
                 "ts": time.time(),
@@ -359,7 +409,12 @@ class RegenerationScheduler:
                 RecipeEvaluator,
             )
 
-            recipe_report = RecipeEvaluator(journal=journal).evaluate()
+            evaluator = (
+                RecipeEvaluator(journal=journal, scope=learning_scope)
+                if learning_scope is not None
+                else RecipeEvaluator(journal=journal)
+            )
+            recipe_report = evaluator.evaluate()
             payload = {
                 "tick": n,
                 "ts": time.time(),
@@ -382,7 +437,11 @@ class RegenerationScheduler:
             # file → default); reading os.environ directly ignored runtime
             # flag changes via feature_flags.json. Default stays disabled.
             _apply = _ff.is_on("regeneration.gepa_auto_apply")
-            _tr = _fat.run_tick(apply=_apply, journal=journal)
+            _tr = (
+                _fat.run_tick(apply=_apply, journal=journal, scope=learning_scope)
+                if learning_scope is not None
+                else _fat.run_tick(apply=_apply, journal=journal)
+            )
             payload = {
                 "tick": n,
                 "ts": time.time(),
@@ -418,10 +477,19 @@ class RegenerationScheduler:
                     raise GovernedSkillForgeUnavailable(
                         "SkillForge does not expose for_governed_rollout()",
                     )
-                forge_report = governed_factory(
-                    journal=journal,
-                    registry=registry,
-                ).run()
+                forge = (
+                    governed_factory(
+                        journal=journal,
+                        registry=registry,
+                        scope=learning_scope,
+                    )
+                    if learning_scope is not None
+                    else governed_factory(
+                        journal=journal,
+                        registry=registry,
+                    )
+                )
+                forge_report = forge.run()
                 candidates = getattr(forge_report, "evolution_candidates", None)
                 if not isinstance(candidates, list):
                     raise GovernedSkillForgeUnavailable(
@@ -539,6 +607,39 @@ class RegenerationScheduler:
             summary["evolution_fitness"] = "err"
 
         # ─── 9. Drift Monitor ───────────────────
+        self._record_drift_tick(out_dir, n, summary)
+
+        # ─── 10. Canary Check ───────────────────
+        try:
+            from runtime.safety.evolution.canary import CanaryManager
+
+            cm = CanaryManager()
+            active = cm.list_active()
+            payload = {
+                "tick": n,
+                "ts": time.time(),
+                "active_canaries": len(active),
+                "skills": [
+                    {"name": s.skill_name, "phase": s.phase.value, "rate": s.current_rate}
+                    for s in active
+                ],
+            }
+            _atomic_write_json(out_dir / "evolution_canary.json", payload)
+            summary["evolution_canaries"] = len(active)
+        except Exception as exc:
+            _LOG.warning("Canary check tick failed: %s", exc)
+            summary["evolution_canaries"] = "err"
+
+        with self._lock:
+            self._last_summary = summary
+        _LOG.info(
+            "🔁 regeneration tick #%d done · %s",
+            n,
+            " ".join(f"{k}={v}" for k, v in summary.items() if k not in ("tick", "ts")),
+        )
+
+    def _record_drift_tick(self, out_dir: Path, n: int, summary: dict[str, Any]) -> None:
+        """Persist per-agent evolution drift monitor metrics for this tick."""
         try:
             agent_ids = self._resolve_evolution_agent_ids()
             drift_entries: list[dict[str, Any]] = []
@@ -595,35 +696,6 @@ class RegenerationScheduler:
         except Exception as exc:
             _LOG.warning("Drift monitor tick failed: %s", exc)
             summary["evolution_drift"] = "err"
-
-        # ─── 10. Canary Check ───────────────────
-        try:
-            from runtime.safety.evolution.canary import CanaryManager
-
-            cm = CanaryManager()
-            active = cm.list_active()
-            payload = {
-                "tick": n,
-                "ts": time.time(),
-                "active_canaries": len(active),
-                "skills": [
-                    {"name": s.skill_name, "phase": s.phase.value, "rate": s.current_rate}
-                    for s in active
-                ],
-            }
-            _atomic_write_json(out_dir / "evolution_canary.json", payload)
-            summary["evolution_canaries"] = len(active)
-        except Exception as exc:
-            _LOG.warning("Canary check tick failed: %s", exc)
-            summary["evolution_canaries"] = "err"
-
-        with self._lock:
-            self._last_summary = summary
-        _LOG.info(
-            "🔁 regeneration tick #%d done · %s",
-            n,
-            " ".join(f"{k}={v}" for k, v in summary.items() if k not in ("tick", "ts")),
-        )
 
 
 def get_scheduler() -> RegenerationScheduler:

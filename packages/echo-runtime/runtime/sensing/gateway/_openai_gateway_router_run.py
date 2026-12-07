@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import nullcontext
 from typing import Any
 from uuid import uuid4
 
@@ -29,6 +30,101 @@ from .openai_gateway.turn_context import (
 )
 
 
+def _plan_chat_turn_graph(
+    stack: Any,
+    intent: ParsedIntent,
+    model: str,
+    *,
+    task_id: Any,
+    optimizer: Any,
+    actor: str | None,
+    agent: Any,
+    force_deep: bool,
+    workbench_agent: bool,
+) -> tuple[Any, str | None, dict[str, Any] | None]:
+    from runtime.safety.approval.cancellation import OperationCancelled
+
+    variant_name: str | None = None
+    plan_kwargs: dict[str, Any] = {}
+    if agent is not None:
+        plan_kwargs["allowed_skills"] = agent.allowed_skill_union()
+        runtime_soul = _runtime_soul_for_agent(agent)
+        if runtime_soul:
+            plan_kwargs["soul"] = runtime_soul
+    if model and model not in ("echo-ai", "", None):
+        plan_kwargs["model"] = model
+
+    if optimizer is not None:
+        try:
+            graph = optimizer.plan(intent, task_id=task_id, **plan_kwargs)
+            variant_name = optimizer.variant_for_task(task_id)
+        except TypeError:
+            try:
+                graph = optimizer.plan(intent, task_id=task_id)
+                variant_name = optimizer.variant_for_task(task_id)
+            except OperationCancelled:
+                settle_candidate_outcomes(str(task_id), None)
+                raise
+            except Exception as e:  # noqa: BLE001
+                settle_candidate_outcomes(str(task_id), False)
+                raise HTTPException(500, f"optimizer plan failed: {e}") from e
+        except OperationCancelled:
+            settle_candidate_outcomes(str(task_id), None)
+            raise
+        except Exception as e:  # noqa: BLE001
+            settle_candidate_outcomes(str(task_id), False)
+            raise HTTPException(500, f"optimizer plan failed: {e}") from e
+        return graph, variant_name, None
+
+    try:
+        graph = stack.planner.plan(intent, **plan_kwargs)
+    except TypeError:
+        if workbench_agent:
+            settle_candidate_outcomes(str(task_id), False)
+            raise HTTPException(502, "Echo planning failed before execution") from None
+        try:
+            graph = stack.planner.plan(intent)
+        except OperationCancelled:
+            settle_candidate_outcomes(str(task_id), None)
+            raise
+        except Exception as e:  # noqa: BLE001
+            reply = _direct_llm_fallback(stack, intent, agent, model=model)
+            settle_candidate_outcomes(str(task_id), False)
+            if reply is not None:
+                fallback = _chat_completion_envelope(
+                    reply,
+                    model=model,
+                    actor=actor,
+                    agent=agent,
+                    extra={
+                        "fallback": f"planner_error: {e}",
+                        "deep_requested": force_deep,
+                    },
+                )
+                return None, None, fallback
+            raise HTTPException(500, f"planner failed: {e}") from e
+    except OperationCancelled:
+        settle_candidate_outcomes(str(task_id), None)
+        raise
+    except Exception as e:  # noqa: BLE001
+        if workbench_agent:
+            settle_candidate_outcomes(str(task_id), False)
+            raise HTTPException(502, "Echo planning failed before execution") from e
+        reply = _direct_llm_fallback(stack, intent, agent, model=model)
+        settle_candidate_outcomes(str(task_id), False)
+        if reply is not None:
+            fallback = _chat_completion_envelope(
+                reply,
+                model=model,
+                actor=actor,
+                agent=agent,
+                extra={"fallback": f"planner_error: {e}", "deep_requested": force_deep},
+            )
+            return None, None, fallback
+        raise HTTPException(500, f"planner failed: {e}") from e
+    return graph, variant_name, None
+
+
 def _run_chat(
     stack: Any,
     intent: ParsedIntent,
@@ -42,6 +138,7 @@ def _run_chat(
     conversation_id: str | None = None,
     tenant_id: str | None = None,
     owner_actor_id: str | None = None,
+    workbench_agent: bool = False,
 ) -> dict[str, Any]:
     task_id = uuid4()
     variant_name: str | None = None
@@ -67,74 +164,19 @@ def _run_chat(
     # prompt candidates are selected during plan assembly; binding only the
     # executor made canary routing impossible on this compatibility surface.
     with session_scope(turn_session):
-        plan_kwargs: dict[str, Any] = {}
-        if agent is not None:
-            plan_kwargs["allowed_skills"] = agent.allowed_skill_union()
-            runtime_soul = _runtime_soul_for_agent(agent)
-            if runtime_soul:
-                plan_kwargs["soul"] = runtime_soul
-        if model and model not in ("echo-ai", "", None):
-            plan_kwargs["model"] = model
-
-        if optimizer is not None:
-            try:
-                graph = optimizer.plan(intent, task_id=task_id, **plan_kwargs)
-                variant_name = optimizer.variant_for_task(task_id)
-            except TypeError:
-                try:
-                    graph = optimizer.plan(intent, task_id=task_id)
-                    variant_name = optimizer.variant_for_task(task_id)
-                except OperationCancelled:
-                    settle_candidate_outcomes(str(task_id), None)
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    settle_candidate_outcomes(str(task_id), False)
-                    raise HTTPException(500, f"optimizer plan failed: {e}") from e
-            except OperationCancelled:
-                settle_candidate_outcomes(str(task_id), None)
-                raise
-            except Exception as e:  # noqa: BLE001
-                settle_candidate_outcomes(str(task_id), False)
-                raise HTTPException(500, f"optimizer plan failed: {e}") from e
-        else:
-            try:
-                graph = stack.planner.plan(intent, **plan_kwargs)
-            except TypeError:
-                try:
-                    graph = stack.planner.plan(intent)
-                except OperationCancelled:
-                    settle_candidate_outcomes(str(task_id), None)
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    reply = _direct_llm_fallback(stack, intent, agent, model=model)
-                    settle_candidate_outcomes(str(task_id), False)
-                    if reply is not None:
-                        return _chat_completion_envelope(
-                            reply,
-                            model=model,
-                            actor=actor,
-                            agent=agent,
-                            extra={
-                                "fallback": f"planner_error: {e}",
-                                "deep_requested": force_deep,
-                            },
-                        )
-                    raise HTTPException(500, f"planner failed: {e}") from e
-            except OperationCancelled:
-                settle_candidate_outcomes(str(task_id), None)
-                raise
-            except Exception as e:  # noqa: BLE001
-                reply = _direct_llm_fallback(stack, intent, agent, model=model)
-                settle_candidate_outcomes(str(task_id), False)
-                if reply is not None:
-                    return _chat_completion_envelope(
-                        reply,
-                        model=model,
-                        actor=actor,
-                        agent=agent,
-                        extra={"fallback": f"planner_error: {e}", "deep_requested": force_deep},
-                    )
-                raise HTTPException(500, f"planner failed: {e}") from e
+        graph, variant_name, fallback_response = _plan_chat_turn_graph(
+            stack,
+            intent,
+            model,
+            task_id=task_id,
+            optimizer=optimizer,
+            actor=actor,
+            agent=agent,
+            force_deep=force_deep,
+            workbench_agent=workbench_agent,
+        )
+        if fallback_response is not None:
+            return fallback_response
 
     arm_id_str = default_arm
     if agent is not None and len(agent.arms) > 0:
@@ -172,24 +214,28 @@ def _run_chat(
             _logger.debug("optimizer.record_outcome failed: %s", _e)
 
     try:
-        assistant_text = synthesize_reply(
-            stack,
-            goal=intent.normalized_goal,
-            trajectory=traj,
-            model=model,
-            agent=agent,
-            conversation_messages=_conversation_messages_payload(intent),
-            profile_memories=_profile_memories_payload(intent),
-            user_context=intent.user_context if intent is not None else None,
-        )
+        with session_scope(turn_session) if workbench_agent else nullcontext():
+            assistant_text = synthesize_reply(
+                stack,
+                goal=intent.normalized_goal,
+                trajectory=traj,
+                model=model,
+                agent=agent,
+                conversation_messages=_conversation_messages_payload(intent),
+                profile_memories=_profile_memories_payload(intent),
+                user_context=intent.user_context if intent is not None else None,
+                workbench_agent=workbench_agent,
+            )
     except OperationCancelled:
         settle_candidate_outcomes(str(task_id), None)
         raise
-    except Exception:
+    except Exception as e:
         settle_candidate_outcomes(str(task_id), False)
+        if workbench_agent:
+            raise HTTPException(502, "Echo could not compose the final answer") from e
         raise
     settle_candidate_outcomes(str(task_id), candidate_success)
-    finish_reason = "stop" if traj.outcome.success else "failed"
+    finish_reason = "stop" if workbench_agent or traj.outcome.success else "failed"
     planner_usage = getattr(graph, "planner_usage", None)
     if not isinstance(planner_usage, dict):
         planner_usage = {}

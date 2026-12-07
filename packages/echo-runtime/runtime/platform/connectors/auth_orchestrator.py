@@ -170,6 +170,30 @@ def _pick_platform(cmd_map: Any) -> str | None:
     return cmd_map.get(_platform_key()) or cmd_map.get("darwin") or cmd_map.get("linux")
 
 
+_SCRUBBED_HOST_ENV_KEYS = (
+    "ECHO_JWT_SECRET",
+    "COCOLOOP_JWT_SECRET",
+    "ECHO_ADMIN_TOKEN",
+    "ECHO_MCP_OAUTH_KEY",
+    "CONNECTOR_CREDENTIAL_KEY",
+)
+
+
+def _split_cli_args(cmd: str) -> list[str]:
+    parts = shlex.split(cmd, posix=(os.name != "nt"))
+    if os.name == "nt":
+        return [p.strip('"') if len(p) >= 2 and p.startswith('"') and p.endswith('"') else p for p in parts]
+    return parts
+
+
+def _scrubbed_host_env(extra: dict[str, str]) -> dict[str, str]:
+    env = dict(os.environ)
+    for key in _SCRUBBED_HOST_ENV_KEYS:
+        env.pop(key, None)
+    env.update(extra)
+    return env
+
+
 class AuthOrchestrator:
     """连接器认证编排:负责把「连上外部服务」这件事做掉。"""
 
@@ -459,12 +483,15 @@ class AuthOrchestrator:
             sess: DeviceFlowSession | None = None
             try:
                 proc = subprocess.Popen(
-                    shlex.split(cmd),
+                    _split_cli_args(cmd),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1,
-                    env={**os.environ, **env},
+                    env=_scrubbed_host_env(env),
+                    **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
                 )
                 sess = DeviceFlowSession(
                     connector_id=conn.id,
@@ -756,11 +783,14 @@ class AuthOrchestrator:
         env = self.resolve_env(conn)
         try:
             r = subprocess.run(
-                shlex.split(cmd),
+                _split_cli_args(cmd),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
-                env={**os.environ, **env},
+                env=_scrubbed_host_env(env),
+                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
             )
             return r.returncode, (r.stdout or "") + (r.stderr or "")
         except Exception as exc:  # noqa: BLE001

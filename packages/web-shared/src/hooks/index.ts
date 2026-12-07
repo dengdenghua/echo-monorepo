@@ -23,3 +23,8 @@ export type {
   InvariantRule,
   InvariantsState,
 } from "./use-invariants";
+export { useVisibilityPolling } from "./use-visibility-polling";
+export type {
+  UseVisibilityPollingOptions,
+  VisibilityPollingContext,
+} from "./use-visibility-polling";

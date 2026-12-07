@@ -1,18 +1,3 @@
 # God files ≥1000 lines in runtime/, captured by tools/lint/god_file_check.py
 # Splitting one of these? Remove its line from this file so the
 # audit can lock in your win.
-
-runtime/core/cerebrum/_react_execution_phase6d.py	1448
-runtime/execution/codex_backend/responses_proxy.py	1468
-runtime/execution/subagents/sessions.py	1419
-runtime/execution/tool_engine/executor.py	1257
-runtime/memory/cowork/collaboration_store.py	1478
-runtime/platform/plugins/bundled/narrative_studio/store.py	1774
-runtime/platform/plugins/bundled/paper_trading/__init__.py	1526
-runtime/platform/plugins/plugin_hub.py	1404
-runtime/platform/ui/browser_router.py	1277
-runtime/sensing/gateway/_team_stream_group_fanout.py	1794
-runtime/sensing/gateway/agent_world_router.py	1287
-runtime/sensing/gateway/realtime_event_bridge.py	1516
-runtime/sensing/gateway/design_studio_router.py	1558
-runtime/core/cerebrum/react_model_stream.py	1165

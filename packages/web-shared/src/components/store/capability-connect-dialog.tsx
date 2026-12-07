@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyRound, Loader2 } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -423,6 +423,11 @@ export function ConnectDialog({
           // CLI 设备流:展示授权地址 + 自动打开 + 轮询状态
           activeDeviceFlowRef.current = res.device_flow;
           setDeviceFlow(res.device_flow);
+          if (res.device_flow.user_code) {
+            void navigator.clipboard
+              ?.writeText(res.device_flow.user_code)
+              .catch(() => undefined);
+          }
           const uri = res.device_flow.verification_uri;
           if (uri) {
             if (!safeExternalAuthUrl(uri)) {
@@ -433,8 +438,12 @@ export function ConnectDialog({
                 "echo-device-flow",
                 "popup=yes,width=560,height=720",
               );
-              if (!popup)
-                setMessage("已复制授权地址,请手动打开(浏览器拦截了弹窗)。");
+              if (!popup) {
+                if (!res.device_flow.user_code) {
+                  void navigator.clipboard?.writeText(uri).catch(() => undefined);
+                }
+                setMessage("授权窗口被浏览器拦截，请点击下方「打开授权页」完成授权。");
+              }
             }
           }
           if (
@@ -687,6 +696,25 @@ export function ConnectDialog({
                 <code className="rounded bg-background px-1.5 py-0.5 font-mono text-[12px]">
                   {deviceFlow.user_code}
                 </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-xs"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(deviceFlow.user_code)
+                      .then(() => setMessage("已复制设备验证码"))
+                      .catch(() => undefined);
+                  }}
+                >
+                  {message === "已复制设备验证码" ? (
+                    <Check className="h-3 w-3" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  复制
+                </Button>
               </div>
             ) : null}
             <div className="flex items-center gap-2 pt-0.5">

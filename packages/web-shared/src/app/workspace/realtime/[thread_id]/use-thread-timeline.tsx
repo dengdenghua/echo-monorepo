@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -18,8 +19,12 @@ import type { Message } from "@/core/api/types";
 import type { CoworkRoomEntityRef } from "@/core/cowork";
 import { useI18n } from "@/core/i18n/hooks";
 import { sessionStatusCopy } from "@/core/i18n/locales/session-status";
-import { resolveModelContextWindow } from "@/core/models/context-window";
+import {
+  resolveKeepRecentTurnsForWindow,
+  resolveModelContextWindow,
+} from "@/core/models/context-window";
 import type { useModels } from "@/core/models/hooks";
+import type { Model } from "@/core/models/types";
 import {
   loadModelSwitchEvents,
   recordModelSwitchEvent,
@@ -178,47 +183,148 @@ export function useContextWindow({
   t: RealtimeTranslations;
 }) {
   const [isCompressingContext, setIsCompressingContext] = useState(false);
-  const selectedModel = useMemo(() => {
-    return (
-      models.find(
+  const queryClient = useQueryClient();
+  const isExplicitModel = Boolean(modelName && modelName !== "auto");
+  const selectedModel = useMemo<Model | undefined>(() => {
+    const matchFromList = (list: Model[]) =>
+      list.find(
         (model) =>
           model.selection_id === modelName ||
           model.name === modelName ||
           model.id === modelName ||
           model.model === modelName,
-      ) ?? models[0]
-    );
-  }, [models, modelName]);
+      );
+    const customMatch = matchFromList(models);
+    if (customMatch) return customMatch;
+    if (isExplicitModel && modelName) {
+      for (const prefix of [
+        ["coder", "codex"],
+        ["dsh-models"],
+        ["antigravity-models"],
+        ["codebuddy-models"],
+      ]) {
+        const queries = queryClient.getQueriesData<Model[] | { models?: Model[] }>({
+          queryKey: prefix,
+        });
+        for (const [, data] of queries) {
+          const list = Array.isArray(data)
+            ? data
+            : Array.isArray(data?.models)
+              ? data.models
+              : [];
+          const engineMatch = matchFromList(list);
+          if (engineMatch) return engineMatch;
+        }
+      }
+      return { id: modelName, name: modelName, model: modelName, display_name: modelName };
+    }
+    return models[0];
+  }, [isExplicitModel, modelName, models, queryClient]);
   const compressCopy = sessionStatusCopy(useI18n().locale);
   // Codex reports how full its window really is; that beats any estimate.
   const engineUsage = useMemo(() => engineContextUsage(thread.tokenUsage), [thread.tokenUsage]);
-  const maxContextTokens = useMemo(
-    () => engineUsage?.contextWindow ?? resolveModelContextWindow(selectedModel),
-    [engineUsage, selectedModel],
+  const {
+    segments: itemizedSegments,
+    localSegments,
+    measured: breakdownMeasured,
+    activeModel: breakdownActiveModel,
+    contextWindow: breakdownContextWindow,
+    autoCompactTokens: breakdownAutoCompactTokens,
+    keepRecentTurns: breakdownKeepRecentTurns,
+  } = useThreadContextSegments(
+    isNewThread ? null : threadId,
+    thread.messages,
+    thread.lastTurnStatus,
+    t,
   );
-  const { segments: itemizedSegments, measured: breakdownMeasured } = useThreadContextSegments(isNewThread ? null : threadId, thread.messages, thread.lastTurnStatus, t);
+  const breakdownMatchesSelection = useMemo(() => {
+    if (!isExplicitModel) return true;
+    if (!breakdownActiveModel || !selectedModel) return false;
+    const probe = breakdownActiveModel.trim().toLowerCase();
+    return [
+      selectedModel.selection_id,
+      selectedModel.name,
+      selectedModel.id,
+      selectedModel.model,
+    ].some((v) => typeof v === "string" && v.trim().toLowerCase() === probe);
+  }, [breakdownActiveModel, isExplicitModel, selectedModel]);
+  const engineMatchesSelection =
+    !isExplicitModel || !breakdownActiveModel || breakdownMatchesSelection;
+  const maxContextTokens = useMemo(
+    () =>
+      (engineMatchesSelection ? engineUsage?.contextWindow : null) ??
+      (breakdownMatchesSelection ? breakdownContextWindow : null) ??
+      resolveModelContextWindow(selectedModel),
+    [
+      breakdownContextWindow,
+      breakdownMatchesSelection,
+      engineMatchesSelection,
+      engineUsage,
+      selectedModel,
+    ],
+  );
+  const keepRecentTurns = useMemo(
+    () =>
+      (breakdownMatchesSelection ? breakdownKeepRecentTurns : null) ??
+      resolveKeepRecentTurnsForWindow(maxContextTokens),
+    [breakdownKeepRecentTurns, breakdownMatchesSelection, maxContextTokens],
+  );
+  const autoCompactTokens = useMemo(
+    () =>
+      (breakdownMatchesSelection ? breakdownAutoCompactTokens : null) ??
+      Math.round(maxContextTokens * 0.9),
+    [breakdownAutoCompactTokens, breakdownMatchesSelection, maxContextTokens],
+  );
   const contextMeasured = breakdownMeasured || engineUsage !== null;
+  const authoritativeTotal = useMemo(() => {
+    if (engineUsage) return engineUsage.contextTokens;
+    if (breakdownMeasured) {
+      return itemizedSegments.reduce((sum, segment) => sum + segment.tokens, 0);
+    }
+    return null;
+  }, [breakdownMeasured, engineUsage, itemizedSegments]);
   // Fit the itemized estimate inside the engine's total; the rest is the
   // engine's own instructions and tools.
   const contextSegments = useMemo(() => {
-    if (!engineUsage) return itemizedSegments;
-    const itemized = itemizedSegments.reduce((sum, segment) => sum + segment.tokens, 0);
-    const scale = itemized > engineUsage.contextTokens ? engineUsage.contextTokens / itemized : 1;
-    const fitted = itemizedSegments.map((segment) => ({ ...segment, tokens: Math.round(segment.tokens * scale) }));
-    const rest = engineUsage.contextTokens - fitted.reduce((sum, segment) => sum + segment.tokens, 0);
-    return rest > 0 ? [...fitted, { label: compressCopy.engineContext, tokens: rest, color: "bg-muted-foreground/50" }] : fitted;
-  }, [compressCopy.engineContext, engineUsage, itemizedSegments]);
+    if (authoritativeTotal === null || authoritativeTotal <= 0) {
+      return itemizedSegments;
+    }
+    const baseSegments =
+      itemizedSegments.length > 1
+        ? itemizedSegments
+        : localSegments.length > 0
+          ? localSegments
+          : itemizedSegments;
+    const itemized = baseSegments.reduce((sum, segment) => sum + segment.tokens, 0);
+    const scale = itemized > authoritativeTotal ? authoritativeTotal / itemized : 1;
+    const fitted = baseSegments.map((segment) => ({
+      ...segment,
+      tokens: Math.round(segment.tokens * scale),
+    }));
+    const rest =
+      authoritativeTotal - fitted.reduce((sum, segment) => sum + segment.tokens, 0);
+    return rest > 0
+      ? [
+          ...fitted,
+          {
+            label: compressCopy.engineContext,
+            tokens: rest,
+            color: "bg-muted-foreground/50",
+          },
+        ]
+      : fitted;
+  }, [authoritativeTotal, compressCopy.engineContext, itemizedSegments, localSegments]);
   const turnCount = useMemo(() => thread.messages.filter((message) => message.type === "human").length, [thread.messages]);
   // The visible-message estimate misses the system prompt and tools; a
   // measured breakdown counts them, so the total never trails its own bar.
   const contextTokens = useMemo(
     () =>
-      engineUsage?.contextTokens ??
+      authoritativeTotal ??
       Math.max(
         estimateCurrentContextTokens(thread.messages),
         contextSegments.reduce((sum, segment) => sum + segment.tokens, 0),
       ),
-    [contextSegments, engineUsage, thread.messages],
+    [authoritativeTotal, contextSegments, thread.messages],
   );
   // "auto" (or nothing) routes per turn, so no single model name is true.
   const modelLabel =
@@ -235,10 +341,21 @@ export function useContextWindow({
     }
     setIsCompressingContext(true);
     try {
-      const result = await compactThread();
+      const usagePct =
+        maxContextTokens > 0
+          ? Math.round((contextTokens / maxContextTokens) * 100)
+          : 0;
+      const result = await compactThread({ force: usagePct >= 50 });
       if (result.compacted) {
+        const formatTok = (n: number) =>
+          n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
+        const savings =
+          result.beforeTokens != null && result.afterTokens != null
+            ? `${formatTok(result.beforeTokens)} → ${formatTok(result.afterTokens)}${result.supersededCount ? ` (${result.supersededCount} turns)` : ""}`
+            : undefined;
         toast.success(
           t.contextCompressor?.autoCompressed ?? "Context compressed",
+          savings ? { description: savings } : undefined,
         );
         return;
       }
@@ -262,7 +379,14 @@ export function useContextWindow({
     } finally {
       setIsCompressingContext(false);
     }
-  }, [compactThread, compressCopy, isCompressingContext, t.contextCompressor]);
+  }, [
+    compactThread,
+    compressCopy,
+    contextTokens,
+    isCompressingContext,
+    maxContextTokens,
+    t.contextCompressor,
+  ]);
   // The header status menu's 上下文 section, as one stable object.
   const sessionContext = useMemo<SessionContextStatus>(
     () => ({
@@ -274,8 +398,21 @@ export function useContextWindow({
       modelLabel,
       turnCount,
       measured: contextMeasured,
+      keepRecentTurns,
+      autoCompactTokens,
     }),
-    [contextMeasured, contextSegments, contextTokens, handleCompressContext, isCompressingContext, maxContextTokens, modelLabel, turnCount],
+    [
+      autoCompactTokens,
+      contextMeasured,
+      contextSegments,
+      contextTokens,
+      handleCompressContext,
+      isCompressingContext,
+      keepRecentTurns,
+      maxContextTokens,
+      modelLabel,
+      turnCount,
+    ],
   );
   return {
     isCompressingContext,

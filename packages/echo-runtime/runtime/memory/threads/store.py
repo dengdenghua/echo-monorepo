@@ -400,6 +400,19 @@ class ThreadStateStore(
             thread = self._threads.get(thread_id)
             return _deepcopy(thread) if thread is not None else None
 
+    def get_access_snapshot(self, thread_id: str) -> dict[str, Any] | None:
+        """Return lightweight thread metadata for hot-path access checks."""
+        with self._lock:
+            self._assert_thread_writable_locked(thread_id)
+            thread = self._threads.get(thread_id)
+            if thread is None:
+                return None
+            metadata = thread.get("metadata")
+            return {
+                "thread_id": thread.get("thread_id", thread_id),
+                "metadata": dict(metadata) if isinstance(metadata, dict) else {},
+            }
+
     def delete(self, thread_id: str) -> bool:
         with (
             self._lock,

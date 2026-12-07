@@ -229,3 +229,27 @@ export function newClientMessageId(candidate?: string): string {
       : `${Date.now()}_${Math.random().toString(16).slice(2)}`;
   return `itm_user_${suffix}`;
 }
+
+export function dispatchNewConfirmedMessages(
+  tracker: { threadEpoch: unknown; ids: Set<string> },
+  threadEpoch: unknown,
+  threadId: string,
+  acknowledgedIds: ReadonlySet<string>,
+): boolean {
+  if (tracker.threadEpoch !== threadEpoch) {
+    tracker.threadEpoch = threadEpoch;
+    tracker.ids = new Set();
+  }
+  let changed = false;
+  for (const clientMessageId of acknowledgedIds) {
+    if (tracker.ids.has(clientMessageId)) continue;
+    tracker.ids.add(clientMessageId);
+    changed = true;
+    window.dispatchEvent(
+      new CustomEvent("echo:message-confirmed", {
+        detail: { threadId, clientMessageId },
+      }),
+    );
+  }
+  return changed;
+}

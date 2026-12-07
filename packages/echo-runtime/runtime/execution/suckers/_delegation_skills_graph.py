@@ -24,6 +24,7 @@ rather than re-implemented.
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from runtime.core.graph_runtime.runtime import (
@@ -31,8 +32,13 @@ from runtime.core.graph_runtime.runtime import (
     _lookup,
     _topo_layers,
 )
+from runtime.safety.approval.cancellation import current_cancellation_token
 
 from ._delegation_skills_common import _DEFAULT_SUBAGENT_TIMEOUT_S
+from .delegation_budget import (
+    current_orchestration_budget,
+    orchestration_budget_scope,
+)
 
 # A graph is a coordination structure, not a work multiplier: the per-node
 # spawn is one agent, so the ceiling is about how much topology a single call
@@ -366,6 +372,60 @@ def _replayed_node(node_id: str, agent_id: Any, hit: dict[str, Any]) -> dict[str
     }
 
 
+def _mark_remaining_graph_cancelled(
+    layers: list[list[int]],
+    start_layer_idx: int,
+    cleaned: list[dict[str, Any]],
+    results: dict[str, dict[str, Any]],
+) -> None:
+    for remaining_layer in layers[start_layer_idx:]:
+        for idx in remaining_layer:
+            node_id = cleaned[idx]["id"]
+            if node_id not in results:
+                results[node_id] = _skipped_node(node_id, "cancelled")
+
+
+def _prepare_graph_layer(
+    layer: list[int],
+    cleaned: list[dict[str, Any]],
+    outputs: dict[str, Any],
+    results: dict[str, dict[str, Any]],
+    decisions: dict[str, bool],
+) -> list[dict[str, Any]]:
+    runnable: list[dict[str, Any]] = []
+    for idx in layer:
+        node = cleaned[idx]
+        failed_deps = [d for d in node["depends_on"] if d not in outputs]
+        if failed_deps:
+            results[node["id"]] = _skipped_node(
+                node["id"], f"upstream node(s) did not produce output: {sorted(failed_deps)}"
+            )
+            continue
+        condition = node.get("when")
+        if isinstance(condition, dict):
+            passed, condition_error = _evaluate_condition(condition, outputs)
+            decisions[node["id"]] = passed
+            if condition_error:
+                results[node["id"]] = _skipped_node(node["id"], condition_error)
+                continue
+            if not passed:
+                results[node["id"]] = {
+                    "id": node["id"],
+                    "output": "",
+                    "ok": True,
+                    "skipped": True,
+                    "condition_not_met": True,
+                    "error": None,
+                }
+                continue
+        prompt, perr = _resolve_node_prompt(node["prompt"], outputs)
+        if perr:
+            results[node["id"]] = _skipped_node(node["id"], perr)
+            continue
+        runnable.append({**node, "resolved_prompt": prompt})
+    return runnable
+
+
 def _run_agent_graph(
     nodes: Any = None,
     *,
@@ -447,175 +507,152 @@ def _run_agent_graph(
         cache = create_spawn_cache()
         token = cache.token
 
-    for layer in layers:
-        # A node whose dependency failed cannot receive the output it was
-        # written to consume. Spawning it anyway would spend budget on a prompt
-        # containing an unresolved placeholder, so it is skipped explicitly and
-        # reported — the caller can see WHICH branch collapsed rather than
-        # reading a confusing worker reply.
-        runnable: list[dict[str, Any]] = []
-        for idx in layer:
-            node = cleaned[idx]
-            failed_deps = [d for d in node["depends_on"] if d not in outputs]
-            if failed_deps:
-                results[node["id"]] = _skipped_node(
-                    node["id"],
-                    f"upstream node(s) did not produce output: {sorted(failed_deps)}",
-                )
-                continue
-            condition = node.get("when")
-            if isinstance(condition, dict):
-                passed, condition_error = _evaluate_condition(condition, outputs)
-                decisions[node["id"]] = passed
-                if condition_error:
-                    results[node["id"]] = _skipped_node(node["id"], condition_error)
+    budget_cm = (
+        contextlib.nullcontext()
+        if current_orchestration_budget() is not None
+        else orchestration_budget_scope(len(cleaned))
+    )
+    with budget_cm:
+        for layer_idx, layer in enumerate(layers):
+            if current_cancellation_token().is_cancelled:
+                _mark_remaining_graph_cancelled(layers, layer_idx, cleaned, results)
+                break
+            runnable = _prepare_graph_layer(layer, cleaned, outputs, results, decisions)
+
+            # Replay before spawning: a node whose content hash is in the token's
+            # cache gets its recorded result and never reaches the spawn path.
+            # Isolated nodes opt out - their product is a diff against a worktree
+            # that no longer exists, and replaying it would hand the caller a diff
+            # with no branch behind it.
+            to_spawn: list[dict[str, Any]] = []
+            spawn_keys: dict[int, str] = {}
+            for node in runnable:
+                if (
+                    node.get("isolate")
+                    or node.get("input_files") is not None
+                    or node.get("output_files") is not None
+                ):
+                    to_spawn.append(node)
                     continue
-                if not passed:
-                    results[node["id"]] = {
-                        "id": node["id"],
-                        "output": "",
-                        "ok": True,
-                        "skipped": True,
-                        "condition_not_met": True,
-                        "error": None,
-                    }
-                    continue
-            prompt, perr = _resolve_node_prompt(node["prompt"], outputs)
-            if perr:
-                results[node["id"]] = _skipped_node(node["id"], perr)
-                continue
-            runnable.append({**node, "resolved_prompt": prompt})
-
-        # Replay before spawning: a node whose content hash is in the token's
-        # cache gets its recorded result and never reaches the spawn path.
-        # Isolated nodes opt out - their product is a diff against a worktree
-        # that no longer exists, and replaying it would hand the caller a diff
-        # with no branch behind it.
-        to_spawn: list[dict[str, Any]] = []
-        spawn_keys: dict[int, str] = {}
-        for node in runnable:
-            if (
-                node.get("isolate")
-                or node.get("input_files") is not None
-                or node.get("output_files") is not None
-            ):
-                to_spawn.append(node)
-                continue
-            key = _node_cache_key(node, default_role, context)
-            hit = cache.get(key)
-            if hit is not None:
-                node_id = node["id"]
-                parsed = hit.get("parsed")
-                outputs[node_id] = (
-                    parsed if isinstance(parsed, dict) else str(hit.get("output") or "")
-                )
-                results[node_id] = _replayed_node(node_id, node["agent_id"] or default_role, hit)
-                replayed_ids.append(node_id)
-            else:
-                spawn_keys[len(to_spawn)] = key
-                to_spawn.append(node)
-
-        if not to_spawn:
-            continue
-        runnable = to_spawn
-
-        env = _call_agent_parallel(
-            specs=[
-                {
-                    "agent_id": n["agent_id"] or default_role,
-                    "prompt": n["resolved_prompt"],
-                    "bb_key": n["id"],
-                    "isolate": n["isolate"],
-                    **{
-                        key: n[key]
-                        for key in ("input_files", "output_files")
-                        if n.get(key) is not None
-                    },
-                    **({"output_schema": n["output_schema"]} if n["output_schema"] else {}),
-                }
-                for n in runnable
-            ],
-            timeout_s=timeout_s,
-            context=context,
-            session=session,
-        )
-        layers_run += 1
-
-        # ``bb_key`` carries the node id through the envelope, which is how a
-        # result is matched back to its node. spec_index is the fallback for a
-        # lane that lost its label.
-        for succ in env.get("successes", []):
-            node_id = str(succ.get("bb_key") or "").strip()
-            if not node_id:
-                pos = succ.get("spec_index")
-                node_id = (
-                    runnable[pos]["id"] if isinstance(pos, int) and pos < len(runnable) else ""
-                )
-            if not node_id or node_id not in by_id:
-                continue
-            text = str(succ.get("output") or "")
-            parsed = succ.get("parsed")
-            outputs[node_id] = parsed if isinstance(parsed, dict) else text
-            results[node_id] = {
-                "id": node_id,
-                "agent_id": succ.get("agent_id"),
-                "output": text,
-                "ok": True,
-            }
-            # An isolated node's real product is its diff, not its prose. This
-            # dict is also a whitelist projection, so the fields have to be
-            # named or ``isolate: true`` on a node silently discards the work.
-            for isolation_field in (
-                "isolated",
-                "branch",
-                "diff",
-                "files_touched",
-                "worktree",
-                "artifacts",
-                "artifact_handoff",
-                "retry_allowed",
-            ):
-                if isolation_field in succ:
-                    results[node_id][isolation_field] = succ.get(isolation_field)
-            # Record for future resumes. ``put`` refuses anything that is not a
-            # completed, non-empty success, so a lane that came back empty or
-            # half-finished is exactly the work the next resume will redo.
-            pos_any: Any = succ.get("spec_index")
-            if not isinstance(pos_any, int) or not (0 <= pos_any < len(runnable)):
-                pos_any = next((i for i, n in enumerate(runnable) if n["id"] == node_id), None)
-            succ_key = spawn_keys.get(pos_any) if pos_any is not None else None
-            if succ_key and str(succ.get("output") or "").strip():
-                cache.put(succ_key, succ)
-        for fail in env.get("failures", []):
-            node_id = str(fail.get("bb_key") or "").strip()
-            if not node_id or node_id not in by_id:
-                continue
-            results[node_id] = {
-                "id": node_id,
-                "agent_id": fail.get("agent_id"),
-                "output": "",
-                "ok": False,
-                "error": str(fail.get("error") or fail.get("error_type") or "unknown failure"),
-                **{
-                    key: fail[key]
-                    for key in (
-                        "isolated",
-                        "worktree",
-                        "artifacts",
-                        "artifact_handoff",
-                        "retry_allowed",
-                        "artifact_reconciliation_error",
-                        "retained_workspace",
+                key = _node_cache_key(node, default_role, context)
+                hit = cache.get(key)
+                if hit is not None:
+                    node_id = node["id"]
+                    parsed = hit.get("parsed")
+                    outputs[node_id] = (
+                        parsed if isinstance(parsed, dict) else str(hit.get("output") or "")
                     )
-                    if key in fail
-                },
-            }
+                    results[node_id] = _replayed_node(
+                        node_id, node["agent_id"] or default_role, hit
+                    )
+                    replayed_ids.append(node_id)
+                else:
+                    spawn_keys[len(to_spawn)] = key
+                    to_spawn.append(node)
+
+            if not to_spawn:
+                continue
+            runnable = to_spawn
+
+            env = _call_agent_parallel(
+                specs=[
+                    {
+                        "agent_id": n["agent_id"] or default_role,
+                        "prompt": n["resolved_prompt"],
+                        "bb_key": n["id"],
+                        "isolate": n["isolate"],
+                        **{
+                            key: n[key]
+                            for key in ("input_files", "output_files")
+                            if n.get(key) is not None
+                        },
+                        **({"output_schema": n["output_schema"]} if n["output_schema"] else {}),
+                    }
+                    for n in runnable
+                ],
+                timeout_s=timeout_s,
+                context=context,
+                session=session,
+            )
+            layers_run += 1
+
+            # ``bb_key`` carries the node id through the envelope, which is how a
+            # result is matched back to its node. spec_index is the fallback for a
+            # lane that lost its label.
+            for succ in env.get("successes", []):
+                node_id = str(succ.get("bb_key") or "").strip()
+                if not node_id:
+                    pos = succ.get("spec_index")
+                    node_id = (
+                        runnable[pos]["id"]
+                        if isinstance(pos, int) and pos < len(runnable)
+                        else ""
+                    )
+                if not node_id or node_id not in by_id:
+                    continue
+                text = str(succ.get("output") or "")
+                parsed = succ.get("parsed")
+                outputs[node_id] = parsed if isinstance(parsed, dict) else text
+                results[node_id] = {
+                    "id": node_id,
+                    "agent_id": succ.get("agent_id"),
+                    "output": text,
+                    "ok": True,
+                }
+                # An isolated node's real product is its diff, not its prose. This
+                # dict is also a whitelist projection, so the fields have to be
+                # named or ``isolate: true`` on a node silently discards the work.
+                for isolation_field in (
+                    "isolated",
+                    "branch",
+                    "diff",
+                    "files_touched",
+                    "worktree",
+                    "artifacts",
+                    "artifact_handoff",
+                    "retry_allowed",
+                ):
+                    if isolation_field in succ:
+                        results[node_id][isolation_field] = succ.get(isolation_field)
+                # Record for future resumes. ``put`` refuses anything that is not a
+                # completed, non-empty success, so a lane that came back empty or
+                # half-finished is exactly the work the next resume will redo.
+                pos_any: Any = succ.get("spec_index")
+                if not isinstance(pos_any, int) or not (0 <= pos_any < len(runnable)):
+                    pos_any = next((i for i, n in enumerate(runnable) if n["id"] == node_id), None)
+                succ_key = spawn_keys.get(pos_any) if pos_any is not None else None
+                if succ_key and str(succ.get("output") or "").strip():
+                    cache.put(succ_key, succ)
+            for fail in env.get("failures", []):
+                node_id = str(fail.get("bb_key") or "").strip()
+                if not node_id or node_id not in by_id:
+                    continue
+                results[node_id] = {
+                    "id": node_id,
+                    "agent_id": fail.get("agent_id"),
+                    "output": "",
+                    "ok": False,
+                    "error": str(fail.get("error") or fail.get("error_type") or "unknown failure"),
+                    **{
+                        key: fail[key]
+                        for key in (
+                            "isolated",
+                            "worktree",
+                            "artifacts",
+                            "artifact_handoff",
+                            "retry_allowed",
+                            "artifact_reconciliation_error",
+                            "retained_workspace",
+                        )
+                        if key in fail
+                    },
+                }
 
     ok_count = sum(1 for r in results.values() if r.get("ok") and not r.get("skipped"))
     skipped_count = sum(1 for r in results.values() if r.get("condition_not_met"))
     failure_count = sum(1 for r in results.values() if not r.get("ok"))
     return {
-        "ok": True,
+        "ok": ok_count > 0 or (failure_count == 0 and skipped_count > 0),
         "nodes": results,
         "order": [[cleaned[i]["id"] for i in layer] for layer in layers],
         "layers_run": layers_run,

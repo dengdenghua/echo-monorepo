@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { Message } from "@/core/api/types";
 import { describe, expect, it, vi } from "vitest";
 import { RETRY_PENDING_MESSAGE_EVENT } from "@/core/threads/optimistic-messages";
@@ -7,19 +7,8 @@ import {
   containsProtocolMarkers,
   HumanMessageDeliveryStatus,
   messageClipboardText,
-  ShadowReviewAction,
   threadMessageToCoworkRoomMessage,
 } from "./message-list-item";
-
-const evolutionMocks = vi.hoisted(() => ({
-  getStatus: vi.fn(),
-  queueRun: vi.fn(),
-}));
-
-vi.mock("@/core/evolution/api", () => ({
-  getDualHelixShadowStatus: evolutionMocks.getStatus,
-  queueDualHelixShadowRun: evolutionMocks.queueRun,
-}));
 
 vi.mock("@/providers/AuthProvider", () => ({
   useAuth: () => ({
@@ -163,57 +152,5 @@ describe("project group message mirror", () => {
         "thread:human-42": metadata,
       }).metadata,
     ).toBe(metadata);
-  });
-});
-
-describe("ShadowReviewAction", () => {
-  it("queues the opposite-engine review only after an explicit click", async () => {
-    evolutionMocks.getStatus.mockResolvedValue({
-      ok: true,
-      enabled: true,
-      runs: [],
-    });
-    evolutionMocks.queueRun.mockResolvedValue({
-      run_id: "shadow-1",
-      goal: "修复问题",
-      primary_engine: "echo",
-      shadow_engine: "codex",
-      status: "queued",
-      created_at: "2026-08-23T00:00:00Z",
-      source_thread_id: "thread-1",
-      source_message_id: "answer-1",
-    });
-
-    render(
-      <ShadowReviewAction
-        context={{
-          goal: "修复问题",
-          primaryEngine: "echo",
-          primaryOutput: "已经修复",
-          threadId: "thread-1",
-          messageId: "answer-1",
-          workspacePath: "/workspace/project",
-        }}
-      />,
-    );
-
-    expect(evolutionMocks.queueRun).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", { name: "让另一引擎复核本次任务" }),
-    );
-
-    await waitFor(() =>
-      expect(evolutionMocks.queueRun).toHaveBeenCalledWith({
-        goal: "修复问题",
-        primary_engine: "echo",
-        primary_output: "已经修复",
-        workspace_path: "/workspace/project",
-        source_thread_id: "thread-1",
-        source_message_id: "answer-1",
-      }),
-    );
-    expect(
-      screen.getByRole("button", { name: "另一引擎正在影子复核" }),
-    ).toBeDisabled();
   });
 });

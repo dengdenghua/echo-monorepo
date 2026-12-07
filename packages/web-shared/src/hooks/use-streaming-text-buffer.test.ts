@@ -276,4 +276,22 @@ describe("useStreamingTextBuffer", () => {
     });
     expect(result.current).toBe(full);
   });
+
+  it("reveals opening characters synchronously when mounting empty and receiving first chunk", () => {
+    mockMatchMedia(false);
+    const { result, rerender } = renderHook(
+      ({ text }: { text: string }) =>
+        useStreamingTextBuffer({
+          targetText: text,
+          minCharsPerTick: 2,
+          fastDrainThreshold: 6,
+        }),
+      { initialProps: { text: "" } },
+    );
+    expect(result.current).toBe("");
+
+    rerender({ text: "你好，这是第一批流式字符" });
+    expect(result.current.length).toBeGreaterThanOrEqual(6);
+    expect("你好，这是第一批流式字符".startsWith(result.current)).toBe(true);
+  });
 });

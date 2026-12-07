@@ -38,8 +38,8 @@ export async function pickLocalDirectory(
   const result = await apiGet("/api/fs/pick-directory", {
     query: { default_path: defaultPath || undefined },
     signal: options.signal
-      ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)])
-      : AbortSignal.timeout(30_000),
+      ? AbortSignal.any([options.signal, AbortSignal.timeout(180_000)])
+      : AbortSignal.timeout(180_000),
     errorMessage: (failure) =>
       `Folder picker request failed (${failure.status})`,
   });

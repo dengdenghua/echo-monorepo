@@ -68,9 +68,19 @@ export function subscribeAuthenticatedUpdates(
         // HTTP catch-up remains available when a frame is malformed or missed.
       }
     };
-    current.onclose = () => {
+    current.onclose = (event) => {
       if (disposed || socket !== current) return;
       socket = null;
+      if (event.code === 4401 || event.code === 4403 || event.code === 1008) {
+        disposed = true;
+        if (
+          typeof window !== "undefined" &&
+          window.sessionStorage?.getItem("echo_auth_token") !== "__account_free__"
+        ) {
+          window.dispatchEvent(new CustomEvent("echo:auth-expired"));
+        }
+        return;
+      }
       timer = setTimeout(connect, delay);
       delay = Math.min(10_000, delay * 2);
     };

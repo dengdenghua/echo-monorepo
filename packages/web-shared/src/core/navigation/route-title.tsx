@@ -2,8 +2,10 @@ import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 
 import { useI18n } from "@/core/i18n/hooks";
-import { WORKBENCH_BUILTIN_APPS } from "@/core/workbench/apps";
+import { hubCopy } from "@/core/i18n/locales/hub";
 import { ORG_COPY } from "@/core/organizations/copy";
+import { WORKBENCH_BUILTIN_APPS } from "@/core/workbench/apps";
+import { desktopCopy } from "@/core/workspace/desktop-navigation";
 
 /** Conversation and public share views own their dynamic titles. */
 export function RouteTitle() {
@@ -19,12 +21,25 @@ export function RouteTitle() {
       const route = app.workspaceRoute.split("?")[0]!;
       return pathname === route || pathname.startsWith(`${route}/`);
     });
+    const isOrgAgentCreation =
+      pathname === "/workspace/agents/new" &&
+      new URLSearchParams(search).get("return") !== "hud";
     const title =
+      (pathname === "/workspace/workbench" ||
+      pathname.startsWith("/workspace/workbench/")
+        ? desktopCopy(locale).workbench
+        : undefined) ??
       workbench?.name ??
-      (pathname === "/workspace/organizations"
+      (pathname.startsWith("/workspace/organizations") ||
+      pathname.startsWith("/workspace/team")
         ? ORG_COPY[locale].title
         : undefined) ??
-      (pathname === "/workspace/devices" ? "设备互联" : undefined) ??
+      (pathname === "/workspace/devices"
+        ? desktopCopy(locale).devices
+        : undefined) ??
+      (isOrgAgentCreation
+        ? hubCopy(locale).agents.createMember
+        : undefined) ??
       (pathname.startsWith("/workspace/agents") ? "HUB" : undefined) ??
       (pathname === "/workspace/web-app"
         ? new URLSearchParams(search).get("title")

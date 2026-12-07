@@ -69,6 +69,9 @@ from runtime.execution.suckers.cron_skills import (
 from runtime.execution.suckers.delegation_skills import (
     register_delegation_skills as _register_delegation,
 )
+from runtime.execution.suckers.swarm_tool import (
+    register_swarm_tool as _register_swarm,
+)
 from runtime.execution.suckers.fs_search_skills import (
     register_fs_search_skills as _register_fs_search,
 )
@@ -96,6 +99,9 @@ from runtime.execution.suckers.plan_mode import (
 )
 from runtime.execution.suckers.skill_library_skills import (
     register_skill_library_skills as _register_skill_library,
+)
+from runtime.execution.suckers.subagent_management_skills import (
+    register_subagent_management_skills as _register_subagent_mgmt,
 )
 from runtime.execution.suckers.visual_skills import register_visual_skills as _register_visual
 from runtime.execution.suckers.web_skills import (
@@ -299,9 +305,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
     # to each other. Counts as 1 against the per-turn delegation
     # budget regardless of N.
     "call_agent_parallel": {"group": "delegation", "atomic": False},
+    "swarm": {"group": "delegation", "atomic": False},
     "inspect_candidate_patch": {"group": "delegation", "atomic": False},
     "apply_candidate_patch": {"group": "delegation", "atomic": False},
     "reconcile_candidate_patch": {"group": "delegation", "atomic": False},
+    "define_subagent": {"group": "subagent_mgmt", "atomic": False},
+    "manage_subagents": {"group": "subagent_mgmt", "atomic": False},
     # ``workflow`` runs a model-authored orchestration script that fans out
     # subagents (agent/phase/log/parallel/pipeline) and returns a JSON value.
     "workflow": {"group": "workflow", "atomic": False},
@@ -438,7 +447,8 @@ _GROUP_REGISTRARS: dict[str, Callable[[SkillRegistry], Any]] = {
     "mode": _register_mode,
     "agent_meta": _register_agent_meta,
     "ask_user": _register_ask_user_question,
-    "delegation": _register_delegation,
+    "delegation": lambda registry: _register_delegation(registry) + _register_swarm(registry),
+    "subagent_mgmt": _register_subagent_mgmt,
     "workflow": _register_workflow,
     "jobs": _register_jobs,
     "blackboard": _register_blackboard,
@@ -475,6 +485,7 @@ LOCAL_SKILL_GROUPS: frozenset[str] = frozenset(
         "agent_meta",
         "ask_user",
         "delegation",
+        "subagent_mgmt",
         "workflow",
         "jobs",
         "blackboard",
@@ -710,6 +721,7 @@ _SYSTEM_GROUPS: frozenset[str] = frozenset(
         "mode",
         "agent_meta",
         "delegation",
+        "subagent_mgmt",
         "workflow",
         "jobs",
         "blackboard",

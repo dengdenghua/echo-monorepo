@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 
@@ -48,6 +49,8 @@ def _evict_idle_rate_buckets(
     windows: dict[str, Any],
     semaphores: dict[str, Any],
     cutoff: float,
+    *,
+    retained: Collection[Any] = (),
 ) -> int:
     """Drop per-actor rate-limit buckets whose sliding window has emptied
     out — no call newer than ``cutoff`` (a monotonic timestamp). Mutates
@@ -61,7 +64,7 @@ def _evict_idle_rate_buckets(
     for key, window in windows.items():
         while window and window[0] < cutoff:
             window.popleft()
-        if not window:
+        if not window and semaphores.get(key) not in retained:
             stale.append(key)
     for key in stale:
         windows.pop(key, None)

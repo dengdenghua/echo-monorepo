@@ -106,9 +106,6 @@ class _SubagentRunMixin:
         _parent_token = current_cancellation_token()
         self._child_source = CancellationSource()
         self.timeout_seconds = child_timeout_seconds(self.session, self.timeout_seconds)
-        # Parent cancel → cancel child. If the parent is the never-token
-        # (no ambient handler), ``on_cancelled`` is a no-op.
-        _unlink_parent = _parent_token.on_cancelled(self._cancel_child)
 
         # Auto-retry wrapper. When the first call hits the round cap with
         # partial output, give it ONE more shot with a continuation prompt
@@ -250,6 +247,12 @@ class _SubagentRunMixin:
             )
 
         _lease_id = str(_governance_lease["lease_id"])
+        try:
+            self._gov_tokens_before = int(
+                governance_store().snapshot(self._subagent_root_id).get("tokens_used", 0)
+            )
+        except Exception:  # noqa: BLE001
+            self._gov_tokens_before = None
         _lease_stop = threading.Event()
         _capacity_release_lock = threading.Lock()
         _capacity_released = False
@@ -291,6 +294,7 @@ class _SubagentRunMixin:
             name=f"subagent-governance-{_lease_id[:8]}",
             daemon=True,
         ).start()
+        _unlink_parent = _parent_token.on_cancelled(self._cancel_child)
         try:
             slot_release_deferred = False
             # Preserve the direct-call path for non-request callers that have no

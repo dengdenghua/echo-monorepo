@@ -29,6 +29,7 @@ export type AgentWorkbenchFocusAgentSnapshot = {
   id: string;
   name: string;
   profileId?: string;
+  sessionId?: string;
   role?: string;
   avatar?: string;
   status: "running" | "done" | "error" | "waiting";

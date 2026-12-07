@@ -34,6 +34,14 @@ class AuthAttemptLimiter:
         self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
 
+    def _can_take(self, key: str, limit: int, now: float) -> bool:
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            return len(self._buckets) < self._max_keys and limit > 0
+        while bucket and bucket[0] <= now - self._window:
+            bucket.popleft()
+        return len(bucket) < limit
+
     def _take(self, key: str, limit: int, now: float) -> bool:
         bucket = self._buckets.get(key)
         if bucket is None:
@@ -50,6 +58,11 @@ class AuthAttemptLimiter:
         self._buckets.move_to_end(key)
         return True
 
+    def clear_subject(self, subject: str) -> None:
+        subject_key = hashlib.sha256(subject.strip().casefold().encode()).hexdigest()
+        with self._lock:
+            self._buckets.pop("subject:" + subject_key, None)
+
     def check(self, request, subject: str) -> None:
         from fastapi import HTTPException
 
@@ -63,9 +76,14 @@ class AuthAttemptLimiter:
                 if bucket[-1] > now - self._window:
                     break
                 del self._buckets[first_key]
-            allowed = self._take("ip:" + peer, self._ip_limit, now) and self._take(
-                "subject:" + subject_key, self._subject_limit, now
+            ip_key = "ip:" + peer
+            subj_key = "subject:" + subject_key
+            allowed = self._can_take(ip_key, self._ip_limit, now) and self._can_take(
+                subj_key, self._subject_limit, now
             )
+            if allowed:
+                self._take(ip_key, self._ip_limit, now)
+                self._take(subj_key, self._subject_limit, now)
         if not allowed:
             raise HTTPException(
                 429,

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { coderQueryKeys, getCoderModelProfile } from "@/core/coder/api";
 import { apiGet } from "@/core/api/request";
 import { parseCodeBuddyStatus } from "@/core/agents/codebuddy-status";
+import { fetchAntigravityStatus } from "@/core/agents/antigravity-status";
 import { fetchDshStatus } from "@/core/agents/dsh-status";
-import { fetchGeminiStatus } from "@/core/agents/gemini-status";
+import { useCustomAcpStatus } from "@/core/engines/acp-api";
 import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
 import { useModels } from "@/core/models/hooks";
 import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
@@ -125,18 +126,19 @@ export function useExecutionEngine({
     enabled,
     staleTime: 30_000,
   });
+  const antigravity = useQuery({
+    queryKey: ["antigravity-status", principal],
+    queryFn: ({ signal }) => fetchAntigravityStatus(signal),
+    enabled,
+    staleTime: 30_000,
+  });
   const dsh = useQuery({
     queryKey: ["dsh-status", principal],
     queryFn: ({ signal }) => fetchDshStatus(signal),
     enabled,
     staleTime: 30_000,
   });
-  const gemini = useQuery({
-    queryKey: ["gemini-status", principal],
-    queryFn: ({ signal }) => fetchGeminiStatus(signal),
-    enabled,
-    staleTime: 30_000,
-  });
+  const acp = useCustomAcpStatus(enabled);
   const profile = useQuery({
     queryKey: coderQueryKeys(principal).profile,
     queryFn: ({ signal }) => getCoderModelProfile(signal),
@@ -155,15 +157,17 @@ export function useExecutionEngine({
       opencode.isSuccess &&
       !profile.isPending &&
       !codebuddy.isPending &&
+      !antigravity.isPending &&
       !dsh.isPending &&
-      !gemini.isPending &&
+      !acp.isPending &&
       catalogKnown,
     opencodeMissing,
     opencodeReady: opencode.data?.available === true && opencodeHasModel,
     codexReady: codexAvailable,
     codebuddyReady: codebuddy.data?.available === true,
+    antigravityReady: antigravity.data?.available === true,
     dshReady: dsh.data?.available === true,
-    geminiReady: gemini.data?.available === true,
+    acpReady: acp.data?.available === true,
     echoReady: !catalogKnown || hasAnsweringModel(catalog.models),
   };
   const savedPreference =
@@ -183,6 +187,7 @@ export function useExecutionEngine({
         lastChoice.key === lastChoiceKey
           ? lastChoice.value
           : readPreference(lastChoiceKey),
+      modelHint: modelName,
       readiness,
     });
   const rememberForThread = useCallback(
@@ -235,29 +240,35 @@ export function useExecutionEngine({
         ? codebuddy.isPending
           ? null
           : codebuddy.data?.available === true
-        : engine === "dsh"
-          ? dsh.isPending
-            ? null
-            : dsh.data?.available === true
-          : engine === "gemini"
-            ? gemini.isPending
+        : engine === "antigravity"
+            ? antigravity.isPending
               ? null
-              : gemini.data?.available === true
-            : readiness.known
-            ? canAnswerOn(engine, readiness)
-            : enabled &&
-                (opencode.isPending || profile.isPending || catalog.isLoading)
-              ? null
-              : false,
+              : antigravity.data?.available === true
+            : engine === "dsh"
+              ? dsh.isPending
+                ? null
+                : dsh.data?.available === true
+              : engine === "acp"
+                ? acp.isPending
+                  ? null
+                  : acp.data?.available === true
+              : readiness.known
+                ? canAnswerOn(engine, readiness)
+                : enabled &&
+                    (opencode.isPending || profile.isPending || catalog.isLoading)
+                  ? null
+                  : false,
     codebuddyAvailable: codebuddy.data?.available === true,
     codebuddyUnavailableReason: codebuddy.data?.reason ?? null,
     codebuddyCapabilityChecks: codebuddy.data?.capability_checks,
+    antigravityAvailable: antigravity.data?.available === true,
+    antigravityUnavailableReason: antigravity.data?.reason ?? null,
+    antigravityCapabilityChecks: antigravity.data?.capability_checks,
     dshAvailable: dsh.data?.available === true,
     dshUnavailableReason: dsh.data?.reason ?? null,
-    dshDefaultModel: dsh.data?.default_model ?? null,
-    dshProfile: dsh.data?.profile ?? "strict",
-    geminiAvailable: gemini.data?.available === true,
-    geminiUnavailableReason: gemini.data?.reason ?? null,
+    dshCapabilityChecks: dsh.data?.capability_checks,
+    acpAvailable: acp.data?.available === true,
+    acpUnavailableReason: acp.data?.reason ?? null,
     codexAvailable,
     /** The model Codex turns run on, as the composer's Codex control shows it. */
     codexModel:
@@ -271,8 +282,9 @@ export function useExecutionEngine({
       profile.isPending ||
       opencode.isPending ||
       (engine === "codebuddy" && codebuddy.isPending) ||
+      (engine === "antigravity" && antigravity.isPending) ||
       (engine === "dsh" && dsh.isPending) ||
-      (engine === "gemini" && gemini.isPending),
+      (engine === "acp" && acp.isPending),
     codexUnavailableReason:
       profile.data?.execution_unavailable_reason ??
       (profile.isError

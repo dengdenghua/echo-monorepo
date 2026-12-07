@@ -24,6 +24,12 @@ import {
 } from "@/core/ambient";
 import { TVTileArt } from "./tile-art";
 import { timeLabel } from "./player";
+import {
+  Film as TvFilmIcon,
+  Mic as TvMicIcon,
+  Sparkles as TvSparklesIcon,
+} from "lucide-react";
+import type { TVPicturePreset } from "@/core/tv/preferences";
 import { useTVVideoStills } from "./video-still";
 import { useTVDialogFocus } from "./use-tv-focus";
 
@@ -44,10 +50,10 @@ const apps = [
     action: "打开影视库",
   },
   {
-    id: "knowledge",
-    label: "知识库",
-    description: "在自己的资料里查找答案。",
-    action: "搜索知识库",
+    id: "photos",
+    label: "家庭相册",
+    description: "在大屏欣赏家人与旅行照片。",
+    action: "打开家庭相册",
   },
   {
     id: "apps",
@@ -77,18 +83,26 @@ const shortcuts = [
     description: "按片名、演员或年份找到想看的影片。",
   },
   { id: "file", label: "本地播放", description: "直接播放设备上的视频文件。" },
-  { id: "wallpaper", label: "壁纸", description: "为大屏换一张喜欢的背景。" },
   {
-    id: "device",
-    label: "声音与设备",
-    description: "调整音量、声音输出与已连接的设备。",
+    id: "remote",
+    label: "手机遥控",
+    description: "扫码用手机作为触控板、键盘与语音遥控器。",
+  },
+  {
+    id: "scenes",
+    label: "智能场景",
+    description: "一键切换观影、明亮与深夜护眼客厅联动。",
+  },
+  {
+    id: "screensaver",
+    label: "艺术屏保",
+    description: "进入全屏家庭画框、极简时钟与环境屏保。",
   },
   {
     id: "sources",
     label: "媒体来源",
-    description: "管理影片所在的文件夹与网络共享。",
+    description: "管理影片与照片所在的文件夹及网络共享。",
   },
-  { id: "plugins", label: "插件中心", description: "为 Echo 添加更多能力。" },
 ] as const;
 export type TVShortcutAction = (typeof shortcuts)[number]["id"];
 
@@ -96,16 +110,16 @@ export type TVShortcutAction = (typeof shortcuts)[number]["id"];
 const shelfScenes: Record<string, string> = {
   echo: "/tv/echo-cove.webp",
   library: "/tv/shelf-library.webp",
-  knowledge: "/tv/shelf-knowledge.webp",
+  photos: "/tv/shelf-wallpaper.webp",
   apps: "/tv/shelf-apps.webp",
   computer: "/tv/shelf-computer.webp",
   settings: "/tv/shelf-settings.webp",
   search: "/tv/shelf-search.webp",
   file: "/tv/shelf-file.webp",
-  wallpaper: "/tv/shelf-wallpaper.webp",
-  device: "/tv/shelf-device.webp",
+  remote: "/tv/shelf-device.webp",
+  scenes: "/tv/shelf-plugins.webp",
+  screensaver: "/tv/shelf-wallpaper.webp",
   sources: "/tv/shelf-sources.webp",
-  plugins: "/tv/shelf-plugins.webp",
 };
 
 /**
@@ -346,6 +360,40 @@ function MotionPreview({ item }: { item: TVShelfItem }) {
   ) : null;
 }
 
+function livingRoomMoment(hour: number): {
+  greeting: string;
+  subtitle: string;
+} {
+  if (hour >= 5 && hour < 11) {
+    return {
+      greeting: "早安 · 客厅准备就绪",
+      subtitle: "一句语音，即可唤醒今天的事与影",
+    };
+  }
+  if (hour >= 11 && hour < 14) {
+    return {
+      greeting: "午间轻松一刻",
+      subtitle: "大屏与工作台实时联通",
+    };
+  }
+  if (hour >= 14 && hour < 18) {
+    return {
+      greeting: "下午客厅空间",
+      subtitle: "随时续播或向 Echo 口述想法",
+    };
+  }
+  if (hour >= 18 && hour < 22) {
+    return {
+      greeting: "晚间影院时刻",
+      subtitle: "一键切换护眼影院画质，沉浸开映",
+    };
+  }
+  return {
+    greeting: "深夜静谧模式",
+    subtitle: "柔和光源 · 低声语音即刻响应",
+  };
+}
+
 export function TVHome({
   returnTile,
   actor,
@@ -354,6 +402,10 @@ export function TVHome({
   onOpen,
   onShortcut,
   onAcceptHandoff,
+  onAskEcho,
+  activePicturePreset,
+  onQuickPicturePreset,
+  currentHour,
   unavailable,
   recent,
   movie,
@@ -366,6 +418,10 @@ export function TVHome({
   onOpen: (app: TVHomeAction) => void;
   onShortcut: (app: TVShortcutAction) => void;
   onAcceptHandoff?: (handoff: CrossScreenHandoff) => void;
+  onAskEcho?: () => void;
+  activePicturePreset?: TVPicturePreset;
+  onQuickPicturePreset?: (preset: "standard" | "cinema") => void;
+  currentHour?: number;
   unavailable: boolean;
   recent: TVShelfItem[];
   movie?: TVShelfItem;
@@ -374,6 +430,73 @@ export function TVHome({
   const storageKey = "echo.tv.grid." + actor;
   const desktopToTvHandoffs = useCrossScreenHandoffs("desktop-to-tv", actor);
   const topDesktopHandoff = desktopToTvHandoffs[0] ?? null;
+  const moment = livingRoomMoment(currentHour ?? new Date().getHours());
+  const featuredMovie = movie ?? movies[0];
+  const momentRecentPhoto = recent[0];
+  const momentAction = topDesktopHandoff
+    ? {
+        label: `接力：${topDesktopHandoff.title}`,
+        onClick: () => {
+          if (onAcceptHandoff) onAcceptHandoff(topDesktopHandoff);
+          else onOpen("echo");
+        },
+      }
+    : featuredMovie
+      ? {
+          label: `${movie ? "续播" : "播放"}：${displayName(featuredMovie.name)}`,
+          onClick: () => onOpen("library"),
+        }
+      : momentRecentPhoto
+        ? {
+            label: `最近照片：${displayName(momentRecentPhoto.name)}`,
+            onClick: () => onOpen("photos"),
+          }
+        : null;
+  const renderMomentButtons = (remoteFocusable: boolean) => (
+    <>
+      <button
+        type="button"
+        data-tv-focus={remoteFocusable || undefined}
+        className="tv-moment-pill tv-moment-pill-voice"
+        onClick={() => (onAskEcho ? onAskEcho() : onOpen("echo"))}
+      >
+        <TvMicIcon aria-hidden />
+        <span>语音召唤 Echo</span>
+        <kbd>V</kbd>
+      </button>
+      {momentAction && (
+        <button
+          type="button"
+          data-tv-focus={remoteFocusable || undefined}
+          className="tv-moment-pill"
+          onClick={momentAction.onClick}
+        >
+          <TvSparklesIcon aria-hidden />
+          <span>{momentAction.label}</span>
+        </button>
+      )}
+      {onQuickPicturePreset && (
+        <button
+          type="button"
+          data-tv-focus={remoteFocusable || undefined}
+          className="tv-moment-pill"
+          aria-pressed={activePicturePreset === "cinema"}
+          onClick={() =>
+            onQuickPicturePreset(
+              activePicturePreset === "cinema" ? "standard" : "cinema",
+            )
+          }
+        >
+          <TvFilmIcon aria-hidden />
+          <span>
+            {activePicturePreset === "cinema"
+              ? "影院画质 · 已开启"
+              : "一键影院画质"}
+          </span>
+        </button>
+      )}
+    </>
+  );
   const [layout, setLayout] = useState(() =>
     readHomeLayout(
       storageKey,
@@ -532,8 +655,16 @@ export function TVHome({
     return Array.from(urls, ([url, position]) => ({ url, position }));
   }, [movie, recent, covered]);
   const frames = useTVVideoStills(sources);
+  const latestPhoto = recent.find((item) => item.kind === "photo");
   const art =
-    feature?.photoURL ?? (feature?.videoURL && frames.get(feature.videoURL));
+    feature?.photoURL ??
+    (feature?.videoURL && frames.get(feature.videoURL)) ??
+    (!feature && shelfTile === "photos" ? latestPhoto?.photoURL : undefined);
+  const originalArt =
+    feature?.originalPhotoURL ??
+    (!feature && shelfTile === "photos"
+      ? latestPhoto?.originalPhotoURL
+      : undefined);
   const chooseApp = (id: TVHomeAction, button: HTMLButtonElement) => {
     setSelected(id);
     setShelfTile(id);
@@ -807,7 +938,9 @@ export function TVHome({
           aria-label={`${feature ? displayName(feature.name) : title}预览`}
           onKeyDown={(event) => {
             if (
+              !covered &&
               expanded &&
+              event.target === action.current &&
               feature &&
               shelfItems.length > 1 &&
               (event.key === "ArrowRight" || event.key === "ArrowLeft")
@@ -827,6 +960,75 @@ export function TVHome({
             if (
               !covered &&
               expanded &&
+              (event.key === "ArrowRight" || event.key === "ArrowLeft")
+            ) {
+              const row = (event.target as HTMLElement | null)?.closest(
+                ".tv-shelf-actions-row",
+              );
+              if (row) {
+                const buttons = Array.from(
+                  row.querySelectorAll<HTMLButtonElement>("button[data-tv-focus]"),
+                ).filter((btn) => !btn.hidden);
+                const idx = buttons.indexOf(event.target as HTMLButtonElement);
+                if (idx >= 0 && buttons.length > 1) {
+                  event.preventDefault();
+                  const next =
+                    buttons[
+                      (idx +
+                        (event.key === "ArrowRight" ? 1 : -1) +
+                        buttons.length) %
+                        buttons.length
+                    ];
+                  next?.focus();
+                  return;
+                }
+              }
+            }
+            if (!covered && expanded && event.key === "ArrowUp") {
+              const expandedBar =
+                event.currentTarget.querySelector<HTMLElement>(
+                  '[data-testid="tv-moment-bar-expanded"]',
+                );
+              if (event.target === action.current) {
+                const firstMomentButton =
+                  expandedBar?.querySelector<HTMLButtonElement>(
+                    "button:not([hidden]):not([disabled])",
+                  );
+                if (firstMomentButton) {
+                  event.preventDefault();
+                  firstMomentButton.focus();
+                  return;
+                }
+                const backButton =
+                  event.currentTarget.querySelector<HTMLButtonElement>(
+                    ".tv-preview-back",
+                  );
+                if (backButton) {
+                  event.preventDefault();
+                  backButton.focus();
+                  return;
+                }
+              }
+              if (
+                expandedBar &&
+                (event.target as HTMLElement | null)?.closest(
+                  '[data-testid="tv-moment-bar-expanded"]',
+                )
+              ) {
+                const backButton =
+                  event.currentTarget.querySelector<HTMLButtonElement>(
+                    ".tv-preview-back",
+                  );
+                if (backButton) {
+                  event.preventDefault();
+                  backButton.focus();
+                  return;
+                }
+              }
+            }
+            if (
+              !covered &&
+              expanded &&
               (event.key === "ArrowDown" || isRemoteBack(event.key))
             ) {
               event.preventDefault();
@@ -838,7 +1040,7 @@ export function TVHome({
             <ShelfArtwork
               key={art}
               src={art}
-              original={feature?.originalPhotoURL}
+              original={originalArt}
             />
           )}
           {!covered &&
@@ -850,10 +1052,19 @@ export function TVHome({
               <MotionPreview key={feature.videoURL} item={feature} />
             )}
           <div className="tv-shelf-copy">
-            {feature && (
+            {feature ? (
               <span className="tv-shelf-kicker">
                 {feature.kind === "photo" ? "最近照片" : "影视库"}
               </span>
+            ) : (
+              !expanded && (
+                <p
+                  className="tv-moment-eyebrow"
+                  data-testid="tv-moment-eyebrow"
+                >
+                  {moment.greeting} · {moment.subtitle}
+                </p>
+              )
             )}
             <h1
               key={"title:" + (feature ? feature.key : shelfTile)}
@@ -880,21 +1091,36 @@ export function TVHome({
                     : app.description}
               </p>
             )}
-            <button
-              ref={action}
-              className="tv-shelf-action"
-              data-tv-focus
-              data-tv-initial={expanded || undefined}
-              hidden={!expanded}
-              onClick={activate}
-            >
-              {feature?.kind === "video" ? (
-                <Play aria-hidden />
-              ) : (
-                <ArrowRight aria-hidden />
+            {!expanded && (
+              <div className="tv-moment-bar" data-testid="tv-moment-bar">
+                {renderMomentButtons(false)}
+              </div>
+            )}
+            <div className="tv-shelf-actions-row">
+              <button
+                ref={action}
+                className="tv-shelf-action"
+                data-tv-focus
+                data-tv-initial={expanded || undefined}
+                hidden={!expanded}
+                onClick={activate}
+              >
+                {feature?.kind === "video" ? (
+                  <Play aria-hidden />
+                ) : (
+                  <ArrowRight aria-hidden />
+                )}
+                {actionLabel}
+              </button>
+              {expanded && (
+                <div
+                  className="tv-moment-bar tv-moment-bar-expanded"
+                  data-testid="tv-moment-bar-expanded"
+                >
+                  {renderMomentButtons(true)}
+                </div>
               )}
-              {actionLabel}
-            </button>
+            </div>
           </div>
           {expanded ? (
             <button

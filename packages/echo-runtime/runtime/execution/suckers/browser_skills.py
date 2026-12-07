@@ -108,6 +108,7 @@ def _browser_get(
         payload={},
         url=url,
         allow_higher_track=not _background_only,
+        allow_private=allow_private,
     )
     # Live Electron/extension tracks expose extracted body text as ``text``;
     # keep browser_get's established ``content`` contract regardless of which
@@ -180,6 +181,7 @@ def _browser_extract(
             timeout_ms,
             wait_ms,
         ),
+        allow_private=allow_private,
     )
 
 
@@ -190,15 +192,16 @@ def _browser_extract(
 
 def _higher_track_backends() -> list[Any]:
     """Non-Playwright browser tracks, highest priority first: the user's
-    extension and the desktop Electron browser. Built fresh each call so
-    availability is re-probed (the relay / bridge can come and go). A test
-    seam — monkeypatch to inject fakes."""
+    extension, Echo-Chromium native host, and the desktop Electron browser.
+    Built fresh each call so availability is re-probed (the relay / bridge can
+    come and go). A test seam — monkeypatch to inject fakes."""
     from runtime.execution.suckers.browser_backends import (
+        EchoChromiumBackend,
         ElectronBackend,
         ExtensionBackend,
     )
 
-    return [ExtensionBackend(), ElectronBackend()]
+    return [ExtensionBackend(), EchoChromiumBackend(), ElectronBackend()]
 
 
 def _annotate_browser_track_result(
@@ -281,6 +284,25 @@ def _dispatch_higher_track(
         return {"error": f"browser_error: {type(e).__name__}: {e}"}
 
 
+def _run_with_context_ssrf_guard(page_obj: Any, action: Any, *, allow_private: bool) -> Any:
+    ctx = getattr(page_obj, "context", None)
+    if ctx is None or not hasattr(ctx, "route"):
+        return action(page_obj)
+    from runtime.execution.suckers.browser_session_worker import (
+        _allow_private_browser,
+        install_context_ssrf_guard,
+    )
+
+    existing = getattr(ctx, "_echo_ssrf_state", None)
+    prev = existing[0] if isinstance(existing, list) and existing else _allow_private_browser()
+    state = install_context_ssrf_guard(ctx, allow_private=allow_private)
+    try:
+        return action(page_obj)
+    finally:
+        if state is not None:
+            state[0] = prev
+
+
 def _with_page(
     page: Any,
     action: Any,
@@ -290,11 +312,15 @@ def _with_page(
     payload: dict[str, Any] | None = None,
     url: str = "",
     allow_higher_track: bool = True,
+    allow_private: bool = False,
 ) -> dict[str, Any]:
     if page is not None:
         from runtime.execution.suckers.browser_backend import Track
 
-        return _annotate_browser_track_result(action(page), served_track=Track.PLAYWRIGHT)
+        return _annotate_browser_track_result(
+            _run_with_context_ssrf_guard(page, action, allow_private=allow_private),
+            served_track=Track.PLAYWRIGHT,
+        )
 
     # Prefer the user's real browser (extension > desktop Electron) when one is
     # live; fall back to headless Playwright. Unavailable tracks (the common
@@ -327,11 +353,14 @@ def _with_page(
 
             pool = get_browser_session_pool()
             key = f"thr:{getattr(sess, 'thread_id', None) or threading.get_ident()}"
+            guarded = lambda p: _run_with_context_ssrf_guard(  # noqa: E731
+                p, action, allow_private=allow_private
+            )
             try:
                 from runtime.execution.suckers.browser_backend import Track
 
                 return _annotate_browser_track_result(
-                    pool.get_or_create(key).submit(action),
+                    pool.get_or_create(key).submit(guarded),
                     served_track=Track.PLAYWRIGHT,
                 )
             except RuntimeError:
@@ -341,17 +370,20 @@ def _with_page(
                 from runtime.execution.suckers.browser_backend import Track
 
                 return _annotate_browser_track_result(
-                    pool.get_or_create(key).submit(action),
+                    pool.get_or_create(key).submit(guarded),
                     served_track=Track.PLAYWRIGHT,
                 )
         except Exception as e:  # noqa: BLE001
             return {"error": f"browser_error: {type(e).__name__}: {e}"}
 
     try:
+        from runtime.execution.suckers.browser_session_worker import install_context_ssrf_guard
+
         with sync_playwright() as pw:
             browser = launch_chromium(pw.chromium, headless=True)
             try:
                 ctx = browser.new_context()
+                install_context_ssrf_guard(ctx, allow_private=allow_private)
                 new_page = ctx.new_page()
                 from runtime.execution.suckers.browser_backend import Track
 
@@ -392,6 +424,7 @@ def _browser_navigate(
         verb="navigate",
         payload={"url": url},
         url=url,
+        allow_private=allow_private,
     )
 
 
@@ -479,7 +512,7 @@ def _browser_find(
             context_chars=context_chars,
         )
 
-    return _with_page(page, _act)
+    return _with_page(page, _act, allow_private=allow_private)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -546,6 +579,7 @@ def _browser_state(
         verb="state",
         payload={"max_items": max_items},
         url=url,
+        allow_private=allow_private,
     )
 
 
@@ -588,6 +622,7 @@ def _browser_click(
         verb="click",
         payload={"selector": selector},
         url=url,
+        allow_private=allow_private,
     )
 
 
@@ -647,6 +682,7 @@ def _browser_type(
         verb="type",
         payload={"selector": selector, "text": text, "clear": clear_first},
         url=url,
+        allow_private=allow_private,
     )
 
 
@@ -693,6 +729,7 @@ def _browser_scroll(
             "delta_y": int(to_y) if to_y is not None else 0,
         },
         url=url,
+        allow_private=allow_private,
     )
 
 
@@ -747,6 +784,7 @@ def _browser_upload(
     return _with_page(
         page,
         lambda p: _upload_page(p, url, selector, resolved, size, timeout_ms),
+        allow_private=allow_private,
     )
 
 
@@ -791,6 +829,7 @@ def _browser_wait(
         verb="wait",
         payload={"selector": selector, "timeout": timeout_ms},
         url=url,
+        allow_private=allow_private,
     )
 
 
@@ -851,6 +890,7 @@ def _browser_screenshot(
         verb="screenshot",
         payload={"path": str(resolved), "full_page": bool(full_page)},
         url=url,
+        allow_private=allow_private,
     )
 
 

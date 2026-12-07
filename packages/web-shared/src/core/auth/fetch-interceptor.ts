@@ -65,6 +65,7 @@ function isInteractiveLoginRequest(rawUrl: string): boolean {
       pathname === "/api/auth/status" ||
       pathname === "/api/auth/providers" ||
       pathname === "/api/auth/me" ||
+      pathname === "/api/auth/refresh" ||
       pathname === "/api/auth/logout"
     );
   } catch {

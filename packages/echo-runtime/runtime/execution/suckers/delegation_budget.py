@@ -56,7 +56,9 @@ def _effective_flat_limit() -> int:
     return _PER_TURN_ABSOLUTE_LIMIT
 
 
-# Per-turn state. OrderedDict for LRU eviction.
+# Per-turn state. OrderedDict for LRU eviction, guarded by _FLAT_BUDGET_LOCK
+# for concurrent parallel workers.
+_FLAT_BUDGET_LOCK = threading.RLock()
 _TURN_DELEGATIONS: OrderedDict[str, int] = OrderedDict()
 _TURN_FAILED_FINGERPRINTS: OrderedDict[str, set[str]] = OrderedDict()
 
@@ -284,8 +286,9 @@ def check_absolute_cap(
         return (env.used, env.has_room())
     if not turn_id:
         return (0, True)
-    cur = _TURN_DELEGATIONS.get(turn_id, 0)
-    return (cur, cur < _effective_flat_limit())
+    with _FLAT_BUDGET_LOCK:
+        cur = _TURN_DELEGATIONS.get(turn_id, 0)
+        return (cur, cur < _effective_flat_limit())
 
 
 def remaining_flat_delegations(turn_id: str | None) -> int | None:
@@ -300,7 +303,8 @@ def remaining_flat_delegations(turn_id: str | None) -> int | None:
     """
     if not turn_id:
         return None
-    return max(0, _effective_flat_limit() - _TURN_DELEGATIONS.get(turn_id, 0))
+    with _FLAT_BUDGET_LOCK:
+        return max(0, _effective_flat_limit() - _TURN_DELEGATIONS.get(turn_id, 0))
 
 
 def record_delegation(
@@ -330,24 +334,25 @@ def record_delegation(
         return
     if not turn_id:
         return
-    failed_fps = _TURN_FAILED_FINGERPRINTS.setdefault(turn_id, set())
-    if succeeded:
-        # Counts against budget
-        _TURN_DELEGATIONS[turn_id] = _TURN_DELEGATIONS.get(turn_id, 0) + 1
-        _TURN_DELEGATIONS.move_to_end(turn_id)
-    elif fingerprint in failed_fps:
-        # Repeat failure — counts (penalizes infinite-loop attempts)
-        _TURN_DELEGATIONS[turn_id] = _TURN_DELEGATIONS.get(turn_id, 0) + 1
-        _TURN_DELEGATIONS.move_to_end(turn_id)
-    else:
-        # First-time failure — fingerprint it, DO NOT count
-        failed_fps.add(fingerprint)
-        _TURN_FAILED_FINGERPRINTS.move_to_end(turn_id)
-    # LRU eviction
-    while len(_TURN_DELEGATIONS) > _MAX_TRACKED_TURNS:
-        _TURN_DELEGATIONS.popitem(last=False)
-    while len(_TURN_FAILED_FINGERPRINTS) > _MAX_TRACKED_TURNS:
-        _TURN_FAILED_FINGERPRINTS.popitem(last=False)
+    with _FLAT_BUDGET_LOCK:
+        failed_fps = _TURN_FAILED_FINGERPRINTS.setdefault(turn_id, set())
+        if succeeded:
+            # Counts against budget
+            _TURN_DELEGATIONS[turn_id] = _TURN_DELEGATIONS.get(turn_id, 0) + 1
+            _TURN_DELEGATIONS.move_to_end(turn_id)
+        elif fingerprint in failed_fps:
+            # Repeat failure — counts (penalizes infinite-loop attempts)
+            _TURN_DELEGATIONS[turn_id] = _TURN_DELEGATIONS.get(turn_id, 0) + 1
+            _TURN_DELEGATIONS.move_to_end(turn_id)
+        else:
+            # First-time failure — fingerprint it, DO NOT count
+            failed_fps.add(fingerprint)
+            _TURN_FAILED_FINGERPRINTS.move_to_end(turn_id)
+        # LRU eviction
+        while len(_TURN_DELEGATIONS) > _MAX_TRACKED_TURNS:
+            _TURN_DELEGATIONS.popitem(last=False)
+        while len(_TURN_FAILED_FINGERPRINTS) > _MAX_TRACKED_TURNS:
+            _TURN_FAILED_FINGERPRINTS.popitem(last=False)
 
 
 def bump_and_check(turn_id: str | None) -> tuple[int, bool]:

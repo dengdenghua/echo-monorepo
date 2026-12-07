@@ -166,7 +166,7 @@ export function useTVDialogFocus(
     const previousLabel = previous?.getAttribute("aria-label");
     const previousText = previous?.textContent;
     const frame = requestAnimationFrame(() => {
-      if (!root.current) return;
+      if (!root.current || root.current.contains(document.activeElement)) return;
       const items = targets(root.current);
       (items.find((item) => item.hasAttribute("data-tv-initial")) ?? items[0])?.focus();
     });

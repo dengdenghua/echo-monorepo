@@ -15,7 +15,10 @@ import { swallow } from "@/core/utils/log";
 import { getToken } from "@/core/auth/api";
 import { openAuthenticatedWebSocket } from "@/core/auth/websocket";
 import { getBackendWebSocketBaseURL } from "@/core/config";
-import { readOrCreateTeamParticipantId } from "@/core/teams";
+import {
+  readOrCreateTeamParticipantId,
+  rememberTeamParticipantId,
+} from "@/core/teams";
 import { eventBus } from "@/core/events";
 import { teamTaskQueryKeys } from "@/core/team-tasks/hooks";
 import type { TeamTask } from "@/core/team-tasks/types";
@@ -275,6 +278,9 @@ export function CollabProvider({
           typeof msg.participant.id === "string"
         ) {
           serverParticipantId.current = msg.participant.id;
+          if (!participantId) {
+            rememberTeamParticipantId(msg.participant.id);
+          }
           setRoomMessages((messages) =>
             messages.map((message) =>
               !message.seq && !message.on_behalf_of
@@ -294,7 +300,7 @@ export function CollabProvider({
             if (msg.retryable !== true) {
               removeRoomOutboxMessage(
                 teamId,
-                resolvedParticipantId,
+                getParticipantId(),
                 clientMessageId,
               );
             }
@@ -325,7 +331,7 @@ export function CollabProvider({
             if (msg.retryable !== true) {
               removeRoomOutboxMessage(
                 teamId,
-                resolvedParticipantId,
+                getParticipantId(),
                 clientMessageId,
               );
             }
@@ -349,7 +355,7 @@ export function CollabProvider({
           };
           if (!receipt.message_id || !receipt.participant_id) return;
           setMessageReceipts((prev) => upsertRoomMessageReceipt(prev, receipt));
-          if (receipt.participant_id === resolvedParticipantId) {
+          if (receipt.participant_id === getParticipantId()) {
             setRoomMessages((prev) =>
               prev.map((message) =>
                 message.message_id === receipt.message_id
@@ -370,18 +376,19 @@ export function CollabProvider({
           }
           const text = msg.text;
           const clientMessageId = String(msg.client_message_id ?? "");
+          const activeParticipantId = getParticipantId();
           if (
             clientMessageId &&
-            readRoomOutbox(teamId, resolvedParticipantId).some(
+            readRoomOutbox(teamId, activeParticipantId).some(
               (item) =>
                 item.client_message_id === clientMessageId &&
-                (item.on_behalf_of || getParticipantId()) ===
+                (item.on_behalf_of || activeParticipantId) ===
                   String(msg.participant_id ?? ""),
             )
           ) {
             removeRoomOutboxMessage(
               teamId,
-              resolvedParticipantId,
+              activeParticipantId,
               clientMessageId,
             );
           }
@@ -412,7 +419,7 @@ export function CollabProvider({
           );
           if (
             clientMessageId &&
-            String(msg.participant_id ?? "") !== resolvedParticipantId &&
+            String(msg.participant_id ?? "") !== activeParticipantId &&
             wsRef.current?.readyState === WebSocket.OPEN
           ) {
             try {
@@ -437,7 +444,7 @@ export function CollabProvider({
             return;
           }
           const senderId = String(msg.participant_id ?? "");
-          if (senderId === resolvedParticipantId) return;
+          if (senderId && senderId === getParticipantId()) return;
           // Durable room writes can originate from HTTP or another realtime
           // connection without a live room-message frame. Refetch the shared
           // timeline even when this browser is in the background.
@@ -483,8 +490,13 @@ export function CollabProvider({
           );
         } else if (msg.type === "team:update" && msg.team) {
           eventBus.emit("team:room-updated", { roomId: teamId ?? "" });
+          if (normalizedThreadId) {
+            void queryClient.invalidateQueries({
+              queryKey: ["cowork", "session", normalizedThreadId],
+            });
+          }
           if (isRecord(msg.team)) setFloor(floorFrom(msg.team));
-          if (teamHasRemovedParticipant(msg.team, resolvedParticipantId)) {
+          if (teamHasRemovedParticipant(msg.team, getParticipantId())) {
             shouldReconnectRef.current = false;
             notifyRemoved("removed");
             socket.close(4403);
@@ -508,6 +520,39 @@ export function CollabProvider({
             );
             void queryClient.invalidateQueries({
               queryKey: teamTaskQueryKeys.byRoom(taskEvent.room_id),
+            });
+          }
+        } else if (msg.type === "coordination:stream") {
+          const incomingThreadId =
+            typeof msg.thread_id === "string" ? msg.thread_id : "";
+          if (normalizedThreadId && incomingThreadId && incomingThreadId !== normalizedThreadId) {
+            return;
+          }
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("echo:coordination-stream", { detail: msg }),
+            );
+          }
+          const evKind = typeof msg.event === "string" ? msg.event : "";
+          if (evKind === "canvas_updated" && normalizedThreadId) {
+            void queryClient.invalidateQueries({
+              queryKey: ["coordination-canvas", normalizedThreadId],
+            });
+          }
+          if (
+            normalizedThreadId &&
+            [
+              "created",
+              "started",
+              "completed",
+              "failed",
+              "cancelled",
+              "dismissed",
+              "steered",
+            ].includes(evKind)
+          ) {
+            void queryClient.invalidateQueries({
+              queryKey: ["coordination", normalizedThreadId],
             });
           }
         }

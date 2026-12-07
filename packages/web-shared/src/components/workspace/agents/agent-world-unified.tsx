@@ -67,7 +67,9 @@ import {
   RestoreWorkbenchDialog,
   UninstallWorkbenchDialog,
 } from "./workbench-app-dialogs";
+import { useCustomAcpEngines } from "@/core/engines/acp-api";
 import { hubCopy } from "@/core/i18n/locales/hub";
+import { matchesCustomAcpFilter } from "./custom-acp-engines-section";
 import {
   EngineStoreSection,
   matchesEngineStatusFilter,
@@ -169,6 +171,8 @@ export function AgentWorldUnified() {
     : resolveHubOrgRedirect(location.search);
   const requestedAgentName =
     new URLSearchParams(location.search).get("agent")?.trim() || "";
+  const requestedPluginId =
+    new URLSearchParams(location.search).get("plugin")?.trim() || null;
 
   // Data
   const [agents, setAgents] = useState<AgentWorldAgent[]>([]);
@@ -437,6 +441,7 @@ export function AgentWorldUnified() {
       params.delete("talent");
       params.delete("installed");
       params.delete("view");
+      params.delete("plugin");
       if (section === "applications") params.set("tab", "applications");
       if (section === "plugins") {
         params.set("tab", "plugins");
@@ -461,6 +466,7 @@ export function AgentWorldUnified() {
       params.set("tab", "plugins");
       params.set("view", view);
       params.delete("connect");
+      params.delete("plugin");
       const query = params.toString();
       void navigate(
         preserveWorkbenchPresentation(
@@ -473,6 +479,16 @@ export function AgentWorldUnified() {
     [location.search, navigate],
   );
 
+  const clearRequestedPlugin = useCallback(() => {
+    const params = new URLSearchParams(location.search);
+    if (!params.has("plugin")) return;
+    params.delete("plugin");
+    const query = params.toString();
+    void navigate(`/workspace/agents${query ? `?${query}` : ""}`, {
+      replace: true,
+    });
+  }, [location.search, navigate]);
+
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const workbenchRows = useMemo(
     () =>
@@ -484,11 +500,13 @@ export function AgentWorldUnified() {
         runtimeWorkbenchStatuses,
         normalizedSearch,
         appsFilter,
+        locale,
       }),
     [
       appsFilter,
       enabledModuleIdSet,
       installedWorkbenchPackages,
+      locale,
       normalizedSearch,
       runtimeWorkbenchStatuses,
       workbenchPackageMutating,
@@ -498,6 +516,11 @@ export function AgentWorldUnified() {
   const engineItems = useMemo(
     () => enginesQuery.data?.engines ?? [],
     [enginesQuery.data?.engines],
+  );
+  const customAcpQuery = useCustomAcpEngines();
+  const customAcpItems = useMemo(
+    () => customAcpQuery.data?.engines ?? [],
+    [customAcpQuery.data?.engines],
   );
   const personalAppsCount = useMemo(() => {
     const latest = new Set<string>();
@@ -569,6 +592,7 @@ export function AgentWorldUnified() {
       workbenchRows.length +
       bundledAppRows.length +
       engineItems.length +
+      customAcpItems.length +
       personalAppsCount,
     installed:
       workbenchRows.filter((row) => row.isInstalled).length +
@@ -576,20 +600,25 @@ export function AgentWorldUnified() {
       engineItems.filter((engine) =>
         matchesEngineStatusFilter(engine, "installed"),
       ).length +
+      customAcpItems.filter((engine) => engine.enabled).length +
       personalAppsCount,
     updatable: totalUpdateCount,
   };
   const filteredWorkbenchRows = workbenchRows.filter(
     (row) => row.matchesQuery && row.matchesFilter,
   );
-  const filteredEnginesCount = engineItems.filter(
-    (engine) =>
-      matchesEngineStatusFilter(engine, appsFilter) &&
-      (!normalizedSearch ||
-        `${engine.id} ${engine.name}`
-          .toLowerCase()
-          .includes(normalizedSearch)),
-  ).length;
+  const filteredEnginesCount =
+    engineItems.filter(
+      (engine) =>
+        matchesEngineStatusFilter(engine, appsFilter) &&
+        (!normalizedSearch ||
+          `${engine.id} ${engine.name}`
+            .toLowerCase()
+            .includes(normalizedSearch)),
+    ).length +
+    customAcpItems.filter((engine) =>
+      matchesCustomAcpFilter(engine, appsFilter, normalizedSearch),
+    ).length;
   const hasAnyApplicationMatch =
     filteredWorkbenchRows.length > 0 ||
     filteredBundledAppRows.length > 0 ||
@@ -633,8 +662,9 @@ export function AgentWorldUnified() {
       ) : null}
       {/* Main Content */}
       {!hudOnly && (
-        <div className="relative flex-1 overflow-y-auto px-3 py-4 md:px-5 md:py-5">
+        <div className="relative flex-1 overflow-y-auto px-3 pb-36 md:px-5">
           <Tabs
+            className="pt-4 md:pt-5"
             value={activeMarket}
             onValueChange={(value) =>
               navigateToHubSection(value as HubMarketSection)
@@ -658,7 +688,7 @@ export function AgentWorldUnified() {
                     {totalUpdateCount > 0 ? (
                       <span
                         data-testid="hub-apps-update-badge"
-                        className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold leading-4 text-primary"
+                        className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-micro font-semibold leading-4 text-primary"
                       >
                         {totalUpdateCount}
                       </span>
@@ -841,6 +871,8 @@ export function AgentWorldUnified() {
                 view={pluginDirectoryView}
                 activeView={marketRoute.applicationView}
                 searchQuery={searchQuery}
+                initialInspectPluginId={requestedPluginId}
+                onDismissInitialPlugin={clearRequestedPlugin}
                 onViewChange={navigateToApplicationView}
               />
             </TabsContent>

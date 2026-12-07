@@ -89,8 +89,9 @@ def _child_text_encoding(argv: list[str], env: Mapping[str, str] | None) -> str:
     if explicit:
         try:
             return codecs.lookup(explicit).name
-        except LookupError:
-            # Keep the child's startup error readable if its setting is invalid.
+        except (
+            LookupError
+        ):  # expected: keep the child's startup error readable if its setting is invalid
             pass
     if (utf8_mode if utf8_mode is not None else environment.get("PYTHONUTF8")) == "1":
         return "utf-8"

@@ -1,4 +1,4 @@
-"""Tests for unified cross-platform Engine & Role Sync Catalog + Gemini wiring."""
+"""Tests for unified cross-platform Engine & Role Sync Catalog + ACP wiring."""
 
 from __future__ import annotations
 
@@ -17,33 +17,33 @@ from runtime.sensing.gateway.task_runs_router import TaskStartRequest
 from runtime.tentacle.task_workspace import TaskWorkspace
 
 
-def test_gemini_engine_admission_protocol_and_routing() -> None:
-    assert EngineId.GEMINI == "gemini"
-    caps = engine_capabilities(EngineId.GEMINI)
+def test_acp_engine_admission_protocol_and_routing() -> None:
+    assert EngineId.ACP == "acp"
+    caps = engine_capabilities(EngineId.ACP)
     assert caps.tools is True
     assert caps.credential_scope == "client_identity"
 
-    route = select_execution_route(requested_engine=EngineId.GEMINI, coding_task=True)
-    assert route.engine is EngineId.GEMINI
-    assert route.driver == "gemini_cli"
-    assert route.driver_for(ExecutionPhase.PRIMARY) == "gemini_cli"
+    route = select_execution_route(requested_engine=EngineId.ACP, coding_task=True)
+    assert route.engine is EngineId.ACP
+    assert route.driver == "custom_acp"
+    assert route.driver_for(ExecutionPhase.PRIMARY) == "custom_acp"
 
     params = TurnParams(
         threadId="thr-g1",
         input=[{"type": "text", "text": "hello"}],
-        execution_engine="gemini",
+        execution_engine="acp",
     )
-    assert params.execution_engine == "gemini"
+    assert params.execution_engine == "acp"
     snap = ExecutionSnapshot(
-        engine="gemini",
-        driver="gemini_cli",
+        engine="acp",
+        driver="custom_acp",
         reason="explicit_engine",
         phase="primary",
         invocation=1,
     )
-    assert snap.engine == "gemini"
+    assert snap.engine == "acp"
 
-    for engine in ("codex", "codebuddy", "opencode", "dsh", "gemini", "echo"):
+    for engine in ("codex", "codebuddy", "opencode", "antigravity", "dsh", "acp", "echo"):
         req = TaskStartRequest(prompt="test", execution_engine=engine)
         assert req.execution_engine == engine
 
@@ -55,9 +55,9 @@ def test_gemini_engine_admission_protocol_and_routing() -> None:
     )
     assert (
         external_model_owner(
-            TurnParams(threadId="t1", input=[{"type": "text", "text": "hi"}], execution_engine="gemini")
+            TurnParams(threadId="t1", input=[{"type": "text", "text": "hi"}], execution_engine="acp")
         )
-        == "gemini"
+        == "acp"
     )
 
 
@@ -92,10 +92,9 @@ def test_sync_catalog_builders_and_version_bump() -> None:
     assert engines["schema"] == sync_catalog.SCHEMA_ECOSYSTEM_CATALOG
     assert len(engines["revision"]) == 12
     ids = [e["id"] for e in engines["engines"]]
-    assert ids == ["opencode", "codex", "codebuddy", "dsh", "gemini", "echo"]
+    assert ids == ["opencode", "codex", "codebuddy", "antigravity", "dsh", "acp", "echo"]
 
     dsh_entry = next(e for e in engines["engines"] if e["id"] == "dsh")
-    assert dsh_entry["profile"] == "strict"
     assert "deepseek-chat" in dsh_entry["models"]
 
     registry = _fake_registry()
@@ -112,7 +111,7 @@ def test_sync_catalog_builders_and_version_bump() -> None:
 
     boot = sync_catalog.build_sync_bootstrap(registry)
     assert boot["schema"] == sync_catalog.SCHEMA_SYNC_BOOTSTRAP
-    assert len(boot["engines"]["engines"]) == 6
+    assert len(boot["engines"]["engines"]) == 7
     assert len(boot["roles"]["roles"]) == 2
 
 
@@ -130,7 +129,7 @@ def test_sync_http_routes_and_task_workspace_dispatch(tmp_path: Path) -> None:
     r_eng = client.get("/api/engines/catalog")
     assert r_eng.status_code == 200
     assert r_eng.json()["schema"] == sync_catalog.SCHEMA_ECOSYSTEM_CATALOG
-    assert len(r_eng.json()["engines"]) == 6
+    assert len(r_eng.json()["engines"]) == 7
 
     r_roles = client.get("/api/roles/catalog")
     assert r_roles.status_code == 200
@@ -141,7 +140,7 @@ def test_sync_http_routes_and_task_workspace_dispatch(tmp_path: Path) -> None:
     assert r_boot.status_code == 200
     body = r_boot.json()
     assert body["schema"] == sync_catalog.SCHEMA_SYNC_BOOTSTRAP
-    assert len(body["engines"]["engines"]) == 6
+    assert len(body["engines"]["engines"]) == 7
     assert body["roles"]["count"] == 2
 
     coordinator = SimpleNamespace(
@@ -152,7 +151,7 @@ def test_sync_http_routes_and_task_workspace_dispatch(tmp_path: Path) -> None:
 
     ws_eng = asyncio.run(ws.dispatch("engines_catalog", {}, actor="mobile", source="phone-1"))
     assert ws_eng["schema"] == sync_catalog.SCHEMA_ECOSYSTEM_CATALOG
-    assert len(ws_eng["engines"]) == 6
+    assert len(ws_eng["engines"]) == 7
 
     ws_roles = asyncio.run(ws.dispatch("roles_catalog", {}, actor="mobile", source="phone-1"))
     assert ws_roles["schema"] == sync_catalog.SCHEMA_ROLE_CATALOG

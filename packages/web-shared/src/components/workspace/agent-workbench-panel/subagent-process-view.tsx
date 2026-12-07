@@ -4,6 +4,7 @@ import {
   ArrowDownIcon,
   ChevronRightIcon,
   SquareArrowOutUpRightIcon,
+  SquareIcon,
   MessageCircleIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +12,9 @@ import { eventBus } from "@/core/events/event-bus";
 import { canonicalAgentId } from "@/core/agents/aliases";
 import { useAgents } from "@/core/agents/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { coordinationRequest } from "@/core/cowork/coordination";
+import { cancelTask } from "@/core/parallel-agents/api";
+import { dispatchSubagent } from "@/core/subagents/api";
 import { subagentViewCopy } from "@/core/i18n/locales/subagent-view";
 import type { AgentTile } from "../agent-workbench-utils";
 import type { WorkBlock } from "../work-blocks";
@@ -33,12 +37,15 @@ type ProcessViewProps = {
   onSelectBlock?: (blockId: string) => void;
   summaryOnly?: boolean;
   threadId?: string;
+  isGroupConversation?: boolean;
   readingPositions?: MemberReadingPositions;
 };
 
 export function SubagentProcessView(props: ProcessViewProps) {
   const meta = useContext(ThreadMetaContext);
   const localPositions = useRef<MemberReadingPositions>(new Map());
+  const resolvedThreadId = props.threadId ?? meta?.threadId ?? "";
+  const contentKey = `${resolvedThreadId}:${canonicalAgentId(props.agent.id)}`;
   const scope = JSON.stringify([
     props.threadId ?? meta?.threadId,
     props.agent.id,
@@ -46,7 +53,7 @@ export function SubagentProcessView(props: ProcessViewProps) {
   ]);
   return (
     <MemberProcessContent
-      key={scope}
+      key={contentKey}
       {...props}
       scope={scope}
       positions={props.readingPositions ?? localPositions.current}
@@ -54,27 +61,75 @@ export function SubagentProcessView(props: ProcessViewProps) {
   );
 }
 
+const VIRTUAL_FOLLOWUP_BUILTIN_ROLES = new Set([
+  "researcher",
+  "explorer",
+  "reviewer",
+  "critic",
+  "coder",
+  "implementer",
+  "writer",
+  "planner",
+  "architect",
+  "debugger",
+  "designer",
+  "tester",
+  "analyst",
+  "synthesizer",
+  "security",
+  "security-review",
+  "general",
+  "general-purpose",
+]);
+
 function MemberProcessContent({
   agent,
   blocks,
   onOpenMain,
   summaryOnly = false,
+  threadId,
+  isGroupConversation = true,
   scope,
   positions,
 }: ProcessViewProps & { scope: string; positions: MemberReadingPositions }) {
+  const meta = useContext(ThreadMetaContext);
+  const resolvedThreadId = threadId ?? meta?.threadId;
   const { t, locale } = useI18n();
   const copy = subagentViewCopy(locale);
   const navigate = useNavigate();
   const { agents: profiles } = useAgents();
   // Runtime ids and codenames identify a task instance, never its persona.
-  // A role can also be temporary; only registered profiles can be chatted with.
+  // A role can also be temporary; only registered profiles can be chatted with
+  // in a standalone private conversation, while virtual roles support inline follow-up.
   const profileReference = agent.profileId?.trim();
   const privateProfileId = profileReference
     ? profiles.find(
         (profile) => profile.name === canonicalAgentId(profileReference),
       )?.name
     : undefined;
+  const normalizedRole = agent.role?.trim().toLowerCase() ?? "";
+  const virtualFollowupTarget = !privateProfileId
+    ? agent.sessionId || VIRTUAL_FOLLOWUP_BUILTIN_ROLES.has(normalizedRole)
+      ? (agent.role?.trim() || agent.id).trim()
+      : undefined
+    : undefined;
+  const inlineFollowupTarget = privateProfileId ?? virtualFollowupTarget;
   const [followupText, setFollowupText] = useState("");
+  const [steerSending, setSteerSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [inlineSessionId, setInlineSessionId] = useState<string | null>(null);
+  const [inlineSending, setInlineSending] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineFollowups, setInlineFollowups] = useState<
+    Array<{ prompt: string; output: string; error?: string }>
+  >([]);
+  const canSteerInPlace = Boolean(
+    resolvedThreadId &&
+      agent.coordinationTaskId &&
+      (agent.status === "running" || agent.status === "pending"),
+  );
+  const canStopProcess =
+    agent.status === "running" || agent.status === "waiting_approval";
   const [taskOpen, setTaskOpen] = useState(
     positions.get(scope)?.taskOpen ?? false,
   );
@@ -95,27 +150,125 @@ function MemberProcessContent({
       ? messages.answer.content.trim()
       : "";
 
+  const shareLabel = isGroupConversation ? copy.shareToGroup : copy.quoteToInput;
+  const shareHint = isGroupConversation
+    ? copy.shareToGroupHint
+    : copy.quoteToInputHint;
+  const shareToast = isGroupConversation
+    ? copy.sharedToComposer
+    : copy.quotedToComposer;
+
   const handleShareToGroup = () => {
     if (!shareableReply) return;
     eventBus.emit("composer:insert-mention", {
       text: copy.sharedReply(memberName, shareableReply),
       submit: false,
     });
-    toast.success(copy.sharedToComposer);
+    toast.success(shareToast);
+  };
+  const handleStopProcess = async () => {
+    if (!canStopProcess || stopping) return;
+    setStopping(true);
+    try {
+      if (resolvedThreadId && agent.coordinationTaskId) {
+        await coordinationRequest(resolvedThreadId, "/receipt", {
+          task_id: agent.coordinationTaskId,
+          action: "cancel",
+        });
+      } else {
+        const ok = await cancelTask(agent.id);
+        if (!ok) {
+          throw new Error("停止进程失败");
+        }
+      }
+      toast.success(`已发送停止指令给 ${memberName}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "停止进程失败");
+    } finally {
+      setStopping(false);
+    }
   };
   const handlePrivateChat = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!privateProfileId) return;
+    const note = followupText.trim();
+    if (canSteerInPlace && resolvedThreadId && agent.coordinationTaskId) {
+      if (!note || steerSending) return;
+      setSteerSending(true);
+      void coordinationRequest(resolvedThreadId, "/receipt", {
+        task_id: agent.coordinationTaskId,
+        action: "steer",
+        message: note,
+      })
+        .then(() => {
+          setFollowupText("");
+          toast.success(`已向 ${memberName} 发送原地纠偏指令`);
+        })
+        .catch((err: unknown) => {
+          toast.error(
+            err instanceof Error ? err.message : "发送纠偏指令失败",
+          );
+        })
+        .finally(() => setSteerSending(false));
+      return;
+    }
+    if (!privateProfileId) {
+      if (canInlineFollowup) {
+        void handleInlineFollowup();
+      }
+      return;
+    }
     const params = new URLSearchParams({
       agent: privateProfileId,
       private: "1",
     });
-    if (followupText.trim()) params.set("prompt", followupText.trim());
+    if (note) params.set("prompt", note);
     void navigate("/workspace/realtime/new?" + params.toString());
     setFollowupText("");
   };
+  const canInlineFollowup = Boolean(
+    resolvedThreadId && inlineFollowupTarget && !canSteerInPlace,
+  );
+  const effectiveSessionId = inlineSessionId ?? agent.sessionId;
+  const handleInlineFollowup = async () => {
+    const note = followupText.trim();
+    if (!canInlineFollowup || !inlineFollowupTarget || !resolvedThreadId || !note || inlineSending) {
+      return;
+    }
+    setInlineSending(true);
+    setInlineError(null);
+    try {
+      const res = await dispatchSubagent({
+        subagent_type: inlineFollowupTarget,
+        prompt: note,
+        thread_id: resolvedThreadId,
+        ...(effectiveSessionId
+          ? { continue_session_id: effectiveSessionId }
+          : {}),
+      });
+      const result = res.result ?? res;
+      if (typeof result.session_id === "string" && result.session_id) {
+        setInlineSessionId(result.session_id);
+      }
+      setInlineFollowups((prev) => [
+        ...prev,
+        {
+          prompt: note,
+          output: String(result.output || ""),
+          error: typeof result.error === "string" ? result.error : undefined,
+        },
+      ]);
+      setFollowupText("");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "原地追问失败";
+      setInlineError(message);
+      toast.error(message);
+    } finally {
+      setInlineSending(false);
+    }
+  };
   const hasConversation =
     !!messages.answer ||
+    inlineFollowups.length > 0 ||
     (!summaryOnly && !!(messages.task || messages.process.length));
 
   return (
@@ -128,32 +281,46 @@ function MemberProcessContent({
         showTaskPreview={summaryOnly}
         onOpenMain={onOpenMain}
         actions={
-          <button
-            type="button"
-            onClick={handleShareToGroup}
-            disabled={!shareableReply}
-            title={
-              shareableReply ? copy.shareToGroupHint : copy.shareUnavailable
-            }
-            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-          >
-            <SquareArrowOutUpRightIcon
-              className="size-3.5"
-              aria-hidden="true"
-            />
-            {copy.shareToGroup}
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {canStopProcess && (
+              <button
+                type="button"
+                onClick={() => void handleStopProcess()}
+                disabled={stopping}
+                aria-label={`停止 ${memberName}`}
+                title={`停止 ${memberName}`}
+                className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 text-xs font-medium text-destructive hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+              >
+                <SquareIcon className="size-3" aria-hidden="true" />
+                停止
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleShareToGroup}
+              disabled={!shareableReply}
+              title={shareableReply ? shareHint : copy.shareUnavailable}
+              className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+            >
+              <SquareArrowOutUpRightIcon
+                className="size-3.5"
+                aria-hidden="true"
+              />
+              {shareLabel}
+            </button>
+          </div>
         }
       />
-      <div
-        ref={containerRef}
-        data-testid="member-process-scroll"
-        className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          className="mx-auto w-full min-w-0 max-w-2xl space-y-4 px-4 py-4"
-          data-testid="subagent-main-conversation"
+          ref={containerRef}
+          data-testid="member-process-scroll"
+          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
         >
+          <div
+            className="mx-auto w-full min-w-0 max-w-2xl space-y-4 px-4 py-4 pb-12"
+            data-testid="subagent-main-conversation"
+          >
           {!summaryOnly && messages.task && (
             <details
               open={taskOpen}
@@ -181,6 +348,7 @@ function MemberProcessContent({
                   <MessageListItem
                     message={messages.task}
                     isLastMessage={false}
+                    allowConversationActions={false}
                   />
                 </div>
               )}
@@ -212,9 +380,35 @@ function MemberProcessContent({
               </h3>
               <MessageListItem
                 message={messages.answer}
-                isLoading={false}
+                isLoading={isRunning}
                 isLastMessage
+                allowConversationActions={false}
               />
+            </section>
+          )}
+          {inlineFollowups.length > 0 && (
+            <section
+              aria-label="原地追问记录"
+              className="space-y-2.5 border-t border-border-subtle pt-3"
+              data-testid="subagent-inline-followups"
+            >
+              {inlineFollowups.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="space-y-1.5 rounded-lg border border-border-subtle bg-muted/20 p-3 text-xs"
+                >
+                  <p className="font-medium text-foreground">
+                    追问：{item.prompt}
+                  </p>
+                  {item.output ? (
+                    <p className="whitespace-pre-wrap break-words leading-relaxed text-muted-foreground">
+                      {item.output}
+                    </p>
+                  ) : item.error ? (
+                    <p className="text-destructive">{item.error}</p>
+                  ) : null}
+                </div>
+              ))}
             </section>
           )}
           {!hasConversation && (
@@ -222,22 +416,23 @@ function MemberProcessContent({
               {t.agentWorkbenchPanel.waitingForSubagentOutput}
             </p>
           )}
+          </div>
         </div>
+        {showLatest && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+            <button
+              type="button"
+              onClick={scrollToLatest}
+              aria-label={t.agentWorkbenchPanel.scrollToBottom}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border-default bg-background/95 px-3 py-1.5 text-xs shadow-sm backdrop-blur-sm hover:bg-muted"
+            >
+              <ArrowDownIcon className="size-3.5" aria-hidden="true" />
+              {t.agentWorkbenchPanel.viewLatestProgress}
+            </button>
+          </div>
+        )}
       </div>
-      {showLatest && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-28 flex justify-center">
-          <button
-            type="button"
-            onClick={scrollToLatest}
-            aria-label={t.agentWorkbenchPanel.scrollToBottom}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-2 text-xs shadow-sm hover:bg-muted"
-          >
-            <ArrowDownIcon className="size-3.5" aria-hidden="true" />
-            {t.agentWorkbenchPanel.viewLatestProgress}
-          </button>
-        </div>
-      )}
-      {privateProfileId && (
+      {(privateProfileId || canSteerInPlace || canInlineFollowup) && (
         <div
           data-testid="subagent-followup-bar"
           className="min-w-0 shrink-0 border-t border-border-subtle bg-background px-3 py-2.5"
@@ -248,24 +443,66 @@ function MemberProcessContent({
           >
             <input
               type="text"
-              disabled={!privateProfileId}
-              aria-label={copy.privateChatLabel(memberName)}
+              disabled={steerSending || inlineSending}
+              aria-label={
+                canSteerInPlace
+                  ? `原地向 ${memberName} 追加要求`
+                  : privateProfileId
+                    ? copy.privateChatLabel(memberName)
+                    : `原地向 ${memberName} 追问`
+              }
               value={followupText}
               onChange={(event) => setFollowupText(event.target.value)}
-              placeholder={copy.privateChatPlaceholder(memberName)}
+              placeholder={
+                canSteerInPlace
+                  ? `向运行中的 ${memberName} 追加要求或纠偏（原地生效，不离开群聊）`
+                  : privateProfileId
+                    ? copy.privateChatPlaceholder(memberName)
+                    : `向临时角色 ${memberName} 继续追问（在当前上下文中续答）`
+              }
               className="min-w-0 flex-[1_1_180px] rounded-md border border-input bg-background px-3 py-2 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-            <button
-              type="submit"
-              disabled={!privateProfileId}
-              title={copy.privateChatTitle(memberName)}
-              className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md bg-muted px-3 py-2 text-xs font-medium hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-            >
-              <MessageCircleIcon className="size-3.5" aria-hidden="true" />
-              {copy.privateChat}
-            </button>
+            {canInlineFollowup && (
+              <button
+                type="button"
+                onClick={() => void handleInlineFollowup()}
+                disabled={inlineSending || !followupText.trim()}
+                className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+              >
+                {inlineSending ? "追问中…" : "原地追问"}
+              </button>
+            )}
+            {(canSteerInPlace || privateProfileId) && (
+              <button
+                type="submit"
+                disabled={
+                  canSteerInPlace ? steerSending || !followupText.trim() : !privateProfileId
+                }
+                title={
+                  canSteerInPlace
+                    ? `原地向 ${memberName} 发送纠偏指令`
+                    : copy.privateChatTitle(memberName)
+                }
+                className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md bg-muted px-3 py-2 text-xs font-medium hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+              >
+                <MessageCircleIcon className="size-3.5" aria-hidden="true" />
+                {canSteerInPlace ? "发送纠偏" : copy.privateChat}
+              </button>
+            )}
+            {inlineError && (
+              <p
+                role="alert"
+                className="w-full rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+              >
+                {inlineError}
+              </p>
+            )}
             <p className="w-full text-xs text-muted-foreground">
-              {copy.privateChatHint}
+              {canSteerInPlace
+                ? "指令会直接写入当前任务的收件箱，成员将在当前上下文中继续执行。"
+                : privateProfileId
+                  ? copy.privateChatHint
+                  : "原地向临时角色继续追问，结果直接展示在此处，不会离开当前会话。"}
             </p>
           </form>
         </div>

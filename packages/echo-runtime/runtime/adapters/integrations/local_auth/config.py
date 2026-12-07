@@ -175,9 +175,12 @@ def verify_password(plaintext: str, hashed: str) -> bool:
         return bcrypt.checkpw(plaintext.encode("utf-8"), stored)
     # Legacy sha256 fallback for migration
     import hashlib
+    import hmac
 
     legacy = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
-    return hashed == legacy or hashed == f"sha256:{legacy}"
+    return hmac.compare_digest(hashed, legacy) or hmac.compare_digest(
+        hashed, f"sha256:{legacy}"
+    )
 
 
 class LocalAuthConfig(BaseModel):
@@ -281,6 +284,11 @@ class LocalAuthConfig(BaseModel):
     default_roles: list[str] = Field(
         default_factory=lambda: ["user", "local"],
         description="新建 Identity 的默认 roles",
+    )
+    default_tenant_id: str = Field(
+        default="local",
+        min_length=1,
+        description="同工作区多本地账号共享的默认租户命名空间",
     )
     admin_usernames: list[str] = Field(
         default_factory=list,

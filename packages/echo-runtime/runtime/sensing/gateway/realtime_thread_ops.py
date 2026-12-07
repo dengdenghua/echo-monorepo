@@ -33,8 +33,103 @@ def _engine_owns_summary(turns: list[Any]) -> bool:
     for turn in reversed(turns):
         engine = getattr(turn, "execution_engine", None)
         if engine:
-            return engine in {"codex", "opencode", "codebuddy"}
+            return engine in {"codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"}
     return False
+
+
+def _active_thread_model(turns: list[Any]) -> str | None:
+    """Resolve the active non-auto model id from the latest turn receipt."""
+    for turn in reversed(turns):
+        exec_model = getattr(turn, "execution_model", None)
+        if isinstance(exec_model, dict):
+            model = exec_model.get("model")
+            if isinstance(model, str) and model.strip() and model.strip().lower() != "auto":
+                return model.strip()
+        model = getattr(turn, "model", None)
+        if isinstance(model, str) and model.strip() and model.strip().lower() != "auto":
+            return model.strip()
+    return None
+
+
+def _scope_policy_for_turns(policy: Any, turns: list[Any]) -> tuple[Any, int | None, int | None]:
+    from runtime.memory.threads.compaction import (
+        compaction_thresholds_for_model,
+        policy_for_model,
+        resolve_model_context_window,
+    )
+
+    active_model = _active_thread_model(turns)
+    scoped = policy_for_model(policy, active_model)
+    if resolve_model_context_window(active_model) is not None:
+        th = compaction_thresholds_for_model(active_model)
+        return scoped, th.keep_recent_token_budget, th.keep_recent_min
+    return scoped, None, None
+
+
+def _bind_compaction_summariser(
+    runtime: CerebrumRuntime,
+    turns: list[Any],
+    policy: Any,
+    *,
+    focus: str | None = None,
+) -> Any:
+    if (
+        runtime._summary_router is not None
+        and policy.custom_summariser is None
+        and not _engine_owns_summary(turns)
+    ):
+        from dataclasses import replace
+
+        from runtime.memory.threads.compaction import _default_summariser
+        from runtime.memory.threads.llm_summariser import make_llm_summariser
+
+        return replace(
+            policy,
+            custom_summariser=make_llm_summariser(
+                runtime._summary_router,
+                fallback=_default_summariser,
+                focus=focus,
+            ),
+        )
+    return policy
+
+
+async def _emit_compaction_events(
+    emitter: EventEmitter,
+    thread_id: str,
+    result: Any,
+    event_id: str,
+    *,
+    before_tokens: int,
+    after_tokens: int,
+) -> None:
+    superseded_ids = list(result.superseded_ids)
+    await emitter.notify(
+        ServerMethod.TURN_COMPACTED,
+        {
+            "threadId": thread_id,
+            "supersededTurnIds": superseded_ids,
+            "supersededCount": len(superseded_ids),
+            "beforeTokens": before_tokens,
+            "afterTokens": after_tokens,
+            "summaryTurn": result.summary_turn.model_dump(by_alias=True, mode="json"),
+            "eventId": event_id,
+        },
+    )
+    await emitter.notify(
+        ServerMethod.THREAD_STATUS_CHANGED,
+        {
+            "threadId": thread_id,
+            "status": {
+                "type": "compacted",
+                "supersededTurnIds": superseded_ids,
+                "supersededCount": len(superseded_ids),
+                "summaryTurnId": result.summary_turn.id,
+                "beforeTokens": before_tokens,
+                "afterTokens": after_tokens,
+            },
+        },
+    )
 
 
 async def _maybe_compact(
@@ -63,9 +158,13 @@ async def _maybe_compact_locked(
     """
     if runtime._compaction_policy is None:
         return
+    from dataclasses import replace
+
     from runtime.memory.threads.compaction import (
         CompactionPolicy,
         compact,
+        estimate_turns_tokens,
+        resolve_dynamic_keep_recent,
         should_compact,
     )
 
@@ -76,30 +175,23 @@ async def _maybe_compact_locked(
     except (OSError, ValueError, TypeError):
         _logger.exception("compaction: replay failed")
         return
-    if not should_compact(turns, policy):
+    scoped_policy, keep_budget, keep_min = _scope_policy_for_turns(policy, turns)
+    dynamic_keep = resolve_dynamic_keep_recent(
+        turns,
+        scoped_policy,
+        keep_recent_budget_tokens=keep_budget,
+        min_keep_override=keep_min,
+    )
+    if dynamic_keep != scoped_policy.keep_recent:
+        scoped_policy = replace(scoped_policy, keep_recent=dynamic_keep)
+    if not should_compact(turns, scoped_policy):
         return
+    before_tokens = estimate_turns_tokens(turns)
 
     def do_compact() -> Any:
         # Bind LLM summariser at call time so a freshly-swapped
         # router is picked up without rebuilding the runtime.
-        effective = policy
-        if (
-            runtime._summary_router is not None
-            and policy.custom_summariser is None
-            and not _engine_owns_summary(turns)
-        ):
-            from runtime.memory.threads.compaction import _default_summariser
-            from runtime.memory.threads.llm_summariser import (
-                make_llm_summariser,
-            )
-
-            llm_summariser = make_llm_summariser(
-                runtime._summary_router,
-                fallback=_default_summariser,
-            )
-            import dataclasses
-
-            effective = dataclasses.replace(policy, custom_summariser=llm_summariser)
+        effective = _bind_compaction_summariser(runtime, turns, scoped_policy)
         return compact(thread_id, turns, effective)
 
     try:
@@ -114,26 +206,16 @@ async def _maybe_compact_locked(
     except (OSError, ValueError, TypeError):
         _logger.exception("compaction: failed to persist turn_compacted")
         return
+    kept = turns[len(result.superseded_ids) :]
+    after_tokens = estimate_turns_tokens([result.summary_turn, *kept])
     try:
-        await emitter.notify(
-            ServerMethod.TURN_COMPACTED,
-            {
-                "threadId": thread_id,
-                "supersededTurnIds": list(result.superseded_ids),
-                "summaryTurn": result.summary_turn.model_dump(by_alias=True, mode="json"),
-                "eventId": logged.event_id,
-            },
-        )
-        await emitter.notify(
-            ServerMethod.THREAD_STATUS_CHANGED,
-            {
-                "threadId": thread_id,
-                "status": {
-                    "type": "compacted",
-                    "supersededTurnIds": list(result.superseded_ids),
-                    "summaryTurnId": result.summary_turn.id,
-                },
-            },
+        await _emit_compaction_events(
+            emitter,
+            thread_id,
+            result,
+            logged.event_id,
+            before_tokens=before_tokens,
+            after_tokens=after_tokens,
         )
     except (ConnectionError, OSError, RuntimeError, TypeError):
         # The compaction is durable on disk already; a failed
@@ -145,13 +227,16 @@ async def compact_thread(
     runtime: CerebrumRuntime,
     thread_id: str,
     emitter: EventEmitter | None = None,
+    *,
+    force: bool = False,
+    focus: str | None = None,
 ) -> dict[str, Any]:
     """Manually compact a thread using the same durable event-log path
     as automatic compaction.
 
-    This is intentionally conservative: it only compacts history older
-    than the configured ``keep_recent`` window, so clicking the UI on a
-    short conversation is a no-op instead of summarising away everything.
+    Conservative by default on low-token short threads (<= ``keep_recent``
+    turns), while allowing dynamic shrinking when ``force=True`` or when
+    estimated token volume reaches >= 50% of ``trigger_tokens``.
     """
     if runtime._compaction_policy is None:
         return {"threadId": thread_id, "compacted": False, "reason": "disabled"}
@@ -161,72 +246,70 @@ async def compact_thread(
     from runtime.memory.threads.compaction import (
         CompactionPolicy,
         compact,
+        estimate_turns_tokens,
+        resolve_dynamic_keep_recent,
     )
 
     log = runtime._log_for(thread_id)
     async with runtime._compaction_locks.hold(thread_id):
         turns = log.replay()
         policy: CompactionPolicy = runtime._compaction_policy
-        if len(turns) <= policy.keep_recent:
+        scoped_policy, keep_budget, keep_min = _scope_policy_for_turns(policy, turns)
+        before_tokens = estimate_turns_tokens(turns)
+        high_volume = (
+            scoped_policy.trigger_tokens is not None
+            and before_tokens >= int(scoped_policy.trigger_tokens * 0.5)
+        )
+        allow_short = force or high_volume
+        if len(turns) <= 1 or (len(turns) <= scoped_policy.keep_recent and not allow_short):
             return {
                 "threadId": thread_id,
                 "compacted": False,
                 "reason": "below_keep_recent",
                 "turnCount": len(turns),
-                "keepRecent": policy.keep_recent,
+                "keepRecent": scoped_policy.keep_recent,
             }
 
-        effective = replace(policy, trigger_at=policy.keep_recent + 1)
-        if (
-            runtime._summary_router is not None
-            and effective.custom_summariser is None
-            and not _engine_owns_summary(turns)
-        ):
-            from runtime.memory.threads.compaction import _default_summariser
-            from runtime.memory.threads.llm_summariser import make_llm_summariser
-
-            effective = replace(
-                effective,
-                custom_summariser=make_llm_summariser(
-                    runtime._summary_router,
-                    fallback=_default_summariser,
-                ),
-            )
+        dynamic_keep = resolve_dynamic_keep_recent(
+            turns,
+            scoped_policy,
+            force=allow_short,
+            keep_recent_budget_tokens=keep_budget,
+            min_keep_override=keep_min,
+        )
+        effective = replace(
+            scoped_policy,
+            keep_recent=dynamic_keep,
+            trigger_at=dynamic_keep + 1,
+        )
+        effective = _bind_compaction_summariser(runtime, turns, effective, focus=focus)
 
         result = await asyncio.to_thread(compact, thread_id, turns, effective)
         if result is None:
             return {"threadId": thread_id, "compacted": False, "reason": "no_stale_turns"}
 
         logged = log.turn_compacted(thread_id, result.summary_turn, result.superseded_ids)
+        kept = turns[len(result.superseded_ids) :]
+        after_tokens = estimate_turns_tokens([result.summary_turn, *kept])
 
     if emitter is not None:
         with contextlib.suppress(Exception):
-            await emitter.notify(
-                ServerMethod.TURN_COMPACTED,
-                {
-                    "threadId": thread_id,
-                    "supersededTurnIds": list(result.superseded_ids),
-                    "summaryTurn": result.summary_turn.model_dump(by_alias=True, mode="json"),
-                    "eventId": logged.event_id,
-                },
-            )
-        with contextlib.suppress(Exception):
-            await emitter.notify(
-                ServerMethod.THREAD_STATUS_CHANGED,
-                {
-                    "threadId": thread_id,
-                    "status": {
-                        "type": "compacted",
-                        "supersededTurnIds": list(result.superseded_ids),
-                        "summaryTurnId": result.summary_turn.id,
-                    },
-                },
+            await _emit_compaction_events(
+                emitter,
+                thread_id,
+                result,
+                logged.event_id,
+                before_tokens=before_tokens,
+                after_tokens=after_tokens,
             )
     return {
         "threadId": thread_id,
         "compacted": True,
         "supersededTurnIds": list(result.superseded_ids),
+        "supersededCount": len(result.superseded_ids),
         "summaryTurnId": result.summary_turn.id,
+        "beforeTokens": before_tokens,
+        "afterTokens": after_tokens,
     }
 
 

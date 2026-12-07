@@ -54,17 +54,20 @@ const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
  */
 export const STREAMING_TYPE_PRESETS = {
   finalAnswer: {
-    targetIntervalMs: 32,
-    backlogDivisor: 10,
-    fastDrainThreshold: 2,
-    maxFinishDelayMs: 96,
+    targetIntervalMs: 16,
+    minCharsPerTick: 2,
+    maxCharsPerTick: 12,
+    backlogDivisor: 6,
+    fastDrainThreshold: 6,
+    maxFinishDelayMs: 64,
   },
   liveThinking: {
-    targetIntervalMs: 32,
-    maxCharsPerTick: 10,
-    backlogDivisor: 12,
-    fastDrainThreshold: 2,
-    maxFinishDelayMs: 120,
+    targetIntervalMs: 16,
+    minCharsPerTick: 2,
+    maxCharsPerTick: 16,
+    backlogDivisor: 8,
+    fastDrainThreshold: 6,
+    maxFinishDelayMs: 80,
   },
   burstDrain: {
     targetIntervalMs: 32,
@@ -106,14 +109,14 @@ function advanceToGraphemeBoundary(
 
   const segmenter = getGraphemeSegmenter();
   if (segmenter) {
-    // `current` is always a boundary, so segmenting only the remaining suffix
-    // avoids walking the entire accumulated answer on every frame.
+    // Segment only a bounded window ahead instead of cloning the full suffix.
+    const windowEnd = Math.min(text.length, current + amount + 32);
     let consumed = 0;
-    for (const part of segmenter.segment(text.slice(current))) {
+    for (const part of segmenter.segment(text.slice(current, windowEnd))) {
       consumed += part.segment.length;
       if (current + consumed >= desired) return current + consumed;
     }
-    return text.length;
+    return windowEnd >= text.length ? text.length : desired;
   }
 
   // Older runtimes: at least keep UTF-16 surrogate pairs intact.
@@ -286,6 +289,27 @@ export function useStreamingTextBuffer({
     ) {
       revealAll();
       return;
+    }
+    if (displayLengthRef.current === 0 && targetText.length > 0) {
+      const openingStep =
+        targetText.length <= fastDrainThreshold
+          ? targetText.length
+          : Math.min(
+              targetText.length,
+              Math.max(
+                minCharsPerTick,
+                fastDrainThreshold,
+                Math.round(targetText.length / Math.max(1, backlogDivisor)),
+              ),
+            );
+      const next = advanceToGraphemeBoundary(targetText, 0, openingStep);
+      displayLengthRef.current = next;
+      lastRevealAtRef.current = performance.now();
+      setDisplayText(targetText.slice(0, next));
+      if (next >= targetText.length) {
+        finishStartedAtRef.current = null;
+        return;
+      }
     }
     ensureAnimation();
   }, [

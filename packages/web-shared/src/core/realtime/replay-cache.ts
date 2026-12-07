@@ -287,36 +287,40 @@ export async function clearReplayCacheForActor(
 ): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   const database = await openDb();
-  const tx = database.transaction([EVENTS_STORE, META_STORE], "readwrite");
-  const eventsStore = tx.objectStore(EVENTS_STORE);
-  const metaStore = tx.objectStore(META_STORE);
-  await new Promise<void>((resolve, reject) => {
-    const request = metaStore.openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) {
-        resolve();
-        return;
-      }
-      try {
-        const parsed: unknown = JSON.parse(String(cursor.primaryKey));
-        if (
-          Array.isArray(parsed) &&
-          parsed[0] === scope &&
-          typeof parsed[1] === "string"
-        ) {
-          eventsStore.delete(threadRange(scope, parsed[1]));
-          cursor.delete();
+  try {
+    const tx = database.transaction([EVENTS_STORE, META_STORE], "readwrite");
+    const eventsStore = tx.objectStore(EVENTS_STORE);
+    const metaStore = tx.objectStore(META_STORE);
+    await new Promise<void>((resolve, reject) => {
+      const request = metaStore.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          resolve();
+          return;
         }
-      } catch {
-        // Malformed legacy key: leave it for the version-upgrade sweep.
-      }
-      cursor.continue();
-    };
-    request.onerror = () =>
-      reject(request.error ?? new Error("indexedDB cursor failed"));
-  });
-  await txDone(tx);
+        try {
+          const parsed: unknown = JSON.parse(String(cursor.primaryKey));
+          if (
+            Array.isArray(parsed) &&
+            parsed[0] === scope &&
+            typeof parsed[1] === "string"
+          ) {
+            eventsStore.delete(threadRange(scope, parsed[1]));
+            cursor.delete();
+          }
+        } catch {
+          // Malformed legacy key: leave it for the version-upgrade sweep.
+        }
+        cursor.continue();
+      };
+      request.onerror = () =>
+        reject(request.error ?? new Error("indexedDB cursor failed"));
+    });
+    await txDone(tx);
+  } finally {
+    database.close();
+  }
 }
 
 /** Default store: IndexedDB where available, in-memory otherwise (tests,

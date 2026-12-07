@@ -28,8 +28,15 @@ import {
 import type {
   MacSystemAction,
   MacSystemCapabilities,
-} from "@/appliance/macos-shell";
-import { MacDesktopWallpaperArtwork } from "@/appliance/macos-shell";
+} from "@/appliance/shell/mac-shell-types";
+import { MacDesktopWallpaperArtwork } from "@/appliance/shell/mac-app-icon";
+
+function getGreetingByHour(hour: number): string {
+  if (hour >= 5 && hour < 11) return "早上好";
+  if (hour >= 11 && hour < 14) return "中午好";
+  if (hour >= 14 && hour < 18) return "下午好";
+  return "晚上好";
+}
 
 export function ApplianceLogin({
   onSuccess,
@@ -118,7 +125,7 @@ export function ApplianceLogin({
       data-echo-theme="graphite"
       className="macos-desktop-root mac-login-screen relative h-screen overflow-hidden bg-transparent text-white"
     >
-      <div aria-hidden className="desktop-wallpaper absolute inset-0 z-0">
+      <div aria-hidden className="desktop-wallpaper mac-login-wallpaper-breathe absolute inset-0 z-0">
         <MacDesktopWallpaperArtwork />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-a" />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-b" />
@@ -127,6 +134,10 @@ export function ApplianceLogin({
       <div className="mac-login-vignette" />
       {ownerSetup ? null : (
         <time className="mac-login-clock">
+          <small>
+            {now.getMonth() + 1}月{now.getDate()}日 周
+            {"日一二三四五六"[now.getDay()]}
+          </small>
           <span>
             {now.toLocaleTimeString("zh-CN", {
               hour: "2-digit",
@@ -134,10 +145,9 @@ export function ApplianceLogin({
               hour12: false,
             })}
           </span>
-          <small>
-            {now.getMonth() + 1}月{now.getDate()}日 周
-            {"日一二三四五六"[now.getDay()]}
-          </small>
+          <div data-testid="lockscreen-ai-brief" className="mac-login-ai-brief">
+            {getGreetingByHour(now.getHours())} · Echo OS 已就绪 · 本地隐私保护开启
+          </div>
         </time>
       )}
       {ownerSetup ? (

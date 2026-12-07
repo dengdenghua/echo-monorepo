@@ -31,9 +31,16 @@ import { useModuleRouteGuard } from "@/core/modules/use-module-route-guard";
 import { PRIMARY_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
 import { swallow } from "@/core/utils/log";
 import { uuid } from "@/core/utils/uuid";
+import { cn } from "@/lib/utils";
 import { useWorkspaceShortcuts } from "@/core/shortcuts/use-global-shortcuts";
 import { useI18n } from "@/core/i18n/hooks";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
+import {
+  getWorkbenchStatusBar,
+  getWorkspaceDesktopHref,
+  getWorkspaceNotificationHost,
+} from "@/core/workspace/host-extensions";
 import { useActiveAgentId } from "@/core/agents/active";
 import { workspacePresetForAgent } from "@/core/workspace/workspace-presets";
 import { useWorkbenchAvailabilitySync } from "@/core/workbench/availability";
@@ -43,6 +50,8 @@ import {
   useConversationReturnRoute,
 } from "@/core/workspace/knowledge-application";
 import { KnowledgeApplicationLayout } from "@/components/workspace/knowledge-application-layout";
+import { isWorkbenchApplication } from "@/core/workspace/workbench-application";
+import { WorkbenchApplicationLayout } from "@/components/workspace/workbench/workbench-application-layout";
 
 const CommandPalette = lazy(() =>
   import("@/components/workspace/command-palette").then((m) => ({
@@ -104,11 +113,16 @@ function DesktopSidebarBridge() {
   return null;
 }
 
-export default function WorkspaceLayout() {
+export default function WorkspaceLayout({
+  embeddedInWindow = false,
+}: {
+  embeddedInWindow?: boolean;
+} = {}) {
   const { pathname } = useLocation();
   const conversationReturn = useConversationReturnRoute();
   const conversationNavigation = isMainConversationRoute(pathname);
   const framed = useDesktopShell();
+  const constrained = framed || embeddedInWindow;
   const desktopSidebar = useContext(DesktopSidebarState);
   const { titleBarHeight, contentTopInset, controlsSafeInset } =
     useElectronTitleBar();
@@ -118,9 +132,13 @@ export default function WorkspaceLayout() {
   const activeAgentId = useActiveAgentId() ?? "general";
   const personaThemeId = workspacePresetForAgent(activeAgentId).themeId;
   const [searchParams] = useSearchParams();
+  const currentSearch = searchParams.toString();
   const embeddedDesignChat = searchParams.get("embedded") === "design";
   const embeddedApp = searchParams.get("embedded") === "app";
   const embeddedWorkspace = embeddedDesignChat || embeddedApp;
+  const NotificationHost = getWorkspaceNotificationHost();
+  const WorkbenchStatusBar = getWorkbenchStatusBar();
+  const hostDesktopHref = getWorkspaceDesktopHref();
   useWorkspaceShortcuts();
   useWorkbenchAvailabilitySync();
   // A hidden module's route must also be unreachable by URL, not just absent
@@ -131,10 +149,13 @@ export default function WorkspaceLayout() {
     (taskIdentity) => {
       const taskNonce = uuid();
       void navigate(
-        taskWorkspaceRoute({
-          agentId: taskIdentity?.agentId,
-          workspacePath: taskIdentity?.workspacePath,
-        }),
+        preserveWorkbenchPresentation(
+          taskWorkspaceRoute({
+            agentId: taskIdentity?.agentId,
+            workspacePath: taskIdentity?.workspacePath,
+          }),
+          currentSearch,
+        ),
         {
           state: {
             taskNonce,
@@ -143,17 +164,31 @@ export default function WorkspaceLayout() {
         },
       );
     },
-    [navigate],
+    [currentSearch, navigate],
   );
   if (isKnowledgeApplication(pathname) && !embeddedWorkspace) {
     return (
       <SidebarProvider
-        className={`workspace-shell ${framed ? "h-full min-h-0" : "h-screen"} overflow-hidden`}
+        className={cn(
+          "workspace-shell overflow-hidden",
+          constrained ? "h-full min-h-0" : "h-screen",
+        )}
         defaultOpen={false}
-        style={!framed ? { paddingTop: contentTopInset } : undefined}
+        style={
+          !constrained && titleBarHeight > 0
+            ? { paddingTop: contentTopInset }
+            : undefined
+        }
       >
         <AttentionNotifierHost />
-        <KnowledgeApplicationLayout returnTo={conversationReturn}>
+        {NotificationHost ? <NotificationHost /> : null}
+        <KnowledgeApplicationLayout
+          returnTo={preserveWorkbenchPresentation(
+            conversationReturn,
+            currentSearch,
+          )}
+          desktopHref={constrained ? undefined : (hostDesktopHref ?? undefined)}
+        >
           <WorkspaceRouteOutlet />
         </KnowledgeApplicationLayout>
         {!framed && (
@@ -164,15 +199,60 @@ export default function WorkspaceLayout() {
       </SidebarProvider>
     );
   }
+  if (isWorkbenchApplication(pathname) && !embeddedWorkspace) {
+    return (
+      <SidebarProvider
+        className={cn(
+          "workspace-shell overflow-hidden",
+          constrained ? "h-full min-h-0" : "h-screen",
+        )}
+        defaultOpen={false}
+        style={
+          !constrained && titleBarHeight > 0
+            ? { paddingTop: contentTopInset }
+            : undefined
+        }
+      >
+        <AttentionNotifierHost />
+        {NotificationHost ? <NotificationHost /> : null}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {!framed && WorkbenchStatusBar ? (
+            <WorkbenchStatusBar
+              embeddedInWindow={embeddedInWindow}
+              activeAgentId={activeAgentId}
+              currentSearch={currentSearch}
+            />
+          ) : null}
+          <WorkbenchApplicationLayout
+            returnTo={preserveWorkbenchPresentation(
+              conversationReturn,
+              currentSearch,
+            )}
+          >
+            <WorkspaceRouteOutlet />
+          </WorkbenchApplicationLayout>
+        </div>
+        {!framed && (
+          <Suspense fallback={null}>
+            <CommandPalette />
+          </Suspense>
+        )}
+      </SidebarProvider>
+    );
+  }
   return (
     <Fragment>
+      {NotificationHost ? <NotificationHost /> : null}
       {embeddedWorkspace ? (
         <SidebarProvider
           data-persona-theme={personaThemeId}
-          className="persona-shell workspace-shell h-screen overflow-hidden bg-background"
+          className={cn(
+            "persona-shell workspace-shell overflow-hidden bg-background",
+            constrained ? "h-full min-h-0" : "h-screen",
+          )}
           defaultOpen={false}
           style={
-            titleBarHeight > 0 && embeddedApp
+            titleBarHeight > 0 && embeddedApp && !constrained
               ? ({
                   paddingTop: contentTopInset,
                   "--window-content-top-inset": contentTopInset,
@@ -181,7 +261,7 @@ export default function WorkspaceLayout() {
               : undefined
           }
         >
-          <div className="min-w-0 flex-1 overflow-hidden">
+          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
             <WorkspaceRouteOutlet />
           </div>
         </SidebarProvider>
@@ -192,8 +272,12 @@ export default function WorkspaceLayout() {
           <AttentionNotifierHost />
           <SidebarProvider
             data-persona-theme={personaThemeId}
-            className={`persona-shell workspace-shell ${framed ? "h-full min-h-0" : "h-screen"} overflow-hidden`}
+            className={cn(
+              "persona-shell workspace-shell overflow-hidden",
+              constrained ? "h-full min-h-0" : "h-screen",
+            )}
             defaultOpen
+            containMobileSheet={embeddedInWindow}
             open={
               framed && !conversationNavigation ? false : desktopSidebar?.open
             }
@@ -203,19 +287,28 @@ export default function WorkspaceLayout() {
                 : desktopSidebar?.setOpen
             }
             style={
-              titleBarHeight > 0 && !framed
-                ? ({
-                    paddingTop: contentTopInset,
-                    "--window-content-top-inset": contentTopInset,
-                    "--window-controls-safe-inset": controlsSafeInset,
-                    "--window-titlebar-reserve": titleBarReserve,
-                  } as React.CSSProperties)
-                : undefined
+              embeddedInWindow
+                ? ({ "--sidebar-width-icon": "64px" } as React.CSSProperties)
+                : titleBarHeight > 0 && !framed
+                  ? ({
+                      paddingTop: contentTopInset,
+                      "--window-content-top-inset": contentTopInset,
+                      "--window-controls-safe-inset": controlsSafeInset,
+                      "--window-titlebar-reserve": titleBarReserve,
+                    } as React.CSSProperties)
+                  : undefined
             }
           >
             {conversationNavigation && <DesktopSidebarBridge />}
             <WorkspaceSidebar />
-            <SidebarInset className="relative z-[1] flex min-w-0 flex-col overflow-hidden">
+            <SidebarInset className="relative z-[1] flex min-h-0 min-w-0 flex-col overflow-hidden">
+              {!framed && WorkbenchStatusBar ? (
+                <WorkbenchStatusBar
+                  embeddedInWindow={embeddedInWindow}
+                  activeAgentId={activeAgentId}
+                  currentSearch={currentSearch}
+                />
+              ) : null}
               <StubResponseBannerHost />
               <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
                 <WorkspaceRouteOutlet />

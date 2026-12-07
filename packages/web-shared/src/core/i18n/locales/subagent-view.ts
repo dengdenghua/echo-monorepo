@@ -8,8 +8,11 @@ export interface SubagentViewCopy {
   backToOverview: string;
   shareToGroup: string;
   shareToGroupHint: string;
+  quoteToInput: string;
+  quoteToInputHint: string;
   shareUnavailable: string;
   sharedToComposer: string;
+  quotedToComposer: string;
   /** The draft placed in the group composer when a reply is shared. */
   sharedReply: (name: string, reply: string) => string;
   processing: string;
@@ -30,8 +33,11 @@ const zhCN: SubagentViewCopy = {
   backToOverview: "返回总览",
   shareToGroup: "分享到群聊",
   shareToGroupHint: "放入群聊输入框，确认后发送",
+  quoteToInput: "引用到输入框",
+  quoteToInputHint: "放入对话输入框，确认后发送",
   shareUnavailable: "有回复后可以分享",
   sharedToComposer: "已放入群聊输入框，确认后发送",
+  quotedToComposer: "已放入对话输入框，确认后发送",
   sharedReply: (name, reply) => `${name} 的回复：\n\n${reply}`,
   processing: "正在处理，稍后会在这里显示进展…",
   task: "任务说明",
@@ -51,8 +57,11 @@ const enUS: SubagentViewCopy = {
   backToOverview: "Back to overview",
   shareToGroup: "Share to group",
   shareToGroupHint: "Add to the group message box; you confirm before sending",
+  quoteToInput: "Quote to input",
+  quoteToInputHint: "Add to the message box; you confirm before sending",
   shareUnavailable: "You can share once there is a reply",
   sharedToComposer: "Added to the group message box. Review it, then send.",
+  quotedToComposer: "Added to the message box. Review it, then send.",
   sharedReply: (name, reply) => `${name}'s reply:\n\n${reply}`,
   processing: "Working on it. Progress will appear here…",
   task: "Task brief",
@@ -72,9 +81,12 @@ const jaJP: SubagentViewCopy = {
   backToOverview: "概要に戻る",
   shareToGroup: "グループに共有",
   shareToGroupHint: "グループの入力欄に追加し、確認してから送信します",
+  quoteToInput: "入力欄に引用",
+  quoteToInputHint: "入力欄に追加し、確認してから送信します",
   shareUnavailable: "返信があると共有できます",
   sharedToComposer:
     "グループの入力欄に追加しました。確認してから送信してください",
+  quotedToComposer: "入力欄に追加しました。確認してから送信してください",
   sharedReply: (name, reply) => `${name} の返信：\n\n${reply}`,
   processing: "処理中です。進捗はここに表示されます…",
   task: "タスクの説明",
@@ -94,8 +106,11 @@ const koKR: SubagentViewCopy = {
   backToOverview: "개요로 돌아가기",
   shareToGroup: "그룹에 공유",
   shareToGroupHint: "그룹 입력란에 넣고 확인한 뒤 보냅니다",
+  quoteToInput: "입력란에 인용",
+  quoteToInputHint: "입력란에 넣고 확인한 뒤 보냅니다",
   shareUnavailable: "답변이 있으면 공유할 수 있습니다",
   sharedToComposer: "그룹 입력란에 넣었습니다. 확인한 뒤 보내세요",
+  quotedToComposer: "입력란에 넣었습니다. 확인한 뒤 보내세요",
   sharedReply: (name, reply) => `${name}의 답변:\n\n${reply}`,
   processing: "처리 중입니다. 진행 상황이 여기에 표시됩니다…",
   task: "작업 설명",

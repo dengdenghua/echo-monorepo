@@ -40,7 +40,7 @@ from __future__ import annotations
 import contextlib
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
 
@@ -95,6 +95,186 @@ class CompactionPolicy:
 class CompactionResult:
     summary_turn: Turn
     superseded_ids: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class CompactionThresholds:
+    context_window: int | None
+    trigger_tokens: int
+    keep_recent: int
+    keep_recent_min: int
+    trigger_at: int
+    keep_recent_token_budget: int
+
+
+_CHATGPT_ROUTE_RE = re.compile(r"^chatgpt[/:]")
+_O34_MODEL_RE = re.compile(r"\bo[34]\b")
+_O1_MODEL_RE = re.compile(r"\bo1\b")
+
+
+def heuristic_model_context_window(model: str | None) -> int | None:
+    """Infer context window purely from model identifier naming conventions."""
+    raw = (model or "").strip()
+    if not raw or raw.lower() == "auto":
+        return None
+    name = raw.lower()
+    if _CHATGPT_ROUTE_RE.match(name):
+        return 64_000
+    if any(
+        tok in name
+        for tok in ("gemini-1.5", "gemini-2", "gemini-3", "gpt-4.1", "gpt-6", "deepseek-v4")
+    ):
+        return 1_000_000
+    if "gpt-5" in name:
+        return 400_000
+    if any(tok in name for tok in ("glm-5", "glm-4.5", "glm-4.6")):
+        return 256_000
+    if "claude" in name or "anthropic" in name or _O34_MODEL_RE.search(name):
+        return 200_000
+    if (
+        any(tok in name for tok in ("gpt-4o", "kimi", "moonshot", "deepseek", "qwen"))
+        or _O1_MODEL_RE.search(name)
+    ):
+        return 128_000
+    return None
+
+
+def resolve_model_context_window(model: str | None) -> int | None:
+    """Resolve the advertised context window (in tokens) for ``model``.
+
+    Returns ``None`` for empty / ``auto`` or unrecognised identifiers. Checks
+    explicit operator / models.dev configuration first, then falls back to
+    current family heuristics so 64k, 128k, 200k, 256k, 400k, and 1M models
+    get appropriately scaled compaction thresholds.
+    """
+    raw = (model or "").strip()
+    if not raw or raw.lower() == "auto":
+        return None
+    try:
+        from runtime.platform.models.custom_model_flags import model_context_window
+
+        configured = model_context_window(raw)
+        if configured is not None and configured > 0:
+            return int(configured)
+    except Exception:  # noqa: BLE001 — never block on capability lookup
+        pass
+    return heuristic_model_context_window(raw)
+
+
+def compaction_thresholds_for_window(
+    context_window: int | None,
+    *,
+    trigger_tokens: int | None = None,
+) -> CompactionThresholds:
+    """Compute window-scaled turn and token thresholds for thread compaction."""
+    effective_window = (
+        context_window if (context_window is not None and context_window > 0) else 256_000
+    )
+    effective_trigger = (
+        trigger_tokens
+        if (trigger_tokens is not None and trigger_tokens > 0)
+        else int(effective_window * 0.9)
+    )
+    if effective_window <= 64_000:
+        keep_recent, keep_recent_min, trigger_at = 6, 3, 20
+    elif effective_window <= 160_000:
+        keep_recent, keep_recent_min, trigger_at = 8, 4, 30
+    elif effective_window <= 300_000:
+        keep_recent, keep_recent_min, trigger_at = 12, 6, 40
+    else:
+        keep_recent, keep_recent_min, trigger_at = 16, 8, 64
+    keep_recent_token_budget = max(8_000, int(effective_window * 0.25))
+    return CompactionThresholds(
+        context_window=context_window,
+        trigger_tokens=effective_trigger,
+        keep_recent=keep_recent,
+        keep_recent_min=keep_recent_min,
+        trigger_at=trigger_at,
+        keep_recent_token_budget=keep_recent_token_budget,
+    )
+
+
+def compaction_thresholds_for_model(model: str | None) -> CompactionThresholds:
+    """Resolve full compaction thresholds for ``model``."""
+    window = resolve_model_context_window(model)
+    trigger = compaction_trigger_tokens(model)
+    return compaction_thresholds_for_window(window, trigger_tokens=trigger)
+
+
+def policy_for_model(policy: CompactionPolicy, model: str | None) -> CompactionPolicy:
+    """Adapt ``policy`` to ``model``'s window, leaving unknown models untouched."""
+    window = resolve_model_context_window(model)
+    if window is None:
+        return policy
+    th = compaction_thresholds_for_model(model)
+    return replace(
+        policy,
+        trigger_at=th.trigger_at,
+        keep_recent=th.keep_recent,
+        trigger_tokens=th.trigger_tokens if policy.trigger_tokens is not None else None,
+    )
+
+
+def is_summary_turn(turn: Turn) -> bool:
+    """Return True if ``turn`` is a prior compaction summary artifact."""
+    tid = getattr(turn, "id", "") or ""
+    return (
+        tid.startswith("trn_summary_")
+        or tid.startswith("trn_compacted_")
+        or "_compacted_" in tid
+    )
+
+
+def resolve_dynamic_keep_recent(
+    turns: Sequence[Turn],
+    policy: CompactionPolicy,
+    *,
+    force: bool = False,
+    keep_recent_budget_tokens: int | None = None,
+    min_keep_override: int | None = None,
+) -> int:
+    """Compute effective ``keep_recent`` from token budget and short-thread pressure.
+
+    Preserves ``policy.keep_recent`` in normal threads unless the kept tail
+    exceeds ``keep_recent_budget_tokens`` (walking backward from the latest turn)
+    or ``policy.trigger_tokens``. When ``len(turns) <= policy.keep_recent`` and
+    either ``force`` is set or token volume reaches ``policy.trigger_tokens``,
+    shrinks the kept tail so older turns can be folded.
+    """
+    n = len(turns)
+    if n <= 1:
+        return policy.keep_recent
+    floor_cap = n // 2 if n >= 4 else n - 1
+    if min_keep_override is not None:
+        min_keep = max(1, min(min_keep_override, floor_cap))
+    else:
+        min_keep = 2 if n >= 4 else 1
+    over_budget = (
+        policy.trigger_tokens is not None
+        and estimate_turns_tokens(turns) >= policy.trigger_tokens
+    )
+    if n <= policy.keep_recent:
+        if not (force or over_budget):
+            return policy.keep_recent
+        return max(min_keep, n // 2) if n >= 4 else n - 1
+    keep = policy.keep_recent
+    if keep_recent_budget_tokens is not None and keep > min_keep:
+        acc = 0
+        fit = 0
+        for idx in range(n - 1, max(-1, n - keep - 1), -1):
+            turn_tokens = estimate_turns_tokens([turns[idx]])
+            if fit >= min_keep and acc + turn_tokens > keep_recent_budget_tokens:
+                break
+            acc += turn_tokens
+            fit += 1
+        keep = max(min_keep, min(keep, fit))
+    if policy.trigger_tokens is not None:
+        while (
+            keep > min_keep
+            and estimate_turns_tokens(turns[-keep:]) >= policy.trigger_tokens
+        ):
+            keep = max(min_keep, keep - 2)
+    return keep
 
 
 def should_compact(turns: Sequence[Turn], policy: CompactionPolicy) -> bool:
@@ -332,6 +512,25 @@ _STICKY_FACT_PATTERNS: tuple[tuple[str, str], ...] = (
 )
 _STICKY_QUESTION_RE = re.compile(r"[?？]\s*$|是否|应该|可以.*吗|能否")
 _STICKY_FACTS_MAX = 12
+_STICKY_BLOCK_RE = re.compile(r"<sticky-facts>\s*(.*?)\s*</sticky-facts>", re.DOTALL)
+_STICKY_TAG_RE = re.compile(r"^\[[^\]]+\]\s*(.+)$")
+
+
+def _extract_existing_sticky_facts(text: str) -> list[str]:
+    """Extract preserved bullet lines from an existing ``<sticky-facts>`` block."""
+    if not isinstance(text, str) or "<sticky-facts>" not in text:
+        return []
+    match = _STICKY_BLOCK_RE.search(text)
+    if not match:
+        return []
+    facts: list[str] = []
+    for raw_line in match.group(1).splitlines():
+        line = raw_line.strip()
+        if line.startswith("- "):
+            line = line[2:].strip()
+        if line:
+            facts.append(line)
+    return facts
 
 
 def extract_sticky_facts(turns: Sequence[Turn] | Sequence[Mapping[str, Any]]) -> list[str]:
@@ -340,7 +539,9 @@ def extract_sticky_facts(turns: Sequence[Turn] | Sequence[Mapping[str, Any]]) ->
     Accepts either a sequence of ``Turn`` objects (compaction's normal
     input) OR a sequence of dict-shaped messages (testing convenience):
     ``[{"role": "user", "content": "..."}, ...]``. Other types are
-    ignored gracefully.
+    ignored gracefully. Prior summary turns (via :func:`is_summary_turn`)
+    carry forward existing ``<sticky-facts>`` blocks while ordinary assistant
+    turns remain ignored.
 
     Returns at most ``_STICKY_FACTS_MAX`` deduplicated short strings.
     Best-effort — never raises, returns ``[]`` on any internal error.
@@ -348,25 +549,30 @@ def extract_sticky_facts(turns: Sequence[Turn] | Sequence[Mapping[str, Any]]) ->
     out: list[str] = []
     seen: set[str] = set()
 
+    def _add_fact(formatted: str) -> None:
+        if len(out) >= _STICKY_FACTS_MAX:
+            return
+        match = _STICKY_TAG_RE.match(formatted)
+        key = (match.group(1) if match else formatted).strip().lower()
+        if not key or key in seen:
+            return
+        seen.add(key)
+        out.append(formatted)
+
     def _consider(text: str) -> None:
         if not isinstance(text, str):
             return
-        msg = text.strip()
-        if len(msg) < 8:
-            return
-        if _STICKY_QUESTION_RE.search(msg):
-            return
-        for label, pat in _STICKY_FACT_PATTERNS:
-            if re.search(pat, msg, re.IGNORECASE):
-                # Trim to one sentence-ish — pick the first 80 chars
-                # of the line containing the trigger, so we don't
-                # carry across multi-sentence diatribes.
-                excerpt = msg.split("\n", 1)[0][:120]
-                key = excerpt.lower()
-                if key in seen:
-                    return
-                seen.add(key)
-                out.append(f"[{label}] {excerpt}")
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if len(line) < 8:
+                continue
+            if _STICKY_QUESTION_RE.search(line):
+                continue
+            for label, pat in _STICKY_FACT_PATTERNS:
+                if re.search(pat, line, re.IGNORECASE):
+                    _add_fact(f"[{label}] {line[:120]}")
+                    break
+            if len(out) >= _STICKY_FACTS_MAX:
                 return
 
     try:
@@ -384,11 +590,15 @@ def extract_sticky_facts(turns: Sequence[Turn] | Sequence[Mapping[str, Any]]) ->
                 items = getattr(entry, "items", None)
                 if not items:
                     continue
+                summary_turn = is_summary_turn(entry)
                 for it in items:
                     if isinstance(it, UserMessageItem):
                         _consider(it.text or "")
-                        if len(out) >= _STICKY_FACTS_MAX:
-                            break
+                    elif summary_turn and isinstance(it, AgentMessageItem):
+                        for preserved in _extract_existing_sticky_facts(it.text or ""):
+                            _add_fact(preserved)
+                    if len(out) >= _STICKY_FACTS_MAX:
+                        break
             except Exception:  # noqa: BLE001 — best-effort
                 continue
             if len(out) >= _STICKY_FACTS_MAX:
@@ -405,24 +615,31 @@ def _default_summariser(turns: Sequence[Turn]) -> str:
     Format::
 
         [turn 1/3 · completed] user: build the login page
-          assistant: added ... 2 file changes, 1 command
+          assistant: added ... · 2 file change(s) [a.py, b.py] · 1 command(s) [pytest]
         [turn 2/3 · completed] ...
 
-    No LLM. Purely a structural overview so the next turn still knows
-    what happened earlier. Users who need semantic compression supply a
-    ``custom_summariser`` that runs an LLM.
+    No LLM. Purely a structural overview preserving file paths, key
+    commands, and participant attribution without hauling full command
+    output into the next turn.
     """
     lines: list[str] = []
     for idx, turn in enumerate(turns, start=1):
         header = f"[turn {idx}/{len(turns)} · {turn.status.value}]"
-        user_line = _first_user_text(turn)
-        if user_line:
-            header = f"{header} user: {_clip(user_line, 160)}"
+        user_item = _first_user_item(turn)
+        if user_item is not None:
+            speaker = (getattr(user_item, "sender_display_name", None) or "").strip()
+            label = f"user({speaker})" if speaker else "user"
+            header = f"{header} {label}: {_clip(user_item.text, 160)}"
         lines.append(header)
         agent_line = _first_agent_text(turn)
+        commands = [
+            it.command for it in turn.items if isinstance(it, CommandExecutionItem) and it.command
+        ]
         command_count = sum(1 for it in turn.items if isinstance(it, CommandExecutionItem))
         mcp_count = sum(1 for it in turn.items if isinstance(it, McpToolCallItem))
-        file_count = sum(1 for it in turn.items if isinstance(it, FileChangeItem))
+        file_items = [it for it in turn.items if isinstance(it, FileChangeItem)]
+        file_count = len(file_items)
+        file_paths = _collect_file_paths(file_items)
         plan_count = sum(1 for it in turn.items if isinstance(it, PlanItem))
         todo_count = sum(1 for it in turn.items if isinstance(it, TodoListItem))
         error_line = _first_error_text(turn)
@@ -432,11 +649,18 @@ def _default_summariser(turns: Sequence[Turn]) -> str:
         if error_line:
             summary_bits.append(f"error: {_clip(error_line, 160)}")
         if command_count:
-            summary_bits.append(f"{command_count} command(s)")
+            cmd_note = f"{command_count} command(s)"
+            if commands:
+                cmd_note += " [" + ", ".join(_clip(c, 50) for c in commands[:2]) + "]"
+            summary_bits.append(cmd_note)
         if mcp_count:
             summary_bits.append(f"{mcp_count} MCP tool call(s)")
         if file_count:
-            summary_bits.append(f"{file_count} file change(s)")
+            file_note = f"{file_count} file change(s)"
+            if file_paths:
+                extra = f" +{len(file_paths) - 4}" if len(file_paths) > 4 else ""
+                file_note += " [" + ", ".join(file_paths[:4]) + extra + "]"
+            summary_bits.append(file_note)
         if plan_count:
             summary_bits.append(f"{plan_count} plan item(s)")
         if todo_count:
@@ -444,6 +668,25 @@ def _default_summariser(turns: Sequence[Turn]) -> str:
         if summary_bits:
             lines.append("  assistant: " + " · ".join(summary_bits))
     return "\n".join(lines)
+
+
+def _first_user_item(turn: Turn) -> UserMessageItem | None:
+    for it in turn.items:
+        if isinstance(it, UserMessageItem):
+            return it
+    return None
+
+
+def _collect_file_paths(file_items: Sequence[FileChangeItem]) -> list[str]:
+    paths: list[str] = []
+    seen: set[str] = set()
+    for item in file_items:
+        for ch in getattr(item, "changes", None) or ():
+            path = getattr(ch, "path", None)
+            if path and path not in seen:
+                seen.add(path)
+                paths.append(str(path))
+    return paths
 
 
 def _first_user_text(turn: Turn) -> str | None:
@@ -487,8 +730,19 @@ def _latest_completed_at(turns: Sequence[Turn]) -> datetime | None:
 __all__ = [
     "CompactionPolicy",
     "CompactionResult",
+    "CompactionThresholds",
     "Summariser",
     "compact",
+    "compaction_thresholds_for_model",
+    "compaction_thresholds_for_window",
+    "compaction_trigger_tokens",
+    "estimate_turns_tokens",
+    "extract_sticky_facts",
+    "heuristic_model_context_window",
+    "is_summary_turn",
+    "policy_for_model",
+    "resolve_dynamic_keep_recent",
+    "resolve_model_context_window",
     "should_compact",
 ]
 

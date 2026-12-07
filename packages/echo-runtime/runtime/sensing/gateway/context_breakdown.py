@@ -26,7 +26,9 @@ _KEYS = (
 def estimate_tokens(text: str) -> int:
     if not text:
         return 0
-    return max(1, len(text) // 4)
+    cn = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    en = len(text) - cn
+    return max(1, int(cn / 1.5 + en / 4))
 
 
 def _text_of(value: Any) -> str:
@@ -110,7 +112,40 @@ def breakdown_messages(messages: list[Any] | None) -> dict[str, Any]:
     }
 
 
-def breakdown_for_thread(thread_id: str, messages: list[Any] | None) -> dict[str, Any]:
+def _normalize_model_id(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() == "auto":
+        return None
+    return cleaned
+
+
+def _extract_thread_model(thread: dict[str, Any]) -> str | None:
+    metadata = thread.get("metadata") if isinstance(thread.get("metadata"), dict) else {}
+    values = thread.get("values") if isinstance(thread.get("values"), dict) else {}
+    exec_model = (
+        values.get("execution_model") if isinstance(values.get("execution_model"), dict) else {}
+    )
+    for candidate in (
+        exec_model.get("model"),
+        values.get("model"),
+        values.get("model_name"),
+        metadata.get("model"),
+        metadata.get("model_name"),
+    ):
+        normalized = _normalize_model_id(candidate)
+        if normalized is not None:
+            return normalized
+    return None
+
+
+def breakdown_for_thread(
+    thread_id: str,
+    messages: list[Any] | None,
+    *,
+    model: str | None = None,
+) -> dict[str, Any]:
     """Segments for one thread, preferring the last measured request.
 
     A measured request is used wholesale rather than blended with the
@@ -118,9 +153,30 @@ def breakdown_for_thread(thread_id: str, messages: list[Any] | None) -> dict[str
     worse than either. ``source`` tells the caller which one it got, so the
     ring can say so instead of presenting a guess as a reading.
     """
+    from runtime.memory.threads.compaction import (
+        compaction_thresholds_for_model,
+        compaction_thresholds_for_window,
+        resolve_model_context_window,
+    )
+
     from .context_snapshot import MEASURED_KEYS, get_request_context
 
     snapshot = get_request_context(thread_id)
+    active_model = _normalize_model_id(snapshot.get("model") if snapshot else None) or _normalize_model_id(model)
+    snapshot_window = snapshot.get("context_window") if snapshot else None
+    if isinstance(snapshot_window, int) and snapshot_window > 0:
+        window: int | None = snapshot_window
+        thresholds = compaction_thresholds_for_window(snapshot_window)
+    else:
+        window = resolve_model_context_window(active_model)
+        thresholds = compaction_thresholds_for_model(active_model) if window is not None else None
+    policy_meta = {
+        "model": active_model,
+        "context_window": window,
+        "auto_compact_tokens": thresholds.trigger_tokens if thresholds is not None else None,
+        "keep_recent_turns": thresholds.keep_recent if thresholds is not None else None,
+        "trigger_turns": thresholds.trigger_at if thresholds is not None else None,
+    }
     if snapshot is not None:
         tokens = snapshot["tokens"]
         return {
@@ -133,6 +189,7 @@ def breakdown_for_thread(thread_id: str, messages: list[Any] | None) -> dict[str
             "total_tokens": sum(int(tokens.get(key, 0)) for key in MEASURED_KEYS),
             "source": "request",
             "measured_at": snapshot["measured_at"],
+            **policy_meta,
         }
 
     estimate = breakdown_messages(messages)
@@ -144,6 +201,7 @@ def breakdown_for_thread(thread_id: str, messages: list[Any] | None) -> dict[str
         "total_tokens": estimate["total_tokens"],
         "source": "estimate",
         "measured_at": None,
+        **policy_meta,
     }
 
 
@@ -167,4 +225,9 @@ def handle_thread_context_breakdown(
         raise HTTPException(404, f"thread not found: {thread_id}")
     values = thread.get("values") if isinstance(thread.get("values"), dict) else {}
     messages = values.get("messages") if isinstance(values, dict) else None
-    return breakdown_for_thread(thread_id, messages if isinstance(messages, list) else [])
+    model = _extract_thread_model(thread)
+    return breakdown_for_thread(
+        thread_id,
+        messages if isinstance(messages, list) else [],
+        model=model,
+    )

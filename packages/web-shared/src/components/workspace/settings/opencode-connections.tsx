@@ -107,6 +107,7 @@ export function OpenCodeConnections({
               queryKey: ["opencode-connections"],
             });
             void client.invalidateQueries({ queryKey: ["models"] });
+            void client.invalidateQueries({ queryKey: ["engines"] });
             onConnected();
           }}
         />

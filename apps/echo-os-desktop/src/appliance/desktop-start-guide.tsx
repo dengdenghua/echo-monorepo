@@ -5,6 +5,8 @@ type Phase = "new" | "started" | "done" | "review";
 export const OPEN_DESKTOP_START_GUIDE_EVENT = "echo:open-desktop-start-guide";
 export const STARTER_TASK_PROMPT =
   "请为我写一份简洁的每周工作计划模板，包含目标、任务、时间安排和复盘。先在对话中展示结果，不修改本地文件。";
+export const CORE_LOOP_STARTER_PROMPT =
+  "请帮我体验 ECHO OS 核心闭环：检查中转站与最近收到的文件，总结要点并给出一份整理归档进 NAS 的安全执行方案（先展示方案并等待我确认）。";
 
 /** Optional guidance; opening a template never sends it on the user's behalf. */
 export function DesktopStartGuide({
@@ -244,6 +246,17 @@ function Guide(props: Parameters<typeof DesktopStartGuide>[0]) {
                 }}
               >
                 4. 在 Agent 工作台准备示例任务
+              </button>
+              <button
+                type="button"
+                data-testid="start-guide-core-loop-btn"
+                className="rounded-lg border border-core/35 bg-core/10 px-3 py-2 font-medium text-core transition-colors hover:bg-core/15"
+                onClick={() => {
+                  changePhase("started");
+                  props.onStart(CORE_LOOP_STARTER_PROMPT);
+                }}
+              >
+                体验 30 秒核心闭环（中转站 → AI 整理 → NAS 归档）
               </button>
             </>
           )}

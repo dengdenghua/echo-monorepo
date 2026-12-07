@@ -38,7 +38,7 @@ LONGPOLL_TIMEOUT_MS = 35_000  # Implementation note.
 QR_POLL_INTERVAL_S = 2.0
 QR_POLL_TIMEOUT_S = 300.0  # Implementation note.
 BACKOFF_MIN_S = 1.0
-BACKOFF_MAX_S = 30.0
+BACKOFF_MAX_S = 300.0
 
 ITEM_TYPE_TEXT = 1
 MESSAGE_TYPE_TEXT = 2
@@ -269,6 +269,7 @@ class WeixinBotChannel(Channel):
 
     def _poll_loop(self) -> None:
         backoff = BACKOFF_MIN_S
+        consecutive_failures = 0
         while not self._stop_event.is_set():
             try:
                 resp = self._request(
@@ -281,16 +282,27 @@ class WeixinBotChannel(Channel):
                     request_timeout=self._longpoll_timeout_s,
                 )
             except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "weixin getupdates failed: %s · backoff %.1fs",
-                    type(e).__name__,
-                    backoff,
-                )
+                consecutive_failures += 1
+                if consecutive_failures <= 3 or consecutive_failures % 10 == 0:
+                    logger.warning(
+                        "weixin getupdates failed (attempt %d): %s · backoff %.1fs",
+                        consecutive_failures,
+                        type(e).__name__,
+                        backoff,
+                    )
+                else:
+                    logger.debug(
+                        "weixin getupdates suppressed repeat failure (attempt %d): %s · backoff %.1fs",
+                        consecutive_failures,
+                        type(e).__name__,
+                        backoff,
+                    )
                 if self._stop_event.wait(backoff):
                     return
                 backoff = min(backoff * 2, BACKOFF_MAX_S)
                 continue
             backoff = BACKOFF_MIN_S
+            consecutive_failures = 0
 
             if resp.get("ret", 0) != 0:
                 logger.warning(

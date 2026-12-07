@@ -4,6 +4,7 @@ This is visual feedback only. It cannot authorize or execute input. The shell
 supplies a per-launch file and session; no keys, typed text or window titles
 are written. A heartbeat expires if the worker crashes or is interrupted.
 """
+
 from __future__ import annotations
 
 import functools
@@ -31,8 +32,12 @@ def _discovered_feedback():
     directory = Path.home().resolve() / ".cache" / "echo-os" / "automation-feedback"
     try:
         info = directory.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or directory.resolve() != directory
-                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or directory.resolve() != directory
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
             return None
         owners = list(itertools.islice(directory.glob("owner-*.json"), 65))
         if len(owners) > 64:
@@ -45,19 +50,27 @@ def _discovered_feedback():
                 fd = os.open(owner, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                 with os.fdopen(fd, "r", encoding="utf-8") as stream:
                     info = os.fstat(stream.fileno())
-                    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                            or info.st_mode & 0o077 or info.st_size > 512):
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_uid != os.getuid()
+                        or info.st_mode & 0o077
+                        or info.st_size > 512
+                    ):
                         continue
                     value = json.loads(stream.read(513))
                 if not isinstance(value, dict):
                     continue
                 session = value.get("session")
                 at = value.get("at")
-                if (not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{32}", session)
-                        or owner.name != f"owner-{session}.json"
-                        or type(at) not in (int, float) or not (-1000 <= now - at <= 3500)
-                        or not isinstance(value.get("display"), str)
-                        or (display and value["display"] != display)):
+                if (
+                    not isinstance(session, str)
+                    or not re.fullmatch(r"[a-f0-9]{32}", session)
+                    or owner.name != f"owner-{session}.json"
+                    or type(at) not in (int, float)
+                    or not (-1000 <= now - at <= 3500)
+                    or not isinstance(value.get("display"), str)
+                    or (display and value["display"] != display)
+                ):
                     continue
                 candidates.append((directory / f"automation-feedback-{session}.json", session))
             except (OSError, ValueError, UnicodeError):
@@ -76,20 +89,26 @@ def _feedback_endpoint():
 
 
 def _publish(path, session, action_id, kind, phase, point):
-    payload = {"session": session, "id": action_id, "kind": kind, "phase": phase,
-               "at": int(time.time() * 1000), **point}
+    payload = {
+        "session": session,
+        "id": action_id,
+        "kind": kind,
+        "phase": phase,
+        "at": int(time.time() * 1000),
+        **point,
+    }
     temporary = path.with_name(path.name + "." + action_id + ".tmp")
     try:
         with temporary.open("w", encoding="utf-8") as stream:
             json.dump(payload, stream, separators=(",", ":"))
         os.replace(temporary, path)
-    except OSError:
+    except OSError:  # best-effort ephemeral feedback write
         pass  # Decoration must never change the result of the real action.
     finally:
-        try:
+        import contextlib
+
+        with contextlib.suppress(OSError):
             temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def desktop_feedback(kind):
@@ -110,9 +129,11 @@ def desktop_feedback(kind):
                     point[key] = value
             action_id = uuid.uuid4().hex
             stop = threading.Event()
+
             def heartbeat():
                 while not stop.wait(0.4):
                     _publish(path, session, action_id, kind, "active", point)
+
             _publish(path, session, action_id, kind, "active", point)
             worker = threading.Thread(target=heartbeat, daemon=True, name="echo-input-feedback")
             try:
@@ -129,5 +150,7 @@ def desktop_feedback(kind):
                 if worker is not None:
                     worker.join(timeout=0.6)
                 _publish(path, session, action_id, kind, phase, point)
+
         return wrapped
+
     return decorate

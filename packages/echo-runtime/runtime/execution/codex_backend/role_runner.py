@@ -404,6 +404,49 @@ def _server_model_override(
     return override.model, override.reasoning_effort
 
 
+def _require_trusted_production_session(parent: Session | None, parent_meta: dict[str, Any]) -> str:
+    mode = deployment_mode()
+    if mode not in _PRODUCTION_MODES:
+        return mode
+    trusted_principal = str(parent.actor or "").strip() if parent is not None else ""
+    trusted_tenant = str(parent_meta.get("tenant_id") or "").strip()
+    if not trusted_principal or not trusted_tenant:
+        # Account/profile scope is an authorization coordinate. Ordinary context
+        # dictionaries can be supplied by HTTP/model callers, so production
+        # execution accepts identity only from a real Session created at the
+        # authenticated server boundary.
+        raise CodexSecurityError("production Codex execution requires a trusted principal session")
+    return mode
+
+
+def _resolve_codex_thread_and_turn_ids(
+    outer_thread_id: str | None,
+    outer_turn_id: str | None,
+    ctx: dict[str, Any],
+    parent: Session | None,
+    shared_request: Any,
+) -> tuple[str, str]:
+    thread_id = str(
+        outer_thread_id
+        or ctx.get("thread_id")
+        or ctx.get("caller_thread_id")
+        or (parent.thread_id if parent is not None else "")
+        or uuid4().hex
+    )
+    turn_id = str(
+        outer_turn_id
+        or ctx.get("turn_id")
+        or (parent.turn_id if parent is not None else "")
+        or uuid4().hex
+    )
+    if shared_request is not None and shared_request.task.parent_task_id is not None:
+        # Public child events may share the parent's workbench lane. Codex's
+        # private conversation must still have distinct child coordinates.
+        thread_id = shared_request.task.thread_id
+        turn_id = shared_request.task.task_id
+    return thread_id, turn_id
+
+
 def build_codex_role_request(
     stack: Any,
     agent: Any,
@@ -425,40 +468,14 @@ def build_codex_role_request(
     parent_meta = (
         parent.metadata if parent is not None and isinstance(parent.metadata, dict) else {}
     )
-    mode = deployment_mode()
-    if mode in _PRODUCTION_MODES:
-        trusted_principal = str(parent.actor or "").strip() if parent is not None else ""
-        trusted_tenant = str(parent_meta.get("tenant_id") or "").strip()
-        if not trusted_principal or not trusted_tenant:
-            # Account/profile scope is an authorization coordinate. Ordinary
-            # context dictionaries can be supplied by HTTP/model callers, so
-            # production execution accepts identity only from a real Session
-            # created at the authenticated server boundary.
-            raise CodexSecurityError(
-                "production Codex execution requires a trusted principal session"
-            )
+    mode = _require_trusted_production_session(parent, parent_meta)
     workspace = _workspace(ctx, parent)
     shared_request = current_execution_request()
     if shared_request is not None and not shared_request.task.permissions.allows_read(workspace):
         raise CodexSecurityError("Codex workspace is outside the host task's readable scope")
-    thread_id = str(
-        outer_thread_id
-        or ctx.get("thread_id")
-        or ctx.get("caller_thread_id")
-        or (parent.thread_id if parent is not None else "")
-        or uuid4().hex
+    thread_id, turn_id = _resolve_codex_thread_and_turn_ids(
+        outer_thread_id, outer_turn_id, ctx, parent, shared_request
     )
-    turn_id = str(
-        outer_turn_id
-        or ctx.get("turn_id")
-        or (parent.turn_id if parent is not None else "")
-        or uuid4().hex
-    )
-    if shared_request is not None and shared_request.task.parent_task_id is not None:
-        # Public child events may share the parent's workbench lane. Codex's
-        # private conversation must still have distinct child coordinates.
-        thread_id = shared_request.task.thread_id
-        turn_id = shared_request.task.task_id
     principal = str(
         (parent.actor if parent is not None else "")
         or ctx.get("owner_actor_id")
@@ -569,10 +586,34 @@ def build_codex_role_request(
             "blocker. Honor current Echo tool denials; do not route around a denial "
             "or claim successful execution without a tool result.</echo-host-execution>"
         )
+    if broker is not None and not requested_app_id:
+        catalog_names = getattr(getattr(broker, "catalog", None), "names", ()) or ()
+        delegation_tools = [
+            name for name in ("call_agent_parallel", "call_agent") if name in catalog_names
+        ]
+        if delegation_tools:
+            parallel_hint = (
+                '`call_agent_parallel` (pass specs=[{"agent_id": "<virtual-role>", "prompt": "<task>"}, ...])'
+                if "call_agent_parallel" in delegation_tools
+                else ""
+            )
+            single_hint = "`call_agent`" if "call_agent" in delegation_tools else ""
+            joined_tools = " or ".join(part for part in (parallel_hint, single_hint) if part)
+            instructions += (
+                "\n<echo-subagents>When spawning subagents or splitting parallel research, review, "
+                f"or audit work, call the advertised Echo dynamic tools {joined_tools}. "
+                "In solo conversations, subagents must use concise task-aligned virtual role names "
+                "matching the conversation language (e.g. '依赖审计', '文档调研', 'deps-auditor', 'docs-analyst', or "
+                "explorer/researcher/reviewer/debugger), never registered team personas "
+                "(eve, kane, zero, luna, raven, shion, noah, leon).</echo-subagents>"
+            )
     from runtime.platform.models.custom_model_flags import model_context_window
+
     # Only the trusted provider registry may override a proxy model's window.
     # Account models keep the upstream Codex capability metadata.
-    context_window = model_context_window(profile.effective_model or "") if profile.proxy_required else None
+    context_window = (
+        model_context_window(profile.effective_model or "") if profile.proxy_required else None
+    )
     request = CodexExecutionRequest(
         outer_thread_id=thread_id,
         outer_turn_id=turn_id,
@@ -797,16 +838,30 @@ async def run_agent_role(
     deadline = time.monotonic() + execution_timeout_s
     status = "failed"
     success = False
+    trusted = _trusted_parent(ctx)
+    if event_callback is not None:
+        event_callback({"type": "stage", "stage": "preparing", "label": "准备 Codex 执行环境…"})
     async with codex_execution_lifecycle(
         stack,
         request,
-        trusted_session=_trusted_parent(ctx),
+        trusted_session=trusted,
         approval_provider=provider,
         is_interrupted=interrupted,
         timeout_s=execution_timeout_s,
     ) as prepared:
         session = prepared.session
         await session.start()
+        if event_callback is not None:
+            event_callback(
+                {"type": "stage", "stage": "thinking", "label": "已连接模型，正在思考分析…"}
+            )
+        tool_inputs: dict[str, dict[str, Any]] = {}
+        tool_started_at: dict[str, float] = {}
+        tool_iteration = 0
+        is_subagent_child = bool(
+            (trusted is not None and isinstance(trusted.metadata, dict) and trusted.metadata.get("subagent_agent_id"))
+            or ctx.get("requested_agent_id")
+        )
         while time.monotonic() < deadline:
             if interrupted():
                 await session.interrupt(timeout_s=5.0)
@@ -822,6 +877,37 @@ async def run_agent_role(
                 events.append(event)
                 if event_callback is not None:
                     event_callback(event)
+                if is_subagent_child and event.get("type") in {"tool_start", "tool_end"}:
+                    from types import SimpleNamespace
+                    from runtime.execution.suckers._ephemeral_events import _emit_sub_tool_event
+
+                    call_id = str(event.get("tool_call_id") or "")
+                    tool_name = str(event.get("tool_name") or "tool")
+                    starting = event["type"] == "tool_start"
+                    if starting:
+                        tool_iteration += 1
+                        tool_started_at[call_id] = time.monotonic()
+                        tool_inputs[call_id] = event.get("input_preview") or {}
+                        duration_ms = None
+                    else:
+                        started_t = tool_started_at.pop(call_id, None)
+                        duration_ms = (
+                            max(0, int((time.monotonic() - started_t) * 1000))
+                            if started_t is not None
+                            else None
+                        )
+                    args_snapshot = tool_inputs.get(call_id, {})
+                    _emit_sub_tool_event(
+                        "sub_tool_start" if starting else "sub_tool_end",
+                        role_id=str(getattr(agent, "agent_id", "") or "agent"),
+                        tool_call=SimpleNamespace(id=call_id, name=tool_name, input=args_snapshot),
+                        iteration=tool_iteration,
+                        output=event.get("output_preview"),
+                        is_error=not bool(event.get("success", True)),
+                        duration_ms=duration_ms,
+                    )
+                    if not starting:
+                        tool_inputs.pop(call_id, None)
                 if event.get("type") == "text_delta":
                     text_parts.append(str(event.get("delta") or ""))
                 elif event.get("type") == "react_completed":

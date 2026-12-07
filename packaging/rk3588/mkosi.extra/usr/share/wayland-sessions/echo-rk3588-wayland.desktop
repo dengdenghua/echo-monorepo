@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Echo OS Desktop (RK3588 Wayland)
+Comment=Echo OS AI-Native Desktop Session for Rockchip RK3588
+Exec=/usr/lib/echo-os/echo-rk3588-session.sh wayland
+Type=Application
+DesktopNames=KDE;ECHO

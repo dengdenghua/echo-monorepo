@@ -168,6 +168,11 @@ def _canonical_effect_class(skill: Any, *, handler_executed: bool) -> EffectClas
         _list_cwd,
         _read_file,
     )
+    from runtime.execution.suckers.computer_uia_skills import (
+        _computer_uia_find,
+        _computer_uia_status,
+        _computer_uia_tree,
+    )
     from runtime.execution.suckers.fs_search_skills import (
         _glob_files,
         _grep_text,
@@ -175,11 +180,6 @@ def _canonical_effect_class(skill: Any, *, handler_executed: bool) -> EffectClas
         _tree,
     )
     from runtime.execution.suckers.write_skills import _edit_file
-    from runtime.execution.suckers.computer_uia_skills import (
-        _computer_uia_find,
-        _computer_uia_status,
-        _computer_uia_tree,
-    )
 
     read_only_handlers = {
         "list_cwd": _list_cwd,

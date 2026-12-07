@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { useI18n } from "@/core/i18n/hooks";
 import { isEchoAgentId, PersonaGlyph } from "@/components/brand/persona-glyph";
+import { EchoPetAvatar } from "@/components/companion/echo-pet-avatar";
 import { cn } from "@/lib/utils";
 import { installAgent, uninstallAgent } from "@/core/agents/agent-world-api";
 import type { AgentWorldAgent, AgentWorldCategory } from "@/core/agents/types";
@@ -134,7 +135,9 @@ export function AgentWorldCard({
         <CardHeader className="flex flex-1 flex-col px-4 pb-3 pt-4">
           <div className="flex items-start gap-3">
             <div className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border-default bg-background text-lg">
-              {agent.avatar_url && !isEchoAgentId(agent.id) ? (
+              {isEchoAgentId(agent.id) ? (
+                <EchoPetAvatar size="fill" alt={agent.display_name} />
+              ) : agent.avatar_url ? (
                 <AuthenticatedImage
                   src={withAgentAvatarVersion(agent.avatar_url)}
                   alt={agent.display_name}

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from runtime.safety.sandboxing.sandbox import BackendChoice, DirectBackend
 
 from .types import JsonValue, Notification, ProtocolError, RemoteError
 
@@ -108,3 +112,55 @@ def _notification_matches(
         if isinstance(raw_turn, Mapping):
             event_turn_id = raw_turn.get("id")
     return event_thread_id == thread_id and event_turn_id == turn_id
+
+
+def _launch_is_wrapped(process_backend: BackendChoice | None) -> bool:
+    """Whether the App Server runs inside a launch the turn's policy shaped.
+
+    ``DirectBackend`` (Windows and other hosts without a hard backend) hands
+    the command back unchanged and enforces nothing, so its launch is the
+    same as an unwrapped one and may stay warm.
+    """
+    return process_backend is not None and not isinstance(process_backend.backend, DirectBackend)
+
+
+def _principal_scoped_tenant(tenant_id: str, principal_id: str) -> str:
+    """Prevent two principals in one tenant from sharing a Codex home."""
+    return f"tenant:{len(tenant_id)}:{tenant_id}\x1fprincipal:{len(principal_id)}:{principal_id}"
+
+
+def _validate_codex_request_basics(req: Any) -> None:
+    if type(req.tool_free) is not bool:
+        raise ValueError("tool_free must be a boolean")
+    if type(req.host_tools_only) is not bool:
+        raise ValueError("host_tools_only must be a boolean")
+    if req.tool_free and (
+        req.dynamic_tools
+        or req.dynamic_tool_handler is not None
+        or req.selected_app_ids
+        or req.app_mentions
+    ):
+        raise ValueError("tool-free Codex requests cannot expose tools or apps")
+    for field_name in ("outer_thread_id", "outer_turn_id", "realm_id", "tenant_id", "principal_id"):
+        value = getattr(req, field_name)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field_name} must be a non-empty string")
+    if not isinstance(req.prompt, str) or not req.prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    if req.fresh_thread_prompt is not None and (
+        not isinstance(req.fresh_thread_prompt, str) or not req.fresh_thread_prompt.strip()
+    ):
+        raise ValueError("fresh_thread_prompt must be a non-empty string when supplied")
+    if not isinstance(req.command, tuple) or not req.command:
+        raise ValueError("command must be an explicit non-empty tuple")
+    if any(not isinstance(part, str) or not part or "\x00" in part for part in req.command):
+        raise ValueError("command entries must be non-empty, NUL-free strings")
+    workspace = Path(req.workspace).expanduser()
+    if not workspace.is_absolute():
+        raise ValueError("workspace must be absolute")
+    object.__setattr__(req, "workspace", workspace)
+    if req.source_codex_home is not None:
+        source_home = Path(req.source_codex_home).expanduser()
+        if not source_home.is_absolute():
+            raise ValueError("source_codex_home must be absolute")
+        object.__setattr__(req, "source_codex_home", source_home)

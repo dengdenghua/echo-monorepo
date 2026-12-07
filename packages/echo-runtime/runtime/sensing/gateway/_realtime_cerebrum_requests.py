@@ -8,6 +8,7 @@ handler. The owning class keeps a thin ``handle_request`` wrapper so the
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from runtime.memory.threads.event_log import EventLog
@@ -37,6 +38,33 @@ def _subscribe_live_thread(emitter: EventEmitter, thread_id: str) -> None:
     watch_thread = getattr(emitter, "watch_thread", None)
     if callable(watch_thread):
         watch_thread(thread_id)
+
+
+def _is_known_thread(
+    runtime: CerebrumRuntime,
+    thread_id: str,
+    preflight_snapshot: Any,
+) -> bool:
+    """Return True when *thread_id* exists (persisted log, store, room, or active turn)."""
+    if preflight_snapshot.cursor > 0:
+        return True
+    store = getattr(runtime, "_thread_store", None)
+    if store is not None:
+        with contextlib.suppress(Exception):
+            if store.get(thread_id) is not None:
+                return True
+    collab = getattr(runtime, "_collaboration_store", None)
+    room_for_session = getattr(collab, "room_for_session", None)
+    if callable(room_for_session):
+        with contextlib.suppress(Exception):
+            if room_for_session(thread_id) is not None:
+                return True
+    active_turns = getattr(runtime, "_active_turns", None)
+    if isinstance(active_turns, dict):
+        for candidate, _ in active_turns.values():
+            if getattr(candidate, "thread_id", None) == thread_id:
+                return True
+    return False
 
 
 async def _handle_request(
@@ -146,11 +174,10 @@ async def _handle_request(
         summary = log.summary(preflight_snapshot)
         if summary is not None and summary.archived:
             raise _RpcError(JsonRpcErrorCode.THREAD_NOT_FOUND, f"unknown thread {thread_id}")
-        if method == "thread/resume" and preflight_snapshot.cursor > 0:
+        if method == "thread/resume" and _is_known_thread(runtime, thread_id, preflight_snapshot):
             # Authorization and archive checks happen first. Subscribe before
-            # the immutable response prefix so a same-process append is either
-            # in this snapshot or delivered live after it (duplicates are
-            # reconciled by eventId on the client).
+            # the immutable response prefix so a same-process append (even on a
+            # fresh cursor==0 known thread) is either in this snapshot or delivered live.
             _subscribe_live_thread(emitter, thread_id)
         # Close stale turns before capturing one immutable file prefix.
         # Cursor and replay then come from the exact same snapshot, so a
@@ -237,7 +264,7 @@ async def _handle_request(
         summary = log.summary(preflight_snapshot)
         if summary is not None and summary.archived:
             raise _RpcError(JsonRpcErrorCode.THREAD_NOT_FOUND, f"unknown thread {thread_id}")
-        if preflight_snapshot.cursor > 0:
+        if _is_known_thread(runtime, thread_id, preflight_snapshot):
             _subscribe_live_thread(emitter, thread_id)
         # Close stale turns BEFORE capturing the immutable prefix, same
         # discipline as thread/resume: events and cursor below describe
@@ -311,11 +338,14 @@ async def _handle_request(
         }
     if method == "thread/compact":
         thread_id = runtime._require_thread_id(params.get("threadId"))
+        force = bool(params.get("force", False))
+        raw_focus = params.get("focus")
+        focus = raw_focus.strip() if isinstance(raw_focus, str) and raw_focus.strip() else None
         async with claimed_runtime_thread_write(runtime, thread_id):
             runtime._require_thread_owner(
                 runtime._log_for(thread_id), getattr(emitter, "actor_id", None)
             )
-            return await runtime.compact_thread(thread_id, emitter)
+            return await runtime.compact_thread(thread_id, emitter, force=force, focus=focus)
     if method == "thread/list":
         from runtime.memory.threads.event_log import list_threads
 

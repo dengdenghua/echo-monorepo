@@ -10,7 +10,63 @@ export interface CoordinationTask {
   dependencies: string[];
   waiting_for: string[];
   background?: boolean;
+  dismissed?: boolean;
   created_at?: number;
+  updated_at?: number;
+}
+
+export interface CoordinationPlanDraftItem {
+  temp_id: string;
+  assignee: string;
+  prompt: string;
+  depends_on: string[];
+}
+
+export interface CoordinationCanvasRevision {
+  version: number;
+  title: string;
+  content: string;
+  updated_by: string;
+  updated_at: number;
+  note?: string;
+}
+
+export interface CoordinationCanvas {
+  title: string;
+  content: string;
+  version: number;
+  updated_by: string;
+  updated_at: number;
+  history: CoordinationCanvasRevision[];
+  delivered_count?: number;
+}
+
+export interface CoordinationStreamEvent {
+  type: "coordination:stream";
+  thread_id: string;
+  room_id?: string;
+  task_id: string;
+  member_id?: string;
+  event:
+    | "created"
+    | "started"
+    | "delta"
+    | "tool"
+    | "stage"
+    | "steered"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "dismissed"
+    | "canvas_updated";
+  delta?: string;
+  tool_name?: string;
+  tool_status?: string;
+  stage?: string;
+  status?: string;
+  result?: string;
+  message?: string;
+  server_time?: string;
 }
 export interface CoordinationMessage {
   id: string;

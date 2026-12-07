@@ -24,7 +24,6 @@ function withRouter(node: React.ReactNode) {
 }
 
 const MODELS: PickerModel[] = [
-  { name: "echo-mix", display_name: "mix", provider: "echo" },
   { name: "kimi-k2.5", display_name: "Kimi K2.5", model: "kimi" },
   { name: "minimax-m2.7", display_name: "MiniMax M2.7", model: "minimax" },
   { name: "glm-5", display_name: "GLM-5", model: "glm" },

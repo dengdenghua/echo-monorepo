@@ -3,10 +3,29 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-const pageSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/page.tsx"),
-  "utf8",
-);
+const pageSource = [
+  "src/app/workspace/design/page.tsx",
+  "src/app/workspace/design/design-page-header.tsx",
+  "src/app/workspace/design/design-canvas-types.ts",
+  "src/app/workspace/design/design-canvas-history.ts",
+  "src/app/workspace/design/design-canvas-sync.ts",
+  "src/app/workspace/design/design-canvas-assets-actions.ts",
+  "src/app/workspace/design/design-canvas-actions.ts",
+  "src/app/workspace/design/design-canvas-menus.tsx",
+  "src/app/workspace/design/design-canvas-stage.tsx",
+  "src/app/workspace/design/design-canvas-dialogs.tsx",
+  "src/app/workspace/design/design-canvas-overlays.tsx",
+  "src/app/workspace/design/design-canvas-node.tsx",
+  "src/app/workspace/design/design-canvas-panels.tsx",
+  "src/app/workspace/design/design-home-view.tsx",
+  "src/app/workspace/design/design-assets-view.tsx",
+  "src/app/workspace/design/design-canvas-assets-panel.tsx",
+  "src/app/workspace/design/design-comfyui-hooks.ts",
+  "src/app/workspace/design/design-comfyui-workflows.tsx",
+  "src/app/workspace/design/design-comfyui-view.tsx",
+]
+  .map((file) => readFileSync(join(process.cwd(), file), "utf8"))
+  .join("\n");
 const routerSource = readFileSync(
   join(process.cwd(), "src/router.tsx"),
   "utf8",
@@ -244,9 +263,7 @@ describe("Echo Design platform contract", () => {
     expect(pageSource).toContain(
       '`${DESIGN_CANVAS_STORAGE_KEY}:project:${projectId}${canvasTaskId ? `:task:${encodeURIComponent(canvasTaskId)}` : ""}`',
     );
-    expect(pageSource).toContain(
-      "/api/design/projects/${encodeURIComponent(canvasProjectId)}/canvas",
-    );
+    expect(pageSource).toContain("/api/design/projects/{project_id}/canvas");
     expect(pageSource).toContain(
       "expected_revision: serverRevisionRef.current",
     );
@@ -261,9 +278,7 @@ describe("Echo Design platform contract", () => {
   });
 
   it("loads durable project artifacts into the asset center and canvas", () => {
-    expect(pageSource).toContain(
-      "/api/projects/${encodeURIComponent(projectId)}",
-    );
+    expect(pageSource).toContain("/api/projects/{project_id}");
     expect(pageSource).toContain("payload.artifacts ?? []");
     expect(pageSource).toContain('{ type: "asset", id: artifact.id }');
     expect(pageSource).toContain("资产已加入画布");
@@ -275,7 +290,9 @@ describe("Echo Design platform contract", () => {
     expect(pageSource).toContain("需依赖");
     expect(pageSource).toContain("/api/design/comfyui/queue");
     expect(pageSource).toContain("/api/design/comfyui/dependencies");
-    expect(pageSource).toContain("/diagnostics`");
+    expect(pageSource).toContain(
+      "/api/design/comfyui/workflows/{workflow_id}/diagnostics",
+    );
     expect(pageSource).toContain("兼容性诊断");
     expect(pageSource).toContain("已核对节点类型、输入与本地模型文件。");
     expect(pageSource).toContain('controlManagedComfy("install")');

@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 const PREPARATION_REASONS = new Set([
   "account_required",
   "account_unavailable",
+  "auth_expired",
+  "unauthenticated",
   "model_incompatible",
   "configuration_unavailable",
   "executable_unavailable",
@@ -26,22 +28,47 @@ const PREPARATION_REASONS = new Set([
   "unavailable",
 ]);
 
+const KNOWN_PREPARATION_ENGINES = new Set([
+  "codex",
+  "opencode",
+  "claude-code",
+  "codebuddy",
+  "antigravity",
+  "dsh",
+  "qwen-code",
+  "kimi-code",
+  "pi",
+  "zcode",
+  "hermes",
+]);
+
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value))
     : null;
 }
 
-/** A Codex/OpenCode turn that could not start until its engine is set up. */
+export function extractPreparationEngine(messages: Message[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const info = record(record(messages[i]?.additional_kwargs?.error)?.info);
+    if (!info) continue;
+    if (
+      info.code === "execution_unavailable" &&
+      KNOWN_PREPARATION_ENGINES.has(String(info.engine ?? "")) &&
+      PREPARATION_REASONS.has(String(info.reason ?? ""))
+    ) {
+      return String(info.engine);
+    }
+    if (info.code === "role_connections_unavailable") {
+      return "connectors";
+    }
+  }
+  return null;
+}
+
+/** An engine or connector turn that could not start until setup completes. */
 export function hasModelPreparationIssue(messages: Message[]): boolean {
-  return messages.some((message) => {
-    const info = record(record(message.additional_kwargs?.error)?.info);
-    return (
-      info?.code === "execution_unavailable" &&
-      (info.engine === "codex" || info.engine === "opencode") &&
-      PREPARATION_REASONS.has(String(info.reason))
-    );
-  });
+  return extractPreparationEngine(messages) !== null;
 }
 
 export function isNoModelFailure(
@@ -106,19 +133,20 @@ export function ModelSetupActions({
   indent?: boolean;
 }) {
   const { t, locale } = useI18n();
+  const setupCopy = turnFailureCopy(locale).setup;
   if (!noModel) {
     return (
       <button
         type="button"
         onClick={() => emitOpenSettings("models")}
-        title={quota ? (locale.startsWith("zh") ? "切换引擎" : "Switch engine") : t.streaming.openModelSettings}
+        title={quota ? setupCopy.switchEngine : t.streaming.openModelSettings}
         className={cn(
           BUTTON,
           "border-warning/35 bg-warning/[0.08] text-warning hover:border-warning/55 hover:bg-warning/15",
         )}
       >
         <Settings2Icon className="size-3" />
-        {quota ? (locale.startsWith("zh") ? "切换引擎" : "Switch engine") : t.streaming.openModelSettings}
+        {quota ? setupCopy.switchEngine : t.streaming.openModelSettings}
       </button>
     );
   }

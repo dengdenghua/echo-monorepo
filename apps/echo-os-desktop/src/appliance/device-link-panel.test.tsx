@@ -303,4 +303,135 @@ describe("device link panel", () => {
       screen.queryByRole("status", { name: "手机镜像" }),
     ).not.toBeInTheDocument();
   });
+
+  it("renders quickstart CLI commands when remote access is not configured and QR onboarding card when WireGuard is connected", async () => {
+    const user = userEvent.setup();
+    const first = render(<DeviceLinkPanel open onClose={vi.fn()} />);
+
+    await screen.findByText("Echo Pocket");
+    await user.click(screen.getByRole("button", { name: "远程访问" }));
+    expect(screen.getByTestId("remote-access-quickstart")).toHaveTextContent(
+      "echo-remote-gateway init-wireguard",
+    );
+    first.unmount();
+
+    vi.mocked(fetchDeviceLinkStatus).mockResolvedValue({
+      ...status,
+      remoteAccess: {
+        ...status.remoteAccess,
+        provider: "wireguard",
+        mode: "native",
+        configured: true,
+        available: true,
+        state: "connected",
+        scope: "private-network",
+        endpoint: "http://10.88.0.1:8765",
+        transport: {
+          protocol: "wireguard",
+          encrypted: true,
+          tailnetOnly: false,
+        },
+      },
+    });
+    const second = render(<DeviceLinkPanel open onClose={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "远程访问" }));
+    const qrCard = await screen.findByTestId("remote-access-qr-card");
+    expect(qrCard).toHaveTextContent("http://10.88.0.1:8765/#/mobile");
+    expect(qrCard).toHaveTextContent("http://10.88.0.1:8765/webdav");
+    expect(qrCard).toHaveTextContent("原生系统网关");
+    second.unmount();
+  });
+
+  it("renders Echo Shell runtime badge and dispatches SuperHub AirDrop event", async () => {
+    const user = userEvent.setup();
+    const win = window as unknown as Record<string, unknown>;
+    const prevEcho = win.echo;
+    win.echo = {
+      isEchoShell: true,
+      isElectron: false,
+      echoBrowser: {
+        getStatus: vi.fn().mockResolvedValue({ available: true, running: false, pipeName: "ego-test" }),
+        launch: vi.fn().mockResolvedValue({ available: true, running: true, pipeName: "ego-test" }),
+        stop: vi.fn().mockResolvedValue({ running: false, pipeName: "ego-test" }),
+      },
+      clipboard: {
+        getAutoSyncState: vi.fn().mockResolvedValue({ autoSync: false }),
+        setAutoSync: vi.fn().mockImplementation(async (val: boolean) => ({ autoSync: val })),
+      },
+      kvm: {
+        getState: vi.fn().mockResolvedValue({ serverRunning: false, serverPort: null }),
+        startServer: vi.fn().mockResolvedValue({
+          serverRunning: true,
+          serverPort: 49200,
+          localAddresses: ["192.168.1.50"],
+          pairingUri: "echo-kvm://192.168.1.50:49200?token=tok-123",
+        }),
+        stopServer: vi.fn().mockResolvedValue({ serverRunning: false, serverPort: null }),
+        connectPeer: vi.fn().mockResolvedValue({
+          serverRunning: true,
+          serverPort: 49200,
+          peer: { host: "192.168.1.88", port: 49200 },
+        }),
+        disconnect: vi.fn().mockResolvedValue({
+          serverRunning: true,
+          serverPort: 49200,
+          peer: null,
+        }),
+        pingPeer: vi.fn().mockResolvedValue({ ok: true, statusCode: 200 }),
+      },
+    };
+
+    let superhubEvents = 0;
+    const onSuperhub = () => {
+      superhubEvents += 1;
+    };
+    window.addEventListener("echo:open-edge-superhub", onSuperhub);
+
+    try {
+      const rendered = render(<DeviceLinkPanel open onClose={vi.fn()} />);
+      await screen.findByText("Echo Pocket");
+      expect(screen.getByTestId("desktop-runtime-badge")).toHaveTextContent(
+        "Echo Shell · Chromium 159",
+      );
+      const browserBtn = await screen.findByTestId("echo-browser-toggle-btn");
+      await user.click(browserBtn);
+      await waitFor(() => {
+        expect(screen.getByTestId("echo-browser-toggle-btn")).toHaveTextContent("Chromium 159 运行中");
+      });
+      await user.click(screen.getByTestId("toggle-auto-clipboard-btn"));
+      expect(screen.getByTestId("toggle-auto-clipboard-btn")).toHaveTextContent("自动同步剪贴板: 开");
+      const kvmBtn = await screen.findByTestId("lan-kvm-toggle-btn");
+      await user.click(kvmBtn);
+      await waitFor(() => {
+        expect(screen.getByTestId("lan-kvm-toggle-btn")).toHaveTextContent("LAN KVM :49200 运行中");
+      });
+      const pairingCard = await screen.findByTestId("lan-kvm-pairing-card");
+      expect(pairingCard).toHaveTextContent("echo-kvm://192.168.1.50:49200?token=tok-123");
+
+      await user.type(
+        screen.getByLabelText("对端配对 URI"),
+        "echo-kvm://192.168.1.88:49200?token=peer-secret",
+      );
+      await user.click(screen.getByTestId("lan-kvm-connect-peer-btn"));
+      await waitFor(() => {
+        expect((win.echo as { kvm: { connectPeer: ReturnType<typeof vi.fn> } }).kvm.connectPeer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            host: "192.168.1.88",
+            port: 49200,
+            token: "peer-secret",
+          }),
+        );
+      });
+      await user.click(screen.getByTestId("lan-kvm-ping-peer-btn"));
+      expect(pairingCard).toHaveTextContent("HTTP 200");
+
+      await user.click(screen.getByTestId("open-superhub-airdrop-btn"));
+      expect(superhubEvents).toBe(1);
+      rendered.unmount();
+    } finally {
+      window.removeEventListener("echo:open-edge-superhub", onSuperhub);
+      if (prevEcho === undefined) delete win.echo;
+      else win.echo = prevEcho;
+    }
+  });
 });

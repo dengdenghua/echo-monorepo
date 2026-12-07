@@ -293,3 +293,79 @@ def test_windows_unicode_builds_native_utf16_events(monkeypatch):
     monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: SimpleNamespace(SendInput=send))
     type_unicode("中🌏")
     assert received == [(unit, flag) for unit in [0x4E2D, 0xD83C, 0xDF0F] for flag in (4, 6)]
+
+
+@pytest.mark.asyncio
+async def test_per_device_auth_blocks_shared_token_and_revokes_session(tmp_path, monkeypatch):
+    from runtime.tentacle.device_credentials import DeviceCredentialStore, install_per_device_auth
+
+    monkeypatch.setenv("ECHO_REMOTE_ICE_SERVERS", "[]")
+    phone_ws = Socket()
+    shared_ws = Socket()
+
+    async def _close_phone(code=1000, reason=""):
+        phone_ws.closed = (code, reason)
+
+    phone_ws.close = _close_phone
+
+    async def _noop(*_a, **_kw):
+        return None
+
+    async def _orig_hello(_ws, msg):
+        return msg.get("params", {}).get("tentacle_id")
+
+    server = SimpleNamespace(
+        auth_token="shared-secret",
+        _connections={"phone-1": phone_ws, "shared-dev": shared_ws},
+        _check_auth=lambda _msg: True,
+        _handle_hello=_orig_hello,
+        _handle_peer_call=_noop,
+        _send_error=_noop,
+    )
+    store = DeviceCredentialStore(tmp_path / "creds.json", secret=b"x" * 32)
+    token = store.create_invite()["token"]
+    assert server  # keep mypy/lint clear
+    auth = install_per_device_auth(server, store, allow_shared_token=True)
+    phone_msg = {"params": {"tentacle_id": "phone-1", "auth_token": token}}
+    assert auth.check_auth(phone_msg)
+    await server._handle_hello(phone_ws, phone_msg)
+    shared_msg = {"params": {"tentacle_id": "shared-dev", "auth_token": "shared-secret"}}
+    assert auth.check_auth(shared_msg)
+    await server._handle_hello(shared_ws, shared_msg)
+
+    remote = RemoteDesktopHost(
+        server, tmp_path / "permissions.json", peer_factory=Peer, input_factory=Input
+    )
+    with pytest.raises(ValueError, match="per-device credentials"):
+        await remote.grant("shared-dev", "control")
+    assert remote.status("shared-dev")["permission"] == "denied"
+
+    await remote.grant("phone-1", "control")
+    assert remote.status("phone-1")["permission"] == "control"
+    await remote.handle(
+        "phone-1", {"method": "webrtc/request", "params": {"requestId": "req-1"}}, phone_ws
+    )
+    session = remote.sessions["phone-1"]
+    await session.task
+
+    # Rotating credentials invalidates the prior pairing generation immediately.
+    rotated = await auth.rotate("phone-1")
+    assert remote.status("phone-1")["permission"] == "denied"
+
+    # Re-granting on the new token and revoking tears down permissions + live session.
+    server._connections["phone-1"] = phone_ws
+    rotated_msg = {"params": {"tentacle_id": "phone-1", "auth_token": rotated["token"]}}
+    assert auth.check_auth(rotated_msg)
+    await server._handle_hello(phone_ws, rotated_msg)
+    await remote.grant("phone-1", "control")
+    await remote.handle(
+        "phone-1", {"method": "webrtc/request", "params": {"requestId": "req-2"}}, phone_ws
+    )
+    live = remote.sessions["phone-1"]
+    await live.task
+    await auth.revoke("phone-1")
+    await asyncio.sleep(0.05)
+    assert remote.permissions == {}
+    assert not remote.sessions
+    assert live.peer.closed
+    await remote.shutdown()

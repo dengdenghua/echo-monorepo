@@ -247,6 +247,18 @@ def _require_local_client(config: LocalAuthConfig, request: Request) -> None:
         raise HTTPException(status_code=403, detail="开发登录仅限本机")
 
 
+def _enforce_allowed_username(
+    limiters: Any, config: LocalAuthConfig, failure_key: str, username: str
+) -> None:
+    if not config.allow_any_username:
+        _limited_credential_check(
+            limiters,
+            failure_key,
+            lambda: username in config.allowed_usernames,
+            "用户名或密码错误",
+        )
+
+
 def _upsert_identity(
     identity_store: Any,
     config: LocalAuthConfig,
@@ -272,12 +284,27 @@ def _upsert_identity(
     desired_roles = tuple(
         dict.fromkeys([*config.default_roles, "admin"] if grant_admin else config.default_roles)
     )
+    default_tenant_id = str(getattr(config, "default_tenant_id", "local") or "local").strip() or "local"
     if existing is not None:
         merged_roles = tuple(dict.fromkeys([*existing.roles, *desired_roles]))
         if set(existing.roles) != set(merged_roles):
             identity_store.set_roles(actor_id, merged_roles)
+        if existing.metadata.get("provider") == "local" and hasattr(identity_store, "merge_metadata"):
+            updates: dict[str, Any] = {}
+            if not existing.metadata.get("tenant_id"):
+                updates["tenant_id"] = default_tenant_id
+            cleaned_display_name = display_name.strip() if isinstance(display_name, str) else ""
+            if cleaned_display_name and cleaned_display_name != existing.metadata.get("display_name"):
+                updates["display_name"] = cleaned_display_name
+            if updates:
+                identity_store.merge_metadata(actor_id, updates)
         return False
-    meta: dict[str, Any] = {"provider": "local", "username": username, "created_at": time.time()}
+    meta: dict[str, Any] = {
+        "provider": "local",
+        "username": username,
+        "tenant_id": default_tenant_id,
+        "created_at": time.time(),
+    }
     if display_name:
         meta["display_name"] = display_name
     try:
@@ -465,12 +492,7 @@ def create_local_auth_router(
                 "本机登录凭证无效",
             )
 
-        if not config.allow_any_username:
-            if username not in config.allowed_usernames:
-                if second_factor_verifier is not None:
-                    raise HTTPException(status_code=401, detail="用户名或密码错误")
-                raise HTTPException(status_code=403, detail="用户名不在白名单")
-            return
+        _enforce_allowed_username(limiters, config, _failure_key(request, username), username)
 
     def _check_second_factor(
         username: str,

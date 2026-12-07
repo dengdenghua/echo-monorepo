@@ -67,6 +67,7 @@ def _normalize_model_entry(raw: Mapping[str, Any]) -> dict[str, object]:
             if isinstance(item, Mapping) and isinstance(item.get("reasoningEffort"), str):
                 efforts.append(str(item["reasoningEffort"]))
     from runtime.platform.models.official_capabilities import account_context_metadata
+
     context = account_context_metadata(raw, model_id)
     modalities = raw.get("inputModalities")
     if not isinstance(modalities, list):

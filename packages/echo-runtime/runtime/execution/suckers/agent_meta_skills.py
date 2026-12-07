@@ -269,6 +269,10 @@ def _query_skill_for_registry(registry: SkillRegistry):
         description = skill.description
         if skill_name in {"call_agent", "call_agent_parallel"}:
             from runtime.execution.subagents.market_bridge import runnable_market_roles
+            from runtime.execution.suckers._delegation_skills_common import (
+                _public_virtual_role_ids,
+            )
+            from runtime.execution.suckers.ephemeral_agents import BUILTIN_ROLES
 
             roles = runnable_market_roles()
             selected_id = str(role_id or "").strip()
@@ -278,7 +282,19 @@ def _query_skill_for_registry(registry: SkillRegistry):
                 if not selected_id or key == selected_id
             ]
             role_catalog["installed_role_count"] = len(roles)
-            description = description.split("Installed HUB roles:\n", 1)[0]
+            virtual_ids = sorted(_public_virtual_role_ids())
+            role_catalog["virtual_roles"] = [
+                {
+                    "agent_id": vid,
+                    "display_name": BUILTIN_ROLES[vid].display_name,
+                    "description": BUILTIN_ROLES[vid].description,
+                }
+                for vid in virtual_ids
+                if vid in BUILTIN_ROLES and (not selected_id or vid == selected_id)
+            ]
+            description = description.split("Virtual temporary roles:\n", 1)[0].split(
+                "Installed HUB roles:\n", 1
+            )[0]
         return {
             "ok": True,
             "name": skill.name,
@@ -507,9 +523,9 @@ def _execute_skill_for_registry(registry: SkillRegistry):
         call_args = prepared.args
         stripped = list(prepared.stripped)
         try:
-            from runtime.execution.tool_engine.coordination_guard import invoke_coordinated
+            from runtime.execution.tool_engine.skill_gate import execute_prepared_inner_skill
 
-            result = invoke_coordinated(skill, call_args)
+            result = execute_prepared_inner_skill(skill, call_args, caller="execute_skill")
         except Exception as exc:  # noqa: BLE001
             return {
                 "ok": False,

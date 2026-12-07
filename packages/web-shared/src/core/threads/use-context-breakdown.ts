@@ -20,6 +20,11 @@ export interface ContextBreakdown {
   segments: ContextBreakdownSegment[];
   totalTokens: number;
   source: "request" | "estimate";
+  model?: string | null;
+  contextWindow?: number | null;
+  autoCompactTokens?: number | null;
+  keepRecentTurns?: number | null;
+  triggerTurns?: number | null;
 }
 
 export function useContextBreakdown(
@@ -50,6 +55,11 @@ export function useContextBreakdown(
           segments?: unknown;
           total_tokens?: unknown;
           source?: unknown;
+          model?: unknown;
+          context_window?: unknown;
+          auto_compact_tokens?: unknown;
+          keep_recent_turns?: unknown;
+          trigger_turns?: unknown;
         }>(`/api/threads/${encodeURIComponent(threadId)}/context-breakdown`, {
           reason: "the context-breakdown route is not in the OpenAPI snapshot",
           signal: controller.signal,
@@ -67,6 +77,23 @@ export function useContextBreakdown(
           totalTokens:
             typeof payload.total_tokens === "number" ? payload.total_tokens : 0,
           source: payload.source === "request" ? "request" : "estimate",
+          model: typeof payload.model === "string" ? payload.model : null,
+          contextWindow:
+            typeof payload.context_window === "number" && payload.context_window > 0
+              ? payload.context_window
+              : null,
+          autoCompactTokens:
+            typeof payload.auto_compact_tokens === "number" && payload.auto_compact_tokens > 0
+              ? payload.auto_compact_tokens
+              : null,
+          keepRecentTurns:
+            typeof payload.keep_recent_turns === "number" && payload.keep_recent_turns > 0
+              ? payload.keep_recent_turns
+              : null,
+          triggerTurns:
+            typeof payload.trigger_turns === "number" && payload.trigger_turns > 0
+              ? payload.trigger_turns
+              : null,
         });
       } catch (cause) {
         if (controller.signal.aborted) return;

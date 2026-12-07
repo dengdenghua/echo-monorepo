@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AppWindow } from "./app-window";
+import { AppWindow, computeWindowPresetGeometry } from "./app-window";
 
 const ORIGINAL_VIEWPORT = {
   width: window.innerWidth,
@@ -233,7 +233,7 @@ describe("Echo OS desktop application window", () => {
     const width = Number.parseFloat(win.style.width);
     const height = Number.parseFloat(win.style.height);
     expect(left + width).toBeLessThanOrEqual(1024 - 6);
-    expect(top + height).toBeLessThanOrEqual(700 - 83);
+    expect(top + height).toBeLessThanOrEqual(700 - 16);
     expect(top).toBeGreaterThanOrEqual(31);
     expect(onGeometryChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ maximized: false, w: width, h: height }),
@@ -457,5 +457,131 @@ describe("Echo OS desktop application window", () => {
 
     fireEvent.pointerUp(window);
     vi.unstubAllGlobals();
+  });
+
+  it("reclaims vertical office height down to the auto-hide Dock clearance", () => {
+    setViewport(1440, 900);
+    const maxGeom = computeWindowPresetGeometry("maximize");
+    const leftGeom = computeWindowPresetGeometry("left");
+    expect(maxGeom.h).toBeGreaterThanOrEqual(840);
+    expect(leftGeom.h).toEqual(maxGeom.h);
+  });
+
+  it("computes non-overlapping Sequoia quadrant, top/bottom, and center presets", () => {
+    setViewport(1440, 900);
+    const tl = computeWindowPresetGeometry("top-left");
+    const tr = computeWindowPresetGeometry("top-right");
+    const bl = computeWindowPresetGeometry("bottom-left");
+    const br = computeWindowPresetGeometry("bottom-right");
+    const top = computeWindowPresetGeometry("top");
+    const bottom = computeWindowPresetGeometry("bottom");
+    const center = computeWindowPresetGeometry("center");
+    const maxGeom = computeWindowPresetGeometry("maximize");
+
+    expect(tl.x + tl.w).toBeLessThanOrEqual(tr.x);
+    expect(bl.x + bl.w).toBeLessThanOrEqual(br.x);
+    expect(tl.y + tl.h).toBeLessThanOrEqual(bl.y);
+    expect(tr.y + tr.h).toBeLessThanOrEqual(br.y);
+    expect(top.y + top.h).toBeLessThanOrEqual(bottom.y);
+    expect(center.w).toBeGreaterThanOrEqual(800);
+    expect(center.w).toBeLessThan(maxGeom.w);
+    expect(center.x).toBeGreaterThan(maxGeom.x);
+  });
+
+  it("applies unfocused optical class and animates Scale-to-Dock minimize when animateExit is enabled", () => {
+    vi.useFakeTimers();
+    const onMinimize = vi.fn();
+    const { container } = render(
+      <AppWindow
+        win={{ id: "exit-app", title: "测试退场窗口", url: "https://example.com" }}
+        index={0}
+        focused={false}
+        animateExit
+        onFocus={vi.fn()}
+        onClose={vi.fn()}
+        onMinimize={onMinimize}
+      />,
+    );
+    const dialog = container.querySelector<HTMLElement>(".mac-window")!;
+    expect(dialog).toHaveClass("is-unfocused");
+
+    fireEvent.click(screen.getByRole("button", { name: "最小化测试退场窗口" }));
+    expect(dialog).toHaveAttribute("data-window-exit", "minimize");
+    expect(dialog).toHaveClass("is-minimizing");
+    expect(onMinimize).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(190);
+    });
+    expect(onMinimize).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it("opens landscape preferred windows above Dock clearance and recovers from stale portrait strips", () => {
+    setViewport(1354, 914);
+    const { container: fresh } = render(
+      <AppWindow
+        win={{
+          id: "system:files-fresh",
+          title: "文件",
+          url: "echo://files",
+          preferredSize: { w: 1080, h: 660 },
+        }}
+        index={0}
+        focused
+        onFocus={vi.fn()}
+        onClose={vi.fn()}
+        onMinimize={vi.fn()}
+      />,
+    );
+    const freshEl = fresh.querySelector<HTMLElement>(".mac-window")!;
+    const freshH = parseFloat(freshEl.style.height);
+    const freshY = parseFloat(freshEl.style.top);
+    expect(freshY + freshH).toBeLessThanOrEqual(914 - 88);
+
+    const { container: recovered } = render(
+      <AppWindow
+        win={{
+          id: "system:files-stale",
+          title: "文件",
+          url: "echo://files",
+          preferredSize: { w: 1080, h: 660 },
+        }}
+        index={0}
+        focused
+        initialGeometry={{ x: 6, y: 31, w: 482, h: 866, maximized: false }}
+        onFocus={vi.fn()}
+        onClose={vi.fn()}
+        onMinimize={vi.fn()}
+      />,
+    );
+    const recoveredEl = recovered.querySelector<HTMLElement>(".mac-window")!;
+    expect(parseFloat(recoveredEl.style.width)).toBeGreaterThanOrEqual(900);
+    expect(parseFloat(recoveredEl.style.height)).toBeLessThanOrEqual(660);
+
+    // Also recovers cramped 570x740 settings geometry on >= 860px wide desktop & clamps above Dock
+    setViewport(925, 914);
+    const { container: settingsRecovered } = render(
+      <AppWindow
+        win={{
+          id: "system:settings-cramped",
+          title: "系统设置",
+          url: "/system/settings",
+          preferredSize: { w: 1120, h: 740 },
+        }}
+        index={0}
+        focused
+        initialGeometry={{ x: 6, y: 122, w: 570, h: 740, maximized: false }}
+        onFocus={vi.fn()}
+        onClose={vi.fn()}
+        onMinimize={vi.fn()}
+      />,
+    );
+    const settingsEl = settingsRecovered.querySelector<HTMLElement>(".mac-window")!;
+    const settingsW = parseFloat(settingsEl.style.width);
+    const settingsH = parseFloat(settingsEl.style.height);
+    const settingsY = parseFloat(settingsEl.style.top);
+    expect(settingsW).toBeGreaterThanOrEqual(840);
+    expect(settingsY + settingsH).toBeLessThanOrEqual(914 - 88);
   });
 });

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from runtime.platform.io.sqlite_schema import Migration, migrate
 from runtime.platform.models import Source
 
 from .kg import KnowledgeGraph
@@ -31,6 +32,7 @@ CREATE INDEX IF NOT EXISTS idx_predicate ON triples(predicate);
 CREATE INDEX IF NOT EXISTS idx_object    ON triples(object);
 CREATE INDEX IF NOT EXISTS idx_status    ON triples(status);
 """
+_MIGRATIONS = (Migration(1, _SCHEMA),)
 
 
 class SqliteKnowledgeGraph(KnowledgeGraph):
@@ -48,7 +50,7 @@ class SqliteKnowledgeGraph(KnowledgeGraph):
             isolation_level=None,  # Implementation note.
             check_same_thread=False,  # Implementation note.
         )
-        self._conn.executescript(_SCHEMA)
+        migrate(self._conn, _MIGRATIONS, name="knowledge_graph")
         self._load_from_db()
 
     def __enter__(self) -> SqliteKnowledgeGraph:

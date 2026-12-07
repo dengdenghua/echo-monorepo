@@ -184,12 +184,71 @@ def estimate_cache_savings(
     }
 
 
+def _message_char_len(message: dict[str, Any]) -> int:
+    content = message.get("content")
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        total = 0
+        for block in content:
+            if isinstance(block, dict):
+                total += len(
+                    str(block.get("text") or block.get("content") or block.get("input") or "")
+                )
+        return total
+    return len(str(content or ""))
+
+
+def prepare_cached_messages(
+    messages: list[dict[str, Any]],
+    *,
+    has_system_cache: bool,
+    has_tools_cache: bool,
+    min_chars: int = MIN_CACHE_CHARS,
+) -> list[dict[str, Any]]:
+    """Mark up to the remaining Anthropic cache breakpoints on stable prefix turns.
+
+    Leaves the final message unmarked so repeated multi-turn / tool-use iterations
+    hit the cached conversation prefix while respecting ``MAX_BREAKPOINTS`` (4).
+    """
+    out = [dict(m) for m in messages]
+    if len(out) < 2:
+        return out
+    budget = budget_breakpoints(
+        has_system_cache=has_system_cache,
+        has_tools_cache=has_tools_cache,
+        messages_remaining=len(out) - 1,
+    )
+    if budget <= 0:
+        return out
+    prefix_end = len(out) - 2
+    cumulative: list[int] = []
+    running = 0
+    for msg in out[: prefix_end + 1]:
+        running += _message_char_len(msg)
+        cumulative.append(running)
+    if not cumulative or cumulative[-1] < min_chars:
+        return out
+    chosen: list[int] = []
+    if budget >= 2 and prefix_end >= 2:
+        half_target = max(min_chars, cumulative[-1] // 2)
+        for idx, total in enumerate(cumulative[:-1]):
+            if total >= half_target:
+                chosen.append(idx)
+                break
+    chosen.append(prefix_end)
+    for idx in chosen[-budget:]:
+        out[idx] = mark_cache_breakpoint(out[idx])
+    return out
+
+
 __all__ = [
     "MAX_BREAKPOINTS",
     "MIN_CACHE_CHARS",
     "budget_breakpoints",
     "estimate_cache_savings",
     "mark_cache_breakpoint",
+    "prepare_cached_messages",
     "prepare_cached_system",
     "prepare_cached_tools",
 ]

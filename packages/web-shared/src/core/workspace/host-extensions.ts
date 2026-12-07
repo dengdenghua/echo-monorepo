@@ -14,12 +14,25 @@ export type HubStandaloneAppsSectionComponent = ComponentType<{
   searchQuery: string;
 }>;
 
+export type WorkspaceNotificationHostComponent = ComponentType;
+
+export type WorkbenchStatusBarComponent = ComponentType<{
+  embeddedInWindow: boolean;
+  activeAgentId: string;
+  currentSearch: string;
+  variant?: "bar" | "toolbar";
+}>;
+
 let registeredWorkbenchHeaderBanner: WorkbenchHeaderBannerComponent | null =
   null;
 const registeredToolEventObservers =
   new Set<RealtimeToolEventObserverComponent>();
 let registeredHubStandaloneAppsSection: HubStandaloneAppsSectionComponent | null =
   null;
+let registeredWorkspaceNotificationHost: WorkspaceNotificationHostComponent | null =
+  null;
+let registeredWorkbenchStatusBar: WorkbenchStatusBarComponent | null = null;
+let registeredWorkspaceDesktopHref: string | null = null;
 
 /**
  * Registers an optional host banner rendered below the shared workbench tab bar.
@@ -62,4 +75,41 @@ export function registerHubStandaloneAppsSection(
 
 export function getHubStandaloneAppsSection(): HubStandaloneAppsSectionComponent | null {
   return registeredHubStandaloneAppsSection;
+}
+
+/**
+ * Registers an optional global workspace notification host (e.g. NAS/appliance alerts).
+ */
+export function registerWorkspaceNotificationHost(
+  component: WorkspaceNotificationHostComponent | null,
+): void {
+  registeredWorkspaceNotificationHost = component;
+}
+
+export function getWorkspaceNotificationHost(): WorkspaceNotificationHostComponent | null {
+  return registeredWorkspaceNotificationHost;
+}
+
+/**
+ * Registers an optional host status bar mounted inside the workbench shell.
+ */
+export function registerWorkbenchStatusBar(
+  component: WorkbenchStatusBarComponent | null,
+): void {
+  registeredWorkbenchStatusBar = component;
+}
+
+export function getWorkbenchStatusBar(): WorkbenchStatusBarComponent | null {
+  return registeredWorkbenchStatusBar;
+}
+
+/**
+ * Registers an optional link back to the host desktop surface.
+ */
+export function registerWorkspaceDesktopHref(href: string | null): void {
+  registeredWorkspaceDesktopHref = href;
+}
+
+export function getWorkspaceDesktopHref(): string | null {
+  return registeredWorkspaceDesktopHref;
 }

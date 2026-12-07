@@ -34,10 +34,10 @@ _PII_PATTERNS: list[tuple[str, re.Pattern[str], str, str]] = [
         "[REDACTED:email]",
         "email address",
     ),
-    # CN mobile · 11 digits starting 13/14/15/16/17/18/19
+    # CN mobile · 11 digits starting 13/14/15/16/17/18/19 (do not split hex UUIDs)
     (
         "PRIV-2",
-        re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),
+        re.compile(r"(?<![0-9A-Za-z])1[3-9]\d{9}(?![0-9A-Za-z])"),
         "[REDACTED:phone]",
         "CN mobile",
     ),
@@ -48,10 +48,10 @@ _PII_PATTERNS: list[tuple[str, re.Pattern[str], str, str]] = [
         "[REDACTED:phone]",
         "international phone",
     ),
-    # CN 18-digit national ID (last char can be X)
+    # CN 18-digit national ID (last char can be X; do not split alphanumeric hashes)
     (
         "PRIV-2",
-        re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)"),
+        re.compile(r"(?<![0-9A-Za-z])\d{17}[\dXx](?![0-9A-Za-z])"),
         "[REDACTED:cn-id]",
         "CN national ID",
     ),

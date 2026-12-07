@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, type IframeHTMLAttributes } from "react";
 
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi, type HttpMethod } from "@/core/api/request";
 
 type PluginStateRequest = {
   type: "echo.plugin-state.request";
@@ -118,45 +117,51 @@ export function PluginNodeFrame({
             return;
           }
           const route = CLIP_ROUTES[request.operation];
-          const response = await fetch(
-            `${getBackendBaseURL()}/api/plugins/clip-studio/projects/${encodeURIComponent(projectId)}${route.suffix}`,
+          const response = await untypedApi.fetch(
+            route.method.toLowerCase() as HttpMethod,
+            `/api/plugins/clip-studio/projects/${encodeURIComponent(projectId)}${route.suffix}`,
             {
-              method: route.method,
-              headers: { "Content-Type": "application/json", ...authHeaders() },
               ...(route.method === "POST"
-                ? { body: JSON.stringify(request.body ?? {}) }
+                ? { body: request.body ?? {} }
                 : {}),
+              reason: "proxy clip studio editor request",
+              errorMessage: (failure) => requestError(failure.payload),
             },
           );
           const payload =
-            request.operation === "file" && response.ok
+            request.operation === "file"
               ? await response.blob()
               : await response.json();
-          if (!response.ok) throw new Error(requestError(payload));
           reply({ ok: true, payload });
           return;
         }
-        const base = `${getBackendBaseURL()}/api/design/projects/${encodeURIComponent(projectId)}/plugin-nodes/${encodeURIComponent(nodeId)}/state`;
-        let response: Response;
+        const base = `/api/design/projects/${encodeURIComponent(projectId)}/plugin-nodes/${encodeURIComponent(nodeId)}/state`;
+        let payload: unknown;
         if (request.action === "get") {
-          response = await fetch(
+          payload = await untypedApi.get(
             `${base}?plugin_id=${encodeURIComponent(pluginId)}`,
-            { headers: authHeaders() },
+            {
+              reason: "read plugin node state",
+              errorMessage: (failure) => requestError(failure.payload),
+            },
           );
         } else if (
           request.action === "set" &&
           typeof request.key === "string" &&
           request.key
         ) {
-          response = await fetch(`${base}/${encodeURIComponent(request.key)}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json", ...authHeaders() },
-            body: JSON.stringify({
-              plugin_id: pluginId,
-              expected_revision: request.expectedRevision ?? 0,
-              value: request.value,
-            }),
-          });
+          payload = await untypedApi.put(
+            `${base}/${encodeURIComponent(request.key)}`,
+            {
+              body: {
+                plugin_id: pluginId,
+                expected_revision: request.expectedRevision ?? 0,
+                value: request.value,
+              },
+              reason: "write plugin node state",
+              errorMessage: (failure) => requestError(failure.payload),
+            },
+          );
         } else if (
           request.action === "delete" &&
           typeof request.key === "string" &&
@@ -166,16 +171,17 @@ export function PluginNodeFrame({
             plugin_id: pluginId,
             expected_revision: String(request.expectedRevision ?? 0),
           });
-          response = await fetch(
+          payload = await untypedApi.delete(
             `${base}/${encodeURIComponent(request.key)}?${params}`,
-            { method: "DELETE", headers: authHeaders() },
+            {
+              reason: "delete plugin node state",
+              errorMessage: (failure) => requestError(failure.payload),
+            },
           );
         } else {
           reply({ ok: false, error: "无效的插件状态操作" });
           return;
         }
-        const payload: unknown = await response.json();
-        if (!response.ok) throw new Error(requestError(payload));
         reply({ ok: true, payload });
       } catch (error) {
         reply({

@@ -1,85 +1,48 @@
-import { screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
+import {
+  TEAM_RESPONSE_MODES,
+  TeamModePicker,
+  normalizeTeamResponseMode,
+  serveMeshForMode,
+} from "./team-mode-picker";
 
-import { TeamModePicker, type TeamResponseMode } from "./team-mode-picker";
+afterEach(() => {
+  cleanup();
+});
 
-function ControlledPicker({
-  disabledModes = [],
-}: {
-  disabledModes?: TeamResponseMode[];
-}) {
-  const [value, setValue] = useState<TeamResponseMode>("chat");
-  return (
-    <TeamModePicker
-      value={value}
-      onChange={setValue}
-      ariaLabel="Conversation type"
-      disabledModes={disabledModes}
-      disabledReason="Add an AI member"
-      compact
-    />
-  );
-}
+describe("TeamModePicker (2-mode convergence)", () => {
+  it("exposes only Mention-only and Team-collab modes and normalizes legacy swarm", () => {
+    expect(TEAM_RESPONSE_MODES).toEqual(["chat", "cluster"]);
+    expect(normalizeTeamResponseMode("swarm")).toBe("cluster");
+    expect(normalizeTeamResponseMode("project")).toBe("chat");
+    expect(serveMeshForMode("cluster")).toBeUndefined();
+    expect(serveMeshForMode("chat")).toBeUndefined();
+  });
 
-describe("<TeamModePicker />", () => {
-  it("opens a compact menu with the three response strategies", async () => {
+  it("renders only 按需点名 and 团队协作 options in the dropdown", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<ControlledPicker />);
+    const onChange = vi.fn();
+    renderWithProviders(
+      <TeamModePicker value="swarm" onChange={onChange} ariaLabel="协作模式" />,
+      { locale: "zh-CN" },
+    );
 
-    const trigger = screen.getByRole("button", {
-      name: "Conversation type: On demand",
-    });
-    expect(screen.queryByRole("menuitemradio")).toBeNull();
+    const trigger = screen.getByTestId("team-mode-picker");
+    expect(trigger).toHaveTextContent("团队协作");
+
     await user.click(trigger);
 
-    const solo = screen.getByRole("menuitemradio", { name: /On demand/ });
-    const cluster = screen.getByRole("menuitemradio", { name: /Coordinated/ });
-    const swarm = screen.getByRole("menuitemradio", { name: /Parallel/ });
-    expect(solo).toHaveAttribute("aria-checked", "true");
-    expect(cluster).toBeInTheDocument();
-
-    await user.click(swarm);
-
-    expect(
-      screen.getByRole("button", { name: "Conversation type: Parallel" }),
-    ).toBeInTheDocument();
-  });
-
-  it("keeps unavailable strategies disabled and keyboard-selects an available one", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<ControlledPicker disabledModes={["cluster"]} />);
-
-    await user.click(
-      screen.getByRole("button", { name: "Conversation type: On demand" }),
+    expect(await screen.findByTestId("team-mode-chat")).toHaveTextContent(
+      "按需点名",
     );
-    const solo = screen.getByRole("menuitemradio", { name: /On demand/ });
-    const cluster = screen.getByRole("menuitemradio", { name: /Coordinated/ });
-    solo.focus();
-
-    await user.keyboard("{ArrowDown}{Enter}");
-
-    expect(cluster).toHaveAttribute("aria-disabled", "true");
-    expect(
-      screen.getByRole("button", { name: "Conversation type: Parallel" }),
-    ).toBeInTheDocument();
-  });
-
-  it("normalizes legacy project mode to chat and omits project as a turn type", () => {
-    renderWithProviders(
-      <TeamModePicker
-        value="project"
-        onChange={vi.fn()}
-        ariaLabel="Conversation type"
-      />,
+    expect(screen.getByTestId("team-mode-cluster")).toHaveTextContent(
+      "团队协作",
     );
-
-    expect(
-      screen.getByRole("button", { name: "Conversation type: On demand" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Project")).toBeNull();
+    expect(screen.queryByTestId("team-mode-swarm")).toBeNull();
+    expect(screen.queryByText("并行共创")).toBeNull();
   });
 });

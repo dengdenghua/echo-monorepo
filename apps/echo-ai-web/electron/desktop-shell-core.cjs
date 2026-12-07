@@ -11,6 +11,122 @@
 const path = require("path");
 const fs = require("fs");
 
+const DANGEROUS_OPEN_EXTENSIONS = new Set([
+  ".exe",
+  ".msi",
+  ".bat",
+  ".cmd",
+  ".ps1",
+  ".psm1",
+  ".psd1",
+  ".vbs",
+  ".vbe",
+  ".js",
+  ".jse",
+  ".wsf",
+  ".wsh",
+  ".hta",
+  ".scr",
+  ".cpl",
+  ".msc",
+  ".reg",
+  ".lnk",
+  ".url",
+  ".inf",
+  ".app",
+  ".command",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".pkg",
+  ".dmg",
+  ".jar",
+  ".py",
+  ".rb",
+  ".pl",
+  ".php",
+  ".com",
+  ".pif",
+]);
+
+function normalizeForComparison(targetPath) {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isWithinRoot(targetPath, rootPath) {
+  const target = normalizeForComparison(targetPath);
+  const root = normalizeForComparison(rootPath);
+  const sep = process.platform === "win32" ? "\\" : "/";
+  const rootPrefix = root.endsWith(sep) ? root : root + sep;
+  return target === root || target.startsWith(rootPrefix);
+}
+
+function resolveRealTarget(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+/**
+ * Reject UNC paths, Windows extended/NT prefixes, NUL bytes, control chars,
+ * and Windows alternate data stream (ADS) colons. Returns normalized path or null.
+ */
+function isSafeLocalPath(candidate) {
+  if (typeof candidate !== "string") return null;
+  const trimmed = candidate.trim();
+  if (!trimmed || /[\0-\x1f]/.test(trimmed)) return null;
+  if (
+    trimmed.startsWith("\\\\") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("\\??\\")
+  ) {
+    return null;
+  }
+  if (!path.isAbsolute(trimmed)) return null;
+  const afterDrive = /^[A-Za-z]:/.test(trimmed) ? trimmed.slice(2) : trimmed;
+  if (afterDrive.includes(":")) return null;
+  return path.resolve(trimmed);
+}
+
+function validateRevealItemPath(candidate) {
+  const safePath = isSafeLocalPath(candidate);
+  if (!safePath) {
+    return { ok: false, error: "Unsafe local file path" };
+  }
+  return { ok: true, path: safePath };
+}
+
+function validateOpenItemPath(candidate, allowedRoots = []) {
+  const safePath = isSafeLocalPath(candidate);
+  if (!safePath) {
+    return { ok: false, error: "Unsafe local file path" };
+  }
+  const ext = path.extname(safePath).toLowerCase();
+  if (DANGEROUS_OPEN_EXTENSIONS.has(ext)) {
+    return { ok: false, error: `Opening executable files (${ext}) is blocked` };
+  }
+  const realTarget = resolveRealTarget(safePath);
+  const realExt = path.extname(realTarget).toLowerCase();
+  if (DANGEROUS_OPEN_EXTENSIONS.has(realExt)) {
+    return {
+      ok: false,
+      error: `Opening executable files (${realExt}) is blocked`,
+    };
+  }
+  if (Array.isArray(allowedRoots) && allowedRoots.length > 0) {
+    const allowed = allowedRoots
+      .filter((r) => typeof r === "string" && r.trim())
+      .map((r) => resolveRealTarget(r));
+    if (!allowed.some((root) => isWithinRoot(realTarget, root))) {
+      return { ok: false, error: "Path is outside allowed directories" };
+    }
+  }
+  return { ok: true, path: safePath };
+}
+
 /**
  * True only for a direct child of ``desktopDir``. The desktop itself, a
  * parent, or a nested path is rejected — keeps the destructive bridges
@@ -81,6 +197,9 @@ function writeJournalFile(filePath, entries) {
 
 module.exports = {
   isDirectDesktopItem,
+  isSafeLocalPath,
+  validateOpenItemPath,
+  validateRevealItemPath,
   resolveMoveTarget,
   buildDesktopItem,
   readJournalFile,

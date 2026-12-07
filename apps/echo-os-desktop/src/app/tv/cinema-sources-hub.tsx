@@ -1342,6 +1342,7 @@ export function TVCinemaSourcesHub({
             key={tab.id}
             type="button"
             data-tv-focus
+            data-tv-initial={hubTab === tab.id ? true : undefined}
             role="tab"
             aria-selected={hubTab === tab.id}
             onClick={() => setHubTab(tab.id)}

@@ -15,7 +15,7 @@ import type {
   SystemActionCapabilities,
   SystemControlState,
 } from "@/types/electron";
-import type { MacSystemAction, MacSystemCapabilities } from "./macos-shell";
+import type { MacSystemAction, MacSystemCapabilities } from "./shell/mac-shell-types";
 
 const NO_SYSTEM_CAPABILITIES: SystemActionCapabilities = {
   nativeShell: false,

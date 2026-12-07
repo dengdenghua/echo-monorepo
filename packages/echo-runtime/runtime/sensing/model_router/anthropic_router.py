@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import re
@@ -22,11 +21,13 @@ from runtime.platform.models import CostEntry
 
 _logger = logging.getLogger(__name__)
 
+from ._response_parsers import tool_call_from_arguments
 from .models import (
     Message,
     ModelRequest,
     ModelResponse,
     ModelRouter,
+    ToolCall,
     thinking_budget_for_effort,
 )
 
@@ -47,6 +48,25 @@ def _estimate_usd(model: str, in_tok: int, out_tok: int) -> float:
 
 
 from .provider import Provider, ProviderCapabilities
+
+
+def _tool_calls_from_content(
+    content: Any, streamed: dict[str, ToolCall] | None = None
+) -> list[ToolCall]:
+    calls = []
+    for block in content or []:
+        if getattr(block, "type", None) != "tool_use":
+            continue
+        call_id = getattr(block, "id", "") or ""
+        calls.append(
+            (streamed or {}).get(call_id)
+            or tool_call_from_arguments(
+                call_id=call_id,
+                name=getattr(block, "name", "") or "",
+                value=getattr(block, "input", None),
+            )
+        )
+    return calls
 
 
 class AnthropicModelRouter(Provider, ModelRouter):
@@ -118,18 +138,12 @@ class AnthropicModelRouter(Provider, ModelRouter):
                     request.images_b64,
                 )
 
-            system_arg: Any = None
-            if system_text:
-                if _should_cache_system(system_text):
-                    system_arg = [
-                        {
-                            "type": "text",
-                            "text": system_text,
-                            "cache_control": {"type": "ephemeral"},
-                        }
-                    ]
-                else:
-                    system_arg = system_text
+            tool_dicts = [t.model_dump() for t in request.tools] if request.tools else None
+            system_arg, cached_msgs, cached_tools = _apply_prompt_cache_hints(
+                system_text,
+                user_assistant_msgs,
+                tool_dicts,
+            )
 
             # Extended thinking · capable models (Sonnet 4+, Opus 4+)
             # emit a separate thinking block when ``thinking={"type":
@@ -142,15 +156,12 @@ class AnthropicModelRouter(Provider, ModelRouter):
                 "max_tokens": request.max_tokens,
                 "temperature": request.temperature,
                 "system": system_arg,
-                "messages": user_assistant_msgs,
+                "messages": cached_msgs,
             }
             # Same tools-vs-thinking priority as call_stream · see
             # the long comment there.
-            if request.tools:
-                from .prompt_cache import prepare_cached_tools
-
-                tool_dicts = [t.model_dump() for t in request.tools]
-                create_kwargs["tools"] = prepare_cached_tools(tool_dicts)
+            if cached_tools is not None:
+                create_kwargs["tools"] = cached_tools
                 if request.require_tool_use:
                     create_kwargs["tool_choice"] = {"type": "any"}
             elif request.enable_thinking:
@@ -268,19 +279,7 @@ class AnthropicModelRouter(Provider, ModelRouter):
             )
 
             # Extract tool_use blocks (native tool_use path).
-            from .models import ToolCall
-
-            tool_calls: list[ToolCall] = []
-            for block in getattr(resp, "content", None) or []:
-                if getattr(block, "type", None) == "tool_use":
-                    inp = getattr(block, "input", None)
-                    tool_calls.append(
-                        ToolCall(
-                            id=getattr(block, "id", "") or "",
-                            name=getattr(block, "name", "") or "",
-                            input=inp if isinstance(inp, dict) else {},
-                        )
-                    )
+            tool_calls = _tool_calls_from_content(getattr(resp, "content", None))
 
             return ModelResponse(
                 text=text,
@@ -355,25 +354,19 @@ class AnthropicModelRouter(Provider, ModelRouter):
                     request.images_b64,
                 )
 
-            system_arg: Any = None
-            if system_text:
-                if _should_cache_system(system_text):
-                    system_arg = [
-                        {
-                            "type": "text",
-                            "text": system_text,
-                            "cache_control": {"type": "ephemeral"},
-                        }
-                    ]
-                else:
-                    system_arg = system_text
+            tool_dicts = [t.model_dump() for t in request.tools] if request.tools else None
+            system_arg, cached_msgs, cached_tools = _apply_prompt_cache_hints(
+                system_text,
+                user_assistant_msgs,
+                tool_dicts,
+            )
 
             create_kwargs: dict[str, Any] = {
                 "model": model,
                 "max_tokens": request.max_tokens,
                 "temperature": request.temperature,
                 "system": system_arg,
-                "messages": user_assistant_msgs,
+                "messages": cached_msgs,
             }
             # Tool catalog · when the caller opted into native
             # tool_use, translate our ``ToolSpec`` objects into
@@ -382,11 +375,8 @@ class AnthropicModelRouter(Provider, ModelRouter):
             # wins because the caller explicitly passed a tool list
             # (whereas enable_thinking defaults to on for Claude 4+
             # via our fast-path heuristic).
-            if request.tools:
-                from .prompt_cache import prepare_cached_tools
-
-                tool_dicts = [t.model_dump() for t in request.tools]
-                create_kwargs["tools"] = prepare_cached_tools(tool_dicts)
+            if cached_tools is not None:
+                create_kwargs["tools"] = cached_tools
                 # ``{"type": "any"}`` forces *some* tool call without naming
                 # which — the agentic loop asks for it after a prose-only
                 # round so narration is not an available decode. Omitted
@@ -422,6 +412,8 @@ class AnthropicModelRouter(Provider, ModelRouter):
             _tool_id: str | None = None
             _tool_name: str | None = None
             _tool_input_buf: list[str] = []
+            _tool_initial_input: Any = {}
+            _stream_tool_calls: dict[str, ToolCall] = {}
 
             final_msg: Any = None
             try:
@@ -462,23 +454,20 @@ class AnthropicModelRouter(Provider, ModelRouter):
                                 _tool_id = getattr(block, "id", None)
                                 _tool_name = getattr(block, "name", None)
                                 _tool_input_buf = []
+                                _tool_initial_input = getattr(block, "input", {})
                             continue
                         if etype == "content_block_stop":
                             if _tool_id and _tool_name:
                                 raw_json = "".join(_tool_input_buf)
-                                try:
-                                    parsed = __import__("json").loads(raw_json) if raw_json else {}
-                                except json.JSONDecodeError:
-                                    parsed = {}
-                                from .models import ToolCall
-
+                                call = tool_call_from_arguments(
+                                    call_id=_tool_id,
+                                    name=_tool_name,
+                                    value=raw_json if _tool_input_buf else _tool_initial_input,
+                                )
+                                _stream_tool_calls[call.id] = call
                                 yield ModelStreamEvent(
                                     type="tool_use",
-                                    tool_call=ToolCall(
-                                        id=_tool_id,
-                                        name=_tool_name,
-                                        input=parsed if isinstance(parsed, dict) else {},
-                                    ),
+                                    tool_call=call,
                                 )
                                 _tool_id = None
                                 _tool_name = None
@@ -576,19 +565,15 @@ class AnthropicModelRouter(Provider, ModelRouter):
             # stream, but the ``done`` frame's ``ModelResponse``
             # carries the full list for consumers that want a
             # single source of truth.
-            from .models import ToolCall
-
-            tool_calls: list[ToolCall] = []
-            for block in getattr(final_msg, "content", None) or []:
-                if getattr(block, "type", None) == "tool_use":
-                    inp = getattr(block, "input", None)
-                    tool_calls.append(
-                        ToolCall(
-                            id=getattr(block, "id", "") or "",
-                            name=getattr(block, "name", "") or "",
-                            input=inp if isinstance(inp, dict) else {},
-                        )
-                    )
+            if _tool_id and _tool_name:
+                _stream_tool_calls[_tool_id] = ToolCall(
+                    id=_tool_id,
+                    name=_tool_name,
+                    arguments_error="incomplete tool argument stream",
+                )
+            tool_calls = _tool_calls_from_content(
+                getattr(final_msg, "content", None), _stream_tool_calls
+            )
 
             yield ModelStreamEvent(
                 type="done",
@@ -630,6 +615,38 @@ def _should_cache_system(text: str) -> bool:
     from .prompt_cache import MIN_CACHE_CHARS as _MCC
 
     return len(text) >= max(_CACHE_MIN_CHARS, _MCC)
+
+
+def _apply_prompt_cache_hints(
+    system_text: str,
+    messages: list[dict[str, Any]],
+    tool_dicts: list[dict[str, Any]] | None,
+) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]] | None]:
+    from .prompt_cache import prepare_cached_messages, prepare_cached_tools
+
+    has_system_cache = bool(system_text and _should_cache_system(system_text))
+    system_arg: Any = None
+    if system_text:
+        if has_system_cache:
+            system_arg = [
+                {
+                    "type": "text",
+                    "text": system_text,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
+        else:
+            system_arg = system_text
+    cached_tools = prepare_cached_tools(tool_dicts) if tool_dicts else None
+    has_tools_cache = bool(
+        cached_tools and any(isinstance(t, dict) and "cache_control" in t for t in cached_tools)
+    )
+    cached_messages = prepare_cached_messages(
+        messages,
+        has_system_cache=has_system_cache,
+        has_tools_cache=has_tools_cache,
+    )
+    return system_arg, cached_messages, cached_tools
 
 
 def _split_system(messages: list[Message]) -> tuple[str, list[dict]]:

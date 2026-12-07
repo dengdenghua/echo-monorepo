@@ -5,6 +5,9 @@ set -euo pipefail
 DESKTOP_ROOT=/opt/echo-os
 DESKTOP_BINARY="$DESKTOP_ROOT/frontend/release/linux-unpacked/echo-os-desktop"
 CHROME_SANDBOX="$DESKTOP_ROOT/frontend/release/linux-unpacked/chrome-sandbox"
+ECHO_SHELL_BINARY=/opt/echo-shell/echo_shell
+ECHO_SHELL_MAIN="$DESKTOP_ROOT/frontend/scripts/echo-shell-main.mjs"
+ECHO_SHELL_MANIFEST=/opt/echo-shell/echo-shell-runtime.json
 UPDATE_COMMAND=/usr/bin/echo-os-update
 UPDATE_CHANNEL_COMMAND=/usr/bin/echo-os-update-channel
 UPDATE_APPLY_HELPER=/usr/lib/echo-os/echo-os-update-apply
@@ -167,6 +170,10 @@ WSD_DROPIN=/etc/systemd/system/wsdd2.service.d/echo.conf
 }
 [[ -f "$CHROME_SANDBOX" ]] || {
   echo "Electron chrome-sandbox is missing from the image" >&2
+  exit 1
+}
+[[ -x "$ECHO_SHELL_BINARY" && -f "$ECHO_SHELL_MAIN" && -f "$ECHO_SHELL_MANIFEST" && -x /usr/bin/node ]] || {
+  echo "Zero-Electron echo_shell v0.3.0 runtime is incomplete in the image" >&2
   exit 1
 }
 [[ -x "$SYSUPDATE_BINARY" ]] || {
@@ -437,7 +444,7 @@ PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 "$PRINTING_POLICY"
    -f /usr/lib/udev/rules.d/60-libsane1.rules && \
    -f /usr/lib/udev/rules.d/99-libsane1.rules && \
    -f /usr/share/applications/org.kde.skanpage.desktop && \
-   -f /usr/lib/systemd/system/saned.service && \
+   ( -f /usr/lib/systemd/system/saned.service || -L /usr/lib/systemd/system/saned.service ) && \
    -f /usr/lib/systemd/system/saned.socket && \
    -f /usr/lib/systemd/system/saned@.service && \
    -x /usr/sbin/ipp-usb && -f /usr/lib/systemd/system/ipp-usb.service && \
@@ -709,7 +716,7 @@ for kernel_tree in "${ZFS_KERNEL_TREES[@]}"; do
     exit 1
   }
   dkms_tree="$(realpath -e -- "$dkms_tree")"
-  for component in zfs spl zavl znvpair zunicode zcommon icp; do
+  for component in zfs spl; do
     module_file="$(/usr/sbin/modinfo -k "$kernel_release" -F filename "$component")" || {
       echo "OpenZFS DKMS module is missing: $component/$kernel_release" >&2
       exit 1
@@ -930,6 +937,21 @@ install -d -m 0700 -o root -g root \
 # Compile the curated first-release locale set. C.UTF-8 remains the neutral
 # generic-image default and does not require an entry in locale.gen.
 locale-gen
+
+# Debian console-data ships *.kmap.gz under /usr/share/keymaps, while
+# systemd 257 localectl/systemd-localed scans only *.map and *.map.gz.
+# Hardlink sibling *.map.gz entries (DT_REG, zero extra disk bytes) so
+# localectl list-keymaps and set-keymap work natively.
+if [[ -d /usr/share/keymaps ]]; then
+  while IFS= read -r -d '' kmap; do
+    target="${kmap%.kmap.gz}.map.gz"
+    [[ -e "$target" ]] || ln "$kmap" "$target"
+  done < <(find /usr/share/keymaps -type f -name '*.kmap.gz' -print0)
+fi
+[[ -f /usr/share/keymaps/i386/qwerty/us.map.gz ]] || {
+  echo "Echo OS console keymap compatibility bridge failed for us.map.gz" >&2
+  exit 1
+}
 
 # A cloned generic image must not ship one device's identity. The separately
 # built systemd initrd binds the per-device copy from persistent /var before

@@ -378,6 +378,18 @@ export async function apiFetch<M extends HttpMethod, P extends ApiPath<M>>(
 }
 
 /**
+ * Low-level pass-through to the browser `fetch` for callers that must control
+ * exact RequestInit semantics (third-party CORS providers with `credentials: "omit"`
+ * or same-origin integrity probes that must not attach/mutate headers or follow redirects).
+ */
+export function externalFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  return fetch(input, init);
+}
+
+/**
  * Escape hatch for routes the OpenAPI snapshot does not describe (or
  * describes wrongly). Same headers/errors/parsing as the typed helpers; the
  * ``path`` is used verbatim, so callers encode their own segments.

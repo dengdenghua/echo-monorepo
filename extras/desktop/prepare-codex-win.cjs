@@ -9,8 +9,10 @@ const fs = require("fs");
 const path = require("path");
 const { createRequire } = require("module");
 
+const { resolveDesktopAppPaths } = require("./resolve-app-root.cjs");
+
 const repoRoot = path.resolve(__dirname, "..", "..");
-const frontendRoot = path.join(repoRoot, "frontend");
+const { appRoot: frontendRoot, lockFilePath } = resolveDesktopAppPaths(repoRoot);
 const outputRoot = path.join(__dirname, "build", "codex");
 const CODEX_VERSION = "0.162.0";
 const PLATFORM_PACKAGE = "@openai/codex-win32-x64";
@@ -216,10 +218,7 @@ function resolvePinnedPlatformPackage() {
   }
 
   const frontendRequire = createRequire(frontendPackagePath);
-  const lockText = fs.readFileSync(
-    path.join(frontendRoot, "pnpm-lock.yaml"),
-    "utf8",
-  );
+  const lockText = fs.readFileSync(lockFilePath, "utf8").replace(/\r\n/g, "\n");
   const lockedPlatformPackage = [
     `  '@openai/codex@${CODEX_VERSION}-win32-x64':`,
     `    resolution: {integrity: ${PLATFORM_PACKAGE_INTEGRITY}}`,

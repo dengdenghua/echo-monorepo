@@ -114,6 +114,7 @@ def create_team_tasks_router(
         router,
         runtime,
         require_auth=require_auth,
+        room_membership_resolver=room_membership_resolver,
         has_membership_resolver=room_membership_resolver is not None
         or room_participant_resolver is not None,
     )
@@ -124,11 +125,23 @@ def create_team_tasks_router(
     return router
 
 
+def _room_has_members(
+    resolver: RoomMembershipResolver | None, room_id: str
+) -> bool:
+    if resolver is None:
+        return False
+    try:
+        return bool(resolver(room_id))
+    except (KeyError, ValueError, RuntimeError):
+        return False
+
+
 def _register_task_routes(
     router: Any,
     runtime: TeamTaskRuntime,
     *,
     require_auth: bool,
+    room_membership_resolver: RoomMembershipResolver | None,
     has_membership_resolver: bool,
 ) -> None:
     # Keep HTTP route declarations here for the capability evidence scanner.
@@ -136,7 +149,19 @@ def _register_task_routes(
     def list_tasks(request: Request, room_id: str | None = None) -> dict[str, Any]:
         actor, tenant = runtime.access.identity(request)
         if room_id:
-            runtime.access.require_member(actor, room_id, tenant)
+            try:
+                runtime.access.require_member(actor, room_id, tenant)
+            except HTTPException as exc:
+                if (
+                    exc.status_code == 403
+                    and actor
+                    and room_id.startswith("collab-")
+                    and not runtime.list_tasks(room_id)
+                    and not _room_has_members(room_membership_resolver, room_id)
+                ):
+                    return {"tasks": [], "count": 0}
+                raise
+            room_id = runtime.access.canonical_room_id(actor, room_id, tenant)
         elif require_auth and not has_membership_resolver:
             raise HTTPException(503, "room membership resolver unavailable")
         items = runtime.list_tasks(room_id)

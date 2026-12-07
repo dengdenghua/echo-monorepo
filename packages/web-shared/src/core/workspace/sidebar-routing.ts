@@ -139,8 +139,6 @@ export function isCompanySurfaceRoute(pathname: string) {
     pathname.startsWith("/workspace/nas/") ||
     pathname === "/workspace/database" ||
     pathname.startsWith("/workspace/database/") ||
-    pathname === "/workspace/evolution" ||
-    pathname.startsWith("/workspace/evolution/") ||
     pathname === "/workspace/knowledge" ||
     pathname.startsWith("/workspace/knowledge/")
   );

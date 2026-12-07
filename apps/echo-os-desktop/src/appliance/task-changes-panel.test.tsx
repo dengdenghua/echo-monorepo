@@ -272,4 +272,77 @@ describe("task provider changes", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "刷新变更" })).toBeEnabled();
   });
+
+  it("executes verified rollback directly after administrator password approval", async () => {
+    const user = userEvent.setup();
+    const fetcher = vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/undo-preview")) return response(preview()) as Response;
+      if (url === "/api/appliance/approvals") {
+        return response({
+          approvalToken: "tok-undo-1",
+          expiresIn: 60,
+          action: "files.organize.undo",
+          target: "b".repeat(64),
+        }) as Response;
+      }
+      if (url.endsWith(`/organize/plans/${"b".repeat(64)}/apply`)) {
+        return response({
+          schema: "echo.files.organize.result.v1",
+          planId: "b".repeat(64),
+          operationId: "b".repeat(64),
+          taskId: "task-a",
+          direction: "undo",
+          state: "completed",
+          executionComplete: true,
+          counts: {
+            moved: 1,
+            conflicts: 0,
+            failed: 0,
+            pending: 0,
+            uncertain: 0,
+            skipped: 0,
+          },
+          results: [
+            {
+              entryId: "one",
+              source: "Invoices/2026/09/one.txt",
+              target: "Invoices/one.txt",
+              status: "moved",
+              committed: true,
+              reason: null,
+              recoveryPaths: [],
+              actualPath: "Invoices/one.txt",
+            },
+          ],
+          reviewCount: 0,
+        }) as Response;
+      }
+      return response(view()) as Response;
+    });
+
+    render(<TaskChangesPanel taskId="task-a" />);
+    await user.click(await screen.findByRole("button", { name: "预览撤销" }));
+    await user.click(await screen.findByTestId("task-undo-execute-btn"));
+    expect(
+      await screen.findByRole("heading", { name: "确认执行文件回滚" }),
+    ).toBeInTheDocument();
+    await user.type(
+      screen.getByLabelText("设备管理员密码"),
+      "Admin-Local-2026!",
+    );
+    await user.click(screen.getByRole("button", { name: "验证密码并回滚" }));
+
+    expect(
+      await screen.findByTestId("task-undo-result-banner"),
+    ).toHaveTextContent("已执行安全回滚：恢复 1 项");
+    expect(
+      fetcher.mock.calls.some(([url]) => url === "/api/appliance/approvals"),
+    ).toBe(true);
+    expect(
+      fetcher.mock.calls.some(([url]) =>
+        String(url).endsWith(`/organize/plans/${"b".repeat(64)}/apply`),
+      ),
+    ).toBe(true);
+  });
 });

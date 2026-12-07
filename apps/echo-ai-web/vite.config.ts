@@ -260,6 +260,7 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
+    target: ["es2022", "chrome120"],
     sourcemap: process.env.ECHO_SOURCEMAP === "1" ? "hidden" : false,
     reportCompressedSize: true,
     // Most heavy engines are split below 800 KB. Mermaid's
@@ -283,7 +284,18 @@ export default defineConfig({
             return "vite-runtime";
           }
 
+          const normalized = id.replace(/\\/g, "/");
           const pkg = packageNameFromNodeModule(id);
+
+          if (pkg === "zod") {
+            return "vendor-zod";
+          }
+          if (pkg === "ai" || pkg?.startsWith("@ai-sdk/")) {
+            return "vendor-ai-sdk";
+          }
+          if (normalized.includes("/packages/web-shared/src/components/workspace/chat-input-box/")) {
+            return "workspace-composer";
+          }
 
           if (
             id.includes("node_modules/react-dom") ||

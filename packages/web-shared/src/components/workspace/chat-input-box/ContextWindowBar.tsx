@@ -98,29 +98,10 @@ export function ContextWindowBar({
           maxContextTokens={maxContextTokens}
           segments={segments}
         />
-        {openStatusMenu ? (
+        {onCompressContext && !openStatusMenu ? (
           <button
             type="button"
-            onClick={() => {
-              handingOff.current = true;
-              setOpen(false);
-              window.setTimeout(openStatusMenu, 0);
-            }}
-            className="mt-3 flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-muted text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-          >
-            {isCompressingContext ? (
-              <Loader2Icon
-                className="size-3.5 animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <ListFilterIcon className="size-3.5" aria-hidden="true" />
-            )}
-            {sessionStatusCopy(locale).openInPanel}
-          </button>
-        ) : onCompressContext ? (
-          <button
-            type="button"
+            data-testid="context-window-compress-btn"
             onClick={() => void onCompressContext()}
             disabled={isCompressingContext || contextTokens <= 0}
             className="mt-3 flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-muted text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground disabled:cursor-default disabled:opacity-50"
@@ -134,6 +115,20 @@ export function ContextWindowBar({
             {isCompressingContext
               ? t.contextCompressor.compressing
               : t.agentWorkbenchPages.contextCompress}
+          </button>
+        ) : null}
+        {openStatusMenu ? (
+          <button
+            type="button"
+            onClick={() => {
+              handingOff.current = true;
+              setOpen(false);
+              window.setTimeout(openStatusMenu, 0);
+            }}
+            className="mt-2 flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-border/60 bg-background text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            <ListFilterIcon className="size-3.5" aria-hidden="true" />
+            {sessionStatusCopy(locale).openInPanel}
           </button>
         ) : null}
       </DropdownMenuContent>

@@ -6,14 +6,126 @@ Extracted from ``react_context.py``. Pure builders/helpers — no behaviour chan
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
+import mimetypes
+import stat
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 _ATTACHMENT_PREVIEW_PER_FILE_CHARS = 4_000
 _ATTACHMENT_PREVIEW_TOTAL_CHARS = 12_000
+_MAX_SERVER_IMAGE_BYTES = 10 * 1024 * 1024
 
 _logger = logging.getLogger(__name__)
+
+
+def _has_reparse_or_symlink(root: Path, target: Path) -> bool:
+    try:
+        rel = target.relative_to(root)
+    except ValueError:
+        return True
+    cur = root
+    for part in ("", *rel.parts):
+        cur = cur / part if part else cur
+        try:
+            st = cur.lstat()
+        except OSError:
+            return True
+        if stat.S_ISLNK(st.st_mode) or bool(
+            getattr(st, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        ):
+            return True
+    return False
+
+
+def _permitted_image_roots() -> list[Path]:
+    roots: list[Path] = []
+    try:
+        from runtime.platform.process.paths import app_paths
+
+        paths = app_paths()
+        for candidate in (
+            paths.data_dir / "thread_uploads",
+            paths.data_dir / "workspaces",
+            paths.data_dir,
+        ):
+            resolved = candidate.resolve(strict=False)
+            if resolved not in roots:
+                roots.append(resolved)
+    except Exception:  # noqa: BLE001 — optional in stripped tests
+        pass
+    try:
+        from runtime.platform.process.session import current_session
+
+        sess = current_session()
+        meta = getattr(sess, "metadata", None) if sess is not None else None
+        if isinstance(meta, dict):
+            extra_roots = meta.get("attachmentReadRoots")
+            if isinstance(extra_roots, (list, tuple)):
+                for item in extra_roots:
+                    if isinstance(item, str) and item.strip():
+                        roots.append(Path(item).expanduser().resolve(strict=False))
+            for key in ("_artifact_output_root", "workspace_path", "workspacePath"):
+                val = meta.get(key)
+                if isinstance(val, str) and val.strip():
+                    roots.append(Path(val).expanduser().resolve(strict=False))
+    except Exception:  # noqa: BLE001
+        pass
+    return roots
+
+
+def _data_url_from_uploaded_path(
+    item: dict[str, Any],
+    *,
+    allowed_roots: Sequence[Path] | None = None,
+) -> str | None:
+    if not _looks_like_image_attachment(item):
+        return None
+    raw_path = item.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
+        return None
+    try:
+        candidate = Path(raw_path)
+        resolved = candidate.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if not resolved.is_file():
+        return None
+    roots = list(allowed_roots) if allowed_roots is not None else _permitted_image_roots()
+    if not roots:
+        return None
+    contained = False
+    for root in roots:
+        root_resolved = Path(root).resolve(strict=False)
+        if not _has_reparse_or_symlink(root_resolved, candidate.resolve(strict=False)) and (
+            resolved == root_resolved or root_resolved in resolved.parents
+        ):
+            contained = True
+            break
+    if not contained:
+        return None
+    try:
+        size = resolved.stat().st_size
+        if size <= 0 or size > _MAX_SERVER_IMAGE_BYTES:
+            return None
+        raw_bytes = resolved.read_bytes()
+    except OSError:
+        return None
+    mime = (
+        item.get("mediaType")
+        or item.get("media_type")
+        or item.get("mime_type")
+        or mimetypes.guess_type(resolved.name)[0]
+        or "image/png"
+    )
+    if not isinstance(mime, str) or not mime.lower().startswith("image/"):
+        mime = "image/png"
+    encoded = base64.b64encode(raw_bytes).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
 
 
 def _build_user_message_content(
@@ -126,6 +238,8 @@ def _attachment_context_appendix(
 
 def _image_blocks_from_attachments(
     attachments: Any,
+    *,
+    allowed_roots: Sequence[Path] | None = None,
 ) -> tuple[list[dict[str, Any]], set[int]]:
     """Extract OpenAI-shaped image_url blocks from raw attachment dicts.
 
@@ -171,6 +285,10 @@ def _image_blocks_from_attachments(
                 )
             ):
                 url = raw_url
+        if not url:
+            server_data_url = _data_url_from_uploaded_path(item, allowed_roots=allowed_roots)
+            if server_data_url:
+                url = server_data_url
         if not url:
             continue
         consumed.add(index)

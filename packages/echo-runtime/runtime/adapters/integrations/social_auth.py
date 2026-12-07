@@ -17,7 +17,8 @@ from fastapi.responses import RedirectResponse
 
 from runtime.platform.io.sqlite import connect_closing
 from runtime.safety.auth.identity import Identity, encode_jwt_hs256
-from runtime.safety.auth.principal import set_session_cookie
+from runtime.safety.auth.login_throttle import AuthAttemptLimiter
+from runtime.safety.auth.principal import _request_is_https, set_session_cookie
 
 PROVIDERS = {
     "google": (
@@ -43,6 +44,28 @@ def safe_return_to(value: str) -> str:
     )
 
 
+def _set_flow_cookie(response: RedirectResponse, binding: str, secure: bool) -> None:
+    response.set_cookie(
+        "echo_oauth_flow",
+        binding,
+        max_age=600,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/api/auth/social",
+    )
+
+
+def _delete_flow_cookie(response: RedirectResponse, secure: bool) -> None:
+    response.delete_cookie(
+        "echo_oauth_flow",
+        path="/api/auth/social",
+        secure=secure,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 def create_social_auth_router(
     *, identity_store, jwt_secret, data_dir: Path, jwt_issuer=None, jwt_audience=None
 ):
@@ -62,6 +85,8 @@ def create_social_auth_router(
         )
     )
     flows: OrderedDict[str, dict] = OrderedDict()
+    start_limit = AuthAttemptLimiter(ip_limit=20, subject_limit=20, window_s=300)
+    callback_limit = AuthAttemptLimiter(ip_limit=30, subject_limit=10, window_s=300)
     database = Path(data_dir) / "social-identities.sqlite3"
     database.parent.mkdir(parents=True, exist_ok=True)
     with connect_closing(database) as db:
@@ -100,7 +125,8 @@ def create_social_auth_router(
         }
 
     @router.get("/{provider}/start")
-    async def start(provider: str, return_to: str = "/workspace/realtime/new"):
+    async def start(provider: str, request: Request, return_to: str = "/workspace/realtime/new"):
+        start_limit.check(request, provider)
         if provider not in PROVIDERS or not enabled(provider):
             raise HTTPException(503, "此登录方式尚未配置，请使用邮箱登录。")
         now = time.monotonic()
@@ -121,11 +147,7 @@ def create_social_auth_router(
             "return_to": safe_return_to(return_to),
             "expires": now + 600,
         }
-        challenge = (
-            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-            .rstrip(b"=")
-            .decode()
-        )
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         params = {
             "client_id": credentials(provider)[0],
             "redirect_uri": f"{origin}/api/auth/social/{provider}/callback",
@@ -138,15 +160,8 @@ def create_social_auth_router(
         response = RedirectResponse(
             PROVIDERS[provider][0] + "?" + urlencode(params), status_code=302
         )
-        response.set_cookie(
-            "echo_oauth_flow",
-            binding,
-            max_age=600,
-            httponly=True,
-            secure=parsed.scheme == "https",
-            samesite="lax",
-            path="/api/auth/social",
-        )
+        cookie_secure = parsed.scheme == "https" or _request_is_https(request)
+        _set_flow_cookie(response, binding, cookie_secure)
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -154,6 +169,7 @@ def create_social_auth_router(
     async def callback(
         provider: str, request: Request, state: str = "", code: str = "", error: str = ""
     ):
+        callback_limit.check(request, state or provider)
         flow = flows.get(state)
         if (
             not flow
@@ -165,6 +181,7 @@ def create_social_auth_router(
         ):
             raise HTTPException(400, "登录会话已失效，请重新开始登录。")
         flows.pop(state)
+        cookie_secure = parsed.scheme == "https" or _request_is_https(request)
         failed = RedirectResponse(
             f"{origin}/#/login?"
             + urlencode(
@@ -172,7 +189,7 @@ def create_social_auth_router(
             ),
             status_code=303,
         )
-        failed.delete_cookie("echo_oauth_flow", path="/api/auth/social")
+        _delete_flow_cookie(failed, cookie_secure)
         if error or not code:
             return failed
         try:
@@ -252,7 +269,7 @@ def create_social_auth_router(
         set_session_cookie(
             response, request, encode_jwt_hs256(claims, secret=jwt_secret), max_age=28_800
         )
-        response.delete_cookie("echo_oauth_flow", path="/api/auth/social")
+        _delete_flow_cookie(response, cookie_secure)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response

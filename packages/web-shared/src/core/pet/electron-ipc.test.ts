@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import path, { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -19,9 +19,7 @@ const { registerClipboardWrite, isTrustedClipboardFrame }: {
     event: unknown,
     policy: Record<string, unknown>,
   ) => boolean;
-} = requireElectronModule(
-  resolve(__dirname, "../../../../electron-shared/clipboard-write.cjs"),
-);
+} = requireElectronModule(resolve(__dirname, "../../../../electron-shared/clipboard-write.cjs"));
 const desktopProtocol: {
   DESKTOP_APP_ENTRY_URL: string;
   isDesktopAppURL: (url: string) => boolean;
@@ -55,11 +53,22 @@ function bridge({ packaged = true, disabled = false } = {}) {
     true,
     ts.ScriptKind.JS,
   );
+  const isAppRendererContents = source.statements.find(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) &&
+      node.name?.text === "isAppRendererContents",
+  );
+  const isTrustedAppFrame = source.statements.find(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) && node.name?.text === "isTrustedAppFrame",
+  );
   const registration = source.statements.find(
     (node): node is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(node) && node.name?.text === "registerIpc",
   );
-  if (!registration) throw new Error("Missing desktop IPC registration");
+  if (!isAppRendererContents || !isTrustedAppFrame || !registration) {
+    throw new Error("Missing desktop IPC registration");
+  }
   const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
   const petSidecar = {
     petEventForAgentState: vi.fn((state: string) =>
@@ -72,6 +81,7 @@ function bridge({ packaged = true, disabled = false } = {}) {
   const backendProgress = vi.fn();
   const desktopProcess = {
     platform: "win32",
+    resourcesPath: "/resources",
     argv: [],
     env: { ECHO_PET_DISABLED: disabled ? "1" : "0" },
   };
@@ -90,15 +100,17 @@ function bridge({ packaged = true, disabled = false } = {}) {
     focus: vi.fn(),
   };
   FakeNotification.shown = [];
-  runInNewContext(`${registration.getText(source)}; registerIpc();`, {
-    ipcMain: {
+  runInNewContext(
+    `${isAppRendererContents.getText(source)};\n${isTrustedAppFrame.getText(source)};\n${registration.getText(source)};\nregisterIpc();`,
+    {
+      ipcMain: {
       handle: (
         channel: string,
         handler: (...args: unknown[]) => Promise<unknown>,
       ) => handlers.set(channel, handler),
       on: vi.fn(),
     },
-    app: { isPackaged: packaged },
+    app: { isPackaged: packaged, getPath: () => "/tmp" },
     process: desktopProcess,
     petSidecar,
     ensureOptionalDeps,
@@ -110,9 +122,19 @@ function bridge({ packaged = true, disabled = false } = {}) {
     desktopProtocol,
     Notification: FakeNotification,
     BrowserWindow: { fromWebContents: () => mainWindow },
-    mainWindow,
-    auxiliaryWindows: new Map(),
-  });
+      mainWindow,
+      auxiliaryWindows: new Map(),
+      DEV_URL: "http://127.0.0.1:3000",
+      require: () => ({}),
+      resolveBackendBaseURL: vi.fn(() => "http://127.0.0.1:8310"),
+      shell: { openExternal: vi.fn() },
+      path,
+      fs: { existsSync: () => false },
+      screen: {},
+      __dirname: "",
+      SMOKE_TEST_BACKEND: false,
+    },
+  );
   let api: Window["echo"];
   const electron = {
     contextBridge: {

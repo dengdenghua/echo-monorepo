@@ -117,6 +117,7 @@ def resolve_work_mode(user_context: dict[str, Any] | None) -> WorkMode:
     workflow_preset = (
         str(uc.get("workflow_preset") or metadata.get("workflow_preset") or "").strip().lower()
     )
+    mode_preset = str(uc.get("mode_preset") or metadata.get("mode_preset") or "").strip().lower()
     workflow_mode = (
         str(uc.get("workflow_mode") or metadata.get("workflow_mode") or "").strip().lower()
     )
@@ -125,6 +126,11 @@ def resolve_work_mode(user_context: dict[str, Any] | None) -> WorkMode:
         workflow_mode = (
             str(uc.get("codex_mode") or metadata.get("codex_mode") or "").strip().lower()
         )
+    if not workflow_mode:
+        for preset in (workflow_preset, mode_preset):
+            if preset in {"goal.mode", "plan.mode", "spec.mode"}:
+                workflow_mode = preset.removesuffix(".mode")
+                break
     completion_policy = (
         str(uc.get("completion_policy") or metadata.get("completion_policy") or "").strip().lower()
     )

@@ -19,6 +19,7 @@ const onAsk = vi.fn();
 
 function Home({ topSites = [] }: { topSites?: StartSite[] }) {
   const [query, setQuery] = useState("");
+  const [engine, setEngine] = useState(0);
   return (
     <BrowserStartPage
       active
@@ -26,9 +27,9 @@ function Home({ topSites = [] }: { topSites?: StartSite[] }) {
       onQueryChange={setQuery}
       onSearch={() => onSearch(query)}
       searchInputRef={createRef<HTMLInputElement>()}
-      engines={[{ name: "Bing" }]}
-      selectedEngine={0}
-      onEngineChange={() => {}}
+      engines={[{ name: "Bing" }, { name: "百度" }, { name: "Google" }]}
+      selectedEngine={engine}
+      onEngineChange={setEngine}
       onOpen={onOpen}
       onManageDesktop={() => {}}
       apps={[]}
@@ -92,6 +93,61 @@ describe("AI start page", () => {
     await user.clear(box());
     await user.click(screen.getByRole("button", { name: /github\.com/ }));
     expect(onOpen).toHaveBeenCalledWith("https://github.com/");
+  });
+
+  it("switches between Ask AI and search engines inline and persists choice", async () => {
+    const user = userEvent.setup();
+    const view = renderWithProviders(<Home />);
+
+    await user.click(screen.getByRole("button", { name: "切换搜索方式" }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /问 AI/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: /Bing/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: /百度/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: /Google/ }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitemradio", { name: /百度/ }));
+    expect(box()).toHaveAttribute("placeholder", "使用 百度 搜索，或输入网址");
+    expect(
+      screen.queryByRole("button", { name: /本周最热门的 AI 开源项目/ }),
+    ).not.toBeInTheDocument();
+    expect(localStorage.getItem("echo.browser.start.search-mode.v1")).toBe(
+      "search",
+    );
+
+    await user.type(box(), "OpenAI{Enter}");
+    expect(onSearch).toHaveBeenCalledWith("OpenAI");
+    expect(onAsk).not.toHaveBeenCalled();
+
+    await user.clear(box());
+    await user.type(box(), "example.com{Enter}");
+    expect(onOpen).toHaveBeenCalledWith("https://example.com");
+
+    await user.clear(box());
+    await user.type(box(), "解释一下{ArrowDown}{Enter}");
+    expect(onAsk).toHaveBeenCalledWith("解释一下");
+
+    view.unmount();
+    renderWithProviders(<Home />);
+    expect(localStorage.getItem("echo.browser.start.search-mode.v1")).toBe(
+      "search",
+    );
+
+    await user.click(screen.getByRole("button", { name: "切换搜索方式" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /问 AI/ }));
+    expect(box()).toHaveAttribute("placeholder", "问 AI，或搜索、输入网址");
+    expect(localStorage.getItem("echo.browser.start.search-mode.v1")).toBe(
+      "ai",
+    );
+    await user.type(box(), "再问一次{Enter}");
+    expect(onAsk).toHaveBeenCalledWith("再问一次");
   });
 });
 

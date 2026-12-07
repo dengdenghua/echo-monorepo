@@ -21,6 +21,9 @@ from .orchestrator import TaskRunner
 _log = logging.getLogger(__name__)
 
 _DIRECT_CONVERSATION_MAX_TOKENS = 512
+_EXTERNAL_ROLE_BACKENDS = frozenset(
+    {"opencode_server", "codebuddy_cli", "antigravity_cli", "dsh_acp", "custom_acp"}
+)
 
 
 def member_execution_backend(stack: Any, agent: Any) -> str:
@@ -36,21 +39,34 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
             "opencode_server",
             "codex_app_server",
             "codebuddy_cli",
+            "antigravity_cli",
+            "dsh_acp",
+            "custom_acp",
             "native",
             "echo",
         }:
             raise ValueError(f"unsupported member execution backend: {explicit}")
         return "native" if explicit == "echo" else explicit
     bound = current_execution_request()
-    if bound is not None and bound.task.execution_engine == "codebuddy":
-        return "codebuddy_cli"
     session = current_session()
-    if (
-        bound is not None
-        and session is not None
-        and session.metadata.get("_parent_execution_engine") == "codebuddy"
+    for engine_candidate in (
+        bound.task.execution_engine if bound is not None else None,
+        session.metadata.get("_parent_execution_engine")
+        if bound is not None and session is not None
+        else None,
     ):
-        return "codebuddy_cli"
+        if engine_candidate == "codex" and not (
+            isinstance(capabilities, dict) and capabilities.get("codex_app_server") is False
+        ):
+            return "codex_app_server"
+        if engine_candidate == "codebuddy":
+            return "codebuddy_cli"
+        if engine_candidate == "antigravity":
+            return "antigravity_cli"
+        if engine_candidate == "dsh":
+            return "dsh_acp"
+        if engine_candidate == "acp":
+            return "custom_acp"
     execution = getattr(getattr(stack, "config", None), "execution", None)
     # Legacy embedded hosts have no AgentConfig. Standard application stacks
     # consume the validated default from ExecutionConfig.
@@ -63,6 +79,12 @@ def member_execution_backend(stack: Any, agent: Any) -> str:
 def _external_role_runner(backend):
     if backend == "codebuddy_cli":
         from runtime.execution.codebuddy_roles import run_role_sync
+    elif backend == "antigravity_cli":
+        from runtime.execution.antigravity_roles import run_role_sync
+    elif backend == "dsh_acp":
+        from runtime.execution.dsh_roles import run_role_sync
+    elif backend == "custom_acp":
+        from runtime.execution.acp_custom_roles import run_role_sync
     else:
         from runtime.execution.opencode_roles import run_role_sync
     return run_role_sync
@@ -90,7 +112,7 @@ def _run_direct_conversation_reply(
     selected_model = str(
         requested_model
         if requested_model and requested_model != "echo-ai"
-        else getattr(planner, "planner_model", "") or ""
+        else (getattr(planner, "planner_model", "") or getattr(router, "default_model", "") or "")
     ).strip()
     if not selected_model:
         raise RuntimeError("direct conversation reply has no model")
@@ -236,6 +258,219 @@ def _emit_trajectory_tool_events(
         )
 
 
+def _explicit_role_backend(agent: Any) -> str:
+    capabilities = getattr(agent, "capabilities", None)
+    if not isinstance(capabilities, dict):
+        return ""
+    return str(capabilities.get("execution_backend") or "").strip().casefold()
+
+
+def _router_has_configured_model(router: Any, model_id: str | None = None) -> bool:
+    cur = router
+    for _ in range(8):
+        if type(cur).__name__ == "UnconfiguredModelRouter":
+            return False
+        can_answer = getattr(type(cur), "can_answer", None)
+        if callable(can_answer):
+            return bool(can_answer(cur, model_id or None))
+        current = getattr(type(cur), "current", None)
+        if not callable(current):
+            return True
+        cur = current(cur)
+    return True
+
+
+def _has_live_native_router(stack: Any) -> bool:
+    planner = getattr(stack, "planner", None)
+    router = getattr(planner, "router", None) if planner is not None else None
+    if router is None or not callable(getattr(router, "call", None)):
+        return False
+    selected_model = (
+        str(getattr(planner, "planner_model", "") or "").strip()
+        or str(getattr(router, "default_model", "") or "").strip()
+    )
+    if not selected_model:
+        return False
+    return _router_has_configured_model(router, selected_model)
+
+
+def _codex_member_fallback_available(agent: Any, context: dict[str, Any]) -> bool:
+    if agent is None:
+        return False
+    capabilities = getattr(agent, "capabilities", None)
+    if isinstance(capabilities, dict) and capabilities.get("codex_app_server") is False:
+        return False
+    from runtime.execution.codex_backend.role_runner import (
+        _auth_home_finder,
+        _workspace,
+        codex_app_server_command,
+        deployment_mode,
+        require_codex_backend_enabled,
+        signed_in,
+        state_root_for_workspace,
+    )
+    from runtime.execution.codex_backend.security import CodexSecurityError
+    from runtime.execution.codex_backend.types import ConfigurationError
+    from runtime.platform.runtime_policy.feature_flags import resolution
+    from runtime.safety.auth.scope import TenantScope
+
+    value, source = resolution("execution.codex_app_server")
+    if source not in (None, "default") and value is not True:
+        return False
+    try:
+        require_codex_backend_enabled()
+        codex_app_server_command(agent)
+        session = current_session()
+        mode = deployment_mode()
+        workspace = _workspace(context, session)
+        state_root = state_root_for_workspace(workspace)
+        session_meta = (
+            session.metadata if session is not None and isinstance(session.metadata, dict) else {}
+        )
+        tenant = str(session_meta.get("tenant_id") or context.get("tenant_id") or "local").strip()
+        principal = str(
+            (session.actor if session is not None else "")
+            or context.get("owner_actor_id")
+            or "local"
+        ).strip()
+        scope = (
+            None
+            if mode == "local" and tenant == "local" and principal == "local"
+            else TenantScope(tenant_id=tenant, actor_id=principal)
+        )
+        return bool(signed_in(_auth_home_finder(state_root, scope, mode))())
+    except (CodexSecurityError, ConfigurationError, OSError, ValueError):
+        return False
+
+
+def _run_external_or_fallback(
+    stack: Any,
+    agent: Any,
+    *,
+    backend: str,
+    explicit_backend: str,
+    description: str,
+    context: dict[str, Any],
+    cancel_event: Any,
+) -> tuple[str | None, str | None]:
+    if agent is None:
+        raise ValueError("OpenCode member requires a registered role with a tool policy")
+    run_role_sync = _external_role_runner(backend)
+    from runtime.safety.approval.cancellation import current_cancellation_token
+
+    cancellation = current_cancellation_token()
+    try:
+        return (
+            run_role_sync(
+                stack,
+                agent,
+                description,
+                context=context,
+                interrupted=lambda: (
+                    cancellation.is_cancelled
+                    or bool(cancel_event is not None and cancel_event.is_set())
+                ),
+            ),
+            None,
+        )
+    except Exception as exc:
+        if backend == "opencode_server" and not explicit_backend:
+            from runtime.execution import opencode_backend
+
+            if isinstance(exc, opencode_backend.OpenCodeError) and (
+                str(exc) == opencode_backend.NO_MODEL_MESSAGE
+            ):
+                if _has_live_native_router(stack):
+                    _log.warning("OpenCode member fallback to native router: %s", exc)
+                    return None, "native"
+                if _codex_member_fallback_available(agent, context):
+                    _log.warning("OpenCode member fallback to signed-in Codex: %s", exc)
+                    return None, "codex_app_server"
+        raise
+
+
+def _compose_member_event_callback(
+    agent: Any, context: dict[str, Any]
+) -> Callable[[dict[str, Any]], None] | None:
+    callbacks: list[Callable[[dict[str, Any]], None]] = []
+    agent_id = (
+        str(getattr(agent, "agent_id", None) or getattr(agent, "name", None) or "").strip()
+        if agent is not None
+        else ""
+    )
+    if agent_id:
+        from runtime.execution.subagents.opencode_progress import progress_emitter
+
+        callbacks.append(progress_emitter(agent_id, context))
+    extra = context.get("on_member_event")
+    if callable(extra):
+        callbacks.append(extra)
+    if not callbacks:
+        return None
+    if len(callbacks) == 1:
+        single = callbacks[0]
+
+        def _emit_single(event: dict[str, Any]) -> None:
+            try:
+                single(event)
+            except Exception as exc:  # noqa: BLE001 — telemetry callback must not fail role execution
+                _log.debug("member event callback failed: %s", exc)
+
+        return _emit_single
+
+    def _emit_all(event: dict[str, Any]) -> None:
+        for cb in callbacks:
+            try:
+                cb(event)
+            except Exception as exc:  # noqa: BLE001 — telemetry callback must not fail role execution
+                _log.debug("member event callback failed: %s", exc)
+
+    return _emit_all
+
+
+def _run_codex_member(
+    stack: Any,
+    agent: Any,
+    *,
+    explicit_backend: str,
+    description: str,
+    context: dict[str, Any],
+    cancel_event: Any,
+) -> str:
+    from runtime.execution.codex_backend.role_runner import (
+        agent_uses_codex_execution_backend,
+        run_agent_role_sync,
+    )
+    from runtime.safety.approval.cancellation import current_cancellation_token
+
+    capabilities = getattr(agent, "capabilities", None)
+    explicitly_disabled = (
+        isinstance(capabilities, dict) and capabilities.get("codex_app_server") is False
+    )
+    if explicitly_disabled or (
+        explicit_backend == "codex_app_server" and not agent_uses_codex_execution_backend(agent)
+    ):
+        raise RuntimeError("configured Codex member backend is disabled")
+    parent_cancellation = current_cancellation_token()
+    result = run_agent_role_sync(
+        stack,
+        agent,
+        description,
+        context=context,
+        event_callback=_compose_member_event_callback(agent, context),
+        is_interrupted=lambda: (
+            parent_cancellation.is_cancelled
+            or bool(cancel_event is not None and cancel_event.is_set())
+        ),
+    )
+    if not result.success:
+        detail = result.output or result.status
+        raise RuntimeError(f"Codex role execution failed: {detail}")
+    if context.get("direct_conversation_reply") and not result.output.strip():
+        raise RuntimeError("Codex member returned an empty reply")
+    return result.output or f"[{agent.display_name} completed via Codex]"
+
+
 def make_stack_subagent_runner(
     stack: Any,
     *,
@@ -285,23 +520,20 @@ def make_stack_subagent_runner(
                 model = getattr(agent, "model", None)
 
         backend = member_execution_backend(stack, agent)
-        if backend in {"opencode_server", "codebuddy_cli"}:
-            if agent is None:
-                raise ValueError("OpenCode member requires a registered role with a tool policy")
-            run_role_sync = _external_role_runner(backend)
-            from runtime.safety.approval.cancellation import current_cancellation_token
-
-            cancellation = current_cancellation_token()
-            return run_role_sync(
+        explicit_backend = _explicit_role_backend(agent)
+        if backend in _EXTERNAL_ROLE_BACKENDS:
+            external_reply, fallback_backend = _run_external_or_fallback(
                 stack,
                 agent,
-                description,
+                backend=backend,
+                explicit_backend=explicit_backend,
+                description=description,
                 context=ctx,
-                interrupted=lambda: (
-                    cancellation.is_cancelled
-                    or bool(cancel_event is not None and cancel_event.is_set())
-                ),
+                cancel_event=cancel_event,
             )
+            if external_reply is not None:
+                return external_reply
+            backend = fallback_backend or "native"
 
         # A group-chat bubble is a plain conversational response, not a task
         # graph. Keep it on a tool-free one-call lane so natural prose is not
@@ -317,32 +549,14 @@ def make_stack_subagent_runner(
             )
 
         if agent is not None and backend == "codex_app_server":
-            from runtime.execution.codex_backend.role_runner import (
-                agent_uses_codex_execution_backend,
-                run_agent_role_sync,
-            )
-
-            if not agent_uses_codex_execution_backend(agent):
-                raise RuntimeError("configured Codex member backend is disabled")
-            from runtime.safety.approval.cancellation import current_cancellation_token
-
-            parent_cancellation = current_cancellation_token()
-            result = run_agent_role_sync(
+            return _run_codex_member(
                 stack,
                 agent,
-                description,
+                explicit_backend=explicit_backend,
+                description=description,
                 context=ctx,
-                is_interrupted=lambda: (
-                    parent_cancellation.is_cancelled
-                    or bool(cancel_event is not None and cancel_event.is_set())
-                ),
+                cancel_event=cancel_event,
             )
-            if not result.success:
-                detail = result.output or result.status
-                raise RuntimeError(f"Codex role execution failed: {detail}")
-            if ctx.get("direct_conversation_reply") and not result.output.strip():
-                raise RuntimeError("Codex member returned an empty reply")
-            return result.output or f"[{agent.display_name} completed via Codex]"
 
         from runtime.core.cerebrum.planner import PlannerError
 

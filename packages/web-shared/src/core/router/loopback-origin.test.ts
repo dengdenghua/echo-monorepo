@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { loopbackOriginRedirectURL } from "./loopback-origin";
+import { loopbackOriginRedirectURL, normalizeLoopbackOrigin } from "./loopback-origin";
 
 describe("loopback origin normalization", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   test("keeps canonical localhost untouched", () => {
@@ -13,6 +14,16 @@ describe("loopback origin normalization", () => {
       "http://localhost:3000/#/workspace/agents?surface=chat",
       ),
     ).toBeNull();
+  });
+
+  test("preserves the desktop main-frame origin selected by its launcher", () => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", {
+      echo: { isElectron: true },
+      location: { href: "http://127.0.0.1:13310/#/workspace/design", replace },
+    });
+    expect(normalizeLoopbackOrigin()).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
   });
 
   test("redirects 127 loopback to canonical localhost and preserves route", () => {

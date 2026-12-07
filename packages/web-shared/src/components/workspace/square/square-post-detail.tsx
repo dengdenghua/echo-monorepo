@@ -1,10 +1,13 @@
 import {
   AppWindowIcon,
   BookmarkIcon,
+  CheckIcon,
+  CopyIcon,
   EyeIcon,
   HeartIcon,
   MessageCircleIcon,
   SmartphoneIcon,
+  SparklesIcon,
 } from "lucide-react";
 import { useEffect, useState, type ComponentType } from "react";
 
@@ -18,13 +21,17 @@ import {
 import type { SquareCopy } from "@/core/i18n/locales/square";
 import { cn } from "@/lib/utils";
 
+import { SquareSemanticCover } from "./square-cover";
 import {
+  cleanPostTitle,
   formatCount,
+  isMiniAppPost,
   isSquareTopic,
   postImages,
   relativeTime,
 } from "./square-data";
 import { fetchSquareComments } from "./square-host";
+import { SquareMarkdown } from "./square-markdown";
 import { SquareAvatar } from "./square-post-card";
 import { SquareLoading } from "./square-states";
 import type { SquareComment, SquarePost } from "./square-types";
@@ -35,22 +42,27 @@ type CommentsState =
   | { status: "ready"; comments: SquareComment[] };
 
 /**
- * Post detail, the phone's 帖子详情 read-only: images, body, author, the
- * mini-app card, counts and comments. Liking, saving, commenting and forking
- * need a Square account, which the desktop does not hold.
+ * Post detail (帖子详情): structured Markdown, cover/semantic banner, desktop AI actions,
+ * local bookmarks, stats and read-only phone comments.
  */
 export function SquarePostDetail({
   post,
   copy,
   locale,
+  saved = false,
   onClose,
   onOpenAuthor,
+  onToggleSave,
+  onAskAssistant,
 }: {
   post: SquarePost | null;
   copy: SquareCopy;
   locale: string;
+  saved?: boolean;
   onClose: () => void;
   onOpenAuthor: (post: SquarePost) => void;
+  onToggleSave?: (post: SquarePost) => void;
+  onAskAssistant?: (prompt: string) => void;
 }) {
   return (
     <Sheet open={post !== null} onOpenChange={(open) => !open && onClose()}>
@@ -64,7 +76,11 @@ export function SquarePostDetail({
             post={post}
             copy={copy}
             locale={locale}
+            saved={saved}
+            onClose={onClose}
             onOpenAuthor={onOpenAuthor}
+            onToggleSave={onToggleSave}
+            onAskAssistant={onAskAssistant}
           />
         )}
       </SheetContent>
@@ -76,15 +92,33 @@ function PostBody({
   post,
   copy,
   locale,
+  saved,
+  onClose,
   onOpenAuthor,
+  onToggleSave,
+  onAskAssistant,
 }: {
   post: SquarePost;
   copy: SquareCopy;
   locale: string;
+  saved: boolean;
+  onClose: () => void;
   onOpenAuthor: (post: SquarePost) => void;
+  onToggleSave?: (post: SquarePost) => void;
+  onAskAssistant?: (prompt: string) => void;
 }) {
   const images = postImages(post);
   const [imageIndex, setImageIndex] = useState(0);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const displayTitle = cleanPostTitle(post.title || copy.untitled);
+  const isMiniApp = isMiniAppPost(post) || Boolean(post.app_ref);
   const topic =
     isSquareTopic(post.topic) && post.topic !== "recommend"
       ? copy.topics[post.topic]
@@ -97,16 +131,21 @@ function PostBody({
     .filter(Boolean)
     .join(" · ");
 
+  const handleCopy = () => {
+    const payload = [displayTitle, post.content].filter(Boolean).join("\n\n");
+    if (!payload) return;
+    navigator.clipboard?.writeText(payload).catch(() => undefined);
+    setCopied(true);
+  };
+
   return (
     <div className="flex min-h-full flex-col">
       <SheetHeader className="border-b border-border-subtle px-5 py-4 pr-14">
         <SheetTitle className="text-sm">{copy.detail.title}</SheetTitle>
-        <SheetDescription className="sr-only">
-          {post.title || copy.untitled}
-        </SheetDescription>
+        <SheetDescription className="sr-only">{displayTitle}</SheetDescription>
       </SheetHeader>
 
-      {images.length > 0 && (
+      {images.length > 0 ? (
         <figure className="border-b border-border-subtle bg-muted">
           <img
             key={images[imageIndex]}
@@ -142,11 +181,16 @@ function PostBody({
             </figcaption>
           )}
         </figure>
+      ) : (
+        <SquareSemanticCover
+          post={post}
+          className="h-36 shrink-0 border-b border-border-subtle"
+        />
       )}
 
       <div className="space-y-4 px-5 py-4">
         <h2 className="text-base font-semibold leading-snug text-foreground">
-          {post.title || copy.untitled}
+          {displayTitle}
         </h2>
         <button
           type="button"
@@ -168,11 +212,7 @@ function PostBody({
           </span>
         </button>
 
-        {post.content && (
-          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
-            {post.content}
-          </p>
-        )}
+        {post.content && <SquareMarkdown content={post.content} />}
 
         {post.forked_from && (
           <p className="text-xs text-muted-foreground">
@@ -181,6 +221,70 @@ function PostBody({
         )}
 
         {post.app_ref && <AppCard post={post} copy={copy} />}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {onAskAssistant && (
+            <button
+              type="button"
+              onClick={() => {
+                onAskAssistant(
+                  isMiniApp
+                    ? copy.detail.aiForkPrompt(displayTitle, post.content)
+                    : copy.detail.aiTutorialPrompt(displayTitle, post.content),
+                );
+                onClose();
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors duration-150 hover:bg-primary/90"
+            >
+              <SparklesIcon
+                aria-hidden="true"
+                strokeWidth={1.6}
+                className="size-3.5 shrink-0"
+              />
+              {isMiniApp ? copy.detail.aiForkApp : copy.detail.aiUseTutorial}
+            </button>
+          )}
+          {onToggleSave && (
+            <button
+              type="button"
+              aria-pressed={saved}
+              onClick={() => onToggleSave(post)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-sm border px-3 py-2 text-xs font-medium transition-colors duration-150",
+                saved
+                  ? "border-core/40 bg-core/10 text-foreground"
+                  : "border-border-default text-foreground hover:bg-muted",
+              )}
+            >
+              <BookmarkIcon
+                aria-hidden="true"
+                strokeWidth={1.6}
+                className={cn("size-3.5", saved && "fill-current text-core")}
+              />
+              {saved ? copy.detail.savedLocal : copy.detail.saveLocal}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 rounded-sm border border-border-default px-3 py-2 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+          >
+            {copied ? (
+              <CheckIcon
+                aria-hidden="true"
+                strokeWidth={1.6}
+                className="size-3.5 text-emerald-500"
+              />
+            ) : (
+              <CopyIcon
+                aria-hidden="true"
+                strokeWidth={1.6}
+                className="size-3.5"
+              />
+            )}
+            {copied ? copy.detail.copied : copy.detail.copyContent}
+          </button>
+        </div>
 
         <dl className="grid grid-cols-4 gap-2 rounded-md border border-border-subtle p-3">
           <Stat

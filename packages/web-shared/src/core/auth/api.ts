@@ -389,13 +389,22 @@ export async function register(request: RegisterRequest): Promise<User> {
   const res = await fetch(`${getBackendBaseURL()}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify(request),
   });
   if (!res.ok) {
     const err = looseBody(await res.json().catch(() => ({})), hasDetailMessage);
     throw new Error(err.detail ?? `Registration failed: ${res.statusText}`);
   }
-  return looseBody(await res.json(), isUser);
+  const body = (await res.json()) as Record<string, unknown>;
+  const user = looseBody(
+    (body.user ?? body) as Record<string, unknown>,
+    isUser,
+  );
+  if (typeof body.access_token === "string" && body.access_token) {
+    _writeToken(body.access_token, user);
+  }
+  return user;
 }
 
 export async function getMe(): Promise<User> {

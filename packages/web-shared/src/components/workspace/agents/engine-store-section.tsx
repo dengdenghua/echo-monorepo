@@ -7,9 +7,11 @@
  */
 import {
   CloudDownloadIcon,
+  KeyRoundIcon,
   Loader2Icon,
   LockIcon,
   MoreHorizontalIcon,
+  PlusIcon,
   RefreshCwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -17,17 +19,45 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import {
+  AntigravityIcon,
   CodexIcon,
   CodeBuddyIcon,
-  GeminiIcon,
+  DshIcon,
   OpenCodeIcon,
 } from "@/components/workspace/execution-engine-picker";
+import {
+  ClaudeCodeIcon,
+  HermesIcon,
+  KimiCodeIcon,
+  PiIcon,
+  QwenCodeIcon,
+  ZCodeIcon,
+} from "@/components/workspace/managed-acp-icons";
+import { customAcpCopy, type CustomAcpCopy } from "@/core/i18n/locales/custom-acp";
+import {
+  type ManagedAcpAuthCopy,
+  managedAcpAuthCopy,
+} from "@/core/i18n/locales/managed-acp-auth";
 import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
+import {
+  type ManagedAcpAuthState,
+  useManagedAcpAuth,
+} from "@/core/engines/acp-api";
+import { CustomAcpEngineDialog } from "./custom-acp-engine-dialog";
+import {
+  CustomAcpEngineRow,
+  matchesCustomAcpFilter,
+  useCustomAcpManager,
+} from "./custom-acp-engines-section";
 import type { HubAppStatusFilter } from "./hub-apps-filter-bar";
 import {
   HubAssetDetailDialog,
   type HubDetailAsset,
 } from "./hub-asset-detail-dialog";
+import {
+  MANAGED_ACP_AUTH_IDS,
+  managedAcpRowAuthText,
+} from "./managed-acp-auth-panel";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,6 +80,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import {
   engineStoreCopy,
   type EngineStoreCopy,
+  type ManagedEngineDescriptionKey,
 } from "@/core/i18n/locales/engine-store";
 import {
   useCanManageWorkbenches,
@@ -58,24 +89,47 @@ import {
 
 const STATUS_LINE = "mt-0.5 block text-micro";
 
+const ACP_NATIVE_STORE_IDS = new Set([
+  "dsh",
+  "claude-code",
+  "qwen-code",
+  "kimi-code",
+  "pi",
+  "zcode",
+  "hermes",
+]);
+
 function engineIcon(id: string) {
-  return id === "codebuddy" ? (
-    <CodeBuddyIcon className="size-[18px]" />
-  ) : id === "gemini" ? (
-    <GeminiIcon className="size-[18px]" />
-  ) : id === "opencode" ? (
-    <OpenCodeIcon className="size-[18px] overflow-hidden rounded" />
-  ) : (
-    <CodexIcon className="block size-[18px]" />
-  );
+  if (id === "codebuddy") return <CodeBuddyIcon className="size-[18px]" />;
+  if (id === "antigravity") return <AntigravityIcon className="size-[18px]" />;
+  if (id === "dsh") return <DshIcon className="size-[18px]" />;
+  if (id === "opencode") {
+    return <OpenCodeIcon className="size-[18px] overflow-hidden rounded" />;
+  }
+  if (id === "claude-code") return <ClaudeCodeIcon className="size-[18px]" />;
+  if (id === "qwen-code") return <QwenCodeIcon className="size-[18px]" />;
+  if (id === "kimi-code") return <KimiCodeIcon className="size-[18px]" />;
+  if (id === "pi") return <PiIcon className="size-[18px]" />;
+  if (id === "zcode") return <ZCodeIcon className="size-[18px]" />;
+  if (id === "hermes") return <HermesIcon className="size-[18px]" />;
+  return <CodexIcon className="block size-[18px]" />;
 }
 
-function engineDescriptionKey(
-  id: string,
-): keyof EngineStoreCopy["descriptions"] {
-  if (id === "codebuddy") return "codebuddy";
-  if (id === "gemini") return "gemini";
-  if (id === "opencode") return "opencode";
+function engineDescriptionKey(id: string): ManagedEngineDescriptionKey {
+  if (
+    id === "codebuddy" ||
+    id === "antigravity" ||
+    id === "dsh" ||
+    id === "opencode" ||
+    id === "claude-code" ||
+    id === "qwen-code" ||
+    id === "kimi-code" ||
+    id === "pi" ||
+    id === "zcode" ||
+    id === "hermes"
+  ) {
+    return id;
+  }
   return "codex";
 }
 
@@ -84,12 +138,16 @@ function EngineActionsMenu({
   copy,
   pending,
   onAction,
+  authLabel,
+  onManageAuth,
   className,
 }: {
   engine: EngineStatus;
   copy: EngineStoreCopy;
   pending: boolean;
   onAction: (action: EngineAction) => void;
+  authLabel?: string;
+  onManageAuth?: () => void;
   className?: string;
 }) {
   return (
@@ -121,6 +179,12 @@ function EngineActionsMenu({
         >
           {copy.rollbackVersion(engine.previous_version ?? null)}
         </DropdownMenuItem>
+        {onManageAuth && authLabel ? (
+          <DropdownMenuItem onSelect={onManageAuth}>
+            <KeyRoundIcon className="size-4" />
+            {authLabel}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem
           disabled={pending || !engine.can_uninstall}
           className="text-destructive focus:text-destructive"
@@ -159,6 +223,9 @@ export function matchesEngineStatusFilter(
 function EngineRow({
   engine,
   copy,
+  acpCopy,
+  authCopy,
+  authState,
   canManage,
   pending,
   onAction,
@@ -166,12 +233,18 @@ function EngineRow({
 }: {
   engine: EngineStatus;
   copy: EngineStoreCopy;
+  acpCopy: CustomAcpCopy;
+  authCopy: ManagedAcpAuthCopy;
+  authState?: ManagedAcpAuthState;
   canManage: boolean;
   pending: boolean;
   onAction: (action: EngineAction) => void;
   onInspect: () => void;
 }) {
   const status = engineStatusLine(engine, copy);
+  const rowAuth = MANAGED_ACP_AUTH_IDS.has(engine.id)
+    ? managedAcpRowAuthText(authState, authCopy)
+    : null;
   const installing =
     engine.state === "installing" || engine.state === "pending_activation";
   const description = copy.descriptions[engineDescriptionKey(engine.id)];
@@ -206,6 +279,11 @@ function EngineRow({
         <span className="min-w-0">
           <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
             <span>{engine.name}</span>
+            {ACP_NATIVE_STORE_IDS.has(engine.id) ? (
+              <span className="inline-flex items-center rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                {acpCopy.sectionBadge}
+              </span>
+            ) : null}
             {engine.supported &&
             engine.update_available &&
             !installing &&
@@ -226,6 +304,8 @@ function EngineRow({
           </span>
           <span
             role={status.tone === "destructive" ? "alert" : undefined}
+            title={status.detail}
+            data-error-detail={status.detail}
             className={`${STATUS_LINE} ${
               status.tone === "destructive"
                 ? "text-destructive"
@@ -235,6 +315,14 @@ function EngineRow({
             }`}
           >
             {status.text}
+            {rowAuth ? (
+              <span
+                data-testid={`engine-auth-badge-${engine.id}`}
+                className="ml-1.5 text-muted-foreground"
+              >
+                · {rowAuth}
+              </span>
+            ) : null}
           </span>
           {installing ? (
             <span
@@ -284,6 +372,10 @@ function EngineRow({
               copy={copy}
               pending={pending}
               onAction={onAction}
+              authLabel={authCopy.menuAuthAction}
+              onManageAuth={
+                MANAGED_ACP_AUTH_IDS.has(engine.id) ? onInspect : undefined
+              }
             />
           </div>
         )
@@ -321,10 +413,29 @@ function EngineRow({
           copy={copy}
           pending={pending}
           onAction={onAction}
+          authLabel={authCopy.menuAuthAction}
+          onManageAuth={
+            MANAGED_ACP_AUTH_IDS.has(engine.id) ? onInspect : undefined
+          }
           className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 place-items-center text-muted-foreground opacity-70 transition-colors hover:text-foreground group-hover:opacity-100"
         />
       ) : null}
     </div>
+  );
+}
+
+const PRIMARY_ENGINE_IDS: ReadonlySet<string> = new Set([
+  "codebuddy",
+  "codex",
+  "antigravity",
+]);
+
+function isPrimaryOrActiveEngine(engine: EngineStatus): boolean {
+  return (
+    engine.tier === "primary" ||
+    PRIMARY_ENGINE_IDS.has(engine.id) ||
+    engine.state !== "not_installed" ||
+    Boolean(engine.job)
   );
 }
 
@@ -339,11 +450,16 @@ export function EngineStoreSection({
 } = {}) {
   const { locale } = useI18n();
   const copy = engineStoreCopy(locale);
+  const acpCopy = customAcpCopy(locale);
+  const authCopy = managedAcpAuthCopy(locale);
   const canManage = useCanManageWorkbenches();
   const engines = useEngines();
+  const managedAuth = useManagedAcpAuth();
+  const acpManager = useCustomAcpManager(acpCopy);
   const action = useEngineAction();
   const checkUpdates = useCheckEngineUpdates();
   const [inspectingId, setInspectingId] = useState<string | null>(null);
+  const [showMoreAcp, setShowMoreAcp] = useState(false);
   const run = (engine: EngineStatus, kind: EngineAction) =>
     action.mutate(
       { id: engine.id, action: kind },
@@ -389,9 +505,13 @@ export function EngineStoreSection({
     const haystack = `${engine.id} ${engine.name} ${copy.descriptions[descKey]}`.toLowerCase();
     return haystack.includes(normalizedQuery);
   });
+  const filteredCustomAcp = acpManager.engines.filter((engine) =>
+    matchesCustomAcpFilter(engine, statusFilter, normalizedQuery),
+  );
   if (
     (normalizedQuery || statusFilter !== "all" || hideWhenEmpty) &&
     filteredEngines.length === 0 &&
+    filteredCustomAcp.length === 0 &&
     !engines.isError
   ) {
     return null;
@@ -399,18 +519,32 @@ export function EngineStoreSection({
   const inspectingEngine = inspectingId
     ? allEngines.find((item) => item.id === inspectingId) ?? null
     : null;
+  const inspectingStatus = inspectingEngine
+    ? engineStatusLine(inspectingEngine, copy)
+    : null;
   const detailAsset: HubDetailAsset | null = inspectingEngine
     ? {
         kind: "engine",
         engine: inspectingEngine,
         description: copy.descriptions[engineDescriptionKey(inspectingEngine.id)],
-        statusText: engineStatusLine(inspectingEngine, copy).text,
+        statusText: inspectingStatus?.detail
+          ? `${inspectingStatus.text} (${inspectingStatus.detail})`
+          : (inspectingStatus?.text ?? ""),
         canManage,
         pending:
           action.isPending && action.variables?.id === inspectingEngine.id,
         onAction: (kind) => run(inspectingEngine, kind),
       }
     : null;
+  const primaryEngines = filteredEngines.filter(isPrimaryOrActiveEngine);
+  const secondaryEngines = filteredEngines.filter(
+    (engine) => !isPrimaryOrActiveEngine(engine),
+  );
+  const showingSecondary =
+    Boolean(normalizedQuery) || statusFilter === "updatable" || showMoreAcp;
+  const visibleEngines = showingSecondary
+    ? [...primaryEngines, ...secondaryEngines]
+    : primaryEngines;
   return (
     <div className="mb-6" data-testid="engine-store">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -459,6 +593,17 @@ export function EngineStoreSection({
             />
             {isCheckingUpdates ? copy.checkingUpdates : copy.checkUpdatesNow}
           </button>
+          {canManage && statusFilter !== "updatable" ? (
+            <button
+              type="button"
+              data-testid="custom-acp-add-btn"
+              onClick={acpManager.openAddDialog}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
+            >
+              <PlusIcon className="size-3.5" aria-hidden="true" />
+              {acpCopy.addEngine}
+            </button>
+          ) : null}
         </div>
       </div>
       <p className="mb-2 max-w-3xl text-ui text-muted-foreground">
@@ -470,24 +615,68 @@ export function EngineStoreSection({
         </p>
       ) : null}
       <div className="grid gap-x-8 sm:grid-cols-2">
-        {filteredEngines.map((engine) => (
+        {visibleEngines.map((engine) => (
           <EngineRow
             key={engine.id}
             engine={engine}
             copy={copy}
+            acpCopy={acpCopy}
+            authCopy={authCopy}
+            authState={managedAuth.data?.[engine.id]}
             canManage={canManage}
             pending={action.isPending && action.variables?.id === engine.id}
             onAction={(kind) => run(engine, kind)}
             onInspect={() => setInspectingId(engine.id)}
           />
         ))}
+        {filteredCustomAcp.map((engine) => (
+          <CustomAcpEngineRow
+            key={`acp:${engine.id}`}
+            engine={engine}
+            copy={acpCopy}
+            canManage={canManage}
+            probe={acpManager.probeByEngine[engine.id]}
+            isProbing={acpManager.probingId === engine.id}
+            mutating={acpManager.toggling || acpManager.deleting}
+            onProbe={() => void acpManager.handleProbe(engine)}
+            onToggleEnabled={() => void acpManager.handleToggleEnabled(engine)}
+            onEdit={() => acpManager.openEditDialog(engine)}
+            onDelete={() => void acpManager.handleDelete(engine)}
+          />
+        ))}
       </div>
+      {secondaryEngines.length > 0 &&
+      !normalizedQuery &&
+      statusFilter !== "updatable" ? (
+        <div className="mt-2">
+          <button
+            type="button"
+            data-testid="engine-store-more-toggle"
+            onClick={() => setShowMoreAcp((prev) => !prev)}
+            className="text-xs font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+          >
+            {showMoreAcp
+              ? copy.hideMoreAcpEngines
+              : copy.moreAcpEngines(secondaryEngines.length)}
+          </button>
+        </div>
+      ) : null}
       <HubAssetDetailDialog
         asset={detailAsset}
         open={Boolean(detailAsset)}
         onOpenChange={(open) => {
           if (!open) setInspectingId(null);
         }}
+      />
+      <CustomAcpEngineDialog
+        open={acpManager.dialogOpen}
+        onOpenChange={acpManager.setDialogOpen}
+        form={acpManager.form}
+        setForm={acpManager.setForm}
+        presets={acpManager.presets}
+        copy={acpCopy}
+        saving={acpManager.saving}
+        onSave={acpManager.handleSave}
       />
     </div>
   );

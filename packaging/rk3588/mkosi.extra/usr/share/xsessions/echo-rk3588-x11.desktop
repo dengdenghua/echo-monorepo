@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Echo OS Desktop (RK3588 X11)
+Comment=Echo OS AI-Native X11 Fallback Session for Rockchip RK3588
+Exec=/usr/lib/echo-os/echo-rk3588-session.sh x11
+Type=Application
+DesktopNames=KDE;ECHO

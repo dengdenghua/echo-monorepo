@@ -29,13 +29,26 @@ import json
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from ._response_parsers import tool_call_from_arguments
 from .models import CostEntry, ModelResponse, ModelStreamEvent
 from .openai_compat_providers import (
     InlineReasoningSplitter,
+    extract_openai_compat_cache_usage,
     extract_openai_compat_reasoning,
     extract_openai_compat_usage,
-    parse_tool_call_arguments,
 )
+
+
+def _merge_stream_usage(chunk: dict[str, Any], totals: list[int]) -> None:
+    chunk_input, chunk_output = extract_openai_compat_usage(chunk)
+    if chunk_input or chunk_output:
+        totals[0] = chunk_input
+        totals[1] = chunk_output
+    cache_read, cache_create = extract_openai_compat_cache_usage(chunk)
+    if cache_read:
+        totals[2] = cache_read
+    if cache_create:
+        totals[3] = cache_create
 
 
 def iter_openai_sse(
@@ -77,8 +90,7 @@ def iter_openai_sse(
     accumulated_reasoning: list[str] = []
     inline_reasoning_splitter = InlineReasoningSplitter()
     tool_state: dict[int, dict[str, Any]] = {}
-    input_tokens = 0
-    output_tokens = 0
+    usage_totals = [0, 0, 0, 0]
     finish_reason = "stop"
 
     # Some OpenAI-compat upstreams (mimo, smaller community proxies)
@@ -96,32 +108,25 @@ def iter_openai_sse(
 
     event_data_lines: list[str] = []
 
-    def dispatch_payload(payload: str):
-        nonlocal input_tokens, output_tokens, finish_reason
-        payload = payload.strip()
-        if not payload:
-            return False
-        if payload == "[DONE]":
-            return True
-        try:
-            chunk = json.loads(payload)
-        except json.JSONDecodeError:
-            return False
-
-        # Usage block · some providers (OpenAI, DeepSeek) include
-        # ``usage`` on the final chunk even in streaming mode.
-        chunk_input, chunk_output = extract_openai_compat_usage(chunk)
-        if chunk_input or chunk_output:
-            input_tokens = chunk_input
-            output_tokens = chunk_output
+    def dispatch_payload(payload: str, *, parsed: Any = None):
+        nonlocal finish_reason
+        if parsed is not None:
+            chunk = parsed
+        else:
+            payload = payload.strip()
+            if not payload:
+                return False
+            if payload == "[DONE]":
+                return True
+            try:
+                chunk = json.loads(payload)
+            except json.JSONDecodeError:
+                return False
+        _merge_stream_usage(chunk, usage_totals)
 
         choices = chunk.get("choices") or []
         if not choices:
             return False
-        # Capture finish_reason whenever it's present. OpenAI-compat
-        # providers send it on the FINAL chunk for the active choice;
-        # we keep the latest non-null value seen so the ReAct loop can
-        # detect "length"-truncated generations and resume them.
         chunk_finish = choices[0].get("finish_reason")
         if isinstance(chunk_finish, str) and chunk_finish:
             finish_reason = chunk_finish
@@ -243,11 +248,11 @@ def iter_openai_sse(
         if value == "[DONE]":
             return (yield from dispatch_payload(value))
         try:
-            json.loads(value.strip())
+            parsed_chunk = json.loads(value.strip())
         except json.JSONDecodeError:
             event_data_lines.append(value)
             return False
-        return (yield from dispatch_payload(value))
+        return (yield from dispatch_payload(value, parsed=parsed_chunk))
 
     def flush_event() -> bool:
         if not event_data_lines:
@@ -304,17 +309,13 @@ def iter_openai_sse(
 
     tool_calls: list[Any] = []
     if tool_state:
-        from .models import ToolCall
-
         for index in sorted(tool_state):
             slot = tool_state[index]
-            args_raw = slot.get("arguments") or ""
-            args = parse_tool_call_arguments(args_raw)
             tool_calls.append(
-                ToolCall(
-                    id=str(slot.get("id") or ""),
+                tool_call_from_arguments(
+                    call_id=str(slot.get("id") or ""),
                     name=str(slot.get("name") or ""),
-                    input=args if isinstance(args, dict) else {},
+                    value=slot.get("arguments"),
                 )
             )
             yield ModelStreamEvent(type="tool_use", tool_call=tool_calls[-1])
@@ -335,15 +336,17 @@ def iter_openai_sse(
         final=ModelResponse(
             text="".join(accumulated),
             thinking="".join(accumulated_reasoning),
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
+            input_tokens=usage_totals[0],
+            output_tokens=usage_totals[1],
+            cache_read_tokens=usage_totals[2],
+            cache_creation_tokens=usage_totals[3],
             model=model,
             provider=provider,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
             cost=CostEntry(
-                tokens_in=input_tokens,
-                tokens_out=output_tokens,
+                tokens_in=usage_totals[0],
+                tokens_out=usage_totals[1],
                 usd=cost_usd,
             ),
         ),

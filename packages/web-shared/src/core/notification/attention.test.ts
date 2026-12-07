@@ -360,6 +360,22 @@ describe("attention notification rules", () => {
           source: "tasks",
         }),
       ]);
+      expect(sink.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "t1",
+          kind: "completed",
+          taskId: "task-1",
+          unseen: true,
+        }),
+      );
+    });
+
+    it("clears the marker instead when finished on the active visible thread", () => {
+      const { tracker, sink } = setup({
+        context: { appFocused: true, visibleThreadId: "t1" },
+      });
+      tracker.ingestTasks(snapshot({ active: [active("task-1", "t1")] }));
+      tracker.ingestTasks(snapshot({}));
       expect(sink.clear).toHaveBeenCalledWith("t1");
     });
 

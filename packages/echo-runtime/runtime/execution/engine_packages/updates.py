@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .lock import ENGINES
+from .acp_catalog import MANAGED_ACP_SPECS as _MANAGED_ACP_SPECS
+from .lock import ENGINES, PRIMARY_ENGINES
 
 CACHE_FILE = ".update-check.json"
 CACHE_SCHEMA = 1
@@ -28,7 +29,8 @@ _SEMVER_RE = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?\s*$")
 _VERSION_FIND_RE = re.compile(r"(?<![\d.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)")
 _NPM_PACKAGES: dict[str, str] = {
     "codebuddy": "@tencent-ai/codebuddy-code",
-    "gemini": "@google/gemini-cli",
+    "dsh": "@deepseek-ai/dsh",
+    **{spec.id: spec.package for spec in _MANAGED_ACP_SPECS.values()},
 }
 
 
@@ -42,12 +44,30 @@ def parse_semver(version: str | None) -> tuple[int, int, int, int, str] | None:
     return (int(major), int(minor), int(patch), 1 if prerelease is None else 0, prerelease or "")
 
 
+def _prerelease_key(prerelease: str) -> tuple[tuple[int, int, str], ...]:
+    if not prerelease:
+        return ()
+    parts: list[tuple[int, int, str]] = []
+    for item in prerelease.split("."):
+        if item.isdigit():
+            parts.append((0, int(item), ""))
+        else:
+            parts.append((1, 0, item))
+    return tuple(parts)
+
+
 def is_newer_version(candidate: str | None, current: str | None) -> bool:
     parsed_candidate = parse_semver(candidate)
     parsed_current = parse_semver(current)
     if parsed_candidate is None or parsed_current is None:
         return False
-    return parsed_candidate > parsed_current
+    return (
+        parsed_candidate[:4],
+        _prerelease_key(parsed_candidate[4]),
+    ) > (
+        parsed_current[:4],
+        _prerelease_key(parsed_current[4]),
+    )
 
 
 def _read_npm_package_version(manifest: Path, package: str) -> str | None:
@@ -73,7 +93,9 @@ def detect_npm_local_version(engine_id: str, resolved_path: str) -> str | None:
     except OSError:
         path = raw
     if path.suffix.lower() in {".cmd", ".bat"}:
-        return _read_npm_package_version(path.parent / "node_modules" / package / "package.json", package)
+        return _read_npm_package_version(
+            path.parent / "node_modules" / package / "package.json", package
+        )
     bases = [raw.parent, *list(raw.parents)[:4]]
     if path != raw:
         bases.extend([path.parent, *list(path.parents)[:4]])
@@ -163,6 +185,24 @@ def _default_fetcher(engine_id: str) -> dict[str, Any]:
     return latest(engine_id, timeout=CHECK_TIMEOUT_SECONDS, retries=1)
 
 
+def _engines_to_check(root: Path, *, force: bool) -> list[str]:
+    """Return engine IDs eligible for update polling.
+
+    Manual refresh checks all registered engines. Automatic background polling
+    checks only first-class primary engines plus engines already installed on
+    this machine so unused secondary ACP presets cause zero background traffic.
+    """
+    if force:
+        return list(ENGINES)
+    from .store import read_installed
+
+    return [
+        engine_id
+        for engine_id in ENGINES
+        if engine_id in PRIMARY_ENGINES or read_installed(engine_id, root) is not None
+    ]
+
+
 class EngineUpdateCache:
     """Thread-safe, per-root cache for upstream engine version checks."""
 
@@ -194,15 +234,20 @@ class EngineUpdateCache:
         if checked_at is None:
             return True
         engines = disk["engines"]
-        if any(engine_id not in engines for engine_id in ENGINES):
+        active = _engines_to_check(root, force=False)
+        if any(engine_id not in engines for engine_id in active):
             return True
         age = max(0.0, (time.time() if now is None else now) - checked_at)
         if age >= CHECK_TTL_SECONDS:
             return True
-        return any(
-            isinstance(entry, dict) and entry.get("error") is not None
-            for entry in engines.values()
-        ) and age >= ERROR_RETRY_SECONDS
+        return (
+            any(
+                isinstance(engines.get(engine_id), dict)
+                and engines[engine_id].get("error") is not None
+                for engine_id in active
+            )
+            and age >= ERROR_RETRY_SECONDS
+        )
 
     def record_latest(self, root: Path, engine_id: str, version: str) -> None:
         with self._guard:
@@ -234,8 +279,9 @@ class EngineUpdateCache:
         prior = _read_disk_cache(root)
         fetch = fetcher or _default_fetcher
         resolve = resolver or _default_resolver
-        next_engines: dict[str, dict[str, Any]] = {}
+        next_engines: dict[str, dict[str, Any]] = dict(prior["engines"])
         local_versions = dict(prior["local_versions"])
+        targets = _engines_to_check(root, force=force)
 
         def check_one(engine_id: str) -> tuple[str, dict[str, Any]]:
             prev = prior["engines"].get(engine_id)
@@ -254,20 +300,19 @@ class EngineUpdateCache:
                     "error": "check_failed",
                 }
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(ENGINES))) as pool:
-            for engine_id, entry in pool.map(check_one, list(ENGINES)):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(targets))) as pool:
+            for engine_id, entry in pool.map(check_one, targets):
                 next_engines[engine_id] = entry
 
-        for engine_id in ENGINES:
+        for engine_id in targets:
             if engine_id in _NPM_PACKAGES:
                 continue
             resolved_path = resolve(engine_id)
             if not resolved_path:
                 continue
             key = _version_cache_key(resolved_path)
-            if key not in local_versions:
-                if probed := _probe_native_version(resolved_path):
-                    local_versions[key] = probed
+            if key not in local_versions and (probed := _probe_native_version(resolved_path)):
+                local_versions[key] = probed
 
         with self._guard:
             payload = {

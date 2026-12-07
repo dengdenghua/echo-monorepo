@@ -33,6 +33,75 @@ def tool_result_failed(value: Any, depth: int = 0) -> bool:
     return False
 
 
+def _shrink_json_strings(value: Any, *, max_str_len: int, depth: int = 0) -> Any:
+    """Recursively copy a JSON-like structure, capping strings cleanly."""
+    if depth > 6:
+        return "…"
+    if isinstance(value, str):
+        if len(value) <= max_str_len:
+            return value
+        keep = max(0, max_str_len - 1)
+        return value[:keep].rstrip() + "…"
+    if isinstance(value, list):
+        return [
+            _shrink_json_strings(item, max_str_len=max_str_len, depth=depth + 1)
+            for item in value[:10]
+        ]
+    if isinstance(value, dict):
+        return {
+            key: _shrink_json_strings(val, max_str_len=max_str_len, depth=depth + 1)
+            for key, val in value.items()
+        }
+    return value
+
+
+def _serialize_bounded_json(payload: Any, *, limit: int = 2000) -> str:
+    """Serialize *payload* as valid, complete JSON within *limit* characters."""
+    encoded = json.dumps(payload, ensure_ascii=False, default=str)
+    if len(encoded) <= limit:
+        return encoded
+    if isinstance(payload, dict):
+        # Shrink prose-heavy fields first, then all strings if needed.
+        candidate: Any = dict(payload)
+        for text_limit in (900, 600, 350, 180, 80, 32):
+            shrunk = dict(candidate)
+            for key in ("output", "result", "summary", "error"):
+                if isinstance(shrunk.get(key), str):
+                    val = shrunk[key]
+                    if len(val) > text_limit:
+                        shrunk[key] = val[: max(0, text_limit - 1)].rstrip() + "…"
+            for list_key in ("results", "successes", "failures", "outputs"):
+                if isinstance(shrunk.get(list_key), list):
+                    shrunk[list_key] = _shrink_json_strings(
+                        shrunk[list_key], max_str_len=max(40, text_limit // 2)
+                    )
+            encoded = json.dumps(shrunk, ensure_ascii=False, default=str)
+            if len(encoded) <= limit:
+                return encoded
+        for global_limit in (400, 200, 100, 48, 24):
+            shrunk_all = _shrink_json_strings(candidate, max_str_len=global_limit)
+            encoded = json.dumps(shrunk_all, ensure_ascii=False, default=str)
+            if len(encoded) <= limit:
+                return encoded
+        # Last resort: keep only compact scalar identity/status keys.
+        minimal = {
+            key: candidate[key]
+            for key in ("agent_id", "success", "status", "session_id", "display_name")
+            if key in candidate
+        }
+        if minimal:
+            minimal_encoded = json.dumps(minimal, ensure_ascii=False, default=str)
+            if len(minimal_encoded) <= limit:
+                return minimal_encoded
+        return "{}"
+    for global_limit in (400, 200, 100, 48, 24):
+        shrunk = _shrink_json_strings(payload, max_str_len=global_limit)
+        encoded = json.dumps(shrunk, ensure_ascii=False, default=str)
+        if len(encoded) <= limit:
+            return encoded
+    return json.dumps(str(payload)[: max(0, limit - 10)], ensure_ascii=False)
+
+
 def tool_result_preview(value: Any, depth: int = 0) -> str:
     """Unwrap text transports before bounding the user-visible preview."""
     if depth > 8 or value is None:
@@ -44,13 +113,18 @@ def tool_result_preview(value: Any, depth: int = 0) -> str:
             return value[:2000]
         return tool_result_preview(parsed, depth + 1)
     if isinstance(value, list):
-        return "\n".join(tool_result_preview(part, depth + 1) for part in value)[:2000]
+        parts = [tool_result_preview(part, depth + 1) for part in value]
+        parts = [p for p in parts if p]
+        if len(parts) == 1:
+            return parts[0][:2000] if not parts[0].startswith("{") else parts[0]
+        joined = "\n".join(parts)
+        return joined[:2000]
     if isinstance(value, dict):
         if "agent_id" in value and "success" in value:
             # Continuation identity and failure receipts must reach the UI.
             # Flattening a delegated result to its prose loses session_id and
             # makes a successful worker impossible to follow up with.
-            receipt = {
+            receipt: dict[str, Any] = {
                 key: value[key]
                 for key in (
                     "agent_id",
@@ -66,19 +140,26 @@ def tool_result_preview(value: Any, depth: int = 0) -> str:
                 if key in value
             }
             for key in ("output", "error", "summary"):
-                if isinstance(value.get(key), str):
-                    receipt[key] = value[key][:1200]
+                val = value.get(key)
+                if isinstance(val, str):
+                    receipt[key] = val if len(val) <= 1200 else (val[:1199].rstrip() + "…")
             if isinstance(value.get("files_touched"), list):
                 receipt["files_touched"] = value["files_touched"][:5]
-            return json.dumps(receipt, ensure_ascii=False, default=str)
+            return _serialize_bounded_json(receipt, limit=2000)
         parts = [
             tool_result_preview(value[key], depth + 1)
             for key in ("stdout", "stderr", "error", "output", "text", "content")
             if key in value
         ]
+        parts = [part for part in parts if part]
+        if len(parts) == 1:
+            single = parts[0]
+            if single.startswith("{") and len(single) <= 2000:
+                return single
+            return single[:2000]
         if parts:
-            return "\n".join(part for part in parts if part)[:2000]
-    return json.dumps(value, ensure_ascii=False, default=str)[:2000]
+            return "\n".join(parts)[:2000]
+    return _serialize_bounded_json(value, limit=2000)
 
 
 def failure_message(detail: str) -> str:

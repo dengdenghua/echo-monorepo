@@ -47,6 +47,10 @@ def _manifest_path(root: Path | None = None) -> Path:
     return (root or deployments_root()) / MANIFEST_NAME
 
 
+def _manifest_lock_path(root: Path | None = None) -> Path:
+    return (root or deployments_root()) / ".manifest.txn"
+
+
 def load_manifest(root: Path | None = None) -> dict[str, Any]:
     """Return the manifest; a missing or corrupt file reads as empty."""
     data = read_json_with_backup(_manifest_path(root), default=None)
@@ -138,8 +142,7 @@ def record_deployment(
         record["app"] = app
     if thread:
         record["thread_id"] = thread
-    path = _manifest_path(root)
-    with _LOCK, _cross_process_lock(path):
+    with _LOCK, _cross_process_lock(_manifest_lock_path(root)):
         manifest = load_manifest(root)
         manifest["deployments"] = [record, *_entries_of(manifest)]
         _save_manifest(manifest, root)
@@ -194,9 +197,8 @@ def site_group_key(entry: dict[str, Any]) -> str:
 
 def remove_deployments(ids: set[str], root: Path | None = None) -> int:
     """Drop records and their copied folders; returns how many were removed."""
-    path = _manifest_path(root)
     removed = 0
-    with _LOCK, _cross_process_lock(path):
+    with _LOCK, _cross_process_lock(_manifest_lock_path(root)):
         manifest = load_manifest(root)
         kept: list[dict[str, Any]] = []
         for entry in _entries_of(manifest):
@@ -227,7 +229,7 @@ def attribute_unowned_deployments(
     if not path.is_file():
         return 0
     changed = 0
-    with _LOCK, _cross_process_lock(path):
+    with _LOCK, _cross_process_lock(_manifest_lock_path(root)):
         manifest = load_manifest(root)
         entries = _entries_of(manifest)
         for entry in entries:

@@ -15,6 +15,7 @@ from runtime.execution.agents.group_fanout import (
 from runtime.execution.codex_backend import (
     BackpressureError,  # noqa: F401 - live phase dependency or preserved facade
 )
+from runtime.execution.engine_packages.versions import task_scope
 from runtime.execution.tool_engine.session_reference_uri import (
     SUPPORTED_SESSION_REFERENCE_SCHEMES,  # noqa: F401 - live dependency of extracted lifecycle phases
 )
@@ -188,9 +189,6 @@ _AGENT_VERIFY_ROUND_LIMIT = 1
 # Sweeping these would emit a completion the frontend reads as a second,
 # phantom result for the same lane.
 _UNPAIRED_ITEM_MARKERS = frozenset({"__subagent_spawned__"})
-
-
-from runtime.execution.engine_packages.versions import task_scope
 
 
 @task_scope

@@ -14,6 +14,7 @@ const tasks = vi.hoisted(() => ({
 
 vi.mock("@/core/tasks/hooks", () => ({
   useTasks: () => ({ data: tasks.data }),
+  usePauseTask: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("./artifacts/context", () => ({
   useOptionalArtifacts: () => ({ artifacts: [] }),
@@ -154,5 +155,15 @@ describe("WorkspaceContextMenu status extras", () => {
     await waitFor(() =>
       expect(hint).toHaveAttribute("data-state", "bottom"),
     );
+  });
+
+  it("hides the disabled compress CTA and turn counter on an empty 0-turn thread", async () => {
+    await userEvent.setup().click(
+      setup({ context: { contextTokens: 0, turnCount: 0 } }),
+    );
+    const context = screen.getByTestId("session-status-context");
+    expect(context).toHaveTextContent("Auto-compacts in about 90K");
+    expect(screen.queryByTestId("session-status-compress")).toBeNull();
+    expect(context).not.toHaveTextContent("Available after 12 turns");
   });
 });

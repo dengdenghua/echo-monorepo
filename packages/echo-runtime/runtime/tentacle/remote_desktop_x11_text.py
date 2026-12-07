@@ -150,7 +150,7 @@ def main():
                 node = focused_editor(desktop, pyatspi)
                 hint["editable"] = True
                 hint["secure"] = node.getRole() == pyatspi.ROLE_PASSWORD_TEXT
-        except Exception:
+        except Exception:  # best-effort AT-SPI focus probe
             pass
         print(json.dumps(hint), flush=True)
         return 0

@@ -183,50 +183,6 @@ export function TeamTasksPanel({
     }
   };
 
-  function formatTeamRole(role?: string | null): string | null {
-    if (!role) return null;
-    const normalized = role.replace(/^Role\./, "").toLowerCase();
-    const labels: Record<string, string> = {
-      planner: t.teamTasksPanel.roles.planner,
-      researcher: t.teamTasksPanel.roles.researcher,
-      generator: t.teamTasksPanel.roles.executor,
-      implementer: t.teamTasksPanel.roles.executor,
-      critic: t.teamTasksPanel.roles.critic,
-      synthesizer: t.teamTasksPanel.roles.synthesizer,
-      evaluator: t.teamTasksPanel.roles.evaluator,
-    };
-    return labels[normalized] ?? normalized;
-  }
-
-  function formatTeamTaskEvent(
-    event: string,
-    roleLabel: string | null,
-  ): string | null {
-    switch (event) {
-      case "run_started":
-        return t.teamTasksPanel.events.runStarted;
-      case "team_role_start":
-        return roleLabel
-          ? t.teamTasksPanel.events.roleStarted(roleLabel)
-          : t.teamTasksPanel.events.roleStarted();
-      case "role_completed":
-      case "team_role_end":
-        return roleLabel
-          ? t.teamTasksPanel.events.roleCompleted(roleLabel)
-          : t.teamTasksPanel.events.roleCompleted();
-      case "run_done":
-        return t.teamTasksPanel.events.runDone;
-      case "run_failed":
-        return t.teamTasksPanel.events.runFailed;
-      case "run_cancelled":
-        return t.teamTasksPanel.events.runCancelled;
-      default:
-        return roleLabel
-          ? t.teamTasksPanel.events.fallback(roleLabel)
-          : t.teamTasksPanel.events.fallback();
-    }
-  }
-
   if (!roomId) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center px-5 text-center text-sm text-muted-foreground">
@@ -304,6 +260,7 @@ export function TeamTasksPanel({
                 task={task}
                 team={team}
                 taskEvent={latestEventByTask.get(task.id)}
+                statusMeta={statusMeta}
                 canManageTasks={canManageTasks}
                 busy={
                   runTask.isPending ||
@@ -328,27 +285,90 @@ export function TeamTasksPanel({
       {confirmDialog}
     </div>
   );
+}
 
-  function TaskRow({
-    task,
-    team,
-    taskEvent,
-    canManageTasks,
-    busy,
-    onRun,
-    onCancel,
-    onDelete,
-  }: {
-    task: TeamTask;
-    team: Team | null;
-    taskEvent?: TeamTaskProgressEvent;
-    canManageTasks: boolean;
-    busy: boolean;
-    onRun: () => void;
-    onCancel: () => void;
-    onDelete: () => void;
-  }) {
-    const status = statusMeta[task.status] ?? statusMeta.pending;
+type TeamTaskTranslations = ReturnType<typeof useI18n>["t"];
+
+function formatTeamRole(
+  t: TeamTaskTranslations,
+  role?: string | null,
+): string | null {
+  if (!role) return null;
+  const normalized = role.replace(/^Role\./, "").toLowerCase();
+  const labels: Record<string, string> = {
+    planner: t.teamTasksPanel.roles.planner,
+    researcher: t.teamTasksPanel.roles.researcher,
+    generator: t.teamTasksPanel.roles.executor,
+    implementer: t.teamTasksPanel.roles.executor,
+    critic: t.teamTasksPanel.roles.critic,
+    synthesizer: t.teamTasksPanel.roles.synthesizer,
+    evaluator: t.teamTasksPanel.roles.evaluator,
+  };
+  return labels[normalized] ?? normalized;
+}
+
+function formatTeamTaskEvent(
+  t: TeamTaskTranslations,
+  event: string,
+  roleLabel: string | null,
+): string | null {
+  switch (event) {
+    case "run_started":
+      return t.teamTasksPanel.events.runStarted;
+    case "team_role_start":
+      return roleLabel
+        ? t.teamTasksPanel.events.roleStarted(roleLabel)
+        : t.teamTasksPanel.events.roleStarted();
+    case "role_completed":
+    case "team_role_end":
+      return roleLabel
+        ? t.teamTasksPanel.events.roleCompleted(roleLabel)
+        : t.teamTasksPanel.events.roleCompleted();
+    case "run_done":
+      return t.teamTasksPanel.events.runDone;
+    case "run_failed":
+      return t.teamTasksPanel.events.runFailed;
+    case "run_cancelled":
+      return t.teamTasksPanel.events.runCancelled;
+    default:
+      return roleLabel
+        ? t.teamTasksPanel.events.fallback(roleLabel)
+        : t.teamTasksPanel.events.fallback();
+  }
+}
+
+type TeamTaskStatusMeta = Record<
+  TeamTaskStatus,
+  {
+    label: string;
+    Icon: typeof CheckCircle2Icon;
+    className: string;
+  }
+>;
+
+function TaskRow({
+  task,
+  team,
+  taskEvent,
+  statusMeta,
+  canManageTasks,
+  busy,
+  onRun,
+  onCancel,
+  onDelete,
+}: {
+  task: TeamTask;
+  team: Team | null;
+  taskEvent?: TeamTaskProgressEvent;
+  statusMeta: TeamTaskStatusMeta;
+  canManageTasks: boolean;
+  busy: boolean;
+  onRun: () => void;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const status = statusMeta[task.status] ?? statusMeta.pending;
     const StatusIcon = status.Icon;
     const progress = taskProgressValue(task, taskEvent);
     const assigneeLabels = assigneeNames(task, team);
@@ -359,9 +379,9 @@ export function TeamTasksPanel({
       enabled: showTimeline,
       refetchMs: showTimeline && task.status === "running" ? 1500 : false,
     });
-    const roleLabel = formatTeamRole(taskEvent?.role);
+    const roleLabel = formatTeamRole(t, taskEvent?.role);
     const liveStatus = taskEvent
-      ? formatTeamTaskEvent(taskEvent.event, roleLabel)
+      ? formatTeamTaskEvent(t, taskEvent.event, roleLabel)
       : null;
 
     return (
@@ -538,8 +558,7 @@ export function TeamTasksPanel({
           </Button>
         </div>
       </article>
-    );
-  }
+  );
 }
 
 function TeamTaskTimelinePreview({

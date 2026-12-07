@@ -104,7 +104,10 @@ class SkillManifestLoader:
         """
         root = Path(dir_path)
         if not root.exists():
-            logger.warning("Skill dir not found: %s", root)
+            if ".inactive-device-tools" in root.parts:
+                logger.debug("Inactive skill dir absent: %s", root)
+            else:
+                logger.warning("Skill dir not found: %s", root)
             return []
         if not root.is_dir():
             logger.warning("Not a directory: %s", root)

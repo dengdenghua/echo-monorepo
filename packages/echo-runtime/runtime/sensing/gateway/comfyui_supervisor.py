@@ -41,6 +41,8 @@ def resolve_comfyui_command() -> tuple[list[str], Path] | None:
     if home is None or not (home / "main.py").is_file():
         return None
     python_candidates = [
+        home / ".venv" / "Scripts" / "python.exe",
+        home / "venv" / "Scripts" / "python.exe",
         home / ".venv" / "bin" / "python",
         home / "venv" / "bin" / "python",
     ]

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from typing import Any
 
 from runtime.adapters.instrumentation import record_gen_ai_cost, trace_stage
 from runtime.platform.models import CostEntry
 
+from ._response_parsers import tool_call_from_arguments
 from .models import (
     DEFAULT_USER_AGENT,
     LLMResponseFormatError,
@@ -15,6 +17,7 @@ from .models import (
     ModelRequest,
     ModelResponse,
     ModelRouter,
+    ModelStreamEvent,
 )
 
 try:
@@ -86,11 +89,14 @@ class GeminiModelRouter(Provider, ModelRouter):
             url = f"{self.base_url}/models/{model}:generateContent"
             params = {"key": self.api_key} if self.api_key else None
 
-            client = (
-                self._client
-                if self._client is not None
-                else httpx.Client(timeout=self.timeout_seconds)
-            )
+            if self._client is not None:
+                client, close_after = self._client, False
+            else:
+                from ._http_pool import get_pooled_httpx_client
+
+                client, close_after = get_pooled_httpx_client(
+                    httpx, timeout=self.timeout_seconds
+                )
             try:
                 resp = client.post(
                     url,
@@ -103,7 +109,7 @@ class GeminiModelRouter(Provider, ModelRouter):
                     f"http_error: {type(e).__name__}: {e}",
                 ) from e
             finally:
-                if self._client is None:
+                if close_after:
                     client.close()
 
             status = getattr(resp, "status_code", 200)
@@ -146,6 +152,154 @@ class GeminiModelRouter(Provider, ModelRouter):
                 finish_reason=finish_reason,
                 model=model,
                 provider="gemini",
+            )
+
+    def call_stream(self, request: ModelRequest):
+        """True SSE streaming via Gemini ``streamGenerateContent?alt=sse``."""
+        import json as _json
+
+        from runtime.safety.approval.cancellation import current_cancellation_token
+
+        if self._client is not None and not callable(getattr(self._client, "stream", None)):
+            yield from super().call_stream(request)
+            return
+
+        model = request.model or self.default_model
+        with trace_stage(
+            "eyes.gemini_router.stream",
+            **{"echo.model": model, "echo.provider": "gemini"},
+        ) as span:
+            payload = self._build_payload(request)
+            url = f"{self.base_url}/models/{model}:streamGenerateContent"
+            params = {"alt": "sse"}
+            if self.api_key:
+                params["key"] = self.api_key
+            if self._client is not None:
+                client, close_after = self._client, False
+            else:
+                from ._http_pool import get_pooled_httpx_client
+
+                client, close_after = get_pooled_httpx_client(
+                    httpx,
+                    timeout=httpx.Timeout(connect=30.0, read=45.0, write=30.0, pool=10.0),
+                )
+            cancellation = current_cancellation_token()
+            active_resp: Any = None
+
+            def _cancel_resp(_reason: str) -> None:
+                resp_obj = active_resp
+                if resp_obj is not None:
+                    close = getattr(resp_obj, "close", None)
+                    if callable(close):
+                        with contextlib.suppress(Exception):
+                            close()
+
+            unsubscribe = cancellation.on_cancelled(_cancel_resp)
+            text_parts: list[str] = []
+            thinking_parts: list[str] = []
+            tool_calls: list[Any] = []
+            finish_reason = "stop"
+            input_tokens = 0
+            output_tokens = 0
+            try:
+                if cancellation.is_cancelled:
+                    return
+                with client.stream(
+                    "POST",
+                    url,
+                    json=payload,
+                    params=params,
+                    headers=self._build_headers(),
+                ) as resp:
+                    active_resp = resp
+                    status = getattr(resp, "status_code", 200)
+                    if status >= 400:
+                        resp.read()
+                        raise GeminiRouterError(f"http_{status}: {getattr(resp, 'text', '')[:500]}")
+                    for raw_line in resp.iter_lines():
+                        if cancellation.is_cancelled:
+                            return
+                        line = raw_line.strip() if isinstance(raw_line, str) else ""
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            continue
+                        try:
+                            chunk = _json.loads(data_str)
+                        except _json.JSONDecodeError:
+                            continue
+                        usage = chunk.get("usageMetadata") or {}
+                        if usage:
+                            input_tokens = int(usage.get("promptTokenCount", input_tokens) or 0)
+                            output_tokens = int(
+                                usage.get("candidatesTokenCount", output_tokens) or 0
+                            )
+                        candidates = chunk.get("candidates") or []
+                        if not candidates or not isinstance(candidates[0], dict):
+                            continue
+                        first = candidates[0]
+                        if first.get("finishReason"):
+                            finish = str(first["finishReason"]).lower()
+                            finish_reason = "length" if finish == "max_tokens" else finish
+                        parts = (first.get("content") or {}).get("parts") or []
+                        for part in parts:
+                            if not isinstance(part, dict):
+                                continue
+                            fn = part.get("functionCall")
+                            if isinstance(fn, dict):
+                                name = str(fn.get("name") or "")
+                                tc = tool_call_from_arguments(
+                                    call_id=f"gemfn_{name}_{len(tool_calls)}",
+                                    name=name,
+                                    value=fn.get("args", {}),
+                                )
+                                tool_calls.append(tc)
+                                yield ModelStreamEvent(type="tool_use", tool_call=tc)
+                                continue
+                            piece = part.get("text")
+                            if isinstance(piece, str) and piece:
+                                if part.get("thought"):
+                                    thinking_parts.append(piece)
+                                    yield ModelStreamEvent(type="thinking_delta", delta=piece)
+                                else:
+                                    text_parts.append(piece)
+                                    yield ModelStreamEvent(type="text_delta", delta=piece)
+            except GeminiRouterError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if cancellation.is_cancelled:
+                    return
+                raise GeminiRouterError(f"http_error: {type(e).__name__}: {e}") from e
+            finally:
+                active_resp = None
+                unsubscribe()
+                if close_after:
+                    client.close()
+
+            cost_usd = self._estimate_cost(model, input_tokens, output_tokens)
+            cost = CostEntry(tokens_in=input_tokens, tokens_out=output_tokens, usd=cost_usd)
+            record_gen_ai_cost(
+                span,
+                system="gemini",
+                model=model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                usd=cost_usd,
+            )
+            yield ModelStreamEvent(
+                type="done",
+                final=ModelResponse(
+                    text="".join(text_parts),
+                    thinking="".join(thinking_parts),
+                    tool_calls=tool_calls,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cost=cost,
+                    finish_reason=finish_reason,
+                    model=model,
+                    provider="gemini",
+                ),
             )
 
     def _build_payload(self, request: ModelRequest) -> dict[str, Any]:
@@ -256,12 +410,11 @@ class GeminiModelRouter(Provider, ModelRouter):
             if not isinstance(fn, dict):
                 continue
             name = fn.get("name") or ""
-            args = fn.get("args") or {}
             out.append(
-                ToolCall(
-                    id=f"gemfn_{name}_{idx}",
+                tool_call_from_arguments(
+                    call_id=f"gemfn_{name}_{idx}",
                     name=str(name),
-                    input=args if isinstance(args, dict) else {},
+                    value=fn.get("args", {}),
                 )
             )
         return out

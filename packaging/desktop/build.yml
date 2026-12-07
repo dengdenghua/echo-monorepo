@@ -31,7 +31,7 @@ directories:
 publish:
   provider: github
   owner: dengdenghua
-  repo: echo-os
+  repo: echo-monorepo
 
 # 打包进 app 的文件（相对 apps/<app>/）。dist 为 Vite 产物，electron 为主进程。
 # 注意：工作区包 @echo/electron-shared 需显式物化到 app.asar 的 node_modules 中，
@@ -78,16 +78,12 @@ extraResources:
       - "!**/*.bak"
       - "!**/visuals/backups/**"
       - "!**/agent-core/.soul_history/**"
-  - from: ../../prompts
+  - from: ../../packages/echo-runtime/prompts
     to: prompts
-  - from: ../../protocols
+  - from: ../../packages/echo-runtime/protocols
     to: protocols
-  - from: ../../resources
+  - from: ../../packages/echo-runtime/resources
     to: resources
-    filter:
-      - "**/*"
-  - from: ../../.echo/plugins
-    to: .echo/plugins
     filter:
       - "**/*"
   - from: ../../skills.lock.json

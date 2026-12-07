@@ -6,13 +6,20 @@ Extracted from ``react_context.py``. Pure builders — no behaviour change.
 from __future__ import annotations
 
 import logging
+import os
+import threading
+import time
 from typing import Any
 
 _logger = logging.getLogger(__name__)
+_GIT_SUMMARY_CACHE_LOCK = threading.Lock()
+_GIT_SUMMARY_CACHE: dict[tuple[str, int, int, int], tuple[float, str]] = {}
+_GIT_SUMMARY_TTL_S = 5.0
 
 
 _PROJECT_RULES_FILES = [
     ".echo/rules.md",
+    "AGENTS.md",
     ".cursorrules",
     "CLAUDE.md",
 ]
@@ -26,8 +33,14 @@ def _load_project_rules(workspace_path: str) -> str:
     for name in _PROJECT_RULES_FILES:
         p = root / name
         try:
-            if p.is_file() and p.stat().st_size <= _PROJECT_RULES_MAX_BYTES:
-                return p.read_text(encoding="utf-8", errors="replace").strip()
+            if not p.is_file():
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace").strip()
+            if not text:
+                continue
+            if len(text) > _PROJECT_RULES_MAX_BYTES:
+                return text[:_PROJECT_RULES_MAX_BYTES].rstrip() + "\n...[truncated]"
+            return text
         except OSError:
             continue
     return ""
@@ -51,21 +64,44 @@ def _git_status_summary(root: Any) -> str:
 
     try:
         path = Path(root)
-        if not (path / ".git").exists():
+        git_entry = path / ".git"
+        if not git_entry.exists():
             return ""
+        git_dir = git_entry if git_entry.is_dir() else None
+        head_mtime = (
+            (git_dir / "HEAD").stat().st_mtime_ns
+            if git_dir is not None and (git_dir / "HEAD").exists()
+            else 0
+        )
+        index_mtime = (
+            (git_dir / "index").stat().st_mtime_ns
+            if git_dir is not None and (git_dir / "index").exists()
+            else 0
+        )
+        cache_key = (str(path), head_mtime, index_mtime, id(subprocess.run))
     except (OSError, TypeError, ValueError):
         return ""
 
+    now = time.monotonic()
+    with _GIT_SUMMARY_CACHE_LOCK:
+        cached = _GIT_SUMMARY_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _GIT_SUMMARY_TTL_S:
+            return cached[1]
+
     def _git(*args: str, timeout: float = 1.5) -> str:
+        run_kwargs: dict[str, Any] = {
+            "cwd": str(root),
+            "stdin": subprocess.DEVNULL,
+            "capture_output": True,
+            "text": True,
+            "timeout": timeout,
+            "check": False,
+            "env": {**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        }
+        if os.name == "nt":
+            run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            r = subprocess.run(
-                ["git", *args],
-                cwd=str(root),
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
+            r = subprocess.run(["git", "-c", "core.fsmonitor=false", *args], **run_kwargs)
         except (OSError, subprocess.SubprocessError):
             return ""
         if r.returncode != 0:
@@ -107,7 +143,12 @@ def _git_status_summary(root: Any) -> str:
         parts.append(f"behind={behind}")
     if last_short:
         parts.append(f'last="{last_short}"')
-    return " ".join(parts)
+    summary = " ".join(parts)
+    with _GIT_SUMMARY_CACHE_LOCK:
+        if len(_GIT_SUMMARY_CACHE) > 64:
+            _GIT_SUMMARY_CACHE.clear()
+        _GIT_SUMMARY_CACHE[cache_key] = (time.monotonic(), summary)
+    return summary
 
 
 def _build_project_profile_prompt(workspace_path: str, *, include_diagnostics: bool = False) -> str:
@@ -216,7 +257,7 @@ def _collect_initial_diagnostics(profile: Any, workspace_path: str) -> list[str]
             output_indicates_missing_tool,
         )
 
-        results = run_checks(fast_profile, timeout_per_check=15, max_output=2000)
+        results = run_checks(fast_profile, timeout_per_check=4, max_output=2000)
         diag_lines: list[str] = []
         real_failures = 0
         for r in results:

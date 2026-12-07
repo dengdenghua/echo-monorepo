@@ -1,9 +1,12 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { MessageCirclePlusIcon, PlusIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AgentAutomationDialog } from "@/components/workspace/automation/agent-automation-dialog";
+import { AgentAutomationsTab } from "@/components/workspace/automation/agent-automations-tab";
 import { AutomationConfiguredTab } from "@/components/workspace/automation/automation-configured-tab";
 import { AutomationHistoryTab } from "@/components/workspace/automation/automation-history-tab";
 import {
@@ -17,12 +20,23 @@ import {
 } from "@/components/workspace/workspace-container";
 import { PanelHost } from "@/core/panels/panel-host";
 
-export default function IntelligencePage() {
-  const [activeTab, setActiveTab] = useState("templates");
+export default function IntelligencePage({
+  initialTab,
+}: {
+  initialTab?: string;
+} = {}) {
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab") || initialTab || "agent-automations";
+  const [activeTab, setActiveTab] = useState(requestedTab);
+  useEffect(() => {
+    setActiveTab(requestedTab);
+  }, [requestedTab]);
+  const [agentDialogOpen, setAgentDialogOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [presetTemplate, setPresetTemplate] =
     useState<AutomationTemplate | null>(null);
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
   const openCreate = (template: AutomationTemplate | null = null) => {
     setPresetTemplate(template);
@@ -35,9 +49,9 @@ export default function IntelligencePage() {
         <div className="flex h-full min-h-0 w-full flex-col bg-background">
           <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/24 px-3 py-2 sm:h-12 sm:py-0">
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold">订阅与自动化</div>
+              <div className="truncate text-sm font-semibold">自动化</div>
               <div className="hidden truncate text-xs text-muted-foreground sm:block">
-                配置任务、查看执行历史与管理模板
+                定时 Agent 任务、运行收件箱与情报订阅
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -45,11 +59,21 @@ export default function IntelligencePage() {
                 variant="outline"
                 size="sm"
                 className="h-8 bg-card/80 px-2 text-xs sm:h-7 sm:px-2.5"
+                onClick={() => setAgentDialogOpen(true)}
+              >
+                <PlusIcon className="mr-1.5 size-3.5" />
+                <span className="hidden sm:inline">新建 Agent 自动化</span>
+                <span className="sm:hidden">Agent</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 bg-card/80 px-2 text-xs sm:h-7 sm:px-2.5"
                 onClick={() => openCreate()}
               >
                 <PlusIcon className="mr-1.5 size-3.5" />
-                <span className="hidden sm:inline">手动新建</span>
-                <span className="sm:hidden">新建</span>
+                <span className="hidden sm:inline">新建订阅</span>
+                <span className="sm:hidden">订阅</span>
               </Button>
               <Button
                 size="sm"
@@ -72,10 +96,16 @@ export default function IntelligencePage() {
             <Tabs value={activeTab} onValueChange={setActiveTab}>
               <TabsList variant="line" className="mb-3 h-8 w-fit">
                 <TabsTrigger
+                  value="agent-automations"
+                  className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                >
+                  Agent 自动化
+                </TabsTrigger>
+                <TabsTrigger
                   value="configured"
                   className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
                 >
-                  已配置
+                  情报订阅
                 </TabsTrigger>
                 <TabsTrigger
                   value="history"
@@ -96,6 +126,12 @@ export default function IntelligencePage() {
                   面板
                 </TabsTrigger>
               </TabsList>
+
+              <TabsContent value="agent-automations" className="mt-0">
+                <AgentAutomationsTab
+                  onCreateRequest={() => setAgentDialogOpen(true)}
+                />
+              </TabsContent>
 
               <TabsContent value="configured" className="mt-0">
                 <AutomationConfiguredTab />
@@ -120,6 +156,14 @@ export default function IntelligencePage() {
             </Tabs>
           </div>
         </div>
+        <AgentAutomationDialog
+          open={agentDialogOpen}
+          onOpenChange={setAgentDialogOpen}
+          onSaved={() => {
+            void qc.invalidateQueries({ queryKey: ["agent-automations"] });
+            void qc.invalidateQueries({ queryKey: ["agent-automation-runs"] });
+          }}
+        />
         <AutomationCreateDialog
           open={createOpen}
           onOpenChange={setCreateOpen}

@@ -1023,3 +1023,60 @@ def test_rerun_and_resume_hand_off_through_the_appliance_browser_boundary(tmp_pa
 
     assert response.status_code == 200, response.text
     assert seen["host"] == "127.0.0.1"
+
+
+def test_completed_task_projects_result_summary_over_goal(tmp_path):
+    supervisor = TaskSupervisor.from_path(tmp_path / "task-runs.json", holder_id="worker-a")
+    echo_ui_answer = (
+        "已完成京都住宿对比与指标汇总：\n\n"
+        "```echo-ui\n"
+        '{"kind":"metrics","title":"京都房源对比","items":[{"label":"评分","value":"4.92","numeric":98,"unit":"%"}]}\n'
+        "```\n"
+        + ("补充说明。" * 250)
+    )
+    supervisor.start_task(
+        task_id="task-ephemeral-done",
+        kind="realtime_objective",
+        owner_id="local:admin",
+        title="整理京都酒店",
+        goal="帮我对比京都两家酒店并给出推荐",
+    )
+    supervisor.transition(
+        "task-ephemeral-done",
+        TaskRunStatus.COMPLETED,
+        reason="completed",
+        metadata_patch={"result_summary": echo_ui_answer},
+    )
+    supervisor.start_task(
+        task_id="task-ephemeral-running",
+        kind="realtime_objective",
+        owner_id="local:admin",
+        title="进行中的任务",
+        goal="原始用户目标不应被中间结果覆盖",
+    )
+    supervisor.transition(
+        "task-ephemeral-running",
+        TaskRunStatus.RUNNING,
+        metadata_patch={"result_summary": "不应在运行态覆盖 goal"},
+    )
+    supervisor.start_task(
+        task_id="task-legacy-done",
+        kind="realtime_objective",
+        owner_id="local:admin",
+        title="旧版完成任务",
+        goal="保留旧任务 goal 回退",
+    )
+    supervisor.transition("task-legacy-done", TaskRunStatus.COMPLETED, reason="completed")
+
+    app = FastAPI()
+    app.include_router(create_task_projection_router(supervisor=supervisor, jwt_secret=JWT_SECRET))
+    tasks = {
+        item["id"]: item
+        for item in _client(app).get("/api/appliance/tasks").json()["tasks"]
+    }
+
+    assert tasks["task-ephemeral-done"]["summary"] == echo_ui_answer
+    assert "```echo-ui" in tasks["task-ephemeral-done"]["summary"]
+    assert len(tasks["task-ephemeral-done"]["summary"]) > 800
+    assert tasks["task-ephemeral-running"]["summary"] == "原始用户目标不应被中间结果覆盖"
+    assert tasks["task-legacy-done"]["summary"] == "保留旧任务 goal 回退"

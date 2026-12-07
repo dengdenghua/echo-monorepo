@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
+  CORE_LOOP_STARTER_PROMPT,
   DesktopStartGuide,
   OPEN_DESKTOP_START_GUIDE_EVENT,
   STARTER_TASK_PROMPT,
@@ -35,6 +36,8 @@ it("opens every required first-use setting and drafts a task without sending it"
     screen.getByRole("button", { name: "4. 在 Agent 工作台准备示例任务" }),
   );
   expect(actions.onStart).toHaveBeenCalledWith(STARTER_TASK_PROMPT);
+  fireEvent.click(screen.getByTestId("start-guide-core-loop-btn"));
+  expect(actions.onStart).toHaveBeenCalledWith(CORE_LOOP_STARTER_PROMPT);
 });
 
 it("introduces result and application entry points after a task finishes", () => {

@@ -481,3 +481,46 @@ export function replayEvents(
   }
   return { conversation: state, cursor, replayed, skipped, reduceCalls };
 }
+
+export interface RecoveryEventPage<TPage extends { requiresReset?: boolean; hasMore?: boolean; events?: SequencedLoggedEvent[] }> {
+  reset: boolean;
+  events?: SequencedLoggedEvent[];
+  finalPage?: TPage;
+}
+
+/** Pull paginated recovery events with strict progress & page-count bounds
+ * so a malformed `hasMore: true` response cannot trap reconnect in an infinite loop. */
+export async function collectBoundedEventPages<
+  TPage extends {
+    requiresReset?: boolean;
+    hasMore?: boolean;
+    events?: SequencedLoggedEvent[];
+  },
+>(
+  fetchPage: (afterSequence: number) => Promise<TPage>,
+  afterSequence: number,
+  maxPages = 200,
+): Promise<{ reset: true } | { reset: false; events: SequencedLoggedEvent[]; finalPage: TPage }> {
+  let page = await fetchPage(afterSequence);
+  if (page.requiresReset === true) return { reset: true };
+  const events = [...(page.events ?? [])];
+  let pagesFetched = 1;
+  while (page.hasMore === true) {
+    if (events.length === 0 || pagesFetched >= maxPages) {
+      return { reset: true };
+    }
+    const lastSequence = events[events.length - 1]!.sequence;
+    page = await fetchPage(lastSequence);
+    if (page.requiresReset === true) return { reset: true };
+    const nextEvents = page.events ?? [];
+    if (
+      nextEvents.length === 0 ||
+      nextEvents[nextEvents.length - 1]!.sequence <= lastSequence
+    ) {
+      return { reset: true };
+    }
+    events.push(...nextEvents);
+    pagesFetched += 1;
+  }
+  return { reset: false, events, finalPage: page };
+}

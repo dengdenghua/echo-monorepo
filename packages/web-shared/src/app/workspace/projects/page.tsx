@@ -61,8 +61,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { authHeaders } from "@/core/auth/api";
-import { getBackendBaseURL } from "@/core/config";
+import { EchoAPIError, untypedApi } from "@/core/api/request";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -71,7 +70,9 @@ import {
   WorkspaceBody,
   WorkspaceContainer,
 } from "@/components/workspace/workspace-container";
+import { SidebarCollapseButton } from "@/components/workspace/sidebar-collapse-button";
 import { useI18n } from "@/core/i18n/hooks";
+import { useCollapsibleSidebar } from "@/hooks/use-collapsible-sidebar";
 import { CreateProjectDialog } from "@/components/workspace/create-project-dialog";
 import {
   type Project,
@@ -119,8 +120,25 @@ import {
   governanceRunBlock,
 } from "@/components/workspace/projects/project-governance-panel";
 
-const BASE = () => `${getBackendBaseURL()}/api/projects`;
 const PROJECT_ACTION_ERROR_MESSAGE = "操作失败，请稍后重试。";
+
+async function fetchProjectJson<T>(path: string, reason: string): Promise<T> {
+  let traceId: string | null = null;
+  try {
+    return await untypedApi.get<T>(path, {
+      reason,
+      errorMessage: (failure) => {
+        traceId = traceIdFromResponse({
+          headers: failure.headers ?? new Headers(),
+        });
+        return `HTTP ${failure.status}`;
+      },
+    });
+  } catch (err) {
+    if (err instanceof EchoAPIError) throw new ProjectRequestError(traceId);
+    throw err;
+  }
+}
 // Actions that execute the project: unavailable while governance blocks them.
 const RUN_ACTIONS = new Set(["run", "tick", "recover_and_run"]);
 function safeRiskDetail(risk: PmeReport["risks"][number]): string {
@@ -140,7 +158,7 @@ export default function ProjectsPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const ensureProjectHome = useEnsureProjectHome();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState<string | null>(
     searchParams.get("project"),
   );
@@ -149,6 +167,9 @@ export default function ProjectsPage() {
     if (id) setSelectedId(id);
   }, [searchParams]);
   const [createOpen, setCreateOpen] = useState(false);
+  const { open: listOpen, toggle: toggleList } = useCollapsibleSidebar(
+    "echo:projects-list-open.v1",
+  );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ProjectStatusFilter>("all");
   const [highlightMilestone, setHighlightMilestone] = useState<string | null>(
@@ -162,18 +183,11 @@ export default function ProjectsPage() {
   const projectsQuery = useQuery<ProjectSummary[]>({
     queryKey: ["projects"],
     queryFn: async () => {
-      const res = await fetch(BASE(), { headers: authHeaders() });
-      if (!res.ok) throw new ProjectRequestError(traceIdFromResponse(res));
-      const data: unknown = await res.json();
-      if (Array.isArray(data)) return data as ProjectSummary[];
-      if (
-        data &&
-        typeof data === "object" &&
-        "projects" in data &&
-        Array.isArray(data.projects)
-      ) {
-        return data.projects as ProjectSummary[];
-      }
+      const data = await fetchProjectJson<
+        ProjectSummary[] | { projects?: ProjectSummary[] } | null
+      >("/api/projects", "Fetch project summaries list");
+      if (Array.isArray(data)) return data;
+      if (data && Array.isArray(data.projects)) return data.projects;
       return [];
     },
   });
@@ -214,13 +228,11 @@ export default function ProjectsPage() {
 
   const detailQuery = useQuery<ProjectFull>({
     queryKey: ["project", selectedId],
-    queryFn: async () => {
-      const res = await fetch(`${BASE()}/${selectedId}`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) throw new ProjectRequestError(traceIdFromResponse(res));
-      return res.json();
-    },
+    queryFn: () =>
+      fetchProjectJson<ProjectFull>(
+        `/api/projects/${encodeURIComponent(selectedId!)}`,
+        "Fetch selected project detail",
+      ),
     enabled: !!selectedId,
   });
 
@@ -249,13 +261,26 @@ export default function ProjectsPage() {
         ),
     });
 
+  const syncSelectedProject = (projectId: string | null) => {
+    setSelectedId(projectId);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (projectId) next.set("project", projectId);
+        else next.delete("project");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
   const handleProjectDeleted = (projectId: string) => {
-    setSelectedId(projects.find((p) => p.id !== projectId)?.id ?? null);
+    syncSelectedProject(projects.find((p) => p.id !== projectId)?.id ?? null);
     refresh();
   };
 
   const selectProject = (projectId: string) => {
-    setSelectedId(projectId);
+    syncSelectedProject(projectId);
     setHighlightMilestone(null);
     scrollRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
   };
@@ -283,6 +308,15 @@ export default function ProjectsPage() {
           {/* Header */}
           <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-4 md:px-6 md:py-5">
             <div className="flex min-w-0 items-center gap-3">
+              {projects.length > 0 ? (
+                <SidebarCollapseButton
+                  open={listOpen}
+                  onToggle={toggleList}
+                  sectionLabel={t.sidebar.navProjects}
+                  className="hidden md:inline-flex"
+                  testId="projects-sidebar-toggle"
+                />
+              ) : null}
               <div className="min-w-0 space-y-1">
                 <h1 className="text-ui-title font-semibold tracking-tight">
                   {t.sidebar.navProjects}
@@ -350,6 +384,7 @@ export default function ProjectsPage() {
                 onQueryChange={setQuery}
                 filter={filter}
                 onFilterChange={setFilter}
+                className={!listOpen ? "md:hidden" : undefined}
               />
 
               {/* Main PM view */}

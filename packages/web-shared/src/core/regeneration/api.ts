@@ -1,10 +1,21 @@
-import { apiGet } from "@/core/api/request";
+import { apiGet, apiPost } from "@/core/api/request";
+import { looseBody } from "@/core/api/response";
+import { isBoolean, isRecord } from "@/core/utils/guards";
+
+export interface RegenerationLearningScope {
+  mode?: string;
+  tenant_auto_learning?: boolean;
+  local_single_user_learning?: boolean;
+  tenant_request_learning?: string;
+  tenant_id?: string;
+}
 
 export interface RegenerationSchedulerStatus {
   running: boolean;
   tick_count: number;
   last_summary: Record<string, unknown>;
   interval_sec: number;
+  learning_scope?: RegenerationLearningScope;
   error?: string;
 }
 
@@ -110,8 +121,39 @@ export interface RegenerationStatus {
   forged_skills: Record<string, unknown> | null;
 }
 
+export interface RegenerationTickResult {
+  ok: boolean;
+  ran: boolean;
+  reason?: string;
+  status?: RegenerationSchedulerStatus;
+}
+
+function isRegenerationStatus(value: unknown): value is RegenerationStatus {
+  return isRecord(value) && isRecord(value.scheduler);
+}
+
+function isRegenerationTickResult(
+  value: unknown,
+): value is RegenerationTickResult {
+  return (
+    isRecord(value) && isBoolean(value.ok) && isBoolean(value.ran)
+  );
+}
+
 export async function getRegenerationStatus(): Promise<RegenerationStatus> {
-  return (await apiGet("/api/regeneration/status", {
-    errorMessage: (failure) => `Failed: ${failure.statusText}`,
-  })) as RegenerationStatus;
+  return looseBody(
+    await apiGet("/api/regeneration/status", {
+      errorMessage: (failure) => `Failed: ${failure.statusText}`,
+    }),
+    isRegenerationStatus,
+  );
+}
+
+export async function runRegenerationTick(): Promise<RegenerationTickResult> {
+  return looseBody(
+    await apiPost("/api/regeneration/tick", {
+      errorMessage: (failure) => `Failed: ${failure.statusText}`,
+    }),
+    isRegenerationTickResult,
+  );
 }

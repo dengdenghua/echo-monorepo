@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import replace
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from runtime.execution.engine_packages import installer as installer_module
-from runtime.execution.engine_packages import lock, store
+from runtime.execution.engine_packages import lock, store, versions
 from runtime.execution.engine_packages import status as status_module
-from runtime.execution.engine_packages import versions
 from runtime.execution.engine_packages.installer import EngineInstaller
 from runtime.execution.engine_packages.status import engine_status
 from runtime.execution.engine_packages.updates import (
@@ -35,6 +31,8 @@ def test_parse_semver_and_is_newer_version():
     assert is_newer_version("1.2.10", "1.2.2") is True
     assert is_newer_version("v0.163.0", "0.162.0") is True
     assert is_newer_version("1.0.0", "1.0.0-rc.1") is True
+    assert is_newer_version("0.2.2-rc.10", "0.2.2-rc.5") is True
+    assert is_newer_version("0.2.2-rc.5", "0.2.2-rc.10") is False
     assert is_newer_version("1.0.0", "1.0.0") is False
     assert is_newer_version("0.161.0", "0.162.0") is False
     assert is_newer_version("bad", "1.0.0") is False
@@ -43,20 +41,9 @@ def test_parse_semver_and_is_newer_version():
 
 def test_detect_npm_local_version_for_cmd_and_js_entrypoints(tmp_path):
     npm_root = tmp_path / "npm"
-    cmd_bin = npm_root / "gemini.cmd"
+    cmd_bin = npm_root / "codebuddy.cmd"
     cmd_bin.parent.mkdir(parents=True)
     cmd_bin.write_text("@echo off\r\n", encoding="utf-8")
-
-    pkg_dir = npm_root / "node_modules/@google/gemini-cli"
-    (pkg_dir / "bundle").mkdir(parents=True)
-    (pkg_dir / "bundle/gemini.js").write_text("// bundle", encoding="utf-8")
-    (pkg_dir / "package.json").write_text(
-        json.dumps({"name": "@google/gemini-cli", "version": "0.18.4"}),
-        encoding="utf-8",
-    )
-
-    assert detect_npm_local_version("gemini", str(cmd_bin)) == "0.18.4"
-    assert detect_npm_local_version("gemini", str(pkg_dir / "bundle/gemini.js")) == "0.18.4"
 
     cb_dir = npm_root / "node_modules/@tencent-ai/codebuddy-code"
     (cb_dir / "bin").mkdir(parents=True)
@@ -66,6 +53,7 @@ def test_detect_npm_local_version_for_cmd_and_js_entrypoints(tmp_path):
         json.dumps({"name": "@tencent-ai/codebuddy-code", "version": "2.181.0"}),
         encoding="utf-8",
     )
+    assert detect_npm_local_version("codebuddy", str(cmd_bin)) == "2.181.0"
     assert detect_npm_local_version("codebuddy", str(cb_entry)) == "2.181.0"
     assert detect_npm_local_version("codex", str(cmd_bin)) is None
 
@@ -79,20 +67,21 @@ def test_update_cache_check_now_persistence_staleness_and_fault_isolation(tmp_pa
 
     def fetcher(engine_id: str) -> dict[str, str]:
         calls.append(engine_id)
-        if engine_id == "gemini":
+        if engine_id == "antigravity":
             raise RuntimeError("upstream timeout with secret-url")
         return {
             "codex": {"version": "0.165.0"},
             "opencode": {"version": "1.19.0"},
             "codebuddy": {"version": "2.182.0"},
-        }[engine_id]
+            "dsh": {"version": "0.2.2-rc.5"},
+        }.get(engine_id, {"version": "1.0.0"})
 
     snap = cache.check_now(root, force=True, fetcher=fetcher, resolver=lambda _eid: None)
     assert (root / CACHE_FILE).is_file()
     assert snap["engines"]["codex"]["latest_version"] == "0.165.0"
     assert snap["engines"]["codex"]["error"] is None
-    assert snap["engines"]["gemini"]["error"] == "check_failed"
-    assert snap["engines"]["gemini"]["latest_version"] is None
+    assert snap["engines"]["antigravity"]["error"] == "check_failed"
+    assert snap["engines"]["antigravity"]["latest_version"] is None
 
     # Second check within ERROR_RETRY_SECONDS with force=False stays cached cleanly.
     now = snap["checked_at"]
@@ -100,8 +89,8 @@ def test_update_cache_check_now_persistence_staleness_and_fault_isolation(tmp_pa
     # After ERROR_RETRY_SECONDS with an errored engine, staleness flips back to True.
     assert cache.is_stale(root, now=now + ERROR_RETRY_SECONDS + 1) is True
 
-    # Seed clean entry for gemini and verify TTL expiration.
-    cache.record_latest(root, "gemini", "0.19.0")
+    # Seed clean entry for antigravity and verify TTL expiration.
+    cache.record_latest(root, "antigravity", "1.5.16")
     fresh = cache.snapshot(root)
     assert cache.is_stale(root, now=fresh["checked_at"] + 60) is False
     assert cache.is_stale(root, now=fresh["checked_at"] + CHECK_TTL_SECONDS + 1) is True
@@ -111,9 +100,9 @@ def test_engine_status_update_detection_and_router_endpoints(tmp_path, monkeypat
     root = tmp_path / "engines"
     monkeypatch.setenv("ECHO_ENGINES_DIR", str(root))
     monkeypatch.delenv("ECHO_ENGINES_STRICT", raising=False)
-    monkeypatch.delenv("ECHO_GEMINI_BIN", raising=False)
+    monkeypatch.delenv("ECHO_CODEBUDDY_BIN", raising=False)
 
-    # Set up a store-installed Codex at 0.162.0 and a system-installed Gemini CLI at 0.18.4.
+    # Set up a store-installed Codex at 0.162.0 and a system-installed CodeBuddy CLI at 2.181.0.
     spec = replace(lock.ENGINES["codex"], version="0.162.0")
     monkeypatch.setitem(lock.ENGINES, "codex", spec)
     release_dir = tmp_path / "codex-release"
@@ -138,28 +127,32 @@ def test_engine_status_update_detection_and_router_endpoints(tmp_path, monkeypat
     versions.publish(root, "codex", release_dir)
 
     npm_dir = tmp_path / "npm"
-    gemini_cmd = npm_dir / "gemini.cmd"
-    gemini_cmd.parent.mkdir(parents=True, exist_ok=True)
-    gemini_cmd.write_text("@echo off\r\n", encoding="utf-8")
-    gemini_pkg = npm_dir / "node_modules/@google/gemini-cli"
-    (gemini_pkg / "bundle").mkdir(parents=True, exist_ok=True)
-    (gemini_pkg / "bundle/gemini.js").write_text("// bundle", encoding="utf-8")
-    (gemini_pkg / "package.json").write_text(
-        json.dumps({"name": "@google/gemini-cli", "version": "0.18.4"}),
+    codebuddy_cmd = npm_dir / "codebuddy.cmd"
+    codebuddy_cmd.parent.mkdir(parents=True, exist_ok=True)
+    codebuddy_cmd.write_text("@echo off\r\n", encoding="utf-8")
+    codebuddy_pkg = npm_dir / "node_modules/@tencent-ai/codebuddy-code"
+    (codebuddy_pkg / "bin").mkdir(parents=True, exist_ok=True)
+    (codebuddy_pkg / "bin/codebuddy").write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    (codebuddy_pkg / "package.json").write_text(
+        json.dumps({"name": "@tencent-ai/codebuddy-code", "version": "2.181.0"}),
         encoding="utf-8",
     )
-    monkeypatch.setattr("runtime.execution.gemini_backend.executable", lambda: str(gemini_cmd))
+    monkeypatch.setattr(
+        "runtime.execution.codebuddy_backend.executable", lambda: str(codebuddy_cmd)
+    )
 
     # Avoid probing host binaries for other engines in unit test.
-    monkeypatch.setattr(status_module, "_resolved", lambda eid: str(gemini_cmd) if eid == "gemini" else None)
+    monkeypatch.setattr(
+        status_module, "_resolved", lambda eid: str(codebuddy_cmd) if eid == "codebuddy" else None
+    )
 
     installer = EngineInstaller(root=lambda: root)
 
-    # Without cached upstream data, system Gemini keeps installed_version=None and update_available=False.
-    before = engine_status("gemini", installer)
+    # Without cached upstream data, system CodeBuddy keeps installed_version=None and update_available=False.
+    before = engine_status("codebuddy", installer)
     assert before["source"] == "system"
     assert before["installed_version"] is None
-    assert before["detected_version"] == "0.18.4"
+    assert before["detected_version"] == "2.181.0"
     assert before["update_available"] is False
 
     # Run check_now with newer upstream versions.
@@ -169,10 +162,10 @@ def test_engine_status_update_detection_and_router_endpoints(tmp_path, monkeypat
         fetcher=lambda eid: {
             "codex": {"version": "0.166.0"},
             "opencode": {"version": "1.20.0"},
-            "codebuddy": {"version": "2.181.0"},
-            "gemini": {"version": "0.20.0"},
-        }[eid],
-        resolver=lambda eid: str(gemini_cmd) if eid == "gemini" else None,
+            "codebuddy": {"version": "2.185.0"},
+            "antigravity": {"version": "1.5.15"},
+        }.get(eid, {"version": "1.0.0"}),
+        resolver=lambda eid: str(codebuddy_cmd) if eid == "codebuddy" else None,
     )
 
     after_codex = engine_status("codex", installer)
@@ -181,11 +174,11 @@ def test_engine_status_update_detection_and_router_endpoints(tmp_path, monkeypat
     assert after_codex["latest_version"] == "0.166.0"
     assert after_codex["update_available"] is True
 
-    after_gemini = engine_status("gemini", installer)
-    assert after_gemini["installed_version"] is None
-    assert after_gemini["detected_version"] == "0.18.4"
-    assert after_gemini["latest_version"] == "0.20.0"
-    assert after_gemini["update_available"] is True
+    after_codebuddy = engine_status("codebuddy", installer)
+    assert after_codebuddy["installed_version"] is None
+    assert after_codebuddy["detected_version"] == "2.181.0"
+    assert after_codebuddy["latest_version"] == "2.185.0"
+    assert after_codebuddy["update_available"] is True
 
     # While installing or pending_activation, update_available must stay False.
     with versions.task_lease("codex", root):
@@ -218,8 +211,8 @@ def test_engine_status_update_detection_and_router_endpoints(tmp_path, monkeypat
             "codex": {"version": "0.166.0"},
             "opencode": {"version": "1.20.0"},
             "codebuddy": {"version": "2.185.0"},
-            "gemini": {"version": "0.21.0"},
-        }[eid],
+            "antigravity": {"version": "1.5.15"},
+        }.get(eid, {"version": "1.0.0"}),
     )
     app = FastAPI()
     app.include_router(create_engine_packages_router(installer=installer, auto_check_updates=False))
@@ -233,7 +226,65 @@ def test_engine_status_update_detection_and_router_endpoints(tmp_path, monkeypat
     checked = client.post("/api/engines/check-updates", json={"force": True})
     assert checked.status_code == 200
     engines_by_id = {item["id"]: item for item in checked.json()["engines"]}
-    assert engines_by_id["gemini"]["latest_version"] == "0.21.0"
-    assert engines_by_id["gemini"]["update_available"] is True
+    assert engines_by_id["codebuddy"]["latest_version"] == "2.185.0"
+    assert engines_by_id["codebuddy"]["update_available"] is True
     assert engines_by_id["codex"]["detected_version"] == "0.166.0"
     assert engines_by_id["codex"]["update_available"] is False
+
+
+def test_managed_acp_engines_catalog_status_and_custom_acp_bridge(tmp_path, monkeypatch):
+    from runtime.execution import acp_custom_backend
+    from runtime.execution.engine_packages import releases, updates
+    from runtime.execution.engine_packages.acp_catalog import (
+        MANAGED_ACP_SPECS,
+        build_managed_acp_custom_engine,
+    )
+
+    root = tmp_path / "engines"
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("ECHO_DEPLOYMENT_MODE", "local")
+    monkeypatch.setenv("ECHO_ENGINES_DIR", str(root))
+    monkeypatch.setenv("ECHO_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("ECHO_ENGINES_STRICT", raising=False)
+
+    expected_ids = {"claude-code", "qwen-code", "kimi-code", "pi", "zcode", "hermes"}
+    assert set(MANAGED_ACP_SPECS) == expected_ids
+    for eid, spec in MANAGED_ACP_SPECS.items():
+        assert eid in lock.ENGINES
+        assert releases.PACKAGES[eid] == spec.package
+        assert store.EXECUTABLE_ENV[eid] == spec.env_var
+        assert updates._NPM_PACKAGES[eid] == spec.package
+
+    # Simulate an installed managed ACP release in the store (e.g., qwen-code).
+    spec = MANAGED_ACP_SPECS["qwen-code"]
+    rel_dir = tmp_path / "qwen-rel"
+    entry_rel = f"node_modules/{spec.package}/{spec.entrypoints[0]}"
+    entry_path = rel_dir / entry_rel
+    entry_path.parent.mkdir(parents=True, exist_ok=True)
+    entry_path.write_text("// qwen acp entry\n", encoding="utf-8")
+    (rel_dir / store.MANIFEST_NAME).write_text(
+        json.dumps(
+            {
+                "schema": store.MANIFEST_SCHEMA,
+                "engine": "qwen-code",
+                "version": spec.version,
+                "platform": lock.platform_key(),
+                "entrypoint": entry_rel,
+                "files": {entry_rel: {"size": entry_path.stat().st_size}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    versions.publish(root, "qwen-code", rel_dir)
+
+    installer = EngineInstaller(root=lambda: root)
+    st = engine_status("qwen-code", installer)
+    assert st["supported"] is True
+    assert st["state"] == "ready"
+    assert st["source"] == "installed"
+
+    bridged = build_managed_acp_custom_engine("qwen-code")
+    assert bridged is not None
+    assert bridged.id == "qwen-code"
+    assert bridged.args[-1] == "--acp"
+    assert "qwen-code" in acp_custom_backend.model_catalog()

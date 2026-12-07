@@ -7,6 +7,8 @@ import re
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from runtime.safety.auth.scope import TenantScope
@@ -237,6 +239,45 @@ class EvolutionAutoTrigger:
         self._event_wire_lock = threading.Lock()
         self._event_bus: Any = None
         self._event_subscription_ids: tuple[int, ...] = ()
+        self._state_path: Path | None = None
+        self._tick_lock = threading.Lock()
+        self._last_tick_at: str | None = None
+        self._last_evolve: dict[str, Any] | None = None
+
+    def configure_state_path(self, path: str | Path | None) -> None:
+        """Bind an optional on-disk JSON file for persisted operator overrides."""
+        self._state_path = Path(path) if path is not None else None
+
+    def load_persisted_overrides(self) -> dict[str, Any]:
+        """Read persisted operator settings if available, returning ``{}`` otherwise."""
+        if self._state_path is None or not self._state_path.is_file():
+            return {}
+        try:
+            from runtime.platform.io import read_json_with_backup
+
+            raw = read_json_with_backup(self._state_path, default={})
+            return dict(raw) if isinstance(raw, dict) else {}
+        except Exception as exc:  # noqa: BLE001 — corrupted file falls back safely
+            _LOG.warning("failed reading auto-trigger state file: %s", exc)
+            return {}
+
+    def _persist_settings(self) -> None:
+        if self._state_path is None:
+            return
+        try:
+            from runtime.platform.io import atomic_write_json
+
+            atomic_write_json(
+                self._state_path,
+                {
+                    "enabled": bool(self._config.enabled),
+                    "auto_propose_candidates": not bool(self._config.evolve_dry_run),
+                    "fitness_threshold": float(self._config.fitness_threshold),
+                    "check_interval_sec": int(self._config.check_interval_sec),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 — persistence failure must not break memory state
+            _LOG.warning("failed persisting auto-trigger settings: %s", exc)
 
     def start(
         self,
@@ -247,19 +288,19 @@ class EvolutionAutoTrigger:
     ) -> None:
         from runtime.execution.model_services import background_model_calls_enabled
 
-        self._background_models_enabled = background_model_calls_enabled(stack)
-        if not self._background_models_enabled:
-            self.stop()
-            _LOG.info("evolution auto-trigger disabled by background model policy")
-            return
         if config is not None:
             self._config = config
-        self._stack = stack
         # An idempotent start without a registry must not erase a registry
         # attached later by mount_agents(). Explicit clearing remains
         # available through bind_agent_registry(None).
         if agent_registry is not None or self._agent_registry is None:
             self.bind_agent_registry(agent_registry)
+        self._background_models_enabled = background_model_calls_enabled(stack)
+        if not self._background_models_enabled:
+            self.stop()
+            _LOG.info("evolution auto-trigger disabled by background model policy")
+            return
+        self._stack = stack
         if not self._config.enabled:
             self.stop()
             _LOG.info("evolution auto-trigger disabled by config")
@@ -319,13 +360,56 @@ class EvolutionAutoTrigger:
             "background_model_calls": self._background_models_enabled,
             "running": bool(self._thread and self._thread.is_alive()),
             "tick_count": self._tick_count,
+            "auto_propose_candidates": not bool(self._config.evolve_dry_run),
+            "last_tick_at": self._last_tick_at,
+            "last_evolve": dict(self._last_evolve) if self._last_evolve is not None else None,
             "config": {
                 "enabled": self._config.enabled,
                 "check_interval_sec": self._config.check_interval_sec,
                 "fitness_threshold": self._config.fitness_threshold,
                 "agent_ids": list(self._config.agent_ids),
+                "evolve_dry_run": self._config.evolve_dry_run,
+                "auto_propose_candidates": not bool(self._config.evolve_dry_run),
             },
         }
+
+    def update_settings(
+        self,
+        *,
+        enabled: bool | None = None,
+        auto_propose_candidates: bool | None = None,
+        fitness_threshold: float | None = None,
+        check_interval_sec: int | None = None,
+    ) -> dict[str, Any]:
+        """Update and persist operator-controlled auto-trigger settings."""
+        if enabled is not None:
+            self._config.enabled = bool(enabled)
+        if auto_propose_candidates is not None:
+            self._config.evolve_dry_run = not bool(auto_propose_candidates)
+        if fitness_threshold is not None:
+            self._config.fitness_threshold = max(0.1, min(0.95, float(fitness_threshold)))
+        if check_interval_sec is not None:
+            self._config.check_interval_sec = max(30, min(3600, int(check_interval_sec)))
+        self._persist_settings()
+        if enabled is not None:
+            if not self._config.enabled:
+                self.stop()
+            elif self._stack is not None:
+                self.start(self._stack, self._config, agent_registry=self._agent_registry)
+        return self.status()
+
+    def run_tick_now(self) -> dict[str, Any]:
+        """Execute a single synchronous check pass if allowed and bound to a stack."""
+        if not self._background_models_enabled:
+            return {
+                "ran": False,
+                "reason": "background_model_policy_disabled",
+                "status": self.status(),
+            }
+        if self._stack is None:
+            return {"ran": False, "reason": "auto_trigger_not_bound", "status": self.status()}
+        self._tick()
+        return {"ran": True, "status": self.status()}
 
     def _resolve_agent_ids(self, scope: TenantScope | None = None) -> tuple[str, ...]:
         kwargs: dict[str, Any] = {
@@ -393,47 +477,49 @@ class EvolutionAutoTrigger:
                 return
 
     def _tick(self) -> None:
-        self._tick_count += 1
-        agent_ids = self._resolve_agent_ids()
-        if not agent_ids:
-            _LOG.debug("evolution auto-trigger tick skipped: no scored agent ids resolved")
-            return
+        with self._tick_lock:
+            self._tick_count += 1
+            self._last_tick_at = datetime.now(UTC).isoformat()
+            agent_ids = self._resolve_agent_ids()
+            if not agent_ids:
+                _LOG.debug("evolution auto-trigger tick skipped: no scored agent ids resolved")
+                return
 
-        from runtime.safety.evolution.fitness import FitnessConfig, compute_fitness
+            from runtime.safety.evolution.fitness import FitnessConfig, compute_fitness
 
-        for agent_id in agent_ids:
-            try:
-                self._tick_context.fitness_agent_id = agent_id
+            for agent_id in agent_ids:
                 try:
-                    report = compute_fitness(
-                        agent_id,
-                        FitnessConfig(window=self._config.fitness_window),
-                        publish_event=False,
-                    )
-                finally:
-                    self._tick_context.fitness_agent_id = None
+                    self._tick_context.fitness_agent_id = agent_id
+                    try:
+                        report = compute_fitness(
+                            agent_id,
+                            FitnessConfig(window=self._config.fitness_window),
+                            publish_event=False,
+                        )
+                    finally:
+                        self._tick_context.fitness_agent_id = None
 
-                if report.combined < self._config.fitness_threshold:
+                    if report.combined < self._config.fitness_threshold:
+                        _LOG.warning(
+                            "fitness below threshold: %.2f < %.2f · triggering deep_evolve for %s",
+                            report.combined,
+                            self._config.fitness_threshold,
+                            agent_id,
+                        )
+                        self._trigger_evolve(agent_id)
+
+                    if not self._config.drift_critical_auto_rollback:
+                        continue
+                    drift = self._drift_monitor_for(agent_id).check(publish_events=False)
+                    if not (drift.has_drift and drift.max_severity == "critical"):
+                        continue
                     _LOG.warning(
-                        "fitness below threshold: %.2f < %.2f · triggering deep_evolve for %s",
-                        report.combined,
-                        self._config.fitness_threshold,
+                        "critical drift detected for %s · triggering auto-rollback",
                         agent_id,
                     )
-                    self._trigger_evolve(agent_id)
-
-                if not self._config.drift_critical_auto_rollback:
-                    continue
-                drift = self._drift_monitor_for(agent_id).check(publish_events=False)
-                if not (drift.has_drift and drift.max_severity == "critical"):
-                    continue
-                _LOG.warning(
-                    "critical drift detected for %s · triggering auto-rollback",
-                    agent_id,
-                )
-                self._trigger_rollback(agent_id, drift)
-            except Exception as exc:  # noqa: BLE001 — isolate agents in a multi-agent tick
-                _LOG.warning("evolution auto-trigger check failed for %s: %s", agent_id, exc)
+                    self._trigger_rollback(agent_id, drift)
+                except Exception as exc:  # noqa: BLE001 — isolate agents in a multi-agent tick
+                    _LOG.warning("evolution auto-trigger check failed for %s: %s", agent_id, exc)
 
     def _wire_events(self) -> None:
         with self._event_wire_lock:
@@ -592,6 +678,15 @@ class EvolutionAutoTrigger:
             if scope is not None:
                 kwargs["scope"] = scope
             result = deep_evolve(**kwargs)
+            self._last_evolve = {
+                "ts": datetime.now(UTC).isoformat(),
+                "agent_id": agent_id,
+                "ok": bool(result.get("ok", False)),
+                "dry_run": bool(result.get("dry_run", self._config.evolve_dry_run)),
+                "rounds_run": int(result.get("rounds_run", 0) or 0),
+                "candidates_created": len(result.get("candidates", []) or []),
+                "error": str(result.get("error") or "") or None,
+            }
             try:
                 from runtime.platform.process.eventbus import EvolutionCompleted, get_eventbus
 

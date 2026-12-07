@@ -59,6 +59,77 @@ from .computer_replay_evidence import _computer_replay_evidence
 from .computer_router_state import ComputerRouterState
 
 
+def _verify_preview_owner(
+    state: ComputerRouterState,
+    item: dict[str, Any],
+    body: dict[str, Any],
+    actor: str | None,
+    token: str,
+    control_action_id: str,
+) -> dict[str, str]:
+    body_owner = _effective_owner(body, actor)
+    item_owner = item.get("lease_owner")
+    if not isinstance(item_owner, dict):
+        return body_owner
+    owner = {
+        "owner_id": str(item_owner.get("owner_id") or body_owner["owner_id"]),
+        "owner_label": str(item_owner.get("owner_label") or body_owner["owner_label"]),
+    }
+    if (actor is not None or body.get("lease_owner_id")) and body_owner["owner_id"] != owner[
+        "owner_id"
+    ]:
+        diagnostic = _computer_diagnostic(
+            "preview_owner_mismatch",
+            severity="error",
+            message="Preview token belongs to another operator.",
+            recommended_action="create_new_preview",
+            metadata={
+                "preview_owner_id": owner.get("owner_id"),
+                "requested_owner_id": body_owner.get("owner_id"),
+            },
+        )
+        _record_activity(
+            state,
+            "execute_rejected",
+            ok=False,
+            action=item.get("action") if isinstance(item.get("action"), dict) else {},
+            token=token,
+            risk=item.get("risk") if isinstance(item.get("risk"), dict) else {},
+            error="preview token belongs to another operator",
+            detail={"lease_owner": owner, "requested_owner": body_owner, "diagnostic": diagnostic},
+        )
+        _update_control_action(
+            state,
+            body,
+            control_action_id,
+            status="failed",
+            result={"diagnostic": diagnostic},
+            error="preview token belongs to another operator",
+        )
+        _record_control_evidence(
+            state,
+            body,
+            action_id=control_action_id,
+            kind="result",
+            action="computer_execute",
+            ok=False,
+            summary="preview owner mismatch",
+            detail={"diagnostic": diagnostic},
+            owner=body_owner,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "preview token belongs to another operator",
+                "lease_owner": owner,
+                "diagnostic": diagnostic,
+                "recommended_actions": ["create_new_preview"],
+                "replay_evidence": _computer_replay_evidence(state),
+            },
+        )
+    return owner
+
+
 def create_computer_router(
     *,
     identity_store: Any = None,
@@ -165,69 +236,7 @@ def create_computer_router(
                     "replay_evidence": _computer_replay_evidence(state),
                 },
             )
-        body_owner = _effective_owner(body, actor)
-        item_owner = item.get("lease_owner")
-        if isinstance(item_owner, dict):
-            owner = {
-                "owner_id": str(item_owner.get("owner_id") or body_owner["owner_id"]),
-                "owner_label": str(item_owner.get("owner_label") or body_owner["owner_label"]),
-            }
-            if body.get("lease_owner_id") and body_owner["owner_id"] != owner["owner_id"]:
-                diagnostic = _computer_diagnostic(
-                    "preview_owner_mismatch",
-                    severity="error",
-                    message="Preview token belongs to another operator.",
-                    recommended_action="create_new_preview",
-                    metadata={
-                        "preview_owner_id": owner.get("owner_id"),
-                        "requested_owner_id": body_owner.get("owner_id"),
-                    },
-                )
-                _record_activity(
-                    state,
-                    "execute_rejected",
-                    ok=False,
-                    action=item.get("action") if isinstance(item.get("action"), dict) else {},
-                    token=token,
-                    risk=item.get("risk") if isinstance(item.get("risk"), dict) else {},
-                    error="preview token belongs to another operator",
-                    detail={
-                        "lease_owner": owner,
-                        "requested_owner": body_owner,
-                        "diagnostic": diagnostic,
-                    },
-                )
-                _update_control_action(
-                    state,
-                    body,
-                    control_action_id,
-                    status="failed",
-                    result={"diagnostic": diagnostic},
-                    error="preview token belongs to another operator",
-                )
-                _record_control_evidence(
-                    state,
-                    body,
-                    action_id=control_action_id,
-                    kind="result",
-                    action="computer_execute",
-                    ok=False,
-                    summary="preview owner mismatch",
-                    detail={"diagnostic": diagnostic},
-                    owner=body_owner,
-                )
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error": "preview token belongs to another operator",
-                        "lease_owner": owner,
-                        "diagnostic": diagnostic,
-                        "recommended_actions": ["create_new_preview"],
-                        "replay_evidence": _computer_replay_evidence(state),
-                    },
-                )
-        else:
-            owner = body_owner
+        owner = _verify_preview_owner(state, item, body, actor, token, control_action_id)
         lease_state = _claim_lease(state, owner)
         action = item["action"]
         result = _execute(action)
@@ -280,6 +289,13 @@ def create_computer_router(
         assertion_queue = None
         if replay_assertion.get("ok") is False:
             assertion_queue = _queue_uia_replay_assertion(action, replay_assertion)
+        if ok:
+            state.last_completed_action = {
+                "action": str(action.get("action") or ""),
+                "summary": str(action.get("summary") or action.get("action") or "action"),
+                "owner_label": owner["owner_label"],
+                "completed_at": time.time(),
+            }
         payload = {
             "ok": ok,
             "action": action,
@@ -364,4 +380,41 @@ def _register_lease_routes(
         return {
             "ok": True,
             "lease": lease_state,
+        }
+
+    @router.post("/emergency-stop")
+    def emergency_stop(
+        body: dict[str, Any] | None = None, actor: str | None = Depends(_auth_dep)
+    ) -> dict[str, Any]:
+        """Clear all queued previews and release the desktop lease immediately."""
+        owner = _effective_owner(body, actor)
+        cleared = len(state.pending)
+        state.pending.clear()
+        lease_state = _release_lease(state, owner, force=True)
+        _ensure_control_session(state, body, owner)
+        _record_control_evidence(
+            state,
+            body,
+            kind="lease",
+            action="computer_emergency_stop",
+            ok=True,
+            summary=f"emergency stop · cleared {cleared} preview(s)",
+            detail={"cleared_pending": cleared, "lease": lease_state},
+            owner=owner,
+        )
+        _record_activity(
+            state,
+            "emergency_stop",
+            lease_state=lease_state,
+            detail={"owner": owner, "cleared_pending": cleared},
+        )
+        return {
+            "ok": True,
+            "cleared_pending": cleared,
+            "lease": lease_state,
+            "last_completed_action": (
+                dict(state.last_completed_action)
+                if isinstance(state.last_completed_action, dict)
+                else None
+            ),
         }

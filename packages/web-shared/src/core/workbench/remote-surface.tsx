@@ -6,7 +6,14 @@ import {
   PowerIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -55,6 +62,7 @@ export interface RemoteWorkbenchManifest {
 type SurfaceIssueKind =
   | "disabled"
   | "missing"
+  | "update"
   | "corrupt"
   | "incompatible"
   | "offline"
@@ -215,7 +223,7 @@ function SurfaceState({
   // A missing or stopped app waits for the admin; say so instead of offering
   // a button the server would refuse.
   const waitsForAdmin =
-    adminOnly && (issue.kind === "missing" || issue.kind === "disabled");
+    adminOnly && ["missing", "disabled", "update"].includes(issue.kind);
   if (waitsForAdmin) {
     return (
       <div className="flex size-full min-h-80 items-center justify-center p-5">
@@ -226,12 +234,16 @@ function SurfaceState({
           <h1 className="mt-4 text-base font-semibold">
             {issue.kind === "missing"
               ? `${app.name}尚未安装`
-              : `${app.name}已停用`}
+              : issue.kind === "update"
+                ? `${app.name}需要更新`
+                : `${app.name}已停用`}
           </h1>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
             {issue.kind === "missing"
               ? `${app.description || app.name}。`
-              : "应用仍保留在本机，但当前没有运行。"}
+              : issue.kind === "update"
+                ? issue.message
+                : "应用仍保留在本机，但当前没有运行。"}
             {WORKBENCH_ADMIN_ONLY_HINT}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -258,13 +270,13 @@ function SurfaceState({
         )}
         <h1 className="mt-4 text-base font-semibold">
           {install
-            ? `安装${app.name}`
+            ? `${issue.kind === "update" ? "更新" : "安装"}${app.name}`
             : issue.kind === "disabled"
               ? `${app.name}已停用`
               : `${app.name}暂时不可用`}
         </h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {install
+          {install && issue.kind !== "update"
             ? `${app.description || app.name}。安装后即可在这里直接使用。`
             : issue.message}
         </p>
@@ -276,7 +288,11 @@ function SurfaceState({
               ) : (
                 <CloudDownloadIcon className="mr-1.5 size-3.5" />
               )}
-              {actionBusy ? "正在安装…" : "安装"}
+              {actionBusy
+                ? "正在安装…"
+                : issue.kind === "update"
+                  ? "更新"
+                  : "安装"}
             </Button>
           ) : null}
           {enable ? (
@@ -295,21 +311,21 @@ function SurfaceState({
               重新检查
             </Button>
           ) : null}
-          <Button
-            variant={install || enable || retry ? "outline" : "default"}
-            size="sm"
-            onClick={() =>
-              navigate("/workspace/agents?surface=chat&tab=applications")
-            }
-          >
-            {install ? null : <CloudDownloadIcon className="mr-1.5 size-3.5" />}
-            {install
-              ? "在应用中心查看"
-              : !adminOnly &&
-                  (issue.kind === "corrupt" || issue.kind === "incompatible")
+          {!install ? (
+            <Button
+              variant={enable || retry ? "outline" : "default"}
+              size="sm"
+              onClick={() =>
+                navigate("/workspace/agents?surface=chat&tab=applications")
+              }
+            >
+              <CloudDownloadIcon className="mr-1.5 size-3.5" />
+              {!adminOnly &&
+              (issue.kind === "corrupt" || issue.kind === "incompatible")
                 ? "前往重新安装"
                 : "前往应用中心"}
-          </Button>
+            </Button>
+          ) : null}
         </div>
       </section>
     </div>
@@ -317,14 +333,21 @@ function SurfaceState({
 }
 
 /** Host surface for independently delivered, same-origin workbench apps. */
-export function RemoteWorkbenchSurface({
-  app,
-  hostPath,
-}: {
+interface WorkbenchSurfaceProps {
   app: WorkbenchBuiltinApp;
+  onOpenAssistant?: (prompt: string, confirmedByUser?: boolean) => void;
   /** Native browser tabs do not share the outer workspace URL. */
   hostPath?: string;
-}) {
+}
+
+export function RemoteWorkbenchSurface(props: WorkbenchSurfaceProps) {
+  return <PackageWorkbenchSurface {...props} />;
+}
+
+function PackageWorkbenchSurface({
+  app,
+  hostPath,
+}: WorkbenchSurfaceProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -520,11 +543,38 @@ export function RemoteWorkbenchSurface({
     }
   }, [activeAgentId, app.cloudId, app.moduleId, app.name]);
 
-  useEffect(() => {
+  const entryHostPath = initialHostPathRef.current;
+  const src = useMemo(() => {
+    if (!manifest) return "";
+    const entry = new URL(
+      manifest.entry_url,
+      getBackendBaseURL() || window.location.origin,
+    );
+    entry.searchParams.set("echo_host_path", entryHostPath);
+    entry.searchParams.set("echo_host_origin", window.location.origin);
+    return entry.toString();
+  }, [manifest, entryHostPath]);
+  const frameOrigin = useMemo(() => {
+    if (!src) return backendOrigin();
+    try {
+      return new URL(src, window.location.href).origin;
+    } catch {
+      return backendOrigin();
+    }
+  }, [src]);
+
+  useLayoutEffect(() => {
     const receive = (event: MessageEvent) => {
-      if (event.source !== iframeRef.current?.contentWindow) return;
-      if (event.origin !== backendOrigin()) return;
-      const payload = event.data as { type?: unknown; href?: unknown } | null;
+      if (
+        !iframeRef.current?.contentWindow ||
+        event.source !== iframeRef.current.contentWindow
+      )
+        return;
+      if (event.origin !== frameOrigin) return;
+      const payload = event.data as {
+        type?: unknown;
+        href?: unknown;
+      } | null;
       if (
         payload?.type !== "echo.workbench.navigate" ||
         typeof payload.href !== "string"
@@ -547,19 +597,7 @@ export function RemoteWorkbenchSurface({
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [navigate]);
-
-  const entryHostPath = initialHostPathRef.current;
-  const src = useMemo(() => {
-    if (!manifest) return "";
-    const entry = new URL(
-      manifest.entry_url,
-      getBackendBaseURL() || window.location.origin,
-    );
-    entry.searchParams.set("echo_host_path", entryHostPath);
-    entry.searchParams.set("echo_host_origin", window.location.origin);
-    return entry.toString();
-  }, [manifest, entryHostPath]);
+  }, [frameOrigin, navigate]);
 
   const sendContext = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage(
@@ -571,15 +609,15 @@ export function RemoteWorkbenchSurface({
           : "light",
         locale: document.documentElement.lang || "zh-CN",
       },
-      backendOrigin(),
+      frameOrigin,
     );
-  }, [effectiveHostPath]);
+  }, [effectiveHostPath, frameOrigin]);
 
   useEffect(() => {
     if (manifest) sendContext();
   }, [manifest, sendContext]);
 
-  if (!manifest) {
+  if (!manifest || manifest.id !== packageId) {
     return (
       <SurfaceState
         app={app}
@@ -589,7 +627,9 @@ export function RemoteWorkbenchSurface({
           issue?.kind === "disabled" && canManage ? enableRuntime : undefined
         }
         install={
-          issue?.kind === "missing" && app.cloudId && canManage
+          (issue?.kind === "missing" || issue?.kind === "update") &&
+          app.cloudId &&
+          canManage
             ? installApp
             : undefined
         }
@@ -598,7 +638,20 @@ export function RemoteWorkbenchSurface({
       />
     );
   }
-
+  const analysisFrame = (
+    <iframe
+      key={lastFreshTaskRef.current || "workbench"}
+      ref={iframeRef}
+      data-workbench-package={manifest.id}
+      data-workbench-version={manifest.version}
+      src={src}
+      title={manifest.name || app.name}
+      className="size-full min-h-0 border-0 bg-background"
+      sandbox={`allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts${manifest.permissions.includes("host.same_origin") ? " allow-same-origin" : ""}`}
+      allow="clipboard-read; clipboard-write"
+      onLoad={sendContext}
+    />
+  );
   return (
     <div className="flex size-full min-h-0 flex-col">
       <h1 className="sr-only">{manifest.name || app.name}</h1>
@@ -615,16 +668,7 @@ export function RemoteWorkbenchSurface({
         </Button>
         <span className="truncate text-sm font-medium">{app.name}</span>
       </nav>
-      <iframe
-        key={lastFreshTaskRef.current || "workbench"}
-        ref={iframeRef}
-        src={src}
-        title={manifest.name || app.name}
-        className="size-full min-h-0 border-0 bg-background"
-        sandbox={`allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts${manifest.permissions.includes("host.same_origin") ? " allow-same-origin" : ""}`}
-        allow="clipboard-read; clipboard-write"
-        onLoad={sendContext}
-      />
+      {analysisFrame}
     </div>
   );
 }

@@ -54,12 +54,25 @@ export function AssistantSurface({
   onOpenChange,
   dockWidth,
   onDockWidthChange,
+  hideRestoreButton = false,
+  minStageWidth,
+  dockSide = "right",
+  onActivatedChange,
+  label = "浏览器助手",
+  testId,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dockWidth: number;
   onDockWidthChange: (width: number) => void;
+  hideRestoreButton?: boolean;
+  /** In a grid host, reserve this width for the app or place chat below it. */
+  minStageWidth?: number;
+  dockSide?: "left" | "right";
+  onActivatedChange?: (activated: boolean) => void;
+  label?: string;
+  testId?: string;
   children: ReactNode;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -86,9 +99,18 @@ export function AssistantSurface({
   const restoreButton = useRef<HTMLButtonElement>(null);
   const titleBar = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(open);
-  const narrow = bounds.width < 720;
-  const overlay = floating || narrow;
-  const collapsed = overlay && !expanded;
+  const inFlow = minStageWidth !== undefined;
+  const dockedLeft = inFlow && dockSide === "left";
+  const narrow = bounds.width < (inFlow ? minStageWidth + 280 : 720);
+  const maxDockWidth = Math.min(
+    bounds.width * 0.48,
+    bounds.width - (minStageWidth ?? 0),
+  );
+  const displayedDockWidth = Math.min(dockWidth, maxDockWidth);
+  const overlay = !inFlow && (floating || narrow);
+  const stacked = inFlow && narrow;
+  const compact = overlay || stacked;
+  const collapsed = compact && !expanded;
   const fitted = fitAssistant(bounds, {
     ...placement,
     right: positioned ? placement.right : (bounds.width - placement.width) / 2,
@@ -97,8 +119,19 @@ export function AssistantSurface({
     if (open) setActivated(true);
   }, [open]);
   useEffect(() => {
-    if (open && !wasOpen.current)
+    onActivatedChange?.(activated);
+  }, [activated, onActivatedChange]);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      const host = root.current?.parentElement;
+      if (host) {
+        const rect = host.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          setBounds({ width: rect.width, height: rect.height });
+        }
+      }
       root.current?.querySelector("textarea")?.focus();
+    }
     if (!open && wasOpen.current) restoreButton.current?.focus();
     wasOpen.current = open;
   }, [open]);
@@ -222,14 +255,21 @@ export function AssistantSurface({
       {dragging && <div className="absolute inset-0 z-40" aria-hidden="true" />}
       <aside
         ref={root}
-        aria-label="浏览器助手"
-        data-presentation={narrow ? "sheet" : floating ? "floating" : "docked"}
+        data-testid={testId}
+        data-echo-agent-ignore="true"
+        aria-label={label}
+        data-presentation={
+          stacked ? "stacked" : narrow ? "sheet" : overlay ? "floating" : "docked"
+        }
         data-expanded={!collapsed}
         className={cn(
           "min-h-0 min-w-0 flex-col text-foreground",
           overlay
             ? "absolute z-50"
-            : "relative shrink-0 border-l border-border-subtle bg-background",
+            : stacked
+              ? "relative col-span-full row-start-2 border-t border-border-subtle bg-background"
+              : "relative shrink-0 border-border-subtle bg-background",
+          !compact && (dockedLeft ? "col-start-1 row-start-1 border-r" : "border-l"),
         )}
         style={{
           display: open ? "flex" : "none",
@@ -244,29 +284,39 @@ export function AssistantSurface({
                 right: narrow ? 12 : fitted.right,
                 bottom: narrow ? 12 : fitted.bottom,
               }
-            : {
-                width: Math.min(dockWidth, bounds.width * 0.48),
-                height: "100%",
-              }),
+            : stacked
+              ? {
+                  width: "100%",
+                  height: collapsed
+                    ? Math.min(78, bounds.height)
+                    : Math.min(400, bounds.height * 0.62),
+                }
+              : {
+                  width: displayedDockWidth,
+                  height: "100%",
+                }),
         }}
       >
-        {!overlay && (
+        {!compact && (
           <div
             role="separator"
             aria-label="调整聊天栏宽度"
             aria-orientation="vertical"
             tabIndex={0}
-            aria-valuenow={Math.round(Math.min(dockWidth, bounds.width * 0.48))}
+            aria-valuenow={Math.round(displayedDockWidth)}
             aria-valuemin={280}
-            aria-valuemax={Math.round(bounds.width * 0.48)}
-            className="absolute -left-1 top-0 z-10 h-full w-2 touch-none cursor-col-resize hover:bg-primary/15 focus-visible:bg-primary/20 focus-visible:outline-none"
+            aria-valuemax={Math.round(maxDockWidth)}
+            className={cn(
+              "absolute top-0 z-10 h-full w-2 touch-none cursor-col-resize hover:bg-primary/15 focus-visible:bg-primary/20 focus-visible:outline-none",
+              dockedLeft ? "-right-1" : "-left-1",
+            )}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
               event.preventDefault();
               event.currentTarget.setPointerCapture(event.pointerId);
               dockGesture.current = {
                 x: event.clientX,
-                width: Math.min(dockWidth, bounds.width * 0.48),
+                width: displayedDockWidth,
               };
               setDragging(true);
             }}
@@ -276,10 +326,9 @@ export function AssistantSurface({
                   Math.max(
                     280,
                     Math.min(
-                      bounds.width * 0.48,
+                      maxDockWidth,
                       dockGesture.current.width +
-                        dockGesture.current.x -
-                        event.clientX,
+                        (event.clientX - dockGesture.current.x) * (dockedLeft ? 1 : -1),
                     ),
                   ),
                 );
@@ -294,26 +343,27 @@ export function AssistantSurface({
                 Math.max(
                   280,
                   Math.min(
-                    bounds.width * 0.48,
-                    dockWidth + (event.key === "ArrowLeft" ? 20 : -20),
+                    maxDockWidth,
+                    displayedDockWidth +
+                      (event.key === "ArrowRight" ? 20 : -20) * (dockedLeft ? 1 : -1),
                   ),
                 ),
               );
             }}
           />
         )}
-        {!overlay && (
+        {!compact && (
           <div
             ref={titleBar}
             tabIndex={0}
             aria-label={
               overlay && !narrow
                 ? "拖动聊天窗口，方向键移动"
-                : "浏览器助手标题栏"
+                : label
             }
             className={cn(
               "flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              floating && !narrow && "pl-9",
+              !inFlow && floating && !narrow && "pl-9",
               overlay &&
                 !narrow &&
                 "cursor-grab touch-none select-none active:cursor-grabbing",
@@ -362,8 +412,8 @@ export function AssistantSurface({
             ) : (
               <MessageSquare className="size-4 text-muted-foreground" />
             )}
-            <span className="flex-1 text-sm font-medium">浏览器助手</span>
-            {!narrow && (
+            <span className="flex-1 text-sm font-medium">{label}</span>
+            {!inFlow && !narrow && (
               <button
                 type="button"
                 className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -392,7 +442,7 @@ export function AssistantSurface({
         <div className="flex min-h-0 flex-1 flex-col">
           <AssistantPresentation.Provider
             value={{
-              compact: overlay,
+              compact,
               expanded: !collapsed,
               setExpanded,
               controls,
@@ -403,7 +453,7 @@ export function AssistantSurface({
             {activated && children}
           </AssistantPresentation.Provider>
         </div>
-        {floating && expanded && !narrow && (
+        {overlay && floating && expanded && !narrow && (
           <button
             type="button"
             aria-label="调整悬浮聊天大小"
@@ -442,10 +492,11 @@ export function AssistantSurface({
           </button>
         )}
       </aside>
-      {!open && activated && (
+      {!open && activated && !hideRestoreButton && (
         <button
           ref={restoreButton}
           type="button"
+          data-echo-agent-ignore="true"
           aria-label="恢复浏览器聊天"
           onClick={() => onOpenChange(true)}
           className="absolute bottom-4 right-4 z-40 flex h-11 items-center gap-2 rounded-full border border-border-default bg-background px-4 text-sm text-foreground shadow-[var(--shadow-floating)] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"

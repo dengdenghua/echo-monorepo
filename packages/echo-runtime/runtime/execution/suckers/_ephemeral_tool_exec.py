@@ -316,9 +316,22 @@ def _execute_tool_in_subagent(
 
     try:
         from runtime.execution.tool_engine.coordination_guard import invoke_coordinated
-        from runtime.execution.tool_engine.skill_gate import read_only_dispatch_scope
+        from runtime.execution.tool_engine.skill_gate import (
+            read_only_dispatch_scope,
+            subagent_dispatch_scope,
+        )
 
-        with read_only_dispatch_scope(read_only):
+        with (
+            read_only_dispatch_scope(read_only),
+            subagent_dispatch_scope(
+                allowed_tools=allowed_tools,
+                locked_write_root=(
+                    str(_scope_meta.get("_locked_write_root"))
+                    if _scope_meta.get("_locked_write_root")
+                    else None
+                ),
+            ),
+        ):
             output = invoke_coordinated(
                 skill, call.input, service=getattr(registry, "coordination", None)
             )

@@ -6,8 +6,6 @@ import {
   SparklesIcon,
   XIcon,
   FileTextIcon,
-  ClipboardCheckIcon,
-  DownloadIcon,
   LanguagesIcon,
   ListIcon,
   ChevronDownIcon,
@@ -29,27 +27,11 @@ import { swallow } from "@/core/utils/log";
 import { useThreadStream } from "@/core/threads/hooks";
 import { isAIMessage, isHumanMessage } from "@/core/api/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { datetimeWeatherCopy } from "@/core/i18n/locales/datetime-weather";
 import { useActiveAgentId } from "@/core/agents/active";
 import { useAgents } from "@/core/agents/hooks";
 import { primaryPersonaRoster } from "@/core/agents/agent-list";
 import { BrowserAgentPicker as AgentPicker } from "./browser-agent-picker";
-import { copyTextToClipboard } from "@/core/clipboard";
-import { useCapabilitySurface } from "@/core/plugins/use-capability-surface";
-import {
-  appendRecordingEvents,
-  getRecordingStatus,
-  startRecording,
-  stopRecording,
-} from "@/core/teach-repeat/api";
-import {
-  browserRecorderDrainScript,
-  normalizeBrowserRecordingEvents,
-} from "@/core/teach-repeat/browser-events";
-import {
-  subscribeBrowserRelayStatus,
-  type BrowserRelayStatus,
-} from "@/core/settings/automation-status-api";
-import type { RecordingEvent } from "@/core/teach-repeat/types";
 import {
   BROWSER_AGENT_POLICY_EVENT,
   browserHttpOrigin,
@@ -112,21 +94,6 @@ interface PendingSiteAccess {
   aiMessageId: string;
 }
 
-interface ResearchPlatform {
-  name: string;
-  url: string;
-  hint: string;
-}
-
-interface ResearchLogEntry {
-  id: string;
-  createdAt: number;
-  platform: string;
-  title: string;
-  note: string;
-  url?: string;
-}
-
 export function AssistantPanel({
   webviewHandle,
   getTabHandle,
@@ -135,7 +102,6 @@ export function AssistantPanel({
   const presentation = useAssistantPresentation();
   const compact = presentation?.compact === true;
   const { t, locale } = useI18n();
-  const recorderPluginEnabled = useCapabilitySurface("browser.recorder");
   const { activeTab, state, setCopilotOpen, setCopilotWidth } =
     useBrowserStore();
   const [input, setInput] = useState("");
@@ -153,56 +119,8 @@ export function AssistantPanel({
   const [pendingSiteAccess, setPendingSiteAccess] =
     useState<PendingSiteAccess | null>(null);
   const [policyVersion, setPolicyVersion] = useState(0);
-  const [recorderMode, setRecorderMode] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return localStorage.getItem("echo:browser-recorder-mode") === "1";
-  });
-  const [recorderProviderState, setRecorderProviderState] = useState<
-    "idle" | "embedded" | "relay" | "agent-only"
-  >("idle");
-  useEffect(() => {
-    if (!recorderPluginEnabled) setRecorderMode(false);
-  }, [recorderPluginEnabled]);
-  const [researchGoal, setResearchGoal] = useState("");
-  const [researchLog, setResearchLog] = useState<ResearchLogEntry[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = sessionStorage.getItem("echo:browser-research-log");
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (e) {
-      swallow(e);
-      return [];
-    }
-  });
-  const [briefCopied, setBriefCopied] = useState(false);
+  const [researchLog, setResearchLog] = useState<never[]>([]); // removed recorder log
   const listRef = useRef<HTMLDivElement>(null);
-
-  const researchPlatforms = useMemo<ResearchPlatform[]>(
-    () => [
-      {
-        name: "Gemini",
-        url: "https://gemini.google.com/app",
-        hint: t.browser.assistant.researchPlatformHintGemini,
-      },
-      {
-        name: "NotebookLM",
-        url: "https://notebooklm.google.com/",
-        hint: t.browser.assistant.researchPlatformHintNotebookLM,
-      },
-      {
-        name: t.browser.assistant.researchPlatformNameDoubao,
-        url: "https://www.doubao.com/chat/",
-        hint: t.browser.assistant.researchPlatformHintDoubao,
-      },
-      {
-        name: "Perplexity",
-        url: "https://www.perplexity.ai/",
-        hint: t.browser.assistant.researchPlatformHintPerplexity,
-      },
-    ],
-    [t],
-  );
 
   // Implementation note.
   // Implementation note.
@@ -258,10 +176,7 @@ export function AssistantPanel({
     : "";
   const recentText = (
     recentMessage && isHumanMessage(recentMessage)
-      ? visibleUserText(recentRaw, [
-          BROWSER_ACTION_PROTOCOL,
-          t.browser.assistant.recorderProtocol,
-        ])
+      ? visibleUserText(recentRaw, [BROWSER_ACTION_PROTOCOL])
       : recentRaw
   )
     .replace(/\s+/g, " ")
@@ -286,108 +201,6 @@ export function AssistantPanel({
   ]);
 
   useEffect(() => {
-    if (!recorderPluginEnabled) return;
-    let cancelled = false;
-    void getRecordingStatus(threadId)
-      .then((status) => {
-        if (!cancelled) setRecorderMode(status.recording);
-      })
-      .catch((error) => swallow(error, "browser-recorder-status"));
-    return () => {
-      cancelled = true;
-    };
-  }, [recorderPluginEnabled, threadId]);
-
-  useEffect(() => {
-    if (!recorderMode) {
-      setRecorderProviderState("idle");
-      return;
-    }
-
-    let disposed = false;
-    let flushing = false;
-    const queue: RecordingEvent[] = [];
-    const seenRelayEvents = new Set<string>();
-    const embeddedAvailable = Boolean(webviewHandle && window.echo);
-    setRecorderProviderState(embeddedAvailable ? "embedded" : "agent-only");
-
-    const flush = async () => {
-      if (disposed || flushing || queue.length === 0) return;
-      flushing = true;
-      const batch = queue.splice(0, 100);
-      try {
-        await appendRecordingEvents(threadId, batch);
-      } catch (error) {
-        if (!disposed) {
-          queue.unshift(...batch);
-          if (queue.length > 300) queue.splice(0, queue.length - 300);
-          swallow(error, "browser-recorder-events");
-        }
-      } finally {
-        flushing = false;
-        if (!disposed && queue.length > 0) window.setTimeout(flush, 500);
-      }
-    };
-    const enqueue = (events: RecordingEvent[]) => {
-      if (disposed || events.length === 0) return;
-      queue.push(...events);
-      if (queue.length > 300) queue.splice(0, queue.length - 300);
-      void flush();
-    };
-
-    const drainWebview = async () => {
-      if (!webviewHandle || !embeddedAvailable || disposed) return;
-      const result = await webviewHandle.executeJS(
-        browserRecorderDrainScript(),
-      );
-      const events = normalizeBrowserRecordingEvents(result);
-      if (events.length > 0) enqueue(events);
-    };
-    void drainWebview();
-    const drainTimer = window.setInterval(() => void drainWebview(), 650);
-
-    const consumeRelay = (status: BrowserRelayStatus) => {
-      if (disposed) return;
-      if (status.connected) setRecorderProviderState("relay");
-      else if (!embeddedAvailable) setRecorderProviderState("agent-only");
-      const events: RecordingEvent[] = [];
-      for (const activity of status.recent_human_activity ?? []) {
-        const at = Number(activity.at || 0);
-        const key = [
-          at,
-          activity.kind || "activity",
-          activity.tabId ?? "",
-          activity.url || "",
-        ].join(":");
-        if (!at || seenRelayEvents.has(key)) continue;
-        seenRelayEvents.add(key);
-        events.push({
-          ts: new Date(at * 1000).toISOString(),
-          source: "browser",
-          kind: String(activity.kind || "activity"),
-          app: "Chrome",
-          window: String(activity.url || ""),
-          target: activity.target,
-          data: {
-            ...(activity.data ?? {}),
-            title: String(activity.title || ""),
-            tab_id: activity.tabId,
-          },
-        });
-      }
-      enqueue(events);
-    };
-    const unsubscribeRelay = subscribeBrowserRelayStatus(consumeRelay);
-
-    return () => {
-      disposed = true;
-      window.clearInterval(drainTimer);
-      unsubscribeRelay();
-    };
-  }, [recorderMode, threadId, webviewHandle]);
-
-  // Implementation note.
-  useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
@@ -398,26 +211,6 @@ export function AssistantPanel({
   // Implementation note.
   // Implementation note.
   const [autoBrowse, setAutoBrowse] = useState(true);
-  const toggleRecorderMode = useCallback(async () => {
-    setErrorMsg(null);
-    try {
-      if (recorderMode) {
-        await stopRecording({ thread_id: threadId, use_llm: true });
-        setRecorderMode(false);
-        return;
-      }
-      await startRecording({
-        thread_id: threadId,
-        name: researchGoal.trim() || t.browser.assistant.recorderTitle,
-        description: "AI 浏览器中的真人示范与智能体操作轨迹。",
-        provider: "hybrid",
-      });
-      setRecorderMode(true);
-      setAutoBrowse(true);
-    } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : "REC 操作失败");
-    }
-  }, [recorderMode, researchGoal, t, threadId]);
   const lastProcessedAiIdRef = useRef<string | null>(null);
   const protocolInjectedRef = useRef<Set<string>>(new Set());
   const loopCountRef = useRef(0);
@@ -432,32 +225,6 @@ export function AssistantPanel({
   useEffect(() => {
     activeTabIdRef.current = activeTab?.id ?? null;
   }, [activeTab?.id]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    localStorage.setItem(
-      "echo:browser-recorder-mode",
-      recorderMode ? "1" : "0",
-    );
-  }, [recorderMode]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      sessionStorage.setItem(
-        "echo:browser-research-log",
-        JSON.stringify(researchLog.slice(0, 80)),
-      );
-    } catch (e) {
-      swallow(e);
-    }
-  }, [researchLog]);
-
-  useEffect(() => {
-    if (recorderMode) {
-      setAutoBrowse(true);
-    }
-  }, [recorderMode]);
 
   // Implementation note.
   useEffect(() => {
@@ -857,14 +624,13 @@ export function AssistantPanel({
   const buildOutgoingText = useCallback(
     (raw: string, context: readonly string[] = []): string => {
       const blocks: string[] = [];
-      if (recorderMode) blocks.push(t.browser.assistant.recorderProtocol);
       if (autoBrowse && !protocolInjectedRef.current.has(threadId)) {
         protocolInjectedRef.current.add(threadId);
         blocks.push(BROWSER_ACTION_PROTOCOL);
       }
       return withModelContext([...blocks, ...context], raw);
     },
-    [autoBrowse, recorderMode, threadId, t],
+    [autoBrowse, threadId],
   );
 
   // The current web page as model context: sent with the first question on
@@ -987,126 +753,6 @@ export function AssistantPanel({
     },
     [input, send],
   );
-
-  const researchBrief = useMemo(
-    () => buildResearchBrief(researchLog, t),
-    [researchLog, t],
-  );
-
-  const buildRecorderTask = useCallback(
-    (goal: string) => {
-      const trimmed = goal.trim();
-      const c = t.browser.assistant;
-      return [
-        c.recorderProtocol,
-        "",
-        c.researchMissionLabel,
-        trimmed,
-        "",
-        c.researchPlatformDivisionLabel,
-        ...researchPlatforms.map(
-          (platform, index) =>
-            `${index + 1}. ${platform.name}: ${platform.hint} (${platform.url})`,
-        ),
-        "",
-        c.researchExecutionRequirementsLabel,
-        c.researchRequirementOpenFirstPlatform,
-        c.researchRequirementExtractHighDensity,
-        c.researchRequirementDoNotFeedBack,
-        c.researchRequirementLogPerPlatform,
-        c.researchRequirementPauseForSensitive,
-      ].join("\n");
-    },
-    [t, researchPlatforms],
-  );
-
-  const startRecorderResearch = useCallback(() => {
-    const goal = researchGoal.trim() || input.trim();
-    if (!goal) return;
-    setRecorderMode(true);
-    setAutoBrowse(true);
-    const c = t.browser.assistant;
-    setResearchLog((prev) =>
-      [
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          createdAt: Date.now(),
-          platform: c.researchLogDispatchLabel,
-          title: c.researchStartTitle,
-          note: `${goal}\n${c.researchPlatformsPrefix} ${researchPlatforms.map((p) => p.name).join(", ")}`,
-          url: activeTab?.url,
-        },
-        ...prev,
-      ].slice(0, 80),
-    );
-    send(buildRecorderTask(goal));
-    setResearchGoal("");
-    setInput("");
-  }, [
-    activeTab?.url,
-    buildRecorderTask,
-    input,
-    researchGoal,
-    send,
-    t,
-    researchPlatforms,
-  ]);
-
-  const addPageToResearchLog = useCallback(async () => {
-    setBusy(true);
-    setErrorMsg(null);
-    const c = t.browser.assistant;
-    try {
-      const page = webviewHandle ? await webviewHandle.extractText() : null;
-      const title = page?.title || activeTab?.title || c.currentPageFallback;
-      const url = page?.url || activeTab?.url;
-      const text = page?.text ?? "";
-      setResearchLog((prev) =>
-        [
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            createdAt: Date.now(),
-            platform: guessPlatformName(url, t),
-            title,
-            note: text ? text.slice(0, 600) : c.recordedPageNote,
-            url,
-          },
-          ...prev,
-        ].slice(0, 80),
-      );
-    } catch (err) {
-      swallow(err);
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [activeTab?.title, activeTab?.url, webviewHandle, t]);
-
-  const copyResearchBrief = useCallback(async () => {
-    if (!researchBrief) return;
-    try {
-      await copyTextToClipboard(researchBrief);
-      setBriefCopied(true);
-      window.setTimeout(() => setBriefCopied(false), 1200);
-    } catch (err) {
-      swallow(err);
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    }
-  }, [researchBrief]);
-
-  const downloadResearchBrief = useCallback(() => {
-    if (!researchBrief) return;
-    const blob = new Blob([researchBrief], {
-      type: "text/markdown;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    a.href = url;
-    a.download = `ai-research-brief-${stamp}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [researchBrief]);
 
   // Implementation note.
   // Quick actions always read the page fresh; the text goes to the model
@@ -1232,20 +878,6 @@ export function AssistantPanel({
           >
             {autoBrowse ? "AUTO" : "READ"}
           </button>
-          {recorderPluginEnabled ? (
-            <button
-              onClick={() => void toggleRecorderMode()}
-              className={cn(
-                "shrink-0 rounded px-1.5 py-0.5 text-micro font-medium transition-colors",
-                recorderMode
-                  ? "bg-success/10 text-success"
-                  : "border border-white/28 text-muted-foreground hover:bg-white/18",
-              )}
-              title={t.browser.assistant.recorderTitle}
-            >
-              REC
-            </button>
-          ) : null}
           {compact && presentation?.controls}
           {!framed && (
             <button
@@ -1289,126 +921,6 @@ export function AssistantPanel({
             disabled={busy}
           />
         </div>
-        )}
-
-        {recorderMode && (
-          <div className="shrink-0 border-b border-white/20 bg-success/50/[0.04] px-3 py-2">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-mini font-medium text-success">
-                  {t.browser.assistant.recorderTitle}
-                </div>
-                <div className="truncate text-micro text-muted-foreground">
-                  {t.browser.assistant.recorderDesc}
-                </div>
-                <div className="mt-0.5 text-micro text-muted-foreground">
-                  {recorderProviderState === "embedded"
-                    ? "内置页面已接入"
-                    : recorderProviderState === "relay"
-                      ? "Chrome Relay 已接入"
-                      : "页面采集离线，仅记录智能体轨迹"}
-                </div>
-              </div>
-            </div>
-            <div className="mt-2 flex gap-1.5">
-              <input
-                value={researchGoal}
-                onChange={(e) => setResearchGoal(e.target.value)}
-                placeholder={t.browser.assistant.researchGoalPlaceholder}
-                aria-label={t.browser.assistant.researchGoalPlaceholder}
-                className={cn(
-                  "min-w-0 flex-1 rounded px-2 py-1 text-mini outline-none focus:ring-1 focus:ring-success/40",
-                  "bg-white/10",
-                )}
-              />
-              <button
-                type="button"
-                onClick={startRecorderResearch}
-                disabled={
-                  busy ||
-                  thread.isLoading ||
-                  (!researchGoal.trim() && !input.trim())
-                }
-                className="rounded bg-success px-2 py-1 text-mini font-medium text-white hover:bg-success disabled:opacity-40"
-              >
-                {t.browser.assistant.start}
-              </button>
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => void addPageToResearchLog()}
-                disabled={busy}
-                className={cn(
-                  "rounded px-2 py-1 text-micro text-muted-foreground disabled:opacity-40",
-                  "bg-white/10",
-                )}
-              >
-                {t.browser.assistant.recordCurrentPage}
-              </button>
-              {researchLog.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setResearchLog([])}
-                  className="text-micro text-muted-foreground hover:text-foreground"
-                >
-                  {t.browser.assistant.clearLog}
-                </button>
-              )}
-            </div>
-            {researchLog.length > 0 && (
-              <div className="mt-2 grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void copyResearchBrief()}
-                  className={cn(
-                    "inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-micro font-medium text-muted-foreground",
-                    "bg-white/10",
-                  )}
-                >
-                  <ClipboardCheckIcon className="size-3" />
-                  {briefCopied
-                    ? t.browser.assistant.copied
-                    : t.browser.assistant.copyBrief}
-                </button>
-                <button
-                  type="button"
-                  onClick={downloadResearchBrief}
-                  className={cn(
-                    "inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-micro font-medium text-muted-foreground",
-                    "bg-white/10",
-                  )}
-                >
-                  <DownloadIcon className="size-3" />
-                  {t.browser.assistant.exportMd}
-                </button>
-              </div>
-            )}
-            {researchLog.length > 0 && (
-              <div
-                className={cn(
-                  "mt-2 max-h-28 space-y-1 overflow-y-auto rounded p-1.5",
-                  "bg-white/10",
-                )}
-              >
-                {researchLog.slice(0, 5).map((entry) => (
-                  <div key={entry.id} className="rounded bg-white/18 px-2 py-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-micro font-medium">
-                        {entry.platform} · {entry.title}
-                      </span>
-                      <span className="shrink-0 text-micro text-muted-foreground">
-                        {new Date(entry.createdAt).toLocaleTimeString()}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 line-clamp-2 text-micro text-muted-foreground">
-                      {entry.note}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         )}
 
         {errorMsg && (
@@ -1500,9 +1012,7 @@ export function AssistantPanel({
               <SparklesIcon className="mb-2 size-6 opacity-50" />
               <div>
                 {activeTab?.url?.startsWith("echo://")
-                  ? locale.startsWith("zh")
-                    ? "直接问吧：我可以帮你搜索、打开网页并替你操作。"
-                    : "Ask anything: I can search, open pages and act on them for you."
+                  ? datetimeWeatherCopy(locale).browserAssistantEmptyHint
                   : t.browser.assistant.emptyHint}
               </div>
             </div>
@@ -1524,10 +1034,7 @@ export function AssistantPanel({
             // The model also received the action protocol; the user sees
             // only what they typed.
             const text = isUser
-              ? visibleUserText(raw, [
-                  BROWSER_ACTION_PROTOCOL,
-                  t.browser.assistant.recorderProtocol,
-                ])
+              ? visibleUserText(raw, [BROWSER_ACTION_PROTOCOL])
               : raw;
             return (
               <div
@@ -1786,64 +1293,4 @@ function describePendingAction(pending: PendingConfirmation): string {
           : "";
   const reasonText = reasons.length ? ` · risk=${reasons.join(", ")}` : "";
   return `${target}${input}${reasonText}`;
-}
-
-function buildResearchBrief(
-  entries: ResearchLogEntry[],
-  t: ReturnType<typeof useI18n>["t"],
-): string {
-  if (entries.length === 0) return "";
-  const c = t.browser.assistant;
-  const ordered = [...entries].reverse();
-  const lines = [
-    c.researchBriefTitle,
-    "",
-    c.researchBriefGeneratedAt(new Date().toLocaleString()),
-    c.researchBriefRecordCount(entries.length),
-    "",
-    c.researchBriefAbstractRecords,
-    "",
-  ];
-
-  for (const entry of ordered) {
-    lines.push(`### ${entry.platform} · ${entry.title}`);
-    lines.push(
-      c.researchBriefEntryTime(new Date(entry.createdAt).toLocaleString()),
-    );
-    if (entry.url) lines.push(`- URL: ${entry.url}`);
-    lines.push(c.researchBriefEntryRecordLabel);
-    for (const line of entry.note
-      .split(/\r?\n/)
-      .map((item) => item.trim())
-      .filter(Boolean)) {
-      lines.push(`  - ${line}`);
-    }
-    lines.push("");
-  }
-
-  lines.push(c.researchBriefPendingVerification);
-  lines.push(c.researchBriefVerifyCrossPlatform);
-  lines.push(c.researchBriefKeepEvidence);
-  lines.push(c.researchBriefConfirmSensitive);
-  return lines.join("\n");
-}
-
-function guessPlatformName(
-  url: string | null | undefined,
-  t: ReturnType<typeof useI18n>["t"],
-): string {
-  const c = t.browser.assistant;
-  if (!url) return c.unknownPlatform;
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    if (host.includes("gemini.google")) return "Gemini";
-    if (host.includes("notebooklm.google")) return "NotebookLM";
-    if (host.includes("doubao")) return c.researchPlatformNameDoubao;
-    if (host.includes("perplexity")) return "Perplexity";
-    if (host.includes("chatgpt") || host.includes("openai")) return "ChatGPT";
-    return host.replace(/^www\./, "");
-  } catch (e) {
-    swallow(e);
-    return c.unknownPlatform;
-  }
 }

@@ -522,7 +522,7 @@ describe("ProjectOsTab", () => {
     );
     expect(screen.getByRole("link", { name: /打开项目管理/ })).toHaveAttribute(
       "href",
-      "/workspace/projects",
+      "/workspace/projects?project=P-empty",
     );
     expect(screen.queryByText("交付进度")).not.toBeInTheDocument();
     expect(screen.queryByText("待推进事项")).not.toBeInTheDocument();

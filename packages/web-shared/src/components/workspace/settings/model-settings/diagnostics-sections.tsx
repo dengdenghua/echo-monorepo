@@ -106,17 +106,6 @@ export function GatewayDiagnosticsSection({
             readOnly
           />
         </div>
-
-        <div className="rounded-lg border border-info/30 bg-info/10 p-4 text-sm">
-          <div className="mb-2 font-medium text-info dark:text-info">
-            {t.settings.model.connectionHelp}
-          </div>
-          <ul className="list-disc space-y-1 pl-4 text-xs text-info dark:text-info">
-            <li>{t.settings.model.connectionHelpReconnect}</li>
-            <li>{t.settings.model.setDefaultHint}</li>
-            <li>{t.settings.model.connectionHelpDiagnose}</li>
-          </ul>
-        </div>
       </div>
     </SettingsSection>
   );

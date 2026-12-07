@@ -1,0 +1,410 @@
+"""Stream-lane sanitization, protocol leak guards, and post-stream usage accounting.
+
+Extracted from ``react_model_stream.py`` so ``_phase_6b_model_stream`` and its
+module remain below the god-file ceiling while keeping ReAct leaf dependencies
+strictly acyclic (never imports ``react_loop`` or ``react_model_stream``).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import re
+import uuid
+from typing import Any
+
+from runtime.core.cerebrum.react_context import context_budget_tokens_for_model
+from runtime.core.cerebrum.react_parsing import (
+    _FINAL_RE,
+    _has_react_protocol_stream_prefix,
+    _looks_like_protocol_leak,
+)
+
+_logger = logging.getLogger("runtime.core.cerebrum.react_model_stream")
+
+# Plain, unanchored prose is ambiguous while the provider is still streaming:
+# it can be a normal chat answer, or the beginning of a leaked ReAct/system
+# transcript whose markers arrive a few chunks later. Buffer a modest prefix
+# before exposing it. This keeps ordinary long answers progressive while
+# giving the protocol-echo detector enough text to make a safe decision.
+_ZERO_ANCHOR_STREAM_GATE_CHARS = 24
+
+_REACT_STREAM_LEADERS = (
+    "thought:",
+    "action:",
+    "observation:",
+    "(real tool execution succeeded)",
+)
+
+
+def _is_context_limit_error(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__}: {exc}".casefold()
+    return any(
+        marker in text
+        for marker in (
+            "context_length_exceeded",
+            "maximum context length",
+            "context window",
+            "too many tokens",
+            "input is too long",
+            "prompt is too long",
+            "request_too_large",
+            "exceeds the context",
+            "exceeds the maximum context",
+            "reduce the length of the messages",
+            "token limit exceeded",
+            "上下文超过",
+            "上下文长度超",
+            "输入过长",
+        )
+    )
+
+
+def _stream_answer_body(text: str) -> str:
+    """Return the visible answer lane from a growing provider text buffer."""
+
+    final_match = _FINAL_RE.search(text or "")
+    return final_match.group(1) if final_match else (text or "")
+
+
+_PUBLIC_UPDATE_LINE_RE = re.compile(r"^\s*(?:Update|Progress)\s*:", re.IGNORECASE)
+
+
+def _strip_public_update_paragraphs(text: str) -> str:
+    """Remove ``Update:``/``Progress:`` checkpoint paragraphs from the answer lane.
+
+    In the ReAct protocol these paragraphs are public progress checkpoints that
+    PHASE 6d surfaces as commentary (``commentary_delta``), never as answer
+    prose. When the model writes them inside plain zero-anchor text the
+    ``Final Answer:`` anchor is absent, so ``_stream_answer_body`` would
+    otherwise leak the whole checkpoint into the visible answer message and the
+    same sentence would appear twice (answer tail + commentary). Stripping here
+    keeps the answer lane clean while the parser still recovers the checkpoint
+    text for the commentary channel.
+
+    A checkpoint paragraph starts at a line whose first token is
+    ``Update:``/``Progress:`` and runs until the next blank line or end of
+    text. The paragraph's trailing blank line is dropped too so the answer
+    never ends up with a doubled separator.
+    """
+    if not text:
+        return text
+    out: list[str] = []
+    skipping = False
+    for line in text.split("\n"):
+        stripped = line.lstrip()
+        if skipping:
+            if not stripped:
+                # Blank line terminates the paragraph; swallow it so the
+                # separator that preceded the checkpoint is the only one kept.
+                skipping = False
+            continue
+        if _PUBLIC_UPDATE_LINE_RE.match(line):
+            skipping = True
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def _stream_answer_lane(text: str) -> str:
+    """Return the visible answer lane, stripping public checkpoints.
+
+    Anchored text (has a ``Final Answer:``/``<final_answer>`` marker) is
+    terminal prose and is returned as-is. Zero-anchor prose additionally
+    strips ``Update:``/``Progress:`` paragraphs so the parser's checkpoint
+    (surfaced by PHASE 6d as commentary) does not also leak into the answer.
+    """
+    body = _stream_answer_body(text)
+    if _FINAL_RE.search(text or ""):
+        return body
+    return _strip_public_update_paragraphs(body)
+
+
+def _safe_stream_end(text: str) -> int:
+    """Return the exclusive end that is safe to expose for this delta.
+
+    Only a possible protocol-leader suffix is held back.  Ordinary prose is
+    still released token-by-token, so this protection does not turn short
+    answers back into a single post-response dump.
+    """
+
+    if not text:
+        return 0
+    # Protocol markers are short. Inspect only the tail so both ``\nAct`` and
+    # an already completed ``Action: echo`` leader remain private until the
+    # strict parser can see the complete call. No word-boundary assumption is
+    # needed; holding a rare prose suffix such as "act" for one chunk is safer
+    # than exposing half a control token.
+    tail_start = max(0, len(text) - 64)
+    folded = text.casefold()
+
+    def _at_protocol_boundary(index: int) -> bool:
+        return index == 0 or text[index - 1].isspace() or text[index - 1] in "。.!！?？:：;；"
+
+    for leader in _REACT_STREAM_LEADERS:
+        marker_at = folded.rfind(leader, tail_start)
+        if marker_at != -1 and _at_protocol_boundary(marker_at):
+            return marker_at
+        for prefix_len in range(1, len(leader)):
+            prefix = leader[:prefix_len]
+            if folded.endswith(prefix):
+                prefix_at = len(text) - prefix_len
+                if _at_protocol_boundary(prefix_at):
+                    return prefix_at
+    return len(text)
+
+
+def _stream_has_protocol(text: str) -> bool:
+    """Strict completed-marker check for an in-flight answer lane."""
+
+    return _has_react_protocol_stream_prefix(text) or _looks_like_protocol_leak(text)
+
+
+def _ambient_subagent_session_id() -> str:
+    """Return the sub-agent session id scoped by the bridge's worker thread.
+
+    Lazily imports the ambient ContextVar so the core stream never hard-depends
+    on the sub-agent runtime; unset (parent turn / one-shot child) is ``""`` and
+    the usage row simply goes unattributed.
+    """
+    try:
+        from runtime.execution.subagents._ambient import current_subagent_session_id
+
+        return current_subagent_session_id()
+    except Exception:  # noqa: BLE001 - optional attribution, never breaks streaming
+        return ""
+
+
+def _ambient_subagent_root_id() -> str:
+    """Return the delegated root turn used by the durable spend breaker."""
+
+    try:
+        from runtime.execution.subagents._ambient import current_subagent_root_id
+
+        return current_subagent_root_id()
+    except Exception:  # noqa: BLE001 - optional attribution, never breaks streaming
+        return ""
+
+
+def _record_subtree_governance_usage(
+    *,
+    react_task_id: Any,
+    iteration_idx: int,
+    model_name: str,
+    input_tokens: int,
+    output_tokens: int,
+    governance_cost: float,
+    pause_controller: Any,
+    thread_id: str | None,
+    agent_id_for_pause: str | None,
+) -> None:
+    """Record subtree token/cost spend and pause if the subtree breaker trips."""
+    governance_root = _ambient_subagent_root_id()
+    if not (governance_root and (input_tokens or output_tokens or governance_cost)):
+        return
+    with contextlib.suppress(Exception):
+        from runtime.execution.subagents.governance import governance_store
+
+        governance_snapshot = governance_store().record_usage(
+            governance_root,
+            usage_id=(
+                f"{_ambient_subagent_session_id()}:{react_task_id}:"
+                f"{iteration_idx + 1}:{uuid.uuid4().hex}"
+            ),
+            session_id=_ambient_subagent_session_id(),
+            task_id=str(react_task_id or ""),
+            iteration=iteration_idx + 1,
+            model=model_name,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=governance_cost,
+        )
+        if (
+            governance_snapshot.get("breaker") == "tripped"
+            and react_task_id is not None
+            and not pause_controller.is_pause_requested(str(react_task_id))
+        ):
+            pause_controller.request_pause(
+                task_id=str(react_task_id),
+                reason="subagent_subtree_budget",
+                requested_by="system",
+                note=(
+                    "自动暂停 · 协作子树预算已触发 · 累计 tokens "
+                    f"{int(governance_snapshot.get('tokens_used') or 0):,}/"
+                    f"{int(governance_snapshot.get('token_limit') or 0):,} · "
+                    f"${float(governance_snapshot.get('cost_usd') or 0):.3f}/"
+                    f"${float(governance_snapshot.get('cost_limit_usd') or 0):.3f}"
+                ),
+                thread_id=thread_id or "",
+                agent_id=agent_id_for_pause,
+            )
+
+
+def _evaluate_budget_auto_pause(
+    *,
+    react_task_id: Any,
+    updated: Any,
+    pause_controller: Any,
+    budget_pause_threshold: float,
+    budget_auto_pause_enabled: bool,
+    cumulative_token_auto_pause_enabled: bool,
+    thread_id: str | None,
+    agent_id_for_pause: str | None,
+) -> None:
+    """Evaluate per-task cumulative token and cost thresholds and pause if exceeded."""
+    if react_task_id is None or updated is None:
+        return
+    token_pct = updated.tokens_spent / updated.max_tokens if updated.max_tokens > 0 else 0
+    usd_pct = updated.cost_usd / updated.max_usd if updated.max_usd > 0 else 0
+    context_pct = (
+        updated.current_context_tokens / updated.context_capacity_tokens
+        if updated.context_capacity_tokens > 0
+        else 0.0
+    )
+    token_pressure = token_pct >= budget_pause_threshold
+    cost_pressure = usd_pct >= budget_pause_threshold
+    strict_token_pause = (
+        budget_auto_pause_enabled and cumulative_token_auto_pause_enabled and token_pressure
+    )
+    hard_cost_pause = budget_auto_pause_enabled and cost_pressure
+    if not (token_pressure or cost_pressure):
+        return
+    _logger.warning(
+        "react_loop accounting budget above threshold · task %s · "
+        "context %d/%d (%.0f%%) · cumulative tokens %d/%d (%.0f%%) · "
+        "usd %.3f/%.3f (%.0f%%) · %s",
+        react_task_id,
+        updated.current_context_tokens,
+        updated.context_capacity_tokens,
+        context_pct * 100,
+        updated.tokens_spent,
+        updated.max_tokens,
+        token_pct * 100,
+        updated.cost_usd,
+        updated.max_usd,
+        usd_pct * 100,
+        (
+            "auto-pausing on cost"
+            if hard_cost_pause
+            else "auto-pausing on cumulative tokens"
+            if strict_token_pause
+            else "warning only"
+        ),
+    )
+    if (hard_cost_pause or strict_token_pause) and not pause_controller.is_pause_requested(
+        str(react_task_id)
+    ):
+        limit_label = "成本预算" if hard_cost_pause else "累计处理量"
+        pause_controller.request_pause(
+            task_id=str(react_task_id),
+            reason="budget_near_limit",
+            requested_by="system",
+            note=(
+                f"自动暂停 · {limit_label}临界 · 当前上下文 "
+                f"{updated.current_context_tokens:,}/"
+                f"{updated.context_capacity_tokens:,} · 累计 tokens "
+                f"{updated.tokens_spent:,}/"
+                f"{updated.max_tokens:,} "
+                f"({int(token_pct * 100)}%) · "
+                f"${updated.cost_usd:.3f}/"
+                f"${updated.max_usd:.3f} "
+                f"({int(usd_pct * 100)}%) · 加预算继续"
+            ),
+            thread_id=thread_id or "",
+            agent_id=agent_id_for_pause,
+        )
+
+
+def _record_model_stream_usage(
+    *,
+    resp: Any,
+    stack: Any,
+    react_task_id: Any,
+    iteration_idx: int,
+    effective_model: str,
+    pause_controller: Any,
+    budget_pause_threshold: float,
+    budget_auto_pause_enabled: bool,
+    cumulative_token_auto_pause_enabled: bool,
+    thread_id: str | None,
+    agent_id_for_pause: str | None,
+) -> None:
+    """Record journal usage, pricing ledger, subtree governance, and auto-pause thresholds."""
+    try:
+        in_tok = int(getattr(resp, "input_tokens", 0) or 0)
+        out_tok = int(getattr(resp, "output_tokens", 0) or 0)
+        cache_read_tok = int(getattr(resp, "cache_read_tokens", 0) or 0)
+        tok = in_tok + out_tok
+        cost_obj = getattr(resp, "cost", None)
+        cost = float(getattr(cost_obj, "usd", 0) or 0) if cost_obj else 0.0
+        model_name = str(getattr(resp, "model", "") or "")
+        journal = getattr(stack, "journal", None)
+        if journal is not None and hasattr(journal, "write_token_usage"):
+            with contextlib.suppress(Exception):
+                journal.write_token_usage(
+                    task_id=str(react_task_id),
+                    session_id=_ambient_subagent_session_id(),
+                    iteration=iteration_idx + 1,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    cost_usd=cost,
+                    model=model_name,
+                )
+        # Feed the process-level cost ledger so ECHO_MAX_COST_USD can
+        # gate further subagent spawns in bridge.py.
+        governance_cost = cost
+        if in_tok or out_tok:
+            with contextlib.suppress(Exception):
+                from runtime.platform.budget import UsagePricing
+
+                usage_record = UsagePricing.get().record(
+                    model_name or "unknown",
+                    in_tok,
+                    out_tok,
+                )
+                if governance_cost <= 0:
+                    governance_cost = float(usage_record.cost_usd)
+        _record_subtree_governance_usage(
+            react_task_id=react_task_id,
+            iteration_idx=iteration_idx,
+            model_name=model_name,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            governance_cost=governance_cost,
+            pause_controller=pause_controller,
+            thread_id=thread_id,
+            agent_id_for_pause=agent_id_for_pause,
+        )
+        updated = pause_controller.update_active_usage(
+            str(react_task_id),
+            tokens_delta=tok,
+            input_tokens_delta=in_tok,
+            output_tokens_delta=out_tok,
+            cache_read_tokens_delta=cache_read_tok,
+            # Provider input usage is the strongest available measure of
+            # the live request footprint because it includes tool schemas
+            # and other provider-visible prompt material that the local
+            # message estimator cannot see.
+            current_context_tokens=in_tok,
+            context_capacity_tokens=context_budget_tokens_for_model(
+                model_name or str(effective_model or "")
+            ),
+            cost_delta=cost,
+        )
+        # Three distinct quantities are intentionally kept separate:
+        # current request context, cumulative token accounting, and hard
+        # monetary spend. Re-sent prompt tokens make the cumulative token
+        # counter grow much faster than the live context window, so it is
+        # warn-only unless strict legacy accounting is explicitly enabled.
+        _evaluate_budget_auto_pause(
+            react_task_id=react_task_id,
+            updated=updated,
+            pause_controller=pause_controller,
+            budget_pause_threshold=budget_pause_threshold,
+            budget_auto_pause_enabled=budget_auto_pause_enabled,
+            cumulative_token_auto_pause_enabled=cumulative_token_auto_pause_enabled,
+            thread_id=thread_id,
+            agent_id_for_pause=agent_id_for_pause,
+        )
+    except (AttributeError, TypeError):
+        _logger.debug("budget check failed", exc_info=True)

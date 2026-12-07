@@ -38,6 +38,7 @@ const api = {
   isElectron: true,
   platform: process.platform,
   windowControlsOverlay: process.argv.includes("--echo-titlebar-overlay"),
+  useDevApiProxy: process.argv.includes("--echo-dev-api-proxy"),
   backendBaseURL: ipcRenderer.sendSync("backend:getBaseURLSync"),
 
   clipboard: { writeText: invoke("clipboard:writeText") },
@@ -118,6 +119,7 @@ const api = {
     openAutomationPermission: invoke("desktop:openAutomationPermission"),
     listItems: invoke("desktop:listItems"),
     openItem: invoke("desktop:openItem"),
+    revealItem: invoke("desktop:revealItem"),
     trashItem: invoke("desktop:trashItem"),
     installContextMenu: invoke("desktop:installContextMenu"),
     removeContextMenu: invoke("desktop:removeContextMenu"),

@@ -434,6 +434,26 @@ export async function createCollabAnnotationReply(
   );
 }
 
+export async function writeCoworkBlackboard(
+  threadId: string,
+  key: string,
+  value: unknown,
+): Promise<Record<string, unknown>> {
+  const data: unknown = await apiPost("/api/cowork/{thread_id}/blackboard", {
+    path: { thread_id: threadId },
+    body: { key, value },
+    errorMessage: failed("Write cowork blackboard"),
+  });
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return {};
+  }
+  const result: Record<string, unknown> = {};
+  for (const [entryKey, entryValue] of Object.entries(data)) {
+    result[entryKey] = entryValue;
+  }
+  return result;
+}
+
 /** Promote one timeline message into the bound Project OS project. */
 export async function applyCollabRoomMessageProjectAction(
   threadId: string,

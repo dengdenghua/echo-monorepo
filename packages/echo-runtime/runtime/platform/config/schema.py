@@ -397,6 +397,7 @@ class LocalAuthConfig(BaseModel):
     jwt_issuer: str = "echo-ai"
     jwt_audience: str | None = None
     actor_prefix: str = "local:"
+    default_tenant_id: str = Field(default="local", min_length=1)
     default_roles: list[str] = Field(default_factory=lambda: ["user", "local"])
     admin_usernames: list[str] = Field(
         default_factory=list,

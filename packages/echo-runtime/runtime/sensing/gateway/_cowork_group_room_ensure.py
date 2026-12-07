@@ -43,30 +43,37 @@ async def ensure_session_room_fail_safe(
         existing_room = await asyncio.to_thread(room_snapshot, state.room_id)
         if existing_room is not None:
             require_room_member(state.room_id, request)
+            already_bound = str(existing_room.get("thread_id") or "").strip() == thread_id
             binder = getattr(team_rooms_router, "bind_team_thread", None)
-            room = (
-                await _maybe_await(binder(request, state.room_id, thread_id))
-                if callable(binder)
-                else existing_room
-            )
+            room = existing_room
+            if callable(binder):
+                try:
+                    room = await _maybe_await(binder(request, state.room_id, thread_id))
+                except HTTPException as exc:
+                    if exc.status_code != 403 or not already_bound:
+                        raise
             roster_projector = getattr(
                 team_rooms_router,
                 "replace_team_agent_members",
                 None,
             )
             if callable(roster_projector):
-                room = await _maybe_await(
-                    roster_projector(
-                        request,
-                        state.room_id,
-                        room_members_for_projection(
-                            thread_id,
-                            existing=(room or {}).get("members") or [],
-                            preferred=body.members,
-                        ),
-                        body.leaderId or (room or {}).get("leaderId"),
+                try:
+                    room = await _maybe_await(
+                        roster_projector(
+                            request,
+                            state.room_id,
+                            room_members_for_projection(
+                                thread_id,
+                                existing=(room or {}).get("members") or [],
+                                preferred=body.members,
+                            ),
+                            body.leaderId or (room or {}).get("leaderId"),
+                        )
                     )
-                )
+                except HTTPException as exc:
+                    if exc.status_code != 403 or not already_bound:
+                        raise
             await asyncio.to_thread(
                 collaboration_store().upsert_room,
                 thread_id,

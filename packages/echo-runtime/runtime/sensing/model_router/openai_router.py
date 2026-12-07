@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import socket
@@ -60,6 +61,7 @@ from runtime.sensing.model_router.openai_router_wire import (
     _without_openai_thinking as _without_openai_thinking,
 )
 
+from ._response_parsers import tool_call_from_arguments
 from .custom_model_flags import (
     custom_model_entry_for,
     model_omits_sampling_parameters,
@@ -81,10 +83,10 @@ from .openai_compat_providers import (
     OpenAICompatProviderProfile,
     OpenAICompatRetryPayload,
     apply_custom_openai_compat_profile,
+    extract_openai_compat_cache_usage,
     extract_openai_compat_reasoning,
     extract_openai_compat_usage,
     normalize_openai_compat_payload,
-    parse_tool_call_arguments,
     plan_openai_compat_retries,
     resolve_openai_compat_profile,
     split_inline_reasoning,
@@ -193,13 +195,15 @@ class OpenAIModelRouter(Provider, ModelRouter):
             profile = self._profile_for_model(model)
             span.set_attribute("echo.openai_compat.profile", profile.id)
             payload = self._build_payload(request, model)
-            client = (
-                self._client
-                if self._client is not None
-                else httpx.Client(
+            if self._client is not None:
+                client, close_after = self._client, False
+            else:
+                from ._http_pool import get_pooled_httpx_client
+
+                client, close_after = get_pooled_httpx_client(
+                    httpx,
                     timeout=self.timeout_seconds,
                 )
-            )
             try:
                 resp = client.post(
                     f"{self.base_url}/chat/completions",
@@ -242,7 +246,7 @@ class OpenAIModelRouter(Provider, ModelRouter):
                     f"http_error: {type(e).__name__}: {_redact_error_text(str(e))}"
                 ) from e
             finally:
-                if self._client is None:
+                if close_after:
                     client.close()
 
             if resp.status_code >= 400:
@@ -264,7 +268,10 @@ class OpenAIModelRouter(Provider, ModelRouter):
             text, finish_reason, thinking = self._extract_text(data)
             tool_calls = self._extract_tool_calls(data)
             input_tokens, output_tokens = extract_openai_compat_usage(data)
-            cost_usd = self._estimate_cost(model, input_tokens, output_tokens)
+            cache_read, cache_create = extract_openai_compat_cache_usage(data)
+            cost_usd = self._estimate_cost(
+                model, input_tokens, output_tokens, cache_read_tokens=cache_read
+            )
 
             cost = CostEntry(
                 tokens_in=input_tokens,
@@ -286,6 +293,8 @@ class OpenAIModelRouter(Provider, ModelRouter):
                 tool_calls=tool_calls,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cache_read_tokens=cache_read,
+                cache_creation_tokens=cache_create,
                 cost=cost,
                 finish_reason=finish_reason,
                 model=data.get("model", model),
@@ -318,28 +327,16 @@ class OpenAIModelRouter(Provider, ModelRouter):
             payload = self._build_payload(request, model)
             payload["stream"] = True
 
-            client = (
-                self._client
-                if self._client is not None
-                else httpx.Client(
-                    # Streaming-tuned timeouts: ``connect`` for the initial
-                    # handshake, ``read`` is the gap between successive bytes
-                    # — must be tight or a hung upstream (mimo / smaller
-                    # OpenAI-compat proxies sometimes finish the model
-                    # output but never send ``data: [DONE]``) leaves the
-                    # request blocked indefinitely. Without a read cap the
-                    # ReAct loop's interrupt watcher can't break us out
-                    # because the producer thread is stuck inside
-                    # ``response.iter_lines()``.
-                    timeout=httpx.Timeout(
-                        connect=30.0,
-                        read=45.0,
-                        write=30.0,
-                        pool=10.0,
-                    ),
+            if self._client is not None:
+                client, close_after = self._client, False
+            else:
+                from ._http_pool import get_pooled_httpx_client
+
+                # Streaming-tuned timeouts: tight read cap wakes stalled upstreams promptly.
+                client, close_after = get_pooled_httpx_client(
+                    httpx,
+                    timeout=httpx.Timeout(connect=30.0, read=45.0, write=30.0, pool=10.0),
                 )
-            )
-            close_after = self._client is None
             url = f"{self.base_url}/chat/completions"
             cancellation = current_cancellation_token()
             transport_cancelled = threading.Event()
@@ -616,9 +613,19 @@ class OpenAIModelRouter(Provider, ModelRouter):
                 payload["reasoning_effort"] = _openai_reasoning_effort(request.reasoning_effort)
             if request.enable_thinking:
                 payload["thinking"] = {"type": "enabled"}
+        profile = self._profile_for_model(model)
+        if "api.openai.com" in (self.base_url or "").lower() and "prompt_cache_key" not in payload:
+            system_prefix = "\n".join(
+                str(m.get("content") or "")
+                for m in msgs
+                if isinstance(m, dict) and m.get("role") == "system"
+            )
+            if system_prefix:
+                digest = hashlib.sha256(system_prefix.encode("utf-8")).hexdigest()[:16]
+                payload["prompt_cache_key"] = f"echo:{model}:{digest}"
         return normalize_openai_compat_payload(
             payload,
-            profile=self._profile_for_model(model),
+            profile=profile,
         )
 
     def _profile_for_model(self, model: str) -> OpenAICompatProviderProfile:
@@ -785,10 +792,9 @@ class OpenAIModelRouter(Provider, ModelRouter):
             ]
 
         Returns a list of ``ToolCall`` · empty when the model
-        didn't invoke any functions. JSON argument parsing is
-        permissive: a malformed ``arguments`` string yields an
-        empty dict rather than raising, so the agentic loop can
-        surface the error back to the model instead of 500-ing."""
+        didn't invoke any functions. Invalid arguments retain the call id
+        and a protocol error so the executor can return a matching error
+        result without invoking the handler."""
         from .models import ToolCall
 
         choices = data.get("choices") or []
@@ -805,36 +811,41 @@ class OpenAIModelRouter(Provider, ModelRouter):
                 continue
             fn = call.get("function") or {}
             name = fn.get("name") or ""
-            args_raw = fn.get("arguments") or ""
-            args = parse_tool_call_arguments(args_raw)
             out.append(
-                ToolCall(
-                    id=str(call.get("id") or ""),
+                tool_call_from_arguments(
+                    call_id=str(call.get("id") or ""),
                     name=str(name),
-                    input=args if isinstance(args, dict) else {},
+                    value=fn.get("arguments"),
                 )
             )
         legacy_call = msg.get("function_call")
         if isinstance(legacy_call, dict):
             name = legacy_call.get("name") or ""
-            args_raw = legacy_call.get("arguments") or ""
-            args = parse_tool_call_arguments(args_raw)
             out.append(
-                ToolCall(
-                    id=str(legacy_call.get("id") or "function_call_0"),
+                tool_call_from_arguments(
+                    call_id=str(legacy_call.get("id") or "function_call_0"),
                     name=str(name),
-                    input=args if isinstance(args, dict) else {},
+                    value=legacy_call.get("arguments"),
                 )
             )
         return out
 
-    def _estimate_cost(self, model: str, input_tokens: int, output_tokens: int) -> float:
+    def _estimate_cost(
+        self,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        *,
+        cache_read_tokens: int = 0,
+    ) -> float:
+        cached = min(max(0, cache_read_tokens), max(0, input_tokens))
+        billable_input = (max(0, input_tokens) - cached) + 0.5 * cached
         pricing = self.pricing_per_1k.get(model)
         if pricing is not None:
             in_usd, out_usd = pricing
-            return (input_tokens / 1000) * in_usd + (output_tokens / 1000) * out_usd
+            return (billable_input / 1000) * in_usd + (output_tokens / 1000) * out_usd
         return (
-            input_tokens * _DEFAULT_INPUT_USD_PER_TOKEN
+            billable_input * _DEFAULT_INPUT_USD_PER_TOKEN
             + output_tokens * _DEFAULT_OUTPUT_USD_PER_TOKEN
         )
 

@@ -83,6 +83,19 @@ const INTERNAL_PROMPT_ENVELOPE_NAMES = [
   "next-public-scope",
   "bounded-read-evidence",
 ] as const;
+const PROMPT_ENVELOPE_PRESENCE_RE = new RegExp(
+  `\\[(?:${INTERNAL_PROMPT_ENVELOPE_NAMES.join("|")})\\]|\\[\\/(?:${INTERNAL_PROMPT_ENVELOPE_NAMES.join("|")})\\]|\\[explicit-read-scope\\]`,
+  "i",
+);
+const PROMPT_ENVELOPE_SPLIT_RE = /(```[\s\S]*?(?:```|$))/g;
+const PROMPT_ENVELOPE_PATTERNS = INTERNAL_PROMPT_ENVELOPE_NAMES.map(
+  (name) => ({
+    paired: new RegExp(`\\[${name}\\][\\s\\S]*?\\[\\/${name}\\]`, "gi"),
+    dangling: new RegExp(`\\[${name}\\][\\s\\S]*$`, "gi"),
+    closing: new RegExp(`\\[\\/${name}\\]`, "gi"),
+  }),
+);
+const EXPLICIT_READ_SCOPE_LINE_RE = /^\s*\[explicit-read-scope\][^\n]*(?:\n|$)/gim;
 const INTERNAL_CONTROL_TAG_LINE_RE =
   /^\s*(?:<read_only>\s*<\/read_only>|<\/?read_only>)\s*$/i;
 const INTERNAL_CONTROL_TAG_INLINE_RE =
@@ -121,31 +134,25 @@ function stripLeakedTeamRoleNoise(content: string): string {
  * request or evidence packet while it is still streaming.
  */
 function stripInternalPromptEnvelopes(content: string): string {
+  if (!PROMPT_ENVELOPE_PRESENCE_RE.test(content)) {
+    return content;
+  }
   const hadPromptEnvelope = new RegExp(
     `\\[(?:${INTERNAL_PROMPT_ENVELOPE_NAMES.join("|")})\\]`,
     "i",
   ).test(content);
   const cleanedContent = content
-    .split(/(```[\s\S]*?(?:```|$))/g)
+    .split(PROMPT_ENVELOPE_SPLIT_RE)
     .map((segment) => {
       if (segment.startsWith("```")) return segment;
       let cleaned = segment;
-      for (const name of INTERNAL_PROMPT_ENVELOPE_NAMES) {
-        const paired = new RegExp(
-          `\\[${name}\\][\\s\\S]*?\\[\\/${name}\\]`,
-          "gi",
-        );
-        const dangling = new RegExp(`\\[${name}\\][\\s\\S]*$`, "gi");
-        const closing = new RegExp(`\\[\\/${name}\\]`, "gi");
+      for (const pat of PROMPT_ENVELOPE_PATTERNS) {
         cleaned = cleaned
-          .replace(paired, "")
-          .replace(dangling, "")
-          .replace(closing, "");
+          .replace(pat.paired, "")
+          .replace(pat.dangling, "")
+          .replace(pat.closing, "");
       }
-      return cleaned.replace(
-        /^\s*\[explicit-read-scope\][^\n]*(?:\n|$)/gim,
-        "",
-      );
+      return cleaned.replace(EXPLICIT_READ_SCOPE_LINE_RE, "");
     })
     .join("");
   // If removing an echoed packet leaves only a short provider label such as

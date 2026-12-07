@@ -207,7 +207,7 @@ export function readUIFormState(
     return {
       values: saved.values,
       ...(typeof saved.clientMessageId === "string" &&
-      /^ui-[a-zA-Z0-9-]{1,80}$/.test(saved.clientMessageId)
+      /^(?:itm_ui_|ui-)[a-zA-Z0-9_-]{1,80}$/.test(saved.clientMessageId)
         ? { clientMessageId: saved.clientMessageId }
         : {}),
     };

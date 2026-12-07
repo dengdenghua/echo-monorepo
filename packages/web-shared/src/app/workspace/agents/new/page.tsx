@@ -88,7 +88,7 @@ export default function NewAgentPage() {
   const galleryReturnPath =
     searchParams.get("return") === "hud"
       ? "/workspace/agents?hud=1&surface=chat"
-      : "/workspace/agents";
+      : "/workspace/organizations?view=agents";
 
   const agentNew = t.agents.agentNew;
 

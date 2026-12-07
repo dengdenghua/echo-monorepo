@@ -19,6 +19,7 @@ unit-tested; ``plan_turn_for_thread`` is the thin store-backed convenience.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -71,12 +72,57 @@ class TurnPlan:
         }
 
 
+def _match_roster_display_mentions(
+    state: GroupState,
+    text: str,
+    display_names: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Match ``@<id>`` or optional ``@<display_name>`` mentions (incl. CJK) to roster IDs."""
+    if not text or "@" not in text:
+        return []
+    candidates: list[tuple[str, str]] = []
+    for member in state.roster:
+        if member.id:
+            candidates.append((member.id, member.id))
+        if display_names:
+            display = str(display_names.get(member.id) or "").strip()
+            if display and display.lower() != member.id.lower():
+                candidates.append((display, member.id))
+    candidates.sort(key=lambda item: len(item[0]), reverse=True)
+    matched: list[str] = []
+    seen: set[str] = set()
+    lowered = text.lower()
+    for alias, member_id in candidates:
+        needle = f"@{alias.lower()}"
+        pos = 0
+        while True:
+            idx = lowered.find(needle, pos)
+            if idx < 0:
+                break
+            prev_ok = idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] in "_:")
+            end = idx + len(needle)
+            next_char = text[end] if end < len(text) else ""
+            next_ok = (
+                not next_char
+                or next_char.isspace()
+                or not (next_char.isascii() and (next_char.isalnum() or next_char in "_:-"))
+            )
+            if prev_ok and next_ok:
+                if member_id not in seen:
+                    seen.add(member_id)
+                    matched.append(member_id)
+                break
+            pos = idx + 1
+    return matched
+
+
 def plan_turn(
     state: GroupState,
     text: str,
     *,
     persistent_group: bool = False,
     mode_override: ResponseMode | None = None,
+    display_names: Mapping[str, str] | None = None,
 ) -> TurnPlan:
     """Decide who acts this turn from the group state + the message's @mentions.
 
@@ -93,6 +139,9 @@ def plan_turn(
         state = replace(state, mode=mode_override)
     text = text or ""
     addressed = list(parse_input_mentions(text).agents)
+    for display_match in _match_roster_display_mentions(state, text, display_names):
+        if display_match not in addressed:
+            addressed.append(display_match)
     explicit_addressed = set(addressed)
     broadcast_addressed = _chat_broadcast_addressed(state, text)
     if broadcast_addressed is not None:
@@ -102,7 +151,7 @@ def plan_turn(
         roster=[
             member
             for member in state.roster
-            if not member.id.startswith("a2a_") or member.id in explicit_addressed
+            if not member.id.startswith(("a2a_", "bot_")) or member.id in explicit_addressed
         ],
     )
     resp = responders(state if state.mode == "chat" else eligible_state, addressed)
@@ -110,9 +159,9 @@ def plan_turn(
     resp = [
         member_id
         for member_id in resp
-        if not member_id.startswith("a2a_") or member_id in explicit_addressed
+        if not member_id.startswith(("a2a_", "bot_")) or member_id in explicit_addressed
     ]
-    if any(member_id.startswith("a2a_") for member_id in explicit_addressed):
+    if any(member_id.startswith(("a2a_", "bot_")) for member_id in explicit_addressed):
         resp = [member_id for member_id in resp if member_id in set(addressed)]
     # A linked room/project home is a real group surface even when its roster
     # currently contains only one AI member.  Do not collapse that durable

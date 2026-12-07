@@ -15,7 +15,6 @@ from fastapi import Depends, HTTPException
 from runtime.sensing.gateway._config_helpers import (
     _custom_model_wire_entry,
     _entry_1m_enabled,
-    _entry_context_window,
 )
 from runtime.sensing.gateway._config_models import (
     CustomModelDeleteResponse,
@@ -147,11 +146,11 @@ def _register_custom_models(router: Any, ctx: _ConfigCtx) -> None:
             body.get("context_window") if "context_window" in body else prev.get("context_window")
         )
         try:
-            context_window = int(raw_context_window) if raw_context_window is not None else 0
+            parsed_window = int(raw_context_window) if raw_context_window is not None else 0
         except (TypeError, ValueError):
-            context_window = 0
-        if not 8_192 <= context_window <= 2_000_000:
-            context_window = None  # Resolve per model at read time; never persist the first variant as a global limit.
+            parsed_window = 0
+        # Resolve per model at read time; never persist the first variant as a global limit.
+        context_window: int | None = parsed_window if 8_192 <= parsed_window <= 2_000_000 else None
         enable_1m_context = (
             bool(body["enable_1m_context"])
             if "enable_1m_context" in body
@@ -425,4 +424,3 @@ def _register_custom_models(router: Any, ctx: _ConfigCtx) -> None:
                 "latency_ms": None,
                 "error": f"{type(e).__name__}: {e}",
             }
-

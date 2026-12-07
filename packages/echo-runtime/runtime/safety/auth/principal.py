@@ -7,6 +7,7 @@ must never treat user-controlled body/query fields as identity.
 
 from __future__ import annotations
 
+import os
 import re
 import uuid
 from collections.abc import Iterable
@@ -34,16 +35,42 @@ from .identity import Identity, IdentityStore
 from .websocket import websocket_bearer_token
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_COOKIE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SESSION_COOKIE_NAME = "echo_session"
 LEGACY_SESSION_COOKIE_NAME = "octo" + "pus_session"
 AUTH_EXPIRED_HEADER = "X-Echo-Auth-Expired"
 _LEGACY_AGENT_ISSUER = "octo" + "pus-agent"
 
 
+def session_cookie_name() -> str:
+    override = os.environ.get("ECHO_SESSION_COOKIE_NAME", "").strip()
+    if override and _COOKIE_NAME_RE.fullmatch(override):
+        return override
+    return SESSION_COOKIE_NAME
+
+
+def session_cookie_names() -> tuple[str, ...]:
+    name = session_cookie_name()
+    if name == SESSION_COOKIE_NAME:
+        return (SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME)
+    return (name,)
+
+
 def authentication_error(detail: str) -> HTTPException:
     """Return a host-session 401 distinguishable from downstream 401s."""
 
     return HTTPException(401, detail, headers={AUTH_EXPIRED_HEADER: "1"})
+
+
+def _request_is_https(request: Any) -> bool:
+    url = getattr(request, "url", None)
+    if str(getattr(url, "scheme", "") or "").lower() == "https":
+        return True
+    headers = getattr(request, "headers", None)
+    if headers is not None:
+        proto = str(headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        return proto == "https"
+    return False
 
 
 def set_session_cookie(
@@ -55,10 +82,9 @@ def set_session_cookie(
 ) -> None:
     """Persist a browser session without exposing the JWT to JavaScript."""
 
-    url = getattr(request, "url", None)
-    secure = str(getattr(url, "scheme", "") or "").lower() == "https"
+    secure = _request_is_https(request)
     response.set_cookie(
-        key=SESSION_COOKIE_NAME,
+        key=session_cookie_name(),
         value=token,
         max_age=max(1, int(max_age)),
         path="/",
@@ -71,22 +97,15 @@ def set_session_cookie(
 def clear_session_cookie(response: Any, request: Any) -> None:
     """Expire the browser session cookie using the same transport policy."""
 
-    url = getattr(request, "url", None)
-    secure = str(getattr(url, "scheme", "") or "").lower() == "https"
-    response.delete_cookie(
-        key=SESSION_COOKIE_NAME,
-        path="/",
-        secure=secure,
-        httponly=True,
-        samesite="lax",
-    )
-    response.delete_cookie(
-        key=LEGACY_SESSION_COOKIE_NAME,
-        path="/",
-        secure=secure,
-        httponly=True,
-        samesite="lax",
-    )
+    secure = _request_is_https(request)
+    for cookie_name in session_cookie_names():
+        response.delete_cookie(
+            key=cookie_name,
+            path="/",
+            secure=secure,
+            httponly=True,
+            samesite="lax",
+        )
 
 
 @dataclass(frozen=True)
@@ -114,9 +133,11 @@ def _request_token(request: Any) -> str:
     if subprotocol_token:
         return subprotocol_token
     cookies = getattr(request, "cookies", {}) or {}
-    return str(
-        cookies.get(SESSION_COOKIE_NAME) or cookies.get(LEGACY_SESSION_COOKIE_NAME) or ""
-    ).strip()
+    for cookie_name in session_cookie_names():
+        value = str(cookies.get(cookie_name) or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def _request_id(request: Any) -> str:
@@ -287,5 +308,7 @@ __all__ = [
     "require_operator",
     "require_roles",
     "resolve_principal",
+    "session_cookie_name",
+    "session_cookie_names",
     "set_session_cookie",
 ]

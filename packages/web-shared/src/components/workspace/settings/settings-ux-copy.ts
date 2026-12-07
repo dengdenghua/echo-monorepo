@@ -4,6 +4,11 @@ type SafetyProfile = "strict" | "normal" | "lax";
 type IdentitySource = "runtime" | "env" | "default";
 
 interface SettingsUxCopy {
+  hotspot: {
+    navLabel: string;
+    title: string;
+    description: string;
+  };
   observability: {
     title: string;
     description: string;
@@ -82,6 +87,11 @@ interface SettingsUxCopy {
 
 const COPY: Record<Locale, SettingsUxCopy> = {
   "zh-CN": {
+    hotspot: {
+      navLabel: "热点",
+      title: "热点",
+      description: "把本机模型共享给同事，或一键连接同事与团队提供的共享模型。",
+    },
     observability: {
       title: "运行可观测性",
       description:
@@ -186,6 +196,12 @@ const COPY: Record<Locale, SettingsUxCopy> = {
     },
   },
   "en-US": {
+    hotspot: {
+      navLabel: "Hotspot",
+      title: "Hotspot",
+      description:
+        "Share your local models with teammates or connect to shared personal and team models.",
+    },
     observability: {
       title: "Runtime observability",
       description:
@@ -299,6 +315,12 @@ const COPY: Record<Locale, SettingsUxCopy> = {
     },
   },
   "ja-JP": {
+    hotspot: {
+      navLabel: "ホットスポット",
+      title: "ホットスポット",
+      description:
+        "ローカルモデルを同僚に共有したり、個人・チームの共有モデルへ接続したりします。",
+    },
     observability: {
       title: "実行オブザーバビリティ",
       description:
@@ -408,6 +430,12 @@ const COPY: Record<Locale, SettingsUxCopy> = {
     },
   },
   "ko-KR": {
+    hotspot: {
+      navLabel: "핫스팟",
+      title: "핫스팟",
+      description:
+        "로컬 모델을 동료와 공유하거나 동료 및 팀의 공유 모델에 연결합니다.",
+    },
     observability: {
       title: "실행 관측성",
       description:

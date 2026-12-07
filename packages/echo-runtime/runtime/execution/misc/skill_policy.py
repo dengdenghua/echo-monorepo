@@ -193,6 +193,35 @@ def audit_read_only_tool_denial(
     )
     if name in control_tools:
         return None
+    if name in {"call_agent", "call_agent_parallel"}:
+        import json
+
+        specs = payload.get("specs")
+        if name == "call_agent_parallel" and isinstance(specs, str):
+            try:
+                specs = json.loads(specs)
+            except Exception:
+                return (
+                    f"Tool '{skill_name}' with unparseable specs is blocked "
+                    "because this turn is running in read-only mode."
+                )
+        mutating = bool(payload.get("isolate")) or bool(payload.get("output_files"))
+        if not mutating and name == "call_agent_parallel" and specs is not None:
+            if not isinstance(specs, list):
+                mutating = True
+            else:
+                mutating = any(
+                    not isinstance(spec, dict)
+                    or bool(spec.get("isolate"))
+                    or bool(spec.get("output_files"))
+                    for spec in specs
+                )
+        if mutating:
+            return (
+                f"Tool '{skill_name}' with isolated worktree or output_files is "
+                "blocked because this turn is running in read-only mode."
+            )
+        return None
     if name == "computer_observe":
         # Observation only: this fixed wrapper cannot submit input or choose
         # an output path. Its private screenshot/evidence cache is diagnostic

@@ -4,12 +4,14 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import {
+  ActivityIcon,
   CheckIcon,
   SearchIcon,
   UserIcon,
   UsersRoundIcon,
   XIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   DropdownMenu,
@@ -21,12 +23,17 @@ import { Button } from "@/components/ui/button";
 import { AgentAvatar } from "@/components/workspace/sidebar-footer";
 import { type TeamMode } from "@/components/workspace/team-mode-picker";
 import { type Agent } from "@/core/agents";
+import { canonicalAgentId } from "@/core/agents/aliases";
 import { isPrimaryPersonaAgentId } from "@/core/agents/persona-policy";
+import { eventBus } from "@/core/events/event-bus";
 import { useI18n } from "@/core/i18n/hooks";
-import { PersonaGlyph } from "@/components/brand/persona-glyph";
+import { memberAvatarsCopy } from "@/core/i18n/locales/member-avatars";
 import { cn } from "@/lib/utils";
 
+import { emitAgentWorkbenchFocus } from "@/components/workspace/agent-workbench-events";
 import { HeaderActionTooltip, headerActionClass } from "../header-action";
+
+const MAX_HEADER_AVATARS = 5;
 
 export type ChatCollaborationRosterEntry = {
   agent_id: string;
@@ -35,6 +42,7 @@ export type ChatCollaborationRosterEntry = {
   avatar_url?: string | null;
   icon?: string | null;
   role: "tl" | "member";
+  virtualRole?: string | null;
 };
 
 export function TaskCollaboratorControl({
@@ -49,9 +57,13 @@ export function TaskCollaboratorControl({
   roster,
   onlineCount = 0,
   humanInviteAction,
+  externalBotAction,
   labelPrefix,
   disabled = false,
+  readOnly = false,
   onOpenCoordination,
+  memberStatusById,
+  activeAgentId,
 }: {
   onOpenCoordination?: () => void;
   agents: Agent[];
@@ -68,12 +80,21 @@ export function TaskCollaboratorControl({
   onlineCount?: number;
   /** Remote people join from the same member surface as internal AI roles. */
   humanInviteAction?: ReactNode;
+  /** External bots (Grok Bot, Claude, OpenClaw, webhooks) pair from the same footer. */
+  externalBotAction?: ReactNode;
   /** Distinguish the AI execution roster from the people in a project group. */
   labelPrefix?: string;
   /** The canonical roster is being persisted; prevent overlapping drafts. */
   disabled?: boolean;
+  /** Read-only view for non-owner group members: can view roster/online count and open coordination. */
+  readOnly?: boolean;
+  /** Optional live run state keyed by canonical agent ID. */
+  memberStatusById?: ReadonlyMap<string, "running" | "waiting" | "error" | "done">;
+  /** Optional currently inspected member ID in the right workbench. */
+  activeAgentId?: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const avatarCopy = useMemo(() => memberAvatarsCopy(locale), [locale]);
   const [query, setQuery] = useState("");
   const [draftIds, setDraftIds] = useState<string[] | null>(null);
   const [localOpen, setLocalOpen] = useState(false);
@@ -140,8 +161,136 @@ export function TaskCollaboratorControl({
       return ids.includes(agent.name) ? ids.filter(id => id !== agent.name) : [...ids, agent.name];
     });
   };
+  const memberLiveStatus = (entry: ChatCollaborationRosterEntry) => {
+    const canonical = canonicalAgentId(entry.agent_id);
+    return memberStatusById?.get(canonical) ?? memberStatusById?.get(entry.agent_id);
+  };
+  const inspectMember = (entry: ChatCollaborationRosterEntry) => {
+    const status = memberLiveStatus(entry) ?? "done";
+    changeOpen(false);
+    emitAgentWorkbenchFocus({
+      agentId: entry.agent_id,
+      agent: {
+        id: entry.agent_id,
+        name: entry.display_name,
+        profileId: entry.agent_id,
+        role: entry.role,
+        status,
+        task: "",
+      },
+      tab: "agent",
+      view: "screen",
+    });
+  };
+  const mentionMember = (entry: ChatCollaborationRosterEntry) => {
+    const mentionLabel = entry.display_name.trim() || entry.name;
+    eventBus.emit("composer:insert-mention", { text: `@${mentionLabel}` });
+    toast.success(avatarCopy.mentionInserted(mentionLabel));
+  };
+  const showHeaderAvatars = roster.length > 1;
+  const visibleHeaderMembers = showHeaderAvatars
+    ? roster.slice(0, MAX_HEADER_AVATARS)
+    : [];
+  const overflowHeaderMembers = showHeaderAvatars
+    ? roster.slice(MAX_HEADER_AVATARS)
+    : [];
   return (
-    <>
+    <div className="inline-flex h-full items-center gap-1">
+      {showHeaderAvatars && (
+        <div
+          data-testid="header-member-avatar-strip"
+          role="group"
+          aria-label={avatarCopy.stackTitle}
+          className="flex items-center -space-x-1 pr-0.5"
+        >
+          {visibleHeaderMembers.map((entry) => {
+            const liveStatus = memberLiveStatus(entry);
+            const isInspected =
+              Boolean(activeAgentId) &&
+              canonicalAgentId(activeAgentId ?? "") ===
+                canonicalAgentId(entry.agent_id);
+            return (
+              <button
+                key={entry.agent_id}
+                type="button"
+                data-testid={`header-member-avatar-${entry.agent_id}`}
+                data-member-status={liveStatus ?? "idle"}
+                onClick={() => inspectMember(entry)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  mentionMember(entry);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && event.shiftKey) {
+                    event.preventDefault();
+                    mentionMember(entry);
+                  }
+                }}
+                aria-label={avatarCopy.agentAria(entry.display_name)}
+                aria-keyshortcuts="Shift+Enter"
+                title={avatarCopy.agentTitle(entry.display_name)}
+                className={cn(
+                  "relative size-6 shrink-0 cursor-pointer overflow-visible rounded-full border border-background bg-muted text-[10px] font-semibold text-muted-foreground shadow-xs transition-all duration-150 hover:z-10 hover:scale-110 hover:ring-2 hover:ring-primary/50 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  isInspected &&
+                    "z-10 ring-2 ring-primary ring-offset-1 ring-offset-background",
+                )}
+              >
+                <span className="grid size-full place-items-center overflow-hidden rounded-full">
+                  <AgentAvatar
+                    agent={{
+                      name: entry.agent_id,
+                      display_name: entry.display_name,
+                      avatar_url: entry.avatar_url,
+                      icon: entry.icon,
+                    }}
+                    virtualRole={entry.virtualRole}
+                    className="size-full rounded-full border-0"
+                  />
+                </span>
+                {(liveStatus === "running" ||
+                  liveStatus === "waiting" ||
+                  liveStatus === "error") && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-0.5 -bottom-0.5 flex size-2 items-center justify-center rounded-full ring-1 ring-background"
+                  >
+                    {liveStatus === "running" && (
+                      <span className="absolute inline-flex size-2.5 animate-ping rounded-full bg-success opacity-60" />
+                    )}
+                    <span
+                      className={cn(
+                        "relative size-2 rounded-full",
+                        liveStatus === "running"
+                          ? "bg-success"
+                          : liveStatus === "waiting"
+                            ? "bg-warning"
+                            : "bg-destructive",
+                      )}
+                    />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {overflowHeaderMembers.length > 0 && (
+            <button
+              type="button"
+              data-testid="header-member-avatar-overflow"
+              onClick={() => changeOpen(true)}
+              aria-label={avatarCopy.overflowAria(overflowHeaderMembers.length)}
+              title={avatarCopy.overflowTitle(
+                overflowHeaderMembers.length,
+                overflowHeaderMembers
+                  .map((entry) => entry.display_name)
+                  .join(avatarCopy.nameSeparator),
+              )}
+              className="relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-full border border-background bg-muted text-[10px] font-semibold text-muted-foreground shadow-xs transition-all duration-150 hover:z-10 hover:bg-muted/80 hover:text-foreground focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              +{overflowHeaderMembers.length}
+            </button>
+          )}
+        </div>
+      )}
     <DropdownMenu open={open ?? localOpen} onOpenChange={changeOpen}>
       <HeaderActionTooltip label={controlAccessibleLabel}>
       <DropdownMenuTrigger asChild>
@@ -194,18 +343,25 @@ export function TaskCollaboratorControl({
               <UsersRoundIcon className="size-4 text-primary" />
               <span className="truncate">{controlTitle}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setDraftIds([])}
-              disabled={disabled}
-              className="rounded-lg px-2 py-1 text-xs text-muted-foreground transition-all duration-base hover:bg-muted/70 hover:text-foreground"
-            >
-              {t.chatInputBox.collaboratorsSingle}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => setDraftIds([])}
+                disabled={disabled}
+                className="rounded-lg px-2 py-1 text-xs text-muted-foreground transition-all duration-base hover:bg-muted/70 hover:text-foreground"
+              >
+                {t.chatInputBox.collaboratorsSingle}
+              </button>
+            )}
           </div>
           {roster.length > 0 && (
-            <div className="mt-2 grid grid-cols-1 gap-1">
-              {roster.slice(0, 4).map((entry) => {
+            <div
+              className={cn(
+                "mt-2 grid grid-cols-1 gap-1",
+                roster.length > 4 && "max-h-52 overflow-y-auto pr-0.5",
+              )}
+            >
+              {roster.map((entry) => {
                 const isLeader = entry.role === "tl";
                 const agent = agentByName.get(entry.agent_id);
                 const handleRemove = () => {
@@ -217,66 +373,68 @@ export function TaskCollaboratorControl({
                     );
                   }
                 };
-                const content = (
-                  <>
-                    <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-md bg-background text-xs font-semibold text-muted-foreground">
-                      {entry.avatar_url ? (
-                        <img
-                          src={entry.avatar_url}
-                          alt={entry.display_name}
-                          className="size-full object-cover"
-                        />
-                      ) : (
-                        <PersonaGlyph
-                          agentId={entry.name}
-                          name={entry.display_name}
-                        />
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                      {entry.display_name}
-                    </span>
-                    {isLeader ? (
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {t.agentWorkbenchPanel.mainController}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded p-0.5 text-muted-foreground opacity-60 transition-all duration-base group-hover:opacity-100">
-                        <XIcon className="size-3.5" />
-                      </span>
-                    )}
-                  </>
-                );
-                if (isLeader || !selectedSet.has(entry.agent_id)) {
-                  return (
-                    <div
-                      key={entry.agent_id}
-                      className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/35 px-2 py-1.5"
-                    >
-                      {content}
-                    </div>
-                  );
-                }
+                const handleInspect = () => inspectMember(entry);
+                const canRemove = !readOnly && !isLeader && selectedSet.has(entry.agent_id);
                 return (
-                  <button
+                  <div
                     key={entry.agent_id}
-                    type="button"
-                    onClick={handleRemove}
-                    disabled={disabled}
-                    className="group flex min-w-0 w-full items-center gap-2 rounded-lg bg-muted/35 px-2 py-1.5 text-left transition-all duration-base hover:bg-destructive/10 hover:text-destructive"
-                    title="点击移除"
+                    className="flex min-w-0 items-center gap-1.5 rounded-lg bg-muted/35 px-2 py-1.5"
                   >
-                    {content}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleInspect}
+                      aria-label={`查看 ${entry.display_name} 独立进程`}
+                      title="查看独立进程"
+                      className="group flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-md bg-background text-xs font-semibold text-muted-foreground">
+                        <AgentAvatar
+                          agent={{
+                            name: entry.agent_id,
+                            display_name: entry.display_name,
+                            avatar_url: entry.avatar_url,
+                            icon: entry.icon,
+                          }}
+                          className="size-full rounded-md border-0"
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                        {entry.display_name}
+                      </span>
+                      {isLeader && (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {t.agentWorkbenchPanel.mainController}
+                        </span>
+                      )}
+                      <ActivityIcon
+                        className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {canRemove && (
+                      <button
+                        type="button"
+                        onClick={handleRemove}
+                        disabled={disabled}
+                        aria-label={`移除 ${entry.display_name}`}
+                        title="移除成员"
+                        className="shrink-0 rounded p-0.5 text-muted-foreground opacity-70 transition-colors hover:bg-destructive/10 hover:text-destructive hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <XIcon className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
           )}
         </div>
-        <div className="p-3">
-          <p className="mb-2 text-xs leading-5 text-muted-foreground">
-            {t.chatInputBox.collaboratorsOnDemandHint}
-          </p>
+        {!readOnly && (
+          <>
+            <div className="p-3">
+              <p className="mb-2 text-xs leading-5 text-muted-foreground">
+                {t.chatInputBox.collaboratorsOnDemandHint}
+              </p>
           <label className="flex h-9 items-center gap-2 rounded-lg border border-border-default bg-background/45 px-2.5 transition-all duration-base hover:border-border-strong hover:bg-background/60 focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/20">
             <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <Input
@@ -396,12 +554,13 @@ export function TaskCollaboratorControl({
               ) : null,
             )}
           </div>
-          {humanInviteAction ? (
+          {humanInviteAction || externalBotAction ? (
             <div
               data-testid="collaborator-remote-invite"
-              className="mt-2 border-t border-border-subtle pt-2 [&_[data-slot=button]]:w-full [&_[data-slot=button]]:justify-start"
+              className="mt-2 space-y-1 border-t border-border-subtle pt-2 [&_[data-slot=button]]:w-full [&_[data-slot=button]]:justify-start"
             >
               {humanInviteAction}
+              {externalBotAction}
             </div>
           ) : null}
         </div>
@@ -409,14 +568,16 @@ export function TaskCollaboratorControl({
           <span className="text-xs text-muted-foreground">已选 {effectiveIds.length} 位成员</span>
           <div className="flex gap-2">
             <Button size="sm" variant="outline" onClick={() => changeOpen(false)}>取消</Button>
-            <Button size="sm" disabled={disabled || !changed} onClick={() => {
-              if (!changed || disabled) return;
-              if (selectedAgentIds.length === 0 && effectiveIds.length > 0) onTeamModeChange("cluster");
-              onSelectedAgentIdsChange(effectiveIds);
-              changeOpen(false);
-            }}>{selectedAgentIds.length === 0 && effectiveIds.length > 0 ? "创建群聊" : "确认成员"}</Button>
+              <Button size="sm" disabled={disabled || !changed} onClick={() => {
+                if (!changed || disabled) return;
+                if (selectedAgentIds.length === 0 && effectiveIds.length > 0) onTeamModeChange("cluster");
+                onSelectedAgentIdsChange(effectiveIds);
+                changeOpen(false);
+              }}>{selectedAgentIds.length === 0 && effectiveIds.length > 0 ? "创建群聊" : "确认成员"}</Button>
+            </div>
           </div>
-        </div>
+          </>
+        )}
         {onOpenCoordination && (
           <button type="button" className="mt-2 w-full rounded-md border-t px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => { onOpenChange?.(false); onOpenCoordination(); }}>
             查看协作记录
@@ -425,6 +586,6 @@ export function TaskCollaboratorControl({
       </DropdownMenuContent>
     </DropdownMenu>
 
-    </>
+    </div>
   );
 }

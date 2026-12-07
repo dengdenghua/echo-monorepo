@@ -124,16 +124,10 @@ def _stream_react_loop_impl(
     # Config-driven ReAct tunables (budget.model_iteration_timeout_s /
     # budget.convergence_max_tokens). Read off the stack when present; the
     # test _FakeStack carries no config, so both fall back to their defaults.
-    _cfg = getattr(stack, "config", None)
-    _budget = getattr(_cfg, "budget", None) if _cfg is not None else None
-    _model_iteration_timeout_s_config = (
-        float(_budget.model_iteration_timeout_s)
-        if _budget is not None and getattr(_budget, "model_iteration_timeout_s", None) is not None
-        else None
-    )
-    _convergence_max_tokens = int(
-        getattr(_budget, "convergence_max_tokens", 2000) if _budget is not None else 2000
-    )
+    _budget = getattr(getattr(stack, "config", None), "budget", None)
+    _timeout_raw = getattr(_budget, "model_iteration_timeout_s", None)
+    _model_iteration_timeout_s_config = float(_timeout_raw) if _timeout_raw is not None else None
+    _convergence_max_tokens = int(getattr(_budget, "convergence_max_tokens", 2000))
 
     # ── PHASE 1–2 · turn bootstrap (react_prompt_assembly) ─────────────
     # Router resolution, tool/native-mode gating, and task-id assignment
@@ -832,6 +826,7 @@ def _stream_react_loop_impl(
             state.iteration.clean_verification_rounds_after_write
         )
         _quiet_evidence_steps = state.iteration.quiet_evidence_steps
+        max_iterations = max(max_iterations, state.iteration.iteration_limit)
         if _loop_ctrl is _LoopControl.RETURN_NONE:
             return None
         if _loop_ctrl is _LoopControl.BREAK:

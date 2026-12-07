@@ -21,6 +21,9 @@ from runtime.protocol import ErrorItem, ItemMarker, ItemStatus, ItemType, Turn
 from runtime.sensing.gateway._cowork_room_projection import (  # noqa: F401 - re-export
     _persist_cowork_agent_messages,
 )
+from runtime.sensing.gateway._realtime_turn_cowork_helpers import (  # noqa: F401 - re-export
+    _resolve_cowork_responder_agent,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -528,6 +531,62 @@ def _sync_cowork_orchestration_run(
         _logger.warning("cowork orchestration run sync failed: %s", exc, exc_info=True)
 
 
+def _select_cowork_team_pattern(
+    runtime: Any,
+    thread_id: str,
+    text: str,
+    plan: dict[str, Any],
+    active_agents: list[str],
+    context: dict[str, Any],
+) -> Any:
+    from runtime.execution.agents.team_patterns import (
+        TEAM_PATTERNS,
+        TeamPatternDecision,
+        is_coordinator_followup,
+        is_diagnostic_query,
+        select_team_pattern,
+    )
+
+    addressed = plan.get("addressed")
+    pattern = select_team_pattern(
+        text,
+        mode=str(plan.get("mode") or "chat"),
+        member_count=len(active_agents),
+        addressed_count=len(addressed) if isinstance(addressed, list) else 0,
+    )
+    if (
+        pattern.spec.execution == "focused"
+        and is_coordinator_followup(text)
+        and not is_diagnostic_query(text)
+    ):
+        collaboration_store = _collaboration_store(runtime)
+        recoverable = getattr(collaboration_store, "recoverable_collaboration_runs", None)
+        if callable(recoverable):
+            candidates = recoverable(session_id=thread_id, limit=20)
+            previous = next(
+                (
+                    run
+                    for run in reversed(candidates)
+                    if isinstance(run, dict) and run.get("kind") == "coordinated_execution"
+                ),
+                None,
+            )
+            if previous is not None:
+                context["cowork_resume_run_id"] = str(previous.get("run_id") or "")
+                context["cowork_resume_contract"] = previous.get("input")
+                context["cowork_resume_snapshot"] = {
+                    "status": previous.get("status"),
+                    "attempt": previous.get("attempt"),
+                    "input": previous.get("input"),
+                    "result": previous.get("result"),
+                }
+                pattern = TeamPatternDecision(
+                    TEAM_PATTERNS["coordinated_execution"],
+                    "resume the latest recoverable coordinated execution",
+                )
+    return pattern
+
+
 def _inject_cowork_turn_plan(
     runtime: Any,
     *,
@@ -609,7 +668,7 @@ def _inject_cowork_turn_plan(
         not responders
         and (
             plan.get("mode") == "chat"
-            or any(member.id.startswith("a2a_") for member in state.roster)
+            or any(member.id.startswith(("a2a_", "bot_")) for member in state.roster)
         )
     )
     # Same eligibility as the plan: 数字员工 answer like agents, and a member a
@@ -617,52 +676,12 @@ def _inject_cowork_turn_plan(
     active_agents = [
         member.id
         for member in answerable_members(state)
-        if not member.id.startswith("a2a_") or member.id in responders
+        if not member.id.startswith(("a2a_", "bot_")) or member.id in responders
     ]
     try:
-        from runtime.execution.agents.team_patterns import (
-            TEAM_PATTERNS,
-            TeamPatternDecision,
-            is_coordinator_followup,
-            select_team_pattern,
+        pattern = _select_cowork_team_pattern(
+            runtime, thread_id, text, plan, active_agents, context
         )
-
-        addressed = plan.get("addressed")
-        pattern = select_team_pattern(
-            text,
-            mode=str(plan.get("mode") or "chat"),
-            member_count=len(active_agents),
-            addressed_count=len(addressed) if isinstance(addressed, list) else 0,
-        )
-        # Terse follow-ups resume a parked coordinated run instead of creating
-        # a context-free chat turn. Reusing the run preserves its attempts,
-        # accepted task nodes, and recovery history.
-        if pattern.spec.execution == "focused" and is_coordinator_followup(text):
-            collaboration_store = _collaboration_store(runtime)
-            recoverable = getattr(collaboration_store, "recoverable_collaboration_runs", None)
-            if callable(recoverable):
-                candidates = recoverable(session_id=thread_id, limit=20)
-                previous = next(
-                    (
-                        run
-                        for run in reversed(candidates)
-                        if isinstance(run, dict) and run.get("kind") == "coordinated_execution"
-                    ),
-                    None,
-                )
-                if previous is not None:
-                    context["cowork_resume_run_id"] = str(previous.get("run_id") or "")
-                    context["cowork_resume_contract"] = previous.get("input")
-                    context["cowork_resume_snapshot"] = {
-                        "status": previous.get("status"),
-                        "attempt": previous.get("attempt"),
-                        "input": previous.get("input"),
-                        "result": previous.get("result"),
-                    }
-                    pattern = TeamPatternDecision(
-                        TEAM_PATTERNS["coordinated_execution"],
-                        "resume the latest recoverable coordinated execution",
-                    )
         # This value is server-owned.  It replaces any client-supplied pattern
         # so callers cannot forge extra rounds or a broader dispatch.
         context["team_pattern"] = pattern.to_dict()
@@ -724,7 +743,7 @@ def _inject_cowork_turn_plan(
             "agent_id": agent_id,
             "display_name": display_names.get(agent_id, agent_id),
         }
-        if agent_id.startswith("a2a_"):
+        if agent_id.startswith(("a2a_", "bot_")):
             from runtime.sensing.gateway.remote_group_member import remote_profile
 
             profile.update(remote_profile(agent_id))
@@ -946,49 +965,3 @@ def _persist_cowork_user_message(
     except Exception as exc:  # noqa: BLE001 — thread durability remains authoritative
         _logger.warning("cowork room-message projection failed: %s", exc, exc_info=True)
     return None
-
-
-def _resolve_cowork_responder_agent(
-    runtime: Any,
-    *,
-    intent: Any,
-    fallback: Any,
-) -> Any:
-    """Resolve an explicitly @addressed member from the server-owned roster.
-
-    Existing-thread owner pinning protects ordinary chats from forged client
-    metadata.  A cowork @mention is different: ``plan_turn`` already validated
-    the id against the durable roster, so that responder may safely override
-    the thread's default/leader agent for this turn only.
-    """
-
-    context = getattr(intent, "user_context", None)
-    if not isinstance(context, dict) or not context.get("cowork_group"):
-        return fallback
-    plan = context.get("cowork_plan")
-    addressed = plan.get("addressed") if isinstance(plan, dict) else None
-    responders = context.get("cowork_responders")
-    if not isinstance(addressed, list) or not isinstance(responders, list):
-        return fallback
-    responder_ids = [str(value).strip() for value in responders if str(value or "").strip()]
-    addressed_ids = {str(value).strip() for value in addressed if str(value or "").strip()}
-    if len(responder_ids) != 1 or responder_ids[0] not in addressed_ids:
-        return fallback
-    responder_id = responder_ids[0]
-    if responder_id.startswith("a2a_"):
-        # The host agent supplies infrastructure only; the remote fanout lane
-        # resolves the registered endpoint and reports missing roles explicitly.
-        context["cowork_active_responder_id"] = responder_id
-        return fallback
-    registry = getattr(runtime, "_agent_registry", None)
-    try:
-        if registry is not None and registry.has(responder_id):
-            context.setdefault("cowork_active_responder_id", responder_id)
-            return registry.get(responder_id)
-    except Exception as exc:  # noqa: BLE001 — report a clear routing failure below
-        _logger.debug("cowork responder registry lookup failed: %s", exc, exc_info=True)
-    fallback_id = str(getattr(fallback, "agent_id", "") or "").strip()
-    if fallback is not None and fallback_id == responder_id:
-        context.setdefault("cowork_active_responder_id", responder_id)
-        return fallback
-    raise RuntimeError(f"@addressed cowork agent is unavailable: {responder_id}")

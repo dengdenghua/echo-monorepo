@@ -45,7 +45,7 @@ export type CoderLoginResult = CodexLoginResponseWire;
 
 export interface CoderModelOption extends Omit<
   CodexModelWire,
-  "reasoning_efforts" | "input_modalities"
+  "reasoning_efforts" | "input_modalities" | "context_source"
 > {
   reasoning_efforts: string[];
   context_window?: number | null;
@@ -430,15 +430,14 @@ export function applyCoderModelProfileBoundary<
 >(
   agentId: string | null | undefined,
   context: T,
-  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini",
-  taskModelOverride?: boolean,
+  executionEngine?: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp",
 ): T {
-  if (taskModelOverride) return context;
   if (
     executionEngine === "opencode" ||
     executionEngine === "codebuddy" ||
+    executionEngine === "antigravity" ||
     executionEngine === "dsh" ||
-    executionEngine === "gemini"
+    executionEngine === "acp"
   )
     return context;
   if (executionEngine !== "codex" && agentId !== "coder") return context;

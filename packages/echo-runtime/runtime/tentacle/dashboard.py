@@ -21,15 +21,34 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
 import logging
-from typing import Any
+import re
+from typing import Annotated, Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, WebSocket
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi import Request as FastAPIRequest
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from runtime.safety.auth import require_operator
-from runtime.safety.auth.websocket_auth import WebSocketAuthConfig
+from runtime.safety.auth.websocket_auth import (
+    OPERATOR_ROLES,
+    WebSocketAuthConfig,
+    authenticate_websocket,
+)
 from runtime.tentacle._dashboard_device_routes import (
     register_device_routes,
     register_fleet_routes,
@@ -178,4 +197,243 @@ def create_tentacle_router(
         jwt_audience=jwt_audience,
     )
 
+    _register_clipboard_routes(router, coordinator, _require_http_auth)
+    _register_mirror_live_route(router, coordinator, ws_auth)
+
     return router
+
+
+def _register_clipboard_routes(
+    router: APIRouter,
+    coordinator: TentacleCoordinator,
+    require_http_auth: Any,
+) -> None:
+    """Register shared device clipboard REST & SSE routes."""
+    from .clipboard_store import MAX_CLIPBOARD_BLOB_BYTES
+    from .task_workspace import get_task_workspace
+
+    def _clipboard_store() -> Any:
+        bridge = getattr(coordinator, "super_device_bridge", None)
+        if bridge is not None:
+            return bridge
+        return get_task_workspace(coordinator).clipboard_store
+
+    def _actor_of(request: FastAPIRequest) -> str:
+        return str(getattr(request.state, "device_workspace_actor", "") or "local:admin")
+
+    @router.get("/clipboard", dependencies=[Depends(require_http_auth)])
+    def read_clipboard(request: FastAPIRequest) -> dict[str, Any]:
+        return _clipboard_store().get_clipboard(actor=_actor_of(request))
+
+    @router.get("/clipboard/events", dependencies=[Depends(require_http_auth)])
+    async def stream_clipboard_events(
+        request: FastAPIRequest,
+        once: bool = Query(False),
+    ) -> StreamingResponse:
+        store = _clipboard_store()
+        actor = _actor_of(request)
+        if not hasattr(store, "subscribe_events"):
+            snap = store.get_clipboard(actor=actor)
+            payload = json.dumps(
+                {"schema": "echo.clipboard.events.v1", "actor": actor, "snapshot": snap},
+                ensure_ascii=False,
+            )
+            return StreamingResponse(
+                iter([f"event: ready\ndata: {payload}\n\n"]), media_type="text/event-stream"
+            )
+        loop = asyncio.get_running_loop()
+        subscription = store.subscribe_events(loop=loop)
+        queue = subscription[1]
+
+        async def _generate():
+            try:
+                initial = {
+                    "schema": "echo.clipboard.events.v1",
+                    "actor": actor,
+                    "snapshot": store.get_clipboard(actor=actor),
+                }
+                yield f"event: ready\ndata: {json.dumps(initial, ensure_ascii=False)}\n\n"
+                if once:
+                    return
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        msg = await asyncio.wait_for(queue.get(), timeout=20.0)
+                        yield f"event: {msg['event']}\ndata: {json.dumps(msg['data'], ensure_ascii=False)}\n\n"
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                store.unsubscribe_events(subscription)
+
+        return StreamingResponse(
+            _generate(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.post("/clipboard", dependencies=[Depends(require_http_auth)])
+    def write_clipboard(request: FastAPIRequest, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return _clipboard_store().push_clipboard(
+                actor=_actor_of(request),
+                text=str(body.get("text") or ""),
+                source_device=str(
+                    body.get("sourceDevice") or body.get("source_device") or "ECHO AI"
+                ),
+                source_platform=str(
+                    body.get("sourcePlatform") or body.get("source_platform") or "desktop"
+                ),
+                kind=body.get("kind"),
+                otp_code=body.get("otpCode") or body.get("otp_code"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/clipboard/file", dependencies=[Depends(require_http_auth)])
+    async def write_clipboard_file(
+        request: FastAPIRequest,
+        file: Annotated[UploadFile, File()],
+        source_device: Annotated[str, Form(alias="sourceDevice")] = "ECHO AI",
+        source_platform: Annotated[str, Form(alias="sourcePlatform")] = "desktop",
+        note: Annotated[str, Form()] = "",
+    ) -> dict[str, Any]:
+        raw = await file.read(MAX_CLIPBOARD_BLOB_BYTES + 1)
+        try:
+            return _clipboard_store().push_clipboard_file(
+                actor=_actor_of(request),
+                filename=file.filename or "clip-file",
+                content_type=file.content_type or "",
+                data=raw,
+                source_device=source_device,
+                source_platform=source_platform,
+                note=note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/clipboard/blobs/{blob_id}", dependencies=[Depends(require_http_auth)])
+    def download_clipboard_blob(blob_id: str, download: bool = Query(False)) -> Response:
+        try:
+            data, mime_type, filename = _clipboard_store().read_clipboard_blob(blob_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        disposition = "attachment" if download else "inline"
+        encoded_name = quote(filename)
+        return Response(
+            content=data,
+            media_type=mime_type,
+            headers={
+                "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}",
+                "Cache-Control": "private, max-age=300",
+            },
+        )
+
+    @router.delete("/clipboard/{entry_id}", dependencies=[Depends(require_http_auth)])
+    def delete_clipboard_item(request: FastAPIRequest, entry_id: str) -> dict[str, Any]:
+        return _clipboard_store().remove_clipboard_item(actor=_actor_of(request), entry_id=entry_id)
+
+    @router.delete("/clipboard", dependencies=[Depends(require_http_auth)])
+    def erase_clipboard(request: FastAPIRequest) -> dict[str, Any]:
+        return _clipboard_store().clear_clipboard(actor=_actor_of(request))
+
+
+def _register_mirror_live_route(
+    router: APIRouter,
+    coordinator: TentacleCoordinator,
+    ws_auth: WebSocketAuthConfig,
+) -> None:
+    """Register live screen-mirror WebSocket endpoint."""
+
+    @router.websocket("/devices/{device_id}/mirror/live-ws")
+    async def mirror_live_socket(websocket: WebSocket, device_id: str) -> None:
+        auth = await authenticate_websocket(websocket, config=ws_auth, roles=OPERATOR_ROLES)
+        if auth is None:
+            return
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", device_id) is None:
+            await websocket.close(code=1008, reason="invalid device id")
+            return
+        relay = getattr(coordinator, "screen_relay", None)
+        device = coordinator.pool.get(device_id) if getattr(coordinator, "pool", None) else None
+        if relay is None or device is None or not getattr(device, "is_online", False):
+            await websocket.close(code=1008, reason="device offline")
+            return
+        await websocket.accept(subprotocol=auth.subprotocol)
+        await relay.add_subscriber(device_id, websocket)
+        raw_bitrate = websocket.query_params.get("bitrate")
+        try:
+            initial_bitrate = (
+                max(800_000, min(6_000_000, int(raw_bitrate))) if raw_bitrate else 2_400_000
+            )
+        except ValueError:
+            initial_bitrate = 2_400_000
+        ws_server = getattr(coordinator, "ws_server", None)
+        if ws_server is not None and hasattr(ws_server, "send_json"):
+            with contextlib.suppress(Exception):
+                await ws_server.send_json(
+                    device_id,
+                    {
+                        "method": "mirror_live/start",
+                        "payload": {
+                            "fps": 60,
+                            "audio": True,
+                            "maxWidth": 720,
+                            "bitrate": initial_bitrate,
+                        },
+                    },
+                )
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                text = msg.get("text")
+                if not isinstance(text, str):
+                    continue
+                trimmed = text.strip()
+                if trimmed == "stop":
+                    break
+                if trimmed.startswith("{"):
+                    with contextlib.suppress(Exception):
+                        action_obj = json.loads(trimmed)
+                        action = str(action_obj.get("action") or "").strip().lower()
+                        if action == "stop":
+                            break
+                        if (
+                            action == "keyframe"
+                            and ws_server is not None
+                            and hasattr(ws_server, "send_json")
+                        ):
+                            await ws_server.send_json(
+                                device_id, {"method": "mirror_live/keyframe", "payload": {}}
+                            )
+                        elif (
+                            action == "bitrate"
+                            and ws_server is not None
+                            and hasattr(ws_server, "send_json")
+                        ):
+                            req_br = max(
+                                800_000, min(6_000_000, int(action_obj.get("bitrate", 2_400_000)))
+                            )
+                            await ws_server.send_json(
+                                device_id,
+                                {"method": "mirror_live/bitrate", "payload": {"bitrate": req_br}},
+                            )
+        except WebSocketDisconnect:
+            logger.debug("mirror live websocket disconnected: %s", device_id)
+        finally:
+            await relay.remove_subscriber(websocket)
+            remaining = (
+                relay._subscribers.get(device_id, []) if hasattr(relay, "_subscribers") else []
+            )
+            if not remaining and ws_server is not None and hasattr(ws_server, "send_json"):
+                with contextlib.suppress(Exception):
+                    await ws_server.send_json(
+                        device_id, {"method": "mirror_live/stop", "payload": {}}
+                    )

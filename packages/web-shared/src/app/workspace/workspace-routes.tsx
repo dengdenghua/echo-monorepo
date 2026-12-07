@@ -14,7 +14,7 @@ import {
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { RemoteWorkbenchSurface } from "@/core/workbench/remote-surface";
 
-import WorkspaceLayout from "@/app/workspace/layout";
+const WorkspaceLayout = lazy(() => import("@/app/workspace/layout"));
 
 function remoteWorkbenchApp(id: string): WorkbenchBuiltinApp {
   const app = WORKBENCH_BUILTIN_APPS.find(
@@ -24,12 +24,10 @@ function remoteWorkbenchApp(id: string): WorkbenchBuiltinApp {
   return app;
 }
 
-const COMMUNITY_APP = remoteWorkbenchApp("community");
+const PROJECTS_APP = remoteWorkbenchApp("projects");
 const INTELLIGENCE_APP = remoteWorkbenchApp("intelligence");
 const DESIGN_APP = remoteWorkbenchApp("design");
 const NARRATIVE_APP = remoteWorkbenchApp("narrative");
-const PAPER_TRADING_APP = remoteWorkbenchApp("paper-trading");
-const EVOLUTION_APP = remoteWorkbenchApp("evolution");
 
 function StorageRedirect() {
   const { search } = useLocation();
@@ -74,7 +72,7 @@ function WorkspaceRedirect({ to }: { to: string }) {
   return <Navigate to={preserveWorkbenchPresentation(to, search)} replace />;
 }
 
-function SettingsRoute() {
+function SettingsRoute({ host = "os" }: { host?: "os" | "standalone" }) {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -85,6 +83,13 @@ function SettingsRoute() {
     const target = embedded
       ? `/workspace/realtime/new?embedded=${encodeURIComponent(embedded)}`
       : "/workspace/realtime/new";
+    if (host === "standalone") {
+      void navigate(target, {
+        replace: true,
+        state: { settingsSection: section ?? "appearance" },
+      });
+      return;
+    }
     navigate(preserveWorkbenchPresentation(target, location.search), {
       replace: true,
     });
@@ -92,7 +97,7 @@ function SettingsRoute() {
       emitOpenSettings(section ?? undefined);
     }, 0);
     return () => window.clearTimeout(handle);
-  }, [location.search, navigate]);
+  }, [host, location.search, navigate]);
 
   return <RouteTransition />;
 }
@@ -116,34 +121,39 @@ const TeamJoinPage = lazy(() => import("./team/join/page"));
 const OrganizationsPage = lazy(() => import("./organizations/page"));
 const DevicesPage = lazy(() => import("./devices/page"));
 const MailPage = lazy(() => import("./mail/page"));
+const WorkspaceFilePage = lazy(() => import("./file/page"));
+const WorkbenchPage = lazy(() => import("./workbench/page"));
+const CommunityPage = lazy(() => import("./community/page"));
 const ComputerPage = lazy(() => import("./computer/page"));
-const DesktopOrganizerPage = lazy(() => import("./desktop-organizer/page"));
 const AgentsPage = lazy(loadAgentsPage);
 const AgentsNewPage = lazy(() => import("./agents/new/page"));
 const ChannelsPage = lazy(() => import("./channels/page"));
 const ArchitecturePage = lazy(() => import("./architecture/page"));
 const ObservabilityPage = lazy(() => import("./observability/page"));
+const IntelligencePage = lazy(() => import("./intelligence/page"));
 const KnowledgePage = lazy(() => import("./knowledge/page"));
 const StoragePage = lazy(() => import("@/app/workspace/storage/page"));
-const ProjectsPage = lazy(loadProjectsPage);
 const WorkspaceWebAppPage = lazy(() => import("./web-app/page"));
-const ReflexMonitorPage = lazy(() => import("./reflex/page"));
-const ReflexEditorPage = lazy(() => import("./reflex/edit/page"));
+const ProjectsPage = lazy(loadProjectsPage);
 
 export type WorkspaceRouteOptions = {
+  host?: "os" | "standalone";
   embeddedInWindow?: boolean;
   onOpenBrowser?: () => void;
 };
 
 /**
- * One workspace content tree for desktop windows and explicit iframe/native
- * app hosts. Ordinary top-level links must pass DesktopWorkspaceEntry first;
- * they do not create an independent full-screen workspace.
+ * One workspace content tree for standalone web/Electron, desktop windows,
+ * and explicit iframe/native app hosts. Ordinary top-level links in OS mode
+ * must pass DesktopWorkspaceEntry first; they do not create an independent
+ * full-screen workspace.
  */
 export function createWorkspaceRoute({
+  host = "os",
   embeddedInWindow = false,
   onOpenBrowser,
 }: WorkspaceRouteOptions = {}): ReactElement {
+  const standalone = host === "standalone";
   return (
     <Route
       path="/workspace"
@@ -179,13 +189,25 @@ export function createWorkspaceRoute({
           )
         }
       />
-      <Route path="computer" element={<ComputerPage />} />
-      <Route path="desktop-organizer" element={<DesktopOrganizerPage />} />
+      <Route
+        path="computer"
+        element={
+          standalone ? (
+            <WorkspaceRedirect to="/workspace/settings?section=desktopAutomation" />
+          ) : (
+            <ComputerPage />
+          )
+        }
+      />
+      <Route
+        path="desktop-organizer"
+        element={<WorkspaceRedirect to="/workspace/settings?section=desktopAutomation" />}
+      />
       <Route
         path="mobile"
         element={<WorkspaceRedirect to={LEGACY_REDIRECTS.mobile} />}
       />
-      <Route path="settings" element={<SettingsRoute />} />
+      <Route path="settings" element={<SettingsRoute host={host} />} />
       <Route
         path="mcp"
         element={<WorkspaceRedirect to="/workspace/settings?section=tools" />}
@@ -193,21 +215,42 @@ export function createWorkspaceRoute({
       <Route path="agents" element={<AgentsPage />} />
       <Route path="agents/new" element={<AgentsNewPage />} />
       <Route path="skills" element={<HubAssetRedirect tab="skills" />} />
-      <Route
-        path="community"
-        element={<RemoteWorkbenchSurface app={COMMUNITY_APP} />}
-      />
+      <Route path="community" element={<CommunityPage />} />
       <Route path="plugins" element={<HubAssetRedirect tab="plugins" />} />
       <Route
         path="store"
         element={<WorkspaceRedirect to={LEGACY_REDIRECTS.store} />}
       />
-      <Route path="channels" element={<ChannelsPage />} />
-      <Route path="architecture" element={<ArchitecturePage />} />
+      <Route
+        path="channels"
+        element={
+          standalone ? (
+            <WorkspaceRedirect to="/workspace/realtime/echo-assistant?agent=echo&assistantPanel=channels" />
+          ) : (
+            <ChannelsPage />
+          )
+        }
+      />
+      <Route
+        path="architecture"
+        element={
+          standalone ? (
+            <WorkspaceRedirect to="/workspace/realtime/new" />
+          ) : (
+            <ArchitecturePage />
+          )
+        }
+      />
       <Route path="observability" element={<ObservabilityPage />} />
       <Route
         path="intelligence"
-        element={<RemoteWorkbenchSurface app={INTELLIGENCE_APP} />}
+        element={
+          standalone ? (
+            <IntelligencePage />
+          ) : (
+            <RemoteWorkbenchSurface app={INTELLIGENCE_APP} />
+          )
+        }
       />
       <Route path="knowledge" element={<KnowledgePage />} />
       <Route path="storage" element={<StoragePage />} />
@@ -215,9 +258,18 @@ export function createWorkspaceRoute({
       <Route path="database" element={<StorageRedirect />} />
       <Route
         path="evolution"
-        element={<RemoteWorkbenchSurface app={EVOLUTION_APP} />}
+        element={<WorkspaceRedirect to="/workspace/agents" />}
       />
-      <Route path="projects" element={<ProjectsPage />} />
+      <Route
+        path="projects"
+        element={
+          standalone ? (
+            <RemoteWorkbenchSurface app={PROJECTS_APP} />
+          ) : (
+            <ProjectsPage />
+          )
+        }
+      />
       <Route
         path="design"
         element={<RemoteWorkbenchSurface app={DESIGN_APP} />}
@@ -226,10 +278,12 @@ export function createWorkspaceRoute({
         path="narrative"
         element={<RemoteWorkbenchSurface app={NARRATIVE_APP} />}
       />
+      <Route path="workbench" element={<WorkbenchPage />} />
       <Route
         path="paper-trading"
-        element={<RemoteWorkbenchSurface app={PAPER_TRADING_APP} />}
+        element={<WorkspaceRedirect to="/workspace/agents" />}
       />
+      <Route path="file" element={<WorkspaceFilePage />} />
       <Route path="web-app" element={<WorkspaceWebAppPage />} />
       <Route
         path="replay"
@@ -239,11 +293,19 @@ export function createWorkspaceRoute({
         path="workflows"
         element={<WorkspaceRedirect to={LEGACY_REDIRECTS.workflows} />}
       />
-      <Route path="reflex" element={<ReflexMonitorPage />} />
-      <Route path="reflex/edit" element={<ReflexEditorPage />} />
+      <Route
+        path="reflex"
+        element={<WorkspaceRedirect to="/workspace/agents" />}
+      />
       <Route
         path="diagnostics"
-        element={<ObservabilityPage initialTab="diagnostics" />}
+        element={
+          standalone ? (
+            <WorkspaceRedirect to="/workspace/observability?tab=system" />
+          ) : (
+            <ObservabilityPage initialTab="diagnostics" />
+          )
+        }
       />
     </Route>
   );

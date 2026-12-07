@@ -114,8 +114,10 @@ class ThreadAccessResolver:
             return False
         return bool(normalized.intersection({"admin", "operator"}))
 
-    def _thread(self, thread_id: str) -> dict[str, Any] | None:
-        getter = getattr(self._thread_store, "get", None)
+    def _thread(self, thread_id: str, *, lightweight: bool = False) -> dict[str, Any] | None:
+        getter = getattr(self._thread_store, "get_access_snapshot", None) if lightweight else None
+        if not callable(getter):
+            getter = getattr(self._thread_store, "get", None)
         if not callable(getter):
             getter = getattr(self._thread_store, "get_state", None)
         if not callable(getter):
@@ -238,10 +240,11 @@ class ThreadAccessResolver:
         tenant_id: str | None = None,
         *,
         roles: Any = None,
+        lightweight: bool = False,
     ) -> ThreadAccessDecision:
         actor = _clean(actor_id)
         tenant = self._principal_tenant(actor, tenant_id)
-        thread = self._thread(thread_id)
+        thread = self._thread(thread_id, lightweight=lightweight)
         if thread is None:
             return ThreadAccessDecision(thread=None)
         raw_metadata = thread.get("metadata")
@@ -336,6 +339,22 @@ class ThreadAccessResolver:
         )
 
     __call__ = resolve
+
+
+def resolve_thread_access(
+    resolver: Any,
+    thread_id: str,
+    actor_id: str | None,
+    tenant_id: str | None = None,
+    *,
+    lightweight: bool = False,
+) -> Any:
+    """Invoke a thread access resolver, forwarding ``lightweight=True`` when supported."""
+    if lightweight and callable(resolver):
+        bound_self = getattr(resolver, "__self__", None)
+        if isinstance(bound_self, ThreadAccessResolver):
+            return resolver(thread_id, actor_id, tenant_id, lightweight=True)
+    return resolver(thread_id, actor_id, tenant_id)
 
 
 __all__ = ["ThreadAccessDecision", "ThreadAccessResolver"]

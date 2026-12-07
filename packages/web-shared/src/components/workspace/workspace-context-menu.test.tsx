@@ -1,11 +1,19 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 import { useGitSummary } from "@/core/workspace/use-git-summary";
+import { ChatPageLayout } from "./chat-page-layout";
+import {
+  computeSessionStatusChatReservePx,
+  SESSION_STATUS_RAIL_STORAGE_KEY,
+} from "./session-status-rail-slot";
 import { WorkspaceContextMenu } from "./workspace-context-menu";
-import type { SessionContextStatus } from "./session-status-sections";
+import type {
+  SessionContextStatus,
+  SessionEnvironment,
+} from "./session-status-sections";
 
 const artifactsState = vi.hoisted(() => ({ artifacts: [] as string[] }));
 
@@ -99,14 +107,20 @@ it("opens an observed file directly without reopening the retired overview", asy
 });
 
 describe("WorkspaceContextMenu status sections", () => {
-  function setupStatus(context: Partial<SessionContextStatus> = {}) {
+  function setupStatus(
+    context: Partial<SessionContextStatus> = {},
+    env: Partial<SessionEnvironment> = {},
+    events: Parameters<typeof WorkspaceContextMenu>[0]["events"] = [],
+    allEvents?: Parameters<typeof WorkspaceContextMenu>[0]["allEvents"],
+  ) {
     const onOpenFile = vi.fn();
     const onCompressContext = vi.fn();
     const onOpenAllOutputs = vi.fn();
     renderWithProviders(
       <WorkspaceContextMenu
         workDir={null}
-        events={[]}
+        events={events}
+        allEvents={allEvents}
         onOpenDiff={vi.fn()}
         onOpenFile={onOpenFile}
         onOpenAllOutputs={onOpenAllOutputs}
@@ -115,6 +129,7 @@ describe("WorkspaceContextMenu status sections", () => {
           folder: "E:/projects/demo-app",
           engine: "opencode",
           modelLabel: "GPT-5.5",
+          ...env,
         }}
         context={{
           contextTokens: 20_000,
@@ -142,7 +157,7 @@ describe("WorkspaceContextMenu status sections", () => {
     };
   }
 
-  it("shows the environment, the context breakdown and compresses in place", async () => {
+  it("shows the distinct folder environment, the context breakdown and compresses in place without duplicating engine or model", async () => {
     const { user, trigger, onCompressContext } = setupStatus();
     await user.click(trigger);
     const menu = screen.getByRole("menu");
@@ -150,11 +165,11 @@ describe("WorkspaceContextMenu status sections", () => {
       "Environment",
       "Local",
       "E:/projects/demo-app",
-      "OpenCode",
-      "GPT-5.5",
     ]) {
       expect(menu).toHaveTextContent(text);
     }
+    expect(menu).not.toHaveTextContent("OpenCode");
+    expect(menu).not.toHaveTextContent("GPT-5.5");
     const context = screen.getByTestId("session-status-context");
     expect(menu).toHaveTextContent("Context20K / 100K (20%)");
     expect(context).toHaveTextContent("System prompt");
@@ -214,7 +229,10 @@ describe("WorkspaceContextMenu status sections", () => {
   it("says so when nothing has been produced", async () => {
     const { user, trigger } = setupStatus();
     await user.click(trigger);
-    expect(screen.getByRole("menu")).toHaveTextContent(
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveTextContent("Outputs");
+    expect(menu).toHaveTextContent("None");
+    expect(menu).not.toHaveTextContent(
       "No files produced in this conversation yet.",
     );
   });
@@ -240,11 +258,152 @@ describe("WorkspaceContextMenu status sections", () => {
     await user.click(trigger);
     const button = screen.getByTestId("session-status-compress");
     expect(button).toHaveAttribute("data-disabled");
+    expect(button).toHaveAttribute(
+      "title",
+      expect.stringContaining("Available after 8 turns"),
+    );
     expect(screen.getByTestId("session-status-context")).toHaveTextContent(
-      "Available after 12 turns",
+      "Turn 3/8 · Available after 8 turns",
     );
     await user.click(button);
     expect(onCompressContext).not.toHaveBeenCalled();
+  });
+
+  it("surfaces created and updated files from completed file_change events in Outputs", async () => {
+    const { user, trigger, onOpenFile } = setupStatus({}, {}, [
+      {
+        id: "fc-1",
+        name: "file_change",
+        status: "done",
+        startedAt: 1,
+        iteration: 0,
+        input: {
+          changes: [
+            { op: "create", path: "E:/tmp/echo-demo-lru/ttl_lru.py" },
+            { op: "delete", path: "E:/tmp/echo-demo-lru/removed.py" },
+          ],
+        },
+      },
+      {
+        id: "dyn-write",
+        name: "dynamic__write_text_file",
+        status: "done",
+        startedAt: 2,
+        iteration: 1,
+        input: { arguments: { path: "E:/tmp/echo-demo-lru/test_ttl_lru.py" } },
+      },
+      {
+        id: "dyn-append",
+        name: "dynamic__append_text_file",
+        status: "done",
+        startedAt: 3,
+        iteration: 2,
+        input: { arguments: { path: "E:\\tmp\\echo-demo-lru\\notes.md" } },
+      },
+    ]);
+    await user.click(trigger);
+    expect(screen.getByText("Outputs")).toBeInTheDocument();
+    const createdItem = screen.getByRole("menuitem", { name: "ttl_lru.py" });
+    expect(createdItem).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "test_ttl_lru.py" })).toBeInTheDocument();
+    const winItem = screen.getByRole("menuitem", { name: "notes.md" });
+    expect(winItem).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "removed.py" })).toBeNull();
+    await user.click(winItem);
+    expect(onOpenFile).toHaveBeenCalledWith("E:\\tmp\\echo-demo-lru\\notes.md");
+  });
+
+  it("uses allEvents when provided so earlier turns stay listed in Outputs", async () => {
+    const earlierTurnEvent = {
+      id: "turn1-write",
+      name: "dynamic__write_text_file",
+      status: "done" as const,
+      startedAt: 1,
+      iteration: 0,
+      input: { arguments: { path: "E:\\tmp\\echo-demo-lru\\ttl_lru.py" } },
+    };
+    const latestTurnEvent = {
+      id: "turn2-write",
+      name: "dynamic__write_text_file",
+      status: "done" as const,
+      startedAt: 2,
+      iteration: 0,
+      input: { arguments: { path: "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py" } },
+    };
+    const { user, trigger } = setupStatus(
+      {},
+      {},
+      [latestTurnEvent],
+      [earlierTurnEvent, latestTurnEvent],
+    );
+    await user.click(trigger);
+    expect(screen.getByRole("menuitem", { name: "ttl_lru.py" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "bench_ttl_lru.py" })).toBeInTheDocument();
+  });
+
+  it("hides redundant legend rows when only one context segment exists", async () => {
+    const { user, trigger } = setupStatus({
+      contextTokens: 12,
+      maxContextTokens: 128_000,
+      contextSegments: [
+        { label: "Messages", tokens: 12, color: "bg-foreground/65" },
+      ],
+    });
+    await user.click(trigger);
+    expect(screen.getByRole("menu")).toHaveTextContent("Context12 / 128K (0%)");
+    const context = screen.getByTestId("session-status-context");
+    expect(context).not.toHaveTextContent("Free space");
+    expect(context).not.toHaveTextContent("Messages");
+  });
+
+  it("omits redundant environment rows in default local personal space", async () => {
+    const { user, trigger } = setupStatus(
+      { modelLabel: "codex/gpt-6-astra" },
+      { folder: "", engine: "codex", modelLabel: "codex/gpt-6-astra" },
+    );
+    await user.click(trigger);
+    const menu = screen.getByRole("menu");
+    expect(within(menu).queryByText("Environment")).toBeNull();
+    expect(within(menu).queryByText("Workspace")).toBeNull();
+    expect(within(menu).queryByText("Engine")).toBeNull();
+    expect(within(menu).queryByText("Model")).toBeNull();
+    expect(within(menu).queryByText("gpt-6-astra")).toBeNull();
+    expect(within(menu).getByText("Context")).toBeInTheDocument();
+    expect(within(menu).getByText("Outputs")).toBeInTheDocument();
+  });
+
+  it("keeps non-local work location in Environment without duplicating engine or model", async () => {
+    const { user, trigger } = setupStatus(
+      { modelLabel: "antigravity/gemini-4-neon" },
+      {
+        workLocation: { kind: "remote", transport: "ssh", label: "Build box" },
+        folder: "",
+        engine: "antigravity",
+        modelLabel: "antigravity/gemini-4-neon",
+      },
+    );
+    await user.click(trigger);
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByText("Environment")).toBeInTheDocument();
+    expect(within(menu).getByText("Workspace")).toBeInTheDocument();
+    expect(within(menu).getByText("Build box · Personal space")).toBeInTheDocument();
+    expect(within(menu).queryByText("Engine")).toBeNull();
+    expect(within(menu).queryByText("Model")).toBeNull();
+    expect(within(menu).queryByText("gemini-4-neon")).toBeNull();
+  });
+
+  it("copies the workspace folder path without leaving the menu", async () => {
+    const { user, trigger } = setupStatus();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Copy path" }));
+    expect(writeText).toHaveBeenCalledWith("E:/projects/demo-app");
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
   it("marks an estimated total and hides an empty sources section", async () => {
@@ -271,6 +430,128 @@ describe("WorkspaceContextMenu status sections", () => {
     expect(screen.getByTestId("session-status-compress")).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(onCompressContext).toHaveBeenCalledOnce();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+});
+
+describe("WorkspaceContextMenu docked rail inside ChatPageLayout", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(SESSION_STATUS_RAIL_STORAGE_KEY);
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(SESSION_STATUS_RAIL_STORAGE_KEY);
+  });
+
+  function renderDocked({
+    hasSecondaryPanel = false,
+  }: { hasSecondaryPanel?: boolean } = {}) {
+    const onCompressContext = vi.fn();
+    renderWithProviders(
+      <ChatPageLayout
+        header={
+          <WorkspaceContextMenu
+            workDir={null}
+            events={[]}
+            onOpenDiff={vi.fn()}
+            onOpenFile={vi.fn()}
+            onOpenAllOutputs={vi.fn()}
+            environment={{
+              workLocation: { kind: "local" },
+              folder: "",
+              engine: "antigravity",
+              modelLabel: "antigravity/gemini-4-neon",
+            }}
+            context={{
+              contextTokens: 12,
+              maxContextTokens: 128_000,
+              contextSegments: [
+                { label: "Messages", tokens: 12, color: "bg-foreground/65" },
+              ],
+              isCompressingContext: false,
+              onCompressContext,
+              modelLabel: "antigravity/gemini-4-neon",
+              turnCount: 20,
+              measured: false,
+            }}
+          />
+        }
+        messageList={<div>Messages</div>}
+        inputArea={<div>Composer</div>}
+        secondaryPanel={hasSecondaryPanel ? <div>Workbench</div> : undefined}
+      />,
+      { locale: "en-US" },
+    );
+    return {
+      user: userEvent.setup(),
+      onCompressContext,
+      trigger: screen.getByRole("button", { name: "Session status" }),
+    };
+  }
+
+  it("renders expanded by default as a 268px floating rounded card without a rail header bar", async () => {
+    renderDocked();
+    const rail = await screen.findByLabelText("Session status", {
+      selector: "aside[data-slot='session-status-rail']",
+    });
+    expect(rail).toHaveStyle({ width: "268px" });
+    expect(rail).toHaveAttribute("data-presentation", "floating");
+    expect(rail).toHaveClass("absolute", "rounded-2xl");
+    expect(rail.querySelector("[data-session-status-rail-header]")).toBeNull();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(within(rail).queryByText("Environment")).toBeNull();
+    expect(within(rail).queryByText("Workspace")).toBeNull();
+    expect(within(rail).queryByText("gemini-4-neon")).toBeNull();
+    expect(within(rail).getByText("Context")).toBeInTheDocument();
+    expect(within(rail).getByText("Outputs")).toBeInTheDocument();
+    expect(within(rail).getByText("None")).toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
+  it("reserves right chat clearance only when container width would overlap the floating card", () => {
+    expect(computeSessionStatusChatReservePx(1380)).toBe(0);
+    expect(computeSessionStatusChatReservePx(1200)).toBe(180);
+    expect(computeSessionStatusChatReservePx(815)).toBe(300);
+    expect(computeSessionStatusChatReservePx(Number.NaN)).toBe(0);
+  });
+
+  it("toggles collapse/expand cleanly and compresses inline from the rail", async () => {
+    const { user, trigger, onCompressContext } = renderDocked();
+    const rail = await screen.findByLabelText("Session status", {
+      selector: "aside[data-slot='session-status-rail']",
+    });
+    await user.click(within(rail).getByTestId("session-status-compress"));
+    expect(onCompressContext).toHaveBeenCalledOnce();
+
+    await user.click(within(rail).getByRole("button", { name: "Close" }));
+    expect(
+      screen.queryByLabelText("Session status", {
+        selector: "aside[data-slot='session-status-rail']",
+      }),
+    ).toBeNull();
+    expect(
+      window.localStorage.getItem(SESSION_STATUS_RAIL_STORAGE_KEY),
+    ).toBe("0");
+
+    await user.click(trigger);
+    expect(
+      await screen.findByLabelText("Session status", {
+        selector: "aside[data-slot='session-status-rail']",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      window.localStorage.getItem(SESSION_STATUS_RAIL_STORAGE_KEY),
+    ).toBe("1");
+  });
+
+  it("yields to the floating menu when a right secondary panel is open", async () => {
+    const { user, trigger } = renderDocked({ hasSecondaryPanel: true });
+    expect(
+      screen.queryByLabelText("Session status", {
+        selector: "aside[data-slot='session-status-rail']",
+      }),
+    ).toBeNull();
+    await user.click(trigger);
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 });

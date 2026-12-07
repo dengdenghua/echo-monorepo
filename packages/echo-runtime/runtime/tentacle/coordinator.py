@@ -205,7 +205,10 @@ class TentacleCoordinator:
             procedure.procedure_id: procedure for procedure in self.procedure_store.load_all()
         }
         await self.ws_server.start()
-        await self.discovery.start(self._discovery_host)
+        await self.discovery.start(
+            self._discovery_host,
+            ws_port=getattr(self.ws_server, "port", 8765),
+        )
         logger.info("TentacleCoordinator started (ws port=%d)", self.ws_server.port)
 
         # 启动 PC 屏幕捕获

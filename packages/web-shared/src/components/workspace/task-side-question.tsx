@@ -10,7 +10,7 @@ import {
 export function TaskSideQuestion(props: {
   threadId: string;
   model?: string;
-  engine: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+  engine: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
 }) {
   return <SideQuestion key={props.threadId} {...props} />;
 }
@@ -150,7 +150,7 @@ function SideThread({
   prompt: string;
   source: string;
   model?: string;
-  engine: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
+  engine: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
 }) {
   const context = useMemo(
     () => ({

@@ -1,0 +1,28 @@
+[Unit]
+Description=Echo OS verified NAS data backup (RK3588)
+After=local-fs.target remote-fs.target
+ConditionPathExists=/etc/echo-os/nas-data-backup-schedule.json
+ConditionPathExists=/opt/echo-agent/runners/nas_data_backup_schedule_runner.py
+
+[Service]
+Type=oneshot
+User=root
+Environment=PYTHONPATH=/opt/echo-agent/site-packages:/opt/echo-agent/runners
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m nas_data_backup_schedule_runner
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_SYS_ADMIN
+ReadWritePaths=-/srv/echo-data -/mnt -/srv -/var/lib/echo-os -/run/echo-os
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=echo-nas-data-backup

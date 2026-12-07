@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PhoneMirrorApp } from "./phone-mirror-app";
 import { fetchDeviceLinkStatus } from "./device-link";
 import { phoneRequest, uploadPhoneFile } from "./phone-mirror-api";
+import { dispatchTVCommand } from "@/core/tv/tv-os";
 
 vi.mock("./device-link", () => ({ fetchDeviceLinkStatus: vi.fn() }));
 vi.mock("./phone-mirror-api", () => ({
@@ -17,6 +18,12 @@ vi.mock("./phone-mirror-api", () => ({
   phoneRequest: vi.fn(),
   uploadPhoneFile: vi.fn(),
   downloadPhoneFile: vi.fn(),
+}));
+vi.mock("@/core/tv/tv-os", () => ({
+  dispatchTVCommand: vi.fn().mockResolvedValue({ ok: true }),
+}));
+vi.mock("@/appliance/super-device-clipboard", () => ({
+  pushCrossDeviceClipboard: vi.fn().mockResolvedValue({}),
 }));
 const status = (devices: unknown[]) =>
   ({ devices }) as Awaited<ReturnType<typeof fetchDeviceLinkStatus>>;
@@ -238,5 +245,33 @@ describe("real phone mirror", () => {
     render(<PhoneMirrorApp />);
     expect(await screen.findByText("暂时无法显示画面")).toBeInTheDocument();
     expect(screen.queryByAltText("手机实时画面")).toBeNull();
+  });
+  it("supports frame-rate switching, relaying context to AI, and casting phone PiP to TV", async () => {
+    phone();
+    const onRelay = vi.fn();
+    render(<PhoneMirrorApp onRelayToWorkbench={onRelay} />);
+    await screen.findByAltText("手机实时画面");
+
+    fireEvent.click(screen.getByRole("button", { name: "流畅" }));
+    expect(screen.getByRole("button", { name: "流畅" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "带入工作台" }));
+    expect(onRelay).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining("720×1280"),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "投到电视画中画" }));
+    await waitFor(() =>
+      expect(dispatchTVCommand).toHaveBeenCalledWith("cast.phone_mirror", {
+        deviceId: "phone",
+        deviceName: "phone",
+        mode: "pip",
+      }),
+    );
   });
 });

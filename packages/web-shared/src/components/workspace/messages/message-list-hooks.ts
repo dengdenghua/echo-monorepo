@@ -29,10 +29,7 @@ import { isRecord } from "@/core/utils/guards";
 
 import { AGENT_WORKBENCH_LOCATE_EVENT } from "../agent-workbench-events";
 import type { LiveToolEvent } from "../live-tool-timeline";
-import {
-  messageClipboardText,
-  type ShadowReviewContext,
-} from "./message-list-item";
+import { messageClipboardText } from "./message-list-item";
 import {
   cssEscape,
   MESSAGE_LIST_STALL_HINT_MS,
@@ -117,7 +114,10 @@ export function useTurnActivity({
     loadingProgressAtRef.current ??= Date.now();
     const timer = window.setInterval(() => {
       const progressAt = loadingProgressAtRef.current ?? Date.now();
-      setLoadingAgeMs(Date.now() - progressAt);
+      const elapsed = Date.now() - progressAt;
+      if (elapsed >= MESSAGE_LIST_STALL_HINT_MS) {
+        setLoadingAgeMs(elapsed);
+      }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [thread.isLoading]);
@@ -261,100 +261,4 @@ export function useConversationLocate() {
     return () =>
       window.removeEventListener(AGENT_WORKBENCH_LOCATE_EVENT, handleLocate);
   }, []);
-}
-
-/** The latest settled answer and the context to shadow-review it with. */
-export function useShadowReview({
-  messages,
-  messageIndexByReference,
-  lastMessage,
-  lastMessageIsLoading,
-  currentAgent,
-  threadId,
-  project,
-}: {
-  messages: Message[];
-  messageIndexByReference: Map<Message, number>;
-  lastMessage: Message | undefined;
-  lastMessageIsLoading: boolean;
-  currentAgent?: {
-    execution_engine?: "echo" | "codex" | "opencode" | "codebuddy" | "dsh" | "gemini";
-  } | null;
-  threadId: string;
-  project?: string | null;
-}) {
-  // Keep this eligibility check aligned with MessageListItem's assistant
-  // action bar. Shadow review only appears there, so parsing every historical
-  // answer into a context on each streamed frame is pure wasted work.
-  const shadowReviewMessage = useMemo(() => {
-    if (!lastMessage || lastMessage.type !== "ai" || lastMessageIsLoading) {
-      return null;
-    }
-    const metadata = lastMessage.additional_kwargs;
-    if (
-      metadata?.message_kind === "commentary" ||
-      metadata?.public_progress === true ||
-      metadata?.response_state === "interrupted" ||
-      metadata?.response_state === "failed" ||
-      metadata?.run_status === "streaming"
-    ) {
-      return null;
-    }
-    return messageClipboardText(lastMessage).length > 0 ? lastMessage : null;
-  }, [lastMessage, lastMessageIsLoading]);
-  const shadowReviewGoalMessage = useMemo(() => {
-    if (!shadowReviewMessage) return null;
-    const messageIndex = messageIndexByReference.get(shadowReviewMessage);
-    if (messageIndex === undefined) return null;
-    for (let cursor = messageIndex - 1; cursor >= 0; cursor -= 1) {
-      const candidate = messages[cursor];
-      if (candidate?.type === "human") return candidate;
-    }
-    return null;
-  }, [messageIndexByReference, messages, shadowReviewMessage]);
-  const shadowReviewMessageIndex = shadowReviewMessage
-    ? messageIndexByReference.get(shadowReviewMessage)
-    : undefined;
-  const actionableShadowReview = useMemo<
-    ShadowReviewContext | undefined
-  >(() => {
-    if (!shadowReviewMessage || !shadowReviewGoalMessage) return undefined;
-    const goal = extractTextFromMessage(shadowReviewGoalMessage).trim();
-    const primaryOutput = extractTextFromMessage(shadowReviewMessage).trim();
-    if (!goal || !primaryOutput) return undefined;
-    const metadata = shadowReviewMessage.additional_kwargs;
-    const metadataEngine = metadata?.execution_engine;
-    if (
-      metadataEngine === "opencode" ||
-      (!metadataEngine && currentAgent?.execution_engine === "opencode")
-    )
-      return undefined;
-    const primaryEngine =
-      metadataEngine === "codex" || metadataEngine === "echo"
-        ? metadataEngine
-        : currentAgent?.execution_engine === "codex"
-          ? "codex"
-          : "echo";
-    return {
-      goal,
-      primaryEngine,
-      primaryOutput,
-      threadId,
-      messageId: String(
-        shadowReviewMessage.id ??
-          `${threadId}:${shadowReviewMessageIndex ?? messages.length - 1}`,
-      ),
-      workspacePath: project,
-    };
-  }, [
-    currentAgent?.execution_engine,
-    messages.length,
-    project,
-    shadowReviewGoalMessage,
-    shadowReviewMessage,
-    shadowReviewMessageIndex,
-    threadId,
-  ]);
-
-  return { shadowReviewMessage, actionableShadowReview };
 }

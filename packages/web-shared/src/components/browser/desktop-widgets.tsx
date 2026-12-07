@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
+import { useVisibilityPolling } from "@/hooks/use-visibility-polling";
 import { describeWeather, useWeather } from "./weather";
 
 /** Desktop "weather" widget: the city chosen on the start page. */
@@ -47,26 +48,20 @@ type SystemInfo = {
 export function SystemWidgetBody() {
   const getSystemInfo = window.echo?.desktop?.getSystemInfo;
   const [info, setInfo] = useState<SystemInfo | null>(null);
-  useEffect(() => {
-    if (!getSystemInfo) return;
-    let cancelled = false;
-    const sample = async () => {
+  useVisibilityPolling(
+    async ({ isActive }) => {
+      if (!getSystemInfo) return;
       const result = await getSystemInfo().catch(() => null);
-      if (cancelled || !result?.ok || !result.cpu || !result.memory) return;
+      if (!isActive() || !result?.ok || !result.cpu || !result.memory) return;
       setInfo({
         cpu: result.cpu.usage,
         memory: result.memory.percent,
         memoryUsed: result.memory.used,
         memoryTotal: result.memory.total,
       });
-    };
-    void sample();
-    const timer = window.setInterval(() => void sample(), 5000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [getSystemInfo]);
+    },
+    { intervalMs: 5000, enabled: Boolean(getSystemInfo) },
+  );
 
   if (!getSystemInfo) {
     return (

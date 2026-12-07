@@ -65,7 +65,6 @@ if FASTAPI_AVAILABLE:
         enable_1m_context: bool = False
         supports_thinking: bool | None = None
         default_reasoning_effort: str | None = None
-        context_window: int | None = None
         context_source: str = "unknown"
         supports_vision: bool | None = None
         supports_tool_use: bool | None = None

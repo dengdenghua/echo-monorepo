@@ -5,6 +5,25 @@ import {
   type UploadedFileInfo,
 } from "@/core/uploads";
 
+const MAX_INLINE_DATA_URL_CHARS = 16_384;
+const MAX_TOTAL_INLINE_DATA_URL_CHARS = 24_576;
+const MAX_PRE_THREAD_INLINE_DATA_URL_CHARS = 32_768;
+const MAX_WS_EXTRACTED_TEXT_PER_FILE_CHARS = 1_200;
+const MAX_WS_EXTRACTED_TEXT_TOTAL_CHARS = 3_600;
+
+function clipExtractedTextForWs(
+  value: unknown,
+  remainingChars: number,
+): { text: string | null; used: number } {
+  if (typeof value !== "string") return { text: value == null ? null : String(value), used: 0 };
+  const trimmed = value.trim();
+  if (!trimmed) return { text: null, used: 0 };
+  if (remainingChars <= 0) return { text: null, used: 0 };
+  const cap = Math.min(MAX_WS_EXTRACTED_TEXT_PER_FILE_CHARS, remainingChars);
+  const clipped = trimmed.length > cap ? trimmed.slice(0, cap) : trimmed;
+  return { text: clipped, used: clipped.length };
+}
+
 /** Exported for tests: the attach-time-upload reuse path is worth pinning. */
 export async function uploadPromptInputFiles(
   threadId: string,
@@ -28,24 +47,48 @@ export async function uploadPromptInputFiles(
       ? { files: preUploaded }
       : await uploadFiles(threadId, files);
 
-  // Hosted upload gives us a server-side path/URL. For image-typed
-  // attachments we ALSO embed a base64 data URL so the backend can
-  // build OpenAI image_url content blocks for vision models without
-  // having to re-fetch the artifact.
-  // The upload response preserves request order. Filenames are display names,
-  // not identities: two photos from different folders may have the same name.
+  // Hosted upload gives us a server-side path/URL, which keeps turn/start
+  // frames comfortably below the 64 KiB WebSocket ceiling. Only tiny images
+  // inline a data URL; larger uploaded images are resolved server-side from
+  // their confined upload path.
   const attachmentFiles = reuseUploads ? sourceFiles : files;
-  const enriched = await Promise.all(
-    result.files.map(async (uploaded, index) => {
-      const base = uploadedFileToAttachment(uploaded);
-      const file = attachmentFiles[index];
-      if (!file || !isImageMime(file.type)) return base;
+  let remainingExtractedChars = MAX_WS_EXTRACTED_TEXT_TOTAL_CHARS;
+  let remainingInlineDataUrlChars = MAX_TOTAL_INLINE_DATA_URL_CHARS;
+  const enriched: Record<string, unknown>[] = [];
+  for (let index = 0; index < result.files.length; index++) {
+    const uploaded = result.files[index]!;
+    const clipped = clipExtractedTextForWs(
+      uploaded.extracted_text,
+      remainingExtractedChars,
+    );
+    remainingExtractedChars -= clipped.used;
+    const base = uploadedFileToAttachment({
+      ...uploaded,
+      extracted_text: clipped.text,
+    });
+    const file = attachmentFiles[index];
+    if (!file || !isImageMime(file.type)) {
+      enriched.push(base);
+      continue;
+    }
+    const withMime = { ...base, mediaType: file.type };
+    if (
+      !uploaded.path ||
+      file.size <= 12_288
+    ) {
       const dataUrl = await readFileAsDataUrl(file).catch(() => null);
-      return dataUrl
-        ? { ...base, mediaType: file.type, data_url: dataUrl }
-        : base;
-    }),
-  );
+      if (
+        dataUrl &&
+        dataUrl.length <= MAX_INLINE_DATA_URL_CHARS &&
+        dataUrl.length <= remainingInlineDataUrlChars
+      ) {
+        remainingInlineDataUrlChars -= dataUrl.length;
+        enriched.push({ ...withMime, data_url: dataUrl });
+        continue;
+      }
+    }
+    enriched.push(withMime);
+  }
   return enriched;
 }
 
@@ -83,20 +126,32 @@ function fallbackFileAttachments(
 export async function fallbackFileAttachmentsAsync(
   fileParts: PromptInputMessage["files"],
 ): Promise<Record<string, unknown>[]> {
-  return Promise.all(
-    fileParts.map(async (part) => {
-      const base: Record<string, unknown> = {
-        filename: part.filename,
-        mediaType: part.mediaType,
-        url: part.url,
-      };
-      if (!isImageMime(part.mediaType)) return base;
-      const file = await promptInputFilePartToFile(part);
-      if (!(file instanceof File)) return base;
-      const dataUrl = await readFileAsDataUrl(file).catch(() => null);
-      return dataUrl ? { ...base, data_url: dataUrl } : base;
-    }),
-  );
+  let remainingInlineChars = MAX_PRE_THREAD_INLINE_DATA_URL_CHARS;
+  const results: Record<string, unknown>[] = [];
+  for (const part of fileParts) {
+    const base: Record<string, unknown> = {
+      filename: part.filename,
+      mediaType: part.mediaType,
+      url: part.url,
+    };
+    if (!isImageMime(part.mediaType)) {
+      results.push(base);
+      continue;
+    }
+    const file = await promptInputFilePartToFile(part);
+    if (!(file instanceof File)) {
+      results.push(base);
+      continue;
+    }
+    const dataUrl = await readFileAsDataUrl(file).catch(() => null);
+    if (dataUrl && dataUrl.length <= remainingInlineChars) {
+      remainingInlineChars -= dataUrl.length;
+      results.push({ ...base, data_url: dataUrl });
+    } else {
+      results.push(base);
+    }
+  }
+  return results;
 }
 
 function isImageMime(mediaType: string | undefined | null): boolean {

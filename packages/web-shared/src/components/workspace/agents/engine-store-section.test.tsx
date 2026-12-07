@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiDelete, apiGet, apiPost, untypedApi } from "@/core/api/request";
+import { apiDelete, apiGet, apiPost, apiPut } from "@/core/api/request";
 import type * as Request from "@/core/api/request";
 import type { EngineStatus } from "@/core/engines/api";
 import { renderWithProviders } from "@/test/harness";
@@ -13,14 +13,8 @@ vi.mock("@/core/api/request", async (original) => ({
   ...(await original<typeof Request>()),
   apiGet: vi.fn(),
   apiPost: vi.fn(),
+  apiPut: vi.fn(),
   apiDelete: vi.fn(),
-  untypedApi: {
-    get: vi.fn(),
-    post: vi.fn(),
-    put: vi.fn(),
-    patch: vi.fn(),
-    delete: vi.fn(),
-  },
 }));
 
 function engine(overrides: Partial<EngineStatus> = {}): EngineStatus {
@@ -55,8 +49,8 @@ const opencode = engine({
 beforeEach(() => {
   vi.mocked(apiGet).mockReset();
   vi.mocked(apiPost).mockReset();
+  vi.mocked(apiPut).mockReset();
   vi.mocked(apiDelete).mockReset();
-  vi.mocked(untypedApi.post).mockReset();
 });
 
 describe("EngineStoreSection", () => {
@@ -73,10 +67,17 @@ describe("EngineStoreSection", () => {
         source: "mirror",
       },
     });
-    vi.mocked(apiGet)
-      .mockResolvedValueOnce({ engines: [engine(), opencode] })
-      .mockResolvedValue({ engines: [installing, opencode] });
-    vi.mocked(apiPost).mockResolvedValue(installing);
+    let installedTriggered = false;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/engines/acp") {
+        return { engines: [], presets: [] };
+      }
+      return { engines: [installedTriggered ? installing : engine(), opencode] };
+    });
+    vi.mocked(apiPost).mockImplementation(async () => {
+      installedTriggered = true;
+      return installing;
+    });
     renderWithProviders(<EngineStoreSection />);
 
     const codex = await screen.findByTestId("engine-codex");
@@ -200,29 +201,34 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
     update_available: true,
     can_uninstall: true,
   });
-  const missingGemini = engine({
-    id: "gemini",
-    name: "Gemini CLI",
-    version: "0.1.0",
+  const missingAntigravity = engine({
+    id: "antigravity",
+    name: "Antigravity CLI",
+    version: "1.5.15",
     download_size: null,
     state: "not_installed",
-    latest_version: "0.20.0",
+    latest_version: "1.5.16",
     update_available: false,
   });
   vi.mocked(apiGet).mockResolvedValue({
-    engines: [readyOutdatedCodex, missingGemini],
+    engines: [readyOutdatedCodex, missingAntigravity],
     checking_updates: false,
     updates_checked_at: 1_700_000_000,
   });
-  vi.mocked(apiPost).mockResolvedValue({
-    ...readyOutdatedCodex,
-    state: "installing",
-  });
-  vi.mocked(untypedApi.post).mockResolvedValue({
-    engines: [readyOutdatedCodex, missingGemini],
-    checking_updates: false,
-    updates_checked_at: 1_700_000_100,
-  });
+  vi.mocked(apiPost)
+    .mockResolvedValueOnce({
+      ...readyOutdatedCodex,
+      state: "installing",
+    })
+    .mockResolvedValueOnce({
+      ...readyOutdatedCodex,
+      state: "installing",
+    })
+    .mockResolvedValueOnce({
+      engines: [readyOutdatedCodex, missingAntigravity],
+      checking_updates: false,
+      updates_checked_at: 1_700_000_100,
+    });
 
   const view = renderWithProviders(<EngineStoreSection />);
   expect(await screen.findByTestId("engine-updates-badge")).toHaveTextContent(
@@ -234,10 +240,10 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
   expect(screen.getByTestId("engine-codex")).toHaveTextContent(
     "Update available: v0.165.0 (current v0.162.0)",
   );
-  expect(screen.getByTestId("engine-gemini")).toHaveTextContent(
-    "Not installed · v0.20.0",
+  expect(screen.getByTestId("engine-antigravity")).toHaveTextContent(
+    "Not installed · v1.5.16",
   );
-  expect(screen.getByTestId("engine-gemini")).not.toHaveTextContent("1 MB");
+  expect(screen.getByTestId("engine-antigravity")).not.toHaveTextContent("1 MB");
 
   await user.click(screen.getByRole("button", { name: "Update Codex" }));
   expect(apiPost).toHaveBeenCalledWith("/api/engines/{engine_id}/update", {
@@ -248,9 +254,8 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
   expect(apiPost).toHaveBeenCalledTimes(2);
 
   await user.click(screen.getByTestId("engine-check-updates"));
-  expect(untypedApi.post).toHaveBeenCalledWith("/api/engines/check-updates", {
+  expect(apiPost).toHaveBeenCalledWith("/api/engines/check-updates", {
     body: { force: true },
-    reason: expect.any(String),
   });
 
   view.unmount();
@@ -282,7 +287,7 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
   view.unmount();
 
   vi.mocked(apiGet).mockResolvedValue({
-    engines: [readyOutdatedCodex, missingGemini],
+    engines: [readyOutdatedCodex, missingAntigravity],
     checking_updates: false,
     updates_checked_at: 1_700_000_300,
   });
@@ -290,7 +295,7 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
     <EngineStoreSection statusFilter="updatable" />,
   );
   expect(await screen.findByTestId("engine-codex")).toBeVisible();
-  expect(screen.queryByTestId("engine-gemini")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("engine-antigravity")).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "View Codex details" }));
   const dialog = await screen.findByTestId("hub-asset-detail-dialog");
@@ -303,5 +308,350 @@ it("prompts update sync badges, triggers /update and check-updates, and formats 
 
   renderWithProviders(<EngineStoreSection statusFilter="installed" />);
   expect(await screen.findByTestId("engine-codex")).toBeVisible();
-  expect(screen.queryByTestId("engine-gemini")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("engine-antigravity")).not.toBeInTheDocument();
+});
+
+it("renders built-in and custom ACP engines inside one unified grid, hides add button on updatable filter, and matches custom ACP searches", async () => {
+  const customAcp = {
+    id: "claude-code-acp",
+    name: "Claude Code (ACP)",
+    command: "claude-code-acp",
+    args: [],
+    env_keys: [],
+    env_masked: {},
+    default_model: "auto",
+    description: "Claude Code via ACP",
+    preset: "claude-code",
+    enabled: true,
+    supports_vision: true,
+    allow_fs: false,
+    allow_terminal: false,
+    discovered_models: ["sonnet-4"],
+    discovered_efforts: ["low", "high"],
+    available: true,
+    executable_path: "/usr/local/bin/claude-code-acp",
+    reason: null,
+  };
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") {
+      return { engines: [customAcp], presets: [] };
+    }
+    return {
+      engines: [
+        engine({
+          id: "codex",
+          state: "ready",
+          update_available: true,
+          installed_version: "0.162.0",
+          latest_version: "0.165.0",
+        }),
+        opencode,
+      ],
+    };
+  });
+
+  const allView = renderWithProviders(<EngineStoreSection hideWhenEmpty />);
+  const store = await screen.findByTestId("engine-store");
+  expect(within(store).getByTestId("engine-codex")).toBeVisible();
+  expect(within(store).getByTestId("custom-acp-card-claude-code-acp")).toBeVisible();
+  expect(within(store).getByTestId("custom-acp-add-btn")).toBeVisible();
+  expect(screen.queryByTestId("custom-acp-engines-section")).toBeNull();
+  allView.unmount();
+
+  const searchView = renderWithProviders(
+    <EngineStoreSection searchQuery="claude" hideWhenEmpty />,
+  );
+  expect(
+    await screen.findByTestId("custom-acp-card-claude-code-acp"),
+  ).toBeVisible();
+  expect(screen.queryByTestId("engine-codex")).toBeNull();
+  searchView.unmount();
+
+  renderWithProviders(
+    <EngineStoreSection statusFilter="updatable" hideWhenEmpty />,
+  );
+  expect(await screen.findByTestId("engine-codex")).toBeVisible();
+  expect(screen.queryByTestId("custom-acp-card-claude-code-acp")).toBeNull();
+  expect(screen.queryByTestId("custom-acp-add-btn")).toBeNull();
+});
+
+it("renders newly added store-managed ACP engines with brand icons, ACP badge, and install action", async () => {
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") {
+      return { engines: [], presets: [] };
+    }
+    return {
+      engines: [
+        engine({
+          id: "claude-code",
+          name: "Claude Code",
+          version: "0.113.0",
+          download_size: null,
+          state: "not_installed",
+        }),
+        engine({
+          id: "qwen-code",
+          name: "Qwen Code",
+          version: "0.28.6",
+          download_size: null,
+          state: "not_installed",
+        }),
+        engine({
+          id: "kimi-code",
+          name: "Kimi Code",
+          version: "2.8.1",
+          download_size: null,
+          state: "not_installed",
+        }),
+        engine({
+          id: "pi",
+          name: "Pi",
+          version: "0.0.35",
+          download_size: null,
+          state: "not_installed",
+        }),
+        engine({
+          id: "zcode",
+          name: "ZCode",
+          version: "0.94.1",
+          download_size: null,
+          state: "not_installed",
+        }),
+        engine({
+          id: "hermes",
+          name: "Hermes Agent",
+          version: "0.23.4",
+          download_size: null,
+          state: "not_installed",
+        }),
+      ],
+    };
+  });
+
+  const user = userEvent.setup();
+  renderWithProviders(<EngineStoreSection />);
+  await user.click(await screen.findByTestId("engine-store-more-toggle"));
+  for (const [id, logoId, label] of [
+    ["claude-code", "claude-code-logo", "Claude Code"],
+    ["qwen-code", "qwen-code-logo", "Qwen Code"],
+    ["kimi-code", "kimi-code-logo", "Kimi Code"],
+    ["pi", "pi-logo", "Pi"],
+    ["zcode", "zcode-logo", "ZCode"],
+    ["hermes", "hermes-logo", "Hermes Agent"],
+  ] as const) {
+    const row = await screen.findByTestId(`engine-${id}`);
+    expect(within(row).getByTestId(logoId)).toBeInTheDocument();
+    expect(within(row).getByText("ACP")).toBeVisible();
+    expect(
+      within(row).getByRole("button", { name: `Install ${label}` }),
+    ).toBeVisible();
+  }
+});
+
+it("shows managed ACP account status and handles login and API key actions in detail dialog", async () => {
+  const user = userEvent.setup();
+  let savedQwenKey: string | null = null;
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") {
+      return { engines: [], presets: [] };
+    }
+    if (path === "/api/engines/acp/managed/auth") {
+      return {
+        engines: {
+          "claude-code": {
+            engine_id: "claude-code",
+            authenticated: true,
+            method: "oauth",
+            detail: "~/.claude.json",
+            oauth_supported: true,
+            api_key_env: "ANTHROPIC_API_KEY",
+            api_key_configured: false,
+            api_key_masked: null,
+            api_key_placeholder: "sk-ant-...",
+            hint_zh: "支持 Claude 官方账号",
+            login_supported: true,
+          },
+          "qwen-code": {
+            engine_id: "qwen-code",
+            authenticated: Boolean(savedQwenKey),
+            method: savedQwenKey ? "api_key" : "none",
+            detail: savedQwenKey ? "sk-q...6789" : null,
+            oauth_supported: false,
+            api_key_env: "DASHSCOPE_API_KEY",
+            api_key_configured: Boolean(savedQwenKey),
+            api_key_masked: savedQwenKey ? "sk-q...6789" : null,
+            api_key_placeholder: "sk-...",
+            hint_zh: "仅支持 DASHSCOPE_API_KEY",
+            login_supported: false,
+          },
+        },
+      };
+    }
+    return {
+      engines: [
+        engine({
+          id: "claude-code",
+          name: "Claude Code",
+          version: "0.113.0",
+          download_size: null,
+          state: "ready",
+          source: "store",
+          installed_version: "0.113.0",
+        }),
+        engine({
+          id: "qwen-code",
+          name: "Qwen Code",
+          version: "0.28.6",
+          download_size: null,
+          state: "ready",
+          source: "store",
+          installed_version: "0.28.6",
+        }),
+      ],
+    };
+  });
+  vi.mocked(apiPut).mockImplementation(async () => {
+    savedQwenKey = "sk-qwen-123456789";
+    return {
+      ok: true,
+      engine: {
+        engine_id: "qwen-code",
+        authenticated: true,
+        method: "api_key",
+        detail: "sk-q...6789",
+        oauth_supported: false,
+        api_key_env: "DASHSCOPE_API_KEY",
+        api_key_configured: true,
+        api_key_masked: "sk-q...6789",
+        api_key_placeholder: "sk-...",
+        hint_zh: "仅支持 DASHSCOPE_API_KEY",
+        login_supported: false,
+      },
+    };
+  });
+  vi.mocked(apiDelete).mockImplementation(async () => {
+    savedQwenKey = null;
+    return {
+      ok: true,
+      engine: {
+        engine_id: "qwen-code",
+        authenticated: false,
+        method: "none",
+        detail: null,
+        oauth_supported: false,
+        api_key_env: "DASHSCOPE_API_KEY",
+        api_key_configured: false,
+        api_key_masked: null,
+        api_key_placeholder: "sk-...",
+        hint_zh: "仅支持 DASHSCOPE_API_KEY",
+        login_supported: false,
+      },
+    };
+  });
+  vi.mocked(apiPost).mockResolvedValue({
+    launched: true,
+    engine_id: "claude-code",
+    instruction: "Opening login terminal",
+  });
+
+  renderWithProviders(<EngineStoreSection />);
+  expect(
+    await screen.findByTestId("engine-auth-badge-claude-code"),
+  ).toHaveTextContent("Account linked");
+  expect(screen.getByTestId("engine-auth-badge-qwen-code")).toHaveTextContent(
+    "Needs auth",
+  );
+
+  // Open Claude Code detail -> triggers official account login button
+  await user.click(
+    within(screen.getByTestId("engine-claude-code")).getByRole("button", {
+      name: /View Claude Code details/i,
+    }),
+  );
+  const claudeDialog = await screen.findByTestId("hub-asset-detail-dialog");
+  const claudePanel = within(claudeDialog).getByTestId(
+    "managed-acp-auth-panel",
+  );
+  expect(
+    within(claudePanel).getByTestId("managed-acp-auth-status"),
+  ).toHaveTextContent("Signed in with official account");
+  await user.click(within(claudePanel).getByTestId("managed-acp-login-btn"));
+  expect(apiPost).toHaveBeenCalledWith(
+    "/api/engines/acp/managed/{engine_id}/login",
+    { path: { engine_id: "claude-code" } },
+  );
+
+  // Close dialog, open Qwen Code detail -> save & clear API key
+  await user.keyboard("{Escape}");
+  await user.click(
+    within(screen.getByTestId("engine-qwen-code")).getByRole("button", {
+      name: /View Qwen Code details/i,
+    }),
+  );
+  const qwenDialog = await screen.findByTestId("hub-asset-detail-dialog");
+  const qwenPanel = within(qwenDialog).getByTestId("managed-acp-auth-panel");
+  expect(within(qwenPanel).queryByTestId("managed-acp-login-btn")).toBeNull();
+  expect(qwenPanel).toHaveTextContent("API key only for this engine");
+
+  await user.type(
+    within(qwenPanel).getByTestId("managed-acp-apikey-input"),
+    "sk-qwen-123456789",
+  );
+  await user.click(within(qwenPanel).getByTestId("managed-acp-apikey-save"));
+  expect(apiPut).toHaveBeenCalledWith(
+    "/api/engines/acp/managed/{engine_id}/api-key",
+    {
+      path: { engine_id: "qwen-code" },
+      body: { api_key: "sk-qwen-123456789" },
+    },
+  );
+  const clearBtn = await within(qwenPanel).findByTestId(
+    "managed-acp-apikey-clear",
+  );
+  await user.click(clearBtn);
+  expect(apiDelete).toHaveBeenCalledWith(
+    "/api/engines/acp/managed/{engine_id}/api-key",
+    { path: { engine_id: "qwen-code" } },
+  );
+});
+
+it("collapses uninstalled secondary ACP engines by default and expands on toggle or search", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") {
+      return { engines: [], presets: [] };
+    }
+    return {
+      engines: [
+        engine({ id: "codex", name: "Codex", tier: "primary" }),
+        engine({
+          id: "dsh",
+          name: "DeepSeek Harness (DSH)",
+          tier: "acp_preset",
+          state: "not_installed",
+        }),
+        engine({
+          id: "hermes",
+          name: "Hermes Agent",
+          tier: "acp_preset",
+          state: "not_installed",
+        }),
+      ],
+    };
+  });
+
+  const view = renderWithProviders(<EngineStoreSection />);
+  expect(await screen.findByTestId("engine-codex")).toBeVisible();
+  expect(screen.queryByTestId("engine-dsh")).toBeNull();
+  const toggle = screen.getByTestId("engine-store-more-toggle");
+  expect(toggle).toHaveTextContent("Show 2 more community ACP engines");
+
+  await user.click(toggle);
+  expect(screen.getByTestId("engine-dsh")).toBeVisible();
+  expect(screen.getByTestId("engine-hermes")).toBeVisible();
+  view.unmount();
+
+  renderWithProviders(<EngineStoreSection searchQuery="hermes" />);
+  expect(await screen.findByTestId("engine-hermes")).toBeVisible();
+  expect(screen.queryByTestId("engine-dsh")).toBeNull();
 });

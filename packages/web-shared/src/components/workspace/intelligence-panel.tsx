@@ -36,7 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { getBackendBaseURL } from "@/core/config";
+import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Translations } from "@/core/i18n/locales/types";
 import { cn } from "@/lib/utils";
@@ -174,19 +174,16 @@ function inferScheduleFromGoal(
   return patch;
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getBackendBaseURL()}${path}`, {
-    ...init,
+async function apiFetch<T>(
+  path: string,
+  options?: { method?: "get" | "post" | "patch" | "delete"; body?: unknown },
+): Promise<T> {
+  return untypedApi[options?.method ?? "get"]<T>(path, {
+    reason: "Intelligence monitoring endpoint",
     credentials: "include",
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-    },
+    body: options?.body,
+    errorMessage: (f) => `Request failed: ${f.status}`,
   });
-  if (!res.ok) {
-    throw new Error(`Request failed: ${res.status}`);
-  }
-  return (await res.json()) as T;
 }
 
 function fmtDate(value: string | null | undefined, locale: string) {
@@ -518,8 +515,8 @@ export function IntelligencePanel() {
       sources?: string[];
     }) =>
       apiFetch<IntelligenceSubscription>("/api/intelligence/subscriptions", {
-        method: "POST",
-        body: JSON.stringify({
+        method: "post",
+        body: {
           topic: payload.topic,
           display_name: payload.display_name ?? payload.topic,
           keywords: payload.keywords?.length
@@ -532,7 +529,7 @@ export function IntelligencePanel() {
           instructions: payload.instructions,
           sources: payload.sources,
           enabled: true,
-        }),
+        },
       }),
     onSuccess: () => {
       setGoal("");
@@ -551,8 +548,8 @@ export function IntelligencePanel() {
       apiFetch<{ draft: SubscriptionDraft }>(
         "/api/intelligence/subscriptions/draft",
         {
-          method: "POST",
-          body: JSON.stringify({ goal: nextGoal }),
+          method: "post",
+          body: { goal: nextGoal },
         },
       ),
     onSuccess: (data, nextGoal) =>
@@ -573,8 +570,8 @@ export function IntelligencePanel() {
       apiFetch<IntelligenceSubscription>(
         `/api/intelligence/subscriptions/${encodeURIComponent(id)}`,
         {
-          method: "PATCH",
-          body: JSON.stringify({ enabled }),
+          method: "patch",
+          body: { enabled },
         },
       ),
     onSuccess: () => {
@@ -587,7 +584,7 @@ export function IntelligencePanel() {
     mutationFn: (id: string) =>
       apiFetch<{ ok: boolean; id: string }>(
         `/api/intelligence/subscriptions/${encodeURIComponent(id)}`,
-        { method: "DELETE" },
+        { method: "delete" },
       ),
     onSuccess: () => {
       toast.success(t.intelligence.subscriptionDeleted);
@@ -604,8 +601,8 @@ export function IntelligencePanel() {
         subscription: IntelligenceSubscription;
         report: IntelligenceReport;
       }>(`/api/intelligence/subscriptions/${encodeURIComponent(id)}/run`, {
-        method: "POST",
-        body: JSON.stringify({}),
+        method: "post",
+        body: {},
       }),
     onSuccess: (data) => {
       toast.success(
@@ -623,8 +620,8 @@ export function IntelligencePanel() {
       apiFetch<{ ok: boolean; reports_count: number }>(
         "/api/intelligence/run",
         {
-          method: "POST",
-          body: JSON.stringify({}),
+          method: "post",
+          body: {},
         },
       ),
     onSuccess: (data) => {

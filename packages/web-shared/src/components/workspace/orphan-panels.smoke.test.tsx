@@ -111,7 +111,6 @@ vi.mock("./messages/markdown-content", () => ({
   }) => <div className={className}>{content}</div>,
 }));
 
-import EvolutionDashboard from "./evolution-dashboard";
 import { IntelligencePanel } from "./intelligence-panel";
 import { KnowledgeGraphPanel } from "./knowledge-graph-panel";
 
@@ -138,34 +137,6 @@ const JSON_RESPONSES: Record<string, unknown> = {
   "/api/arena/leaderboard": { entries: [] },
   "/api/arena/battles": { battle_id: "b-stub", prompt: "", responses: [] },
   "/api/arena/vote": { winner_model: "", loser_model: "", elo_change: 0 },
-  // Evolution dashboard hits these in parallel on mount. Stub every
-  // endpoint with a minimal empty-but-structured payload so the
-  // panel's fallback rendering paths all get exercised.
-  "/api/evolution/overview": {
-    skills: {
-      total: 0,
-      auto_extracted: 0,
-      manual: 0,
-      avg_success_rate: 0,
-    },
-    memory: {
-      total_facts: 0,
-      categories: {},
-    },
-    knowledge_graph: {
-      entities: 0,
-      relationships: 0,
-      communities: 0,
-    },
-    learning_events: 0,
-    improvement_score: 0,
-    proactive_learning: 0,
-  },
-  "/api/evolution/skills/history": [],
-  "/api/evolution/skills/performance": [],
-  "/api/evolution/memory/growth": [],
-  "/api/evolution/learning-curve": [],
-  "/api/evolution/recommendations": [],
   // WikiPanel · pristine workspace (no wiki generated, no legacy
   // docs present at workDir). 8 parallel fs-read calls for legacy
   // candidates (CLAUDE.md / README.md / ...) resolve to empty
@@ -358,26 +329,6 @@ describe("IntelligencePanel", () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByText("预览内开关比顶栏按钮更轻量")).toBeInTheDocument();
-    expect(consoleErrorSpy).not.toHaveBeenCalled();
-  });
-});
-
-describe("EvolutionDashboard", () => {
-  it("mounts + fetches in parallel without hook-order or render errors", async () => {
-    render(withProviders(<EvolutionDashboard />));
-    // Six parallel fetches on mount via Promise.allSettled · by the
-    // time that resolves, the loading branch has flipped off and the
-    // main render path has run. Wait for the loading spinner to
-    // disappear (overview is still null so OverviewCards won't render
-    // content, but the outer shell does).
-    await waitFor(() => {
-      // Dashboard title renders in the main non-loading branch ·
-      // its presence confirms we got past the loading early return.
-      // Use Proxy-stubbed t so the actual text is "title".
-      expect(
-        screen.queryByText("title") ?? screen.queryByText(/loading/i),
-      ).toBeTruthy();
-    });
     expect(consoleErrorSpy).not.toHaveBeenCalled();
   });
 });

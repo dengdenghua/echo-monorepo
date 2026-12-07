@@ -160,6 +160,8 @@ def _participant_can_speak(
     when denied. This is the room's single speech chokepoint."""
     if getattr(participant, "muted", False):
         return False, "you have been muted by an admin"
+    if str(getattr(participant, "role", "") or "").strip().lower() == "viewer":
+        return False, "viewers cannot send messages"
     policy = _normalize_speaker_policy(getattr(team, "speaker_policy", "free"))
     if policy == "free":
         return True, None

@@ -181,3 +181,72 @@ export async function downloadPhoneFile(
   signal.throwIfAborted();
   return new Blob([bytes], { type: "application/octet-stream" });
 }
+
+function findSequence(
+  buf: Uint8Array,
+  first: number,
+  second: number,
+  from = 0,
+): number {
+  for (let i = from; i < buf.length - 1; i++) {
+    if (buf[i] === first && buf[i + 1] === second) return i;
+  }
+  return -1;
+}
+
+/**
+ * Connect to `/devices/:id/mirror/stream` MJPEG live stream and emit JPEG object URLs
+ * as each frame arrives (high-FPS continuous push without per-frame HTTP round-trip).
+ */
+export async function streamPhoneFrames(
+  id: string,
+  opts: { fps?: number; quality?: number; maxWidth?: number },
+  signal: AbortSignal,
+  onFrame: (blobUrl: string) => void,
+): Promise<void> {
+  const params = new URLSearchParams();
+  if (opts.fps) params.set("fps", String(opts.fps));
+  if (opts.quality) params.set("quality", String(opts.quality));
+  if (opts.maxWidth) params.set("max_width", String(opts.maxWidth));
+  const response = await fetch(
+    `/api/appliance/device-link/devices/${encodeURIComponent(id)}/mirror/stream?${params.toString()}`,
+    { headers: authHeader(), signal },
+  );
+  if (!response.ok || !response.body) {
+    throw new Error(`视频流连接失败 (${response.status})`);
+  }
+  const reader = response.body.getReader();
+  let buffer = new Uint8Array(0);
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value?.length) continue;
+      const merged = new Uint8Array(buffer.length + value.length);
+      merged.set(buffer);
+      merged.set(value, buffer.length);
+      buffer = merged;
+
+      while (true) {
+        const soi = findSequence(buffer, 0xff, 0xd8);
+        if (soi < 0) {
+          if (buffer.length > 512_000) buffer = buffer.slice(-1024);
+          break;
+        }
+        const eoi = findSequence(buffer, 0xff, 0xd9, soi + 2);
+        if (eoi < 0) {
+          if (soi > 0) buffer = buffer.slice(soi);
+          break;
+        }
+        const frameBytes = buffer.slice(soi, eoi + 2);
+        buffer = buffer.slice(eoi + 2);
+        const url = URL.createObjectURL(
+          new Blob([frameBytes], { type: "image/jpeg" }),
+        );
+        onFrame(url);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}

@@ -5,11 +5,39 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
+
+
+def _open_rb_with_retry(path: Path) -> BinaryIO | None:
+    for attempt in range(8):
+        try:
+            return path.open("rb")
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if attempt >= 7:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+        except OSError:
+            return None
+    return None
+
+
+def _read_chunk_with_retry(handle: BinaryIO, position: int, read_size: int) -> bytes:
+    for attempt in range(8):
+        try:
+            handle.seek(position)
+            return handle.read(read_size)
+        except PermissionError:
+            if attempt >= 7:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+    raise PermissionError("exhausted retries reading JSONL chunk")
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,9 +65,8 @@ def iter_jsonl_records_reverse(
 
     if block_size < 1:
         raise ValueError("block_size must be positive")
-    try:
-        handle = path.open("rb")
-    except OSError:
+    handle = _open_rb_with_retry(path)
+    if handle is None:
         return
     with handle:
         try:
@@ -52,8 +79,9 @@ def iter_jsonl_records_reverse(
             read_size = min(block_size, position)
             position -= read_size
             try:
-                handle.seek(position)
-                chunk = handle.read(read_size)
+                chunk = _read_chunk_with_retry(handle, position, read_size)
+            except PermissionError:
+                raise
             except OSError:
                 return
             parts = (chunk + suffix).split(b"\n")

@@ -34,7 +34,7 @@ export function TurnLocatorRail({
   return (
     <nav
       aria-label={t.message.turnLocator}
-      className="group/turn-rail absolute top-1/2 left-0 z-20 hidden -translate-y-1/2 md:block"
+      className="group/turn-rail absolute top-1/2 left-0 z-20 hidden -translate-y-1/2 opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 md:block"
     >
       <div className="relative flex max-h-[82vh] flex-col items-center gap-1 overflow-hidden px-1 py-1.5">
         <TurnLocatorLimitButton

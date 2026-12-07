@@ -39,12 +39,15 @@ export function GoogleMailboxConnect({
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     let completed = false;
+    let transientErrors = 0;
+    const startedAt = Date.now();
     const poll = async () => {
       try {
         const result = await api<{ status: string; error: string }>(
           `/google/flows/${flow.flow_id}`,
         );
         if (!active) return;
+        transientErrors = 0;
         if (result.status === "connected") {
           completed = true;
           setFlow(null);
@@ -57,12 +60,21 @@ export function GoogleMailboxConnect({
           setError(result.error || "授权已取消或过期，请重新连接。");
           return;
         }
+        if (Date.now() - startedAt >= 5 * 60_000) {
+          setFlow(null);
+          setError("授权超时，请重新连接。");
+          return;
+        }
         timer = setTimeout(() => void poll(), 1500);
       } catch (err) {
-        if (active) {
-          setError(message(err));
-          setFlow(null);
+        if (!active) return;
+        transientErrors += 1;
+        if (transientErrors < 3 && Date.now() - startedAt < 5 * 60_000) {
+          timer = setTimeout(() => void poll(), 2000);
+          return;
         }
+        setError(message(err));
+        setFlow(null);
       }
     };
     timer = setTimeout(() => void poll(), 1500);
@@ -77,8 +89,14 @@ export function GoogleMailboxConnect({
   }, [flow]);
 
   const openGoogle = async (url: string) => {
-    if (window.echo?.app?.openExternal) await window.echo.app.openExternal(url);
-    else window.open(url, "_blank", "noopener,noreferrer");
+    if (window.echo?.app?.openExternal) {
+      await window.echo.app.openExternal(url);
+      return;
+    }
+    const popup = window.open(url, "_blank", "noopener,noreferrer");
+    if (!popup) {
+      setError("浏览器拦截了授权弹窗，请允许弹窗或点击“重新打开授权页面”。");
+    }
   };
   const connect = async () => {
     setBusy(true);

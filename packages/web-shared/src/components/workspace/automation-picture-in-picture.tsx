@@ -20,6 +20,7 @@ import {
   type AutomationTarget,
 } from "@/core/computer/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { automationSettingsCopy } from "@/core/i18n/locales/automation-settings";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
 import { cn } from "@/lib/utils";
 import { AutomationTargetIcon } from "@/components/ui/automation-target-icon";
@@ -426,13 +427,9 @@ export function AutomationPictureInPicture({
           aria-label={
             target.kind === "browser_tab"
               ? t.common.openInNewWindow
-              : locale === "zh-CN"
-                ? placement.width > 500
-                  ? "缩小画面"
-                  : "放大画面"
-                : placement.width > 500
-                  ? "Shrink preview"
-                  : "Expand preview"
+              : placement.width > 500
+                ? automationSettingsCopy(locale).pip.shrinkPreview
+                : automationSettingsCopy(locale).pip.expandPreview
           }
         >
           <ExternalLinkIcon className="size-3.5" />

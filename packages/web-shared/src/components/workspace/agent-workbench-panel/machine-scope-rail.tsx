@@ -2,6 +2,8 @@ import { memo } from "react";
 
 import { BotIcon } from "lucide-react";
 
+import { isPictographic } from "@/components/brand/persona-glyph";
+import { SubagentRoleGlyph } from "@/components/brand/subagent-icon";
 import { useI18n } from "@/core/i18n/hooks";
 import { WorkstationSeat } from "../workstation-seat";
 import type { AgentTile } from "../agent-workbench-utils";
@@ -39,7 +41,11 @@ function MachineScopeRailImpl({
     leaderSeat && hasCollaborators
       ? `${leaderSeat.name} · ${t.agentWorkbenchPanel.leaderSeat}`
       : leaderSeat?.name;
-  const mainDockShowsPresence = Boolean(leaderSeat && hasCollaborators);
+  const mainDockShowsPresence = Boolean(
+    leaderSeat &&
+      hasCollaborators &&
+      (mainRunState === "done" || mainRunState === "pending"),
+  );
   return (
     <div
       className="flex min-w-0 shrink-0 items-center gap-2 border-t border-border-subtle bg-background/80 px-3 py-1.5"
@@ -81,15 +87,21 @@ function MachineScopeRailImpl({
         />
         {agents.map((agent) => {
           const label = agent.codename ?? agent.name ?? agent.label;
+          const hint =
+            [agent.role, agent.profileId, agent.id, label]
+              .filter(Boolean)
+              .join(" ") || "virtual";
           return (
             <WorkstationSeat
               key={agent.id}
               name={repairMojibakeText(label)}
-              avatar={agent.avatar}
+              avatar={isPictographic(agent.avatar) ? null : agent.avatar}
+              avatarUrl={agent.avatarUrl ?? null}
               avatarNode={
-                <BotIcon
-                  className="size-3.5 text-muted-foreground"
-                  aria-hidden="true"
+                <SubagentRoleGlyph
+                  hint={hint}
+                  size="sm"
+                  className="size-full border-0"
                 />
               }
               selected={selectedAgentId === agent.id}
@@ -113,7 +125,7 @@ function MachineScopeRailImpl({
               avatarUrl={seat.avatarUrl ?? null}
               showBotBadge
               fallbackInitial={seat.name.charAt(0)}
-              dotClassName="bg-success"
+              dotClassName="bg-muted-foreground/45"
               dotLabel={t.agentWorkbenchPanel.dockStatusPresent}
               title={`${seat.name} · ${roleLabel} · ${t.agentWorkbenchPanel.dockStatusPresent}`}
               ariaLabel={`${seat.name} · ${roleLabel} · ${t.agentWorkbenchPanel.dockStatusPresent}`}

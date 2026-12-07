@@ -43,6 +43,7 @@ PRIORITY_SKILLS: frozenset[str] = frozenset(
         "execute_skill",
         "call_agent",
         "call_agent_parallel",
+        "swarm",
         "bb_keys",
         "bb_read",
         "bb_write",

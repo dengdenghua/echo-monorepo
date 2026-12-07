@@ -89,7 +89,17 @@ class KuzuKnowledgeGraph(KnowledgeGraph):
 
     def _replace(self, old_id: UUID, new_triple: Triple) -> None:
         super()._replace(old_id, new_triple)
+        self._delete_kuzu_triple(old_id)
         self._upsert_kuzu(new_triple)
+
+    def _delete_kuzu_triple(self, triple_id: UUID | str) -> None:
+        try:
+            self._conn.execute(
+                "MATCH ()-[r:TripleRel {triple_id: $tid}]->() DELETE r",
+                {"tid": str(triple_id)},
+            )
+        except Exception as exc:
+            _LOG.warning("kuzu delete failed for %s: %s", triple_id, exc)
 
     def _load_from_kuzu(self) -> None:
         try:
@@ -110,6 +120,10 @@ class KuzuKnowledgeGraph(KnowledgeGraph):
 
     def _upsert_kuzu(self, t: Triple) -> None:
         try:
+            self._conn.execute(
+                "MATCH ()-[r:TripleRel {triple_id: $tid}]->() DELETE r",
+                {"tid": str(t.triple_id)},
+            )
             self._conn.execute(
                 "MERGE (s:Entity {name: $subj})",
                 {"subj": t.subject},

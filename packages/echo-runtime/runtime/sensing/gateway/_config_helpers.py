@@ -36,20 +36,32 @@ def _entry_upstreams(entry: dict[str, Any], model_id: str) -> list[str]:
     return custom_model_upstreams(entry, model_id)
 
 
+def _is_multi_model_entry(entry: dict[str, Any]) -> bool:
+    if entry.get("managed_by_plugin"):
+        return True
+    raw_models = entry.get("models")
+    if isinstance(raw_models, list):
+        variants = [str(m).strip() for m in raw_models if str(m or "").strip()]
+        return len(variants) > 1
+    return False
+
+
 def _entry_context_window(entry: dict[str, Any], upstreams: list[str]) -> int | None:
     """Return the provider input window, distinct from output max_tokens."""
     raw = entry.get("context_window")
     try:
-        explicit = int(raw) if raw is not None else 0
+        parsed = int(raw) if raw is not None else 0
     except (TypeError, ValueError):
-        explicit = 0
-    if 8_192 <= explicit <= 2_000_000:
+        parsed = 0
+    explicit = parsed if 8_192 <= parsed <= 2_000_000 else None
+
+    # Single-model operator declarations always win over capability lookups.
+    # Multi-model relays (e.g. opencode-zen, opencode-go, deepseek) carry a
+    # shared provider-level fallback `context_window` alongside heterogeneous
+    # 64K/200K/400K/1M variants, so per-variant capabilities must take priority.
+    if explicit is not None and not _is_multi_model_entry(entry):
         return explicit
-    # No usable declaration: ask the bundled models.dev snapshot before
-    # falling back to a flat guess. Context budgeting already resolves
-    # the real window this way (custom_model_flags.model_context_window),
-    # and a guess here made the UI report 256k for a model the router was
-    # correctly treating as 1M.
+
     from runtime.platform.models.model_capabilities import known_model_context_window
 
     for candidate in (*upstreams, entry.get("id"), entry.get("name")):
@@ -58,7 +70,16 @@ def _entry_context_window(entry: dict[str, Any], upstreams: list[str]) -> int | 
         known = known_model_context_window(candidate)
         if known is not None and 8_192 <= known <= 2_000_000:
             return known
-    return None
+
+    from runtime.memory.threads.compaction import heuristic_model_context_window
+
+    for candidate in upstreams:
+        if isinstance(candidate, str) and candidate.strip():
+            inferred = heuristic_model_context_window(candidate)
+            if inferred is not None and 8_192 <= inferred <= 2_000_000:
+                return inferred
+
+    return explicit
 
 
 def _entry_1m_enabled(entry: dict[str, Any], upstreams: list[str]) -> bool:
@@ -111,6 +132,7 @@ def _entry_supported_efforts(entry: dict[str, Any], model: str) -> list[str] | N
     if efforts is not None:
         return list(efforts)
     from runtime.platform.models.official_capabilities import official_model_capabilities
+
     return official_model_capabilities(model).get("reasoning_efforts", [])
 
 

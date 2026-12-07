@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import tarfile
@@ -46,6 +47,8 @@ ALLOWED_HOSTS = frozenset(
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
+        "storage.googleapis.com",
+        "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
     }
 )
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -85,6 +88,7 @@ class InstallJob:
     total: int = 0
     source: str | None = None
     error: str | None = None
+    error_detail: str | None = None
     finished_at: float | None = None
 
     @property
@@ -275,6 +279,82 @@ def _remove_quietly(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+_STAGING_MAX_AGE_S = 1800.0
+_CREDENTIAL_URL_RE = re.compile(r"(https?://)([^:@/\s]+):([^@/\s]+)@")
+_SECRET_KV_RE = re.compile(
+    r"(?i)\b(authorization|token|api[-_]?key|secret|password)\b(\s*[:=]\s*)([^\s,;]+)"
+)
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
+
+
+def _cleanup_stale_staging(root: Path, *, max_age_s: float = _STAGING_MAX_AGE_S) -> int:
+    """Remove leftover engine `.staging` directories older than ``max_age_s``."""
+    staging_root = root / ".staging"
+    if not staging_root.is_dir():
+        return 0
+    cutoff = time.time() - max_age_s
+    removed = 0
+    for child in staging_root.iterdir():
+        try:
+            if child.stat().st_mtime < cutoff:
+                _remove_quietly(child)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _sanitize_install_detail(detail: str | None, *, max_len: int = 220) -> str | None:
+    """Normalize whitespace, strip credentials, and cap diagnostic length."""
+    if not detail:
+        return None
+    cleaned = " ".join(str(detail).split())
+    if not cleaned:
+        return None
+    cleaned = _CREDENTIAL_URL_RE.sub(r"\1***:***@", cleaned)
+    cleaned = _BEARER_RE.sub("Bearer ***", cleaned)
+    cleaned = _SECRET_KV_RE.sub(r"\1\2***", cleaned)
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 1].rstrip() + "…"
+    return cleaned
+
+
+_INSTALL_ERROR_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("network_timeout", ("timed out", "timeoutexpired", "timeout", "etimedout")),
+    ("proxy_error", ("proxyerror", "proxyconnect", "http_proxy", "https_proxy", "proxy")),
+    ("registry_etarget", ("etarget", "notarget", "no matching version", "e404")),
+    ("integrity_mismatch", ("eintegrity", "tar_bad_archive", "sha512", "checksum", "digest")),
+    (
+        "verify_failed",
+        ("smoke test", "verify_node_entrypoint", "verification failed"),
+    ),
+    ("permission_denied", ("eacces", "eperm", "permission denied", "access is denied")),
+    ("busy", ("ebusy", "resource temporarily unavailable", "being used by another process")),
+    ("disk_full", ("enospc", "no space left on device")),
+)
+
+
+def _classify_install_error(
+    exc: BaseException,
+    *,
+    default_code: str = "install_failed",
+) -> tuple[str, str | None]:
+    """Map an install exception to a structured UI error code and safe detail."""
+    raw = str(exc)
+    if isinstance(exc, EngineInstallError):
+        detail = None if raw == exc.code else _sanitize_install_detail(raw)
+        return exc.code, detail
+    haystack = f"{type(exc).__name__}: {raw}".lower()
+    if isinstance(exc, TimeoutError):
+        return "network_timeout", _sanitize_install_detail(raw)
+    if isinstance(exc, PermissionError):
+        return "permission_denied", _sanitize_install_detail(raw)
+    for code, markers in _INSTALL_ERROR_RULES:
+        if any(marker in haystack for marker in markers):
+            return code, _sanitize_install_detail(raw)
+    return default_code, _sanitize_install_detail(raw)
+
+
 def _swap_in(staged: Path, target: Path) -> None:
     """Replace ``target`` with ``staged`` by renames on the same volume."""
 
@@ -335,13 +415,15 @@ class EngineInstaller:
                 handle.write(b"0")
                 handle.flush()
                 versions._lock(handle, False)
+                from .acp_catalog import MANAGED_ACP_SPECS
                 from .baseline import capture
 
                 capture(root, job.engine)
                 spec = ENGINES[job.engine]
                 data = None
-                npm_engine = job.engine in {"codebuddy", "gemini"}
-                if update or npm_engine:
+                npm_engine = job.engine in {"codebuddy", "dsh"} or job.engine in MANAGED_ACP_SPECS
+                antigravity_engine = job.engine == "antigravity"
+                if update or npm_engine or antigravity_engine:
                     from .updates import update_cache
 
                     data = latest(job.engine)
@@ -349,7 +431,7 @@ class EngineInstaller:
                         update_cache().record_latest(root, job.engine, data["version"])
                     spec = (
                         replace(spec, version=data["version"])
-                        if npm_engine
+                        if (npm_engine or antigravity_engine)
                         else native_spec(job.engine, data)
                     )
                 job.version = spec.version
@@ -359,30 +441,86 @@ class EngineInstaller:
                     return
                 if npm_engine:
                     self._run_npm_engine(job, data)
+                elif antigravity_engine:
+                    self._run_antigravity_engine(job, data)
                 else:
                     artifact = spec.artifact()
                     if artifact is None:
                         raise EngineInstallError("unsupported_platform")
                     job.total = artifact.size
                     self._run(job, spec, artifact, verify=True)
-        except Exception:
+        except EngineInstallError as exc:
+            _logger.warning("engine %s install failed: %s", job.engine, exc)
+            job.state = "failed"
+            job.error, job.error_detail = _classify_install_error(exc, default_code="update_failed")
+        except Exception as exc:  # noqa: BLE001 — background update must always record failure state
             _logger.exception("engine release preparation failed: %s", job.engine)
-            job.state, job.error = "failed", "update_failed"
+            job.state = "failed"
+            job.error, job.error_detail = _classify_install_error(exc, default_code="update_failed")
         finally:
             job.finished_at = time.time()
 
-    def _run_npm_engine(self, job, data):
-        from .releases import install_codebuddy, install_gemini
+    def _run_antigravity_engine(self, job, data):
+        from .releases import install_antigravity
 
         root = self._root()
+        _cleanup_stale_staging(root)
+        staging = root / ".staging" / (job.engine + "-" + uuid.uuid4().hex)
+        staging.mkdir(parents=True)
+        try:
+            if shutil.disk_usage(staging).free < 512 * 1024**2:
+                raise EngineInstallError("disk_full")
+            job.state, job.source = "downloading", "upstream"
+
+            def progress(received: int) -> None:
+                job.received = received
+
+            entry, files = install_antigravity(
+                staging,
+                data,
+                self._fetch,
+                on_progress=progress,
+            )
+            job.state = "installing"
+            (staging / MANIFEST_NAME).write_text(
+                json.dumps(
+                    {
+                        "schema": MANIFEST_SCHEMA,
+                        "engine": job.engine,
+                        "version": data["version"],
+                        "platform": platform_key(),
+                        "source": "upstream",
+                        "integrity": data["integrity"],
+                        "entrypoint": entry,
+                        "files": files,
+                        "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    },
+                    separators=(",", ":"),
+                ),
+                "utf-8",
+            )
+            versions.publish(root, job.engine, staging)
+            job.state = "done"
+        finally:
+            _remove_quietly(staging)
+
+    def _run_npm_engine(self, job, data):
+        from .releases import install_codebuddy, install_dsh, install_managed_acp
+
+        root = self._root()
+        _cleanup_stale_staging(root)
         staging = root / ".staging" / (job.engine + "-" + uuid.uuid4().hex)
         staging.mkdir(parents=True)
         try:
             if shutil.disk_usage(staging).free < 700 * 1024**2:
                 raise EngineInstallError("disk_full")
             job.state, job.source = "installing", "upstream"
-            installer = install_gemini if job.engine == "gemini" else install_codebuddy
-            entry, files = installer(staging, data)
+            if job.engine == "dsh":
+                entry, files = install_dsh(staging, data)
+            elif job.engine == "codebuddy":
+                entry, files = install_codebuddy(staging, data)
+            else:
+                entry, files = install_managed_acp(job.engine, staging, data)
             (staging / MANIFEST_NAME).write_text(
                 json.dumps(
                     {
@@ -395,7 +533,8 @@ class EngineInstaller:
                         "entrypoint": entry,
                         "files": files,
                         "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    }
+                    },
+                    separators=(",", ":"),
                 ),
                 "utf-8",
             )
@@ -432,6 +571,7 @@ class EngineInstaller:
         self, job: InstallJob, spec: EngineSpec, artifact: EngineArtifact, *, verify: bool = False
     ) -> None:
         root = self._root()
+        _cleanup_stale_staging(root)
         staging = root / ".staging" / f"{spec.id}-{uuid.uuid4().hex[:8]}"
         try:
             staging.mkdir(parents=True)
@@ -464,14 +604,22 @@ class EngineInstaller:
                 from .releases import verify as verify_engine
 
                 verify_engine([str(content / artifact.entrypoint)], spec.version)
+                if spec.id == "codex":
+                    from runtime.execution.codex_backend.feature_support import (
+                        verify_codex_sidecar_compatibility,
+                    )
+
+                    verify_codex_sidecar_compatibility(str(content / artifact.entrypoint))
             versions.publish(root, spec.id, content)
             job.state = "done"
         except EngineInstallError as exc:
             _logger.warning("engine %s install failed: %s", spec.id, exc)
-            job.state, job.error = "failed", exc.code
-        except Exception:  # noqa: BLE001 — a background install must always end in a state
+            job.state = "failed"
+            job.error, job.error_detail = _classify_install_error(exc, default_code="install_failed")
+        except Exception as exc:  # noqa: BLE001 — a background install must always end in a state
             _logger.exception("engine %s install failed", spec.id)
-            job.state, job.error = "failed", "install_failed"
+            job.state = "failed"
+            job.error, job.error_detail = _classify_install_error(exc, default_code="install_failed")
         finally:
             job.finished_at = time.time()
             _remove_quietly(staging)

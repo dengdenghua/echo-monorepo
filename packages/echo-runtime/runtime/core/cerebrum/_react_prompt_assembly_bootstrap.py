@@ -203,6 +203,14 @@ def _resolve_turn_bootstrap(
     )
 
 
+def _auto_orch_enabled(intent: Any, tools_active: bool, planning_mode: bool) -> bool:
+    return (
+        tools_active
+        and not planning_mode
+        and not (intent.user_context or {}).get("disable_auto_orchestration")
+    )
+
+
 def _emit_turn_start_events(
     *,
     react_task_id: Any,
@@ -251,7 +259,7 @@ def _emit_turn_start_events(
     # user message so the next LLM turn synthesizes the final answer
     # against real evidence rather than re-planning the delegation.
     _auto_delegated = False
-    if tools_active and not planning_mode:
+    if _auto_orch_enabled(intent, tools_active, planning_mode):
         try:
             from runtime.core.cerebrum.agent_auto_delegate import (
                 plan_auto_delegation,
@@ -354,7 +362,7 @@ def _emit_turn_start_events(
     # loop then synthesises the Final Answer against real per-subtask
     # evidence instead of re-reasoning about decomposition. Skipped when
     # a single-agent auto-delegation already short-circuited the turn.
-    if tools_active and not planning_mode and not _auto_delegated:
+    if not _auto_delegated and _auto_orch_enabled(intent, tools_active, planning_mode):
         try:
             from runtime.core.cerebrum.agent_auto_parallel import (
                 build_thread_memory_summary,

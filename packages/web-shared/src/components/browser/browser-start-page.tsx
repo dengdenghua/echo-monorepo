@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -7,6 +8,8 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Check,
+  ChevronDown,
   CloudSun,
   Compass,
   Globe,
@@ -28,6 +31,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SurfaceBackgroundPicker } from "@/components/workspace/appearance/surface-background-picker";
+import { ThemePalettePicker } from "@/components/workspace/appearance/theme-palette-picker";
+import { WallpaperGallery } from "@/components/workspace/appearance/wallpaper-gallery";
+import {
+  resolveWallpaperOption,
+  type WallpaperOption,
+} from "@/core/appearance/wallpapers";
+import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
+import { useI18n } from "@/core/i18n/hooks";
+import { useAppearance } from "@/hooks/use-appearance";
 import { useAuth } from "@/providers/AuthProvider";
 import { useDesktopShell } from "@/components/workspace/desktop-shell-context";
 import { cn } from "@/lib/utils";
@@ -36,40 +49,28 @@ import { resolveBrowserInput } from "./task-browser-start";
 import { describeWeather, useWeather } from "./weather";
 import "./browser-start-page.css";
 
-const CUSTOM_WALLPAPER_KEY = "echo.browser.start.custom-wallpaper.v1";
-const WALLPAPER_KEY_V2 = "echo.browser.start.wallpaper.v2";
-const WALLPAPER_KEY_LEGACY = "echo.browser.start.wallpaper.v1";
-
-export interface WallpaperOption {
-  id: string;
-  name: string;
-  url?: string;
-  isCosmos?: boolean;
-}
-
-const WALLPAPERS: readonly WallpaperOption[] = [
-  {
-    id: "echo-cosmos",
-    name: "回响星域 (官方)",
-    isCosmos: true,
-  },
-  {
-    id: "ocean",
-    name: "星海",
-    url: "/images/browser-wallpapers/milky-way-ocean.png",
-  },
-  {
-    id: "forest",
-    name: "森林",
-    url: "/images/browser-wallpapers/forest-calm.png",
-  },
-  { id: "sky", name: "晴空", url: "/images/browser-wallpapers/sky-studio.png" },
-] as const;
+export type { WallpaperOption };
 
 export interface StartSite {
   url: string;
   title: string;
   favicon?: string;
+}
+
+const SEARCH_MODE_KEY = "echo.browser.start.search-mode.v1";
+
+function readSearchTargetMode(): "ai" | "search" {
+  if (typeof window === "undefined") return "ai";
+  try {
+    return localStorage.getItem(SEARCH_MODE_KEY) === "search" ? "search" : "ai";
+  } catch {
+    return "ai";
+  }
+}
+
+function formatEngineTabLabel(name: string): string {
+  if (name === "Baidu") return "百度";
+  return name;
 }
 
 /** The most visited web sites in browsing history, one tile per host. */
@@ -123,6 +124,18 @@ type StartOption = {
   run: () => void;
 };
 
+type StartSearchMode = "ai" | "search";
+
+const START_SEARCH_MODE_KEY = "echo.browser.start.search-mode.v1";
+
+/** Search engine descriptor accepted by the start page switcher. */
+export interface StartEngineOption {
+  name: string;
+  icon?: string;
+  logoUrl?: string;
+  accent?: string;
+}
+
 interface StartApp {
   name: string;
   url: string;
@@ -137,20 +150,174 @@ interface Props {
   onQueryChange: (query: string) => void;
   onSearch: () => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
-  engines: { name: string }[];
+  engines: StartEngineOption[];
   selectedEngine: number;
   onEngineChange: (index: number) => void;
   apps: StartApp[];
   onOpen: (url: string) => void;
   onManageDesktop: () => void;
   /**
-   * Ask the browser AI. When given, the box becomes "问 AI，或搜索、输入网址":
-   * Enter asks AI unless the text is an address, and search stays one
-   * arrow-key away.
+   * Ask the browser AI. When given, the box offers "问 AI" alongside direct
+   * web search engines in the left switcher.
    */
   onAsk?: (text: string) => void;
   /** Most visited sites, shown under the box on an empty start page. */
   topSites?: StartSite[];
+}
+
+function StartEngineGlyph({ engine }: { engine: StartEngineOption }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImg = Boolean(engine.logoUrl) && failedUrl !== engine.logoUrl;
+
+  return (
+    <span className="browser-start-engine-glyph" aria-hidden="true">
+      {showImg ? (
+        <img
+          src={engine.logoUrl}
+          alt=""
+          onError={() => setFailedUrl(engine.logoUrl ?? null)}
+        />
+      ) : (
+        <span>{engine.icon ?? engine.name.charAt(0).toUpperCase()}</span>
+      )}
+    </span>
+  );
+}
+
+/** Inline selector for switching between AI chat and configured web search engines. */
+function StartEnginePicker({
+  hasAi,
+  activeMode,
+  engines,
+  selectedEngine,
+  open,
+  onOpenChange,
+  onSelectAi,
+  onSelectEngine,
+}: {
+  hasAi: boolean;
+  activeMode: StartSearchMode;
+  engines: StartEngineOption[];
+  selectedEngine: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSelectAi: () => void;
+  onSelectEngine: (index: number) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const currentEngine = engines[selectedEngine] ?? engines[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        containerRef.current &&
+        event.target instanceof Node &&
+        !containerRef.current.contains(event.target)
+      ) {
+        onOpenChange(false);
+      }
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") onOpenChange(false);
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, onOpenChange]);
+
+  return (
+    <div ref={containerRef} className="browser-start-engine">
+      <button
+        type="button"
+        className="browser-start-engine-trigger"
+        aria-label="切换搜索方式"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={
+          activeMode === "ai"
+            ? "切换搜索引擎（当前：问 AI）"
+            : `切换搜索引擎（当前：${currentEngine?.name ?? "搜索引擎"}）`
+        }
+        onClick={() => onOpenChange(!open)}
+      >
+        {activeMode === "ai" || !currentEngine ? (
+          <>
+            <Sparkles size={15} strokeWidth={1.8} aria-hidden="true" />
+            <span>AI</span>
+          </>
+        ) : (
+          <>
+            <StartEngineGlyph engine={currentEngine} />
+            <span className="truncate">{currentEngine.name}</span>
+          </>
+        )}
+        <ChevronDown
+          size={13}
+          strokeWidth={2}
+          className="browser-start-engine-caret"
+          data-open={open ? "true" : undefined}
+          aria-hidden="true"
+        />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          aria-label="选择搜索方式"
+          className="browser-start-engine-menu"
+        >
+          {hasAi ? (
+            <>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={activeMode === "ai"}
+                className="browser-start-engine-item"
+                data-selected={activeMode === "ai" ? "true" : undefined}
+                onClick={onSelectAi}
+              >
+                <Sparkles size={15} strokeWidth={1.8} aria-hidden="true" />
+                <span className="browser-start-engine-item-label">问 AI</span>
+                <span className="browser-start-engine-item-hint">对话</span>
+                {activeMode === "ai" ? (
+                  <Check size={14} strokeWidth={2} aria-hidden="true" />
+                ) : null}
+              </button>
+              {engines.length > 0 ? (
+                <div className="browser-start-engine-sep" role="separator" />
+              ) : null}
+            </>
+          ) : null}
+          {engines.map((engine, index) => {
+            const selected =
+              activeMode === "search" && index === selectedEngine;
+            return (
+              <button
+                key={engine.name}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                className="browser-start-engine-item"
+                data-selected={selected ? "true" : undefined}
+                onClick={() => onSelectEngine(index)}
+              >
+                <StartEngineGlyph engine={engine} />
+                <span className="browser-start-engine-item-label">
+                  {engine.name}
+                </span>
+                {selected ? (
+                  <Check size={14} strokeWidth={2} aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function BrowserStartPage({
@@ -170,6 +337,8 @@ export function BrowserStartPage({
   topSites = [],
 }: Props) {
   const { user, isAuthenticated } = useAuth();
+  const { locale } = useI18n();
+  const appearanceCopy = getAppearanceThemeCopy(locale);
   const framed = useDesktopShell();
   const navigate = useNavigate();
   const [panel, setPanel] = useState<
@@ -177,6 +346,16 @@ export function BrowserStartPage({
   >(null);
   const [appQuery, setAppQuery] = useState("");
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
+  const [searchMode, setSearchMode] = useState<StartSearchMode>(() => {
+    try {
+      return localStorage.getItem(START_SEARCH_MODE_KEY) === "search"
+        ? "search"
+        : "ai";
+    } catch {
+      return "ai";
+    }
+  });
   const {
     city,
     setCity,
@@ -189,99 +368,108 @@ export function BrowserStartPage({
     ? describeWeather(weather.code, true, weather.isDay)
     : null;
   const [activeOption, setActiveOption] = useState(0);
-  const [wallpaper, setWallpaper] = useState(() => {
-    try {
-      const v2 = localStorage.getItem(WALLPAPER_KEY_V2);
-      if (v2) return v2;
-      const custom = localStorage.getItem(CUSTOM_WALLPAPER_KEY);
-      const v1 = localStorage.getItem(WALLPAPER_KEY_LEGACY);
-      if (v1 === "custom" && custom) return "custom";
-      return "echo-cosmos";
-    } catch {
-      return "echo-cosmos";
-    }
-  });
-  const uploadRef = useRef<HTMLInputElement>(null);
-  const [uploadError, setUploadError] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [customWallpaper, setCustomWallpaper] = useState(() => {
-    try {
-      return localStorage.getItem(CUSTOM_WALLPAPER_KEY) || "";
-    } catch {
-      return "";
-    }
-  });
-  const uploadWallpaper = (file?: File) => {
-    if (!file) return;
-    setUploadError("");
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      setUploadError("请选择 JPG、PNG 或 WebP 图片。");
+  const {
+    palette,
+    surfaceBackground,
+    backdropSoftness,
+    wallpaperId,
+    customWallpaper,
+    setPalette,
+    setSurfaceBackground,
+    setBackdropSoftness,
+    setWallpaperId,
+    saveCustomWallpaper,
+    clearCustomWallpaper,
+  } = useAppearance();
+  const image = resolveWallpaperOption(wallpaperId, customWallpaper);
+  const [desktopHostTheme, setDesktopHostTheme] = useState<string | undefined>(
+    () =>
+      typeof document !== "undefined"
+        ? document.documentElement.dataset.echoDesktopTheme
+        : undefined,
+  );
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setUploadError("图片不能超过 2 MB，请压缩后重试。");
-      return;
-    }
-    setUploading(true);
-    const reader = new FileReader();
-    reader.onerror = () => {
-      setUploading(false);
-      setUploadError("图片读取失败，请重试。");
-    };
-    reader.onload = () => {
-      const url = String(reader.result);
-      const img = new Image();
-      img.onerror = () => {
-        setUploading(false);
-        setUploadError("无法打开这张图片，请换一张。");
-      };
-      img.onload = () => {
-        try {
-          localStorage.setItem(CUSTOM_WALLPAPER_KEY, url);
-          localStorage.setItem(WALLPAPER_KEY_V2, "custom");
-          setCustomWallpaper(url);
-          setWallpaper("custom");
-        } catch {
-          setUploadError("本地存储空间不足，请选择更小的图片。");
-        }
-        setUploading(false);
-      };
-      img.src = url;
-    };
-    reader.readAsDataURL(file);
-  };
-  const wallpaperOptions: WallpaperOption[] = customWallpaper
-    ? [...WALLPAPERS, { id: "custom", name: "自定义", url: customWallpaper }]
-    : [...WALLPAPERS];
-  const image: WallpaperOption =
-    wallpaperOptions.find((item) => item.id === wallpaper) ?? WALLPAPERS[0]!;
+    const root = document.documentElement;
+    const sync = () => setDesktopHostTheme(root.dataset.echoDesktopTheme);
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["data-echo-desktop-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  const harmonizeLightDesktop =
+    desktopHostTheme === "theme-white" && image.kind === "cosmos";
+  const sectionEchoTheme = harmonizeLightDesktop
+    ? "snow"
+    : image.tone === "dark"
+      ? "graphite"
+      : image.tone === "light"
+        ? "snow"
+        : undefined;
   const visibleApps = apps.filter((app) =>
     `${app.name} ${app.description}`
       .toLowerCase()
       .includes(appQuery.trim().toLowerCase()),
   );
-  const chooseWallpaper = (id: string) => {
-    setWallpaper(id);
-    try {
-      localStorage.setItem(WALLPAPER_KEY_V2, id);
-    } catch {
-      /* Session preference still works. */
-    }
-  };
   const manageDesktop = () => {
     setPanel(null);
     onManageDesktop();
   };
-  const aiMode = Boolean(onAsk);
+  const hasAi = Boolean(onAsk);
+  const activeMode: StartSearchMode = hasAi ? searchMode : "search";
+  const chooseMode = (mode: StartSearchMode) => {
+    setSearchMode(mode);
+    try {
+      localStorage.setItem(START_SEARCH_MODE_KEY, mode);
+    } catch {
+      /* storage unavailable: keep mode for this session */
+    }
+  };
+  const selectAiMode = () => {
+    chooseMode("ai");
+    setEngineMenuOpen(false);
+    setActiveOption(0);
+    searchInputRef.current?.focus();
+  };
+  const selectSearchEngine = (index: number) => {
+    onEngineChange(index);
+    chooseMode("search");
+    setEngineMenuOpen(false);
+    setActiveOption(0);
+    searchInputRef.current?.focus();
+  };
   const trimmed = query.trim();
   const engineName = engines[selectedEngine]?.name ?? "搜索引擎";
+  const engineLabel = formatEngineTabLabel(engineName);
   const directUrl = (() => {
     if (!trimmed) return "";
     const resolved = resolveBrowserInput(trimmed, "search:");
     return resolved.startsWith("search:") ? "" : resolved;
   })();
+  const askOption: StartOption = {
+    kind: "ask",
+    icon: Sparkles,
+    label: trimmed,
+    hint: "问 AI",
+    run: () => {
+      onAsk?.(trimmed);
+      onQueryChange("");
+    },
+  };
+  const searchOption: StartOption = {
+    kind: "search",
+    icon: Search,
+    label: trimmed,
+    hint: `用 ${engineName} 搜索`,
+    run: onSearch,
+  };
   const options: StartOption[] =
-    aiMode && trimmed
+    hasAi && trimmed
       ? [
           ...(directUrl
             ? [
@@ -294,23 +482,9 @@ export function BrowserStartPage({
                 },
               ]
             : []),
-          {
-            kind: "ask",
-            icon: Sparkles,
-            label: trimmed,
-            hint: "问 AI",
-            run: () => {
-              onAsk?.(trimmed);
-              onQueryChange("");
-            },
-          },
-          {
-            kind: "search",
-            icon: Search,
-            label: trimmed,
-            hint: `用 ${engineName} 搜索`,
-            run: onSearch,
-          },
+          ...(activeMode === "search"
+            ? [searchOption, askOption]
+            : [askOption, searchOption]),
         ]
       : [];
   const current = Math.min(activeOption, Math.max(options.length - 1, 0));
@@ -318,12 +492,12 @@ export function BrowserStartPage({
     if (options.length > 0) {
       setSuggestOpen(false);
       options[current]!.run();
-    } else if (!aiMode) {
+    } else if (!hasAi) {
       onSearch();
     }
   };
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!aiMode || options.length === 0) return;
+    if (!hasAi || options.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setSuggestOpen(true);
@@ -333,26 +507,38 @@ export function BrowserStartPage({
       setSuggestOpen(false);
     }
   };
-  const showPrompts = aiMode && !children && !trimmed;
+  const showPrompts = activeMode === "ai" && !children && !trimmed;
   const showSites = !children && !trimmed && topSites.length > 0;
   return (
     <section
       aria-label="浏览器主页"
       className="browser-start-page"
-      data-echo-theme="graphite"
+      data-echo-theme={sectionEchoTheme}
       style={{ display: active ? undefined : "none" }}
     >
-      {image.isCosmos ? (
+      {harmonizeLightDesktop || image.kind === "theme" ? (
+        <div
+          className="browser-start-wallpaper browser-backdrop-palette"
+          aria-hidden="true"
+        />
+      ) : image.kind === "cosmos" ? (
         <StaticEchoCosmos />
       ) : image.url ? (
-        <img
-          className="browser-start-wallpaper"
-          src={image.url}
-          alt=""
-          fetchPriority="high"
-          decoding="async"
-          draggable={false}
-        />
+        <>
+          <img
+            className="browser-start-wallpaper"
+            src={image.url}
+            alt=""
+            fetchPriority="high"
+            decoding="async"
+            draggable={false}
+          />
+          <div
+            className="browser-start-wallpaper-scrim"
+            data-tone={image.tone}
+            aria-hidden="true"
+          />
+        </>
       ) : (
         <StaticEchoCosmos />
       )}
@@ -440,24 +626,37 @@ export function BrowserStartPage({
             submit();
           }}
         >
-          {aiMode ? (
-            <Sparkles
-              className="browser-start-search-mark"
-              size={18}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+          {hasAi || engines.length > 0 ? (
+            <>
+              <StartEnginePicker
+                hasAi={hasAi}
+                activeMode={activeMode}
+                engines={engines}
+                selectedEngine={selectedEngine}
+                open={engineMenuOpen}
+                onOpenChange={(nextOpen) => {
+                  setEngineMenuOpen(nextOpen);
+                  if (nextOpen) setSuggestOpen(false);
+                }}
+                onSelectAi={selectAiMode}
+                onSelectEngine={selectSearchEngine}
+              />
+              <span
+                className="browser-start-engine-divider"
+                aria-hidden="true"
+              />
+            </>
           ) : null}
           <input
             ref={searchInputRef}
-            aria-label={aiMode ? "问 AI，或搜索、输入网址" : "搜索网页"}
-            role={aiMode ? "combobox" : undefined}
+            aria-label={hasAi ? "问 AI，或搜索、输入网址" : "搜索网页"}
+            role={hasAi ? "combobox" : undefined}
             aria-expanded={
-              aiMode ? suggestOpen && options.length > 0 : undefined
+              hasAi ? suggestOpen && options.length > 0 : undefined
             }
-            aria-controls={aiMode ? "browser-start-suggest" : undefined}
+            aria-controls={hasAi ? "browser-start-suggest" : undefined}
             aria-activedescendant={
-              aiMode && suggestOpen && options.length > 0
+              hasAi && suggestOpen && options.length > 0
                 ? `browser-start-option-${current}`
                 : undefined
             }
@@ -466,31 +665,41 @@ export function BrowserStartPage({
               onQueryChange(event.target.value);
               setActiveOption(0);
               setSuggestOpen(true);
+              setEngineMenuOpen(false);
             }}
             onKeyDown={onSearchKey}
-            onFocus={() => setSuggestOpen(true)}
+            onFocus={() => {
+              setSuggestOpen(true);
+              setEngineMenuOpen(false);
+            }}
             onBlur={() => setSuggestOpen(false)}
-            placeholder={aiMode ? "问 AI，或搜索、输入网址" : "搜索网页"}
+            placeholder={
+              hasAi
+                ? activeMode === "ai"
+                  ? "问 AI，或搜索、输入网址"
+                  : `使用 ${engineName} 搜索，或输入网址`
+                : "搜索网页"
+            }
             autoComplete="off"
             spellCheck={false}
-            enterKeyHint={aiMode ? "go" : "search"}
+            enterKeyHint={activeMode === "ai" ? "go" : "search"}
           />
           <button
             type="submit"
-            aria-label={aiMode ? "发送" : "搜索"}
+            className="browser-start-submit"
+            aria-label={activeMode === "ai" ? "发送" : "搜索"}
             title={
-              aiMode
-                ? (options[current]?.hint ?? "问 AI")
-                : `使用 ${engineName} 搜索`
+              options[current]?.hint ??
+              (activeMode === "ai" ? "问 AI" : `使用 ${engineName} 搜索`)
             }
           >
-            {aiMode && options[current]?.kind !== "search" ? (
+            {activeMode === "ai" && options[current]?.kind !== "search" ? (
               <Sparkles size={20} strokeWidth={1.8} />
             ) : (
-              <Search size={22} strokeWidth={1.8} />
+              <Search size={20} strokeWidth={1.8} />
             )}
           </button>
-          {aiMode && suggestOpen && options.length > 0 ? (
+          {hasAi && suggestOpen && options.length > 0 ? (
             <ul
               id="browser-start-suggest"
               role="listbox"
@@ -734,60 +943,38 @@ export function BrowserStartPage({
                 <p className="mb-3 text-xs font-medium text-muted-foreground">
                   主页背景
                 </p>
-                <div className="browser-start-wallpapers">
-                  {wallpaperOptions.map((item) => (
-                    <button
-                      type="button"
-                      key={item.id}
-                      aria-pressed={image.id === item.id}
-                      onClick={() => chooseWallpaper(item.id)}
-                    >
-                      {item.isCosmos ? (
-                        <span className="browser-start-wallpaper-preview-cosmos" />
-                      ) : item.url ? (
-                        <img src={item.url} alt="" />
-                      ) : (
-                        <span className="browser-start-wallpaper-preview-cosmos" />
-                      )}
-                      <span>{item.name}</span>
-                    </button>
-                  ))}
-                </div>
-                <input
-                  ref={uploadRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  aria-label="上传自定义壁纸"
-                  className="sr-only"
-                  disabled={uploading}
-                  onChange={(event) => {
-                    uploadWallpaper(event.target.files?.[0]);
-                    event.target.value = "";
-                  }}
+                <WallpaperGallery
+                  wallpaperId={wallpaperId}
+                  customWallpaper={customWallpaper}
+                  onSelectWallpaper={setWallpaperId}
+                  onSaveCustomWallpaper={saveCustomWallpaper}
+                  onClearCustomWallpaper={clearCustomWallpaper}
+                  compact
                 />
-                <button
-                  type="button"
-                  className="browser-start-setting-row mt-3"
-                  disabled={uploading}
-                  onClick={() => uploadRef.current?.click()}
-                >
-                  {uploading
-                    ? "正在保存…"
-                    : customWallpaper
-                      ? "更换自定义壁纸"
-                      : "上传自定义壁纸"}
-                  <ArrowUpRight size={16} />
-                </button>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  支持 JPG、PNG、WebP，最大 2 MB，仅保存在当前浏览器。
-                </p>
-                {uploadError && (
-                  <p role="alert" className="mt-2 text-xs text-destructive">
-                    {uploadError}
+                <div className="mt-5 space-y-2 border-t border-border pt-4">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {appearanceCopy.paletteSectionTitle}
                   </p>
-                )}
+                  <ThemePalettePicker
+                    value={palette}
+                    onChange={setPalette}
+                    compact
+                  />
+                </div>
+                <div className="mt-4 space-y-2 border-t border-border pt-4">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {appearanceCopy.surfaceSectionTitle}
+                  </p>
+                  <SurfaceBackgroundPicker
+                    surfaceBackground={surfaceBackground}
+                    backdropSoftness={backdropSoftness}
+                    onSurfaceBackgroundChange={setSurfaceBackground}
+                    onBackdropSoftnessChange={setBackdropSoftness}
+                    compact
+                  />
+                </div>
                 {panel === "settings" && (
-                  <label className="mt-6 block text-sm">
+                  <label className="mt-5 block text-sm">
                     搜索引擎
                     <select
                       className="browser-start-app-search mt-2"

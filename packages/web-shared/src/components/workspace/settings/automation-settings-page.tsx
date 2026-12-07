@@ -5,7 +5,6 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   ExternalLinkIcon,
-  FolderIcon,
   GlobeIcon,
   Loader2Icon,
   MonitorIcon,
@@ -184,7 +183,6 @@ export default function AutomationSettingsPage() {
             {t.errorBoundary.retry}
           </Button>
         </div>
-        <LocalToolsSection />
       </div>
     );
   }
@@ -271,8 +269,6 @@ export default function AutomationSettingsPage() {
         />
       </div>
 
-      <LocalToolsSection />
-
       <Separator />
 
       <ApprovalRulesSection />
@@ -344,40 +340,6 @@ export default function AutomationSettingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function LocalToolsSection() {
-  const { t } = useI18n();
-  const navigate = useNavigate();
-  const openTool = (path: string) => {
-    window.dispatchEvent(new Event("echo:close-settings"));
-    void navigate(path);
-  };
-
-  return (
-    <div className="rounded-lg border bg-muted/20 p-4">
-      <div className="mb-3">
-        <h3 className="text-sm font-semibold">
-          {t.settings.automation.localToolsTitle}
-        </h3>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          {t.settings.automation.localToolsDesc}
-        </p>
-      </div>
-      <div className="grid gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          className="justify-start gap-2"
-          onClick={() => openTool("/workspace/desktop-organizer")}
-        >
-          <FolderIcon className="h-4 w-4" />
-          {t.sidebar.navDesktopOrganizer}
-          <ExternalLinkIcon className="ml-auto h-3.5 w-3.5 opacity-60" />
-        </Button>
-      </div>
     </div>
   );
 }

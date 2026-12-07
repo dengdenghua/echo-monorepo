@@ -21,7 +21,8 @@ async function readTasks(contents,devURL){
   const body=await response.json();
   if(!Array.isArray(body.items)&&!Array.isArray(body.tasks))throw Error("Invalid task snapshot");
   let user={};try{user=JSON.parse(sessionStorage.getItem("echo_user")||"{}")}catch{}
-  return {connected:true,scope:String(user?.actor_id||user?.user_id||body.filters?.owner_id||"local"),
+  let assistantName="";try{assistantName=(localStorage.getItem("echo.assistant-name")||"").trim().slice(0,48)}catch{}
+  return {connected:true,assistantName,scope:String(user?.actor_id||user?.user_id||body.filters?.owner_id||"local"),
    quiet:Boolean(document.fullscreenElement||document.querySelector(".tv-player")),
    streams:typeof window.echoCompanionActivity==="function"?window.echoCompanionActivity():[],
    items:(body.items||body.tasks).map(item=>{const t=item.task_run||item;return {task_run:{task_id:t.task_id,thread_id:t.thread_id,status:t.status,title:String(t.title||"").slice(0,100),updated_at:t.updated_at,completed_at:t.completed_at,created_at:t.created_at,turn_id:t.metadata?.turn_id,agent_name:String(t.agent_name||t.metadata?.agent_name||t.metadata?.agent_id||"").slice(0,48),execution_engine:String(t.execution_engine||t.metadata?.execution_engine||t.metadata?.engine||"").slice(0,32)},lease_health:{state:item.lease_health?.state}}})};
@@ -68,7 +69,7 @@ async function openConversation(win,devURL,threadId){
     if(input()){input().focus();return true;}
    }
    return false;
-  }else{const target="#/workspace/realtime/"+(id||"new");
+  }else{const target=id?"#/workspace/realtime/"+id:"#/workspace/realtime/echo-assistant?agent=echo";
    if(location.hash!==target)location.hash=target;
    else document.querySelector('[contenteditable="true"],textarea')?.focus();
   }
@@ -79,12 +80,14 @@ async function openCompanionTarget(win,devURL,target={}){
  if(!win||win.isDestroyed()||!trustedMainURL(win.webContents.getURL(),devURL))return false;
  if(win.isMinimized?.())win.restore();win.show?.();win.focus?.();
  const threadId=safeThread(target.threadId);
+ const taskId=safeThread(target.taskId);
  const agentId=safeAgentId(target.agentId);
  const engine=safeEngineId(target.engine);
+ const action=typeof target.action==="string"&&/^[a-z0-9-]{1,32}$/.test(target.action)?target.action:"";
  const route=target.route==="tasks"||target.route==="devices"?"/workspace/devices":safeWorkspaceRoute(target.route);
- if(threadId&&!agentId&&!engine&&!route)return openConversation(win,devURL,threadId);
+ if(threadId&&!agentId&&!engine&&!route&&!action&&!taskId)return openConversation(win,devURL,threadId);
  return win.webContents.executeJavaScript(`(()=>{
-  const agentId=${JSON.stringify(agentId)},engine=${JSON.stringify(engine)},route=${JSON.stringify(route)},threadId=${JSON.stringify(threadId)};
+  const agentId=${JSON.stringify(agentId)},engine=${JSON.stringify(engine)},route=${JSON.stringify(route)},threadId=${JSON.stringify(threadId)},taskId=${JSON.stringify(taskId)},action=${JSON.stringify(action)};
   let scope="local";try{const u=JSON.parse(sessionStorage.getItem("echo_user")||"{}");scope=String(u?.actor_id||u?.user_id||"local");}catch{}
   if(engine){
    try{
@@ -93,6 +96,14 @@ async function openCompanionTarget(win,devURL,target={}){
     localStorage.setItem("echo:execution-engine:"+scope+":"+tid,engine);
     window.dispatchEvent(new CustomEvent("echo:default-model-route-changed",{detail:{principal:scope}}));
    }catch{}
+  }
+  if(action==="superhub"){
+   window.dispatchEvent(new Event("echo:open-edge-superhub"));
+   return true;
+  }
+  if(action==="open-task-space"&&location.hash.startsWith("#/desktop")){
+   window.dispatchEvent(new CustomEvent("echo:companion-quick-action",{detail:{action:"open-task-space",taskId}}));
+   return true;
   }
   if(route){
    const hash="#"+route;
@@ -108,4 +119,20 @@ async function openCompanionTarget(win,devURL,target={}){
   return true;
  })()`,true);
 }
-module.exports={readTasks,readEcosystemContext,openConversation,openCompanionTarget,trustedMainURL};
+async function forwardCompanionDrop(win,devURL,payload={}){
+ if(!win||win.isDestroyed()||!trustedMainURL(win.webContents.getURL(),devURL))return false;
+ const text=typeof payload.text==="string"?payload.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,"").trim().slice(0,4000):"";
+ if(!text)return false;
+ if(win.isMinimized?.())win.restore();win.show?.();win.focus?.();
+ return win.webContents.executeJavaScript(`(()=>{
+  const text=${JSON.stringify(text)};
+  const detail={text,claimed:false};
+  window.dispatchEvent(new CustomEvent("echo:companion-text-drop",{detail}));
+  if(!detail.claimed){
+   const hash="#/workspace/realtime/new?prompt="+encodeURIComponent(text.slice(0,1200));
+   if(location.hash!==hash)location.hash=hash;
+  }
+  return true;
+ })()`,true);
+}
+module.exports={readTasks,readEcosystemContext,openConversation,openCompanionTarget,forwardCompanionDrop,trustedMainURL};

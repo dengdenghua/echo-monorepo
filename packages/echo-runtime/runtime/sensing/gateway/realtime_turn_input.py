@@ -129,6 +129,7 @@ from runtime.sensing.gateway.realtime_turn_input_helpers import (
 from runtime.sensing.gateway.realtime_turn_input_helpers import (
     _validated_local_project_workspace as _validated_local_project_workspace,
 )
+from runtime.sensing.gateway.turn_session import is_conversation_mode
 
 # Planning-mode defaulting is a prompt nudge, not an enforcement gate (see
 # ``_should_default_planning_mode``). todo-protocol enforcement is contract-
@@ -154,7 +155,7 @@ from runtime.sensing.gateway.realtime_turn_input_helpers import (
 
 def external_model_owner(params: TurnParams) -> str | None:
     """Identify model ownership for shaping input, not execution admission."""
-    if params.execution_engine in {"codex", "opencode", "codebuddy", "dsh", "gemini"}:
+    if params.execution_engine in {"codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"}:
         return params.execution_engine
     if params.execution_engine != "auto":
         return None
@@ -162,7 +163,11 @@ def external_model_owner(params: TurnParams) -> str | None:
     context = metadata.get("context")
     context = context if isinstance(context, dict) else metadata
     preview = str(context.get("execution_engine") or "").strip().lower()
-    return preview if preview in {"codex", "opencode", "codebuddy", "dsh", "gemini"} else None
+    return (
+        preview
+        if preview in {"codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"}
+        else None
+    )
 
 
 # Audit / review intent detection. "审计项目 / 审计一下 / 审查 / code review" are
@@ -177,6 +182,104 @@ def external_model_owner(params: TurnParams) -> str | None:
 # promote that turn to the normal development workflow.  Keep question/report
 # phrasing ("哪些问题需要修复？") in audit mode; only imperative language or a
 # bare repair verb opts into mutation.
+
+
+def _apply_mode_and_scope_context(
+    context_payload: dict[str, Any],
+    *,
+    text: str,
+    marker_mode: str | None,
+    cwd: str | None,
+    owner_actor_id: str,
+    tenant_id: str,
+    authenticated_principal: bool,
+    metadata: dict[str, Any],
+    managed_layout: Any,
+    conversation_messages: list[dict[str, str]] | None,
+) -> dict[str, Any]:
+    if marker_mode:
+        context_payload.setdefault("workflow_mode", marker_mode)
+        context_payload.setdefault("completion_policy", marker_mode)
+        context_payload.setdefault("mode_preset", f"{marker_mode}.mode")
+        context_payload.setdefault("workflow_preset", f"{marker_mode}.mode")
+        if marker_mode == "goal":
+            context_payload.setdefault("goal_mode", True)
+    context_payload = _apply_runtime_surface_context(text, context_payload)
+    actor_id = owner_actor_id or metadata.get("actor_id") or metadata.get("actorId")
+    if isinstance(actor_id, str) and actor_id.strip():
+        if authenticated_principal:
+            context_payload["owner_actor_id"] = actor_id.strip()
+            context_payload["tenant_id"] = tenant_id
+        else:
+            context_payload.setdefault("owner_actor_id", actor_id.strip())
+    if managed_layout is not None:
+        for key in ("extra_workspaces", "personal_workspace_path", "allowed_write_paths"):
+            context_payload.pop(key, None)
+        context_payload["workspace_path"] = str(managed_layout.root)
+        context_payload["workspace_scope"] = "project"
+        context_payload["_artifact_output_root"] = str(managed_layout.final)
+    if conversation_messages is not None:
+        context_payload["conversation_messages"] = conversation_messages
+    if _context_requests_code_workspace(context_payload):
+        if (
+            isinstance(context_payload.get("workspace_path"), str)
+            and context_payload["workspace_path"].strip()
+        ):
+            context_payload.setdefault("workspace_scope", "project")
+        else:
+            context_payload.setdefault("workspace_scope", "personal")
+        if (
+            context_payload.get("workspace_scope") == "personal"
+            and isinstance(cwd, str)
+            and cwd.strip()
+        ):
+            context_payload.setdefault("personal_workspace_path", cwd.strip())
+    return context_payload
+
+
+def _restore_persisted_workspace_cwd(
+    context_payload: dict[str, Any],
+    *,
+    local_project_workspace: str | None,
+    authenticated_workspace: bool,
+    authenticated_principal: bool,
+    allow_local_workspace_access: bool,
+    params_cwd: str | None,
+) -> str | None:
+    if (
+        local_project_workspace is not None
+        or authenticated_workspace
+        or (isinstance(params_cwd, str) and bool(params_cwd.strip()))
+    ):
+        return None
+    return _validated_local_project_workspace(
+        context_payload,
+        allow_authenticated_selection=(authenticated_principal and allow_local_workspace_access),
+    )
+
+
+def _resolve_audit_intent_context(
+    text: str,
+    context_payload: dict[str, Any],
+) -> tuple[bool, dict[str, Any]]:
+    audit_mode = _is_audit_intent(text, context_payload)
+    if not audit_mode:
+        return False, context_payload
+    updated = {**context_payload, "audit_mode": True}
+    if _is_explicit_change_request(text) and not is_conversation_mode(updated.get("mode")):
+        # Preserve the audit surface for inspection turns, but let an explicit
+        # repair request become executable without requiring a manual mode switch.
+        return False, {
+            **updated,
+            "audit_mode": False,
+            "mode": "code",
+            "agent_mode": "develop",
+            "workflow_mode": "develop",
+            "completion_policy": "develop",
+            "mode_preset": "develop.mode",
+            "workflow_preset": "develop.iterate",
+        }
+    return True, updated
 
 
 def _build_intent(
@@ -266,6 +369,17 @@ def _build_intent(
             tenant_id=tenant_id or None,
         )
         context_payload.update(execution_choices)
+        restored_workspace = _restore_persisted_workspace_cwd(
+            context_payload,
+            local_project_workspace=local_project_workspace,
+            authenticated_workspace=authenticated_workspace,
+            authenticated_principal=authenticated_principal,
+            allow_local_workspace_access=allow_local_workspace_access,
+            params_cwd=params.cwd,
+        )
+        if restored_workspace is not None:
+            local_project_workspace = restored_workspace
+            cwd = restored_workspace
     context_payload = dict(context_payload)
     # This private marker is consumed by memory/context readers.  It must
     # never survive from client metadata; authenticated TurnParams are the
@@ -302,52 +416,18 @@ def _build_intent(
         context_payload.setdefault("workspace_path", cwd.strip())
         context_payload.setdefault("workspace_scope", "project")
         context_payload.setdefault("mode", "code")
-    if marker_mode:
-        context_payload.setdefault("workflow_mode", marker_mode)
-        context_payload.setdefault("completion_policy", marker_mode)
-        context_payload.setdefault("mode_preset", f"{marker_mode}.mode")
-        context_payload.setdefault("workflow_preset", f"{marker_mode}.mode")
-        if marker_mode == "goal":
-            context_payload.setdefault("goal_mode", True)
-    context_payload = _apply_runtime_surface_context(text, context_payload)
-    actor_id = owner_actor_id or metadata.get("actor_id") or metadata.get("actorId")
-    if isinstance(actor_id, str) and actor_id.strip():
-        if authenticated_principal:
-            context_payload["owner_actor_id"] = actor_id.strip()
-            context_payload["tenant_id"] = tenant_id
-        else:
-            context_payload.setdefault("owner_actor_id", actor_id.strip())
-    if managed_layout is not None:
-        # Reassert the execution boundary after all client-controlled context
-        # shaping. These paths are consumed independently by cwd resolution,
-        # filesystem scope, attachments and artifact publishing.
-        for key in (
-            "extra_workspaces",
-            "personal_workspace_path",
-            "allowed_write_paths",
-        ):
-            context_payload.pop(key, None)
-        context_payload["workspace_path"] = str(managed_layout.root)
-        context_payload["workspace_scope"] = "project"
-        context_payload["_artifact_output_root"] = str(managed_layout.final)
-    if conversation_messages is not None:
-        # The authenticated Echo journal supersedes browser-supplied history,
-        # including an empty journal. Older direct embeddings may omit it.
-        context_payload["conversation_messages"] = conversation_messages
-    if _context_requests_code_workspace(context_payload):
-        if (
-            isinstance(context_payload.get("workspace_path"), str)
-            and context_payload["workspace_path"].strip()
-        ):
-            context_payload.setdefault("workspace_scope", "project")
-        else:
-            context_payload.setdefault("workspace_scope", "personal")
-        if (
-            context_payload.get("workspace_scope") == "personal"
-            and isinstance(cwd, str)
-            and cwd.strip()
-        ):
-            context_payload.setdefault("personal_workspace_path", cwd.strip())
+    context_payload = _apply_mode_and_scope_context(
+        context_payload,
+        text=text,
+        marker_mode=marker_mode,
+        cwd=cwd,
+        owner_actor_id=owner_actor_id,
+        tenant_id=tenant_id,
+        authenticated_principal=authenticated_principal,
+        metadata=metadata,
+        managed_layout=managed_layout,
+        conversation_messages=conversation_messages,
+    )
     resume_intent = _parse_resume_intent(text)
     if resume_intent is not None:
         context_payload["resume_intent"] = resume_intent
@@ -390,24 +470,7 @@ def _build_intent(
     # report; any code edit must be explicitly justified). This is a
     # behavioural nudge, not a permission gate — an audit may legitimately
     # fix a found issue after stating it.
-    audit_mode = _is_audit_intent(text, context_payload)
-    if audit_mode:
-        context_payload = {**context_payload, "audit_mode": True}
-        if _is_explicit_change_request(text):
-            # Preserve the audit surface for inspection turns, but let an
-            # explicit repair request become executable without requiring the
-            # user to manually switch modes first.
-            audit_mode = False
-            context_payload = {
-                **context_payload,
-                "audit_mode": False,
-                "mode": "code",
-                "agent_mode": "develop",
-                "workflow_mode": "develop",
-                "completion_policy": "develop",
-                "mode_preset": "develop.mode",
-                "workflow_preset": "develop.iterate",
-            }
+    audit_mode, context_payload = _resolve_audit_intent_context(text, context_payload)
     # Thread the turn's declared sandbox policy through to execution so
     # exec_shell can honour ``sandboxPolicy.networkAccess``. Default when
     # absent is network denied — a turn must explicitly opt in.

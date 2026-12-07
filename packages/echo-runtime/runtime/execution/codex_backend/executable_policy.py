@@ -17,7 +17,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from .feature_support import accepts_config_overrides, supported_codex_features
+from .feature_support import (
+    accepts_config_overrides,
+    default_enabled_codex_features,
+    supported_codex_features,
+)
 
 LOCKED_OFF_FEATURES = (
     "apps",
@@ -45,6 +49,7 @@ LOCKED_OFF_FEATURES = (
 VERSIONED_LOCKED_OFF_FEATURES = (
     "api_key_cyber_access_programs",
     "api_key_model_discovery",
+    "mcp_lazy_stdio_startup",
     "skill_mcp_dependency_install",
     "skill_search",
 )
@@ -59,11 +64,32 @@ def executable_policy(
 ) -> dict[str, object]:
     """``CodexSidecarContext`` fields that depend on the executable."""
 
-    supported = supported_codex_features(codex_executable) or frozenset()
+    supported = supported_codex_features(codex_executable)
     cache = state_root / "executable-config-support.json" if state_root is not None else None
+    base = (
+        LOCKED_OFF_FEATURES
+        if supported is None
+        else tuple(name for name in LOCKED_OFF_FEATURES if name in supported)
+    )
+    versioned = (
+        ()
+        if supported is None
+        else tuple(name for name in VERSIONED_LOCKED_OFF_FEATURES if name in supported)
+    )
+    default_enabled = default_enabled_codex_features(codex_executable, cache_path=cache)
+    excluded = ALLOWED_ENABLED_FEATURES | {"prefer_mxc"}
+    known = set(base) | set(versioned)
+    dynamic = tuple(
+        sorted(
+            name
+            for name in default_enabled
+            if name not in excluded
+            and name not in known
+            and (supported is None or name in supported)
+        )
+    )
     return {
-        "locked_off_features": LOCKED_OFF_FEATURES
-        + tuple(name for name in VERSIONED_LOCKED_OFF_FEATURES if name in supported),
+        "locked_off_features": base + versioned + dynamic,
         "host_skills_isolated": accepts_config_overrides(
             codex_executable, _SKILL_ISOLATION, cache_path=cache
         ),

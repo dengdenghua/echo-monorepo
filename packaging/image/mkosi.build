@@ -4,16 +4,31 @@ set -euo pipefail
 
 SOURCE_ROOT="${SRCDIR:?mkosi did not provide SRCDIR}/echo-os"
 EFFECT_SOURCE="$SOURCE_ROOT/deploy/desktop-session/kwin-liquid-glass-effect"
-EFFECT_BUILD="${BUILDDIR:?mkosi did not provide BUILDDIR}/echo-kwin-liquid-glass"
+BUILD_ROOT="${BUILDDIR:-$(mktemp -d -p /var/tmp)}"
+cleanup_build_root() {
+  if [[ -z "${BUILDDIR:-}" && -d "$BUILD_ROOT" ]]; then
+    rm -rf -- "$BUILD_ROOT"
+  fi
+}
+trap cleanup_build_root EXIT
+EFFECT_BUILD="$BUILD_ROOT/echo-kwin-liquid-glass"
 
 [[ -f "$EFFECT_SOURCE/CMakeLists.txt" ]] || {
   echo "Echo OS KWin Liquid Glass source is missing" >&2
   exit 1
 }
 
-cmake -S "$EFFECT_SOURCE" -B "$EFFECT_BUILD" \
+run_in_build_env() {
+  if command -v mkosi-chroot >/dev/null 2>&1; then
+    mkosi-chroot "$@"
+  else
+    "$@"
+  fi
+}
+
+run_in_build_env cmake -S "$EFFECT_SOURCE" -B "$EFFECT_BUILD" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build "$EFFECT_BUILD" --parallel
+run_in_build_env cmake --build "$EFFECT_BUILD" --parallel
 DESTDIR="${DESTDIR:?mkosi did not provide DESTDIR}" \
-  cmake --install "$EFFECT_BUILD"
+  run_in_build_env env "DESTDIR=$DESTDIR" cmake --install "$EFFECT_BUILD"

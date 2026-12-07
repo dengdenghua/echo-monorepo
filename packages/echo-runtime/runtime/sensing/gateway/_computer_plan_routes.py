@@ -9,11 +9,21 @@ the registration order.
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from runtime.execution.suckers.computer_som import (
+    build_uia_grounding_prompt,
+    normalize_grounder_action,
+    parse_uitars_action_text,
+    prepare_vision_screenshot,
+    screenshot_dimensions,
+)
 
 from ._computer_appshot_routes import register_computer_appshot_routes
 from .computer_actions import (
@@ -347,6 +357,65 @@ def _register_ground_routes(
         return payload
 
 
+def _prepare_vision_inputs(
+    screenshot_data: dict[str, Any],
+) -> tuple[str, str, list[dict[str, Any]], int, int, float, float]:
+    data_url = str(screenshot_data.get("data_url") or "")
+    shot_path = str(screenshot_data.get("path") or "")
+    if not shot_path or not Path(shot_path).is_file():
+        return data_url, "", [], 0, 0, 1.0, 1.0
+    grounding_text, elements = build_uia_grounding_prompt()
+    screen_w, screen_h = screenshot_dimensions(shot_path)
+    png_bytes, scale_x, scale_y = prepare_vision_screenshot(shot_path, elements, max_edge=1280)
+    if png_bytes:
+        data_url = "data:image/png;base64," + base64.standard_b64encode(png_bytes).decode("ascii")
+    return data_url, grounding_text, elements, screen_w, screen_h, scale_x, scale_y
+
+
+def _normalize_vision_raw_actions(
+    output: str,
+    *,
+    elements: list[dict[str, Any]],
+    screen_w: int,
+    screen_h: int,
+    scale_x: float,
+    scale_y: float,
+) -> tuple[list[dict[str, Any]], str | None]:
+    raw_items: list[dict[str, Any]] = []
+    try:
+        parsed_json = _extract_json_payload(output)
+        if isinstance(parsed_json, dict) and isinstance(parsed_json.get("actions"), list):
+            raw_items = [x for x in parsed_json["actions"] if isinstance(x, dict)]
+        elif isinstance(parsed_json, list):
+            raw_items = [x for x in parsed_json if isinstance(x, dict)]
+        elif isinstance(parsed_json, dict):
+            raw_items = [parsed_json]
+    except HTTPException:
+        parsed_dsl = parse_uitars_action_text(output, screen_width=screen_w, screen_height=screen_h)
+        if parsed_dsl is None:
+            raise
+        raw_items = [parsed_dsl]
+
+    takeover_reason: str | None = None
+    normalized_raw: list[dict[str, Any]] = []
+    for item in raw_items[:5]:
+        norm = normalize_grounder_action(
+            item,
+            screen_width=screen_w,
+            screen_height=screen_h,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            elements=elements,
+        )
+        if norm.get("action") == "ask_user":
+            takeover_reason = str(norm.get("reason") or "Vision model requested human takeover")
+            continue
+        if norm.get("action") in {"done", "fail"}:
+            continue
+        normalized_raw.append(norm)
+    return _actions_from_payload({"actions": normalized_raw}) if normalized_raw else [], takeover_reason
+
+
 def _register_vision_routes(
     router: APIRouter, state: ComputerRouterState, screenshot: _ScreenshotHandler
 ) -> None:
@@ -409,10 +478,21 @@ def _register_vision_routes(
                     "model or set ECHO_COMPUTER_VISION_* env vars"
                 ),
             }
-        data_url = str(screenshot_data.get("data_url") or "")
-        output = _call_openai_vision(config=config, goal=goal, data_url=data_url)
-        payload = _extract_json_payload(output)
-        actions = _actions_from_payload(payload)
+        data_url, grounding_text, som_elements, screen_w, screen_h, sx, sy = (
+            _prepare_vision_inputs(screenshot_data)
+        )
+        call_kwargs: dict[str, Any] = {"config": config, "goal": goal, "data_url": data_url}
+        if grounding_text:
+            call_kwargs["grounding_text"] = grounding_text
+        output = _call_openai_vision(**call_kwargs)
+        actions, takeover_reason = _normalize_vision_raw_actions(
+            output,
+            elements=som_elements,
+            screen_w=screen_w,
+            screen_h=screen_h,
+            scale_x=sx,
+            scale_y=sy,
+        )
         suggestions = []
         for idx, action in enumerate(actions, start=1):
             preview = _queue_preview(state, action, owner)
@@ -458,6 +538,7 @@ def _register_vision_routes(
             "mode": "vision-model",
             "lease": _public_lease(state),
             "raw_output": output,
+            **({"needs_user_takeover": True, "takeover_reason": takeover_reason} if takeover_reason else {}),
             "limitations": [
                 "The screenshot is sent to the configured vision model provider.",
                 "Returned actions are validated and require explicit user confirmation.",

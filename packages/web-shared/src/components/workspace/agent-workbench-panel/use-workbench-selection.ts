@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { canonicalAgentId } from "@/core/agents/aliases";
 import {
   findTimelineItemElement,
   getTimelineLinkageState,
@@ -28,11 +29,76 @@ import {
   type AgentWorkbenchFocusDetail,
 } from "../agent-workbench-events";
 import type { AgentWorkbenchProcessEventKind } from "../agent-workbench-events";
-import type { AgentTile, AgentWorkbenchTabId } from "../agent-workbench-utils";
+import {
+  agentEventGroupId,
+  type AgentTile,
+  type AgentWorkbenchTabId,
+} from "../agent-workbench-utils";
 import type { WorkBlock } from "../work-blocks";
 import type { AgentPhase } from "../agent-phases";
 import { statusFromBlocks, evidenceTabForWorkBlock } from "./helpers";
 import type { WorkbenchRosterSeat } from "./helpers";
+
+function normalizeFocusToken(value: string | null | undefined): string {
+  const trimmed = value?.trim().toLowerCase() ?? "";
+  return trimmed ? canonicalAgentId(trimmed) : "";
+}
+
+function findRosterSeatByFocusId(
+  focusId: string,
+  seats: WorkbenchRosterSeat[],
+): WorkbenchRosterSeat | null {
+  const raw = focusId.trim().toLowerCase();
+  const canonical = normalizeFocusToken(focusId);
+  if (!raw && !canonical) return null;
+  return (
+    seats.find((seat) => {
+      const seatId = seat.id.trim().toLowerCase();
+      const seatCanonical = normalizeFocusToken(seat.id);
+      const seatName = seat.name.trim().toLowerCase();
+      return (
+        seatId === raw ||
+        (Boolean(canonical) && seatCanonical === canonical) ||
+        seatName === raw
+      );
+    }) ?? null
+  );
+}
+
+function blocksForRosterSeat(
+  blocks: WorkBlock[],
+  seat: WorkbenchRosterSeat,
+): WorkBlock[] {
+  const seatId = seat.id.trim().toLowerCase();
+  const seatCanonical = normalizeFocusToken(seat.id);
+  const seatName = seat.name.trim().toLowerCase();
+  const isLeader = seat.role === "tl";
+  return blocks.filter((block) => {
+    const event = block.event;
+    const groupId = agentEventGroupId(event);
+    if (isLeader && (!groupId || groupId === "__main__")) {
+      return true;
+    }
+    const candidates = [
+      groupId,
+      event.agentId,
+      event.agentName,
+      event.subAgentRole,
+      event.subagentCodename,
+      event.subagentRoleDisplayName,
+      block.subtitle,
+    ];
+    return candidates.some((candidate) => {
+      const lower = candidate?.trim().toLowerCase() ?? "";
+      if (!lower) return false;
+      return (
+        lower === seatId ||
+        lower === seatName ||
+        (Boolean(seatCanonical) && normalizeFocusToken(lower) === seatCanonical)
+      );
+    });
+  });
+}
 
 type WorkbenchSelectionInput = {
   blocks: WorkBlock[];
@@ -50,6 +116,7 @@ type WorkbenchSelectionInput = {
   focusedEffectKey?: string | null;
   rosterSeats: WorkbenchRosterSeat[];
   onSelectTab?: (tab: AgentWorkbenchTabId) => void;
+  onInspectAgentChange?: (agentId: string | null) => void;
 };
 
 export function useWorkbenchSelection({
@@ -68,6 +135,7 @@ export function useWorkbenchSelection({
   focusedEffectKey,
   rosterSeats,
   onSelectTab,
+  onInspectAgentChange,
 }: WorkbenchSelectionInput) {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [selectedEffectKey, setSelectedEffectKey] = useState<string | null>(
@@ -104,6 +172,7 @@ export function useWorkbenchSelection({
       id: focusedAgentSnapshot.id,
       name: focusedAgentSnapshot.name,
       profileId: focusedAgentSnapshot.profileId ?? focusedAgentSnapshot.role,
+      sessionId: focusedAgentSnapshot.sessionId,
       label,
       status:
         focusedAgentSnapshot.status === "waiting"
@@ -139,6 +208,7 @@ export function useWorkbenchSelection({
               ...agent,
               name: focusedFallbackAgent.name || agent.name,
               profileId: agent.profileId ?? focusedFallbackAgent.profileId,
+              sessionId: agent.sessionId ?? focusedFallbackAgent.sessionId,
               codename: focusedFallbackAgent.codename ?? agent.codename,
               avatar: focusedFallbackAgent.avatar ?? agent.avatar,
               resultSummary:
@@ -158,10 +228,55 @@ export function useWorkbenchSelection({
       ? (selectableAgentTiles.find((agent) => agent.id === selectedAgentId) ??
         null)
       : null;
-  const screenBlocks = useMemo(
-    () => screenBlocksForAgent(blocks, selectedAgent?.id ?? null),
-    [blocks, selectedAgent?.id],
-  );
+  const visibleRosterSeats = useMemo(() => {
+    const runningAgentIds = new Set(
+      agentTiles.flatMap((agent) =>
+        [agent.id, agent.name, agent.label, agent.codename ?? ""].flatMap(
+          (id) => {
+            const trimmed = id.trim();
+            return trimmed ? [trimmed, canonicalAgentId(trimmed)] : [];
+          },
+        ),
+      ),
+    );
+    return rosterSeats.filter((seat) => {
+      const id = seat.id.trim();
+      if (!id) return false;
+      const canonical = canonicalAgentId(id);
+      // Human room participants belong in the project/member surfaces, but
+      // they do not own an Agent process or machine screen. Rendering them in
+      // the machine rail created a phantom `local` workstation and made the
+      // AI member count appear inconsistent with the header.
+      return (
+        seat.kind !== "human" &&
+        !runningAgentIds.has(id) &&
+        !runningAgentIds.has(canonical) &&
+        seat.role !== "tl"
+      );
+    });
+  }, [agentTiles, rosterSeats]);
+  const leaderRosterSeat =
+    rosterSeats.find((seat) => seat.role === "tl") ?? null;
+  const selectedRosterSeat = selectedRosterSeatId
+    ? (visibleRosterSeats.find((seat) => seat.id === selectedRosterSeatId) ??
+      rosterSeats.find((seat) => seat.id === selectedRosterSeatId) ??
+      null)
+    : null;
+  const screenBlocks = useMemo(() => {
+    if (selectedAgent) {
+      const direct = screenBlocksForAgent(blocks, selectedAgent.id);
+      if (direct.length > 0) return direct;
+      const matchingSeat = findRosterSeatByFocusId(
+        selectedAgent.id,
+        rosterSeats,
+      );
+      return matchingSeat ? blocksForRosterSeat(blocks, matchingSeat) : direct;
+    }
+    if (selectedRosterSeat) {
+      return blocksForRosterSeat(blocks, selectedRosterSeat);
+    }
+    return screenBlocksForAgent(blocks, null);
+  }, [blocks, rosterSeats, selectedAgent, selectedRosterSeat]);
   const mainBlocks = useMemo(
     () => screenBlocksForAgent(blocks, null),
     [blocks],
@@ -230,8 +345,9 @@ export function useWorkbenchSelection({
     setSelectedRosterSeatId(null);
     setActivityView("screen");
     setManualBlockSelection(false);
+    onInspectAgentChange?.(null);
     onSelectTab?.("agent");
-  }, [onSelectTab]);
+  }, [onInspectAgentChange, onSelectTab]);
 
   const openSubagentProcess = useCallback(
     (agentId: string) => {
@@ -240,9 +356,11 @@ export function useWorkbenchSelection({
       setSelectedRosterSeatId(null);
       setActivityView("screen");
       setManualBlockSelection(false);
+      const tile = selectableAgentTiles.find((item) => item.id === agentId);
+      onInspectAgentChange?.(tile?.profileId ?? tile?.codename ?? agentId);
       onSelectTab?.("agent");
     },
-    [onSelectTab],
+    [onInspectAgentChange, onSelectTab, selectableAgentTiles],
   );
 
   // Focus is a one-shot navigation intent, not a persistent pin: consume each
@@ -261,19 +379,31 @@ export function useWorkbenchSelection({
     // switches); it must be part of the consumed key, not the plain id.
     const intentKey = `${focusedAgentNonce ?? 0}:${focusedAgentId}`;
     if (consumedFocusedAgentIdRef.current === intentKey) return;
-    if (selectableAgentTiles.length === 0) return;
     const target = findAgentTileByFocusId(focusedAgentId, selectableAgentTiles);
-    if (!target) return;
+    if (target) {
+      consumedFocusedAgentIdRef.current = intentKey;
+      setSelectedAgentId(target.id);
+      setSelectedRosterSeatId(null);
+      setActivityView(
+        focusedAgentView === "role" ? "screen" : (focusedAgentView ?? "screen"),
+      );
+      return;
+    }
+    const seat = findRosterSeatByFocusId(focusedAgentId, rosterSeats);
+    if (!seat) return;
     consumedFocusedAgentIdRef.current = intentKey;
-    setSelectedAgentId(target.id);
-    setSelectedRosterSeatId(null);
+    setSelectedEffectKey(null);
+    setSelectedAgentId(null);
+    setSelectedRosterSeatId(seat.id);
     setActivityView(
       focusedAgentView === "role" ? "screen" : (focusedAgentView ?? "screen"),
     );
+    setManualBlockSelection(false);
   }, [
     focusedAgentId,
     focusedAgentView,
     focusedAgentNonce,
+    rosterSeats,
     selectableAgentTiles,
   ]);
 
@@ -351,34 +481,6 @@ export function useWorkbenchSelection({
     target.scrollIntoView({ block: "nearest" });
   }, [timelineLinkage, activityView, blocks]);
 
-  const visibleRosterSeats = useMemo(() => {
-    const runningAgentIds = new Set(
-      agentTiles.flatMap((agent) => [
-        agent.id,
-        agent.name,
-        agent.label,
-        agent.codename ?? "",
-      ]),
-    );
-    return rosterSeats.filter((seat) => {
-      const id = seat.id.trim();
-      if (!id) return false;
-      // Human room participants belong in the project/member surfaces, but
-      // they do not own an Agent process or machine screen. Rendering them in
-      // the machine rail created a phantom `local` workstation and made the
-      // AI member count appear inconsistent with the header.
-      return (
-        seat.kind !== "human" && !runningAgentIds.has(id) && seat.role !== "tl"
-      );
-    });
-  }, [agentTiles, rosterSeats]);
-  const leaderRosterSeat =
-    rosterSeats.find((seat) => seat.role === "tl") ?? null;
-  const selectedRosterSeat = selectedRosterSeatId
-    ? (visibleRosterSeats.find((seat) => seat.id === selectedRosterSeatId) ??
-      rosterSeats.find((seat) => seat.id === selectedRosterSeatId) ??
-      null)
-    : null;
   useEffect(() => {
     setSelectedRosterSeatId((current) =>
       current && rosterSeats.some((seat) => seat.id === current)
@@ -393,9 +495,10 @@ export function useWorkbenchSelection({
       setSelectedRosterSeatId(seatId);
       setActivityView("screen");
       setManualBlockSelection(false);
+      onInspectAgentChange?.(seatId);
       onSelectTab?.("agent");
     },
-    [onSelectTab],
+    [onInspectAgentChange, onSelectTab],
   );
 
   // Listen to agent workbench focus events from child components
@@ -410,16 +513,28 @@ export function useWorkbenchSelection({
       // Main-chat cards often carry the stable codename/role while the
       // workbench tile carries a runtime id. Resolve all supported aliases.
       const target = findAgentTileByFocusId(agentId, selectableAgentTiles);
-      if (!target) return;
+      if (target) {
+        // Switch to the agent's view
+        setSelectedEffectKey(null);
+        setSelectedAgentId(target.id);
+        setSelectedRosterSeatId(null);
+        setActivityView(view === "role" ? "screen" : (view ?? "screen"));
+        setManualBlockSelection(false);
 
-      // Switch to the agent's view
+        // Switch to the specified tab if provided
+        if (tab) {
+          onSelectTab?.(tab);
+        }
+        return;
+      }
+
+      const seat = findRosterSeatByFocusId(agentId, rosterSeats);
+      if (!seat) return;
       setSelectedEffectKey(null);
-      setSelectedAgentId(target.id);
-      setSelectedRosterSeatId(null);
+      setSelectedAgentId(null);
+      setSelectedRosterSeatId(seat.id);
       setActivityView(view === "role" ? "screen" : (view ?? "screen"));
       setManualBlockSelection(false);
-
-      // Switch to the specified tab if provided
       if (tab) {
         onSelectTab?.(tab);
       }
@@ -429,7 +544,7 @@ export function useWorkbenchSelection({
     return () => {
       window.removeEventListener(AGENT_WORKBENCH_FOCUS_EVENT, handleFocus);
     };
-  }, [onSelectTab, selectableAgentTiles]);
+  }, [onSelectTab, rosterSeats, selectableAgentTiles]);
 
   return {
     selectedBlockId,

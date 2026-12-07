@@ -280,6 +280,14 @@ function isCapabilityToolName(name: string): boolean {
 
 export function isTeammateToolName(name: string): boolean {
   const n = name.toLowerCase();
+  if (n.includes("__subagent_progress__")) return false;
+  if (
+    n.startsWith("subagent.") &&
+    !n.includes("__subagent_spawned__") &&
+    !n.includes("__subagent_finished__")
+  ) {
+    return false;
+  }
   return (
     n.includes("teammate") ||
     n.includes("subagent") ||

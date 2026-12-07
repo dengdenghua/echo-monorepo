@@ -1,0 +1,65 @@
+name: echo_media
+display_name: Echo 视觉创作
+version: 0.1.0
+description: >-
+  专注生图与生视频的 Echo 官方插件，统一接入 Echo 媒体网关、火山引擎
+  （Seedream / Seedance）、Agnes 与 OpenAI 兼容图片服务，供全部执行引擎调用。
+author: Echo
+tags:
+  - echo
+  - media
+  - image
+  - video
+  - generation
+  - design
+provides:
+  - generate_image
+  - generate_video
+  - poll_video
+  - echo_media_status
+  - echo_media.api
+config:
+  provider: auto
+  base_url: ""
+  image_model: ""
+  image_models: []
+  video_model: ""
+  video_models: []
+config_schema:
+  type: object
+  properties:
+    provider:
+      type: string
+      title: 媒体服务提供方
+      enum:
+        - auto
+        - echo_account
+        - echo_gateway
+        - volcano
+        - agnes
+        - openai
+      default: auto
+    base_url:
+      type: string
+      title: 服务地址 Base URL
+      description: 兼容 OpenAI Images / Videos 接口的媒体网关地址，例如 https://api.echo-age.com/v1
+    api_key:
+      type: string
+      title: API Key
+      description: 仅存储在服务端数据目录，不会回传明文
+    image_model:
+      type: string
+      title: 默认生图模型
+    image_models:
+      type: array
+      items:
+        type: string
+      title: 可选生图模型列表
+    video_model:
+      type: string
+      title: 默认生视频模型
+    video_models:
+      type: array
+      items:
+        type: string
+      title: 可选生视频模型列表

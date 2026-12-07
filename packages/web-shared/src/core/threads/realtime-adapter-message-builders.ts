@@ -219,6 +219,19 @@ export function attachGroundingToNarrativeAnchor(
 }
 
 export function userMessageToHuman(item: UserMessageItem): HumanMessage {
+  const senderActorId =
+    typeof item.senderActorId === "string" && item.senderActorId.trim()
+      ? item.senderActorId.trim()
+      : undefined;
+  const senderDisplayName =
+    typeof item.senderDisplayName === "string" && item.senderDisplayName.trim()
+      ? item.senderDisplayName.trim()
+      : undefined;
+  const senderParticipantId =
+    typeof item.senderParticipantId === "string" &&
+    item.senderParticipantId.trim()
+      ? item.senderParticipantId.trim()
+      : undefined;
   return {
     type: "human",
     id: item.id,
@@ -226,6 +239,11 @@ export function userMessageToHuman(item: UserMessageItem): HumanMessage {
     additional_kwargs: {
       ...(item.attachments && item.attachments.length > 0
         ? { attachments: item.attachments }
+        : {}),
+      ...(senderActorId ? { sender_actor_id: senderActorId } : {}),
+      ...(senderDisplayName ? { sender_display_name: senderDisplayName } : {}),
+      ...(senderParticipantId
+        ? { sender_participant_id: senderParticipantId }
         : {}),
       created_at: item.createdAt,
     },

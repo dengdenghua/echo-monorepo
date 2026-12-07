@@ -1,0 +1,28 @@
+[Unit]
+Description=Echo OS internal HDD standby timer policy (RK3588)
+After=local-fs.target
+ConditionPathExists=/opt/echo-agent/runners/disk_idle_runner.py
+
+[Service]
+Type=oneshot
+User=root
+Environment=PYTHONPATH=/opt/echo-agent/site-packages:/opt/echo-agent/runners
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m disk_idle_runner
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_SYS_RAWIO
+ReadWritePaths=/run/lock
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=echo-disk-idle
+
+[Install]
+WantedBy=multi-user.target

@@ -47,14 +47,12 @@ describe("realtime unified right panel contract", () => {
     expect(layout).toContain('secondaryPanelWidth="min(500px, 38vw)"');
     expect(layout).toContain("onSecondaryClose={closeUnifiedRightPanel}");
 
-    const teachRepeatIndex = layout.indexOf("showTeachRepeatPanel ?");
     const automationIndex = layout.indexOf(
       "isEchoAssistant && showAutomationPanel ?",
     );
     const researchIndex = layout.indexOf("showResearchHistory ?");
     const planIndex = layout.indexOf("showAgentPlan ?");
     const workbenchIndex = layout.indexOf("showAgentWorkbench ?");
-    expect(teachRepeatIndex).toBeLessThan(automationIndex);
     expect(automationIndex).toBeLessThan(researchIndex);
     expect(researchIndex).toBeLessThan(planIndex);
     expect(planIndex).toBeLessThan(workbenchIndex);
@@ -66,7 +64,6 @@ describe("realtime unified right panel contract", () => {
       "const hasResearchPanel",
       "const openAgentPanel = useCallback",
     );
-    expect(activePanel).toContain("showTeachRepeatPanel");
     expect(activePanel).toContain("isEchoAssistant && showAutomationPanel");
 
     const closeHandler = sourceBetween(
@@ -74,7 +71,6 @@ describe("realtime unified right panel contract", () => {
       "const closeUnifiedRightPanel = useCallback",
       "const closeRightPanel = closeUnifiedRightPanel",
     );
-    expect(closeHandler).toContain("setShowTeachRepeatPanel(false)");
     expect(closeHandler).toContain("setShowAutomationPanel(false)");
     expect(closeHandler).toContain("setShowResearchHistory(false)");
     expect(closeHandler).toContain("setShowResearch(false)");
@@ -117,7 +113,6 @@ describe("realtime unified right panel contract", () => {
       "const closeRightPanel = closeUnifiedRightPanel;",
     );
     expect(surfaceSource).toContain("onClick={toggleAutomationPanel}");
-    expect(surfaceSource).toContain("openTeachRepeatPanel();");
   });
 
   it("keeps members in the compact header control without duplicating avatars beside the composer", () => {
@@ -126,7 +121,7 @@ describe("realtime unified right panel contract", () => {
 
     const workbench = sourceBetween(
       secondaryPanelSource,
-      "<AgentWorkbenchPanel",
+      "<LazyAgentWorkbenchPanel",
       "onClose={closeAgentWorkbenchPanel}",
     );
     expect(workbench).toContain("showMachineScopeRail={false}");

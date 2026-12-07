@@ -1,19 +1,21 @@
 /* The shelf artwork continues under the first row, as it does on tvOS. */
 .echo-tv:has(.tv-home) {
-  --tv-tray-inset: 2.2vw;
-  --tv-tray-pad: 2vw;
+  --tv-tray-pad: clamp(14px, 1.8vw, 34px);
+  --tv-grid-inset: var(--tv-safe-x);
+  --tv-tray-inset: max(12px, calc(var(--tv-safe-x) - var(--tv-tray-pad)));
   --tv-card-gap: 2.5vw;
   --tv-home-columns: 6;
   --tv-row-gap: 1.82vw;
-  --tv-grid-inset: calc(var(--tv-tray-inset) + var(--tv-tray-pad));
   --tv-card-radius: clamp(9px, 1.55vw, 52px);
 }
 .echo-tv:not(:has(.tv-home))::before {
-  background-image: linear-gradient(#102331ce, #102331e6), var(--tv-wallpaper);
+  background-image:
+    linear-gradient(rgba(8, 14, 24, 0.18), rgba(6, 12, 22, 0.32)),
+    var(--tv-wallpaper);
 }
 .echo-tv:has(.tv-home) .tv-header {
   position: fixed;
-  inset: max(12px, 4.4vh) var(--tv-tray-inset) auto auto;
+  inset: var(--tv-safe-y) var(--tv-safe-x) auto auto;
   min-height: 0;
   z-index: 20;
   margin: 0;
@@ -21,52 +23,30 @@
 .echo-tv:has(.tv-home) .tv-brand {
   display: none;
 }
-/* Liquid Glass capsule (clock/mode/settings pill):
-   a thin translucent body that brightens what is behind it, a bright
-   specular rim, and a soft inner glow that reads as refraction. */
+/* Clear Liquid Glass capsule (clock/mode/settings pill):
+   ultra-clear optical meniscus lens with live specular rim tracking. */
 .echo-tv:has(.tv-home) .tv-header-end {
-  --tv-lg-rim: linear-gradient(
-    160deg,
-    rgb(255 255 255 / 0.95),
-    rgb(255 255 255 / 0.22) 28%,
-    rgb(255 255 255 / 0.06) 52%,
-    rgb(255 255 255 / 0.28) 78%,
-    rgb(255 255 255 / 0.8)
-  );
   isolation: isolate;
-  border: 1px solid transparent;
+  border: 1px solid var(--tv-lg-border);
   background:
-    radial-gradient(
-      130% 120% at 50% -30%,
-      rgb(255 255 255 / 0.3),
-      transparent 58%
-    ),
-    radial-gradient(
-      90% 80% at 50% 130%,
-      rgb(255 255 255 / 0.16),
-      transparent 62%
-    ),
-    linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.03)),
-    rgb(16 24 36 / 0.16);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(8, 12, 20, 0.34)),
+    rgba(8, 12, 20, 0.34);
   color: #fff;
-  box-shadow:
-    inset 0 1px 0.5px rgb(255 255 255 / 0.7),
-    inset 0 -1px 0.5px rgb(255 255 255 / 0.22),
-    inset 0 0 0.9em rgb(255 255 255 / 0.1),
-    inset 0 -0.45em 0.9em -0.5em rgb(180 210 255 / 0.18),
-    0 0.45em 1.6em rgb(0 0 0 / 0.24),
-    0 0.08em 0.25em rgb(0 0 0 / 0.16);
-  backdrop-filter: blur(14px) saturate(185%) brightness(1.08);
-  -webkit-backdrop-filter: blur(14px) saturate(185%) brightness(1.08);
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  box-shadow: var(--tv-lg-shadow);
+  backdrop-filter: var(--tv-lg-clear-blur);
+  -webkit-backdrop-filter: var(--tv-lg-clear-blur);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.45);
 }
 @supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .echo-tv:has(.tv-home) .tv-header-end {
+    border-color: transparent;
+  }
   .echo-tv:has(.tv-home) .tv-header-end::before {
     content: "";
     position: absolute;
-    inset: -1px;
+    inset: 0;
     z-index: -1;
-    padding: 1px;
+    padding: 1.15px;
     border-radius: inherit;
     background: var(--tv-lg-rim);
     pointer-events: none;
@@ -102,9 +82,9 @@
   width: 2.12em;
   height: 2.12em;
   min-height: 0;
-  color: #fff;
+  color: rgba(255, 255, 255, 0.96);
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.12);
+  background: rgb(255 255 255 / 0.16);
   box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 0.35);
   transition:
     background 180ms ease,
@@ -112,15 +92,17 @@
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .echo-tv:has(.tv-home) .tv-header-end button:hover {
-  background: rgb(255 255 255 / 0.24);
+  background: rgb(255 255 255 / 0.26);
 }
 .echo-tv:has(.tv-home) .tv-header-end .tv-switch-mode {
   display: inline-flex;
   align-items: center;
   gap: 0.35em;
   width: auto;
-  padding: 0 0.82em;
+  padding: 0 0.85em;
   border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.18);
   font-size: 0.92em;
   font-weight: 600;
   white-space: nowrap;
@@ -130,12 +112,21 @@
   height: 1.05em;
   flex-shrink: 0;
 }
-.echo-tv:has(.tv-home) .tv-header-end button:focus-visible {
+.echo-tv:has(.tv-home) .tv-header-end button:is(:focus, :focus-visible) {
   background: #fff;
   color: #16191d;
   text-shadow: none;
   outline: 2px solid white;
   outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px rgb(255 255 255 / 0.95),
+    0 8px 20px rgb(0 0 0 / 0.35);
+  transform: scale(1.06);
+}
+.echo-tv[data-reduce-motion="true"]:has(.tv-home)
+  .tv-header-end
+  button:is(:focus, :focus-visible) {
+  transform: none;
 }
 .tv-continue h2 {
   position: absolute;
@@ -216,12 +207,13 @@
 }
 .tv-shelf-scene:is(
     [data-scene="library"],
+    [data-scene="photos"],
     [data-scene="search"],
     [data-scene="file"],
-    [data-scene="wallpaper"],
-    [data-scene="device"],
-    [data-scene="sources"],
-    [data-scene="plugins"]
+    [data-scene="remote"],
+    [data-scene="scenes"],
+    [data-scene="screensaver"],
+    [data-scene="sources"]
   )::after {
   background-position: 62% 38%;
 }
@@ -285,7 +277,7 @@
 .echo-tv[data-wallpaper] .tv-home .tv-shelf-copy {
   color: #fff;
   width: 72%;
-  padding: max(1.1em, 6.5vh) 0 0 var(--tv-grid-inset);
+  padding: max(1.1em, calc(var(--tv-safe-y) + 1.8vh)) 0 0 var(--tv-grid-inset);
   text-shadow:
     0 0.03em 0.12em rgb(0 0 0 / 0.28),
     0 0.05em 0.6em rgb(0 0 0 / 0.32);
@@ -339,12 +331,14 @@
 .echo-tv[data-wallpaper] .tv-home .tv-shelf-description {
   max-width: 30em;
   margin: 0.6em 0 0;
-  color: rgb(255 255 255 / 0.8);
+  color: rgb(255 255 255 / 0.92);
   font-size: clamp(0.95em, 1.3vw, 1.18em);
   font-weight: 500;
   line-height: 1.45;
   letter-spacing: 0.005em;
-  text-shadow: inherit;
+  text-shadow:
+    0 1px 4px rgb(0 0 0 / 0.56),
+    0 3px 16px rgb(0 0 0 / 0.42);
   animation: tv-shelf-copy-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms both;
 }
 .echo-tv .tv-home .tv-shelf-description:empty {
@@ -527,6 +521,18 @@
     0 1.05em 1.8em -0.45em rgb(0 0 0 / 0.62),
     0 0.3em 0.7em -0.15em rgb(0 0 0 / 0.38);
 }
+.echo-tv
+  .tv-home
+  :is(.tv-launcher-app, .tv-shortcut):focus
+  :is(.tv-app-tile, .tv-shortcut-art):has(svg[data-light-canvas="true"]) {
+  box-shadow:
+    inset 0 0 0 1.5px rgb(59 130 246 / 0.34),
+    0 0 0 2.5px rgb(255 255 255 / 0.96),
+    0 0 0 4.5px rgb(56 189 248 / 0.32),
+    0 0 32px rgb(56 189 248 / 0.32),
+    0 1.05em 1.8em -0.45em rgb(0 0 0 / 0.62),
+    0 0.3em 0.7em -0.15em rgb(0 0 0 / 0.38);
+}
 @media (prefers-reduced-motion: no-preference) {
   .echo-tv:not([data-reduce-motion="true"])
     .tv-home
@@ -559,13 +565,13 @@
   opacity: 0;
   background: radial-gradient(
     circle at var(--tv-sheen-x, 50%) var(--tv-sheen-y, 0%),
-    rgb(255 255 255 / 0.36),
-    rgb(255 255 255 / 0.1) 26%,
-    transparent 58%
+    rgb(255 255 255 / 0.22),
+    rgb(255 255 255 / 0.06) 26%,
+    transparent 56%
   );
   box-shadow:
-    inset 0 1px 0.5px rgb(255 255 255 / 0.7),
-    inset 0 0 0 1px rgb(255 255 255 / 0.16);
+    inset 0 1px 0.5px rgb(255 255 255 / 0.54),
+    inset 0 0 0 1px rgb(255 255 255 / 0.14);
   transition: opacity 320ms ease;
 }
 .echo-tv
@@ -582,13 +588,13 @@
     linear-gradient(
         105deg,
         transparent 38%,
-        rgb(255 255 255 / 0.22) 50%,
+        rgb(255 255 255 / 0.14) 50%,
         transparent 62%
       )
       no-repeat,
     radial-gradient(
       ellipse at var(--tv-light-origin, 50% 0%),
-      rgb(255 255 255 / 0.2),
+      rgb(255 255 255 / 0.12),
       transparent 64%
     );
   background-size:
@@ -816,6 +822,9 @@
   color: white;
   background: linear-gradient(145deg, #916c80, #754b62);
   box-shadow: 0 2px 7px #0003;
+  transition:
+    transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 240ms ease;
 }
 .tv-resume-art img {
   position: absolute;
@@ -843,9 +852,15 @@
   color: #dde1e4;
 }
 .echo-tv .tv-resume-card:focus .tv-resume-art {
-  outline: 0.12em solid white;
-  outline-offset: 0.1em;
-  box-shadow: 0 0.35em 0.8em #0007;
+  transform: scale(1.06);
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 24px rgb(125 211 252 / 0.24),
+    0 0.55em 1.25em rgb(0 0 0 / 0.58);
+}
+.echo-tv[data-reduce-motion="true"] .tv-resume-card:focus .tv-resume-art {
+  transform: none;
 }
 .tv-photo-viewer {
   position: fixed;
@@ -862,7 +877,7 @@
   display: flex;
   align-items: center;
   gap: 1.2em;
-  padding: 2.5vh 4.5vw;
+  padding: var(--tv-safe-y) var(--tv-safe-x) 2vh;
   transition:
     opacity 260ms ease,
     transform 260ms ease;
@@ -913,6 +928,7 @@
   .echo-tv:has(.tv-home) {
     --tv-tray-inset: 3vw;
     --tv-tray-pad: 2.4vw;
+    --tv-grid-inset: calc(var(--tv-tray-inset) + var(--tv-tray-pad));
     --tv-card-gap: 3.2vw;
     --tv-home-columns: 3;
   }
@@ -952,6 +968,7 @@
   .echo-tv:has(.tv-home) {
     --tv-tray-inset: 2.2vw;
     --tv-tray-pad: 2vw;
+    --tv-grid-inset: calc(var(--tv-tray-inset) + var(--tv-tray-pad));
     --tv-card-gap: 2.5vw;
     --tv-home-columns: 6;
   }
@@ -975,7 +992,7 @@
     display: flex;
     flex-direction: column;
     min-height: 100svh;
-    padding-bottom: max(20px, 3.4vh);
+    padding-bottom: var(--tv-safe-y);
   }
   .tv-home[data-preview-expanded="false"] .tv-top-shelf {
     height: auto;
@@ -1024,14 +1041,16 @@
   pointer-events: none;
 }
 .tv-section-heading {
-  margin: max(16px, 2.2vh) calc(var(--tv-grid-inset) + 2px) 0.55em;
+  margin: max(20px, 2.6vh) calc(var(--tv-grid-inset) + 2px) 0.95em;
   font-size: clamp(13px, 0.74em, 20px);
   font-weight: 600;
   letter-spacing: 0.06em;
-  color: rgb(255 255 255 / 0.64);
+  color: rgb(255 255 255 / 0.76);
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
 }
 .tv-handoff-strip {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1039,15 +1058,12 @@
   margin: max(12px, 1.8vh) calc(var(--tv-grid-inset) + 1px) 0;
   padding: 0.55em 0.85em 0.55em 1.05em;
   border-radius: clamp(14px, 1.3vw, 24px);
-  border: 1px solid rgb(125 211 252 / 0.36);
-  background:
-    linear-gradient(135deg, rgb(56 189 248 / 0.16), rgb(14 165 233 / 0.05)),
-    rgb(10 20 36 / 0.78);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.22),
-    0 12px 30px rgb(0 0 0 / 0.28);
+  border: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-clear-surface);
+  backdrop-filter: var(--tv-lg-clear-blur);
+  -webkit-backdrop-filter: var(--tv-lg-clear-blur);
+  box-shadow: var(--tv-lg-shadow);
+  text-shadow: var(--tv-lg-text-shadow);
 }
 .tv-handoff-strip-copy {
   display: flex;
@@ -1111,8 +1127,9 @@
 }
 .tv-ambient-whisper {
   position: fixed;
+  isolation: isolate;
   left: 50%;
-  bottom: max(22px, 4.2vh);
+  bottom: var(--tv-safe-y);
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -1120,16 +1137,12 @@
   max-width: min(88vw, 48em);
   padding: 0.38em 1.08em;
   border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / 0.24);
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.04)),
-    rgb(10 16 26 / 0.42);
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.42),
-    0 12px 32px rgb(0 0 0 / 0.32);
-  color: rgb(255 255 255 / 0.94);
+  border: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-clear-surface);
+  backdrop-filter: var(--tv-lg-clear-blur);
+  -webkit-backdrop-filter: var(--tv-lg-clear-blur);
+  box-shadow: var(--tv-lg-shadow);
+  color: rgb(255 255 255 / 0.96);
   font-size: clamp(13px, 0.72em, 24px);
   font-weight: 500;
   letter-spacing: 0.02em;
@@ -1182,6 +1195,10 @@
   .tv-ambient-dot {
     transition: none;
     animation: none;
+  }
+  .echo-tv:has(.tv-home) .tv-header-end button:is(:focus, :focus-visible),
+  .echo-tv .tv-resume-card:focus .tv-resume-art {
+    transform: none;
   }
   .echo-tv
     .tv-home[data-ambient="true"]
@@ -1269,21 +1286,42 @@
   inset: 0;
   z-index: 8;
   display: grid;
-  place-items: center;
-  background: #07111bc9;
-  backdrop-filter: blur(20px);
+  justify-items: end;
+  align-items: stretch;
+  padding: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 66%,
+    rgba(6, 10, 18, 0.14) 100%
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .tv-organize-panel {
-  background: #202e3a;
-  border: 1px solid #ffffff36;
-  border-radius: 1em;
-  box-shadow: 0 0.6em 3em #0005;
-  padding: 1.3em;
-  width: min(26em, 90vw);
+  position: relative;
+  isolation: isolate;
+  background: var(--tv-lg-surface);
+  backdrop-filter: var(--tv-lg-blur-right);
+  -webkit-backdrop-filter: var(--tv-lg-blur-right);
+  border: 0;
+  border-left: 1px solid var(--tv-lg-border);
+  border-radius: 26px 0 0 26px;
+  box-shadow: var(--tv-lg-shadow-right);
+  text-shadow: var(--tv-lg-text-shadow);
+  padding: var(--tv-safe-y) clamp(18px, 2vw, 32px) var(--tv-safe-y) 1.3em;
+  width: clamp(320px, 30vw, 440px);
+  height: 100%;
   display: grid;
+  align-content: start;
   gap: 0.4em;
-  max-height: 88svh;
-  overflow: auto;
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.tv-organize-panel::-webkit-scrollbar {
+  display: none;
 }
 .tv-organize-panel h2 {
   margin: 0 0 0.4em;
@@ -1301,4 +1339,298 @@
 }
 .tv-home :is(.tv-launcher, .tv-shortcuts, .tv-top-shelf) {
   touch-action: none;
+}
+
+.tv-photo-gallery {
+  position: fixed;
+  z-index: 32;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(
+      120% 90% at 15% 0%,
+      rgb(255 180 87 / 0.12),
+      transparent 55%
+    ),
+    linear-gradient(160deg, rgba(10, 18, 30, 0.22), rgba(6, 12, 22, 0.34));
+  backdrop-filter: blur(8px) saturate(var(--tv-lg-sat, 134%))
+    brightness(var(--tv-lg-bright, 0.8));
+  -webkit-backdrop-filter: blur(8px) saturate(var(--tv-lg-sat, 134%))
+    brightness(var(--tv-lg-bright, 0.8));
+  color: #fff;
+}
+.tv-photo-gallery-header {
+  display: flex;
+  align-items: center;
+  gap: 1.2em;
+  padding: var(--tv-safe-y) var(--tv-safe-x) 1.5vh;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+}
+.tv-photo-gallery-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75em;
+}
+.tv-photo-gallery-title h2 {
+  margin: 0;
+  font-size: 1.45em;
+  font-weight: 700;
+}
+.tv-photo-gallery-count {
+  font-size: 0.85em;
+  color: rgb(255 255 255 / 0.68);
+  font-variant-numeric: tabular-nums;
+}
+.tv-photo-gallery-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  flex-shrink: 0;
+}
+.tv-photo-gallery-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2.5vh var(--tv-safe-x) var(--tv-safe-y);
+}
+.tv-photo-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.2em;
+}
+.tv-photo-gallery-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  border-radius: 1em;
+  background: var(--tv-lg-card);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+.echo-tv .tv-photo-gallery-card:focus {
+  outline: 0.14em solid #fff;
+  outline-offset: 0.12em;
+  transform: scale(1.03);
+  border-color: rgb(255 255 255 / 0.6);
+  box-shadow: 0 0.7em 1.8em rgb(0 0 0 / 0.45);
+}
+.tv-photo-gallery-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  width: 100%;
+  background: rgb(255 255 255 / 0.06);
+  color: rgb(255 255 255 / 0.35);
+}
+.tv-photo-gallery-thumb svg {
+  width: 2.2em;
+  height: 2.2em;
+}
+.tv-photo-gallery-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tv-photo-gallery-caption {
+  padding: 0.65em 0.85em;
+  font-size: 0.88em;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-photo-gallery-empty {
+  max-width: 34em;
+  margin: 10vh auto 0;
+  padding: 2.2em;
+  border-radius: 1.2em;
+  background: var(--tv-lg-card);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  display: grid;
+  justify-items: center;
+  gap: 0.8em;
+  text-align: center;
+}
+.tv-photo-gallery-empty > svg {
+  width: 2.8em;
+  height: 2.8em;
+  color: #ffb457;
+}
+.tv-photo-gallery-empty h3 {
+  margin: 0;
+  font-size: 1.3em;
+}
+.tv-photo-gallery-empty p {
+  margin: 0;
+  color: rgb(255 255 255 / 0.72);
+  line-height: 1.55;
+}
+@media (max-width: 1024px) {
+  .tv-photo-gallery-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .tv-photo-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Living-room TV Ambient Moment Stage */
+.echo-tv .tv-home .tv-moment-eyebrow {
+  margin: 0 0 0.45em;
+  color: rgb(255 255 255 / 0.84);
+  font-size: clamp(0.78em, 0.96vw, 0.9em);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.52);
+  animation: tv-shelf-copy-in 480ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.echo-tv .tv-home .tv-moment-bar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55em;
+  margin-top: 0.95em;
+  pointer-events: auto;
+  animation: tv-shelf-copy-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 80ms both;
+}
+.echo-tv .tv-home .tv-moment-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.44em 0.92em;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  background: rgb(14 22 36 / 0.54);
+  color: rgb(255 255 255 / 0.94);
+  font-size: 0.82em;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    0 6px 18px rgb(0 0 0 / 0.24);
+  cursor: pointer;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+.echo-tv .tv-home .tv-moment-pill > svg {
+  width: 0.96em;
+  height: 0.96em;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.echo-tv .tv-home .tv-moment-pill > kbd {
+  margin-left: 0.12em;
+  padding: 0.08em 0.4em;
+  border-radius: 0.36em;
+  background: rgb(255 255 255 / 0.16);
+  color: rgb(255 255 255 / 0.9);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8em;
+}
+.echo-tv .tv-home .tv-moment-pill-voice {
+  background: linear-gradient(
+    135deg,
+    rgb(14 165 233 / 0.34),
+    rgb(20 32 54 / 0.62)
+  );
+  border-color: rgb(125 211 252 / 0.44);
+}
+.echo-tv .tv-home .tv-moment-pill[aria-pressed="true"] {
+  background: linear-gradient(
+    135deg,
+    rgb(245 158 11 / 0.34),
+    rgb(56 189 248 / 0.24)
+  );
+  border-color: rgb(253 224 71 / 0.56);
+  color: #fff;
+}
+.echo-tv .tv-home .tv-moment-pill:is(:hover, :focus-visible) {
+  outline: none;
+  transform: translateY(-1px) scale(1.03);
+  background: rgb(255 255 255 / 0.22);
+  border-color: rgb(255 255 255 / 0.56);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.38),
+    0 10px 24px rgb(0 0 0 / 0.32);
+}
+.echo-tv[data-wallpaper="lake"] .tv-home .tv-moment-eyebrow {
+  color: #173842;
+  text-shadow: 0 1px 10px rgb(255 255 255 / 0.65);
+}
+.echo-tv[data-wallpaper="lake"] .tv-home .tv-moment-pill {
+  border-color: rgb(23 56 66 / 0.22);
+  background: rgb(255 255 255 / 0.72);
+  color: #173842;
+  text-shadow: none;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.85),
+    0 6px 16px rgb(15 44 58 / 0.12);
+}
+.echo-tv[data-wallpaper="lake"] .tv-home .tv-moment-pill > kbd {
+  background: rgb(23 56 66 / 0.12);
+  color: #173842;
+}
+.echo-tv[data-wallpaper="lake"] .tv-home .tv-moment-pill[aria-pressed="true"] {
+  border-color: rgb(14 116 144 / 0.55);
+  background: linear-gradient(
+    135deg,
+    rgb(224 242 254 / 0.92),
+    rgb(254 243 199 / 0.88)
+  );
+  color: #0e3a4a;
+}
+.echo-tv .tv-home[data-preview-expanded="true"] .tv-shelf-actions-row {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65em;
+  margin-top: 1.2em;
+  pointer-events: auto;
+}
+.echo-tv .tv-home[data-preview-expanded="true"] .tv-shelf-actions-row .tv-shelf-action {
+  margin-top: 0;
+}
+.echo-tv .tv-home .tv-moment-bar-expanded {
+  margin-top: 0;
+  animation: none;
+}
+.echo-tv .tv-home .tv-moment-bar-expanded .tv-moment-pill:focus {
+  outline: none;
+  background: #fff;
+  color: #202127;
+  border-color: #fff;
+  box-shadow: 0 0.35em 1em rgb(0 0 0 / 0.34);
+  transform: translateY(-1px) scale(1.03);
+}
+.echo-tv .tv-home .tv-moment-bar-expanded .tv-moment-pill:focus > kbd {
+  background: rgb(32 33 39 / 0.12);
+  color: #202127;
+}
+.tv-home[data-ambient="true"] :is(.tv-moment-eyebrow, .tv-moment-bar) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms ease;
 }

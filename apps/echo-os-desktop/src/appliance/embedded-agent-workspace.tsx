@@ -12,6 +12,7 @@ import {
 } from "react-router-dom";
 
 import { createWorkspaceRoute } from "@/app/workspace/workspace-routes";
+import { DesktopWorkspaceShell } from "@/components/workspace/desktop-workspace-shell";
 import { EchoDesktopWindowChromeContext } from "@/components/workspace/embedded-window-bridge";
 import { normalizeWorkspaceRoute } from "@/core/router/desktop-workspace-route";
 
@@ -28,9 +29,11 @@ function EmbeddedWorkspaceLoading() {
 }
 
 function OpenDesktopBrowser({ onOpen }: { onOpen: () => void }) {
+  const navigate = useNavigate();
   useEffect(() => {
     onOpen();
-  }, [onOpen]);
+    navigate(-1);
+  }, [navigate, onOpen]);
   return <EmbeddedWorkspaceLoading />;
 }
 
@@ -109,10 +112,12 @@ export function EmbeddedAgentWorkspace({
             <WorkspaceArtifactRequestReceiver />
             <Suspense fallback={<EmbeddedWorkspaceLoading />}>
               <Routes>
-                {createWorkspaceRoute({
-                  embeddedInWindow: true,
-                  onOpenBrowser: openDesktopBrowser,
-                })}
+                <Route element={<DesktopWorkspaceShell embeddedInWindow />}>
+                  {createWorkspaceRoute({
+                    embeddedInWindow: true,
+                    onOpenBrowser: openDesktopBrowser,
+                  })}
+                </Route>
                 <Route
                   path="/browser"
                   element={<OpenDesktopBrowser onOpen={openDesktopBrowser} />}

@@ -144,7 +144,7 @@ const extensionMap: Record<string, string> = {
 };
 
 export function getFileName(filepath: string) {
-  return filepath.split("/").pop() ?? "";
+  return filepath.split(/[/\\]/).pop() ?? "";
 }
 
 export function getFileExtension(filepath: string) {

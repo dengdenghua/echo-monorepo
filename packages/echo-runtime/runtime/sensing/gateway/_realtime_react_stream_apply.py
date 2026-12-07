@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import uuid
 from typing import TYPE_CHECKING, Any
 
 from runtime.memory.threads.event_log import EventLog
@@ -68,10 +69,13 @@ def _start_orchestrator_bridge(
         bridge_orchestrator_batch,
     )
 
-    tasks: set[asyncio.Task[Any]] | None = getattr(runtime, "_orchestrator_bridge_tasks", None)
-    if tasks is None:
-        tasks = set()
-        runtime._orchestrator_bridge_tasks = tasks  # type: ignore[attr-defined]
+    tasks_by_turn: dict[str, set[asyncio.Task[Any]]] | None = getattr(
+        runtime, "_orchestrator_bridge_tasks_by_turn", None
+    )
+    if tasks_by_turn is None:
+        tasks_by_turn = {}
+        runtime._orchestrator_bridge_tasks_by_turn = tasks_by_turn  # type: ignore[attr-defined]
+    tasks = tasks_by_turn.setdefault(str(turn.id), set())
 
     async def _run() -> None:
         try:
@@ -96,6 +100,110 @@ def _start_orchestrator_bridge(
 
     task = asyncio.create_task(_run())
     tasks.add(task)
+
+
+def _usage_int(tokens: Any, *keys: str) -> int:
+    if not isinstance(tokens, dict):
+        return 0
+    for key in keys:
+        value = tokens.get(key)
+        if type(value) is int and value >= 0:
+            return value
+    return 0
+
+
+def _coerce_task_uuid(raw_id: Any) -> str:
+    candidate = str(raw_id or "").strip()
+    if candidate:
+        try:
+            return str(uuid.UUID(candidate))
+        except ValueError:
+            return str(uuid.uuid5(uuid.NAMESPACE_OID, candidate))
+    return str(uuid.uuid4())
+
+
+def _record_external_engine_usage(
+    runtime: CerebrumRuntime,
+    turn: Turn,
+    receipt: Any,
+) -> None:
+    """Persist per-turn token/cost receipts from external CLI engines."""
+    if not isinstance(receipt, dict):
+        return
+    engine = str(receipt.get("engine") or "").strip().lower()
+    if engine not in {"antigravity", "codebuddy", "dsh", "acp", "opencode"}:
+        return
+    tokens = receipt.get("tokens")
+    input_tokens = _usage_int(tokens, "input", "input_tokens", "prompt_tokens")
+    output_tokens = _usage_int(tokens, "output", "output_tokens", "completion_tokens")
+    if input_tokens == 0 and output_tokens == 0:
+        return
+    raw_cost = receipt.get("cost")
+    cost_usd = (
+        float(raw_cost)
+        if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and raw_cost >= 0
+        else 0.0
+    )
+    raw_model = str(receipt.get("model") or "").strip()
+    if raw_model.lower().startswith(f"{engine}/"):
+        normalized_model = raw_model
+    elif raw_model:
+        normalized_model = f"{engine}/{raw_model}"
+    else:
+        normalized_model = engine
+    journal = getattr(getattr(runtime, "_stack", None), "journal", None)
+    if journal is None or not hasattr(journal, "write_token_usage"):
+        return
+    task_uuid = _coerce_task_uuid(getattr(turn, "task_id", None) or getattr(turn, "id", None))
+    with contextlib.suppress(Exception):
+        journal.write_token_usage(
+            task_id=task_uuid,
+            iteration=1,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost_usd,
+            model=normalized_model,
+            session_id=str(getattr(turn, "thread_id", "") or ""),
+        )
+
+
+async def _apply_visibility_event(
+    turn: Turn,
+    log: EventLog,
+    emitter: EventEmitter,
+    state: _ReactBridgeState,
+    evt: dict[str, Any],
+) -> None:
+    steps = evt.get("steps")
+    if not isinstance(steps, list):
+        steps = []
+    item = VisibilityItem(
+        summary=str(evt.get("summary") or "本轮能力路由 / 委派 / 技能目录决策"),
+        steps=steps,
+        status=ItemStatus.COMPLETED,
+    )
+    state._bind_timeline(item)
+    turn.items.append(item)
+    started_event = log.item_started(turn.thread_id, turn.id, item)
+    await emitter.notify(
+        ServerMethod.ITEM_STARTED,
+        {
+            "threadId": turn.thread_id,
+            "turnId": turn.id,
+            "item": item.model_dump(by_alias=True, mode="json"),
+            "eventId": started_event.event_id,
+        },
+    )
+    completed_event = log.item_completed(turn.thread_id, turn.id, item)
+    await emitter.notify(
+        ServerMethod.ITEM_COMPLETED,
+        {
+            "threadId": turn.thread_id,
+            "turnId": turn.id,
+            "item": item.model_dump(by_alias=True, mode="json"),
+            "eventId": completed_event.event_id,
+        },
+    )
 
 
 async def _apply_react_event(
@@ -226,6 +334,29 @@ async def _apply_react_event(
                 "elapsedMs": evt.get("elapsed_ms", 0),
                 "charsPerSec": evt.get("chars_per_sec", 0.0),
             }
+        with contextlib.suppress(Exception):
+            from runtime.platform.models.context_snapshot import record_engine_context_usage
+
+            last_usage = token_usage.get("last") or token_usage.get("last_token_usage")
+            if isinstance(last_usage, dict):
+                ctx_tokens = int(
+                    last_usage.get("totalTokens")
+                    or last_usage.get("total_tokens")
+                    or (
+                        int(last_usage.get("inputTokens") or last_usage.get("input_tokens") or 0)
+                        + int(last_usage.get("outputTokens") or last_usage.get("output_tokens") or 0)
+                    )
+                    or 0
+                )
+                raw_win = token_usage.get("modelContextWindow") or token_usage.get("model_context_window")
+                ctx_win = int(raw_win) if isinstance(raw_win, (int, float)) and raw_win > 0 else None
+                if ctx_tokens > 0:
+                    record_engine_context_usage(
+                        turn.thread_id,
+                        ctx_tokens,
+                        context_window=ctx_win,
+                        model=getattr(getattr(turn, "params", None), "model", None),
+                    )
         await emitter.notify(
             ServerMethod.THREAD_TOKEN_USAGE_UPDATED,
             {
@@ -267,39 +398,7 @@ async def _apply_react_event(
             await state.update_grounding_evidence(turn, log, emitter, validated_sources)
         return
     if kind == "visibility":
-        # Turn-assembly decision trace (capability routing / delegation
-        # visibility / skill catalog) exported by react_loop. Snapshot-only
-        # item: started + completed back-to-back, no incremental deltas.
-        steps = evt.get("steps")
-        if not isinstance(steps, list):
-            steps = []
-        item = VisibilityItem(
-            summary=str(evt.get("summary") or "本轮能力路由 / 委派 / 技能目录决策"),
-            steps=steps,
-            status=ItemStatus.COMPLETED,
-        )
-        state._bind_timeline(item)
-        turn.items.append(item)
-        started_event = log.item_started(turn.thread_id, turn.id, item)
-        await emitter.notify(
-            ServerMethod.ITEM_STARTED,
-            {
-                "threadId": turn.thread_id,
-                "turnId": turn.id,
-                "item": item.model_dump(by_alias=True, mode="json"),
-                "eventId": started_event.event_id,
-            },
-        )
-        completed_event = log.item_completed(turn.thread_id, turn.id, item)
-        await emitter.notify(
-            ServerMethod.ITEM_COMPLETED,
-            {
-                "threadId": turn.thread_id,
-                "turnId": turn.id,
-                "item": item.model_dump(by_alias=True, mode="json"),
-                "eventId": completed_event.event_id,
-            },
-        )
+        await _apply_visibility_event(turn, log, emitter, state, evt)
         return
     if kind == "react_step_complete":
         await state.flush(turn, log, emitter)
@@ -337,6 +436,8 @@ async def _apply_react_event(
             emitter,
             status=ItemStatus.COMPLETED if success else ItemStatus.FAILED,
         )
+        if success:
+            _record_external_engine_usage(runtime, turn, evt.get("completion_receipt"))
         if not success:
             turn.status = TurnStatus.FAILED
             reason = str(evt.get("terminated_reason") or "react_failed")

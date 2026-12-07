@@ -126,7 +126,7 @@ export function McpSettingsPage() {
     try {
       await approveMCPTrust(name, [], "approved via UI");
       toast.success(t.mcpSettings.toastTrustSuccess(name));
-      await fetchTrust();
+      await Promise.all([fetchTrust(), fetchServers()]);
     } catch {
       toast.error(t.mcpSettings.toastTrustFailed);
     } finally {

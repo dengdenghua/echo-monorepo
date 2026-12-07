@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   },
   logout: vi.fn(),
   credits: 999 as number | undefined,
-  evolution: null as { learning_events: number } | null,
 }));
 
 vi.mock("@/core/agents", () => ({
@@ -37,10 +36,6 @@ vi.mock("@/core/oct/hooks", () => ({
   useOctLink: () => ({
     data: { credits: { surplusCredits: mocks.credits } },
   }),
-}));
-
-vi.mock("@/core/evolution/hooks", () => ({
-  useEvolutionOverview: () => ({ data: mocks.evolution }),
 }));
 
 vi.mock("@/components/workspace/credits-center", () => ({
@@ -64,7 +59,6 @@ beforeEach(() => {
   mocks.agentState.refetch.mockReset();
   mocks.logout.mockReset();
   mocks.credits = 999;
-  mocks.evolution = null;
   window.localStorage.clear();
 });
 
@@ -109,7 +103,7 @@ describe("AgentAvatar", () => {
     expect(screen.getByText("R")).toBeInTheDocument();
   });
 
-  it("draws the default Echo agent with the ECHO mark, not its portrait", () => {
+  it("draws the default Echo agent with the synced huibud pet portrait and falls back to the ECHO mark on error", () => {
     const agent: Agent = {
       name: "echo",
       display_name: "Echo",
@@ -121,9 +115,14 @@ describe("AgentAvatar", () => {
     };
 
     const { container } = render(<AgentAvatar agent={agent} />);
+    expect(container.querySelector('[data-echo-pet="echo-imp"]')).toBeInTheDocument();
+    const img = container.querySelector("img");
+    expect(img).toHaveAttribute("src", "/companion-assets/droplet.png?v=5");
+    expect(screen.queryByText("🤖")).not.toBeInTheDocument();
+
+    fireEvent.error(img!);
     expect(container.querySelector("img")).not.toBeInTheDocument();
     expect(container.querySelector("[data-echo-core]")).toBeInTheDocument();
-    expect(screen.queryByText("🤖")).not.toBeInTheDocument();
   });
 
   it("retries a built-in persona's own avatar route when avatar_url fails", () => {
@@ -227,10 +226,20 @@ describe("AgentFooter roster states", () => {
       { locale: "zh-CN" },
     );
     await user.click(screen.getByRole("button", { name: /当前角色/ }));
-    await user.click(screen.getByRole("menuitem", { name: "组织管理" }));
+    await user.click(screen.getByRole("menuitem", { name: "组织" }));
     expect(screen.getByTestId("route")).toHaveTextContent(
       "/workspace/organizations",
     );
+  });
+  it("omits duplicate organization item from rail account menu since left rail owns it", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AgentFooter variant="rail" />, {
+      initialRoute: "/workspace/realtime/new",
+      locale: "zh-CN",
+    });
+    await user.click(screen.getByTestId("desktop-account-menu"));
+    expect(screen.getByRole("menuitem", { name: "设置" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "组织" })).toBeNull();
   });
   it.each([undefined, 0])(
     "keeps the account entry usable with credits %s",
@@ -368,31 +377,5 @@ describe("AgentFooter roster states", () => {
       screen.getByRole("button", { name: /当前角色 Eve$/ }),
     ).toBeInTheDocument();
     expect(screen.queryByText("EchoAI")).not.toBeInTheDocument();
-  });
-
-  it("keeps the role line at the caption size and draws stars as icons", () => {
-    mocks.evolution = { learning_events: 15 };
-    mocks.agentState.agents = [
-      {
-        name: "general",
-        display_name: "Eve",
-        description: "通用智能助理",
-        avatar_url: "/api/agents/general/avatar",
-        icon: "",
-        model: null,
-        tool_groups: [],
-      },
-    ];
-
-    renderWithProviders(<AgentFooter />, {
-      initialRoute: "/workspace/realtime/thread-1",
-      locale: "zh-CN",
-    });
-
-    const roleLine = screen.getByText(/Lv\.2/).parentElement as HTMLElement;
-    // A custom size next to a text colour must survive tailwind-merge.
-    expect(roleLine).toHaveClass("text-xs", "text-muted-foreground");
-    expect(roleLine.textContent).not.toMatch(/⭐/u);
-    expect(roleLine.querySelectorAll("svg.lucide-star")).toHaveLength(1);
   });
 });

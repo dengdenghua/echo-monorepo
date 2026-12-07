@@ -141,17 +141,35 @@ class MCPTrustStore:
         tool_names: Iterable[str] = (),
         note: str = "",
     ) -> TrustEntry:
+        names = [str(t) for t in tool_names]
         with self._lock:
             entry = TrustEntry(
                 server_name=server_name,
                 approved=True,
                 added_ts=time.time(),
-                tool_digest=_tool_digest(tool_names),
+                tool_digest=_tool_digest(names) if names else "",
                 note=note,
             )
             self._entries[server_name] = entry
             self._save()
             return entry
+
+    def pin_tools_if_unpinned(
+        self,
+        server_name: str,
+        tool_names: Iterable[str],
+    ) -> bool:
+        """Pin the TOFU tool digest once an unpinned approved server registers tools."""
+        names = [str(t) for t in tool_names]
+        if not names:
+            return False
+        with self._lock:
+            entry = self._entries.get(server_name)
+            if entry is None or not entry.approved or entry.tool_digest:
+                return False
+            entry.tool_digest = _tool_digest(names)
+            self._save()
+            return True
 
     def revoke(self, server_name: str) -> bool:
         with self._lock:

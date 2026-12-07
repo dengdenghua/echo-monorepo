@@ -177,9 +177,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [[ "${ECHO_DESKTOP_APP:-os}" == "ai" ]]; then
+  desktop_config_js="$repo_root/apps/echo-ai-web/electron/desktop-config.cjs"
+else
+  desktop_config_js="$repo_root/apps/echo-os-desktop/electron/desktop-config.cjs"
+fi
+if [[ ! -f "$desktop_config_js" ]]; then
+  desktop_config_js="$repo_root/frontend/electron/desktop-config.cjs"
+fi
+
 node -e \
   'const m=require(process.argv[1]);m.ensureDesktopConfigFile({bundledPath:process.argv[2],targetPath:process.argv[3]});m.ensureDesktopResources({bundledRoot:process.argv[4],targetRoot:process.argv[5]});' \
-  "$repo_root/frontend/electron/desktop-config.cjs" \
+  "$desktop_config_js" \
   "$resources/config.desktop.yaml" \
   "$config" \
   "$resources" \

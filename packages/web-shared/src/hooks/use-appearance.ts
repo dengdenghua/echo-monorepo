@@ -1,16 +1,23 @@
-import { swallow } from "@/core/utils/log";
 import { useCallback, useEffect, useState } from "react";
+
+import {
+  CUSTOM_WALLPAPER_KEY,
+  readStoredCustomWallpaper,
+  readStoredWallpaperId,
+  WALLPAPER_KEY_V2,
+  type WallpaperId,
+} from "@/core/appearance/wallpapers";
+import { swallow } from "@/core/utils/log";
 
 /**
  * Appearance preferences:
  *
  *   - cornerScale: global multiplier on all radius tokens (0.5–1.5).
- *       0.5 = crisp, 1 = default, 1.5 = pill / friendly.
- *   - density: global base font size and spacing scale for information
- *       density, from relaxed to ultra-dense.
- *
- * Persisted to localStorage and applied as data-* attributes on <html>
- * so any Tailwind/CSS rule can react via data attributes.
+ *   - density: global base font size and spacing scale (relaxed–ultradense).
+ *   - palette: global curated color palette (echo, ocean, forest, amber, violet, rose).
+ *   - surfaceBackground: chrome backdrop mode across workspace & browser (clean, aurora, wallpaper).
+ *   - backdropSoftness: frosted glass blur & scrim strength for wallpaper mode (crisp, balanced, soft).
+ *   - wallpaperId & customWallpaper: unified backdrop selection synced across start page, desktop shell & settings.
  */
 
 export type CornerScale = 0.5 | 0.75 | 1 | 1.25 | 1.5;
@@ -21,26 +28,89 @@ export type Density =
   | "dense"
   | "ultradense";
 
-/**
- * 配色：ECHO 家族只有一套配色（石墨 / 雪白，只亮一点 core 青光）。曾经的
- * 可选配色（rouge 樱花粉、steel 经典蓝、apricot、violet、mint、teal、emerald、
- * amber 以及自定义主色）会带回品牌之外的色相，已经移除（AI-27）；本地存过的
- * 旧配色 id 在读取时迁回 "echo"。
- */
-export type Palette = "echo";
+export type Palette =
+  | "echo"
+  | "ocean"
+  | "forest"
+  | "amber"
+  | "violet"
+  | "rose";
+
+export type SurfaceBackground = "clean" | "aurora" | "wallpaper";
+export type BackdropSoftness = "crisp" | "balanced" | "soft";
+
+export interface PaletteSwatchMeta {
+  id: Palette;
+  lightPrimary: string;
+  lightSurface: string;
+  darkPrimary: string;
+  darkSurface: string;
+}
+
+export const PALETTE_OPTIONS: readonly PaletteSwatchMeta[] = [
+  {
+    id: "echo",
+    lightPrimary: "#111317",
+    lightSurface: "#eef0f3",
+    darkPrimary: "#eef1f4",
+    darkSurface: "#090a0c",
+  },
+  {
+    id: "ocean",
+    lightPrimary: "#1d4ed8",
+    lightSurface: "#edf2f8",
+    darkPrimary: "#60a5fa",
+    darkSurface: "#0a1019",
+  },
+  {
+    id: "forest",
+    lightPrimary: "#156d49",
+    lightSurface: "#edf4f0",
+    darkPrimary: "#52d198",
+    darkSurface: "#09120e",
+  },
+  {
+    id: "amber",
+    lightPrimary: "#9a5209",
+    lightSurface: "#f5f0e8",
+    darkPrimary: "#f2b454",
+    darkSurface: "#130f0b",
+  },
+  {
+    id: "violet",
+    lightPrimary: "#5b3fd1",
+    lightSurface: "#f1eff8",
+    darkPrimary: "#b49cff",
+    darkSurface: "#0e0b17",
+  },
+  {
+    id: "rose",
+    lightPrimary: "#b02a5b",
+    lightSurface: "#f6eff2",
+    darkPrimary: "#f48fb1",
+    darkSurface: "#150b10",
+  },
+];
 
 const CORNER_KEY = "echo-corner-scale";
 const DENSITY_KEY = "echo-density";
 const PALETTE_KEY = "echo-palette";
-/** Legacy key from the removed custom-colour palette; cleared on load. */
+const SURFACE_BG_KEY = "echo-surface-background";
+const BACKDROP_SOFTNESS_KEY = "echo-backdrop-softness";
+/** Legacy key from the old custom-colour picker; cleared on load. */
 const CUSTOM_COLOR_KEY = "echo-custom-color";
 const APPEARANCE_CHANGE_EVENT = "echo:appearance-change";
+export const APPEARANCE_QUICK_DIALOG_EVENT = "echo:open-appearance-dialog";
 
 const DEFAULT_CORNER: CornerScale = 1;
 const DEFAULT_DENSITY: Density = "comfortable";
 const DEFAULT_PALETTE: Palette = "echo";
+const DEFAULT_SURFACE_BG: SurfaceBackground = "clean";
+const DEFAULT_BACKDROP_SOFTNESS: BackdropSoftness = "balanced";
 
-/** CSS variables the removed custom palette wrote inline on <html>. */
+const CORNER_SCALES: readonly CornerScale[] = [0.5, 0.75, 1, 1.25, 1.5];
+
+/** CSS variables an older inline custom-colour picker may have left on <html>. */
 const LEGACY_CUSTOM_PALETTE_VARS = [
   "--primary",
   "--primary-foreground",
@@ -125,16 +195,8 @@ const DENSITY_TOKENS: Record<
 function readCorner(): CornerScale {
   if (typeof window === "undefined") return DEFAULT_CORNER;
   const raw = window.localStorage.getItem(CORNER_KEY);
-  const v = raw != null ? Number(raw) : NaN;
-  return ([0.5, 0.75, 1, 1.25, 1.5] as const).includes(v as CornerScale)
-    ? (v as CornerScale)
-    : DEFAULT_CORNER;
-}
-
-function readDensity(): Density {
-  if (typeof window === "undefined") return DEFAULT_DENSITY;
-  const raw = window.localStorage.getItem(DENSITY_KEY);
-  return isDensity(raw) ? raw : DEFAULT_DENSITY;
+  const parsed = raw != null ? Number(raw) : NaN;
+  return CORNER_SCALES.find((item) => item === parsed) ?? DEFAULT_CORNER;
 }
 
 function isDensity(value: string | null): value is Density {
@@ -147,31 +209,55 @@ function isDensity(value: string | null): value is Density {
   );
 }
 
-/**
- * ECHO is the only palette. Any other stored id (rouge, steel, apricot,
- * violet, mint, teal, emerald, amber, custom) is migrated to "echo" and the
- * stored custom colour is dropped, so an old preference cannot bring back an
- * off-brand accent or a green success colour.
- */
+function readDensity(): Density {
+  if (typeof window === "undefined") return DEFAULT_DENSITY;
+  const raw = window.localStorage.getItem(DENSITY_KEY);
+  return isDensity(raw) ? raw : DEFAULT_DENSITY;
+}
+
+function isPalette(value: string | null): value is Palette {
+  return PALETTE_OPTIONS.some((option) => option.id === value);
+}
+
 function readPalette(): Palette {
   if (typeof window === "undefined") return DEFAULT_PALETTE;
   try {
     const raw = window.localStorage.getItem(PALETTE_KEY);
-    if (raw !== null && raw !== DEFAULT_PALETTE) {
+    window.localStorage.removeItem(CUSTOM_COLOR_KEY);
+    if (isPalette(raw)) return raw;
+    if (raw !== null) {
       window.localStorage.setItem(PALETTE_KEY, DEFAULT_PALETTE);
     }
-    window.localStorage.removeItem(CUSTOM_COLOR_KEY);
-  } catch (e) {
-    swallow(e, "storage");
+  } catch (error) {
+    swallow(error, "storage");
   }
   return DEFAULT_PALETTE;
 }
 
-function applyPalette() {
+function isSurfaceBackground(value: string | null): value is SurfaceBackground {
+  return value === "clean" || value === "aurora" || value === "wallpaper";
+}
+
+function readSurfaceBackground(): SurfaceBackground {
+  if (typeof window === "undefined") return DEFAULT_SURFACE_BG;
+  const raw = window.localStorage.getItem(SURFACE_BG_KEY);
+  return isSurfaceBackground(raw) ? raw : DEFAULT_SURFACE_BG;
+}
+
+function isBackdropSoftness(value: string | null): value is BackdropSoftness {
+  return value === "crisp" || value === "balanced" || value === "soft";
+}
+
+function readBackdropSoftness(): BackdropSoftness {
+  if (typeof window === "undefined") return DEFAULT_BACKDROP_SOFTNESS;
+  const raw = window.localStorage.getItem(BACKDROP_SOFTNESS_KEY);
+  return isBackdropSoftness(raw) ? raw : DEFAULT_BACKDROP_SOFTNESS;
+}
+
+function applyPalette(palette: Palette) {
   const root = document.documentElement;
-  // ECHO is the unscoped base theme in globals.css: no [data-theme] scope and
-  // no inline accent overrides left behind by the removed custom palette.
-  delete root.dataset.theme;
+  if (palette === DEFAULT_PALETTE) delete root.dataset.theme;
+  else root.dataset.theme = palette;
   for (const v of LEGACY_CUSTOM_PALETTE_VARS) root.style.removeProperty(v);
 }
 
@@ -197,8 +283,26 @@ function applyDensity(density: Density) {
   else root.dataset.density = density;
 }
 
+function applySurfaceBackground(mode: SurfaceBackground) {
+  const root = document.documentElement;
+  if (mode === DEFAULT_SURFACE_BG) delete root.dataset.surfaceBg;
+  else root.dataset.surfaceBg = mode;
+}
+
+function applyBackdropSoftness(softness: BackdropSoftness) {
+  const root = document.documentElement;
+  if (softness === DEFAULT_BACKDROP_SOFTNESS) delete root.dataset.backdropSoftness;
+  else root.dataset.backdropSoftness = softness;
+}
+
 function emitAppearanceChange() {
   window.dispatchEvent(new Event(APPEARANCE_CHANGE_EVENT));
+}
+
+export function openAppearanceDialog() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(APPEARANCE_QUICK_DIALOG_EVENT));
+  }
 }
 
 export function useAppearance() {
@@ -206,18 +310,40 @@ export function useAppearance() {
     useState<CornerScale>(DEFAULT_CORNER);
   const [density, setDensityState] = useState<Density>(DEFAULT_DENSITY);
   const [palette, setPaletteState] = useState<Palette>(DEFAULT_PALETTE);
+  const [surfaceBackground, setSurfaceBackgroundState] =
+    useState<SurfaceBackground>(DEFAULT_SURFACE_BG);
+  const [backdropSoftness, setBackdropSoftnessState] =
+    useState<BackdropSoftness>(DEFAULT_BACKDROP_SOFTNESS);
+  const [wallpaperId, setWallpaperIdState] = useState<WallpaperId>(() =>
+    readStoredWallpaperId(),
+  );
+  const [customWallpaper, setCustomWallpaperState] = useState<string>(() =>
+    readStoredCustomWallpaper(),
+  );
 
   useEffect(() => {
     const syncFromStorage = () => {
       const c = readCorner();
       const d = readDensity();
       const p = readPalette();
+      const sb = readSurfaceBackground();
+      const bs = readBackdropSoftness();
+      const wp = readStoredWallpaperId();
+      const cw = readStoredCustomWallpaper();
+
       setCornerScaleState(c);
       setDensityState(d);
       setPaletteState(p);
+      setSurfaceBackgroundState(sb);
+      setBackdropSoftnessState(bs);
+      setWallpaperIdState(wp);
+      setCustomWallpaperState(cw);
+
       applyCorner(c);
       applyDensity(d);
-      applyPalette();
+      applyPalette(p);
+      applySurfaceBackground(sb);
+      applyBackdropSoftness(bs);
     };
 
     syncFromStorage();
@@ -234,41 +360,111 @@ export function useAppearance() {
     applyCorner(scale);
     try {
       window.localStorage.setItem(CORNER_KEY, String(scale));
-    } catch (e) {
-      swallow(e, "storage");
+    } catch (error) {
+      swallow(error, "storage");
     }
     emitAppearanceChange();
   }, []);
 
-  const setDensity = useCallback((d: Density) => {
-    setDensityState(d);
-    applyDensity(d);
+  const setDensity = useCallback((nextDensity: Density) => {
+    setDensityState(nextDensity);
+    applyDensity(nextDensity);
     try {
-      window.localStorage.setItem(DENSITY_KEY, d);
-    } catch (e) {
-      swallow(e, "storage");
+      window.localStorage.setItem(DENSITY_KEY, nextDensity);
+    } catch (error) {
+      swallow(error, "storage");
     }
     emitAppearanceChange();
   }, []);
 
-  const setPalette = useCallback((p: Palette) => {
-    setPaletteState(p);
-    applyPalette();
+  const setPalette = useCallback((nextPalette: Palette) => {
+    setPaletteState(nextPalette);
+    applyPalette(nextPalette);
     try {
-      window.localStorage.setItem(PALETTE_KEY, p);
-    } catch (e) {
-      swallow(e, "storage");
+      window.localStorage.setItem(PALETTE_KEY, nextPalette);
+    } catch (error) {
+      swallow(error, "storage");
     }
     emitAppearanceChange();
+  }, []);
+
+  const setSurfaceBackground = useCallback((nextMode: SurfaceBackground) => {
+    setSurfaceBackgroundState(nextMode);
+    applySurfaceBackground(nextMode);
+    try {
+      window.localStorage.setItem(SURFACE_BG_KEY, nextMode);
+    } catch (error) {
+      swallow(error, "storage");
+    }
+    emitAppearanceChange();
+  }, []);
+
+  const setBackdropSoftness = useCallback((nextSoftness: BackdropSoftness) => {
+    setBackdropSoftnessState(nextSoftness);
+    applyBackdropSoftness(nextSoftness);
+    try {
+      window.localStorage.setItem(BACKDROP_SOFTNESS_KEY, nextSoftness);
+    } catch (error) {
+      swallow(error, "storage");
+    }
+    emitAppearanceChange();
+  }, []);
+
+  const setWallpaperId = useCallback((nextId: WallpaperId) => {
+    setWallpaperIdState(nextId);
+    try {
+      window.localStorage.setItem(WALLPAPER_KEY_V2, nextId);
+    } catch (error) {
+      swallow(error, "storage");
+    }
+    emitAppearanceChange();
+  }, []);
+
+  const saveCustomWallpaper = useCallback((dataUrl: string): boolean => {
+    try {
+      window.localStorage.setItem(CUSTOM_WALLPAPER_KEY, dataUrl);
+      window.localStorage.setItem(WALLPAPER_KEY_V2, "custom");
+      setCustomWallpaperState(dataUrl);
+      setWallpaperIdState("custom");
+      emitAppearanceChange();
+      return true;
+    } catch (error) {
+      swallow(error, "storage");
+      return false;
+    }
+  }, []);
+
+  const clearCustomWallpaper = useCallback(() => {
+    try {
+      window.localStorage.removeItem(CUSTOM_WALLPAPER_KEY);
+      const current = readStoredWallpaperId();
+      if (current === "custom") {
+        window.localStorage.setItem(WALLPAPER_KEY_V2, "echo-cosmos");
+        setWallpaperIdState("echo-cosmos");
+      }
+      setCustomWallpaperState("");
+      emitAppearanceChange();
+    } catch (error) {
+      swallow(error, "storage");
+    }
   }, []);
 
   return {
     cornerScale,
     density,
     palette,
+    surfaceBackground,
+    backdropSoftness,
+    wallpaperId,
+    customWallpaper,
     setCornerScale,
     setDensity,
     setPalette,
+    setSurfaceBackground,
+    setBackdropSoftness,
+    setWallpaperId,
+    saveCustomWallpaper,
+    clearCustomWallpaper,
   };
 }
 

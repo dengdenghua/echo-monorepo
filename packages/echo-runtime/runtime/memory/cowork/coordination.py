@@ -210,6 +210,84 @@ class CoordinationStore:
             ).fetchone()
         return json.loads(row[0]) if row else {}
 
+    def update_context(self, task_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        """Merge UI/control metadata (e.g. dismissed) into a task's context row."""
+        with self.store._lock, self.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            task = conn.execute(
+                "SELECT thread_id,root_id FROM coordination_tasks t "
+                "LEFT JOIN coordination_context c ON c.task_id=t.id WHERE t.id=?",
+                (task_id,),
+            ).fetchone()
+            if not task:
+                raise ValueError("task not found")
+            row = conn.execute(
+                "SELECT data FROM coordination_context WHERE task_id=?", (task_id,)
+            ).fetchone()
+            current = json.loads(row[0]) if row else {}
+            current.update(patch)
+            encoded = json.dumps(current, ensure_ascii=False)
+            if row:
+                conn.execute(
+                    "UPDATE coordination_context SET data=? WHERE task_id=?",
+                    (encoded, task_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO coordination_context VALUES(?,?,?)",
+                    (task_id, task[1] or task_id, encoded),
+                )
+        return current
+
+    def steer(
+        self,
+        *,
+        message_id: str,
+        actor_id: str,
+        target_id: str,
+        body: str,
+    ) -> dict[str, Any]:
+        """Enqueue a user steering instruction targeting an in-flight coordination task."""
+        message_id = text(message_id, "message id", 160)
+        actor = text(actor_id, "actor", 160)
+        body = text(body, "message", 4000)
+        source_id = f"user:{actor}"
+        digest = hashlib.sha256(
+            json.dumps([source_id, target_id, "message", body], sort_keys=True).encode()
+        ).hexdigest()
+        with self.store._lock, self.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            target = conn.execute(
+                "SELECT thread_id,status FROM coordination_tasks WHERE id=?", (target_id,)
+            ).fetchone()
+            if not target:
+                raise ValueError("task not found")
+            if target[1] in TERMINAL:
+                raise ValueError("task is already terminal")
+            old = conn.execute(
+                "SELECT * FROM coordination_messages WHERE id=?", (message_id,)
+            ).fetchone()
+            if old:
+                return message_row(old)
+            conn.execute(
+                "INSERT INTO coordination_messages VALUES(?,?,?,?,?,?,'[]',?,'pending',?,NULL)",
+                (
+                    message_id,
+                    target[0],
+                    source_id,
+                    target_id,
+                    "message",
+                    body,
+                    digest,
+                    time.time(),
+                ),
+            )
+            self._event(conn, target[0], target_id, "steered", body)
+            row = conn.execute(
+                "SELECT * FROM coordination_messages WHERE id=?", (message_id,)
+            ).fetchone()
+        return message_row(row)
+
     def contexts(self, thread_id: str) -> dict[str, dict[str, Any]]:
         with self.store._lock, self.store._connect() as conn:
             rows = conn.execute(

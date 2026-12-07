@@ -34,11 +34,13 @@ executor would have used.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from runtime.platform.models import AntigenSignature, ToolCall
@@ -66,6 +68,21 @@ _active_trust_engine: ContextVar[TrustEngine | None] = ContextVar(
 _read_only_dispatch: ContextVar[bool] = ContextVar("echo_read_only_dispatch", default=False)
 
 
+@dataclass(frozen=True, slots=True)
+class SubagentDispatchScope:
+    """Propagated sub-agent boundaries across nested meta-skill dispatches."""
+
+    allowed_tools: frozenset[str] | None = None
+    locked_write_root: str | None = None
+    deny_memory_skills: bool = True
+
+
+_subagent_dispatch_scope: ContextVar[SubagentDispatchScope | None] = ContextVar(
+    "echo_subagent_dispatch_scope",
+    default=None,
+)
+
+
 @contextmanager
 def read_only_dispatch_scope(read_only: bool) -> Iterator[None]:
     """Carry a verifier's read-only boundary through nested meta-tools."""
@@ -74,6 +91,38 @@ def read_only_dispatch_scope(read_only: bool) -> Iterator[None]:
         yield
     finally:
         _read_only_dispatch.reset(token)
+
+
+@contextmanager
+def subagent_dispatch_scope(
+    *,
+    allowed_tools: frozenset[str] | None = None,
+    locked_write_root: str | None = None,
+    deny_memory_skills: bool = True,
+) -> Iterator[None]:
+    """Carry sub-agent allowlist, memory isolation, and worktree confinement."""
+    parent = _subagent_dispatch_scope.get()
+    if parent is not None:
+        if parent.allowed_tools is not None and allowed_tools is not None:
+            merged_allowed: frozenset[str] | None = parent.allowed_tools & allowed_tools
+        else:
+            merged_allowed = allowed_tools if allowed_tools is not None else parent.allowed_tools
+        scope = SubagentDispatchScope(
+            allowed_tools=merged_allowed,
+            locked_write_root=locked_write_root or parent.locked_write_root,
+            deny_memory_skills=deny_memory_skills or parent.deny_memory_skills,
+        )
+    else:
+        scope = SubagentDispatchScope(
+            allowed_tools=allowed_tools,
+            locked_write_root=locked_write_root,
+            deny_memory_skills=deny_memory_skills,
+        )
+    token = _subagent_dispatch_scope.set(scope)
+    try:
+        yield
+    finally:
+        _subagent_dispatch_scope.reset(token)
 
 
 def current_trust_engine() -> TrustEngine | None:
@@ -420,10 +469,64 @@ def prepare_inner_dispatch(
     def _blocked(gate: str, reason: str) -> PreparedInnerDispatch:
         return PreparedInnerDispatch(call_args, stripped, GateBlock(gate, reason))
 
+    from runtime.execution.suckers.layers import (
+        ATOMIC_SKILL_NAMES,
+        EPHEMERAL_MEMORY_SKILLS,
+    )
     from runtime.execution.tool_engine.effect_receipts import is_side_effecting
 
-    if _read_only_dispatch.get() and is_side_effecting(skill.affinity):
-        return _blocked(GATE_READ_ONLY, "side-effecting inner tool is outside the verifier scope")
+    affinities = {str(tag).strip().lower() for tag in (getattr(skill, "affinity", None) or [])}
+    if _read_only_dispatch.get() and (
+        is_side_effecting(skill.affinity)
+        or bool(affinities & {"mcp", "external"})
+        or skill_id.lower().startswith(("mcp_", "mcp__"))
+        or skill_id in EPHEMERAL_MEMORY_SKILLS
+        or skill_id in {"lint_check", "format_code", "run_tests"}
+    ):
+        return _blocked(
+            GATE_READ_ONLY, "side-effecting or untrusted inner tool is outside the verifier scope"
+        )
+
+    subagent_scope = _subagent_dispatch_scope.get()
+    if subagent_scope is not None:
+        if subagent_scope.deny_memory_skills and skill_id in EPHEMERAL_MEMORY_SKILLS:
+            return _blocked(GATE_CAPABILITY, f"tool {skill_id!r} is disabled inside sub-agents")
+        if (
+            subagent_scope.allowed_tools is not None
+            and skill_id not in subagent_scope.allowed_tools
+            and (
+                skill_id.lower().startswith(("mcp_", "mcp__"))
+                or bool(
+                    affinities
+                    & {
+                        "exec",
+                        "shell",
+                        "dangerous",
+                        "write",
+                        "edit",
+                        "delete",
+                        "mcp",
+                        "external",
+                        "network",
+                    }
+                )
+                or (is_side_effecting(skill.affinity) and skill_id not in ATOMIC_SKILL_NAMES)
+            )
+        ):
+            return _blocked(
+                GATE_HOST_CONTRACT, f"tool {skill_id!r} is outside the sub-agent tool catalog"
+            )
+        if subagent_scope.locked_write_root:
+            from runtime.execution.suckers._ephemeral_tool_exec import (
+                _ephemeral_write_confine_block,
+            )
+
+            confine_block = _ephemeral_write_confine_block(
+                SimpleNamespace(name=skill_id, input=call_args),
+                skill,
+            )
+            if confine_block is not None:
+                return _blocked(GATE_SCOPE, confine_block)
 
     from runtime.execution.request import current_execution_request
 
@@ -446,6 +549,7 @@ def prepare_inner_dispatch(
         _check_task_capability_permission,
         _declared_write_scope_violation,
         _prepare_scoped_args,
+        _read_before_write_violation,
     )
     from runtime.platform.models import SkillId
 
@@ -465,19 +569,114 @@ def prepare_inner_dispatch(
         if approval is not None:
             return PreparedInnerDispatch(call_args, stripped, approval)
 
-    try:
-        call_args = _prepare_scoped_args(skill, SkillId(skill_id), call_args)
-    except PermissionError as exc:
-        return _blocked(GATE_SCOPE, str(exc))
+    if not (subagent_scope is not None and subagent_scope.locked_write_root):
+        try:
+            call_args = _prepare_scoped_args(skill, SkillId(skill_id), call_args)
+        except PermissionError as exc:
+            return _blocked(GATE_SCOPE, str(exc))
     scope_reason = _declared_write_scope_violation(skill, SkillId(skill_id), call_args)
     if scope_reason is not None:
         return _blocked(GATE_SCOPE, scope_reason)
+    read_guard_reason = _read_before_write_violation(skill_id, call_args)
+    if read_guard_reason is not None:
+        return _blocked(GATE_SCOPE, read_guard_reason)
     fs_target = file_safety_target(skill, call_args)
     if fs_target is not None:
         verdict = check_file_write(fs_target)
         if not verdict.allow:
             return _blocked(GATE_FILE_SAFETY, verdict.reason)
     return PreparedInnerDispatch(call_args, stripped, None)
+
+
+def fence_and_taint_inner_observation(
+    skill_name: str,
+    affinity: list[str] | None,
+    args: dict[str, Any] | None,
+    output: Any,
+) -> Any:
+    """Scan/taint and fence untrusted inner skill outputs before returning to caller."""
+    from runtime.safety.validation.prompt_injection import (
+        is_untrusted_tool,
+        mark_injection_taint,
+        scan_for_injection,
+        wrap_untrusted_observation,
+    )
+
+    if not is_untrusted_tool(skill_name, affinity, args):
+        return output
+    if isinstance(output, str):
+        rendered = output
+    else:
+        try:
+            rendered = json.dumps(output, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            rendered = repr(output)
+    scan = scan_for_injection(rendered)
+    if scan.flagged:
+        mark_injection_taint(scan.severity)
+    return wrap_untrusted_observation(
+        rendered,
+        source=f"tool:{skill_name}",
+        scan=scan,
+    )
+
+
+def execute_prepared_inner_skill(
+    skill: Any,
+    call_args: dict[str, Any],
+    *,
+    caller: str = "inner_dispatch",
+) -> Any:
+    """Invoke a gate-prepared inner skill with file leases, read tracking, and output fencing."""
+    from runtime.execution.misc.file_write_leases import (
+        acquire_file_write_lease,
+        record_file_write_snapshot,
+        verify_file_unchanged_since_read,
+    )
+    from runtime.execution.tool_engine._executor_helpers import (
+        _file_write_lease_owner,
+        _file_write_lease_target,
+        _record_successful_read,
+    )
+    from runtime.execution.tool_engine.coordination_guard import invoke_coordinated
+    from runtime.platform.io.file_coordination import coordinate_file_mutations
+    from runtime.platform.models import ArmId
+
+    skill_name = str(getattr(skill, "name", "") or "")
+    lease_target = _file_write_lease_target(skill, call_args)
+    session = None
+    if lease_target is not None:
+        try:
+            from runtime.platform.process.session import current_session
+
+            session = current_session()
+        except (ImportError, AttributeError, LookupError, RuntimeError):
+            session = None
+        verify_file_unchanged_since_read(session, lease_target)
+        acquire_file_write_lease(
+            session,
+            lease_target,
+            owner=_file_write_lease_owner(
+                actor=getattr(session, "actor", None),
+                arm_id=ArmId(caller),
+                caller=caller,
+            ),
+        )
+
+    with coordinate_file_mutations([lease_target] if lease_target else []):
+        if lease_target is not None:
+            verify_file_unchanged_since_read(session, lease_target)
+        result = invoke_coordinated(skill, call_args)
+
+    _record_successful_read(skill_name, call_args, result)
+    if lease_target is not None and not (isinstance(result, dict) and result.get("error")):
+        record_file_write_snapshot(session, lease_target)
+    return fence_and_taint_inner_observation(
+        skill_name,
+        list(getattr(skill, "affinity", None) or []),
+        call_args,
+        result,
+    )
 
 
 __all__ = [
@@ -492,14 +691,18 @@ __all__ = [
     "GATE_TASK_CAPABILITY",
     "GateBlock",
     "PreparedInnerDispatch",
+    "SubagentDispatchScope",
     "antigen_for",
     "canonical_tool_path",
     "current_execution_policy",
     "current_trust_engine",
+    "execute_prepared_inner_skill",
+    "fence_and_taint_inner_observation",
     "file_safety_target",
     "gate_inner_dispatch",
     "inner_dispatch_risk",
     "prepare_inner_dispatch",
     "read_only_dispatch_scope",
+    "subagent_dispatch_scope",
     "use_trust_engine",
 ]

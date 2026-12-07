@@ -204,6 +204,77 @@ async def _auto_without_opencode(
     return ExecutionRoute(codex.engine, codex.driver, f"{reason}:native_no_model")
 
 
+async def _check_antigravity_admission(
+    route: ExecutionRoute, turn: Any, requested_model: str | None
+) -> ExecutionRoute:
+    from runtime.execution.antigravity_backend import (
+        inspect_readiness as inspect_antigravity_readiness,
+    )
+    from runtime.execution.antigravity_backend import (
+        resolve_model,
+    )
+    from runtime.sensing.gateway.realtime_antigravity_backend import scope_for_turn
+
+    status = await asyncio.to_thread(inspect_antigravity_readiness, scope_for_turn(turn))
+    if not status["available"]:
+        raise EngineSelectionError(
+            status["reason"], engine=EngineId.ANTIGRAVITY, reason="unavailable"
+        )
+    resolve_model(requested_model or getattr(turn.params, "model", None))
+    return route
+
+
+async def _check_dsh_admission(
+    route: ExecutionRoute,
+    turn: Any,
+    requested_model: str | None,
+    *,
+    requested: str,
+    runtime: Any,
+    agent: Any,
+    required: CapabilityRequest,
+    scheduler: dict[str, Any],
+) -> ExecutionRoute:
+    from runtime.execution.dsh_backend import (
+        inspect_readiness as inspect_dsh_readiness,
+    )
+    from runtime.execution.dsh_backend import (
+        resolve_model,
+    )
+    from runtime.sensing.gateway.realtime_dsh_backend import scope_for_turn
+
+    status = await asyncio.to_thread(inspect_dsh_readiness, scope_for_turn(turn))
+    if status["available"]:
+        resolve_model(requested_model or getattr(turn.params, "model", None))
+        return route
+    if requested == "auto":
+        return await _auto_without_opencode(
+            runtime,
+            turn,
+            agent,
+            f"dsh_{status.get('reason_code') or 'unavailable'}",
+            required=required,
+            scheduler=scheduler,
+        )
+    raise EngineSelectionError(status["reason"], engine=EngineId.DSH, reason="unavailable")
+
+
+async def _check_acp_admission(
+    route: ExecutionRoute, turn: Any, requested_model: str | None
+) -> ExecutionRoute:
+    from runtime.execution.acp_custom_backend import (
+        inspect_readiness as inspect_acp_readiness,
+    )
+    from runtime.execution.acp_custom_backend import resolve_model
+    from runtime.sensing.gateway.realtime_acp_backend import scope_for_turn
+
+    status = await asyncio.to_thread(inspect_acp_readiness, scope_for_turn(turn))
+    if not status["available"]:
+        raise EngineSelectionError(status["reason"], engine=EngineId.ACP, reason="unavailable")
+    resolve_model(requested_model or getattr(turn.params, "model", None))
+    return route
+
+
 async def select_turn_execution(
     runtime: Any,
     turn: Turn,
@@ -225,7 +296,8 @@ async def select_turn_execution(
     await require_role_connections(turn, agent)
     context = intent.user_context or {}
     if context.get("cowork_group") and any(
-        str(member).startswith("a2a_") for member in context.get("cowork_responders", [])
+        str(member).startswith(("a2a_", "bot_"))
+        for member in context.get("cowork_responders", [])
     ):
         # Host dispatch only: each member owns its backend and credentials.
         return ExecutionRoute(EngineId.ECHO, "group_fanout", "remote_group_member")
@@ -257,6 +329,11 @@ async def select_turn_execution(
         topology_id=topology_id,
         coordinated=coordinated,
     )
+    configured_default = (
+        EngineId.OPENCODE
+        if default_member == "opencode"
+        else (EngineId.DSH if default_member == "dsh" else None)
+    )
     try:
         route = select_execution_route(
             **scheduler,
@@ -264,8 +341,8 @@ async def select_turn_execution(
             reflection_fast_path=reflection_fast_path,
             requested_engine=None if requested == "auto" else EngineId(requested),
             coding_task=is_coding_task(intent),
-            coordinator_engine=EngineId.OPENCODE if default_member == "opencode" else None,
-            default_engine=EngineId.OPENCODE if default_member == "opencode" else None,
+            coordinator_engine=configured_default,
+            default_engine=configured_default,
             required=required,
         )
     except EngineSelectionError as exc:
@@ -302,42 +379,21 @@ async def select_turn_execution(
             )
         resolve_model(requested_model or getattr(turn.params, "model", None))
         return route
+    if route.engine is EngineId.ANTIGRAVITY:
+        return await _check_antigravity_admission(route, turn, requested_model)
     if route.engine is EngineId.DSH:
-        from runtime.execution.dsh_backend import (
-            inspect_readiness as inspect_dsh_readiness,
+        return await _check_dsh_admission(
+            route,
+            turn,
+            requested_model,
+            requested=requested,
+            runtime=runtime,
+            agent=agent,
+            required=required,
+            scheduler=scheduler,
         )
-        from runtime.execution.dsh_backend import (
-            resolve_model as resolve_dsh_model,
-        )
-        from runtime.sensing.gateway.realtime_dsh_backend import (
-            scope_for_turn as dsh_scope_for_turn,
-        )
-
-        status = await asyncio.to_thread(inspect_dsh_readiness, dsh_scope_for_turn(turn))
-        if not status["available"]:
-            raise EngineSelectionError(
-                status["reason"], engine=EngineId.DSH, reason="unavailable"
-            )
-        resolve_dsh_model(requested_model or getattr(turn.params, "model", None))
-        return route
-    if route.engine is EngineId.GEMINI:
-        from runtime.execution.gemini_backend import (
-            inspect_readiness as inspect_gemini_readiness,
-        )
-        from runtime.execution.gemini_backend import (
-            resolve_model as resolve_gemini_model,
-        )
-        from runtime.sensing.gateway.realtime_gemini_backend import (
-            scope_for_turn as gemini_scope_for_turn,
-        )
-
-        status = await asyncio.to_thread(inspect_gemini_readiness, gemini_scope_for_turn(turn))
-        if not status["available"]:
-            raise EngineSelectionError(
-                status["reason"], engine=EngineId.GEMINI, reason="unavailable"
-            )
-        resolve_gemini_model(requested_model or getattr(turn.params, "model", None))
-        return route
+    if route.engine is EngineId.ACP:
+        return await _check_acp_admission(route, turn, requested_model)
     if route.engine is EngineId.ECHO:
         return route
     if route.engine is EngineId.OPENCODE:
@@ -524,6 +580,30 @@ class CodeBuddyExecutionAdapter:
 
 
 @dataclass(frozen=True, slots=True)
+class AntigravityExecutionAdapter:
+    host: _TurnHost
+    engine = EngineId.ANTIGRAVITY
+
+    async def execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
+        from runtime.sensing.gateway.realtime_antigravity_backend import drive_antigravity
+
+        h = self.host
+        async with h.context.activate(h.runtime, h.turn, h.agent, request.intent, request.text):
+            if await _dispatch_host_driver(h, request, phase):
+                return
+            await drive_antigravity(
+                h.runtime,
+                h.turn,
+                h.log,
+                h.emitter,
+                request.intent,
+                h.agent,
+                h.provider,
+                text=request.text,
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class DshExecutionAdapter:
     host: _TurnHost
     engine = EngineId.DSH
@@ -548,18 +628,18 @@ class DshExecutionAdapter:
 
 
 @dataclass(frozen=True, slots=True)
-class GeminiExecutionAdapter:
+class AcpExecutionAdapter:
     host: _TurnHost
-    engine = EngineId.GEMINI
+    engine = EngineId.ACP
 
     async def execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
-        from runtime.sensing.gateway.realtime_gemini_backend import drive_gemini
+        from runtime.sensing.gateway.realtime_acp_backend import drive_acp
 
         h = self.host
         async with h.context.activate(h.runtime, h.turn, h.agent, request.intent, request.text):
             if await _dispatch_host_driver(h, request, phase):
                 return
-            await drive_gemini(
+            await drive_acp(
                 h.runtime,
                 h.turn,
                 h.log,
@@ -612,8 +692,9 @@ def bind_turn_execution(
         EngineId.CODEX: lambda host: CodexExecutionAdapter(host),
         EngineId.OPENCODE: lambda host: OpenCodeExecutionAdapter(host),
         EngineId.CODEBUDDY: lambda host: CodeBuddyExecutionAdapter(host),
+        EngineId.ANTIGRAVITY: lambda host: AntigravityExecutionAdapter(host),
         EngineId.DSH: lambda host: DshExecutionAdapter(host),
-        EngineId.GEMINI: lambda host: GeminiExecutionAdapter(host),
+        EngineId.ACP: lambda host: AcpExecutionAdapter(host),
         EngineId.ECHO: lambda host: NativeExecutionAdapter(host),
     }
     adapter = adapter_by_engine[route.engine](host)

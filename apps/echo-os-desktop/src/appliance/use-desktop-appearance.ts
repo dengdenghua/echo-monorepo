@@ -15,7 +15,10 @@ import type { CSSProperties } from "react";
 
 import type { DesktopTheme } from "./intent-desktop-surface";
 import type { DesktopWallpaperVariant } from "./desktop-wallpaper";
-import { desktopWallpaperSources } from "./desktop-wallpaper";
+import {
+  desktopWallpaperSources,
+  wallpaperAdaptiveCssVariables,
+} from "./desktop-wallpaper";
 import {
   DEFAULT_LIQUID_GLASS_TUNING,
   isDefaultLiquidGlassTuning,
@@ -28,7 +31,7 @@ import {
 import type {
   MacLiquidGlassIntensity,
   MacLiquidGlassStyle,
-} from "./macos-shell";
+} from "./shell/mac-shell-types";
 
 export type WallpaperVariant = DesktopWallpaperVariant;
 
@@ -38,6 +41,7 @@ export type DesktopAppearance = {
   liquidGlassIntensity: MacLiquidGlassIntensity;
   liquidGlassTuning: LiquidGlassTuning;
   wallpaper: WallpaperVariant;
+  adaptiveAccent?: boolean;
 };
 
 const APPEARANCE_STORAGE_KEY = "echo:desktop-appearance";
@@ -49,6 +53,7 @@ const DEFAULT_APPEARANCE: DesktopAppearance = {
   liquidGlassIntensity: "weak",
   liquidGlassTuning: DEFAULT_LIQUID_GLASS_TUNING,
   wallpaper: "lakeshore",
+  adaptiveAccent: true,
 };
 
 const THEME_NAMES: Record<DesktopTheme, string> = {
@@ -142,6 +147,7 @@ function loadAppearance(): DesktopAppearance {
           ? normalizeLiquidGlassTuning(parsed.liquidGlassTuning)
           : DEFAULT_LIQUID_GLASS_TUNING,
         wallpaper,
+        adaptiveAccent: parsed.adaptiveAccent !== false,
       };
     }
     // 旧四键迁移
@@ -319,6 +325,10 @@ export function useDesktopAppearance() {
     (wallpaper: WallpaperVariant) => update({ wallpaper }),
     [update],
   );
+  const setAdaptiveAccent = useCallback(
+    (adaptiveAccent: boolean) => update({ adaptiveAccent }),
+    [update],
+  );
 
   const cycleWallpaper = useCallback(() => {
     const order: WallpaperVariant[] = [
@@ -344,10 +354,18 @@ export function useDesktopAppearance() {
     });
   }, [update]);
 
+  const wallpaperTone = appearance.theme === "theme-white" ? "snow" : "graphite";
+  const adaptiveAccent = appearance.adaptiveAccent !== false;
+
   const liquidGlassVariables = useMemo(
     () =>
-      liquidGlassCssVariables(appearance.liquidGlassTuning) as CSSProperties,
-    [appearance.liquidGlassTuning],
+      ({
+        ...liquidGlassCssVariables(appearance.liquidGlassTuning),
+        ...(adaptiveAccent
+          ? wallpaperAdaptiveCssVariables(appearance.wallpaper, wallpaperTone)
+          : {}),
+      }) as CSSProperties,
+    [adaptiveAccent, appearance.liquidGlassTuning, appearance.wallpaper, wallpaperTone],
   );
   const liquidGlassUsesNativeDefaults = isDefaultLiquidGlassTuning(
     appearance.liquidGlassTuning,
@@ -355,6 +373,8 @@ export function useDesktopAppearance() {
 
   return {
     ...appearance,
+    adaptiveAccent,
+    setAdaptiveAccent,
     setTheme,
     toggleTheme,
     setLiquidGlassStyle,

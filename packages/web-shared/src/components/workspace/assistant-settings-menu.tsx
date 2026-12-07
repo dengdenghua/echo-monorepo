@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { SlidersHorizontalIcon } from "lucide-react";
 
+import { CompanionSettingsCard } from "@/components/companion/companion-settings-card";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -103,6 +104,9 @@ export function AssistantSettingsMenu() {
                 <span className="text-xs text-muted-foreground">小时后</span>
               </div>
             </div>
+          </div>
+          <div className="border-t border-border-subtle pt-3">
+            <CompanionSettingsCard compact />
           </div>
         </div>
       </DropdownMenuContent>

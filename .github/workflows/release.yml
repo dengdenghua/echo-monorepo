@@ -1,0 +1,178 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "ai-v*.*.*"
+      - "os-v*.*.*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Release target (all, ai, or os)
+        type: choice
+        options: [all, ai, os]
+        default: all
+      preview:
+        description: Build prerelease/unsigned installers
+        type: boolean
+        default: true
+      build_macos:
+        description: Include macOS installers
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve release target and verify versions
+    runs-on: ubuntu-24.04
+    outputs:
+      build_ai: ${{ steps.resolve.outputs.build_ai }}
+      build_os: ${{ steps.resolve.outputs.build_os }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      is_tag: ${{ steps.resolve.outputs.is_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate tag or dispatch target against package versions
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_TARGET: ${{ inputs.target }}
+          DISPATCH_PREVIEW: ${{ inputs.preview }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          root = Path.cwd()
+          event_name = os.environ["EVENT_NAME"]
+          is_tag = os.environ["REF_TYPE"] == "tag"
+          ref_name = os.environ["REF_NAME"]
+
+          root_py_ver = str(tomllib.load((root / "pyproject.toml").open("rb"))["project"]["version"])
+          root_js_ver = str(json.loads((root / "package.json").read_text(encoding="utf-8"))["version"])
+          ai_py_ver = str(tomllib.load((root / "packages/echo-runtime/pyproject.toml").open("rb"))["project"]["version"])
+          ai_js_ver = str(json.loads((root / "apps/echo-ai-web/package.json").read_text(encoding="utf-8"))["version"])
+          os_py_ver = str(tomllib.load((root / "packages/echo-appliance/pyproject.toml").open("rb"))["project"]["version"])
+          os_js_ver = str(json.loads((root / "apps/echo-os-desktop/package.json").read_text(encoding="utf-8"))["version"])
+
+          if root_py_ver != root_js_ver:
+              raise SystemExit(f"Root version mismatch: pyproject={root_py_ver} != package.json={root_js_ver}")
+          if ai_py_ver != ai_js_ver:
+              raise SystemExit(f"Echo AI version mismatch: pyproject={ai_py_ver} != package.json={ai_js_ver}")
+          if os_py_ver != os_js_ver:
+              raise SystemExit(f"Echo OS version mismatch: pyproject={os_py_ver} != package.json={os_js_ver}")
+
+          if is_tag:
+              match = re.fullmatch(
+                  r"(?:(?P<scope>ai|os)-)?v(?P<base>\d+\.\d+\.\d+)(?:-(?P<pre>[A-Za-z0-9.-]+))?",
+                  ref_name,
+              )
+              if match is None:
+                  raise SystemExit(f"Unsupported release tag format: {ref_name!r}")
+              scope = match.group("scope") or "all"
+              base_ver = match.group("base")
+              is_prerelease = match.group("pre") is not None
+              expected = {"ai": ai_py_ver, "os": os_py_ver, "all": root_py_ver}[scope]
+              if base_ver != expected:
+                  raise SystemExit(f"Tag {ref_name!r} version {base_ver!r} != package version {expected!r}")
+              build_ai = scope in {"all", "ai"}
+              build_os = scope in {"all", "os"}
+          else:
+              target = os.environ.get("DISPATCH_TARGET") or "all"
+              is_prerelease = os.environ.get("DISPATCH_PREVIEW", "true").lower() == "true"
+              build_ai = target in {"all", "ai"}
+              build_os = target in {"all", "os"}
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"build_ai={'true' if build_ai else 'false'}\n")
+              fh.write(f"build_os={'true' if build_os else 'false'}\n")
+              fh.write(f"is_prerelease={'true' if is_prerelease else 'false'}\n")
+              fh.write(f"is_tag={'true' if is_tag else 'false'}\n")
+          print(f"event={event_name} ref={ref_name} build_ai={build_ai} build_os={build_os} prerelease={is_prerelease}")
+          PY
+
+  python-packages:
+    needs: prepare
+    uses: ./.github/workflows/build-python-packages.yml
+
+  desktop-ai:
+    needs: prepare
+    if: needs.prepare.outputs.build_ai == 'true'
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      app: ai
+      preview: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+      build_windows: true
+      build_linux: true
+      build_macos: ${{ inputs.build_macos == true }}
+    secrets: inherit
+
+  desktop-os:
+    needs: prepare
+    if: needs.prepare.outputs.build_os == 'true'
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      app: os
+      preview: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+      build_windows: true
+      build_linux: true
+      build_macos: ${{ inputs.build_macos == true }}
+    secrets: inherit
+
+  publish:
+    name: Collect checksums and publish release
+    needs: [prepare, python-packages, desktop-ai, desktop-os]
+    if: ${{ !failure() && !cancelled() && (needs.prepare.outputs.is_tag == 'true' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release bundle on manual dispatch
+        if: needs.prepare.outputs.is_tag != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: monorepo-release-bundle
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release on tag push
+        if: needs.prepare.outputs.is_tag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release-assets/*

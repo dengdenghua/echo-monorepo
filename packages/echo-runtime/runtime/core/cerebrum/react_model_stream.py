@@ -15,12 +15,42 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
 import time
-import uuid
 from collections.abc import Callable, Generator
 from typing import Any
 
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _PUBLIC_UPDATE_LINE_RE as _PUBLIC_UPDATE_LINE_RE,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _REACT_STREAM_LEADERS as _REACT_STREAM_LEADERS,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _ZERO_ANCHOR_STREAM_GATE_CHARS as _ZERO_ANCHOR_STREAM_GATE_CHARS,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _ambient_subagent_root_id as _ambient_subagent_root_id,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _ambient_subagent_session_id as _ambient_subagent_session_id,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _is_context_limit_error as _is_context_limit_error,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _record_model_stream_usage,
+    _safe_stream_end,
+    _stream_answer_lane,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _stream_answer_body as _stream_answer_body,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _stream_has_protocol as _stream_has_protocol,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _strip_public_update_paragraphs as _strip_public_update_paragraphs,
+)
 from runtime.core.cerebrum.react_context import (
     _compress_context,
     _estimate_messages_tokens,
@@ -44,8 +74,6 @@ from runtime.core.cerebrum.react_parsing import (
     _ACTION_RE,
     _FINAL_RE,
     _THOUGHT_RE,
-    _has_react_protocol_stream_prefix,
-    _looks_like_protocol_leak,
     _looks_like_special_tool_envelope,
     extract_streamable_thought,
 )
@@ -61,160 +89,19 @@ from runtime.platform.models.rescue_policy import is_retryable_model_error
 
 _logger = logging.getLogger(__name__)
 
-# Plain, unanchored prose is ambiguous while the provider is still streaming:
-# it can be a normal chat answer, or the beginning of a leaked ReAct/system
-# transcript whose markers arrive a few chunks later. Buffer a modest prefix
-# before exposing it. This keeps ordinary long answers progressive while
-# giving the protocol-echo detector enough text to make a safe decision.
-_ZERO_ANCHOR_STREAM_GATE_CHARS = 24
 
-_REACT_STREAM_LEADERS = (
-    "thought:",
-    "action:",
-    "observation:",
-    "(real tool execution succeeded)",
+_AUTH_FAILURE_MARKERS = (
+    "unauthorized",
+    "authentication",
+    "invalid api key",
+    "current_actor",
+    "登录",
 )
 
 
-def _is_context_limit_error(exc: BaseException) -> bool:
-    text = f"{type(exc).__name__}: {exc}".casefold()
-    return any(
-        marker in text
-        for marker in (
-            "context_length_exceeded",
-            "maximum context length",
-            "context window",
-            "too many tokens",
-            "input is too long",
-            "上下文超过",
-        )
-    )
-
-
-def _stream_answer_body(text: str) -> str:
-    """Return the visible answer lane from a growing provider text buffer."""
-
-    final_match = _FINAL_RE.search(text or "")
-    return final_match.group(1) if final_match else (text or "")
-
-
-_PUBLIC_UPDATE_LINE_RE = re.compile(r"^\s*(?:Update|Progress)\s*:", re.IGNORECASE)
-
-
-def _strip_public_update_paragraphs(text: str) -> str:
-    """Remove ``Update:``/``Progress:`` checkpoint paragraphs from the answer lane.
-
-    In the ReAct protocol these paragraphs are public progress checkpoints that
-    PHASE 6d surfaces as commentary (``commentary_delta``), never as answer
-    prose. When the model writes them inside plain zero-anchor text the
-    ``Final Answer:`` anchor is absent, so ``_stream_answer_body`` would
-    otherwise leak the whole checkpoint into the visible answer message and the
-    same sentence would appear twice (answer tail + commentary). Stripping here
-    keeps the answer lane clean while the parser still recovers the checkpoint
-    text for the commentary channel.
-
-    A checkpoint paragraph starts at a line whose first token is
-    ``Update:``/``Progress:`` and runs until the next blank line or end of
-    text. The paragraph's trailing blank line is dropped too so the answer
-    never ends up with a doubled separator.
-    """
-    if not text:
-        return text
-    out: list[str] = []
-    skipping = False
-    for line in text.split("\n"):
-        stripped = line.lstrip()
-        if skipping:
-            if not stripped:
-                # Blank line terminates the paragraph; swallow it so the
-                # separator that preceded the checkpoint is the only one kept.
-                skipping = False
-            continue
-        if _PUBLIC_UPDATE_LINE_RE.match(line):
-            skipping = True
-            continue
-        out.append(line)
-    return "\n".join(out)
-
-
-def _stream_answer_lane(text: str) -> str:
-    """Return the visible answer lane, stripping public checkpoints.
-
-    Anchored text (has a ``Final Answer:``/``<final_answer>`` marker) is
-    terminal prose and is returned as-is. Zero-anchor prose additionally
-    strips ``Update:``/``Progress:`` paragraphs so the parser's checkpoint
-    (surfaced by PHASE 6d as commentary) does not also leak into the answer.
-    """
-    body = _stream_answer_body(text)
-    if _FINAL_RE.search(text or ""):
-        return body
-    return _strip_public_update_paragraphs(body)
-
-
-def _safe_stream_end(text: str) -> int:
-    """Return the exclusive end that is safe to expose for this delta.
-
-    Only a possible protocol-leader suffix is held back.  Ordinary prose is
-    still released token-by-token, so this protection does not turn short
-    answers back into a single post-response dump.
-    """
-
-    if not text:
-        return 0
-    # Protocol markers are short. Inspect only the tail so both ``\nAct`` and
-    # an already completed ``Action: echo`` leader remain private until the
-    # strict parser can see the complete call. No word-boundary assumption is
-    # needed; holding a rare prose suffix such as "act" for one chunk is safer
-    # than exposing half a control token.
-    tail_start = max(0, len(text) - 64)
-    folded = text.casefold()
-
-    def _at_protocol_boundary(index: int) -> bool:
-        return index == 0 or text[index - 1].isspace() or text[index - 1] in "。.!！?？:：;；"
-
-    for leader in _REACT_STREAM_LEADERS:
-        marker_at = folded.rfind(leader, tail_start)
-        if marker_at != -1 and _at_protocol_boundary(marker_at):
-            return marker_at
-        for prefix_len in range(1, len(leader)):
-            prefix = leader[:prefix_len]
-            if folded.endswith(prefix):
-                prefix_at = len(text) - prefix_len
-                if _at_protocol_boundary(prefix_at):
-                    return prefix_at
-    return len(text)
-
-
-def _stream_has_protocol(text: str) -> bool:
-    """Strict completed-marker check for an in-flight answer lane."""
-
-    return _has_react_protocol_stream_prefix(text) or _looks_like_protocol_leak(text)
-
-
-def _ambient_subagent_session_id() -> str:
-    """Return the sub-agent session id scoped by the bridge's worker thread.
-
-    Lazily imports the ambient ContextVar so the core stream never hard-depends
-    on the sub-agent runtime; unset (parent turn / one-shot child) is ``""`` and
-    the usage row simply goes unattributed.
-    """
-    try:
-        from runtime.execution.subagents._ambient import current_subagent_session_id
-
-        return current_subagent_session_id()
-    except Exception:  # noqa: BLE001 - optional attribution, never breaks streaming
-        return ""
-
-
-def _ambient_subagent_root_id() -> str:
-    """Return the delegated root turn used by the durable spend breaker."""
-
-    try:
-        from runtime.execution.subagents._ambient import current_subagent_root_id
-
-        return current_subagent_root_id()
-    except Exception:  # noqa: BLE001 - optional attribution, never breaks streaming
-        return ""
+def _is_auth_failure_error(exc: BaseException) -> bool:
+    lowered = str(exc).lower()
+    return any(marker in lowered for marker in _AUTH_FAILURE_MARKERS)
 
 
 def _phase_6b_model_stream(
@@ -360,7 +247,7 @@ def _phase_6b_model_stream(
                 ),
             )
             with contextlib.suppress(Exception):
-                record_request_context(thread_id, req.messages, req.tools)
+                record_request_context(thread_id, req.messages, req.tools, model=req.model)
             text_parts: list[str] = []
             thinking_parts: list[str] = []
             resp = state.parse.resp = None
@@ -929,34 +816,17 @@ def _phase_6b_model_stream(
                         "iteration": i + 1,
                         "attempt": _model_failovers,
                     }
-                    _force_convergence_next = state.iteration.force_convergence_next = bool(steps)
+                    # Keep tools enabled on model failover so the fallback model can
+                    # genuinely resume multi-step work from the exact unfinished point.
+                    _force_convergence_next = state.iteration.force_convergence_next = False
                     return _LoopControl.NEXT_ITERATION
-            if not steps:
-                _err_msg = _safe_react_error_message(exc)
-                _err_kind = (
-                    "auth" if "current_actor" in _err_msg or "登录" in _err_msg else "router"
-                )
-                yield {
-                    "type": "react_error",
-                    "kind": _err_kind,
-                    "message": _err_msg,
-                    "iteration": i,
-                    "task_id": str(react_task_id) if react_task_id else None,
-                }
-                _pause.unregister_active(str(react_task_id))
-                return _LoopControl.RETURN_NONE
-            _error_message = str(exc).lower()
-            _auth_failure = any(
-                marker in _error_message
-                for marker in (
-                    "unauthorized",
-                    "authentication",
-                    "invalid api key",
-                    "current_actor",
-                    "登录",
-                )
-            )
-            if not _error_text_was_exposed and not _auth_failure and consecutive_llm_errors < 2:
+            _auth_failure = _is_auth_failure_error(exc)
+            if (
+                not _error_text_was_exposed
+                and not _auth_failure
+                and consecutive_llm_errors < 2
+                and (bool(steps) or is_retryable_model_error(exc))
+            ):
                 consecutive_llm_errors = state.iteration.consecutive_llm_errors = (
                     consecutive_llm_errors + 1
                 )
@@ -981,168 +851,38 @@ def _phase_6b_model_stream(
                     "attempt": consecutive_llm_errors,
                 }
                 return _LoopControl.NEXT_ITERATION
+            if not steps:
+                _err_msg = _safe_react_error_message(exc)
+                _err_kind = (
+                    "auth" if "current_actor" in _err_msg or "登录" in _err_msg else "router"
+                )
+                yield {
+                    "type": "react_error",
+                    "kind": _err_kind,
+                    "message": _err_msg,
+                    "iteration": i,
+                    "task_id": str(react_task_id) if react_task_id else None,
+                }
+                _pause.unregister_active(str(react_task_id))
+                return _LoopControl.RETURN_NONE
             state.emit.terminated_reason = "error"
             return _LoopControl.BREAK
 
         state.iteration.consecutive_llm_errors = 0
         state.parse.raw_text = _raw_text = "".join(text_parts)
-        try:
-            _in_tok = int(getattr(resp, "input_tokens", 0) or 0)
-            _out_tok = int(getattr(resp, "output_tokens", 0) or 0)
-            _cache_read_tok = int(getattr(resp, "cache_read_tokens", 0) or 0)
-            _tok = _in_tok + _out_tok
-            _cost_obj = getattr(resp, "cost", None)
-            _cost = float(getattr(_cost_obj, "usd", 0) or 0) if _cost_obj else 0.0
-            _journal = getattr(stack, "journal", None)
-            if _journal is not None and hasattr(_journal, "write_token_usage"):
-                with contextlib.suppress(Exception):
-                    _journal.write_token_usage(
-                        task_id=str(react_task_id),
-                        session_id=_ambient_subagent_session_id(),
-                        iteration=i + 1,
-                        input_tokens=_in_tok,
-                        output_tokens=_out_tok,
-                        cost_usd=_cost,
-                        model=str(getattr(resp, "model", "") or ""),
-                    )
-            # Feed the process-level cost ledger so ECHO_MAX_COST_USD can
-            # gate further subagent spawns in bridge.py.
-            _governance_cost = _cost
-            if _in_tok or _out_tok:
-                with contextlib.suppress(Exception):
-                    from runtime.platform.budget import UsagePricing
-
-                    _usage_record = UsagePricing.get().record(
-                        str(getattr(resp, "model", "") or "unknown"),
-                        _in_tok,
-                        _out_tok,
-                    )
-                    if _governance_cost <= 0:
-                        _governance_cost = float(_usage_record.cost_usd)
-            _governance_root = _ambient_subagent_root_id()
-            if _governance_root and (_in_tok or _out_tok or _governance_cost):
-                with contextlib.suppress(Exception):
-                    from runtime.execution.subagents.governance import governance_store
-
-                    _governance_snapshot = governance_store().record_usage(
-                        _governance_root,
-                        usage_id=(
-                            f"{_ambient_subagent_session_id()}:{react_task_id}:"
-                            f"{i + 1}:{uuid.uuid4().hex}"
-                        ),
-                        session_id=_ambient_subagent_session_id(),
-                        task_id=str(react_task_id or ""),
-                        iteration=i + 1,
-                        model=str(getattr(resp, "model", "") or ""),
-                        input_tokens=_in_tok,
-                        output_tokens=_out_tok,
-                        cost_usd=_governance_cost,
-                    )
-                    if (
-                        _governance_snapshot.get("breaker") == "tripped"
-                        and react_task_id is not None
-                        and not _pause.is_pause_requested(str(react_task_id))
-                    ):
-                        _pause.request_pause(
-                            task_id=str(react_task_id),
-                            reason="subagent_subtree_budget",
-                            requested_by="system",
-                            note=(
-                                "自动暂停 · 协作子树预算已触发 · 累计 tokens "
-                                f"{int(_governance_snapshot.get('tokens_used') or 0):,}/"
-                                f"{int(_governance_snapshot.get('token_limit') or 0):,} · "
-                                f"${float(_governance_snapshot.get('cost_usd') or 0):.3f}/"
-                                f"${float(_governance_snapshot.get('cost_limit_usd') or 0):.3f}"
-                            ),
-                            thread_id=thread_id or "",
-                            agent_id=_agent_id_for_pause,
-                        )
-            _updated = _pause.update_active_usage(
-                str(react_task_id),
-                tokens_delta=_tok,
-                input_tokens_delta=_in_tok,
-                output_tokens_delta=_out_tok,
-                cache_read_tokens_delta=_cache_read_tok,
-                # Provider input usage is the strongest available measure of
-                # the live request footprint because it includes tool schemas
-                # and other provider-visible prompt material that the local
-                # message estimator cannot see.
-                current_context_tokens=_in_tok,
-                context_capacity_tokens=context_budget_tokens_for_model(
-                    str(getattr(resp, "model", "") or effective_model or "")
-                ),
-                cost_delta=_cost,
-            )
-            # Three distinct quantities are intentionally kept separate:
-            # current request context, cumulative token accounting, and hard
-            # monetary spend. Re-sent prompt tokens make the cumulative token
-            # counter grow much faster than the live context window, so it is
-            # warn-only unless strict legacy accounting is explicitly enabled.
-            if react_task_id is not None and _updated is not None:
-                _token_pct = (
-                    _updated.tokens_spent / _updated.max_tokens if _updated.max_tokens > 0 else 0
-                )
-                _usd_pct = _updated.cost_usd / _updated.max_usd if _updated.max_usd > 0 else 0
-                _context_pct = (
-                    _updated.current_context_tokens / _updated.context_capacity_tokens
-                    if _updated.context_capacity_tokens > 0
-                    else 0.0
-                )
-                _token_pressure = _token_pct >= _budget_pause_threshold
-                _cost_pressure = _usd_pct >= _budget_pause_threshold
-                _strict_token_pause = (
-                    _budget_auto_pause_enabled
-                    and _cumulative_token_auto_pause_enabled
-                    and _token_pressure
-                )
-                _hard_cost_pause = _budget_auto_pause_enabled and _cost_pressure
-                if _token_pressure or _cost_pressure:
-                    _logger.warning(
-                        "react_loop accounting budget above threshold · task %s · "
-                        "context %d/%d (%.0f%%) · cumulative tokens %d/%d (%.0f%%) · "
-                        "usd %.3f/%.3f (%.0f%%) · %s",
-                        react_task_id,
-                        _updated.current_context_tokens,
-                        _updated.context_capacity_tokens,
-                        _context_pct * 100,
-                        _updated.tokens_spent,
-                        _updated.max_tokens,
-                        _token_pct * 100,
-                        _updated.cost_usd,
-                        _updated.max_usd,
-                        _usd_pct * 100,
-                        (
-                            "auto-pausing on cost"
-                            if _hard_cost_pause
-                            else "auto-pausing on cumulative tokens"
-                            if _strict_token_pause
-                            else "warning only"
-                        ),
-                    )
-                    if (_hard_cost_pause or _strict_token_pause) and not _pause.is_pause_requested(
-                        str(react_task_id)
-                    ):
-                        _limit_label = "成本预算" if _hard_cost_pause else "累计处理量"
-                        _pause.request_pause(
-                            task_id=str(react_task_id),
-                            reason="budget_near_limit",
-                            requested_by="system",
-                            note=(
-                                f"自动暂停 · {_limit_label}临界 · 当前上下文 "
-                                f"{_updated.current_context_tokens:,}/"
-                                f"{_updated.context_capacity_tokens:,} · 累计 tokens "
-                                f"{_updated.tokens_spent:,}/"
-                                f"{_updated.max_tokens:,} "
-                                f"({int(_token_pct * 100)}%) · "
-                                f"${_updated.cost_usd:.3f}/"
-                                f"${_updated.max_usd:.3f} "
-                                f"({int(_usd_pct * 100)}%) · 加预算继续"
-                            ),
-                            thread_id=thread_id or "",
-                            agent_id=_agent_id_for_pause,
-                        )
-        except (AttributeError, TypeError):
-            _logger.debug("budget check failed", exc_info=True)
+        _record_model_stream_usage(
+            resp=resp,
+            stack=stack,
+            react_task_id=react_task_id,
+            iteration_idx=i,
+            effective_model=effective_model,
+            pause_controller=_pause,
+            budget_pause_threshold=_budget_pause_threshold,
+            budget_auto_pause_enabled=_budget_auto_pause_enabled,
+            cumulative_token_auto_pause_enabled=_cumulative_token_auto_pause_enabled,
+            thread_id=thread_id,
+            agent_id_for_pause=_agent_id_for_pause,
+        )
         return _LoopControl.CONTINUE
     finally:
         # Wave B: writes already land on state at their assignment sites, so

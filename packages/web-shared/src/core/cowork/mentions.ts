@@ -75,7 +75,11 @@ export function coworkSessionToMentionMembers(
     members.set(safeId, {
       name: profile?.name || previous?.name || safeId,
       display_name: displayName,
-      icon: profile?.icon ?? (participantIcon || previous?.icon),
+      icon:
+        profile?.icon ??
+        (participantIcon ||
+          previous?.icon ||
+          (kind === "human" ? "user" : undefined)),
       description:
         profile?.description ??
         (participantDescription || previous?.description),

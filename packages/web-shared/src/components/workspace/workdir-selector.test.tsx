@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
@@ -97,6 +98,8 @@ describe("<WorkDirSelector />", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
         json: vi.fn().mockResolvedValue({
           entries: [
             { name: "F:", path: "F:/", type: "dir", depth: 0, size: null },
@@ -322,6 +325,8 @@ describe("<WorkDirSelector />", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
         json: vi.fn().mockResolvedValue({
           entries: [
             { name: "F:", path: "F:/", type: "dir", depth: 0, size: null },
@@ -437,5 +442,116 @@ describe("<WorkDirSelector />", () => {
       expect(screen.getByTitle("Personal space")).toBeInTheDocument(),
     );
     expect(screen.queryByText("Browse current folder")).toBeNull();
+  });
+
+  it("opens the in-page folder browser from the location menu without error hint and selects the current directory", async () => {
+    const onWorkDirChange = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/fs/browse-dirs")) {
+        const parsed = new URL(url, "http://localhost");
+        const path = parsed.searchParams.get("path");
+        if (!path) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              path: "",
+              parent: null,
+              entries: [
+                { name: "E:", path: "E:\\", type: "dir", depth: 0, size: null },
+              ],
+            }),
+          };
+        }
+        if (path === "E:\\") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              path: "E:\\",
+              parent: "",
+              entries: [
+                { name: "tmp", path: "E:\\tmp", type: "dir", depth: 0, size: null },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path,
+            parent: "E:\\",
+            entries: [
+              { name: "echo-demo-lru", path: "E:\\tmp\\echo-demo-lru", type: "dir", depth: 0, size: null },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          execution_nodes: [],
+          wsl: { available: false, distros: [] },
+          remote: { enabled: false, can_manage: false, connections: [] },
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <WorkDirSelector
+        workDir=""
+        variant="muted"
+        location={{ value: { kind: "local" }, onChange: vi.fn() }}
+        onWorkDirChange={onWorkDirChange}
+      />,
+    );
+
+    await user.click(screen.getByTestId("work-location-trigger"));
+    await user.hover(await screen.findByTestId("work-location-local"));
+    const browseAction = await screen.findByRole("menuitem", {
+      name: /Browse folders/,
+    });
+    fireEvent.click(browseAction);
+
+    await screen.findByText("E:");
+    expect(screen.queryByText(/Paste a full path/i)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "E:" }));
+    await screen.findByText("tmp");
+
+    await user.click(screen.getByRole("button", { name: "tmp" }));
+    await screen.findByText("echo-demo-lru");
+
+    await user.click(screen.getByTestId("choose-current-browse-dir"));
+    expect(onWorkDirChange).toHaveBeenCalledWith("E:\\tmp");
+
+    // Verify drive root exposes ".. / Drives & shortcuts" back to roots.
+    await user.click(screen.getByTestId("work-location-trigger"));
+    await user.hover(await screen.findByTestId("work-location-local"));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Browse folders/ }),
+    );
+    await screen.findByText("E:");
+    await user.click(screen.getByRole("button", { name: "E:" }));
+    const drivesBack = await screen.findByRole("button", {
+      name: /Drives & shortcuts/,
+    });
+    const browseCallsBeforeRootBack = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes("/api/fs/browse-dirs"),
+    ).length;
+    await user.click(drivesBack);
+    await waitFor(() => {
+      const browseCalls = fetchMock.mock.calls.filter(([u]) =>
+        String(u).includes("/api/fs/browse-dirs"),
+      );
+      expect(browseCalls.length).toBeGreaterThan(browseCallsBeforeRootBack);
+      const lastUrl = String(browseCalls[browseCalls.length - 1]?.[0]);
+      expect(lastUrl).not.toContain("path=");
+    });
   });
 });

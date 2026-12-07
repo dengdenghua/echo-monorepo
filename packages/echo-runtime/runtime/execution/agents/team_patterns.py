@@ -92,6 +92,16 @@ _COORDINATOR_FOLLOWUP_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Diagnostic / explanation questions ask why a turn failed rather than asking
+# the coordinator to resume execution or re-dispatch the team.
+_DIAGNOSTIC_QUERY_RE = re.compile(
+    r"(?:什么原因|啥原因|为什么|为啥|怎么报错|报错原因|失败原因|怎么失败|"
+    r"发生了什么|出了什么问题|啥问题|怎么回事|什么情况|"
+    r"why did|what happened|what went wrong)",
+    re.IGNORECASE,
+)
+_RESUME_ACTION_RE = re.compile(r"(?:继续|接着|恢复|重跑|重试|retry|resume)", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class TeamPatternSpec:
@@ -196,6 +206,17 @@ def is_coordinator_followup(message: str) -> bool:
     return bool(_COORDINATOR_FOLLOWUP_RE.fullmatch(str(message or "").strip()))
 
 
+def is_diagnostic_query(message: str) -> bool:
+    """Whether a short turn only asks why an earlier turn failed or behaved as it did."""
+
+    text = str(message or "").strip()
+    if not text or len(text) > 120:
+        return False
+    if requires_coordinated_execution(text) or _RESUME_ACTION_RE.search(text):
+        return False
+    return bool(_DIAGNOSTIC_QUERY_RE.search(text))
+
+
 def select_team_pattern(
     message: str,
     *,
@@ -218,6 +239,12 @@ def select_team_pattern(
 
     if is_team_presence_query(text):
         return TeamPatternDecision(TEAM_PATTERNS["presence_check"], "roster state query")
+
+    if is_diagnostic_query(text):
+        return TeamPatternDecision(
+            TEAM_PATTERNS["focused_reply"],
+            "diagnostic or explanation question is answered directly by the coordinator",
+        )
 
     if is_coordinator_followup(text):
         return TeamPatternDecision(
@@ -303,6 +330,7 @@ __all__ = [
     "TeamPatternSpec",
     "is_explicit_group_work_request",
     "is_coordinator_followup",
+    "is_diagnostic_query",
     "is_team_presence_query",
     "pattern_member_context_mode",
     "pattern_member_role",

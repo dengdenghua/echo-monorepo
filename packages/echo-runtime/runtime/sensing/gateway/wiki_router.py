@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -210,6 +211,57 @@ def _load_manifest() -> dict[str, Any]:
 # ═══════════════════════════════════════════════════════════
 
 
+_SENSITIVE_HOME_REL_DIRS: tuple[tuple[str, ...], ...] = (
+    (".ssh",),
+    (".aws",),
+    (".kube",),
+    (".gnupg",),
+    (".docker",),
+    (".password-store",),
+    (".config", "google-chrome"),
+    (".config", "chromium"),
+    (".config", "BraveSoftware"),
+    (".config", "firefox"),
+    (".config", "microsoft-edge"),
+    (".mozilla",),
+    ("Library", "Application Support", "Google", "Chrome"),
+    ("Library", "Application Support", "Firefox"),
+    ("AppData", "Local", "Google", "Chrome"),
+    ("AppData", "Local", "Microsoft", "Edge"),
+    ("AppData", "Roaming", "Mozilla", "Firefox"),
+)
+
+
+def _system_root_paths() -> list[Path]:
+    raw_dirs: list[str] = [
+        "/etc",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/var/run",
+        "/System",
+        "/usr",
+        "/bin",
+        "/sbin",
+    ]
+    if os.name == "nt":
+        for key, fallback in (
+            ("SystemRoot", r"C:\Windows"),
+            ("ProgramFiles", r"C:\Program Files"),
+            ("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        ):
+            val = os.environ.get(key) or fallback
+            if val:
+                raw_dirs.append(val)
+    out: list[Path] = []
+    for raw in raw_dirs:
+        try:
+            out.append(Path(raw).resolve())
+        except OSError:
+            continue
+    return out
+
+
 def _validate_user_root(root: str | None) -> Path | None:
     if not root or not isinstance(root, str):
         return None
@@ -225,6 +277,20 @@ def _validate_user_root(root: str | None) -> Path | None:
         return None
     if not p.is_dir():
         return None
+    if p.parent == p:
+        return None
+    for banned in _system_root_paths():
+        if p == banned or banned in p.parents:
+            return None
+    try:
+        home = Path.home().resolve()
+    except OSError:
+        home = None
+    if home is not None:
+        for rel_parts in _SENSITIVE_HOME_REL_DIRS:
+            cand = home.joinpath(*rel_parts)
+            if p == cand or cand in p.parents:
+                return None
     return p
 
 

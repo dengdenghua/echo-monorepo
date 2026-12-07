@@ -92,11 +92,10 @@ export function useConversationMode({
     !!effectiveAgentId &&
     effectiveAgentId !== "general" &&
     effectiveAgentId !== "echo";
+  const isExplicitChatRouteMode =
+    routeMode === "chat" || routeMode === "flash" || routeMode === "thinking";
   const isExplicitConversationMode =
-    isEchoAssistant ||
-    isExplicitAgentSelected ||
-    routeMode === "chat" ||
-    routeMode === "flash";
+    isEchoAssistant || isExplicitAgentSelected || isExplicitChatRouteMode;
   const isCodingWorkspaceMode =
     isProjectCodeMode ||
     ((isAgentRoute || isRealtimeRoute) && !isExplicitConversationMode);
@@ -135,13 +134,15 @@ export function useConversationMode({
   );
   const effectiveMode: ReasoningMode = isEchoAssistant
     ? "chat"
-    : isCodingWorkspaceMode
+    : isProjectCodeMode
       ? "code"
-      : isAgentRoute && routeMode === "deep"
+      : isExplicitChatRouteMode
         ? routeMode
-        : isAgentRoute
-          ? "react"
-          : "react";
+        : isCodingWorkspaceMode
+          ? "code"
+          : routeMode === "deep"
+            ? "deep"
+            : "react";
   const streamMode: ReasoningMode | "team" = collaborationEnabled
     ? "team"
     : effectiveMode;

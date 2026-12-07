@@ -8,6 +8,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui/tabs";
+import { AgentAutomationsTab } from "./agent-automations-tab";
 import { AutomationConfiguredTab } from "./automation-configured-tab";
 import { AutomationHistoryTab } from "./automation-history-tab";
 import { AutomationTemplatesTab } from "./automation-templates-tab";
@@ -15,8 +16,8 @@ import { AutomationCreateDialog } from "./automation-create-dialog";
 import type { AutomationTemplate } from "./automation-templates-tab";
 
 /**
- * 自动化 / 订阅面板 —— 复用现有自动化页面的「已配置 / 执行历史 / 任务模板」
- * 三个 tab，供助理对话右侧面板内嵌展示订阅与定时任务。
+ * 自动化 / 订阅面板 —— 包含 Codex 式 Agent 自动化、情报订阅、执行历史与模板，
+ * 供助理对话右侧面板内嵌展示。
  */
 export function AutomationSubscriptionPanel({
   className,
@@ -25,7 +26,7 @@ export function AutomationSubscriptionPanel({
   className?: string;
   onClose?: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState("configured");
+  const [activeTab, setActiveTab] = useState("agent-automations");
   const [createOpen, setCreateOpen] = useState(false);
   const [presetTemplate, setPresetTemplate] = useState<AutomationTemplate | null>(null);
 
@@ -45,7 +46,7 @@ export function AutomationSubscriptionPanel({
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold">自动化 / 订阅</div>
           <div className="truncate text-xs text-muted-foreground">
-            定时任务、订阅推送与执行记录
+            Agent 定时任务、收件箱与情报订阅
           </div>
         </div>
         {onClose && (
@@ -66,10 +67,16 @@ export function AutomationSubscriptionPanel({
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList variant="line" className="mb-3 h-8 w-fit">
             <TabsTrigger
+              value="agent-automations"
+              className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+            >
+              Agent 自动化
+            </TabsTrigger>
+            <TabsTrigger
               value="configured"
               className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
             >
-              已配置
+              情报订阅
             </TabsTrigger>
             <TabsTrigger
               value="history"
@@ -84,6 +91,10 @@ export function AutomationSubscriptionPanel({
               任务模板
             </TabsTrigger>
           </TabsList>
+
+          <TabsContent value="agent-automations" className="mt-0">
+            <AgentAutomationsTab compact />
+          </TabsContent>
 
           <TabsContent value="configured" className="mt-0">
             <AutomationConfiguredTab />

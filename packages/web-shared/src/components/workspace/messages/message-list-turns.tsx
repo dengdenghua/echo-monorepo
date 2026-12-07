@@ -30,10 +30,20 @@ export const MESSAGE_LIST_TIMEOUT_WARNING_MS = 300_000;
 export const MESSAGE_LIST_STALL_HINT_MS = 60_000;
 export type SubtaskUpdate = Partial<Subtask> & { id: string };
 
+const _CONTENT_REVISION_CACHE = new WeakMap<object, string>();
+const _MESSAGE_REVISION_CACHE = new WeakMap<
+  Message,
+  { content: Message["content"]; rev: string }
+>();
+
 /** Cheap stable revision for memo caches: length plus a 32-bit text hash. */
 export function messageContentRevision(
   content: Message["content"] | undefined,
 ): string {
+  if (Array.isArray(content)) {
+    const hit = _CONTENT_REVISION_CACHE.get(content);
+    if (hit !== undefined) return hit;
+  }
   const text =
     typeof content === "string"
       ? content
@@ -51,7 +61,22 @@ export function messageContentRevision(
     hash ^= text.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
-  return `${text.length}:${hash >>> 0}`;
+  const rev = `${text.length}:${hash >>> 0}`;
+  if (Array.isArray(content)) {
+    _CONTENT_REVISION_CACHE.set(content, rev);
+  }
+  return rev;
+}
+
+export function cachedMessageRevision(message: Message | undefined): string {
+  if (!message) return "0:0";
+  const cached = _MESSAGE_REVISION_CACHE.get(message);
+  if (cached && cached.content === message.content) {
+    return cached.rev;
+  }
+  const rev = messageContentRevision(message.content);
+  _MESSAGE_REVISION_CACHE.set(message, { content: message.content, rev });
+  return rev;
 }
 
 /**
@@ -108,7 +133,7 @@ export function useMessageListHistoryVersion({
         parts.push(
           `${group.type}:${group.id ?? groupIndex}:${group.messages.length}:${
             lastMessage?.id ?? ""
-          }:${messageContentRevision(lastMessage?.content)}`,
+          }:${cachedMessageRevision(lastMessage)}`,
         );
       }
     }

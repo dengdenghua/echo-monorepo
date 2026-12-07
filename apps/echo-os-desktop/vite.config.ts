@@ -230,6 +230,8 @@ export default defineConfig({
     proxy: proxyConfig,
   },
   build: {
+    target: "es2022",
+    cssTarget: "chrome120",
     outDir: "dist",
     sourcemap: process.env.ECHO_SOURCEMAP === "1" ? "hidden" : false,
     reportCompressedSize: true,

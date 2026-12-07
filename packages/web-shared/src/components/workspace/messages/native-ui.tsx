@@ -185,7 +185,7 @@ function ResponseForm({
         event.preventDefault();
         if (!complete || stateRef.current.clientMessageId) return;
         const previous = stateRef.current;
-        const clientMessageId = `ui-${crypto.randomUUID()}`;
+        const clientMessageId = `itm_ui_${crypto.randomUUID()}`;
         update({ ...previous, clientMessageId });
         const accepted = dispatchQuickReply({
           threadId,

@@ -5,7 +5,7 @@
 # is for computers that cannot download them: it is build.yml plus the pinned
 # engines that extras/desktop/prepare-codex-*.cjs and prepare-opencode.py
 # materialize first. The packaged app verifies a bundled engine before it
-# starts (frontend/electron/backend-runtime.cjs) and refuses to run a
+# starts (apps/<app>/electron/backend-runtime.cjs) and refuses to run a
 # tampered one.
 #
 # `extends` resolves from apps/<app>/, like every path here, and

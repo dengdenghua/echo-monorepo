@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "$IMAGE_DIR/../.." && pwd)"
 FRONTEND_DIR="$REPO_ROOT/frontend"
 RECOVERY_DIR="$REPO_ROOT/packaging/recovery"
 NATIVE_AGENT_PREPARE="$IMAGE_DIR/prepare-native-agent-runtime.sh"
+ECHO_SHELL_PREPARE="$IMAGE_DIR/prepare-echo-shell-runtime.sh"
 NATIVE_SHELL_VERIFY="$IMAGE_DIR/verify-native-shell-package.cjs"
 # shellcheck source=packaging/image/secure-boot-options.sh
 source "$IMAGE_DIR/secure-boot-options.sh"
@@ -75,6 +76,13 @@ fi
 }
 echo "== Materialize locked native Agent runtime =="
 "$NATIVE_AGENT_PREPARE"
+
+[[ -x "$ECHO_SHELL_PREPARE" ]] || {
+  echo "zero-Electron echo_shell preparation tool is missing" >&2
+  exit 1
+}
+echo "== Materialize zero-Electron echo_shell v0.3.0 runtime =="
+"$ECHO_SHELL_PREPARE"
 
 "$IMAGE_DIR/verify-image.sh" --static
 if [[ "$MODE" == "--prepare-only" ]]; then

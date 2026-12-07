@@ -8,8 +8,11 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useI18n } from "@/core/i18n/hooks";
+import { canonicalAgentId } from "@/core/agents/aliases";
 import { useAgents } from "@/core/agents/hooks";
+import { builtinPersonaDisplayName } from "@/core/agents/persona-display";
 import { PersonaGlyph } from "@/components/brand/persona-glyph";
+import { SubagentRoleGlyph } from "@/components/brand/subagent-icon";
 import { cn } from "@/lib/utils";
 import { emitAgentWorkbenchFocus } from "@/components/workspace/agent-workbench-events";
 import { subagentAvatarSrc } from "@/components/workspace/agent-workbench-utils";
@@ -130,11 +133,13 @@ function isImageAvatar(avatar: string): boolean {
 function AgentAvatar({
   agent,
   large = false,
+  virtualHint,
 }: {
   agent: InlineSubagentInfo;
   large?: boolean;
+  virtualHint?: string | null;
 }) {
-  const className = large ? "size-8" : "size-4";
+  const className = large ? "size-8" : "size-5";
   const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
   // The cached installed roster also repairs older receipts that omitted
   // visuals. Match the exact role ID, never an unrelated same-name persona.
@@ -160,6 +165,15 @@ function AgentAvatar({
         alt=""
         src={avatar}
         className={cn(className, "rounded-md object-cover")}
+      />
+    );
+  }
+  if (virtualHint) {
+    return (
+      <SubagentRoleGlyph
+        hint={virtualHint}
+        size={large ? "md" : "sm"}
+        className={cn(className, "rounded-md")}
       />
     );
   }
@@ -189,7 +203,32 @@ export function KimiStyleSubagentCard({
   turnIndex?: number;
   paired?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { agents: installedAgents } = useAgents();
+  const canonicalId = canonicalAgentId(agent.id);
+  const isRegisteredPersona =
+    agent.role === "cowork" ||
+    Boolean(builtinPersonaDisplayName(canonicalId)) ||
+    installedAgents.some((role) => canonicalAgentId(role.name) === canonicalId);
+  const distinctRole =
+    agent.role &&
+    agent.role.trim().toLowerCase() !== agent.name.trim().toLowerCase() &&
+    agent.role.trim().toLowerCase() !== agent.id.trim().toLowerCase()
+      ? agent.role.trim()
+      : "";
+  const isZh = locale.startsWith("zh");
+  const virtualHint = !isRegisteredPersona
+    ? [agent.role, agent.id, agent.name].filter(Boolean).join(" ") || "virtual"
+    : null;
+  const virtualBadge = !isRegisteredPersona
+    ? distinctRole
+      ? isZh
+        ? `临时 · ${distinctRole}`
+        : `Virtual · ${distinctRole}`
+      : isZh
+        ? "临时"
+        : "Virtual"
+    : null;
   const detailId = `${useId()}-agent-preview`;
   const [previewSuppressed, setPreviewSuppressed] = useState(false);
   const [reportOpen, setReportOpen] = useState(agent.status === "error");
@@ -218,6 +257,7 @@ export function KimiStyleSubagentCard({
       agent: {
         id: agent.id,
         name: agent.name,
+        sessionId: agent.sessionId,
         role: agent.role,
         avatar: agent.avatar,
         status: agent.status,
@@ -283,13 +323,32 @@ export function KimiStyleSubagentCard({
           "hover:bg-background/80 focus-visible:bg-background/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/50 dark:bg-background/25 dark:hover:bg-background/40",
         )}
       >
-        <AgentAvatar agent={agent} />
+        <AgentAvatar agent={agent} virtualHint={virtualHint} />
         <span
           title={agent.name}
-          className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+          className="min-w-0 truncate text-sm font-medium text-foreground"
         >
           {agent.name}
         </span>
+        {virtualBadge && (
+          <span
+            data-testid="virtual-subagent-badge"
+            className="shrink-0 rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground"
+          >
+            {virtualBadge}
+          </span>
+        )}
+        {agent.status === "running" && agent.currentAction ? (
+          <span
+            data-testid="subagent-live-action"
+            title={agent.currentAction}
+            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+          >
+            · {agent.currentAction}
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1" />
+        )}
         <span
           className={cn(
             "inline-flex shrink-0 items-center gap-1 text-xs",
@@ -364,7 +423,7 @@ export function KimiStyleSubagentCard({
         >
           <div className="rounded-lg border border-border/70 bg-popover p-3 text-popover-foreground shadow-lg">
             <div className="flex items-start gap-2.5">
-              <AgentAvatar agent={agent} large />
+              <AgentAvatar agent={agent} large virtualHint={virtualHint} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium">

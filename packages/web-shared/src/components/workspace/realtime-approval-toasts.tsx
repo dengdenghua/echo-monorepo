@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import type { PendingApproval } from "@/core/realtime/items";
 import { useI18n } from "@/core/i18n/hooks";
 import { approvalCardCopy } from "@/core/i18n/locales/approval-card";
+import { workspaceDialogsCopy } from "@/core/i18n/locales/workspace-dialogs";
 import { cn } from "@/lib/utils";
 
 import {
@@ -137,7 +138,7 @@ export function RealtimeApprovalPrompt({
   className?: string;
 }) {
   const { t, locale } = useI18n();
-  const zh = locale === "zh-CN";
+  const dialogCopy = workspaceDialogsCopy(locale).approvalDialog;
   const cardCopy = approvalCardCopy(locale);
   const [busy, setBusy] = useState<string | number | null>(null);
   const inFlight = useRef(false);
@@ -200,16 +201,16 @@ export function RealtimeApprovalPrompt({
               <DialogContent showCloseButton={false} className="flex max-h-[85dvh] flex-col sm:max-w-2xl" onEscapeKeyDown={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
                 <DialogTitle>{label}</DialogTitle>
                 <DialogDescription>{params.tool === "project_acceptance"
-                  ? (zh ? "请对照验收标准审阅交付内容。批准仅记录本阶段验收，不自动启动下一阶段。" : "Review the deliverables against the acceptance criteria. Approval records acceptance only; it does not start the next stage.")
+                  ? dialogCopy.acceptanceDesc
                   : params.tool === "project_budget"
-                    ? (zh ? "请核对费用上限。批准仅调整预算策略，不启动执行或付款。" : "Review the spending limit. Approval changes the budget policy only; it does not start execution or make a payment.")
-                    : (zh ? "请审阅方案后决定。只有你批准后，系统才会添加候选角色或推进对应阶段。" : "Review before deciding. Candidate roles are added or the requested stage advances only after approval.")}</DialogDescription>
+                    ? dialogCopy.budgetDesc
+                    : dialogCopy.defaultDesc}</DialogDescription>
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
                   {!!params.staffingReview?.length && <ul className="space-y-2">
                     {params.staffingReview.map((role, index) => <li key={index} className="rounded-lg border p-3 text-sm">
-                      <div className="flex items-center justify-between gap-2"><strong>{role.name} · {role.role}</strong><span className="rounded bg-muted px-2 py-0.5 text-xs">{({ existing: zh ? "已有角色" : "Existing role", hub: zh ? "从 HUB 添加" : "Add from HUB", new: zh ? "待创建角色" : "Create role", human: zh ? "真人建议" : "Human proposal", supplier: zh ? "供应商建议" : "Supplier proposal" } as Record<string, string>)[role.source] ?? role.source}</span></div>
+                      <div className="flex items-center justify-between gap-2"><strong>{role.name} · {role.role}</strong><span className="rounded bg-muted px-2 py-0.5 text-xs">{dialogCopy.roleSources[role.source] ?? role.source}</span></div>
                       <p className="mt-1 text-muted-foreground">{role.responsibilities}</p>
-                      <p className="mt-1 text-xs">{zh ? "参与阶段" : "Stages"}：{role.phases.join(", ")}</p>
+                      <p className="mt-1 text-xs">{dialogCopy.stages}：{role.phases.join(", ")}</p>
                     </li>)}
                   </ul>}
                   <section aria-labelledby={labelId}><h3 id={labelId} className="sr-only">{label}</h3><p className="whitespace-pre-wrap text-sm leading-6">{summary.text}</p></section>
@@ -219,7 +220,7 @@ export function RealtimeApprovalPrompt({
                   <Button variant="outline" disabled={busy !== null} onClick={() => resolveApproval(approval.requestId, false)}>{t.toolApproval.reject}</Button>
                   <Button disabled={busy !== null} aria-busy={busy === approval.requestId} onClick={() => void approve(approval, roles)}>
                     {busy === approval.requestId && <LoaderCircleIcon className="size-4 animate-spin" />}
-                    {busy === approval.requestId ? (zh ? "正在准备角色…" : "Preparing roles…") : t.toolApproval.approve}
+                    {busy === approval.requestId ? dialogCopy.preparingRoles : t.toolApproval.approve}
                   </Button>
                 </div>
               </DialogContent>

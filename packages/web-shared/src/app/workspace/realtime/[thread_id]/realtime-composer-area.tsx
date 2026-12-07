@@ -4,6 +4,12 @@ import { XIcon } from "lucide-react";
 import { AutomationControlDock } from "@/components/workspace/automation-control-dock";
 import { CollaborationCoordination } from "@/components/workspace/collaboration-coordination";
 import { ComposerStepProgress } from "@/components/workspace/composer-step-progress";
+import { DesktopTakeoverBar } from "@/components/workspace/computer/desktop-takeover-bar";
+import { GroupQuickTemplates } from "@/components/workspace/collab";
+import type {
+  TeamMode,
+  TeamResponseMode,
+} from "@/components/workspace/team-mode-picker";
 import { RealtimeApprovalPrompt } from "@/components/workspace/realtime-approval-toasts";
 import { TaskFollowups } from "@/components/workspace/task-followups";
 import { TaskSideQuestion } from "@/components/workspace/task-side-question";
@@ -50,15 +56,12 @@ export interface RealtimeComposerAreaProps {
   replyTarget: CoworkRoomMessage | null;
   setReplyTarget: StateSetter<CoworkRoomMessage | null>;
   modelName: string | undefined;
-  selectedExecutionEngine:
-    | "echo"
-    | "codex"
-    | "opencode"
-    | "codebuddy"
-    | "dsh"
-    | "gemini";
+  selectedExecutionEngine: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
   isStopping: boolean;
   handleSubmit: (message: { text: string }) => void | boolean;
+  onPrefillTemplate?: (text: string) => void;
+  teamModeIntent?: TeamMode;
+  onTeamModeIntentChange?: (mode: TeamResponseMode) => void;
   /** The composer itself (see RealtimeChatInput). */
   chatInput: ReactNode;
 }
@@ -97,10 +100,26 @@ export function RealtimeComposerArea({
   selectedExecutionEngine,
   isStopping,
   handleSubmit,
+  onPrefillTemplate,
+  teamModeIntent,
+  onTeamModeIntentChange,
   chatInput,
 }: RealtimeComposerAreaProps) {
   const { locale } = useI18n();
   const nameSeparator = realtimeRoomCopy(locale).nameSeparator;
+  const leadMemberName =
+    selectedCollaborators[0]?.display_name ||
+    selectedCollaborators[0]?.name ||
+    allTaskCollaboratorAgents[0]?.display_name ||
+    allTaskCollaboratorAgents[0]?.name ||
+    perspectiveDisplayAgent?.display_name ||
+    perspectiveDisplayAgent?.name ||
+    "队长";
+  const showMentionOnlyHint =
+    !isNewThread &&
+    (selectedCollaborators.length > 0 || hasPersistedCollaboration) &&
+    teamModeIntent === "chat" &&
+    !thread.isLoading;
   return (
     <div
       data-composer-start={isNewThread || undefined}
@@ -151,6 +170,7 @@ export function RealtimeComposerArea({
             />
           )}
           <div className={isNewThread ? "pt-0" : "pt-3"}>
+            {!isNewThread ? <DesktopTakeoverBar /> : null}
             {automationTarget ? (
               <AutomationControlDock
                 threadId={threadId}
@@ -166,6 +186,42 @@ export function RealtimeComposerArea({
             ) : null}
             <TaskSideQuestion threadId={threadId} model={modelName} engine={selectedExecutionEngine} />
             <TaskFollowups threadId={threadId} running={thread.isLoading} ready={thread.readyForMutations} failed={Boolean(thread.error) || isStopping || thread.lastTurnStatus === "interrupted" || thread.lastTurnStatus === "failed"} onSend={handleSubmit} />
+            {isNewThread &&
+            (selectedCollaborators.length > 0 ||
+              hasPersistedCollaboration ||
+              Boolean(welcomeTeamId)) &&
+            !thread.isLoading &&
+            onPrefillTemplate ? (
+              <GroupQuickTemplates onSelect={onPrefillTemplate} />
+            ) : null}
+            {showMentionOnlyHint ? (
+              <div
+                data-testid="chat-mention-only-hint"
+                className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground"
+              >
+                <span>当前为「按需点名」模式，输入 @成员 即可唤醒</span>
+                <span className="flex items-center gap-1.5">
+                  {onPrefillTemplate ? (
+                    <button
+                      type="button"
+                      onClick={() => onPrefillTemplate(`@${leadMemberName} `)}
+                      className="rounded border border-border-subtle bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                    >
+                      @{leadMemberName}
+                    </button>
+                  ) : null}
+                  {onTeamModeIntentChange ? (
+                    <button
+                      type="button"
+                      onClick={() => onTeamModeIntentChange("cluster")}
+                      className="rounded border border-border-subtle bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                    >
+                      切为团队协作
+                    </button>
+                  ) : null}
+                </span>
+              </div>
+            ) : null}
             {chatInput}
           </div>
         </div>

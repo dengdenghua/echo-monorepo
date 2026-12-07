@@ -69,7 +69,9 @@ export function normalizeTeamResponseMode(
   value: TeamMode | LegacyTeamMode | string | null | undefined,
 ): TeamResponseMode {
   const normalized = normalizeTeamMode(value);
-  return normalized === "project" ? "chat" : normalized;
+  if (normalized === "project") return "chat";
+  if (normalized === "swarm") return "cluster";
+  return normalized;
 }
 
 const TEAM_MODE_ICONS: Record<TeamMode, LucideIcon> = {
@@ -83,12 +85,10 @@ export const TEAM_MODES: TeamMode[] = ["chat", "cluster", "swarm", "project"];
 export const TEAM_RESPONSE_MODES: TeamResponseMode[] = [
   "chat",
   "cluster",
-  "swarm",
 ];
 
-/** Per-turn engine force the backend reads (集群→sequential, 蜂群→mesh). */
+/** Per-turn engine hint; "cluster" lets the backend auto-select sequential vs parallel. */
 export function serveMeshForMode(mode: TeamMode): "0" | "1" | undefined {
-  if (mode === "cluster") return "0";
   if (mode === "swarm") return "1";
   return undefined;
 }

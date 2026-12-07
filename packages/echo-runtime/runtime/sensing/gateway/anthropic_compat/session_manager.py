@@ -20,6 +20,8 @@ from .models import (
     UsageInfo,
 )
 
+_MAX_SESSION_HISTORY = 2000
+
 
 @dataclass
 class SessionState:
@@ -44,6 +46,8 @@ class SessionState:
     # turn runs, cleared when it finishes. Lets POST /events reach the running
     # turn to deliver an interrupt or an approval confirmation. None when idle.
     active_emitter: Any = None
+    turn_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    active_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
 
 
 class SessionManager:
@@ -132,6 +136,8 @@ class SessionManager:
         if state is None:
             return
         state.history.append(event)
+        if len(state.history) > _MAX_SESSION_HISTORY:
+            del state.history[:-_MAX_SESSION_HISTORY]
         dead: list[asyncio.Queue[Any]] = []
         for q in state.subscribers:
             try:
@@ -146,6 +152,9 @@ class SessionManager:
         state = self._sessions.get(session_id)
         if state is None:
             return
+        for task in list(state.active_tasks):
+            if not task.done():
+                task.cancel()
         for q in state.subscribers:
             with contextlib.suppress(asyncio.QueueFull):
                 q.put_nowait(None)

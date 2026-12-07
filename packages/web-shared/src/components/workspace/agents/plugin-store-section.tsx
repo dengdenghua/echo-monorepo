@@ -7,7 +7,7 @@
  * only the instance admin is offered the actions, like engines and
  * workbench packages.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   DownloadIcon,
@@ -58,8 +58,13 @@ const ACTION_BUTTON =
 export const RETIRED_STORE_PLUGINS: ReadonlySet<string> = new Set([
   "mx2025_viewer",
   "paper_trading_replica",
+  "project_wiki",
   "whale_eye",
 ]);
+
+const FEATURED_PLUGIN_PRIORITY: Record<string, number> = {
+  echo_media: 0,
+};
 
 /** Bundled plugins surfaced as full-featured applications in HUB →「应用」rather than Plugins. */
 export const HUB_APPLICATION_PLUGIN_IDS: ReadonlySet<string> = new Set([
@@ -102,7 +107,14 @@ export function filterStorePlugins(
         .toLowerCase()
         .includes(normalizedQuery);
     })
-    .sort((a, b) => Number(b.installed !== false) - Number(a.installed !== false));
+    .sort((a, b) => {
+      const installedDelta =
+        Number(b.installed !== false) - Number(a.installed !== false);
+      if (installedDelta !== 0) return installedDelta;
+      const rankA = FEATURED_PLUGIN_PRIORITY[a.id] ?? 100;
+      const rankB = FEATURED_PLUGIN_PRIORITY[b.id] ?? 100;
+      return rankA - rankB;
+    });
 }
 
 export function pluginTitle(
@@ -164,7 +176,9 @@ function PluginRow({
         <EchoEntityIcon
           id={plugin.id}
           name={title}
+          description={description}
           kind="plugin"
+          appearance="rich"
           size="md"
         />
         <span className="min-w-0">
@@ -252,10 +266,14 @@ export function PluginStoreSection({
   searchQuery = "",
   installedOnly = false,
   excludeIds = HUB_APPLICATION_PLUGIN_IDS,
+  initialInspectPluginId = null,
+  onDismissInitialPlugin,
 }: {
   searchQuery?: string;
   installedOnly?: boolean;
   excludeIds?: ReadonlySet<string>;
+  initialInspectPluginId?: string | null;
+  onDismissInitialPlugin?: () => void;
 } = {}) {
   const { locale } = useI18n();
   const copy = pluginStoreCopy(locale);
@@ -263,6 +281,17 @@ export function PluginStoreSection({
   const client = useQueryClient();
   const { plugins, error } = useHubPlugins();
   const [inspectingId, setInspectingId] = useState<string | null>(null);
+  const consumedInitialRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialInspectPluginId) {
+      consumedInitialRef.current = null;
+      return;
+    }
+    if (consumedInitialRef.current === initialInspectPluginId) return;
+    if (!plugins.some((entry) => entry.id === initialInspectPluginId)) return;
+    consumedInitialRef.current = initialInspectPluginId;
+    setInspectingId(initialInspectPluginId);
+  }, [initialInspectPluginId, plugins]);
   const mutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: HubLifecycleAction }) =>
       hubChangeLifecycle(id, action),
@@ -333,7 +362,13 @@ export function PluginStoreSection({
         asset={detailAsset}
         open={Boolean(detailAsset)}
         onOpenChange={(open) => {
-          if (!open) setInspectingId(null);
+          if (!open) {
+            const closingInitial =
+              Boolean(initialInspectPluginId) &&
+              inspectingId === initialInspectPluginId;
+            setInspectingId(null);
+            if (closingInitial) onDismissInitialPlugin?.();
+          }
         }}
       />
     </div>

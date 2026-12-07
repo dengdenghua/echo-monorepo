@@ -85,14 +85,21 @@ def validate_permission_profile(
     profile = cast(Mapping[str, object], raw_profile)
     if profile.get("extends") is not None:
         errors.append(f"permissions.{profile_name}.extends must be absent")
+    credentials = profile.get("credentials")
+    if credentials is not None and (
+        not isinstance(credentials, Mapping) or _non_null_items(credentials) != {}
+    ):
+        errors.append(f"permissions.{profile_name}.credentials must be absent or empty")
     allowed_profile_keys = {
+        "credentials",
         "description",
         "extends",
         "filesystem",
         "network",
         "workspace_roots",
     }
-    unexpected = sorted(str(key) for key in set(profile) - allowed_profile_keys)
+    active_profile_keys = {str(key) for key, value in profile.items() if value is not None}
+    unexpected = sorted(active_profile_keys - allowed_profile_keys)
     if unexpected:
         errors.append(f"permissions.{profile_name} has unexpected keys: {', '.join(unexpected)}")
 

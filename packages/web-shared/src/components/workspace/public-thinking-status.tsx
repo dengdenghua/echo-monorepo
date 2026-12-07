@@ -58,6 +58,13 @@ function eventTarget(event: LiveToolEvent): string | undefined {
   if (urlTarget && !isSensitiveTarget(urlTarget)) return compactUrl(urlTarget);
   const fileTarget = compact(input.path) ?? compact(input.file_path);
   if (fileTarget) return basenamePath(fileTarget);
+  const agentTarget =
+    compact(event.subagentCodename) ??
+    compact(event.agentName) ??
+    compact(input.agent_id) ??
+    compact(input.assignee) ??
+    compact(input.role);
+  if (agentTarget && !isSensitiveTarget(agentTarget)) return agentTarget;
   return undefined;
 }
 

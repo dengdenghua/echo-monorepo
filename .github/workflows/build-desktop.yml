@@ -1,0 +1,309 @@
+name: Build Desktop Installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Target desktop app (ai or os)
+        required: true
+        type: choice
+        options: [ai, os]
+        default: ai
+      preview:
+        description: Build unsigned preview installer
+        type: boolean
+        default: true
+      build_windows:
+        description: Build Windows installer
+        type: boolean
+        default: true
+      build_linux:
+        description: Build Linux AppImage
+        type: boolean
+        default: true
+      build_macos:
+        description: Build macOS DMG/ZIP
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      app:
+        required: true
+        type: string
+      preview:
+        required: false
+        type: boolean
+        default: true
+      build_windows:
+        required: false
+        type: boolean
+        default: true
+      build_linux:
+        required: false
+        type: boolean
+        default: true
+      build_macos:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-desktop-${{ inputs.app }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-win:
+    name: Build ${{ inputs.app }} Windows installer
+    if: inputs.build_windows
+    runs-on: windows-2025
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+      ECHO_SOURCEMAP: "0"
+      ECHO_WINDOWS_TIMESTAMP_URL: http://timestamp.digicert.com
+      UV_PYTHON_DOWNLOADS: never
+      CI: "true"
+      HAS_WINDOWS_SIGNING: ${{ !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.25"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sync locked desktop build dependencies
+        run: uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
+
+      - name: Configure trusted first-party plugin publisher
+        if: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != '' }}
+        shell: pwsh
+        env:
+          ECHO_PLUGIN_SIGNING_PUBLIC_KEY: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY }}
+          ECHO_PLUGIN_SIGNING_PUBLISHER_ID: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLISHER_ID }}
+          ECHO_PLUGIN_SIGNING_KEY_ID: ${{ vars.ECHO_PLUGIN_SIGNING_KEY_ID }}
+        run: ./.venv/Scripts/python.exe scripts/configure_builtin_plugin_publisher.py
+
+      - name: Install workspace JS dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Build PyInstaller backend
+        shell: pwsh
+        env:
+          PYTHON_EXE: ${{ github.workspace }}\.venv\Scripts\python.exe
+        run: node extras/desktop/build-backend-win.cjs
+
+      - name: Materialize Codex runtime
+        run: node extras/desktop/prepare-codex-win.cjs --app ${{ inputs.app }}
+
+      - name: Build frontend & Electron installer
+        shell: pwsh
+        env:
+          APP_DIR: ${{ inputs.app == 'ai' && 'apps/echo-ai-web' || 'apps/echo-os-desktop' }}
+          FILTER_PKG: ${{ inputs.app == 'ai' && '@echo/ai-web' || '@echo/os-desktop' }}
+          BUILD_CONFIG: ../../packaging/desktop/build-${{ inputs.app }}.yml
+          CSC_LINK: ${{ !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 || '' }}
+          CSC_KEY_PASSWORD: ${{ !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD || '' }}
+        run: |
+          corepack pnpm --filter $env:FILTER_PKG run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ebArgs = @("--config", $env:BUILD_CONFIG, "--win", "--x64", "--publish", "never")
+          if ($env:HAS_WINDOWS_SIGNING -ne "true") {
+            $ebArgs += "-c.win.forceCodeSigning=false"
+          }
+          Push-Location $env:APP_DIR
+          try {
+            corepack pnpm exec electron-builder @ebArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.app }}-windows
+          path: |
+            apps/echo-ai-web/release/*.exe
+            apps/echo-ai-web/release/*.blockmap
+            apps/echo-ai-web/release/latest.yml
+            apps/echo-os-desktop/release/*.exe
+            apps/echo-os-desktop/release/*.blockmap
+            apps/echo-os-desktop/release/latest.yml
+          if-no-files-found: error
+          retention-days: 14
+
+  build-linux:
+    name: Build ${{ inputs.app }} Linux AppImage
+    if: inputs.build_linux
+    runs-on: ubuntu-24.04
+    env:
+      UV_PYTHON_DOWNLOADS: never
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.25"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sync locked desktop build dependencies
+        run: uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
+
+      - name: Configure trusted first-party plugin publisher
+        if: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != '' }}
+        env:
+          ECHO_PLUGIN_SIGNING_PUBLIC_KEY: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY }}
+          ECHO_PLUGIN_SIGNING_PUBLISHER_ID: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLISHER_ID }}
+          ECHO_PLUGIN_SIGNING_KEY_ID: ${{ vars.ECHO_PLUGIN_SIGNING_KEY_ID }}
+        run: ./.venv/bin/python scripts/configure_builtin_plugin_publisher.py
+
+      - name: Install workspace JS dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Build PyInstaller backend
+        env:
+          PYTHON_EXE: ${{ github.workspace }}/.venv/bin/python
+        run: node extras/desktop/build-backend-linux.cjs
+
+      - name: Materialize Codex runtime
+        run: node extras/desktop/prepare-codex-linux.cjs --app ${{ inputs.app }}
+
+      - name: Build frontend & Linux AppImage
+        env:
+          APP_DIR: ${{ inputs.app == 'ai' && 'apps/echo-ai-web' || 'apps/echo-os-desktop' }}
+          FILTER_PKG: ${{ inputs.app == 'ai' && '@echo/ai-web' || '@echo/os-desktop' }}
+          BUILD_CONFIG: ../../packaging/desktop/build-${{ inputs.app }}.yml
+        run: |
+          corepack pnpm --filter "${FILTER_PKG}" run build
+          (cd "${APP_DIR}" && corepack pnpm exec electron-builder --config "${BUILD_CONFIG}" --linux --x64 --publish never)
+
+      - name: Upload Linux AppImage artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.app }}-linux
+          path: |
+            apps/echo-ai-web/release/*.AppImage
+            apps/echo-ai-web/release/latest-linux.yml
+            apps/echo-os-desktop/release/*.AppImage
+            apps/echo-os-desktop/release/latest-linux.yml
+          if-no-files-found: error
+          retention-days: 14
+
+  build-mac:
+    name: Build ${{ inputs.app }} macOS DMG/ZIP
+    if: inputs.build_macos
+    runs-on: macos-15
+    env:
+      UV_PYTHON_DOWNLOADS: never
+      CI: "true"
+      HAS_MAC_NOTARIZATION: ${{ !inputs.preview && secrets.MACOS_CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.25"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sync locked desktop build dependencies
+        run: uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
+
+      - name: Configure trusted first-party plugin publisher
+        if: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != '' }}
+        env:
+          ECHO_PLUGIN_SIGNING_PUBLIC_KEY: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY }}
+          ECHO_PLUGIN_SIGNING_PUBLISHER_ID: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLISHER_ID }}
+          ECHO_PLUGIN_SIGNING_KEY_ID: ${{ vars.ECHO_PLUGIN_SIGNING_KEY_ID }}
+        run: ./.venv/bin/python scripts/configure_builtin_plugin_publisher.py
+
+      - name: Install workspace JS dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Build PyInstaller backend
+        env:
+          PYTHON_EXE: ${{ github.workspace }}/.venv/bin/python
+        run: node extras/desktop/build-backend-mac.cjs
+
+      - name: Materialize Codex runtime
+        run: node extras/desktop/prepare-codex-mac.cjs --app ${{ inputs.app }}
+
+      - name: Build frontend & macOS installer
+        env:
+          APP_DIR: ${{ inputs.app == 'ai' && 'apps/echo-ai-web' || 'apps/echo-os-desktop' }}
+          FILTER_PKG: ${{ inputs.app == 'ai' && '@echo/ai-web' || '@echo/os-desktop' }}
+          BUILD_CONFIG: ../../packaging/desktop/build-${{ inputs.app }}.yml
+          CSC_LINK: ${{ !inputs.preview && secrets.MACOS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ !inputs.preview && secrets.MACOS_CSC_KEY_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ !inputs.preview && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_ID: ${{ !inputs.preview && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ !inputs.preview && secrets.APPLE_API_ISSUER || '' }}
+        run: |
+          corepack pnpm --filter "${FILTER_PKG}" run build
+          EXTRA_ARGS=""
+          if [[ "${HAS_MAC_NOTARIZATION}" != "true" ]]; then
+            EXTRA_ARGS="-c.mac.notarize=false -c.mac.hardenedRuntime=false"
+          fi
+          (cd "${APP_DIR}" && corepack pnpm exec electron-builder --config "${BUILD_CONFIG}" --mac --arm64 --publish never ${EXTRA_ARGS})
+
+      - name: Upload macOS installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.app }}-macos
+          path: |
+            apps/echo-ai-web/release/*.dmg
+            apps/echo-ai-web/release/*.zip
+            apps/echo-ai-web/release/latest-mac.yml
+            apps/echo-os-desktop/release/*.dmg
+            apps/echo-os-desktop/release/*.zip
+            apps/echo-os-desktop/release/latest-mac.yml
+          if-no-files-found: error
+          retention-days: 14

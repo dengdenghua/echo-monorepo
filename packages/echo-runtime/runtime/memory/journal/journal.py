@@ -463,16 +463,7 @@ class JSONLJournal(JournalRedactionMixin, JournalStreamsMixin, Journal):
             fd = f.fileno()
             _locked = False
             try:
-                if _os.name == "nt":
-                    try:
-                        # LK_LOCK: block up to ~10s per attempt, retry
-                        # a few times. LK_LOCK retries internally, so
-                        # a single call is enough in practice.
-                        _lock_windows_fd(fd, "LK_LOCK")
-                        _locked = True
-                    except OSError:
-                        _locked = False
-                else:
+                if _os.name != "nt":
                     try:
                         import fcntl as _fcntl
 
@@ -499,17 +490,9 @@ class JSONLJournal(JournalRedactionMixin, JournalStreamsMixin, Journal):
             finally:
                 if _locked:
                     try:
-                        if _os.name == "nt":
-                            # Seek back to the lock byte before unlocking.
-                            try:  # noqa: SIM105
-                                f.seek(0, 0)
-                            except OSError:  # noqa: BLE001 — file lock/seek/fsync best-effort
-                                pass
-                            _lock_windows_fd(fd, "LK_UNLCK")
-                        else:
-                            import fcntl as _fcntl
+                        import fcntl as _fcntl
 
-                            _fcntl.flock(fd, _fcntl.LOCK_UN)
+                        _fcntl.flock(fd, _fcntl.LOCK_UN)
                     except OSError:  # noqa: BLE001 — file lock/seek/fsync best-effort
                         pass
         # A successful file fsync alone cannot make a newly-created path

@@ -8,16 +8,28 @@
 #     stability)
 
 from pathlib import Path
+import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 repo_root = Path(SPECPATH).parents[1]
+_pkg_roots = [
+    p
+    for p in (
+        repo_root / "packages" / "echo-runtime",
+        repo_root / "packages" / "echo-appliance",
+        repo_root,
+    )
+    if p.is_dir()
+]
+for _p in reversed(_pkg_roots):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 entry = repo_root / "packaging" / "windows" / "echo_backend_entry.py"
 
 remote_plugin_prefixes = (
     "runtime.platform.plugins.bundled.narrative_studio",
-    "runtime.platform.plugins.bundled.paper_trading",
 )
 hiddenimports = [
     module
@@ -63,17 +75,34 @@ datas = [
         prefix in item[0].replace("\\", "/")
         for prefix in (
             "runtime/platform/plugins/bundled/narrative_studio",
-            "runtime/platform/plugins/bundled/paper_trading",
         )
     )
 ]
+# Skills invoke these helpers by filesystem path; PYZ modules cannot satisfy
+# `python scripts/foo.py`. Preserve their package-relative paths as data.
+datas += collect_data_files(
+    "runtime",
+    include_py_files=True,
+    includes=["execution/all_skills/**/*.py", "sensing/gateway/agent_market_sources/**/*.py"],
+)
 reflex_rules = repo_root / "data" / "reflex_rules.yaml"
 if reflex_rules.exists():
     datas.append((str(reflex_rules), "data"))
 
+connector_root = repo_root / "extensions" / "workbuddy-connectors"
+if connector_root.exists():
+    for path in sorted(connector_root.rglob("*")):
+        if path.is_dir():
+            continue
+        parts = path.relative_to(connector_root).parts
+        if "vendor" in parts:
+            continue
+        dest = "/".join(("extensions", "workbuddy-connectors") + parts[:-1])
+        datas.append((str(path), dest))
+
 a = Analysis(
     [str(entry)],
-    pathex=[str(repo_root)],
+    pathex=[str(p) for p in _pkg_roots],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,

@@ -45,17 +45,19 @@ class Track(StrEnum):
     """Which automation implementation served (or should serve) a call."""
 
     EXTENSION = "extension"
+    ECHO_CHROMIUM = "echo_chromium"
     ELECTRON = "electron"
     PLAYWRIGHT = "playwright"
     MOCK = "mock"
 
 
 # Routing priority, highest first. The user's own live browser wins
-# (the extension acts where the human is already looking); the desktop
-# webview is next (visible, stateful); headless Playwright is the
-# always-available fallback for backend/crawl use.
+# (the extension acts where the human is already looking), followed by
+# the native in-process Echo-Chromium AI host, the desktop Electron
+# webview, and headless Playwright as the always-available fallback.
 TRACK_PRIORITY: tuple[Track, ...] = (
     Track.EXTENSION,
+    Track.ECHO_CHROMIUM,
     Track.ELECTRON,
     Track.PLAYWRIGHT,
 )

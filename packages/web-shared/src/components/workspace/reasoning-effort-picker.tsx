@@ -1,6 +1,7 @@
 import { BrainCircuitIcon, CheckIcon, ChevronDownIcon } from "lucide-react";
 
 import type { ReasoningEffort } from "@/core/threads";
+import { workspaceControlsCopy } from "@/core/i18n/locales/workspace-controls";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,23 +20,7 @@ const REASONING_EFFORT_OPTIONS: ReasoningEffort[] = [
 ];
 
 function effortLabel(effort: ReasoningEffort, locale: string): string {
-  const zh = locale === "zh-CN";
-  switch (effort) {
-    case "off":
-      return zh ? "关闭" : "Off";
-    case "minimal":
-      return zh ? "极低" : "Minimal";
-    case "low":
-      return zh ? "低" : "Low";
-    case "medium":
-      return zh ? "中" : "Medium";
-    case "high":
-      return zh ? "高" : "High";
-    case "xhigh":
-      return zh ? "超高" : "Ultra";
-    default:
-      return effort;
-  }
+  return workspaceControlsCopy(locale).reasoningEffort.efforts[effort] ?? effort;
 }
 
 export function ReasoningEffortPicker({
@@ -50,7 +35,8 @@ export function ReasoningEffortPicker({
   onChange?: (effort: ReasoningEffort) => void;
 }) {
   const current = value ?? "medium";
-  const title = locale === "zh-CN" ? "推理等级" : "Reasoning effort";
+  const copy = workspaceControlsCopy(locale).reasoningEffort;
+  const title = copy.title;
 
   return (
     <DropdownMenu>
@@ -83,7 +69,7 @@ export function ReasoningEffortPicker({
         className="w-36 p-1"
       >
         <DropdownMenuLabel className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-          {locale === "zh-CN" ? "推理" : "Reasoning"}
+          {copy.menuLabel}
         </DropdownMenuLabel>
         {REASONING_EFFORT_OPTIONS.map((effort) => {
           const selected = effort === current;

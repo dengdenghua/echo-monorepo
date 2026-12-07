@@ -430,6 +430,32 @@ def run_due_cron_jobs(
         )
 
 
+def _make_cron_pid_persister(
+    path: Path,
+    job: dict[str, Any],
+    logical_key: tuple[str, str, str],
+    run_id: str,
+) -> Callable[[], None]:
+    def _persist_pid() -> None:
+        pid = job.get("pid")
+
+        def _update_pid(current_jobs: list[dict[str, Any]]) -> bool:
+            for candidate in current_jobs:
+                if (
+                    cron_job_identity(candidate) == logical_key
+                    and candidate.get("active_run_id") == run_id
+                ):
+                    candidate["pid"] = pid
+                    return True
+            return False
+
+        persisted = _mutate_cron_jobs(path, _update_pid, persist_if=bool)
+        if not persisted:
+            raise RuntimeError("cron job was replaced before pid persistence")
+
+    return _persist_pid
+
+
 def _run_due_cron_jobs(
     *,
     cron_path: Path | None = None,
@@ -498,6 +524,8 @@ def _run_due_cron_jobs(
                     return None
                 if not _is_due(candidate, tick_now):
                     return None
+                if not str(candidate.get("prompt") or candidate.get("command") or "").strip():
+                    return None
                 candidate["started_at"] = tick_now.isoformat()
                 candidate["active_run_id"] = _run_id
                 candidate["pid"] = None
@@ -530,37 +558,7 @@ def _run_due_cron_jobs(
             run_id=run_id,
         )
 
-        def _persist_pid(
-            *,
-            _job: dict[str, Any] = job,
-            _logical_key: tuple[str, str, str] = logical_key,
-            _run_id: str = run_id,
-        ) -> None:
-            pid = _job.get("pid")
-
-            def _update_pid(
-                current_jobs: list[dict[str, Any]],
-                *,
-                _key: tuple[str, str, str] = _logical_key,
-                _active_run_id: str = _run_id,
-                _pid: Any = pid,
-            ) -> bool:
-                for candidate in current_jobs:
-                    if (
-                        cron_job_identity(candidate) == _key
-                        and candidate.get("active_run_id") == _active_run_id
-                    ):
-                        candidate["pid"] = _pid
-                        return True
-                return False
-
-            persisted = _mutate_cron_jobs(
-                path,
-                _update_pid,
-                persist_if=bool,
-            )
-            if not persisted:
-                raise RuntimeError("cron job was replaced before pid persistence")
+        _persist_pid = _make_cron_pid_persister(path, job, logical_key, run_id)
 
         started = _time.monotonic()
         try:
@@ -822,7 +820,8 @@ def recover_interrupted_cron_jobs(
         job.pop("started_at", None)
         job.pop("active_run_id", None)
         job.pop("pid", None)
-        job["last_run"] = now
+        if job.get("recurring", True):
+            job["last_run"] = now
         job["last_status"] = "interrupted"
         job["last_output"] = "interrupted by process restart (audit T-02)"
         touched.append(name)

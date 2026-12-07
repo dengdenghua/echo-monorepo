@@ -7,10 +7,8 @@ const builder = fileURLToPath(
 );
 for (const id of [
   "projects",
-  "self_evolution",
   "design",
   "narrative_studio",
-  "paper-trading",
   "intelligence",
   "community",
 ]) {

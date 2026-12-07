@@ -123,6 +123,7 @@ async def _accept_turn_prompt(ctx: _TurnContext) -> bool:
         text=ctx.text,
         thread_id=ctx.thread_id,
         validated=ctx.validated,
+        raw_params=ctx.params,
         delivery=ctx.delivery,
         turn=ctx.turn,
         runtime=ctx.runtime,
@@ -184,9 +185,11 @@ async def _accept_turn_prompt(ctx: _TurnContext) -> bool:
 def _compose_turn_intent(ctx: _TurnContext) -> None:
     from runtime.sensing.gateway import realtime_turn_lifecycle as lifecycle
 
+    replayed_turns: list[Any] | None = None
     ctx.conversation_messages = []
     with lifecycle.contextlib.suppress(Exception):
-        ctx.conversation_messages = lifecycle._conversation_messages_for_react(ctx.log.replay())
+        replayed_turns = ctx.log.replay()
+        ctx.conversation_messages = lifecycle._conversation_messages_for_react(replayed_turns)
 
     ctx.intent = lifecycle._build_intent(
         ctx.text,
@@ -208,7 +211,15 @@ def _compose_turn_intent(ctx: _TurnContext) -> None:
     # thread store was written only at terminal completion, so workbench
     # and sidebar queries saw several seconds of transient 404s while the
     # live turn was already streaming successfully.
-    ctx.runtime._snapshot_to_thread_store(ctx.thread_id, ctx.log, ctx.intent)
+    try:
+        ctx.runtime._snapshot_to_thread_store(
+            ctx.thread_id,
+            ctx.log,
+            ctx.intent,
+            preloaded_turns=replayed_turns,
+        )
+    except TypeError:
+        ctx.runtime._snapshot_to_thread_store(ctx.thread_id, ctx.log, ctx.intent)
     if ctx.session_reference_frame is not None:
         ctx.intent = ctx.intent.model_copy(
             update={
@@ -265,7 +276,12 @@ async def _prepare_turn_agent(ctx: _TurnContext) -> bool:
         ctx.runtime._snapshot_to_thread_store(ctx.thread_id, ctx.log, ctx.intent)
         return True
     resume_intent = await lifecycle._attach_resume_context(
-        runtime=ctx.runtime, thread_id=ctx.thread_id, text=ctx.text, intent=ctx.intent
+        runtime=ctx.runtime,
+        thread_id=ctx.thread_id,
+        text=ctx.text,
+        intent=ctx.intent,
+        user_item_id=getattr(ctx.user_item, "id", None)
+        or getattr(ctx.validated, "user_item_id", None),
     )
     if isinstance(resume_intent, dict) and resume_intent.get("requires_confirmation") is True:
         await ctx.runtime._record_pending_resume_intent(ctx.thread_id, resume_intent)

@@ -44,14 +44,25 @@ def build_auto_title_service(store: Any, *, model_router: Any = None) -> Any:
                 "starts with this user message:\n\n"
                 f"{first_human['content'].strip()[:400]}"
             )
-            response = model_router.call(
-                ModelRequest(
-                    model=_TITLE_MODEL,
-                    messages=[Message(role="user", content=prompt)],
-                    max_tokens=60,
-                    temperature=0.2,
+            try:
+                response = model_router.call(
+                    ModelRequest(
+                        model=_TITLE_MODEL,
+                        messages=[Message(role="user", content=prompt)],
+                        max_tokens=60,
+                        temperature=0.2,
+                    )
                 )
-            )
+            except RuntimeError as exc:
+                if "no LLM model configured" in str(exc) or (
+                    exc.__cause__ is not None
+                    and "no LLM model configured" in str(exc.__cause__)
+                ):
+                    _logger.debug(
+                        "skipping llm auto-title: no native LLM model configured"
+                    )
+                    return None
+                raise
             return response.text or None
 
         service.register_provider("llm", _llm_title_provider, model=_TITLE_MODEL)

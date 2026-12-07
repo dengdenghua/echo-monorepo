@@ -31,7 +31,7 @@ from .computer_lease import (
     _lease_from_body,
     _public_lease,
 )
-from .computer_router_state import ComputerRouterState
+from .computer_router_state import _PENDING_TTL_SECONDS, ComputerRouterState
 from .computer_runtime_readiness import _runtime_readiness
 
 _ScreenshotHandler = Callable[[dict[str, Any] | None], dict[str, Any]]
@@ -70,14 +70,29 @@ def _register_status_routes(router: APIRouter, state: ComputerRouterState) -> No
             "recommended_actions": readiness["recommended_actions"],
             "replay_evidence": readiness["replay_evidence"],
             "activity_count": len(state.activity),
+            "pending_count": len(state.pending),
+            "pending_previews": [
+                {
+                    "token": token,
+                    "action": item.get("action"),
+                    "risk": item.get("risk"),
+                    "created_at": item.get("created_at"),
+                    "lease_owner": item.get("lease_owner"),
+                }
+                for token, item in state.pending.items()
+            ],
             "recent_activity": state.activity[-10:],
             "skills": [
                 "screen_capture",
                 "screen_info",
                 "mouse_click",
                 "mouse_move",
+                "mouse_scroll",
+                "mouse_drag",
                 "keyboard_type",
                 "keyboard_press",
+                "computer_list_windows",
+                "computer_focus_window",
                 "computer_observe",
                 "computer_plan_next",
                 "computer_preview_action",
@@ -95,10 +110,30 @@ def _register_status_routes(router: APIRouter, state: ComputerRouterState) -> No
         limit: int = Query(default=50, ge=1, le=500),
     ) -> dict[str, Any]:
         _cleanup_pending(state)
+        now = time.time()
+        ordered_pending = sorted(
+            state.pending.values(),
+            key=lambda item: float(item.get("created_at") or 0.0),
+            reverse=True,
+        )
+        pending_actions = [
+            {
+                "action": item.get("action"),
+                "risk": item.get("risk"),
+                "created_at": float(item.get("created_at") or now),
+                "expires_in_seconds": max(
+                    0,
+                    int(_PENDING_TTL_SECONDS - (now - float(item.get("created_at") or now))),
+                ),
+                "lease_owner": item.get("lease_owner"),
+            }
+            for item in ordered_pending[:10]
+        ]
         return {
             "schema": "echo.computer_activity.v1",
             "count": len(state.activity),
             "pending_count": len(state.pending),
+            "pending_actions": pending_actions,
             "lease": _public_lease(state),
             "items": state.activity[-limit:],
         }
@@ -226,6 +261,10 @@ def _register_screenshot_routes(
             owner=owner,
         )
         return payload
+
+    @router.get("/windows")
+    def windows_list(limit: int = Query(default=40, ge=1, le=100)) -> dict[str, Any]:
+        return computer_skills._list_windows(limit=limit)
 
     @router.get("/uia/status")
     def uia_status() -> dict[str, Any]:
