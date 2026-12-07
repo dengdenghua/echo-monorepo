@@ -130,7 +130,7 @@ def _check_memory_budget(connection: httpx.Client, row: dict) -> None:
             isinstance(model, dict) and model.get("digest") == row["digest"] for model in running
         ):
             return
-    except (httpx.HTTPError, ValueError, TypeError):
+    except (httpx.HTTPError, ValueError, TypeError):  # noqa: BLE001 — fallback when /api/ps is unavailable; still enforces memory limit below
         pass
     raise ValueError("当前可用内存不足或无法估算，请释放资源后重新验证")
 
@@ -197,7 +197,7 @@ def verify_model(tag: str, *, base: str | None = None) -> dict[str, Any]:
                 args = json.loads(args) if isinstance(args, str) else args
                 if function.get("name") == "echo_check" and args == {"value": 7}:
                     tools_ok = True
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):  # noqa: BLE001 — optional tools capability probe falls back to tools_ok=False
             pass
         if "vision" in details.get("capabilities", []):
             try:
@@ -213,7 +213,7 @@ def verify_model(tag: str, *, base: str | None = None) -> dict[str, Any]:
                     ],
                 )
                 vision_ok = str(message.get("content", "")).strip().lower().strip(".! ") == "red"
-            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):  # noqa: BLE001 — optional vision capability probe falls back to vision_ok=False
                 pass
         # Catch a concurrent replacement/removal during the probes.
         if _model(model_catalog(connection), tag)["digest"] != row["digest"]:

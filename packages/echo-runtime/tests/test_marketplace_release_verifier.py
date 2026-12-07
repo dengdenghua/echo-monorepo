@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[3]
     / "extensions"
     / "workbuddy-experts"
     / "scripts"

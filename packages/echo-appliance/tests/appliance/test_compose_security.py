@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from deploy.appliance import runtime_source_bundle
+from tests.appliance._paths import APPLIANCE_ROOT, MONOREPO_ROOT, RUNTIME_ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
-COMPOSE_FILES = (ROOT / "docker-compose.yml", ROOT / "deploy/appliance/docker-compose.yml")
+ROOT = APPLIANCE_ROOT
+COMPOSE_FILES = (MONOREPO_ROOT / "docker-compose.yml", ROOT / "deploy/appliance/docker-compose.yml")
 OMV_OVERRIDE = ROOT / "deploy/omv/docker-compose.omv.yml"
+RELEASE_WORKFLOW = ROOT / ".github/workflows/appliance-release.yml"
 
 
 def _socket_mounts(service: dict) -> list[str]:
@@ -197,7 +198,7 @@ def test_omv_host_bridge_unit_has_no_network_or_elevated_capabilities() -> None:
 
 
 def test_appliance_build_pins_every_multiarch_base_image_by_digest() -> None:
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (MONOREPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     from_lines = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
 
     assert from_lines == [
@@ -225,7 +226,7 @@ def test_appliance_build_pins_every_multiarch_base_image_by_digest() -> None:
 
 
 def test_appliance_python_install_uses_only_hash_locked_binary_dependencies() -> None:
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (MONOREPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
 
     assert "--require-hashes --only-binary=:all:" in dockerfile
     assert "-r agent-dist/build-requirements.lock" in dockerfile
@@ -238,9 +239,13 @@ def test_appliance_python_install_uses_only_hash_locked_binary_dependencies() ->
     assert "/build-tools" not in runtime_section
 
 
+@pytest.mark.skipif(
+    not RELEASE_WORKFLOW.exists(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
 def test_appliance_heif_binary_license_notice_is_shipped_and_release_visible() -> None:
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    workflow = (ROOT / ".github/workflows/appliance-release.yml").read_text(encoding="utf-8")
+    dockerfile = (MONOREPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     notice = (ROOT / "deploy/appliance/PYTHON_RUNTIME_NOTICES.md").read_text(encoding="utf-8")
     runtime_lock = (ROOT / "deploy/appliance/runtime-requirements.lock").read_text(encoding="utf-8")
 
@@ -350,16 +355,18 @@ def test_heif_corresponding_source_bundle_is_exact_reproducible_and_self_verifyi
 
 
 def test_appliance_crypto_dependency_cannot_regress_below_audited_fix_line() -> None:
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    declared = list(project["project"]["dependencies"])
-    for extra in project["project"]["optional-dependencies"].values():
-        declared.extend(extra)
+    declared: list[str] = []
+    for pkg_dir in (ROOT, RUNTIME_ROOT):
+        project = tomllib.loads((pkg_dir / "pyproject.toml").read_text(encoding="utf-8"))
+        declared.extend(project["project"]["dependencies"])
+        for extra in project["project"].get("optional-dependencies", {}).values():
+            declared.extend(extra)
     crypto_requirements = [item for item in declared if item.startswith("cryptography")]
 
     assert len(crypto_requirements) >= 4
     assert set(crypto_requirements) == {"cryptography>=50.0.0"}
 
-    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    lock = tomllib.loads((MONOREPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     crypto = next(package for package in lock["package"] if package["name"] == "cryptography")
     version = tuple(int(part) for part in crypto["version"].split(".")[:3])
     assert version >= (50, 0, 0)

@@ -10,11 +10,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from fastapi import FastAPI
-from fastapi import HTTPException as FastAPIHTTPException
-from fastapi.testclient import TestClient
-from starlette.requests import ClientDisconnect
-
 from appliance.approval import APPROVAL_HEADER, HighRiskApprovalService, create_approval_router
 from appliance.audit import ApplianceAudit
 from appliance.device_link import DeviceLinkService
@@ -27,7 +22,11 @@ from appliance.sync import (
     SyncError,
     create_device_sync_router,
 )
+from fastapi import FastAPI
+from fastapi import HTTPException as FastAPIHTTPException
+from fastapi.testclient import TestClient
 from runtime.safety.auth.identity import encode_jwt_hs256
+from starlette.requests import ClientDisconnect
 
 JWT_SECRET = "Device-Sync-Secret_123456789012345678901234"
 PASSWORD = "device-sync-admin-password"
@@ -107,6 +106,10 @@ def _services(tmp_path):
     return link, token, files, photos, sync, coordinator
 
 
+@pytest.mark.skipif(
+    not CONTRACT_PATH.exists(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
 def test_machine_readable_contract_matches_server_constants() -> None:
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
 

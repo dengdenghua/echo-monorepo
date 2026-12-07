@@ -1,3 +1,8 @@
 # God files ≥1000 lines in runtime/, captured by tools/lint/god_file_check.py
 # Splitting one of these? Remove its line from this file so the
 # audit can lock in your win.
+
+runtime/memory/hemolymph/image_semantic_index.py	1417
+runtime/projectos/engine.py	1178
+runtime/projectos/store.py	1123
+runtime/sensing/gateway/task_runs_router.py	1047

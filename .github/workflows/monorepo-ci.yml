@@ -19,8 +19,38 @@ jobs:
       - run: uv sync --locked --all-packages --extra serve --extra dev
       - run: corepack pnpm install --frozen-lockfile
       - run: uv run python scripts/convergence_audit.py --verify-monorepo
+      - run: uv run python packages/echo-runtime/tools/lint/god_file_check.py --target frontend --strict
+      - working-directory: packages/echo-runtime
+        run: >-
+          uv run python -m tools.lint.run_ci_gates --only
+          untracked_source_check,god_file_check,sqlite_schema_check,import_direction_check,feature_flag_consumption_check,async_lock_check,async_blocking_check,root_hygiene,repo_url_check,invariant_check,fixture_visibility_check,skill_dedup_check,skill_cross_dir_check,protocol_method_drift,exception_audit,desktop_core_sync_check,count_tests,doc_claims_check,auth_actor_check,hardcoded_path_check
+      - working-directory: packages/echo-runtime
+        run: uv run pytest tests -q
+      - working-directory: packages/echo-appliance
+        run: uv run pytest tests -q
       - run: corepack pnpm typecheck
-      - run: corepack pnpm test:os
       - run: corepack pnpm test:electron-shared
+      - run: corepack pnpm test:os:electron
+      - run: node --test apps/echo-os-desktop/electron/renderer-readiness.node-test.cjs
+      - run: corepack pnpm test:ai:electron
+      - run: corepack pnpm test:os
+      - run: corepack pnpm test:ai:ci
       - run: corepack pnpm build
-      - run: uv run pytest packages/echo-appliance/tests/appliance -q
+
+  windows-runtime-and-electron:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: uv sync --locked --all-packages --extra serve --extra dev
+      - run: corepack pnpm install --frozen-lockfile
+      - working-directory: packages/echo-runtime
+        run: uv run pytest tests/test_r3_hardening.py -q
+      - run: corepack pnpm test:electron-shared
+      - run: corepack pnpm test:os:electron
+      - run: corepack pnpm test:ai:electron

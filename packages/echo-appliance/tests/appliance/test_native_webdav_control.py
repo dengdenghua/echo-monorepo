@@ -4,11 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from appliance import native_webdav_control as control
 from appliance.native_storage_routes import create_omv_alias_router
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 def _service_state(enabled: bool) -> dict[str, object]:
@@ -143,12 +142,16 @@ def test_apply_rejects_a_stale_plan_without_mutation(
 
 
 def test_image_and_provisioning_keep_webdav_disabled_until_approval() -> None:
-    repository = Path(__file__).resolve().parents[2]
+    from tests.appliance._paths import APPLIANCE_ROOT, MONOREPO_ROOT
+
     preset = (
-        repository / "packaging/image/mkosi.extra/usr/lib/systemd/system-preset/80-echo-os.preset"
+        MONOREPO_ROOT
+        / "packaging/image/mkosi.extra/usr/lib/systemd/system-preset/80-echo-os.preset"
     ).read_text(encoding="utf-8")
-    provision = (repository / "deploy/provision/base/provision-lib.sh").read_text(encoding="utf-8")
-    refresh_path = (repository / "deploy/webdav/echo-webdav-refresh.path").read_text(
+    provision = (APPLIANCE_ROOT / "deploy/provision/base/provision-lib.sh").read_text(
+        encoding="utf-8"
+    )
+    refresh_path = (APPLIANCE_ROOT / "deploy/webdav/echo-webdav-refresh.path").read_text(
         encoding="utf-8"
     )
 

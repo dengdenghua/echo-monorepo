@@ -1,3 +1,10 @@
+---
+implementation_status: implemented
+implemented_in:
+  - runtime/protocol/items.py
+last_verified: 2026-12-07
+---
+
 # Echo Unified Asset Package Protocol (`echo.package.v1`)
 
 `echo.package.v1` defines a single canonical interchange envelope for user-facing interactive apps, mini-apps, plugins, skills, and execution engines across **Echo Desktop (Electron/OS)**, **Echo Web**, **Echo TV**, and **Echo Mobile (Android)**.

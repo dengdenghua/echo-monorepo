@@ -88,6 +88,7 @@ function packagePortableBundle(outDir, inventory, appKind = "os") {
     "echo-shell-host.mjs",
     "echo-shell-launcher.cjs",
     "backend-process.cjs",
+    "zero-config-bootstrap.mjs",
   ]) {
     fs.copyFileSync(
       path.join(MONOREPO_ROOT, "packages", "electron-shared", name),
@@ -115,6 +116,7 @@ function packagePortableBundle(outDir, inventory, appKind = "os") {
   const entryMjs = `import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchEchoShellApp } from "./runtime/echo-shell-host.mjs";
+import { ensureFirstRunBootstrap } from "./runtime/zero-config-bootstrap.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 process.env.ECHO_SDK_PATH = path.join(__dirname, "echo-sdk", "index.mjs");
@@ -122,7 +124,17 @@ process.env.ECHO_SHELL_EXE = path.join(__dirname, "echo-runtime", "echo_shell.ex
 process.env.EGO_CHROME_EXE = path.join(__dirname, "lean-browser", "Chrome-bin", "chrome.exe");
 
 const args = process.argv.slice(2);
+const doctor = args.includes("--doctor");
 const smoke = args.includes("--smoke");
+const bootstrap = ensureFirstRunBootstrap({
+  appKind: ${JSON.stringify(appKind)},
+  bundleDir: __dirname,
+});
+process.env.ECHO_DATA_DIR = process.env.ECHO_DATA_DIR || bootstrap.dataDir;
+if (doctor) {
+  console.log(JSON.stringify(bootstrap, null, 2));
+  process.exit(bootstrap.ok ? 0 : 1);
+}
 const urlArg = args.find((a) => a.startsWith("--url="));
 const devUrl = urlArg ? urlArg.slice("--url=".length) : "";
 const res = await launchEchoShellApp({
@@ -133,7 +145,7 @@ const res = await launchEchoShellApp({
   smoke,
   searchRoots: [__dirname],
 });
-if (smoke) console.log(JSON.stringify(res, null, 2));
+if (smoke) console.log(JSON.stringify({ ...res, bootstrap }, null, 2));
 `;
   fs.writeFileSync(path.join(dest, entryName), entryMjs, "utf8");
   const cmdContent = `@echo off

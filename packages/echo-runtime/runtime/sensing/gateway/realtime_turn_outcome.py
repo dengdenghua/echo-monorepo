@@ -495,6 +495,20 @@ def _turn_user_goal(turn: Turn) -> str:
     )
 
 
+def _turn_final_answer(turn: Turn, *, limit: int = 4000) -> str | None:
+    """Return the trailing user-facing answer text from a completed turn."""
+
+    for item in reversed(getattr(turn, "items", ())):
+        if str(getattr(item, "type", "")) not in {"agentMessage", "ItemType.AGENT_MESSAGE"}:
+            continue
+        if str(getattr(item, "message_kind", "answer") or "answer").lower() != "answer":
+            continue
+        text = str(getattr(item, "text", "") or "").strip()
+        if text:
+            return text[:limit]
+    return None
+
+
 def _record_task_run_finished(
     runtime: CerebrumRuntime,
     turn: Turn,
@@ -520,12 +534,16 @@ def _record_task_run_finished(
             supervisor_status = "disconnected" if status == "interrupted" else status
             supervisor_status = supervisor_status if supervisor_status != "unknown" else "failed"
             supervisor_task_id = turn.task_id or turn.id
-            metadata = {
+            metadata: dict[str, Any] = {
                 "objective_id": turn.objective_id,
                 "react_task_id": turn.task_id,
                 "turn_id": turn.id,
                 "error": turn.error,
             }
+            if status == "completed":
+                final_answer = _turn_final_answer(turn, limit=4000)
+                if final_answer:
+                    metadata["result_summary"] = final_answer
             created_missing_record = supervisor.store.get(supervisor_task_id) is None
             if created_missing_record:
                 params = cast(TurnParams, turn.params)

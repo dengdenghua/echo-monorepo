@@ -113,8 +113,13 @@ def _validated_version(value: str) -> str:
 
 
 def _default_version(source_root: Path) -> str:
+    package_path = source_root / "frontend/package.json"
+    if not package_path.exists() and source_root.parent.name == "packages":
+        monorepo_package = source_root.parents[1] / "apps/echo-os-desktop/package.json"
+        if monorepo_package.exists():
+            package_path = monorepo_package
     try:
-        package = json.loads(_safe_read(source_root / "frontend/package.json").decode("utf-8"))
+        package = json.loads(_safe_read(package_path).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise PluginPackageError("frontend package version is unavailable") from exc
     version = package.get("version") if isinstance(package, dict) else None

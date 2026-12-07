@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "appKind": "ai",
+  "firstRun": true,
+  "zeroElectron": true,
+  "bundleDir": "E:\\AGENT\\echo-monorepo\\dist-portable\\echo-ai-win-x64",
+  "dataDir": "E:\\AGENT\\echo-monorepo\\.cache\\doctor-smoke-data",
+  "configPath": "E:\\AGENT\\echo-monorepo\\.cache\\doctor-smoke-data\\config.local.yaml",
+  "configCreated": true,
+  "checks": {
+    "echoShell": true,
+    "chrome": true,
+    "echoSdk": true,
+    "appDist": true,
+    "manifest": true
+  },
+  "missing": [],
+  "checkedAt": "2026-12-07T05:50:01.376Z"
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import socket
 import tempfile
 import time
 import urllib.request
@@ -15,8 +16,19 @@ from pathlib import Path
 from typing import Any
 
 from benchmarks.eval_harness import Verdict
+from tools.eval.eval_trends import (
+    append_history_entry,
+    load_history,
+    render_trend_markdown_section,
+    render_trends_svg,
+)
 from tools.eval.tasks.base import MultiStepTask
 from tools.eval.tasks.toolbox import TaskToolbox
+from tools.eval.trajectory_exporter import (
+    distill_tool_repair_hints,
+    export_dpo_pairs_jsonl,
+    export_sft_jsonl,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_REPORT_DIR = REPO_ROOT / "tools" / "eval" / "reports"
@@ -72,13 +84,30 @@ def percentile(values: Sequence[float], pct: float) -> float:
     return round(ordered[lo] + (ordered[hi] - ordered[lo]) * frac, 3)
 
 
+_PROVIDER_ENV_PRESETS: tuple[tuple[str, str, str], ...] = (
+    ("ECHO_EVAL_API_KEY", "https://api.echo-age.com", "qwen3.5-flash"),
+    ("OPENAI_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
+    ("DEEPSEEK_API_KEY", "https://api.deepseek.com", "deepseek-chat"),
+    ("DASHSCOPE_API_KEY", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.5-flash"),
+    ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "qwen/qwen-2.5-72b-instruct"),
+)
+
+
+def _ollama_reachable(host: str = "127.0.0.1", port: int = 11434) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.25):
+            return True
+    except OSError:
+        return False
+
+
 def resolve_live_model_config(
     *,
     base_url: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
-) -> dict[str, str]:
-    """Resolve OpenAI-compatible endpoint defaults from CLI, env, or config.local.yaml."""
+) -> dict[str, Any]:
+    """Resolve OpenAI-compatible endpoint defaults & readiness from CLI, env, or config."""
     cfg_base = ""
     cfg_model = ""
     cfg_path = REPO_ROOT / "config.local.yaml"
@@ -94,26 +123,54 @@ def resolve_live_model_config(
         except Exception:  # noqa: BLE001 — optional config parse fallback
             pass
 
+    detected_provider = "oct"
+    detected_key = api_key or ""
+    preset_url = ""
+    preset_model = ""
+    if not detected_key:
+        for env_key, p_url, p_model in _PROVIDER_ENV_PRESETS:
+            val = os.environ.get(env_key, "").strip()
+            if val:
+                detected_key = val
+                detected_provider = env_key.replace("_API_KEY", "").lower()
+                preset_url = p_url
+                preset_model = p_model
+                break
+
+    if not detected_key and not base_url and _ollama_reachable():
+        detected_provider = "ollama"
+        preset_url = "http://127.0.0.1:11434/v1"
+        preset_model = os.environ.get("ECHO_EVAL_MODEL") or "qwen2.5-coder:7b"
+        detected_key = "ollama"
+
+    resolved_url = (
+        base_url
+        or os.environ.get("ECHO_EVAL_BASE_URL")
+        or os.environ.get("OPENAI_BASE_URL")
+        or preset_url
+        or cfg_base
+        or "https://api.echo-age.com"
+    ).rstrip("/")
+    resolved_model = (
+        model
+        or os.environ.get("ECHO_EVAL_MODEL")
+        or preset_model
+        or cfg_model
+        or "qwen3.5-flash"
+    )
+    ready = bool(detected_key)
+    hint = (
+        ""
+        if ready
+        else "Set ECHO_EVAL_API_KEY / OPENAI_API_KEY / DEEPSEEK_API_KEY / DASHSCOPE_API_KEY or run Ollama on :11434."
+    )
     return {
-        "base_url": (
-            base_url
-            or os.environ.get("ECHO_EVAL_BASE_URL")
-            or os.environ.get("OPENAI_BASE_URL")
-            or cfg_base
-            or "https://api.echo-age.com"
-        ).rstrip("/"),
-        "model": (
-            model
-            or os.environ.get("ECHO_EVAL_MODEL")
-            or cfg_model
-            or "qwen3.5-flash"
-        ),
-        "api_key": (
-            api_key
-            or os.environ.get("ECHO_EVAL_API_KEY")
-            or os.environ.get("OPENAI_API_KEY")
-            or ""
-        ),
+        "provider": detected_provider,
+        "base_url": resolved_url,
+        "model": resolved_model,
+        "api_key": detected_key,
+        "ready": ready,
+        "hint": hint,
     }
 
 
@@ -292,9 +349,14 @@ def _run_live_trial(
             else task.grade_fn(root, state, tb, final_text)
         )
         return {
+            "task_id": task.id,
+            "category": task.category,
+            "prompt": task.prompt,
+            "model": model,
             "passed": bool(verdict.passed),
             "score": float(verdict.score),
             "reason": verdict.reason,
+            "final_text": final_text,
             "ttft_ms": round(first_ttft_ms if first_ttft_ms is not None else total_ms, 3),
             "latency_ms": total_ms,
             "input_tokens": in_tok,
@@ -302,6 +364,8 @@ def _run_live_trial(
             "cached_tokens": cached_tok,
             "cost_usd": estimate_cost_usd(model, in_tok, out_tok, cached_tok),
             "tool_calls": len(tb.tool_calls),
+            "tool_trace": list(tb.tool_calls),
+            "messages": [*messages, {"role": "assistant", "content": final_text}],
         }
 
 
@@ -321,9 +385,14 @@ def _run_deterministic_trial(task: MultiStepTask) -> dict[str, Any]:
         est_in = 180 + len(tb.tool_calls) * 95
         est_out = 45 + len(tb.tool_calls) * 32
         return {
+            "task_id": task.id,
+            "category": task.category,
+            "prompt": task.prompt,
+            "model": "deterministic-reference",
             "passed": bool(verdict.passed),
             "score": float(verdict.score),
             "reason": verdict.reason,
+            "final_text": final_text,
             "ttft_ms": ttft_ms,
             "latency_ms": total_ms,
             "input_tokens": est_in,
@@ -331,6 +400,7 @@ def _run_deterministic_trial(task: MultiStepTask) -> dict[str, Any]:
             "cached_tokens": 0,
             "cost_usd": 0.0,
             "tool_calls": len(tb.tool_calls),
+            "tool_trace": list(tb.tool_calls),
         }
 
 
@@ -352,6 +422,7 @@ def run_multi_step_suite(
     k_val = max(1, int(k))
 
     task_rows: list[dict[str, Any]] = []
+    trial_records: list[dict[str, Any]] = []
     all_ttft: list[float] = []
     all_latency: list[float] = []
     by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -372,6 +443,7 @@ def run_multi_step_suite(
                 else _run_deterministic_trial(task)
             )
             trials.append(trial)
+            trial_records.append(trial)
             all_ttft.append(trial["ttft_ms"])
             all_latency.append(trial["latency_ms"])
 
@@ -444,6 +516,7 @@ def run_multi_step_suite(
         "categories": categories_summary,
         "invariants": list(extra_invariants or ()),
         "tasks": task_rows,
+        "trial_records": trial_records,
         "all_passed": all(r["pass_pow_k"] == 1.0 for r in task_rows)
         and all(inv.get("pass_pow_k", 1.0) == 1.0 for inv in (extra_invariants or ())),
     }
@@ -505,6 +578,7 @@ def compare_with_baseline(
 def render_markdown_dashboard(
     report: dict[str, Any],
     diff: dict[str, Any] | None = None,
+    history_entries: Sequence[dict[str, Any]] | None = None,
 ) -> str:
     """Render a concise, scannable Markdown scorecard & regression report."""
     s = report["summary"]
@@ -576,6 +650,8 @@ def render_markdown_dashboard(
             lines.append(
                 f"- `{row['id']}` (`{row['category']}`): {row['last_reason']} (tools={row['avg_tool_calls']})"
             )
+    if history_entries:
+        lines.extend(["", render_trend_markdown_section(history_entries)])
     lines.append("")
     return "\n".join(lines)
 
@@ -586,20 +662,52 @@ def write_dashboard_artifacts(
     report_dir: Path = DEFAULT_REPORT_DIR,
     diff: dict[str, Any] | None = None,
     update_baseline: bool = False,
+    record_history: bool = True,
+    export_trajectories: bool = False,
 ) -> dict[str, Path]:
-    """Persist latest.json, eval-dashboard.md, and optionally baseline.json."""
+    """Persist latest.json, eval-dashboard.md, trends SVG/JSONL, and optional RL datasets."""
     report_dir.mkdir(parents=True, exist_ok=True)
     latest_json = report_dir / "latest.json"
     dashboard_md = report_dir / "eval-dashboard.md"
     baseline_json = report_dir / "baseline.json"
+    history_jsonl = report_dir / "history.jsonl"
+    trends_svg = report_dir / "eval-trends.svg"
 
-    payload = dict(report)
+    compact_report = {k: v for k, v in report.items() if k != "trial_records"}
+    payload = dict(compact_report)
     if diff is not None:
         payload["baseline_diff"] = diff
     latest_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    dashboard_md.write_text(render_markdown_dashboard(report, diff=diff), encoding="utf-8")
-    out = {"latest_json": latest_json, "dashboard_md": dashboard_md}
+
+    if record_history:
+        append_history_entry(compact_report, history_jsonl)
+    history_entries = load_history(history_jsonl) if history_jsonl.is_file() else []
+    trends_svg.write_text(render_trends_svg(history_entries), encoding="utf-8")
+    dashboard_md.write_text(
+        render_markdown_dashboard(compact_report, diff=diff, history_entries=history_entries),
+        encoding="utf-8",
+    )
+
+    out: dict[str, Path] = {
+        "latest_json": latest_json,
+        "dashboard_md": dashboard_md,
+        "history_jsonl": history_jsonl,
+        "trends_svg": trends_svg,
+    }
     if update_baseline:
-        baseline_json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        baseline_json.write_text(
+            json.dumps(compact_report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         out["baseline_json"] = baseline_json
+    if export_trajectories:
+        trials = list(report.get("trial_records") or [])
+        sft_path = report_dir / "sft_trajectories.jsonl"
+        dpo_path = report_dir / "dpo_pairs.jsonl"
+        hints_path = report_dir / "tool_repair_hints.json"
+        export_sft_jsonl(trials, sft_path)
+        export_dpo_pairs_jsonl(trials, dpo_path)
+        distill_tool_repair_hints(trials, hints_path)
+        out["sft_jsonl"] = sft_path
+        out["dpo_jsonl"] = dpo_path
+        out["repair_hints_json"] = hints_path
     return out

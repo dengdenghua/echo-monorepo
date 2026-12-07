@@ -60,7 +60,7 @@ def _path_lock(key: str) -> Any:
 def _os_lock(target: Path) -> Iterator[None]:
     """Acquire a stable sidecar lock, failing closed if that is impossible."""
 
-    lock_path = target.parent / f".{target.name}.transaction.lock"
+    lock_path = target.parent / f".{target.name.lstrip('.')}.transaction.lock"
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     except OSError as exc:

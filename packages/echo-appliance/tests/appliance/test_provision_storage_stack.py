@@ -7,7 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPOSITORY = Path(__file__).resolve().parents[2]
+from tests.appliance._paths import APPLIANCE_ROOT, MONOREPO_ROOT
+
+REPOSITORY = APPLIANCE_ROOT
+IMAGE_PACKAGING = MONOREPO_ROOT / "packaging/image"
 
 HARDWARE_SUPPORT_PACKAGES = {
     "firmware-linux-free",
@@ -265,8 +268,8 @@ def test_windows_network_discovery_is_wsd_only_and_ordered_after_samba() -> None
 def test_both_image_paths_keep_the_nas_hardware_support_baseline() -> None:
     provision = (REPOSITORY / "deploy/provision/base/provision-lib.sh").read_text(encoding="utf-8")
     storage = provision.split("step_storage() {", 1)[1].split("\n}\n", 1)[0]
-    mkosi = (REPOSITORY / "packaging/image/mkosi.conf").read_text(encoding="utf-8")
-    image_gate = (REPOSITORY / "packaging/image/verify-image.sh").read_text(encoding="utf-8")
+    mkosi = (IMAGE_PACKAGING / "mkosi.conf").read_text(encoding="utf-8")
+    image_gate = (IMAGE_PACKAGING / "verify-image.sh").read_text(encoding="utf-8")
 
     for package in HARDWARE_SUPPORT_PACKAGES:
         assert package in storage
@@ -489,9 +492,9 @@ def test_system_deb_manifest_exactly_covers_headless_firstboot_transactions() ->
 
 
 def test_rclone_mount_runtime_includes_a_privilege_safe_fuse_helper() -> None:
-    mkosi = (REPOSITORY / "packaging/image/mkosi.conf").read_text(encoding="utf-8")
-    postinst = (REPOSITORY / "packaging/image/mkosi.postinst.chroot").read_text(encoding="utf-8")
-    verifier = (REPOSITORY / "packaging/image/verify-image.sh").read_text(encoding="utf-8")
+    mkosi = (IMAGE_PACKAGING / "mkosi.conf").read_text(encoding="utf-8")
+    postinst = (IMAGE_PACKAGING / "mkosi.postinst.chroot").read_text(encoding="utf-8")
+    verifier = (IMAGE_PACKAGING / "verify-image.sh").read_text(encoding="utf-8")
 
     assert "        rclone\n        fuse3\n" in mkosi
     assert "/usr/bin/rclone /usr/bin/fusermount3" in postinst
@@ -504,7 +507,7 @@ def test_encrypted_backup_remote_mount_is_installed_without_a_private_namespace(
     unit = (REPOSITORY / "deploy/appliance/systemd/echo-rclone-backup@.service").read_text(
         encoding="utf-8"
     )
-    mkosi = (REPOSITORY / "packaging/image/mkosi.conf").read_text(encoding="utf-8")
+    mkosi = (IMAGE_PACKAGING / "mkosi.conf").read_text(encoding="utf-8")
 
     assert "echo-rclone-backup@.service" in provision
     assert "/usr/lib/echo-os/rclone-backup-mount" in provision

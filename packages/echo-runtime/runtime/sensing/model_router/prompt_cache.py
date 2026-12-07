@@ -34,6 +34,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from runtime.sensing.model_router.prefix_stability import (
+    PrefixStabilityTracker,
+    canonicalize_json_schema,
+    canonicalize_tool_specs,
+    compute_prefix_fingerprint,
+)
+
 # ── Thresholds ───────────────────────────────────────────────
 # Anthropic's minimum cacheable size (tokens) varies by model:
 #   - Haiku family: 2048 tokens
@@ -96,8 +103,8 @@ def prepare_cached_tools(
     )
     if total < min_total_chars:
         return [dict(t) for t in tools]
-    out = [dict(t) for t in tools[:-1]]
-    last = dict(tools[-1])
+    out = [canonicalize_json_schema(dict(t)) for t in tools[:-1]]
+    last = canonicalize_json_schema(dict(tools[-1]))
     last["cache_control"] = {"type": "ephemeral"}
     out.append(last)
     return out
@@ -245,7 +252,10 @@ def prepare_cached_messages(
 __all__ = [
     "MAX_BREAKPOINTS",
     "MIN_CACHE_CHARS",
+    "PrefixStabilityTracker",
     "budget_breakpoints",
+    "canonicalize_tool_specs",
+    "compute_prefix_fingerprint",
     "estimate_cache_savings",
     "mark_cache_breakpoint",
     "prepare_cached_messages",

@@ -292,7 +292,7 @@ def _ensure_runtime_rx(icacls: str, sid_str: str, read_paths: tuple[str, ...]) -
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cached[sid_str] = sorted(granted)
         cache_path.write_text(json.dumps(cached), encoding="utf-8")
-    except OSError:
+    except OSError:  # noqa: BLE001 — AppContainer ACL grant cache persistence is best-effort
         pass
 
 

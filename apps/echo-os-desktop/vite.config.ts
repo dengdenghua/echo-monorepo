@@ -220,13 +220,16 @@ export default defineConfig({
   },
   server: {
     port: devInstance.ports.frontend,
-    host: "0.0.0.0",
-    fs: { allow: ["../.."] },
+    host: process.env.ECHO_DEV_HOST || "127.0.0.1",
+    fs: {
+      allow: ["../.."],
+      deny: ["**/data/**", "**/.echo-*/**", "**/.env*", "**/.git/**"],
+    },
     proxy: proxyConfig,
   },
   preview: {
     port: devInstance.ports.frontend,
-    host: "0.0.0.0",
+    host: process.env.ECHO_DEV_HOST || "127.0.0.1",
     proxy: proxyConfig,
   },
   build: {

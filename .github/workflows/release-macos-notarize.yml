@@ -1,0 +1,56 @@
+name: macOS Zero-Electron Sign & Notarize
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App bundle target (ai, os, or both)
+        required: true
+        default: ai
+      arch:
+        description: Target macOS architecture (arm64 or x64)
+        required: true
+        default: arm64
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  package-and-notarize:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - name: Install & Build Web Shells
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir apps/echo-ai-web build
+          pnpm --dir apps/echo-os-desktop build
+      - name: Package macOS Zero-Electron Bundles
+        run: |
+          node scripts/package-macos-portable.mjs --app=${{ github.event.inputs.app || 'both' }} --arch=${{ github.event.inputs.arch || 'arm64' }} --out dist-portable
+      - name: Sign & Notarize DMG
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          chmod +x scripts/notarize-macos-release.sh
+          for app_bundle in dist-portable/*/*.app; do
+            [ -d "$app_bundle" ] || continue
+            dmg_out="${app_bundle%.app}.dmg"
+            bash scripts/notarize-macos-release.sh "$app_bundle" "$dmg_out"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-macos-notarized-dmg
+          path: |
+            dist-portable/*/*.dmg
+            dist-portable/*/latest-darwin.json

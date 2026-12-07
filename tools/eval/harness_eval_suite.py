@@ -508,11 +508,39 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Exit non-zero if baseline diff detects regression.",
     )
+    parser.add_argument(
+        "--check-live",
+        action="store_true",
+        help="Inspect live model provider readiness without executing tasks.",
+    )
+    parser.add_argument(
+        "--export-trajectories",
+        action="store_true",
+        help="Export passing/failing trajectories to SFT/DPO JSONL & repair hints.",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="Skip appending this run to eval history.jsonl.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.check_live:
+        from tools.eval.eval_dashboard import resolve_live_model_config
+
+        cfg = resolve_live_model_config(
+            base_url=args.base_url,
+            model=args.model,
+            api_key=args.api_key,
+        )
+        safe = {k: v for k, v in cfg.items() if k != "api_key"}
+        safe["api_key_configured"] = bool(cfg.get("api_key"))
+        print(json.dumps(safe, indent=2, ensure_ascii=False))
+        return 0
+
     k_val = max(1, args.k)
     inv_summary: dict[str, Any] | None = None
 
@@ -557,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
             report_dir=DEFAULT_REPORT_DIR,
             diff=diff,
             update_baseline=args.update_baseline,
+            record_history=not args.no_history,
+            export_trajectories=args.export_trajectories,
         )
         s = report["summary"]
         print(

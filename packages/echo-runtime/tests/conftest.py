@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+
+_MONOREPO_ROOT = Path(__file__).resolve().parents[3]
+if (_MONOREPO_ROOT / "benchmarks").is_dir() and str(_MONOREPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_MONOREPO_ROOT))
 
 from runtime.platform.models import (
     Budget,

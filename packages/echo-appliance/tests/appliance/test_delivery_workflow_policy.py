@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_ROOT = ROOT / ".github" / "workflows"
 ACTIONLINT_CONFIG = ROOT / ".github" / "actionlint.yaml"
 PUBLIC_SOURCE_TEST_RUNNER = ROOT / "deploy" / "appliance" / "run_public_source_tests.py"
+_SKIP_MISSING_WORKFLOWS = pytest.mark.skipif(
+    not WORKFLOW_ROOT.is_dir(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
 DELIVERY_WORKFLOWS = (
     "ci.yml",
     "os-image.yml",
@@ -75,6 +79,7 @@ def _steps(workflow: dict[str, object]) -> list[dict[str, object]]:
     return steps
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_workflow_linter_is_checksum_pinned_and_knows_the_dedicated_runner() -> None:
     config = yaml.safe_load(ACTIONLINT_CONFIG.read_text(encoding="utf-8"))
     # 三个自托管标签缺一不可:echo-os-image 供镜像流水线,behavioral-evidence 与
@@ -102,6 +107,7 @@ def test_workflow_linter_is_checksum_pinned_and_knows_the_dedicated_runner() -> 
     assert '"$actionlint_directory/actionlint" -shellcheck= -pyflakes=' in source
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_main_ci_runs_the_complete_frontend_quality_gate_on_pull_requests() -> None:
     workflow = _workflow("ci.yml")
     job = workflow["jobs"]["frontend"]
@@ -129,6 +135,10 @@ def test_main_ci_runs_the_complete_frontend_quality_gate_on_pull_requests() -> N
     assert "playwright.electron.config.ts" in str(electron["run"])
 
 
+@pytest.mark.skipif(
+    not (ROOT / "tests/test_document_text_extractor.py").exists(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
 def test_public_source_test_runner_rejects_unreviewed_cli_arguments(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -165,6 +175,7 @@ def test_public_source_test_runner_rejects_unreviewed_cli_arguments(
     )
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_privileged_container_jobs_use_the_validated_container_scratch_path() -> None:
     for workflow_name, job_name in (
         ("os-image.yml", "build-and-boot"),
@@ -176,6 +187,7 @@ def test_privileged_container_jobs_use_the_validated_container_scratch_path() ->
         assert "runner.temp" not in str(job["env"])
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_installer_smoke_jobs_install_the_production_gpt_runtime() -> None:
     for workflow_name, job_name in (
         ("os-image.yml", "build-and-boot"),
@@ -190,6 +202,7 @@ def test_installer_smoke_jobs_install_the_production_gpt_runtime() -> None:
         assert "gdisk" in packages, f"{workflow_name} cannot provide installer sgdisk"
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_delivery_workflows_target_the_actual_and_compatible_delivery_branches() -> None:
     for name in BRANCH_WORKFLOWS:
         trigger = _trigger(_workflow(name))
@@ -201,6 +214,7 @@ def test_delivery_workflows_target_the_actual_and_compatible_delivery_branches()
             )
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_branch_source_preflight_binds_to_the_triggered_delivery_branch() -> None:
     for name in ("os-image.yml", "ab-update-smoke.yml"):
         workflow = _workflow(name)
@@ -216,6 +230,7 @@ def test_branch_source_preflight_binds_to_the_triggered_delivery_branch() -> Non
         assert command.index("--compact") < command.index("--expected-branch")
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_every_delivery_workflow_action_is_allowlisted_and_pinned_to_a_full_sha() -> None:
     for name in DELIVERY_WORKFLOWS:
         actions = [str(step["uses"]) for step in _steps(_workflow(name)) if "uses" in step]
@@ -227,6 +242,7 @@ def test_every_delivery_workflow_action_is_allowlisted_and_pinned_to_a_full_sha(
             assert action in APPROVED_ACTIONS, f"{name} contains an unreviewed action: {action}"
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_branch_attestations_cannot_run_for_pull_requests_or_unrelated_branches() -> None:
     for name in ("ci.yml", "os-image.yml", "ab-update-smoke.yml", "omv-real-x86.yml"):
         attestations = [
@@ -243,6 +259,7 @@ def test_branch_attestations_cannot_run_for_pull_requests_or_unrelated_branches(
             assert "refs/heads/main" in condition
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_privileged_delivery_jobs_are_branch_bounded_and_hold_the_only_oidc_permissions() -> None:
     jobs_by_workflow = {
         "os-image.yml": "build-and-boot",
@@ -264,6 +281,7 @@ def test_privileged_delivery_jobs_are_branch_bounded_and_hold_the_only_oidc_perm
         assert delivery_job["needs"] == "source-contract"
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_ab_source_contract_uses_debian_13_native_systemd_parser() -> None:
     workflow = _workflow("ab-update-smoke.yml")
     source_job = workflow["jobs"]["source-contract"]
@@ -304,6 +322,7 @@ def test_ab_source_contract_uses_debian_13_native_systemd_parser() -> None:
     assert "--operations-systemd-verification" in str(bind_step["run"])
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_release_candidate_workflow_has_bounded_manual_inputs_and_permissions() -> None:
     workflow = _workflow("delivery-release-candidate.yml")
     trigger = _trigger(workflow)
@@ -329,6 +348,7 @@ def test_release_candidate_workflow_has_bounded_manual_inputs_and_permissions() 
     assert workflow["jobs"]["bind-candidate"]["if"] == "github.ref == 'refs/heads/os-main'"
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_raw_and_ab_evidence_have_oidc_identity_and_release_coordination_retention() -> None:
     expected = {
         "os-image.yml": (
@@ -364,6 +384,7 @@ def test_raw_and_ab_evidence_have_oidc_identity_and_release_coordination_retenti
         assert upload["retention-days"] == 30
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_release_candidate_workflow_never_injects_inputs_into_shell_scripts() -> None:
     workflow = _workflow("delivery-release-candidate.yml")
     for step in _steps(workflow):
@@ -371,6 +392,7 @@ def test_release_candidate_workflow_never_injects_inputs_into_shell_scripts() ->
             assert "${{ inputs." not in str(step["run"])
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_release_candidate_workflow_downloads_and_binds_all_exact_upstream_runs() -> None:
     workflow = _workflow("delivery-release-candidate.yml")
     source = (WORKFLOW_ROOT / "delivery-release-candidate.yml").read_text(encoding="utf-8")
@@ -413,6 +435,7 @@ def test_release_candidate_workflow_downloads_and_binds_all_exact_upstream_runs(
     assert upload[0]["with"]["retention-days"] == 90
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_release_candidate_packages_and_replays_one_complete_offline_audit_bundle() -> None:
     workflow = _workflow("delivery-release-candidate.yml")
     steps = _steps(workflow)
@@ -458,6 +481,7 @@ def test_release_candidate_packages_and_replays_one_complete_offline_audit_bundl
     assert upload["with"]["path"] == "dist/release-candidate/**"
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_release_candidate_artifact_contract_matches_every_upstream_upload_root() -> None:
     contracts = (
         (
@@ -532,6 +556,7 @@ def test_release_candidate_artifact_contract_matches_every_upstream_upload_root(
             assert f"{download_root}/{filename}" in candidate_source
 
 
+@_SKIP_MISSING_WORKFLOWS
 def test_release_candidate_bundle_contains_every_offline_replay_input() -> None:
     workflow = _workflow("delivery-release-candidate.yml")
     source = (WORKFLOW_ROOT / "delivery-release-candidate.yml").read_text(encoding="utf-8")

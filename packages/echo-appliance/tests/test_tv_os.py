@@ -393,3 +393,62 @@ def test_tv_os_pin_automations_ha_remote_voice_and_sse(
     assert extract_res.status_code == 200
     assert extract_res.json()["ok"] is False
     assert extract_res.json()["available"] is False
+
+
+def test_tv_os_discover_extract_require_operator_and_ffmpeg_whitelist(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    class _NonOperatorAuth(_StubAuth):
+        def operator_dependency(self):
+            async def _deny() -> str:
+                raise HTTPException(status_code=403, detail="operator required")
+
+            return _deny
+
+    service = TVOSService(tmp_path)
+    non_op_app = FastAPI()
+    non_op_app.include_router(
+        create_tv_os_router(service=service, authenticator=_NonOperatorAuth())  # type: ignore[arg-type]
+    )
+    non_op_client = TestClient(non_op_app)
+    assert non_op_client.post("/api/appliance/tv-os/smart-home/ha/discover", json={}).status_code == 403
+    assert (
+        non_op_client.post(
+            "/api/appliance/tv-os/frame-snapshot/extract",
+            json={"media_url": "http://127.0.0.1:8000/demo.mp4", "position_seconds": 1.0},
+        ).status_code
+        == 403
+    )
+
+    recorded_args: list[tuple[str, ...]] = []
+
+    class _Proc:
+        returncode = 1
+
+        async def communicate(self):
+            return b"", b"stub"
+
+    async def _fake_exec(*cmd: str, **_kwargs: object) -> _Proc:
+        recorded_args.append(cmd)
+        return _Proc()
+
+    monkeypatch.setattr("appliance.tv_os.service.shutil.which", lambda _name: "ffmpeg")
+    monkeypatch.setattr("appliance.tv_os.service.asyncio.create_subprocess_exec", _fake_exec)
+    res = asyncio.run(
+        service.extract_frame_snapshot_ffmpeg(
+            actor="local:admin",
+            media_url="http://127.0.0.1:8000/demo.mp4",
+            auth_header="Bearer secret-should-not-forward",
+        )
+    )
+    assert res["ok"] is False
+    assert recorded_args
+    cmd = list(recorded_args[0])
+    assert "-protocol_whitelist" in cmd
+    wl_idx = cmd.index("-protocol_whitelist")
+    assert cmd[wl_idx + 1] == "http,https,tcp,tls"
+    assert wl_idx < cmd.index("-i")
+    assert "-headers" not in cmd

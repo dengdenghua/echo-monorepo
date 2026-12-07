@@ -9,8 +9,9 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+MONOREPO_ROOT = REPO_ROOT.parent.parent
 PYPROJECT = REPO_ROOT / "pyproject.toml"
-ELECTRON = REPO_ROOT / "frontend" / "electron" / "backend-runtime.cjs"
+ELECTRON = MONOREPO_ROOT / "apps" / "echo-ai-web" / "electron" / "backend-runtime.cjs"
 
 _STRLIT_RE = re.compile(r'"([^"]*)"')
 

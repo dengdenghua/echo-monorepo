@@ -8,8 +8,9 @@ from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
+from tests.appliance._paths import APPLIANCE_ROOT, MONOREPO_ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = APPLIANCE_ROOT
 
 
 def test_native_agent_service_requires_its_declared_os_extension() -> None:
@@ -49,7 +50,7 @@ def _load_script(name: str, path: Path):
 def _runtime_verifier():
     return _load_script(
         "echo_test_verify_native_agent_runtime",
-        ROOT / "packaging/image/verify-native-agent-runtime.py",
+        MONOREPO_ROOT / "packaging/image/verify-native-agent-runtime.py",
     )
 
 

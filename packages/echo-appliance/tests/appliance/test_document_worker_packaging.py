@@ -16,8 +16,9 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from tests.appliance._paths import MONOREPO_ROOT
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = MONOREPO_ROOT
 ENTRY = ROOT / "packaging/windows/echo_backend_entry.py"
 
 
@@ -97,6 +98,7 @@ def test_release_spec_keeps_worker_and_extractor_in_frozen_bundle(monkeypatch, p
     hooks = ModuleType("PyInstaller.utils.hooks")
     hooks.collect_submodules = lambda _name: []
     hooks.collect_data_files = lambda *_args, **_kwargs: []
+    hooks.collect_dynamic_libs = lambda *_args, **_kwargs: []
     monkeypatch.setitem(sys.modules, hooks.__name__, hooks)
     captured = {}
 

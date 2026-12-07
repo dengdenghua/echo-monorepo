@@ -245,7 +245,7 @@ def create_tv_os_router(
     @router.post("/smart-home/ha/discover")
     async def discover_ha(
         body: TVHomeAssistantDiscoverPayload | None = None,
-        actor: str = Depends(require_auth),
+        actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
         discovered = await service.discover_home_assistant(candidates=(body.candidates if body else None))
@@ -343,7 +343,7 @@ def create_tv_os_router(
     async def extract_frame_snapshot(
         body: TVFrameExtractPayload,
         request: Request,
-        actor: str = Depends(require_auth),
+        actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         raw_url = body.media_url.strip()
         if raw_url.startswith("/"):

@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.appliance._paths import APPLIANCE_ROOT, FRONTEND_ROOT
 
-_REPOSITORY = Path(__file__).resolve().parents[2]
+_REPOSITORY = APPLIANCE_ROOT
 _SCRIPT = _REPOSITORY / "deploy" / "omv" / "plugin_package.py"
 _SPEC = importlib.util.spec_from_file_location("echo_omv_plugin_package", _SCRIPT)
 assert _SPEC is not None and _SPEC.loader is not None
@@ -35,7 +36,7 @@ def test_native_plugin_build_is_deterministic_and_self_verifying(
     second_path = Path(second["path"])
 
     assert first["package"] == "openmediavault-echo-os"
-    product = json.loads((_REPOSITORY / "frontend" / "package.json").read_text(encoding="utf-8"))
+    product = json.loads((FRONTEND_ROOT / "package.json").read_text(encoding="utf-8"))
     assert first["version"] == f"{product['version']}-1"
     assert first["architecture"] == "all"
     assert first["pluginArchitectures"] == ["amd64", "arm64"]

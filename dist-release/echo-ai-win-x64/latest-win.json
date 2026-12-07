@@ -1,0 +1,12 @@
+{
+  "version": "0.3.0",
+  "app": "ai",
+  "platform": "win32",
+  "arch": "x64",
+  "zeroElectron": true,
+  "releaseDate": "2026-12-07T05:50:02.943Z",
+  "sha256": "fdd1e66c0283000734c8d528bf879f223ce4bafc715c8b5a3540936a27d17db7",
+  "fileCount": 1085,
+  "installerScript": "Install-EchoAI.ps1",
+  "innoScript": "EchoAI-Setup.iss"
+}

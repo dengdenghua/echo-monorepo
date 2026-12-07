@@ -3,9 +3,16 @@
 import json
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 MOBILE_DOCS = ROOT / "docs/mobile"
 REFERENCE = MOBILE_DOCS / "android-reference"
+
+pytestmark = pytest.mark.skipif(
+    not MOBILE_DOCS.is_dir(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
 
 
 def _read(path: Path) -> str:

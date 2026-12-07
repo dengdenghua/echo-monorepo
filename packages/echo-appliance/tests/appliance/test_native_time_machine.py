@@ -93,11 +93,16 @@ def test_empty_config_matches_provisioning_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(native_time_machine, "_storage", lambda: _fake_storage(tmp_path))
-    expected = (
-        Path("deploy/provision/base/echo-os-time-machine.conf")
-        .read_text(encoding="utf-8")
-        .replace("\r\n", "\n")
-    )
+    conf_path = Path("deploy/provision/base/echo-os-time-machine.conf")
+    if not conf_path.exists():
+        conf_path = (
+            Path(__file__).resolve().parents[2]
+            / "deploy"
+            / "provision"
+            / "base"
+            / "echo-os-time-machine.conf"
+        )
+    expected = conf_path.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert native_time_machine.render_config([]) == expected
 
 

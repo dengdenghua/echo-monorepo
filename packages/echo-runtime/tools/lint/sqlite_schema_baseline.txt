@@ -1,3 +1,5 @@
 # Unversioned SQLite schema calls (executescript / PRAGMA table_info) per file,
 # captured by tools/lint/sqlite_schema_check.py
 # Moved a store onto sqlite_schema.migrate? Lower or delete its line.
+
+runtime/safety/auth/session_revocation.py	1

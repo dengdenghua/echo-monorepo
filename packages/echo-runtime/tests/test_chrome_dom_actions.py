@@ -12,7 +12,7 @@ from runtime.execution.suckers.browser_launch import (
 
 playwright = pytest.importorskip("playwright.sync_api")
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 DOM_ACTIONS = (ROOT / "extensions" / "echo-browser-relay" / "dom-actions.js").read_text(
     encoding="utf-8"
 )
