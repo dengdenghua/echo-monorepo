@@ -308,7 +308,13 @@ def test_explicit_opencode_group_greeting_dispatches_both_scoped_members(
         yield {"type": "text_delta", "delta": f"{agent.agent_id}: 大家好！"}
         yield {"type": "react_completed", "success": True}
 
+    # The group-fanout member path reaches the subagent bridge through either
+    # `delegation_skills._call_agent` (wrapper: budget checks + custom-agent_id
+    # alias resolution) or `subagents.call_subagent` (the bridge itself),
+    # depending on which call site `_team_stream_group_fanout_member` uses.
+    # Patch both so the assertion does not depend on that choice.
     monkeypatch.setattr("runtime.execution.suckers.delegation_skills._call_agent", member_call)
+    monkeypatch.setattr("runtime.execution.subagents.call_subagent", member_call)
     monkeypatch.setattr("runtime.execution.opencode_roles.stream_role", stream)
     gateway = RealtimeGateway(runtime=runtime, approval_timeout=5.0)
     app = FastAPI()

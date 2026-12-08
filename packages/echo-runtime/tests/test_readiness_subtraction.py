@@ -133,6 +133,7 @@ def test_primary_engines_and_background_update_filtering(tmp_path: Path, monkeyp
 
 def test_dead_orphan_modules_deleted_and_baseline_tightened() -> None:
     import runtime.platform as platform_pkg
+    from tools.lint import orphan_module_check
 
     deleted = (
         "runtime/platform/lifecycle/data_migration.py",
@@ -145,14 +146,35 @@ def test_dead_orphan_modules_deleted_and_baseline_tightened() -> None:
     for attr in ("data_migration", "demo", "plugin_compat"):
         assert attr not in platform_pkg._LAZY_MODULES
 
-    baseline_path = REPO_ROOT / "tools/lint/orphan_module_baseline.txt"
-    active_entries = [
-        line.strip()
-        for line in baseline_path.read_text("utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-    assert len(active_entries) <= 2
-    assert set(active_entries) <= {"runtime/cli_reflect.py", "runtime/cli_run.py"}
+    # Assert against the ACTUAL orphan set, not the baseline file's line
+    # count. Counting lines gave a false green for months: the baseline said
+    # 2 entries while 37 modules were really stranded, because nothing
+    # regenerated it and `orphan_module_check` is not in the CI `--only`
+    # list. A ratchet that reads a file nobody maintains is not a gate.
+    actual = orphan_module_check._scan()
+    baseline = orphan_module_check._load_baseline()
+
+    new_orphans = sorted(actual - baseline)
+    stale = sorted(baseline - actual)
+    assert not new_orphans, (
+        "newly stranded module(s) — wire them up, delete them, or baseline "
+        f"them with a comment documenting the dynamic dependency: {new_orphans}"
+    )
+    assert not stale, (
+        "baseline entries that are no longer orphaned — remove the line(s) "
+        f"to lock in the win: {stale}"
+    )
+
+    # Debt ratchet: the baseline may only shrink. The 35 echo-os migration
+    # residue entries (docs/MONOREPO_CONVERGENCE_AUDIT.md §3) were deleted on
+    # 2026-12-08, which stranded 3 more modules that had only been reachable
+    # from that dead code. The ceiling now covers those 3 pending decisions
+    # plus the 3 documented dynamic dependencies. Deleting or wiring one
+    # lowers this ceiling.
+    assert len(baseline) <= 6, (
+        f"orphan baseline grew to {len(baseline)} — the subtraction campaign "
+        "must not strand new modules"
+    )
 
 
 def test_stub_router_completely_eliminated() -> None:

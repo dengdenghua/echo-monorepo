@@ -2780,8 +2780,17 @@ def test_cowork_group_request_drives_pattern_fanout(
             "session_id": f"private-{agent_id}",
         }
 
+    # The group-fanout member path reaches the subagent bridge through either
+    # `delegation_skills._call_agent` (wrapper: budget checks + custom-agent_id
+    # alias resolution) or `subagents.call_subagent` (the bridge itself),
+    # depending on which call site `_team_stream_group_fanout_member` uses.
+    # Patch both so the assertion does not depend on that choice.
     monkeypatch.setattr(
         "runtime.execution.suckers.delegation_skills._call_agent",
+        fake_member_call,
+    )
+    monkeypatch.setattr(
+        "runtime.execution.subagents.call_subagent",
         fake_member_call,
     )
 

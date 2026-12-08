@@ -55,8 +55,15 @@ import pytest
 
 pytestmark = pytest.mark.contract
 
-SNAPSHOT_PATH = Path(__file__).resolve().parent.parent / "docs" / "openapi-snapshot.json"
-_REPOSITORY_ROOT = SNAPSHOT_PATH.parent.parent
+# The snapshot lives at the MONOREPO root (`docs/openapi-snapshot.json`) —
+# that is the path `tools/hooks/commit_tree_gates.py`, `tools/lint/repo_url_check.py`
+# and `runtime/core/cerebrum/verification_policy.py` all agree on. Computing it
+# as `parent.parent` landed on `packages/echo-runtime/docs/`, so the test never
+# found the committed snapshot, silently regenerated a 1.7 MB copy inside the
+# source tree, and failed on every run.
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+SNAPSHOT_PATH = _REPO_ROOT / "docs" / "openapi-snapshot.json"
+_REPOSITORY_ROOT = _REPO_ROOT
 _SCHEMA_OUTPUT_ENV = "ECHO_OPENAPI_SCHEMA_OUTPUT"
 _SCHEMA_SCRIPT = f"""
 import json
@@ -169,15 +176,12 @@ def test_openapi_snapshot_matches() -> None:
         )
 
     if not SNAPSHOT_PATH.exists():
-        SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        SNAPSHOT_PATH.write_text(
-            json.dumps(current, indent=2, sort_keys=True, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        # Never write into the source tree on a plain test run: a missing
+        # snapshot is a repo-state problem, not something a test should fix.
+        # Use ECHO_OPENAPI_WRITE=1 to regenerate deliberately.
         pytest.fail(
-            f"snapshot file missing — created baseline at "
-            f"{SNAPSHOT_PATH.relative_to(Path.cwd()) if SNAPSHOT_PATH.is_relative_to(Path.cwd()) else SNAPSHOT_PATH}. "
-            "Commit it and re-run the test."
+            f"snapshot file missing at {SNAPSHOT_PATH} — regenerate it with "
+            "ECHO_OPENAPI_WRITE=1 and commit docs/openapi-snapshot.json"
         )
 
     snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))

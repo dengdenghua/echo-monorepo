@@ -62,6 +62,18 @@ _CONSUMER_ROOTS: tuple[str, ...] = (
     "scripts",
 )
 
+# Sibling monorepo packages that import ``runtime.*`` across the package
+# boundary. Without these, a module consumed ONLY by echo-appliance (or an
+# app) reads as an orphan and gets baselined as dead code — a false
+# positive that hides a live cross-package dependency.
+_MONOREPO_ROOT = REPO_ROOT.parent.parent
+_SIBLING_CONSUMER_ROOTS: tuple[str, ...] = (
+    "packages/echo-appliance",
+    "packages/electron-shared",
+    "apps",
+    "scripts",
+)
+
 # Two different exclusion purposes, two lists:
 #
 # CONSUMER scan must be near-complete — any file that imports a runtime
@@ -71,6 +83,7 @@ _CONSUMER_ROOTS: tuple[str, ...] = (
 _CONSUMER_EXCLUDE: tuple[str, ...] = (
     "__pycache__",
     "tools/lint/fixtures",
+    "node_modules",
     # Downloaded SWE-bench repositories are evaluation inputs, not Echo
     # consumers. Parsing them adds tens of seconds and emits warnings from
     # upstream legacy syntax without improving the dependency graph.
@@ -228,6 +241,17 @@ def _scan() -> set[str]:
     consumed: set[str] = set()
     for root_name in _CONSUMER_ROOTS:
         root = REPO_ROOT / root_name
+        if not root.is_dir():
+            continue
+        for p in root.rglob("*.py"):
+            if _excluded(p, _CONSUMER_EXCLUDE):
+                continue
+            consumed |= _consumed_targets(p)
+
+    # Cross-package consumers: a runtime module imported only from
+    # echo-appliance / an app is live code, not an orphan.
+    for root_name in _SIBLING_CONSUMER_ROOTS:
+        root = _MONOREPO_ROOT / root_name
         if not root.is_dir():
             continue
         for p in root.rglob("*.py"):

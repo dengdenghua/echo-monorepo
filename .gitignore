@@ -62,7 +62,12 @@ config.local.*.yaml
 **/tsconfig.tsbuildinfo
 
 # Runtime lock artifacts
-..scores.jsonl.transaction.lock
+# Per-agent learning state written under agents/<id>/agent-core/ at runtime.
+# `..scores.jsonl.transaction.lock` was a typo (double dot) and never matched,
+# so the lock files leaked into `git status`; `.scores.jsonl` itself was not
+# covered at all.
+**/agent-core/.scores.jsonl
+**/agent-core/.scores.jsonl.transaction.lock
 .runtime-logs/
 .echo/*.bak
 .echo/*.lock
