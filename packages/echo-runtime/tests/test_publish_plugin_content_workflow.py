@@ -2,10 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import MONOREPO_ROOT
+
+REPO_ROOT = MONOREPO_ROOT
 WORKFLOW = REPO_ROOT / ".github/workflows/publish-plugin-content.yml"
+pytestmark = pytest.mark.skipif(
+    not WORKFLOW.is_file(),
+    reason="standalone publish-plugin-content.yml not present in echo-monorepo layout",
+)
 SECRET = "ECHO_PLUGIN_SIGNING_PRIVATE_KEY"
 SIGNING_STEPS = {
     "Validate protected release identity",

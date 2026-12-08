@@ -68,10 +68,15 @@ def test_ask_model_error_is_swallowed(monkeypatch) -> None:
 
 
 def test_wiki_graph_returns_nodes_and_edges() -> None:
+    import pytest
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from runtime.sensing.gateway.wiki_router import create_wiki_router
+    from tests._repo_paths import RUNTIME_ROOT
+
+    if not (RUNTIME_ROOT / "docs" / "auto" / "index.json").is_file():
+        pytest.skip("generated docs/auto wiki not present in echo-monorepo layout")
 
     app = FastAPI()
     app.include_router(create_wiki_router())
@@ -88,10 +93,15 @@ def test_wiki_okf_bundle_is_a_valid_tarball() -> None:
     import io
     import tarfile
 
+    import pytest
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from runtime.sensing.gateway.wiki_router import create_wiki_router
+    from tests._repo_paths import RUNTIME_ROOT
+
+    if not (RUNTIME_ROOT / "docs" / "auto" / "index.json").is_file():
+        pytest.skip("generated docs/auto wiki not present in echo-monorepo layout")
 
     app = FastAPI()
     app.include_router(create_wiki_router())

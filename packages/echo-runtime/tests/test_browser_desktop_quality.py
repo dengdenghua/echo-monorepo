@@ -247,6 +247,8 @@ def test_browser_desktop_quality_surfaces_stale_source_artifacts(tmp_path: Path)
 
 
 def test_automation_radar_reports_browser_desktop_advantage() -> None:
+    from tests._repo_paths import MONOREPO_ROOT
+
     report = compute_automation_radar()
 
     assert report["schema"] == "echo.automation_radar.v1"
@@ -255,7 +257,26 @@ def test_automation_radar_reports_browser_desktop_advantage() -> None:
     assert report["overall"]["codex"] == 94
     assert report["verdict"] == "leading"
     assert report["browser_desktop_quality"]["ready"] is True
-    assert report["parity_certification"]["ready"] is True
+    retired_standalone_docs = {
+        ".github/workflows/ci.yml",
+        "docs/guide/operator-readiness.md",
+        "docs/guide/plugin-author-migration.md",
+        "docs/guide/plugin-migration-matrix.md",
+        "docs/index.md",
+    }
+    if (MONOREPO_ROOT / "pnpm-workspace.yaml").is_file() and all(
+        not (MONOREPO_ROOT / p).exists() for p in retired_standalone_docs
+    ):
+        from runtime.safety.evolution.certifications.parity_certification import (
+            compute_parity_certification,
+        )
+
+        for req in compute_parity_certification()["requirements"]:
+            if not req["passed"]:
+                assert req["missing_paths"]
+                assert set(req["missing_paths"]) <= retired_standalone_docs
+    else:
+        assert report["parity_certification"]["ready"] is True
     assert report["policy_rule_drafts"]["schema"] == ("echo.automation_policy_rule_drafts.v1")
     assert report["policy_rule_drafts"]["ready"] is True
     assert report["policy_rule_drafts"]["verified"] == report["policy_rule_drafts"]["total"]

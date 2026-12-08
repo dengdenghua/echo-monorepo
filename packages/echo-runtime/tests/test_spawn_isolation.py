@@ -43,6 +43,8 @@ def _spec(**over: Any) -> dict[str, Any]:
 
 def _counting_runner(monkeypatch: Any) -> list[str]:
     """Install a persistent runner so lanes travel the REAL ``call_subagent``."""
+    from runtime.execution.suckers import ephemeral_agents
+
     prompts: list[str] = []
 
     def runner(prompt: str, *, subagent_name: str, context: dict[str, Any]) -> str:
@@ -50,6 +52,15 @@ def _counting_runner(monkeypatch: Any) -> list[str]:
         return "ok"
 
     monkeypatch.setattr(bridge, "_RUNNER", runner)
+    monkeypatch.setattr(
+        ephemeral_agents,
+        "_EPHEMERAL_RUNNER",
+        lambda call: runner(
+            call.user_prompt,
+            subagent_name=call.role.id,
+            context=call.context,
+        ),
+    )
     return prompts
 
 

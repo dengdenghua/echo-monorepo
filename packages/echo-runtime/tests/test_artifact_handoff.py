@@ -249,10 +249,10 @@ def test_delegation_skill_never_retries_by_dropping_an_artifact_contract(tmp_pat
         return {"agent_id": "coder", "output": "", "success": False, "error": "connection timeout"}
 
     monkeypatch.setattr("runtime.execution.subagents.call_subagent", failed)
-    monkeypatch.setattr(delegation_skills, "_allowed_agent_ids", lambda: {"coder"})
+    monkeypatch.setattr(delegation_skills, "_allowed_agent_ids", lambda: {"researcher"})
     monkeypatch.setattr(delegation_skills, "_check_absolute_cap", lambda *_a, **_kw: (0, True))
     monkeypatch.setattr(delegation_skills, "_record_delegation", lambda *_a, **_kw: None)
-    result = _call_agent("coder", "write code", output_files=["code.py"])
+    result = _call_agent("researcher", "write code", output_files=["code.py"])
     assert not result["success"]
     assert len(calls) == 1
     assert calls[0]["output_files"] == ["code.py"]

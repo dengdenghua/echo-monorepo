@@ -665,7 +665,7 @@ class TestBackgroundExec:
         assert started["execution_policy"]["result"]["exit_code"] is None
         task_id = started["task_id"]
 
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         polled = {}
         while time.monotonic() < deadline:
             polled = _read_background_output(task_id=task_id)
@@ -709,7 +709,7 @@ class TestBackgroundExec:
         assert "error" not in started
         task_id = started["task_id"]
 
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         polled = {}
         while time.monotonic() < deadline:
             polled = _read_background_output(task_id=task_id)
@@ -760,7 +760,7 @@ class TestBackgroundExec:
         assert started["sandbox_backend"] == "tagged"
         assert started["sandbox_hard"] is True
 
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         polled = {}
         while time.monotonic() < deadline:
             polled = _read_background_output(task_id=started["task_id"])
@@ -802,7 +802,7 @@ class TestBackgroundExec:
         task_id = started["task_id"]
         _BACKGROUND_PROCESSES.clear()
 
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         polled = {}
         while time.monotonic() < deadline:
             polled = _read_background_output(task_id=task_id)

@@ -521,7 +521,7 @@ def test_gateway_member_cannot_bind_project_to_owner_thread(tmp_path: Path) -> N
             )
         )
         response = None
-        while response is None:
+        for _ in range(100):
             message = decode_message(ws.receive_text())
             if isinstance(message, JsonRpcRequest):
                 ws.send_text(
@@ -529,7 +529,10 @@ def test_gateway_member_cannot_bind_project_to_owner_thread(tmp_path: Path) -> N
                 )
             elif isinstance(message, JsonRpcResponse) and message.id == 1:
                 response = message
+                break
 
+    assert response is not None, "turn/start did not receive a JsonRpcResponse"
+    assert response.error is None, response.error
     assert response.result["turn"]["status"] == "failed"
     assert projects.project_for_thread("project-thread") is None
     assert projects.list_projects() == []

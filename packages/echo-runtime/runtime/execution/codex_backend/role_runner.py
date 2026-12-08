@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from contextvars import copy_context
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -878,7 +879,6 @@ async def run_agent_role(
                 if event_callback is not None:
                     event_callback(event)
                 if is_subagent_child and event.get("type") in {"tool_start", "tool_end"}:
-                    from types import SimpleNamespace
                     from runtime.execution.suckers._ephemeral_events import _emit_sub_tool_event
 
                     call_id = str(event.get("tool_call_id") or "")

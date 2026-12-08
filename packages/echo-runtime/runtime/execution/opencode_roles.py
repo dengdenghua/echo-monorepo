@@ -257,8 +257,13 @@ async def stream_role(
             else "\n本轮只读，不得写入。"
         )
     system += f"\n当前工作区：{workspace}。历史权限说明不代表当前状态。"
-    if output_root := session.metadata.get("_artifact_output_root"):
-        system += f"\n本轮文件产物输出目录：{output_root}。"
+    output_root = session.metadata.get("_artifact_output_root")
+    turn_text = f"{text}\n\n[本轮文件产物输出目录：{output_root}]" if output_root and text else text
+    turn_fresh_text = (
+        f"{fresh_text}\n\n[本轮文件产物输出目录：{output_root}]"
+        if output_root and fresh_text
+        else fresh_text
+    )
     root = backend.state_directory(scope, task.thread_id)
     with execution_request_scope(request), session_scope(session):
         async with (
@@ -298,8 +303,8 @@ async def stream_role(
                     backend.stream_prompt(
                         client,
                         session_id,
-                        text=text,
-                        fresh_thread_text=fresh_text,
+                        text=turn_text,
+                        fresh_thread_text=turn_fresh_text,
                         reasoning_effort=effective_context.get("reasoning_effort"),
                         system=system,
                         model=model,

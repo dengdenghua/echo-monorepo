@@ -254,9 +254,11 @@ def test_worker_executes_snapshot_and_returns_verified_output(setup, tmp_path, m
 
 
 def test_worker_real_bridge_inherits_contract_and_uses_real_file_tool(setup, tmp_path, monkeypatch):
+    from types import SimpleNamespace
     from uuid import uuid4
 
     from runtime.execution.request import current_execution_request
+    from runtime.execution.subagents import market_bridge
     from runtime.execution.suckers import Skill, SkillRegistry
     from runtime.execution.suckers.write_skills import _write_text_file
     from runtime.execution.tool_engine import ToolExecutor
@@ -264,7 +266,6 @@ def test_worker_real_bridge_inherits_contract_and_uses_real_file_tool(setup, tmp
     from runtime.platform.models import ArmId, Budget, BudgetLimits, SkillId, TaskId
     from runtime.platform.process.session import current_session
     from runtime.safety.auth import TrustEngine
-    from tests.test_isolated_subagent import _installed_coder
 
     user, node, _, _, ws, project = setup
     run, _ = submit(setup, output_files=["real.txt"])
@@ -303,7 +304,14 @@ def test_worker_real_bridge_inherits_contract_and_uses_real_file_tool(setup, tmp
         assert step.result.status == "success", step.result
         return "done"
 
-    _installed_coder(monkeypatch, runner)
+    runner.agent_registry = SimpleNamespace(has=lambda agent_id: agent_id == "coder")
+    monkeypatch.setattr(
+        market_bridge,
+        "market_identity_index",
+        lambda agents_root=None: {
+            "coder": market_bridge.MarketIdentity("coder", "Kane", "", "Coder role")
+        },
+    )
     worker = ExecutionNodeWorker(
         node_id="nas-a",
         label="NAS",

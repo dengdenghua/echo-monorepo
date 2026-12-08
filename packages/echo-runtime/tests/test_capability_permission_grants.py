@@ -26,6 +26,7 @@ from runtime.platform.io import read_snapshot
 from runtime.platform.models import ArmId, Budget, BudgetLimits, SkillId, TaskId
 from runtime.safety.auth import TrustEngine
 from runtime.safety.auth.scope import TenantScope
+from tests._repo_paths import EXTENSIONS_ROOT
 
 
 def test_signed_generation_requires_exact_grant_and_reapproval_after_update(
@@ -408,7 +409,7 @@ def test_registry_listing_reads_grants_and_connector_manifest_once(
         manifest = cache / plugin_id / ".codex-plugin" / "plugin.json"
         manifest.parent.mkdir(parents=True)
         manifest.write_text(json.dumps({"name": plugin_id, "version": "1.0.0"}), "utf-8")
-    fork = Path(__file__).resolve().parents[1] / "extensions" / "workbuddy-connectors"
+    fork = EXTENSIONS_ROOT / "workbuddy-connectors"
     registry = CapabilityRegistry(
         connector_registry=ConnectorRegistry(
             marketplace_root=fork,

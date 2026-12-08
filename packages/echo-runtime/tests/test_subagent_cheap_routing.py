@@ -76,6 +76,23 @@ def _no_custom_models(monkeypatch):
     monkeypatch.setattr(custom_model_flags, "read_custom_models", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_team_role_model_overrides(monkeypatch, tmp_path):
+    """Pin the team-role tier overrides to an empty store.
+
+    ``role_uses_cheap`` layers ``data/team_role_models.json`` (written by the
+    team-role-models settings panel) on top of ``role_defaults()``. ``data/``
+    is gitignored, so a dev box that has ever saved that panel flips
+    ``planner``/``researcher`` and the default-tier assertions below fail —
+    while CI, on a clean checkout, stays green. Point the store at an empty
+    tmp file so these tests assert the built-in defaults everywhere.
+    """
+    from runtime.safety.organization import team_role_models
+
+    monkeypatch.setattr(team_role_models, "_CONFIG", tmp_path / "team_role_models.json")
+    monkeypatch.delenv("ECHO_TEAM_ROLE_MODELS", raising=False)
+
+
 def _install_custom_models(monkeypatch, data):
     from runtime.platform.models import custom_model_flags
 

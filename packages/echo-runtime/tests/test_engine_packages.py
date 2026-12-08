@@ -6,6 +6,8 @@ import base64
 import hashlib
 import io
 import json
+import os
+import subprocess
 import tarfile
 import zipfile
 from dataclasses import replace
@@ -36,11 +38,12 @@ ELF = bytes.fromhex("7f454c46") + b"\x02\x01\x01" + b"\x00" * 64
 
 def test_pins_match_the_desktop_bundle():
     """The store installs exactly what the full offline installer bundles."""
+    from tests._repo_paths import repo_path
 
-    package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    package = json.loads(repo_path("frontend", "package.json").read_text(encoding="utf-8"))
     codex = ENGINES["codex"]
     assert package["devDependencies"]["@openai/codex"] == codex.version
-    pnpm_lock = (ROOT / "frontend" / "pnpm-lock.yaml").read_text(encoding="utf-8")
+    pnpm_lock = repo_path("frontend", "pnpm-lock.yaml").read_text(encoding="utf-8")
     for key, artifact in codex.platforms.items():
         entry = f"  '@openai/codex@{codex.version}-{key}':\n    resolution: {{integrity: "
         assert f"{entry}{artifact.integrity}}}" in pnpm_lock, key
@@ -48,7 +51,7 @@ def test_pins_match_the_desktop_bundle():
         assert artifact.exclude == ("codex-resources/voice",)
 
     opencode_lock = json.loads(
-        (ROOT / "frontend" / "electron" / "opencode-runtime-lock.json").read_text(encoding="utf-8")
+        repo_path("frontend", "electron", "opencode-runtime-lock.json").read_text(encoding="utf-8")
     )
     opencode = ENGINES["opencode"]
     assert opencode.version == opencode_lock["version"]
@@ -520,3 +523,116 @@ def test_npm_engine_install_omits_prefer_offline_and_retries_etarget(
     monkeypatch.setattr(releases.subprocess, "run", always_fail)
     with pytest.raises(RuntimeError, match="ETARGET still missing"):
         releases._run_npm_install(["npm"], ["install"], dest, {})
+
+
+def test_verify_includes_stdin_devnull_and_ntstatus_detail(monkeypatch):
+    from types import SimpleNamespace
+
+    from runtime.execution.engine_packages import releases
+
+    seen_kwargs: list[dict[str, object]] = []
+
+    def fake_run(_cmd, **kwargs):
+        seen_kwargs.append(kwargs)
+        return SimpleNamespace(
+            returncode=3221225794,
+            stdout=b"",
+            stderr=b"dll init failed\n",
+        )
+
+    monkeypatch.setattr(releases.os, "name", "nt")
+    monkeypatch.setattr(releases.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(releases.subprocess, "run", fake_run)
+
+    with pytest.raises(ValueError) as exc_info:
+        releases.verify(["codex.exe"], "0.174.0")
+
+    assert seen_kwargs and seen_kwargs[0]["stdin"] is subprocess.DEVNULL
+    message = str(exc_info.value)
+    assert message.startswith("engine version smoke test failed")
+    assert "3221225794 (0xC0000142)" in message
+    assert "dll init failed" in message
+
+    code, detail = installer_module._classify_install_error(
+        exc_info.value, default_code="update_failed"
+    )
+    assert code == "verify_failed"
+    assert detail is not None and "0xC0000142" in detail
+
+
+def test_download_transitions_state_and_reports_content_length(engines_dir, monkeypatch):
+    data = _codex_tarball()
+    pinned = _fake_codex(monkeypatch, data)
+    artifact = replace(pinned, size=0)
+    spec = replace(ENGINES["codex"], version="0.174.0", platforms={"linux-x64": artifact})
+    job = installer_module.InstallJob(engine="codex", version=spec.version, state="checking")
+    observed: list[tuple[str, str | None, int]] = []
+
+    class _FakeResponse:
+        def __init__(self, url: str):
+            self._url = url
+            self.status_code = 404 if "ai.echo-age.com" in url else 200
+            self.headers = {"content-length": str(len(data))} if self.status_code == 200 else {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_bytes(self, _chunk_size: int):
+            observed.append((job.state, job.source, job.total))
+            mid = len(data) // 2
+            yield data[:mid]
+            yield data[mid:]
+
+    class _FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def stream(self, _method: str, url: str):
+            return _FakeResponse(url)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    EngineInstaller()._run(job, spec, artifact, verify=False)
+
+    assert observed == [("downloading", "upstream", len(data))]
+    assert (job.state, job.source, job.received, job.total, job.error) == (
+        "done",
+        "upstream",
+        len(data),
+        len(data),
+        None,
+    )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows MIC test")
+def test_ensure_windows_medium_integrity_clears_inherited_low_il(tmp_path):
+    low_parent = tmp_path / "low_parent"
+    low_parent.mkdir()
+    # icacls localizes its output, so on a non-UTF-8 Windows (e.g. zh-CN, GBK)
+    # `text=True` raises UnicodeDecodeError before any assertion can run.
+    # Production callers keep bytes mode for exactly this reason; read bytes
+    # here and decode leniently so the integrity-level check stays locale-proof.
+    icacls_res = subprocess.run(
+        ["icacls", str(low_parent), "/setintegritylevel", "(OI)(CI)L"],
+        capture_output=True,
+        check=True,
+    )
+    assert icacls_res.returncode == 0
+
+    subdir = low_parent / "staging"
+    subdir.mkdir()
+    installer_module._ensure_windows_medium_integrity(subdir)
+
+    probe = subdir / "probe.exe"
+    probe.write_bytes(b"MZ")
+    acl_out = subprocess.check_output(["icacls", str(probe)]).decode(
+        "utf-8", errors="replace"
+    )
+    assert "Medium Mandatory Level" in acl_out
+    assert "Low Mandatory Level" not in acl_out

@@ -19,7 +19,9 @@ from runtime.platform.connectors.auth_orchestrator import (
 from runtime.platform.connectors.connector_registry import ConnectorRegistry
 from runtime.platform.connectors.credential_store import CredentialStore
 
-FORK = Path(__file__).resolve().parents[1] / "extensions" / "workbuddy-connectors"
+from tests._repo_paths import EXTENSIONS_ROOT
+
+FORK = EXTENSIONS_ROOT / "workbuddy-connectors"
 
 
 def _setup(

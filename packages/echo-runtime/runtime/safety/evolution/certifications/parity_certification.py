@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 
 @dataclass(frozen=True)
@@ -579,9 +580,10 @@ def _requirement_row(
     base: Path,
     requirement: CertificationRequirement,
 ) -> dict[str, Any]:
-    path_rows = [{"path": path, "exists": (base / path).exists()} for path in requirement.paths]
+    resolved_rows = [(path, resolve_repo_path(base, path)) for path in requirement.paths]
+    path_rows = [{"path": path, "exists": resolved.exists()} for path, resolved in resolved_rows]
     haystack = "\n".join(
-        _read_text(base / row["path"]) for row in path_rows if row["exists"]
+        _read_text(resolved) for _, resolved in resolved_rows if resolved.exists()
     ).lower()
     missing_terms = [term for term in requirement.required_terms if term.lower() not in haystack]
     missing_paths = [str(row["path"]) for row in path_rows if not row["exists"]]

@@ -197,12 +197,19 @@ def test_node_configuration_accepts_project_ids_without_local_mounts(tmp_path, m
     from fastapi import FastAPI
 
     from runtime.execution.node_worker import mount_execution_node_worker
-    from tests.test_isolated_subagent import _installed_coder
+    from runtime.execution.subagents import market_bridge
 
     def runner(*args, **kwargs):
         return "unused"
 
-    _installed_coder(monkeypatch, runner)
+    runner.agent_registry = SimpleNamespace(has=lambda agent_id: agent_id == "coder")
+    monkeypatch.setattr(
+        market_bridge,
+        "market_identity_index",
+        lambda agents_root=None: {
+            "coder": market_bridge.MarketIdentity("coder", "Kane", "", "Coder role")
+        },
+    )
     config = tmp_path / "node.json"
     config.write_text(
         json.dumps(

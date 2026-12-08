@@ -523,6 +523,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip appending this run to eval history.jsonl.",
     )
+    parser.add_argument(
+        "--via-bridge",
+        action="store_true",
+        help="Route --live calls through loopback HostModelBridge.",
+    )
+    parser.add_argument(
+        "--engines",
+        default="",
+        help="Comma-separated engine list for multi-engine leaderboard comparison.",
+    )
     return parser.parse_args(argv)
 
 
@@ -560,21 +570,36 @@ def main(argv: list[str] | None = None) -> int:
         from tools.eval.eval_dashboard import (
             DEFAULT_REPORT_DIR,
             compare_with_baseline,
+            run_multi_engine_comparison,
             run_multi_step_suite,
             write_dashboard_artifacts,
         )
         from tools.eval.tasks import get_tasks
 
         tasks = get_tasks(category=args.category, limit=(args.limit or None))
-        report = run_multi_step_suite(
-            tasks,
-            k=k_val,
-            live=args.live,
-            base_url=args.base_url,
-            model=args.model,
-            api_key=args.api_key,
-            extra_invariants=(inv_summary["cases"] if inv_summary else None),
-        )
+        engines = [e.strip() for e in str(args.engines or "").split(",") if e.strip()]
+        if engines:
+            report = run_multi_engine_comparison(
+                tasks,
+                engines=engines,
+                k=k_val,
+                live=args.live,
+                base_url=args.base_url,
+                model=args.model,
+                api_key=args.api_key,
+                extra_invariants=(inv_summary["cases"] if inv_summary else None),
+            )
+        else:
+            report = run_multi_step_suite(
+                tasks,
+                k=k_val,
+                live=args.live,
+                base_url=args.base_url,
+                model=args.model,
+                api_key=args.api_key,
+                via_bridge=args.via_bridge,
+                extra_invariants=(inv_summary["cases"] if inv_summary else None),
+            )
         diff = None
         baseline_path = Path(args.baseline) if args.baseline else (DEFAULT_REPORT_DIR / "baseline.json")
         if baseline_path.is_file():

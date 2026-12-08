@@ -11,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from runtime.execution import codebuddy_backend as backend
+from runtime.execution.acp_session_pool import AcpSessionPool
 from runtime.execution.engine_observations import observe_engine_event
 from runtime.execution.opencode_roles import _task_deadline
 from runtime.execution.request import (
@@ -22,6 +23,13 @@ from runtime.platform.process.session import Session, current_session, session_s
 from runtime.safety.auth.scope import TenantScope
 
 
+def _append_turn_artifact_note(prompt: str, session: Session) -> str:
+    output_root = session.metadata.get("_artifact_output_root")
+    if not output_root or not prompt:
+        return prompt
+    return f"{prompt}\n\n[本轮文件产物输出目录：{output_root}]"
+
+
 async def stream_role(
     stack: Any,
     agent: Any,
@@ -30,11 +38,14 @@ async def stream_role(
     session: Session,
     context: dict[str, Any],
     model: str,
+    effort: str | None = None,
     text: str,
     fresh_text: str | None = None,
     tool_free: bool = False,
     tool_ceiling: frozenset[str] | None = None,
     interrupted: Callable[[], bool],
+    images: list[dict[str, Any]] | None = None,
+    pool: AcpSessionPool | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     from runtime.execution.tool_engine.role_instructions import compose_role_instructions
 
@@ -152,14 +163,21 @@ async def stream_role(
             else "\n本轮只读，不得写入。"
         )
     system += f"\n当前工作区：{workspace}。历史权限说明不代表当前状态。"
-    if output_root := session.metadata.get("_artifact_output_root"):
-        system += f"\n本轮文件产物输出目录：{output_root}。"
-        system += (
-            "已成功生成的工作区图片可用 Markdown 图片语法展示，例如"
-            " ![预览](output/final/preview.png)，路径必须对应实际产物。"
-            "展示由 Echo 的当前会话产物接口完成，无需再次直接读取 AppData 文件；"
-            "文件读取被拒绝不代表产物预览不可用，也不代表已完成视觉检查。"
-        )
+    system += (
+        "\n已成功生成的工作区图片可用 Markdown 图片语法展示，例如"
+        " ![预览](output/final/preview.png)，路径必须对应实际产物。"
+        "展示由 Echo 的当前会话产物接口完成，无需再次直接读取 AppData 文件；"
+        "文件读取被拒绝不代表产物预览不可用，也不代表已完成视觉检查。"
+    )
+    turn_text = _append_turn_artifact_note(text, session)
+    turn_fresh_text = (
+        _append_turn_artifact_note(fresh_text, session) if fresh_text is not None else None
+    )
+    prompt_text = (
+        turn_text
+        if pool is not None
+        else (turn_fresh_text if turn_fresh_text is not None else turn_text)
+    )
     with execution_request_scope(request), session_scope(session):
         async with _task_deadline(request), contextlib.AsyncExitStack() as lifetime:
             connection = (
@@ -167,13 +185,18 @@ async def stream_role(
             )
             async with contextlib.aclosing(
                 backend.stream_prompt(
-                    text=fresh_text if fresh_text is not None else text,
+                    text=prompt_text,
+                    fresh_text=turn_fresh_text,
                     system=system,
                     model=model,
-                    reasoning_effort=context.get("codebuddy_effort"),
+                    cwd=workspace,
+                    reasoning_effort=effort or context.get("codebuddy_effort"),
                     autocompact=context.get("codebuddy_autocompact"),
                     interrupted=interrupted,
                     host_mcp=connection,
+                    images=images,
+                    pool=pool,
+                    thread_id=task.thread_id,
                     tool_names={
                         f"mcp__echo__{name}": broker.skill_name(name) or name
                         for name in broker.catalog.names

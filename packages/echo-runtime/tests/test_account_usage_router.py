@@ -136,7 +136,8 @@ def test_engine_usage_summary_separates_engines_and_today_vs_thread() -> None:
             ts=now,
         )
     )
-    # Today's turn (2h ago) in thread-b (same engine, different thread -> in today/5h/7d only)
+    # Today's turn (2h ago, clamped to local midnight so 00:00-02:00 runs stay in today)
+    local_midnight = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
     journal.write(
         TokenUsageEvent(
             task_id=uuid4(),
@@ -146,7 +147,7 @@ def test_engine_usage_summary_separates_engines_and_today_vs_thread() -> None:
             output_tokens=50,
             cost_usd=0.0,
             model="antigravity/gemini-4-carbon",
-            ts=now - timedelta(hours=2),
+            ts=max(now - timedelta(hours=2), local_midnight),
         )
     )
     # 9 days ago turn (outside today, 5h, and 7d; only in thread-old)

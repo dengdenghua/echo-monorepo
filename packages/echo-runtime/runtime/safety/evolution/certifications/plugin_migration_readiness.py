@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
+
 _SCHEMA = "echo.plugin_migration_readiness.v1"
 _PLUGIN_SCHEMA = "echo.plugin_migration_contract.v1"
 _CENTRAL_MIGRATION_PATH = Path("docs/guide/plugin-migration-matrix.md")
@@ -19,7 +21,7 @@ def compute_plugin_migration_readiness(
     root: str | Path | None = None,
 ) -> dict[str, Any]:
     base = _resolve_root(root=root, plugins=plugins)
-    matrix_text = _read_text(base / _CENTRAL_MIGRATION_PATH)
+    matrix_text = _read_text(resolve_repo_path(base, _CENTRAL_MIGRATION_PATH))
     central_tests = _central_tests_present(base)
     rows = [
         _plugin_row(
@@ -240,7 +242,7 @@ def _central_migration_covers(
 
 def _central_tests_present(base: Path) -> bool:
     for relative in _CENTRAL_TEST_PATHS:
-        path = base / relative
+        path = resolve_repo_path(base, relative)
         text = _read_text(path)
         if not text:
             return False

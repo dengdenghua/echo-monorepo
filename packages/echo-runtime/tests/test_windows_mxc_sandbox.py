@@ -76,9 +76,14 @@ try:
 except PermissionError: results['network']='denied'
 print(json.dumps(results))
 """.replace("OUTSIDE", repr(str(sentinel)))
+    # uv's Windows venv trampoline links user32.dll, which fails DLL init
+    # (0xC0000142) inside headless MXC; use CPython's base binary when present
+    # so the test exercises real MXC filesystem and network isolation.
+    base_python = Path(sys.base_prefix).resolve() / "python.exe"
+    python_exe = str(base_python if base_python.is_file() else Path(sys.executable))
     policy = SandboxPolicy(workspace=workspace, mode=mode)
     args, env, cwd = WindowsMXCBackend().transform(
-        [sys.executable, "-c", code], policy.env_for(), workspace, policy
+        [python_exe, "-c", code], policy.env_for(), workspace, policy
     )
     result = subprocess.run(args, env=env, cwd=cwd, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr.decode("utf-8", "replace")

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.execution.antigravity_events import AntigravityError, AntigravityEvents
-from runtime.execution.engine_packages.store import installed_executable
+from runtime.execution.engine_packages.store import engines_strict, installed_executable
 from runtime.execution.engine_packages.versions import leased
 from runtime.execution.host_mcp_connection import HostMCPConnection
 from runtime.safety.env_scrub import scrub_credential_env
@@ -116,6 +116,8 @@ def executable() -> str | None:
     if configured := os.environ.get("ECHO_ANTIGRAVITY_BIN"):
         path = Path(configured).expanduser()
         return str(path.resolve()) if path.is_file() else None
+    if engines_strict():
+        return None
     found = shutil.which("agy.exe" if os.name == "nt" else "agy")
     if found:
         return found

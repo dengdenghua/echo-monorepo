@@ -73,6 +73,7 @@ class RpcConnection:
         self._request_slots = asyncio.Semaphore(max(1, max_in_flight_requests))
         self._write_lock = asyncio.Lock()
         self._closed = False
+        self._closed_event = asyncio.Event()
         try:
             send_timeout = float(outbound_send_timeout_seconds)
         except (TypeError, ValueError):
@@ -120,7 +121,12 @@ class RpcConnection:
 
     def _mark_transport_closed(self) -> None:
         self._closed = True
+        self._closed_event.set()
         self._interrupted_turns.add("*")
+
+    async def wait_closed(self) -> None:
+        """Wait until the connection transport has been marked closed."""
+        await self._closed_event.wait()
 
     @staticmethod
     def _consume_send_task(task: asyncio.Task[None]) -> None:

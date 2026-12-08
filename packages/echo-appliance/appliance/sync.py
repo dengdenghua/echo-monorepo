@@ -11,90 +11,45 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import re
 import sqlite3
 import stat
 import threading
 import time
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
-from starlette.requests import ClientDisconnect
-
-from appliance.approval import HighRiskApprovalService, consume_request_approval
-from appliance.audit import ApplianceAudit, AuditIntegrityError
+from appliance._sync_common import (
+    _ASSET_ID,
+    _DEVICE_FOLDER,
+    _PHOTO_EXTENSIONS,
+    _RESERVED_NAMES,
+    _SHA256,
+    MAX_CHANGE_PAGE,
+    MAX_PATH_DEPTH,
+    MAX_PATH_LENGTH,
+    MAX_SEGMENT_LENGTH,
+    SYNC_DB_FILENAME,
+    SYNC_PROTOCOL_VERSION,
+    SYNC_ROOT,
+    SYNC_SCHEMA,
+    SYNC_SCOPES,
+    SYNC_VERSION_HEADER,
+    SyncError,
+    _AssetBody,
+    _device_folder,
+    _normalized_source_path,
+    _protocol_fields,
+    _scope_action,
+    _session_payload,
+    _validate_manifest,
+)
+from appliance._sync_router import create_device_sync_router
 from appliance.device_link import DeviceLinkService
 from appliance.files.manager import (
     DEFAULT_UPLOAD_CHUNK_BYTES,
     FileManager,
-    InsufficientStorage,
-    PathEscape,
-    ShareQuotaExceeded,
-    UploadHashMismatch,
     UploadOffsetMismatch,
-    UploadSessionLimit,
-    UploadTooLarge,
 )
-from appliance.security import ApplianceAuthenticator, resolve_authenticator
-
-SYNC_SCHEMA = "echo.device-sync.v1"
-SYNC_PROTOCOL_VERSION = 1
-SYNC_VERSION_HEADER = "X-Echo-Sync-Version"
-SYNC_DB_FILENAME = "device-sync.db"
-SYNC_ROOT = "Mobile Uploads"
-SYNC_SCOPES = frozenset({"photos", "files"})
-MAX_CHANGE_PAGE = 500
-MAX_PATH_DEPTH = 12
-MAX_PATH_LENGTH = 1_024
-MAX_SEGMENT_LENGTH = 180
-_ASSET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_DEVICE_FOLDER = re.compile(r"[^A-Za-z0-9._-]+")
-_PHOTO_EXTENSIONS = frozenset(
-    {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
-)
-_RESERVED_NAMES = frozenset({".echo-trash", ".echo-upload-sessions"})
-
-
-def _protocol_fields() -> dict[str, Any]:
-    """Return the stable capability contract exposed to device clients."""
-
-    return {
-        "schema": SYNC_SCHEMA,
-        "protocolVersion": SYNC_PROTOCOL_VERSION,
-        "minimumClientProtocolVersion": SYNC_PROTOCOL_VERSION,
-        "capabilities": {
-            "resumableUpload": True,
-            "sha256Verification": True,
-            "conflictPolicy": "keep-both",
-            "ownDeviceCursor": True,
-            "maxChunkBytes": DEFAULT_UPLOAD_CHUNK_BYTES,
-            "maxChangePage": MAX_CHANGE_PAGE,
-        },
-    }
-
-
-class SyncError(RuntimeError):
-    def __init__(self, status_code: int, detail: str | dict[str, Any]) -> None:
-        super().__init__(str(detail))
-        self.status_code = status_code
-        self.detail = detail
-
-
-class _AssetBody(BaseModel):
-    asset_id: str = Field(alias="assetId")
-    scope: Literal["photos", "files"]
-    path: str
-    size: int = Field(ge=0)
-    sha256: str
-    modified_at: int | None = Field(default=None, alias="modifiedAt")
-
-
-def _scope_action(scope: str, enabled: bool) -> str:
-    return f"device-sync.{scope}.{'enable' if enabled else 'disable'}"
 
 
 class DeviceSyncService:
@@ -220,54 +175,19 @@ class DeviceSyncService:
 
     @staticmethod
     def _device_folder(device_id: str) -> str:
-        readable = _DEVICE_FOLDER.sub("-", device_id).strip("-._")[:48] or "device"
-        suffix = hashlib.sha256(device_id.encode("utf-8")).hexdigest()[:8]
-        return f"{readable}-{suffix}"
+        return _device_folder(device_id)
 
     @staticmethod
     def _normalized_source_path(raw: str, scope: str) -> str:
-        if (
-            not isinstance(raw, str)
-            or not raw
-            or len(raw) > MAX_PATH_LENGTH
-            or "\x00" in raw
-            or "\\" in raw
-            or any(ord(character) < 32 or ord(character) == 127 for character in raw)
-        ):
-            raise SyncError(422, "invalid sync path")
-        pure = PurePosixPath(raw)
-        parts = pure.parts
-        if (
-            pure.is_absolute()
-            or not parts
-            or len(parts) > MAX_PATH_DEPTH
-            or any(part in {"", ".", ".."} for part in parts)
-            or any(len(part) > MAX_SEGMENT_LENGTH for part in parts)
-            or any(part in _RESERVED_NAMES or part.startswith(".echo-") for part in parts)
-        ):
-            raise SyncError(422, "invalid sync path")
-        normalized = "/".join(parts)
-        if (
-            scope == "photos"
-            and PurePosixPath(normalized).suffix.casefold() not in _PHOTO_EXTENSIONS
-        ):
-            raise SyncError(422, "unsupported photo format")
-        return normalized
+        return _normalized_source_path(raw, scope)
 
     @staticmethod
     def _validate_manifest(
         *, asset_id: str, scope: str, path: str, size: int, sha256: str
     ) -> tuple[str, str]:
-        if _ASSET_ID.fullmatch(asset_id) is None:
-            raise SyncError(422, "invalid asset id")
-        if scope not in SYNC_SCOPES:
-            raise SyncError(422, "invalid sync scope")
-        digest = sha256.strip().lower()
-        if _SHA256.fullmatch(digest) is None:
-            raise SyncError(422, "invalid SHA-256")
-        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-            raise SyncError(422, "invalid asset size")
-        return DeviceSyncService._normalized_source_path(path, scope), digest
+        return _validate_manifest(
+            asset_id=asset_id, scope=scope, path=path, size=size, sha256=sha256
+        )
 
     def _pairing_id(self, device_id: str) -> str:
         resolver = getattr(self.device_link, "pairing_generation", None)
@@ -436,13 +356,9 @@ class DeviceSyncService:
     def _session_payload(
         *, decision: str, session: dict[str, Any] | None, target: str, conflict: bool
     ) -> dict[str, Any]:
-        return {
-            **_protocol_fields(),
-            "decision": decision,
-            "target": target,
-            "conflict": conflict,
-            "session": session,
-        }
+        return _session_payload(
+            decision=decision, session=session, target=target, conflict=conflict
+        )
 
     def preflight(
         self,
@@ -873,203 +789,6 @@ class DeviceSyncService:
             },
             "devices": list(devices.values()),
         }
-
-
-def create_device_sync_router(
-    service: DeviceSyncService,
-    *,
-    jwt_secret: str | None = None,
-    approval: HighRiskApprovalService,
-    audit: ApplianceAudit,
-    authenticator: ApplianceAuthenticator | None = None,
-) -> APIRouter:
-    router = APIRouter(tags=["appliance", "device-sync"])
-    # Sync grants are device control plane: operator-only like device-link,
-    # so a family account that knows the review password cannot change them.
-    require_operator = resolve_authenticator(
-        jwt_secret=jwt_secret, authenticator=authenticator
-    ).operator_dependency()
-
-    def _audit(actor: str, action: str, target: str, outcome: str) -> None:
-        try:
-            audit.record(actor=actor, action=action, target=target, outcome=outcome)
-        except (OSError, AuditIntegrityError) as exc:
-            raise HTTPException(status_code=503, detail="appliance audit unavailable") from exc
-
-    def _device_actor(request: Request, response: Response) -> str:
-        device_id = request.headers.get("X-Echo-Device-ID", "")
-        authorization = request.headers.get("Authorization", "")
-        parts = authorization.split(" ", 1)
-        if (
-            len(parts) != 2
-            or parts[0] != "EchoDevice"
-            or not service.device_link.authenticate_device(device_id, parts[1])
-        ):
-            raise HTTPException(
-                status_code=401,
-                detail="valid managed device credential required",
-                headers={"WWW-Authenticate": "EchoDevice"},
-            )
-        requested_version = request.headers.get(SYNC_VERSION_HEADER, "")
-        if requested_version != str(SYNC_PROTOCOL_VERSION):
-            raise HTTPException(
-                status_code=426,
-                detail={
-                    "message": "unsupported Echo device sync protocol",
-                    "supportedProtocolVersion": SYNC_PROTOCOL_VERSION,
-                },
-                headers={
-                    SYNC_VERSION_HEADER: str(SYNC_PROTOCOL_VERSION),
-                    "Upgrade": f"EchoDeviceSync/{SYNC_PROTOCOL_VERSION}",
-                },
-            )
-        response.headers[SYNC_VERSION_HEADER] = str(SYNC_PROTOCOL_VERSION)
-        request.state.appliance_actor = f"device:{device_id}"
-        return device_id
-
-    def _guard(callable_, *args, **kwargs):
-        try:
-            return callable_(*args, **kwargs)
-        except SyncError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        except PathEscape as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail="upload session not found") from exc
-        except FileExistsError as exc:
-            raise HTTPException(status_code=409, detail=f"file already exists: {exc}") from exc
-        except UploadTooLarge as exc:
-            raise HTTPException(status_code=413, detail=str(exc)) from exc
-        except UploadHashMismatch as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except UploadSessionLimit as exc:
-            raise HTTPException(status_code=429, detail=str(exc)) from exc
-        except ShareQuotaExceeded as exc:
-            raise HTTPException(
-                status_code=507, detail={"message": str(exc), **exc.report}
-            ) from exc
-        except InsufficientStorage as exc:
-            raise HTTPException(status_code=507, detail=str(exc)) from exc
-        except (NotADirectoryError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @router.get("/api/appliance/sync")
-    async def admin_status(_actor: str = Depends(require_operator)) -> dict[str, Any]:
-        return await run_in_threadpool(service.admin_status)
-
-    @router.post("/api/appliance/sync/devices/{device_id}/{scope}/{operation}")
-    async def set_scope(
-        device_id: str,
-        scope: str,
-        operation: str,
-        request: Request,
-        actor: str = Depends(require_operator),
-    ) -> dict[str, Any]:
-        if scope not in SYNC_SCOPES or operation not in {"enable", "disable"}:
-            raise HTTPException(status_code=404, detail="sync setting not found")
-        enabled = operation == "enable"
-        action = _scope_action(scope, enabled)
-        consume_request_approval(request, approval, actor=actor, action=action, target=device_id)
-        _audit(actor, action, device_id, "attempted")
-        try:
-            result = await run_in_threadpool(
-                _guard, service.set_scope, device_id, scope, enabled=enabled
-            )
-        except HTTPException:
-            _audit(actor, action, device_id, "failed")
-            raise
-        _audit(actor, action, device_id, "succeeded")
-        return result
-
-    @router.get("/api/appliance/device-sync")
-    async def device_status(device_id: str = Depends(_device_actor)) -> dict[str, Any]:
-        return await run_in_threadpool(_guard, service.device_status, device_id)
-
-    @router.get("/api/appliance/device-sync/changes")
-    async def changes(
-        cursor: int = 0,
-        limit: int = 100,
-        device_id: str = Depends(_device_actor),
-    ) -> dict[str, Any]:
-        return await run_in_threadpool(
-            _guard, service.changes, device_id, cursor=cursor, limit=limit
-        )
-
-    @router.post("/api/appliance/device-sync/assets/preflight")
-    async def preflight(
-        body: _AssetBody,
-        device_id: str = Depends(_device_actor),
-    ) -> dict[str, Any]:
-        actor = f"device:{device_id}"
-        _audit(actor, "device-sync.asset.preflight", body.asset_id, "attempted")
-        try:
-            result = await run_in_threadpool(
-                _guard,
-                service.preflight,
-                device_id,
-                asset_id=body.asset_id,
-                scope=body.scope,
-                path=body.path,
-                size=body.size,
-                sha256=body.sha256,
-                modified_at=body.modified_at,
-            )
-        except HTTPException:
-            _audit(actor, "device-sync.asset.preflight", body.asset_id, "failed")
-            raise
-        _audit(actor, "device-sync.asset.preflight", body.asset_id, "succeeded")
-        return result
-
-    @router.get("/api/appliance/device-sync/upload-sessions/{session_id}")
-    async def upload_status(
-        session_id: str, device_id: str = Depends(_device_actor)
-    ) -> dict[str, Any]:
-        return await run_in_threadpool(_guard, service.upload_status, device_id, session_id)
-
-    @router.put("/api/appliance/device-sync/upload-sessions/{session_id}/chunk")
-    async def append_chunk(
-        session_id: str,
-        request: Request,
-        offset: int = Header(alias="X-Echo-Upload-Offset", ge=0),
-        device_id: str = Depends(_device_actor),
-    ) -> dict[str, Any]:
-        data = bytearray()
-        try:
-            async for chunk in request.stream():
-                data.extend(chunk)
-                if len(data) > DEFAULT_UPLOAD_CHUNK_BYTES:
-                    raise HTTPException(status_code=413, detail="upload chunk is too large")
-        except ClientDisconnect:
-            raise HTTPException(status_code=499, detail="upload client disconnected") from None
-        return await run_in_threadpool(
-            _guard, service.append_chunk, device_id, session_id, offset, bytes(data)
-        )
-
-    @router.post("/api/appliance/device-sync/upload-sessions/{session_id}/complete")
-    async def complete(session_id: str, device_id: str = Depends(_device_actor)) -> dict[str, Any]:
-        actor = f"device:{device_id}"
-        _audit(actor, "device-sync.asset.complete", session_id, "attempted")
-        try:
-            result = await run_in_threadpool(_guard, service.complete, device_id, session_id)
-        except HTTPException:
-            _audit(actor, "device-sync.asset.complete", session_id, "failed")
-            raise
-        _audit(actor, "device-sync.asset.complete", session_id, "succeeded")
-        return result
-
-    @router.delete("/api/appliance/device-sync/upload-sessions/{session_id}")
-    async def cancel(session_id: str, device_id: str = Depends(_device_actor)) -> dict[str, Any]:
-        actor = f"device:{device_id}"
-        _audit(actor, "device-sync.asset.cancel", session_id, "attempted")
-        try:
-            result = await run_in_threadpool(_guard, service.cancel, device_id, session_id)
-        except HTTPException:
-            _audit(actor, "device-sync.asset.cancel", session_id, "failed")
-            raise
-        _audit(actor, "device-sync.asset.cancel", session_id, "succeeded")
-        return result
-
-    return router
 
 
 __all__ = [

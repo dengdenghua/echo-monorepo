@@ -15,7 +15,13 @@ from pathlib import Path
 
 import pytest
 
-_REPO = Path(__file__).resolve().parent.parent
+from tests._repo_paths import MONOREPO_ROOT
+
+_REPO = MONOREPO_ROOT
+pytestmark = pytest.mark.skipif(
+    not (_REPO / "scripts" / "install.sh").is_file(),
+    reason="standalone scripts/install.sh not present in echo-monorepo layout",
+)
 
 
 def _bash() -> str:

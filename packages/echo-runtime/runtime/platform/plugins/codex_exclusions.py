@@ -33,6 +33,19 @@ ECHO_BUNDLED_SHADOWED_CODEX_PLUGINS: frozenset[str] = frozenset(
     }
 )
 
+ECHO_PRO_ENGINEERING_CODEX_PLUGINS: frozenset[str] = frozenset(
+    {
+        "zemax-control",
+        "lighttools-control",
+        "lens-toolkit",
+        "optics-workbench",
+        "projection-optics",
+        "kicad-control",
+        "solidworks-control",
+        "blender-control",
+    }
+)
+
 ECHO_SUPERSEDED_CODEX_PLUGINS: frozenset[str] = (
     ECHO_HOST_EXCLUSIVE_CODEX_PLUGINS | ECHO_BUNDLED_SHADOWED_CODEX_PLUGINS
 )
@@ -180,6 +193,12 @@ def is_superseded_codex_plugin(plugin_id: object) -> bool:
     """Return whether a Codex plugin is host-exclusive or superseded by Echo built-ins."""
 
     return str(plugin_id or "").strip().lower() in ECHO_SUPERSEDED_CODEX_PLUGINS
+
+
+def is_pro_engineering_codex_plugin(plugin_id: object) -> bool:
+    """Return whether a Codex plugin belongs to the specialized engineering channel."""
+
+    return str(plugin_id or "").strip().lower() in ECHO_PRO_ENGINEERING_CODEX_PLUGINS
 
 
 def is_curated_hidden_plugin(plugin_id: object) -> bool:

@@ -153,8 +153,21 @@ def create_plugins_router(
     router = APIRouter(tags=["plugins"], dependencies=[Depends(_auth_dep)])
 
     @router.get("/api/plugins")
-    def _plugins() -> list[dict[str, Any]]:
-        return _discover()
+    def _plugins(channel: str | None = None) -> list[dict[str, Any]]:
+        plugins = _discover()
+        if channel == "standard":
+            return [
+                plugin
+                for plugin in plugins
+                if plugin.get("catalog_channel", "standard") == "standard"
+            ]
+        if channel == "pro_engineering":
+            return [
+                plugin
+                for plugin in plugins
+                if plugin.get("catalog_channel") == "pro_engineering"
+            ]
+        return plugins
 
     @router.get("/api/plugins/capabilities")
     def _plugin_caps(type: str | None = None) -> list[dict[str, Any]]:

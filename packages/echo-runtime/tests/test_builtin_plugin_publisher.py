@@ -33,6 +33,8 @@ def test_configure_builtin_publisher_cross_checks_keypair(tmp_path: Path) -> Non
         }
     )
 
+    from tests._repo_paths import MONOREPO_ROOT
+
     result = subprocess.run(
         [
             sys.executable,
@@ -40,7 +42,7 @@ def test_configure_builtin_publisher_cross_checks_keypair(tmp_path: Path) -> Non
             "--output",
             str(output),
         ],
-        cwd=Path(__file__).resolve().parent.parent,
+        cwd=MONOREPO_ROOT,
         env=env,
         check=False,
         capture_output=True,
@@ -61,7 +63,7 @@ def test_configure_builtin_publisher_cross_checks_keypair(tmp_path: Path) -> Non
             "--output",
             str(tmp_path / "mismatch.json"),
         ],
-        cwd=Path(__file__).resolve().parent.parent,
+        cwd=MONOREPO_ROOT,
         env=env,
         check=False,
         capture_output=True,

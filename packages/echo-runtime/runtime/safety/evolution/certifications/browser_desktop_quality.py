@@ -8,6 +8,7 @@ from typing import Any
 
 from runtime.platform.process.paths import app_paths
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 RELAY_MANIFEST_PATH = "extensions/echo-browser-relay/manifest.json"
 RELAY_BACKGROUND_PATH = "extensions/echo-browser-relay/background.js"
@@ -350,7 +351,7 @@ def _relay_candidate_bases(base: Path) -> list[str]:
     relay's own runtime candidates against the manifest it ships with, so it
     needs no third copy of the port numbers that could drift out of date.
     """
-    text = _read_text(base / RELAY_BACKGROUND_PATH)
+    text = _read_text(resolve_repo_path(base, RELAY_BACKGROUND_PATH))
     block = re.search(r"API_BASES\s*=\s*\[(?P<body>[^\]]*)\]", text)
     if block is None:
         return []
@@ -392,7 +393,7 @@ def _relay_manifest_findings(base: Path) -> list[str]:
     and this check exists to catch the day they drift: a base the relay dials
     but the CSP does not permit is a dead relay with no other symptom.
     """
-    raw = _read_text(base / RELAY_MANIFEST_PATH)
+    raw = _read_text(resolve_repo_path(base, RELAY_MANIFEST_PATH))
     if not raw:
         return [f"{RELAY_MANIFEST_PATH} is missing or empty"]
     try:
@@ -448,8 +449,11 @@ def _relay_manifest_findings(base: Path) -> list[str]:
 
 
 def _check_row(base: Path, check: BrowserDesktopCheck) -> dict[str, Any]:
-    paths = [{"path": path, "exists": (base / path).exists()} for path in check.paths]
-    text = "\n".join(_read_text(base / row["path"]) for row in paths if row["exists"]).lower()
+    resolved_rows = [(path, resolve_repo_path(base, path)) for path in check.paths]
+    paths = [{"path": path, "exists": resolved.exists()} for path, resolved in resolved_rows]
+    text = "\n".join(
+        _read_text(resolved) for _, resolved in resolved_rows if resolved.exists()
+    ).lower()
     missing_paths = [str(row["path"]) for row in paths if not row["exists"]]
     missing_terms = [term for term in check.required_terms if term.lower() not in text]
     contract_findings = _relay_manifest_findings(base) if check.relay_manifest_contract else []

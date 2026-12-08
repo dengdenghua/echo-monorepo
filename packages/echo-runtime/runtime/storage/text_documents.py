@@ -13,9 +13,9 @@ import stat
 import threading
 from pathlib import Path
 
+from appliance.files.manager import FileManager
 from fastapi import HTTPException
 
-from appliance.files.manager import FileManager
 from echo_runtime.resource_identity import parse_storage_file_resource_id, photo_library_id
 
 MAX_TEXT_BYTES = 1_000_000

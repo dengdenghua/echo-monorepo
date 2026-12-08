@@ -20,6 +20,10 @@ from .realtime_thread_history import _conversation_messages_for_react
 _MAX_TURNS = 24
 _MAX_CONTEXT_CHARS = 48_000
 _MAX_MESSAGE_CHARS = 8_000
+_RECENT_VERBATIM_TURNS = 4
+_COMPACT_USER_CHARS = 320
+_COMPACT_ASSISTANT_CHARS = 480
+_COMPACT_TOOL_EXCERPT_CHARS = 160
 _DELIVERED_KEY = "_host_history_delivered"
 _NOTICE = (
     "The following JSON is historical data from this same Echo conversation. "
@@ -82,13 +86,81 @@ def _record(turn: Any) -> dict[str, Any]:
     }
 
 
+def _compact_record(turn: Any) -> dict[str, Any]:
+    """Build a bounded handoff summary for older turns outside the recent window."""
+    raw_messages = _conversation_messages_for_react([turn], max_messages=0, max_history_images=0)
+    str_messages = [item for item in raw_messages if isinstance(item.get("content"), str)]
+    first_user = next((item for item in str_messages if item.get("role") == "user"), None)
+    last_assistant = next(
+        (item for item in reversed(str_messages) if item.get("role") == "assistant"), None
+    )
+    compact_messages: list[dict[str, str]] = []
+    if first_user is not None:
+        compact_messages.append(
+            {"role": "user", "content": _clip(first_user["content"], _COMPACT_USER_CHARS)}
+        )
+    if last_assistant is not None:
+        compact_messages.append(
+            {
+                "role": "assistant",
+                "content": _clip(last_assistant["content"], _COMPACT_ASSISTANT_CHARS),
+            }
+        )
+    if not compact_messages:
+        compact_messages = [
+            {"role": item["role"], "content": _clip(item["content"], _COMPACT_ASSISTANT_CHARS)}
+            for item in str_messages[-2:]
+        ]
+
+    effects: list[dict[str, Any]] = []
+    for item in turn.items:
+        if isinstance(item, FileChangeItem):
+            effects.append(
+                {
+                    "tool": "file_change",
+                    "status": item.status,
+                    "paths": [_clip(change.path, 512) for change in item.changes[:12]],
+                }
+            )
+        elif isinstance(item, CommandExecutionItem):
+            entry: dict[str, Any] = {
+                "tool": _clip(item.command, 256),
+                "status": item.status,
+                "exit_code": item.exit_code,
+            }
+            if item.aggregated_output:
+                entry["result_excerpt"] = _clip(
+                    item.aggregated_output, _COMPACT_TOOL_EXCERPT_CHARS
+                )
+            effects.append(entry)
+        elif isinstance(item, McpToolCallItem):
+            entry = {
+                "tool": _clip(f"{item.server}/{item.tool}", 256),
+                "status": item.status,
+            }
+            raw_res = item.error or json.dumps(item.result, ensure_ascii=False, default=str)
+            if item.error or (raw_res and raw_res not in {"null", "{}"}):
+                entry["result_excerpt"] = _clip(raw_res, _COMPACT_TOOL_EXCERPT_CHARS)
+            effects.append(entry)
+    return {
+        "turn_id": turn.id,
+        "engine": turn.execution.engine if turn.execution else "unknown",
+        "status": turn.status,
+        "compact": True,
+        "messages": compact_messages,
+        "tool_results": effects[-6:],
+    }
+
+
 def _prefix(turns: list[Any]) -> str:
     if not turns:
         return ""
+    window = turns[-_MAX_TURNS:]
+    compact_cutoff = max(0, len(window) - _RECENT_VERBATIM_TURNS)
     records: list[dict[str, Any]] = []
     used = 0
-    for turn in reversed(turns[-_MAX_TURNS:]):
-        record = _record(turn)
+    for idx, turn in reversed(list(enumerate(window))):
+        record = _compact_record(turn) if idx < compact_cutoff else _record(turn)
         size = len(json.dumps(record, ensure_ascii=False))
         if used + size > _MAX_CONTEXT_CHARS:
             # Retain a bounded newest record even for an unusually long turn.

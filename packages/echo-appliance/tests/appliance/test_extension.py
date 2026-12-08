@@ -346,3 +346,87 @@ def test_registered_appliance_serves_echo_desktop_at_root_inside_security_bounda
     assert response.text == "<!doctype html><title>Echo OS</title>"
     assert response.headers["cache-control"] == "no-cache"
     assert "default-src 'self'" in response.headers["content-security-policy"]
+
+
+def test_register_app_aligns_session_jwt_with_host_context_while_keeping_device_secret(
+    tmp_path,
+    monkeypatch,
+):
+    import json
+    from types import SimpleNamespace as _SimpleNamespace
+
+    from appliance.auth import load_or_bootstrap_auth
+    from runtime.safety.auth.identity import IdentityStore
+    from runtime.safety.auth.principal import resolve_principal
+
+    device_secret = "Device-Secret-AtRest-Only-1234567890!"
+    host_secret = "Host-Agent-Session-Secret-ABCDEFGHIJ1234!"
+
+    monkeypatch.setenv("ECHO_APPLIANCE", "1")
+    monkeypatch.setenv("ECHO_APPLIANCE_DEV_PASSWORDLESS", "1")
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ECHO_ADMIN_PASSWORD", "test-pass-123456")
+    monkeypatch.setenv("ECHO_LOCAL_JWT_SECRET", device_secret)
+    nas_root = tmp_path / "nas"
+    nas_root.mkdir()
+    monkeypatch.setenv("ECHO_NAS_ROOT", str(nas_root))
+
+    # Pre-seed appliance-auth.json with the device-local secret before register_app.
+    load_or_bootstrap_auth()
+
+    identity_store = IdentityStore()
+    app = FastAPI()
+    register_app(
+        app,
+        AppExtensionContext(
+            identity_store=identity_store,
+            jwt_secret=host_secret,
+            jwt_issuer="octopus-agent",
+            require_auth=True,
+        ),
+    )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/local/login",
+            json={"username": "admin"},
+            headers={"Origin": "http://testserver"},
+        )
+        assert login.status_code == 200
+        token = login.json()["access_token"]
+        assert token
+
+        # Host Agent routes (e.g. /api/auth/me, /api/agents) verify using context.jwt_secret/issuer.
+        principal = resolve_principal(
+            _SimpleNamespace(
+                headers={"Authorization": f"Bearer {token}"},
+                cookies={},
+                state=_SimpleNamespace(),
+            ),
+            identity_store,
+            True,
+            jwt_secret=host_secret,
+            jwt_issuer="octopus-agent",
+        )
+        assert principal is not None
+        assert principal.actor_id == "local:admin"
+
+        # Appliance routes (using ApplianceAuthenticator) accept the same host-aligned session.
+        apps_resp = client.get(
+            "/api/appliance/apps",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert apps_resp.status_code == 200
+
+        # Revocation middleware must recognize and invalidate the host-signed session token.
+        app.state.echo_appliance_account_security.revoke_all(actor="local:admin")
+        revoked_resp = client.get(
+            "/api/appliance/apps",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert revoked_resp.status_code == 401
+
+    # Persisted device-local secret and audit chain must remain untouched.
+    persisted = json.loads((tmp_path / "appliance-auth.json").read_text(encoding="utf-8"))
+    assert persisted["jwt_secret"] == device_secret
+    assert app.state.echo_appliance_audit.verify().ok is True

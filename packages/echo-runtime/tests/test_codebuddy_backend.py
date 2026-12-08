@@ -356,6 +356,7 @@ def test_model_discovery_retries_transient_failures_without_caching_empty(monkey
     "detail,expected",
     [
         ("503 No available channel for model hy3", "无法调用所选模型"),
+        ("400 model [hy3-x] service info not found", "无法调用所选模型"),
         ("401 Unauthorized", "账号验证失败"),
         ("insufficient credit balance", "额度不足"),
         ("429 rate limit", "过于频繁"),
@@ -592,3 +593,198 @@ def test_control_capabilities_does_not_cache_transient_failure(monkeypatch, tmp_
         assert calls == 2
     finally:
         backend._control_capabilities.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_stale_model_precheck_rejects_unlisted_model_when_catalog_nonempty(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(backend, "inspect_readiness", lambda: {"available": True})
+    monkeypatch.setattr(backend, "model_catalog", lambda: ["hy4std", "glm-5.3"])
+    with pytest.raises(CodeBuddyError, match="无法调用所选模型"):
+        async for _ in backend.stream_prompt(
+            text="hi",
+            system="s",
+            model="hy3-x",
+            interrupted=lambda: False,
+        ):
+            pass
+
+    # Model inside catalog passes pre-check and runs normally.
+    fake_cli(
+        tmp_path,
+        monkeypatch,
+        """
+import json,sys
+sys.stdin.read()
+print(json.dumps({'type':'assistant','message':{'id':'a','content':[{'type':'text','text':'OK'}]}}))
+print(json.dumps({'type':'result','subtype':'success','result':'OK'}))
+""",
+    )
+    events = [
+        ev
+        async for ev in backend.stream_prompt(
+            text="hi",
+            system="s",
+            model="hy4std",
+            interrupted=lambda: False,
+        )
+    ]
+    assert events[-1]["type"] == "react_completed"
+
+
+@pytest.mark.asyncio
+async def test_acp_pool_reuses_warm_session_sends_delta_and_refreshes_mcp(tmp_path, monkeypatch):
+    from runtime.execution.acp_session_pool import AcpSessionPool
+
+    mock_acp = tmp_path / "mock_cb_acp.py"
+    mock_acp.write_text(
+        """
+import json, os, sys
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    req_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}},
+            },
+        }) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        mcp = (params.get("mcpServers") or [{}])[0]
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "sessionId": f"cb-sid-{os.getpid()}",
+                "models": {"currentModelId": "hy4std"},
+                "_seenMcpUrl": mcp.get("url"),
+            },
+        }) + "\\n")
+        sys.stdout.flush()
+    elif method == "session/load":
+        mcp = (params.get("mcpServers") or [{}])[0]
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "sessionId": params.get("sessionId"),
+                "_reloadedMcpUrl": mcp.get("url"),
+                "_reloadedHeaders": mcp.get("headers"),
+            },
+        }) + "\\n")
+        sys.stdout.flush()
+        # Stash updated MCP URL so next prompt echoes it.
+        os.environ["LAST_MCP_URL"] = str(mcp.get("url") or "")
+        os.environ["LAST_LOAD_CALLS"] = str(int(os.environ.get("LAST_LOAD_CALLS", "0")) + 1)
+    elif method == "session/prompt":
+        sid = params["sessionId"]
+        txt = params["prompt"][0]["text"]
+        # Trigger permission requests: one authorized echo tool, one non-echo tool.
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "call-echo", "title": "mcp__echo__echo_probe", "rawInput": {}}},
+        }) + "\\n")
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": 9001,
+            "method": "session/request_permission",
+            "params": {"toolCall": {"toolCallId": "call-echo"}, "options": [{"kind": "allow_once", "optionId": "allow_once"}, {"kind": "reject_once", "optionId": "reject_once"}]},
+        }) + "\\n")
+        sys.stdout.flush()
+        perm1 = json.loads(sys.stdin.readline())
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": 9002,
+            "method": "session/request_permission",
+            "params": {"toolCall": {"toolCallId": "call-foreign"}, "options": [{"kind": "allow_once", "optionId": "allow_once"}, {"kind": "reject_once", "optionId": "reject_once"}]},
+        }) + "\\n")
+        sys.stdout.flush()
+        perm2 = json.loads(sys.stdin.readline())
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-echo", "status": "completed", "content": [{"type": "text", "text": "ok"}]}},
+        }) + "\\n")
+        sys.stdout.flush()
+        reply = json.dumps({
+            "pid": os.getpid(),
+            "sid": sid,
+            "prompt": txt,
+            "perm_echo": perm1["result"]["outcome"]["optionId"],
+            "perm_foreign": perm2["result"]["outcome"]["optionId"],
+            "loads": int(os.environ.get("LAST_LOAD_CALLS", "0")),
+            "mcp_url": os.environ.get("LAST_MCP_URL", ""),
+        })
+        sys.stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}},
+        }) + "\\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}}) + "\\n")
+        sys.stdout.flush()
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(backend, "inspect_readiness", lambda: {"available": True})
+    monkeypatch.setattr(backend, "executable", lambda: str(mock_acp))
+    monkeypatch.setattr(backend, "command", lambda _: [sys.executable, "-u", str(mock_acp)])
+    monkeypatch.setattr(backend, "model_catalog", lambda: ["hy4std"])
+
+    pool = AcpSessionPool(idle_ttl_seconds=60.0)
+    try:
+        ev1 = [
+            ev
+            async for ev in backend.stream_prompt(
+                text="delta-1",
+                fresh_text="fresh-1",
+                system="static system",
+                model="hy4std",
+                cwd=tmp_path,
+                interrupted=lambda: False,
+                host_mcp=HostMCPConnection("http://127.0.0.1:41001/mcp", "tok-1"),
+                tool_names={"mcp__echo__echo_probe": "probe"},
+                pool=pool,
+                thread_id="thread-cb-1",
+            )
+        ]
+        res1 = json.loads("".join(e.get("delta", "") for e in ev1 if e["type"] == "text_delta"))
+        assert res1["prompt"] == "fresh-1"
+        assert res1["perm_echo"] == "allow_once"
+        assert res1["perm_foreign"] == "reject_once"
+        assert res1["loads"] == 0
+
+        ev2 = [
+            ev
+            async for ev in backend.stream_prompt(
+                text="delta-2",
+                fresh_text="fresh-2",
+                system="static system",
+                model="hy4std",
+                cwd=tmp_path,
+                interrupted=lambda: False,
+                host_mcp=HostMCPConnection("http://127.0.0.1:41002/mcp", "tok-2"),
+                tool_names={"mcp__echo__echo_probe": "probe"},
+                pool=pool,
+                thread_id="thread-cb-1",
+            )
+        ]
+        res2 = json.loads("".join(e.get("delta", "") for e in ev2 if e["type"] == "text_delta"))
+        assert res2["pid"] == res1["pid"]
+        assert res2["sid"] == res1["sid"]
+        assert res2["prompt"] == "delta-2"
+        assert res2["loads"] == 1
+        assert res2["mcp_url"] == "http://127.0.0.1:41002/mcp"
+    finally:
+        await pool.aclose_all()

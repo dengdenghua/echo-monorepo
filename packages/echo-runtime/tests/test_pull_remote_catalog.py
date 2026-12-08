@@ -10,13 +10,9 @@ import pytest
 
 
 def _load_script() -> ModuleType:
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "extensions"
-        / "workbuddy-experts"
-        / "scripts"
-        / "pull-remote-catalog.py"
-    )
+    from tests._repo_paths import EXTENSIONS_ROOT
+
+    path = EXTENSIONS_ROOT / "workbuddy-experts" / "scripts" / "pull-remote-catalog.py"
     spec = importlib.util.spec_from_file_location("pull_remote_catalog", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

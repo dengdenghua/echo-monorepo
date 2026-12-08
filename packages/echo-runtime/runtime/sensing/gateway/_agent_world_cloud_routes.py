@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from runtime.platform.process.paths import extensions_root
 from runtime.sensing.gateway import agent_world_router as _aw
 
 
@@ -382,7 +383,7 @@ def register_cloud_store_routes(
     def api_echo_catalog() -> dict[str, Any]:
         """Read-only Echo catalog roster; catalog roles are not enabled locally."""
         catalog_root = (
-            _aw.extensions_root() / "extensions" / "echo-agent-catalog" / "agents"
+            extensions_root() / "extensions" / "echo-agent-catalog" / "agents"
         )
         items: list[dict[str, Any]] = []
         from runtime.platform.process.utils import parse_jsonc

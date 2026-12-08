@@ -124,6 +124,7 @@ class AntigravityEvents:
             return self._tool_step(step)
         return []
 
+    @staticmethod
     def _tool_input_preview(raw_name: str, params: Any) -> dict[str, Any]:
         if not isinstance(params, dict):
             return {}

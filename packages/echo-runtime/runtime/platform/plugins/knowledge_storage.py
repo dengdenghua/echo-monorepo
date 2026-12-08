@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import importlib.util
 import json
 import logging
 import os
@@ -21,8 +22,23 @@ from runtime.platform.process.paths import extensions_root
 PLUGIN_ID = "knowledge_storage"
 
 
-def service_command() -> list[str]:
-    """Never select the unrelated OS file-browser's echo-storage command."""
+def _venv_has_package(python_exe: Path, package: str) -> bool:
+    venv_root = python_exe.parent.parent
+    if (venv_root / "Lib" / "site-packages" / package).exists():
+        return True
+    lib_dir = venv_root / "lib"
+    return lib_dir.is_dir() and any(lib_dir.glob(f"python*/site-packages/{package}"))
+
+
+def _env_with_pythonpath(source: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{source}{os.pathsep}{existing}" if existing else str(source)
+    return env
+
+
+def _service_launch_spec() -> tuple[list[str], dict[str, str] | None]:
+    """Resolve the storage command + optional env while ignoring unrelated PATH bins."""
     executable = "echo-storage.exe" if os.name == "nt" else "echo-storage"
     # Native Linux OS sessions use an isolated venv shipped beside resources.
     # This is the host's resource root, never a value supplied by a web request.
@@ -35,18 +51,34 @@ def service_command() -> list[str]:
             / executable
         )
         if candidate.is_file():
-            return [str(candidate)]
+            return [str(candidate)], None
     if getattr(sys, "frozen", False):
         candidate = Path(sys.executable).parent.parent / "knowledge-storage" / executable
         if candidate.is_file():
-            return [str(candidate)]
+            return [str(candidate)], None
         raise RuntimeError("知识库运行组件缺失，请修复安装或升级桌面包")
-    for candidate_root in (extensions_root(), Path(__file__).resolve().parents[3]):
+    resolved_file = Path(__file__).resolve()
+    candidate_roots = list(
+        dict.fromkeys([extensions_root(), resolved_file.parents[4], resolved_file.parents[3]])
+    )
+    for candidate_root in candidate_roots:
         source = candidate_root.parent / "echo-storage"
+        if not (source / "octopus_storage/cli.py").is_file():
+            continue
         python = source / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        if python.is_file() and (source / "octopus_storage/cli.py").is_file():
-            return [str(python), "-m", "octopus_storage.cli"]
+        launch_env = _env_with_pythonpath(source)
+        if python.is_file() and _venv_has_package(python, "uvicorn"):
+            return [str(python), "-m", "octopus_storage.cli"], launch_env
+        if importlib.util.find_spec("uvicorn") is not None:
+            return [sys.executable, "-m", "octopus_storage.cli"], launch_env
+        if python.is_file():
+            return [str(python), "-m", "octopus_storage.cli"], launch_env
     raise RuntimeError("知识库开发运行环境缺失，请安装 echo-storage")
+
+
+def service_command() -> list[str]:
+    """Never select the unrelated OS file-browser's echo-storage command."""
+    return _service_launch_spec()[0]
 
 
 class ManagedStorage:
@@ -113,7 +145,7 @@ class ManagedStorage:
             if self.running:
                 return
             self.stop()
-            command = service_command()
+            command, launch_env = _service_launch_spec()
             self.data_dir.mkdir(parents=True, exist_ok=True)
             self._acquire_lease()
             record = self.data_dir / "service-runtime.json"
@@ -144,6 +176,7 @@ class ManagedStorage:
                         stdin=subprocess.PIPE,
                         stdout=output,
                         stderr=output,
+                        env=launch_env,
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
                 deadline = time.monotonic() + 25

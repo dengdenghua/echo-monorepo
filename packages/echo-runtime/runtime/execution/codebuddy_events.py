@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -162,13 +163,44 @@ def tool_result_preview(value: Any, depth: int = 0) -> str:
     return _serialize_bounded_json(value, limit=2000)
 
 
+_AUTH_FAILURE_SEQ = 0
+
+
+def auth_failure_seq() -> int:
+    """Counter bumped whenever a real call is rejected for authentication.
+
+    A counter (not a timestamp) so ordering stays exact even when a probe and a
+    failure land in the same coarse clock tick on Windows.
+    """
+    return _AUTH_FAILURE_SEQ
+
+
+def note_auth_failure() -> None:
+    global _AUTH_FAILURE_SEQ
+    _AUTH_FAILURE_SEQ += 1
+
+
 def failure_message(detail: str) -> str:
     """Classify failures into fixed copy; raw provider output may contain secrets."""
     detail = detail.lower()
-    if any(term in detail for term in ("no available channel", "model_not_found", "unknown model")):
+    if any(
+        term in detail
+        for term in (
+            "no available channel",
+            "model_not_found",
+            "model not found",
+            "service info not found",
+            "unknown model",
+        )
+    ):
         return "CodeBuddy 当前接口无法调用所选模型，请选择 CLI 默认模型或检查模型配置。"
     if re.search(r"\b401\b|unauthorized|invalid.api.key|authentication", detail):
-        return "CodeBuddy 官方账号验证失败，请在官方 CLI 使用 /login 登录中国站后重试。"
+        # A real call is stronger evidence than the cached account probe.
+        note_auth_failure()
+        return (
+            "CodeBuddy 官方账号验证失败，请在 设置 → 模型 → 账号与本地 中"
+            "点击「登录 / 重新授权」后重试。"
+        )
     if any(term in detail for term in ("insufficient", "quota exceeded", "credit balance")):
         return "CodeBuddy 当前接口额度不足，请检查该接口的余额或配额。"
     if re.search(r"\b429\b|rate.limit", detail):
@@ -371,11 +403,225 @@ class CodeBuddyEvents:
             value = usage.get(key, 0)
             return value if type(value) is int and value >= 0 else 0
 
-        return {
-            "input": count("input_tokens"),
-            "output": count("output_tokens"),
-            "cache": {
-                "read": count("cache_read_input_tokens"),
-                "write": count("cache_creation_input_tokens"),
-            },
+def _safe_acp_tool_name(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}", name) else "tool"
+
+
+def _extract_acp_chunk_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        if content.get("type") == "text":
+            return str(content.get("text") or "")
+        inner = content.get("content")
+        if inner is not None:
+            return _extract_acp_chunk_text(inner)
+    if isinstance(content, list):
+        return "".join(_extract_acp_chunk_text(item) for item in content)
+    return ""
+
+
+@dataclass
+class CodeBuddyAcpEvents:
+    """Consume CodeBuddy ACP ``session/update`` and terminal prompt results."""
+
+    tool_names: dict[str, str] = field(default_factory=dict)
+    tool_aliases: dict[str, str] = field(default_factory=dict, init=False)
+    tools: dict[str, str] = field(default_factory=dict)
+    tool_output_seen: dict[str, str] = field(default_factory=dict, init=False)
+    echo_call_ids: set[str] = field(default_factory=set)
+    ended: set[str] = field(default_factory=set)
+    text: str = ""
+    context_used: int = 0
+    context_size: int = 0
+    completed: bool = False
+    model: str = "auto"
+
+    def __post_init__(self) -> None:
+        owners: dict[str, str] = {}
+        bare_candidates: dict[str, list[tuple[str, str]]] = {}
+        for native, skill in self.tool_names.items():
+            aliases = {native, re.sub(r"[^A-Za-z0-9_]", "_", native)}
+            if native.startswith("mcp_echo_"):
+                bare = native.removeprefix("mcp_echo_")
+                aliases.add(f"mcp__echo__{bare}")
+                bare_candidates.setdefault(bare, []).append((native, skill))
+            elif native.startswith("mcp__echo__"):
+                bare = native.removeprefix("mcp__echo__")
+                aliases.add(f"mcp_echo_{bare}")
+                bare_candidates.setdefault(bare, []).append((native, skill))
+            for alias in aliases:
+                if alias in owners and owners[alias] != native:
+                    raise CodeBuddyError("当前角色的工具名称转换后发生冲突，请修复工具目录后重试。")
+                owners[alias] = native
+                self.tool_aliases[alias] = skill
+        for bare, pairs in bare_candidates.items():
+            if len(pairs) == 1 and bare not in owners:
+                self.tool_aliases[bare] = pairs[0][1]
+
+    def _resolve_tool(self, raw_name: str) -> tuple[str, bool]:
+        if raw_name in self.tool_aliases:
+            return self.tool_aliases[raw_name], True
+        if raw_name.startswith(("mcp__echo__", "mcp_echo_")):
+            return _safe_acp_tool_name(raw_name), True
+        return (_safe_acp_tool_name(raw_name) if raw_name else "tool"), False
+
+    def is_echo_tool_call(self, call_id: str) -> bool:
+        return call_id in self.echo_call_ids
+
+    def observe_tool_call_hint(self, update: dict[str, Any]) -> None:
+        """Record Echo MCP ownership eagerly from ``session/update`` before queue drain."""
+        if str(update.get("sessionUpdate") or "").strip().lower() != "tool_call":
+            return
+        call_id = str(update.get("toolCallId") or "").strip()
+        raw_name = str(update.get("title") or "").strip()
+        if call_id and self._resolve_tool(raw_name)[1]:
+            self.echo_call_ids.add(call_id)
+
+    def consume_update(self, update: dict[str, Any]) -> list[dict[str, Any]]:
+        if self.completed:
+            raise CodeBuddyError("CodeBuddy 在回合结束后发送了额外消息。")
+        kind = str(update.get("sessionUpdate") or "").strip().lower()
+        if kind == "agent_thought_chunk":
+            delta = _extract_acp_chunk_text(update.get("content"))
+            return [{"type": "thinking_delta", "delta": delta}] if delta else []
+        if kind == "agent_message_chunk":
+            delta = _extract_acp_chunk_text(update.get("content"))
+            if delta:
+                self.text += delta
+                return [{"type": "text_delta", "delta": delta}]
+            return []
+        if kind == "tool_call":
+            return self._tool_call(update)
+        if kind == "tool_call_update":
+            return self._tool_call_update(update)
+        if kind == "usage_update":
+            used = update.get("used")
+            size = update.get("size")
+            if isinstance(used, int) and used >= 0:
+                self.context_used = used
+            if isinstance(size, int) and size > 0:
+                self.context_size = size
+            return []
+        return []
+
+    def _tool_call(self, update: dict[str, Any]) -> list[dict[str, Any]]:
+        call_id = str(update.get("toolCallId") or "").strip()
+        if not call_id:
+            return []
+        raw_name = str(update.get("title") or "").strip()
+        raw_input = update.get("rawInput")
+        canonical, is_echo = self._resolve_tool(raw_name)
+        if is_echo:
+            self.echo_call_ids.add(call_id)
+        if call_id in self.tools:
+            return []
+        self.tools[call_id] = canonical
+        return [
+            {
+                "type": "tool_start",
+                "tool_name": canonical,
+                "tool_call_id": call_id,
+                "input_preview": raw_input if isinstance(raw_input, dict) else {},
+            }
+        ]
+
+    def _tool_call_update(self, update: dict[str, Any]) -> list[dict[str, Any]]:
+        call_id = str(update.get("toolCallId") or "").strip()
+        if not call_id:
+            return []
+        status = str(update.get("status") or "").strip().lower()
+        canonical = self.tools.setdefault(call_id, "tool")
+        content = update.get("content")
+        if status not in {"completed", "failed"}:
+            if call_id in self.ended or content is None:
+                return []
+            chunk = _extract_acp_chunk_text(content)
+            if not chunk:
+                return []
+            prev = self.tool_output_seen.get(call_id, "")
+            if prev and chunk.startswith(prev):
+                delta = chunk[len(prev) :]
+                self.tool_output_seen[call_id] = chunk
+            else:
+                delta = chunk
+                self.tool_output_seen[call_id] = prev + chunk
+            if not delta:
+                return []
+            return [
+                {
+                    "type": "tool_output_delta",
+                    "tool_name": canonical,
+                    "tool_call_id": call_id,
+                    "delta": delta,
+                }
+            ]
+        if call_id in self.ended:
+            return []
+        self.ended.add(call_id)
+        self.tool_output_seen.pop(call_id, None)
+        preview_raw = _extract_acp_chunk_text(content) if content is not None else ""
+        success = status != "failed" and not tool_result_failed(content)
+        return [
+            {
+                "type": "tool_end",
+                "tool_name": canonical,
+                "tool_call_id": call_id,
+                "success": success,
+                "status": "success" if success else "error",
+                "output_preview": tool_result_preview(preview_raw or content),
+            }
+        ]
+
+    def finish(
+        self,
+        result: dict[str, Any],
+        effective_controls: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        stop_reason = str(result.get("stopReason") or "end_turn").strip().lower()
+        if stop_reason == "cancelled":
+            raise asyncio.CancelledError()
+        if result.get("isError") or result.get("error") or stop_reason == "error":
+            detail = json.dumps(result, ensure_ascii=False, default=str) + self.text
+            raise CodeBuddyError(failure_message(detail))
+        if self.tools.keys() - self.ended:
+            raise CodeBuddyError("CodeBuddy 仍有未完成的工具调用，本轮未完成。")
+        if not self.text.strip():
+            raise CodeBuddyError("CodeBuddy 没有返回回答。")
+        self.completed = True
+        receipt: dict[str, Any] = {
+            "engine": "codebuddy",
+            "model": self.model,
+            "tokens": self._acp_tokens(result.get("usage")),
+            "compaction_count": 0,
         }
+        if effective_controls is not None:
+            receipt["effective_controls"] = effective_controls
+        return [
+            {
+                "type": "react_completed",
+                "success": True,
+                "terminated_reason": "completed",
+                "completion_receipt": receipt,
+            }
+        ]
+
+    def _acp_tokens(self, usage: Any) -> dict[str, Any] | None:
+        if isinstance(usage, dict):
+
+            def count(*keys: str) -> int:
+                for key in keys:
+                    val = usage.get(key)
+                    if type(val) is int and val >= 0:
+                        return val
+                return 0
+
+            inp = count("input_tokens", "prompt_tokens", "inputTokens")
+            out = count("output_tokens", "completion_tokens", "outputTokens")
+            cached = count("cache_read_input_tokens", "cache_read_tokens", "cacheReadInputTokens")
+            written = count("cache_creation_input_tokens", "cache_write_tokens")
+            if inp or out or cached or written:
+                return {"input": inp, "output": out, "cache": {"read": cached, "write": written}}
+        if self.context_used > 0:
+            return {"input": self.context_used, "output": 0, "cache": {"read": 0, "write": 0}}
+        return None

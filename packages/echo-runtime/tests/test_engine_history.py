@@ -249,3 +249,41 @@ def test_a_lane_never_seen_before_skips_only_its_own_turns(journal):
         "next", resumed=True
     )
     assert "question-task" in text and "question-chat-legacy" not in text
+
+
+def test_tiered_handoff_compacts_older_turns_while_keeping_recent_turns_verbatim(journal):
+    from runtime.protocol import FileChange, FileChangeItem
+
+    for i in range(10):
+        long_output = f"OUT-{i}-" + ("X" * 1_500)
+        append_turn(
+            journal,
+            "echo",
+            f"t{i}",
+            extra=[
+                CommandExecutionItem(command=f"cmd-{i}", aggregatedOutput=long_output, exitCode=0),
+                FileChangeItem(
+                    changes=[FileChange(path=f"src/mod_{i}.py", op="update")],
+                    status=ItemStatus.COMPLETED,
+                ),
+            ],
+        )
+
+    history = engine_history_for_turn(journal, current(journal), "codex")
+    fresh = history.prompt("LATEST", resumed=False)
+    payload = fresh.split("\n", 1)[1].rsplit("\n\nLatest user request:\n", 1)[0]
+    data = json.loads(payload)
+    turns = data["turns"]
+    assert len(turns) == 10
+    # Older turns (0..5) are compacted with clipped tool output and preserved file paths.
+    for i in range(6):
+        assert turns[i].get("compact") is True
+        cmd_results = [r for r in turns[i]["tool_results"] if r["tool"] == f"cmd-{i}"]
+        assert cmd_results and len(cmd_results[0]["result_excerpt"]) <= 160
+        fc_results = [r for r in turns[i]["tool_results"] if r["tool"] == "file_change"]
+        assert fc_results and fc_results[0]["paths"] == [f"src/mod_{i}.py"]
+    # Recent 4 turns (6..9) stay full verbatim.
+    for i in range(6, 10):
+        assert "compact" not in turns[i]
+        cmd_results = [r for r in turns[i]["tool_results"] if r["tool"] == f"cmd-{i}"]
+        assert cmd_results and len(cmd_results[0]["result_excerpt"]) == 1200

@@ -6,7 +6,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+import pytest
+
+from tests._repo_paths import MONOREPO_ROOT
+
+REPO_ROOT = MONOREPO_ROOT
+pytestmark = pytest.mark.skipif(
+    not (REPO_ROOT / "scripts" / "e2e_smoke_proof.py").is_file(),
+    reason="standalone scripts/e2e_smoke_proof.py not present in echo-monorepo layout",
+)
 
 
 def test_e2e_smoke_proof_records_desktop_and_mobile_suites(tmp_path: Path) -> None:

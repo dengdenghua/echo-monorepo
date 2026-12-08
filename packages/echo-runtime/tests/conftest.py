@@ -78,6 +78,31 @@ def _isolate_execution_security_environment():
         os.environ.pop(key, None)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_default_capabilities_file():
+    """Prevent tests writing data/capabilities.json from poisoning later tests."""
+    data_dir = Path(__file__).resolve().parents[1] / "data"
+    targets = (
+        data_dir / "capabilities.json",
+        data_dir / "capabilities.json.bak",
+        data_dir / "capabilities.json.lock",
+    )
+    saved: dict[Path, bytes] = {}
+    for path in targets:
+        if path.is_file():
+            saved[path] = path.read_bytes()
+            path.unlink(missing_ok=True)
+    try:
+        yield
+    finally:
+        for path in targets:
+            if path in saved:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(saved[path])
+            else:
+                path.unlink(missing_ok=True)
+
+
 @pytest.fixture
 def enabled_device_plugin_manifests(monkeypatch):
     """Exercise device behavior with first-party manifests, without host installs.
@@ -85,9 +110,10 @@ def enabled_device_plugin_manifests(monkeypatch):
     Opt in explicitly: plugin lifecycle tests must still cover the real
     installed/enabled/trusted package boundary.
     """
+    from runtime.platform.process.paths import extensions_root
     from runtime.tentacle import device_plugins
 
-    plugins_root = Path(__file__).resolve().parents[1] / "extensions" / "codex-plugins"
+    plugins_root = extensions_root() / "extensions" / "codex-plugins"
     monkeypatch.setattr(
         device_plugins,
         "device_plugin_tools_root",
@@ -583,3 +609,60 @@ def _isolate_subagent_sessions(tmp_path, monkeypatch):
     yield
     _ss.set_subagent_session_store(None)
     reset_governance_store_for_tests()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _bound_websocket_receive():
+    """Turn unbounded starlette test-client waits into bounded failures.
+
+    Two blocking points stall a full-suite run, and pytest-timeout answers with
+    ``os._exit``, which throws away every later result:
+
+    1. ``WebSocketTestSession.receive`` is ``portal.call(self._send_rx.receive)``
+       on an anyio memory stream, so it blocks forever when the server never
+       sends a frame. Several helpers loop on it (``while True`` in
+       ``test_llm_summariser._drive_simple``, ``range(100)`` in
+       ``test_linked_team_room_acl``) where the bound covers message *count*,
+       not wait *time*.
+    2. ``TestClient.__exit__`` runs ``portal.call(self.wait_shutdown)``; a
+       lifespan background task that ignores shutdown (e.g. the skill-inventory
+       warmup in ``test_skill_inventory``) wedges teardown instead.
+
+    Bounding both keeps a stall local — the offending test fails with a clear
+    message and the run continues. Raise the ceilings with
+    ``ECHO_TEST_WS_RECEIVE_TIMEOUT`` / ``ECHO_TEST_WS_SHUTDOWN_TIMEOUT``.
+    """
+    import anyio
+    from starlette.testclient import TestClient, WebSocketTestSession
+
+    receive_timeout = float(os.environ.get("ECHO_TEST_WS_RECEIVE_TIMEOUT", "30"))
+    shutdown_timeout = float(os.environ.get("ECHO_TEST_WS_SHUTDOWN_TIMEOUT", "30"))
+
+    async def _bounded_receive(session):
+        with anyio.fail_after(receive_timeout):
+            return await session._send_rx.receive()
+
+    original_receive = WebSocketTestSession.receive
+
+    def receive(self):
+        # ``_send_rx`` is an *instance* attribute (set in ``__init__``), so the
+        # fallback has to be decided per session, not on the class. A class-level
+        # ``hasattr`` guard silently disabled this whole patch once already.
+        if not hasattr(self, "_send_rx"):
+            return original_receive(self)
+        return self.portal.call(_bounded_receive, self)
+
+    original_wait_shutdown = TestClient.wait_shutdown
+
+    async def wait_shutdown(self):
+        with anyio.fail_after(shutdown_timeout):
+            await original_wait_shutdown(self)
+
+    WebSocketTestSession.receive = receive
+    TestClient.wait_shutdown = wait_shutdown
+    try:
+        yield
+    finally:
+        WebSocketTestSession.receive = original_receive
+        TestClient.wait_shutdown = original_wait_shutdown
+

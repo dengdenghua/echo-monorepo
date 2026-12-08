@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from appliance.files.manager import FileManager, PathEscape
+
 from echo_runtime.resource_identity import photo_library_id, storage_file_resource_id
 
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"}

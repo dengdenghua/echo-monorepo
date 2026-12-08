@@ -60,17 +60,19 @@ from ._image_prototype_identity import (
     bind_prototype,
     face_identity,
     forget_prototype,
-    read_category_prototypes,
     read_face_snapshot,
+)
+from ._image_prototype_identity import (
+    read_category_prototypes as read_category_prototypes,
 )
 from ._image_semantic_vectors import (
     _blob_to_vec,
     _cosine,
-    _ham_dist,
     _vec_to_blob,
 )
 from ._image_semantic_vectors import _compute_dhash as _compute_dhash
 from ._image_semantic_vectors import _decoded_image_fingerprint as _decoded_image_fingerprint
+from ._image_semantic_vectors import _ham_dist as _ham_dist
 from ._image_semantic_vectors import _laplacian_sharpness as _laplacian_sharpness
 
 _IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tiff", ".tif"})
@@ -133,7 +135,7 @@ class _InferenceProcessLease:
                 import fcntl
 
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
-        except (ImportError, OSError):
+        except (ImportError, OSError):  # noqa: BLE001 — closing fd still releases kernel-owned lock
             # Closing the descriptor still releases the kernel-owned lock.
             pass
         finally:

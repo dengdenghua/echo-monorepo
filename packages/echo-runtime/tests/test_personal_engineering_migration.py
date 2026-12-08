@@ -14,13 +14,15 @@ from runtime.platform.plugins import codex_discovery
 from tools.install_personal_cad_plugins import ALL_PLUGINS
 from tools.migrate_personal_optics_library import snapshot_library
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import EXTENSIONS_ROOT, RUNTIME_ROOT
+
+ROOT = RUNTIME_ROOT
 
 
 def test_kane_binds_all_seven_packages_and_preserves_identity():
     registry = SkillRegistry()
     report = load_codex_plugin_skills(
-        registry, list(ALL_PLUGINS), roots=[ROOT / "extensions/codex-plugins"]
+        registry, list(ALL_PLUGINS), roots=[EXTENSIONS_ROOT / "codex-plugins"]
     )
     actions = [name for load in report.loads for name in load.loaded_actions]
     assert all(load.found and not load.error for load in report.loads)
@@ -59,7 +61,7 @@ def test_role_plugin_load_does_not_grant_sibling_actions(tmp_path, monkeypatch):
 def test_recovered_workbench_is_bound_separately_from_lens_library():
     registry = SkillRegistry()
     report = load_codex_plugin_skills(
-        registry, ["optics-workbench"], roots=[ROOT / "extensions/codex-plugins"]
+        registry, ["optics-workbench"], roots=[EXTENSIONS_ROOT / "codex-plugins"]
     )
     load = report.loads[0]
     assert load.found and not load.error

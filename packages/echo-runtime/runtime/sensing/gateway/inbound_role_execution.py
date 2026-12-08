@@ -50,10 +50,13 @@ def execute_role(call, *, role_id, prompt, data_dir, actor_id):
         ),
         approval_provider=AutoDenyProvider(),
     )
+    request = ExecutionRequest(task, prompt)
     session = replace(
-        boundary.session, metadata={**boundary.session.metadata, "_execution_task": task}
+        boundary.session,
+        execution_request=request,
+        metadata={**boundary.session.metadata, "_execution_task": task},
     )
-    with session_scope(session), execution_request_scope(ExecutionRequest(task, prompt)):
+    with session_scope(session), execution_request_scope(request):
         return call(
             agent_id=role_id, prompt=prompt, context=metadata, session=session, timeout_s=120
         )

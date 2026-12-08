@@ -669,13 +669,9 @@ def test_cloud_skills_endpoint_curates_echo_source_and_preserves_unfiltered():
 def test_build_skill_registry_frontmatter_parses_multiline_and_ignores_nested_desc():
     import importlib.util
 
-    script = (
-        Path(__file__).resolve().parents[1]
-        / "extensions"
-        / "workbuddy-experts"
-        / "scripts"
-        / "build-skill-registry.py"
-    )
+    from tests._repo_paths import EXTENSIONS_ROOT
+
+    script = EXTENSIONS_ROOT / "workbuddy-experts" / "scripts" / "build-skill-registry.py"
     spec = importlib.util.spec_from_file_location("build_skill_registry_test", script)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

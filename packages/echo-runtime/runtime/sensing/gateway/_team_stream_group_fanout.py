@@ -70,6 +70,7 @@ _SANITIZED_ERROR_HINTS: tuple[tuple[str, str], ...] = (
     ("先在设置里连接 opencode zen", "OpenCode 未配置 API Key 或可用模型"),
     ("opencode zen", "OpenCode 未配置 API Key 或可用模型"),
     ("opencodeerror", "OpenCode 引擎未就绪(请检查模型与连接)"),
+    ("codebuddy 官方账号登录已失效", "CodeBuddy 登录已失效，请重新登录"),
     ("codebuddy 官方账号验证失败", "CodeBuddy 登录已失效，请重新登录"),
     ("antigravity cli 没有返回回答", "Antigravity CLI 未返回回答"),
     ("deepseek harness (dsh) 没有返回回答", "DSH 引擎未返回回答"),

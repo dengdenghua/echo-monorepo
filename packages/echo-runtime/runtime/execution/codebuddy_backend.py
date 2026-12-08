@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -17,9 +18,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from runtime.execution.codebuddy_events import CodeBuddyError, CodeBuddyEvents
+from runtime.execution.acp_client import AcpClient, AcpError, acp_http_mcp_server
+from runtime.execution.acp_session_pool import AcpPoolKey, AcpSessionPool
+from runtime.execution.codebuddy_events import (
+    CodeBuddyAcpEvents,
+    CodeBuddyError,
+    CodeBuddyEvents,
+    failure_message,
+)
 from runtime.execution.engine_packages.node_runtime import node_executable
-from runtime.execution.engine_packages.store import installed_executable
+from runtime.execution.engine_packages.store import engines_strict, installed_executable
 from runtime.execution.engine_packages.versions import leased
 from runtime.execution.host_mcp_connection import HostMCPConnection
 
@@ -30,6 +38,8 @@ def executable() -> str | None:
     if configured := os.environ.get("ECHO_CODEBUDDY_BIN"):
         path = Path(configured).expanduser()
         return str(path.resolve()) if path.is_file() else None
+    if engines_strict():
+        return None
     found = shutil.which("codebuddy.cmd" if os.name == "nt" else "codebuddy")
     if not found and os.name == "nt":
         candidate = Path(os.environ.get("APPDATA", "")) / "npm/codebuddy.cmd"
@@ -263,6 +273,290 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
         await process.wait()
 
 
+def _select_permission_option(params: Any, kind: str, fallback: str) -> str:
+    options = params.get("options") if isinstance(params, dict) else None
+    if isinstance(options, list):
+        for option in options:
+            if (
+                isinstance(option, dict)
+                and str(option.get("kind") or "").strip() == kind
+                and isinstance(option.get("optionId"), str)
+                and option["optionId"].strip()
+            ):
+                return option["optionId"].strip()
+    return fallback
+
+
+def _build_prompt_blocks(
+    text: str,
+    images: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    if text or not images:
+        blocks.append({"type": "text", "text": text})
+    if images:
+        for block in images:
+            if isinstance(block, dict) and block.get("type") == "image":
+                blocks.append(block)
+    return blocks
+
+
+async def _acquire_codebuddy_session(
+    *,
+    pool: AcpSessionPool | None,
+    pool_key: AcpPoolKey,
+    create_client: Callable[[], Any],
+    on_permission: Any,
+    on_update: Any,
+    resume_session_id: str | None,
+    mcp_servers: list[dict[str, Any]],
+) -> tuple[AcpClient, Callable[[], None] | None, str, dict[str, Any], bool]:
+    if pool is not None:
+        client, cleanup, prev_sid, reused = await pool.acquire(
+            pool_key,
+            create_client,
+            permission_handler=on_permission,
+            on_update=on_update,
+        )
+    else:
+        client, cleanup = await create_client()
+        prev_sid, reused = None, False
+
+    session_cwd = Path(client.cwd)
+    if reused and prev_sid and not resume_session_id:
+        if not mcp_servers:
+            return client, cleanup, prev_sid, {}, True
+        if client.supports_load_session:
+            try:
+                session = await client.load_session(
+                    session_id=prev_sid,
+                    cwd=session_cwd,
+                    mcp_servers=mcp_servers,
+                )
+                sid = str(session.get("sessionId") or prev_sid).strip()
+                if sid:
+                    return client, cleanup, sid, session, True
+            except AcpError:
+                pass
+
+    if resume_session_id and client.supports_load_session:
+        session = await client.load_session(
+            session_id=resume_session_id,
+            cwd=session_cwd,
+            mcp_servers=mcp_servers,
+        )
+        sid = str(session.get("sessionId") or resume_session_id).strip()
+        if not sid:
+            raise CodeBuddyError("CodeBuddy 没有返回有效的 ACP 会话标识。")
+        return client, cleanup, sid, session, True
+
+    session = await client.new_session(cwd=session_cwd, mcp_servers=mcp_servers)
+    sid = str(session.get("sessionId") or "").strip()
+    if not sid:
+        raise CodeBuddyError("CodeBuddy 没有返回有效的 ACP 会话标识。")
+    return client, cleanup, sid, session, False
+
+
+async def _stream_prompt_acp(
+    *,
+    text: str,
+    fresh_text: str | None,
+    system: str,
+    model: str,
+    cwd: str | Path | None,
+    interrupted: Callable[[], bool],
+    host_mcp: HostMCPConnection | None,
+    tool_names: dict[str, str] | None,
+    reasoning_effort: str | None,
+    autocompact: int | None,
+    images: list[dict[str, Any]] | None,
+    pool: AcpSessionPool | None,
+    resume_session_id: str | None,
+    thread_id: str | None,
+    effective_controls: dict[str, Any],
+) -> AsyncIterator[dict[str, Any]]:
+    binary = executable()
+    if not binary:
+        raise CodeBuddyError("请先安装 CodeBuddy CLI，并在终端运行 codebuddy 完成登录。")
+    reducer = CodeBuddyAcpEvents(tool_names=tool_names or {}, model=model)
+
+    async def on_permission(params: dict[str, Any]) -> dict[str, Any]:
+        tool_call = params.get("toolCall") if isinstance(params, dict) else {}
+        call_id = str((tool_call or {}).get("toolCallId") or "").strip()
+        if call_id and reducer.is_echo_tool_call(call_id):
+            option_id = _select_permission_option(params, "allow_once", "allow-once")
+        else:
+            option_id = _select_permission_option(params, "reject_once", "reject-once")
+        return {"outcome": {"outcome": "selected", "optionId": option_id}}
+
+    def on_update(payload: dict[str, Any]) -> None:
+        update = payload.get("update")
+        if isinstance(update, dict):
+            reducer.observe_tool_call_hint(update)
+
+    mcp_servers = (
+        [
+            acp_http_mcp_server(
+                "echo",
+                host_mcp.url,
+                {"Authorization": f"Bearer {host_mcp.token}"},
+            )
+        ]
+        if host_mcp is not None
+        else []
+    )
+    base_cmd = command(binary)
+    base_cwd = Path(cwd).resolve() if cwd else None
+    config_fp = hashlib.sha256(
+        json.dumps(
+            {
+                "model": model,
+                "effort": reasoning_effort,
+                "autocompact": autocompact,
+                "system": system,
+                "has_tools": host_mcp is not None,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+
+    async def create_client() -> tuple[AcpClient, Callable[[], None]]:
+        temp_dir = tempfile.TemporaryDirectory(
+            prefix="echo-codebuddy-acp-",
+            ignore_cleanup_errors=True,
+        )
+        temp_root = Path(temp_dir.name)
+        system_path = temp_root / "system.txt"
+        system_path.write_text(system, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            system_path.chmod(0o600)
+        argv = [*base_cmd, "--acp", "--tools", "", "--permission-mode", "dontAsk"]
+        argv += [
+            "--setting-sources",
+            "local",
+            "--settings",
+            json.dumps({"disableAllHooks": True, "enabledPlugins": {}}),
+            "--system-prompt-file",
+            str(system_path),
+        ]
+        if reasoning_effort is not None:
+            argv += ["--effort", reasoning_effort]
+        if autocompact is not None:
+            argv += ["--autocompact", str(autocompact)]
+        if model != "auto":
+            argv += ["--model", model]
+        client = AcpClient(
+            argv,
+            cwd=temp_root,
+            env=child_environment(),
+            permission_handler=on_permission,
+            on_update=on_update,
+        )
+        try:
+            await client.start()
+            await client.initialize(client_name="echo-ai", client_version="1.0.0")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await client.aclose()
+            with contextlib.suppress(Exception):
+                temp_dir.cleanup()
+            raise
+        return client, temp_dir.cleanup
+
+    pool_key = AcpPoolKey(
+        loop_id=id(asyncio.get_running_loop()),
+        engine="codebuddy",
+        argv=tuple(base_cmd),
+        cwd=str(base_cwd or ""),
+        config_fingerprint=config_fp,
+        capabilities_fingerprint="",
+        thread_id=str(thread_id or ""),
+    )
+    client: AcpClient | None = None
+    cleanup: Callable[[], None] | None = None
+    reusable = False
+    session_id = ""
+    try:
+        client, cleanup, session_id, session_info, resumed_session = (
+            await _acquire_codebuddy_session(
+                pool=pool,
+                pool_key=pool_key,
+                create_client=create_client,
+                on_permission=on_permission,
+                on_update=on_update,
+                resume_session_id=resume_session_id,
+                mcp_servers=mcp_servers,
+            )
+        )
+        if model != "auto" and isinstance(session_info, dict):
+            models_info = session_info.get("models")
+            if isinstance(models_info, dict) and models_info.get("currentModelId") != model:
+                with contextlib.suppress(AcpError):
+                    await client.request(
+                        "session/set_model",
+                        {"sessionId": session_id, "modelId": model},
+                    )
+        prompt_text = fresh_text if (not resumed_session and fresh_text is not None) else text
+        prompt_blocks = _build_prompt_blocks(prompt_text, images)
+        async for frame in client.prompt_stream(
+            session_id,
+            prompt_blocks,
+            interrupted=interrupted,
+        ):
+            if frame["kind"] == "update":
+                for event in reducer.consume_update(frame["update"]):
+                    yield event
+            elif frame["kind"] == "result":
+                for event in reducer.finish(
+                    frame["result"],
+                    effective_controls=effective_controls,
+                ):
+                    yield event
+        reusable = True
+    except asyncio.CancelledError:
+        if (
+            pool is not None
+            and client is not None
+            and client.is_running()
+            and client.last_cancel_clean
+        ):
+            if session_id:
+                await client.close_session(session_id)
+                session_id = ""
+            reusable = True
+        else:
+            reusable = False
+        raise
+    except CodeBuddyError:
+        reusable = False
+        raise
+    except AcpError as exc:
+        reusable = False
+        raise CodeBuddyError(failure_message(str(exc))) from exc
+    finally:
+        if client is not None:
+            if session_id and (pool is None or not reusable):
+                await client.close_session(session_id)
+            client.clear_stale_updates()
+            if pool is not None:
+                await pool.release(
+                    pool_key,
+                    client,
+                    cleanup=cleanup,
+                    last_session_id=session_id or None,
+                    reusable=reusable,
+                )
+            else:
+                with contextlib.suppress(Exception):
+                    await client.aclose()
+                if cleanup is not None:
+                    with contextlib.suppress(Exception):
+                        cleanup()
+        elif cleanup is not None:
+            with contextlib.suppress(Exception):
+                cleanup()
+
+
 @leased("codebuddy")
 async def stream_prompt(
     *,
@@ -274,6 +568,12 @@ async def stream_prompt(
     tool_names: dict[str, str] | None = None,
     reasoning_effort: str | None = None,
     autocompact: int | None = None,
+    cwd: str | Path | None = None,
+    images: list[dict[str, Any]] | None = None,
+    pool: AcpSessionPool | None = None,
+    resume_session_id: str | None = None,
+    fresh_text: str | None = None,
+    thread_id: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     if reasoning_effort is not None and reasoning_effort not in {
         "minimal",
@@ -293,6 +593,10 @@ async def stream_prompt(
         raise CodeBuddyError(ready["reason"])
     if interrupted():
         raise asyncio.CancelledError()
+    if model != "auto":
+        catalog = await asyncio.to_thread(model_catalog)
+        if catalog and model not in catalog:
+            raise CodeBuddyError("CodeBuddy 当前接口无法调用所选模型，请选择 CLI 默认模型或检查模型配置。")
     from runtime.execution.codebuddy_model_capabilities import model_capabilities
 
     capability = await asyncio.to_thread(model_capabilities, [model])
@@ -303,6 +607,31 @@ async def stream_prompt(
         window = selected.get("context_window")
         if autocompact is not None and window and autocompact > window:
             autocompact = window if window >= 100000 else None
+    effective_controls = {
+        "reasoning_effort": reasoning_effort,
+        "auto_compact_token_limit": autocompact,
+        "context_window": selected.get("context_window") if selected else None,
+    }
+    if pool is not None:
+        async for event in _stream_prompt_acp(
+            text=text,
+            fresh_text=fresh_text,
+            system=system,
+            model=model,
+            cwd=cwd,
+            interrupted=interrupted,
+            host_mcp=host_mcp,
+            tool_names=tool_names,
+            reasoning_effort=reasoning_effort,
+            autocompact=autocompact,
+            images=images,
+            pool=pool,
+            resume_session_id=resume_session_id,
+            thread_id=thread_id,
+            effective_controls=effective_controls,
+        ):
+            yield event
+        return
     reducer = CodeBuddyEvents(tool_names=tool_names or {}, model=model)
     # Fresh cwd: no repository hooks/configs/plugins; Echo supplies instructions
     # and conversation history explicitly. The temporary MCP bearer never enters

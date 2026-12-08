@@ -18,8 +18,10 @@ from runtime.protocol import (
     WorkspaceFocus,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
-FRONTEND_REALTIME = ROOT / "frontend" / "src" / "core" / "realtime"
+from tests._repo_paths import RUNTIME_ROOT, repo_path
+
+ROOT = RUNTIME_ROOT
+FRONTEND_REALTIME = repo_path("frontend", "src", "core", "realtime")
 
 
 REQUEST_METHODS = {

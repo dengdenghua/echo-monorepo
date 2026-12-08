@@ -116,12 +116,14 @@ class ApplianceAccountSecurity:
         auth_config: Any,
         approval: HighRiskApprovalService,
         audit: ApplianceAudit,
+        session_jwt_secret: str | None = None,
         clock: Any = time.time,
         sleeper: Any = time.sleep,
     ) -> None:
         if not getattr(auth_config, "jwt_secret", None):
             raise ValueError("appliance account security requires a JWT secret")
         self._config = auth_config
+        self._session_jwt_secret = (session_jwt_secret or "").strip() or auth_config.jwt_secret
         self._approval = approval
         self._audit = audit
         self._clock = clock
@@ -214,7 +216,7 @@ class ApplianceAccountSecurity:
 
     def _verified_claims(self, token: str) -> dict[str, Any] | None:
         try:
-            return verify_jwt_hs256(token, secret=self._config.jwt_secret)
+            return verify_jwt_hs256(token, secret=self._session_jwt_secret)
         except JWTError:
             return None
 

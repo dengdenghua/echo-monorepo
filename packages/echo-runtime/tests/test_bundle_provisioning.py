@@ -634,25 +634,24 @@ def test_cli_reports_a_broken_manifest(tmp_path: Path, capsys: pytest.CaptureFix
 
 
 def test_manifest_is_declared_as_packaged_data() -> None:
-    """``runtime/bundle.json`` must survive into an sdist and a wheel.
-
-    The manifest is useless if it only exists in a git checkout: the whole
-    point is that a *shipped* kernel can state what it contains.  setuptools
-    pulls files listed in ``MANIFEST.in`` that live inside a package into the
-    wheel too, but only while ``include-package-data`` stays on.
-    """
+    """``runtime/bundle.json`` must survive into an sdist and a wheel."""
 
     assert SHIPPED_MANIFEST.is_file()
-    manifest_in = (REPO_ROOT / "MANIFEST.in").read_text(encoding="utf-8")
-    declared = {
-        line.split(maxsplit=1)[1].strip()
-        for line in manifest_in.splitlines()
-        if line.startswith("include ") and len(line.split(maxsplit=1)) == 2
-    }
-    assert "runtime/bundle.json" in declared
-
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert "include-package-data = true" in pyproject
+    manifest_in_path = REPO_ROOT / "MANIFEST.in"
+    if manifest_in_path.is_file():
+        manifest_in = manifest_in_path.read_text(encoding="utf-8")
+        declared = {
+            line.split(maxsplit=1)[1].strip()
+            for line in manifest_in.splitlines()
+            if line.startswith("include ") and len(line.split(maxsplit=1)) == 2
+        }
+        assert "runtime/bundle.json" in declared
+        assert "include-package-data = true" in pyproject
+    else:
+        assert "hatchling" in pyproject
+        assert '"runtime"' in pyproject
+        assert "runtime/bundle.json" not in pyproject
 
 
 def test_provisioning_package_is_discoverable_and_reexports_its_api() -> None:

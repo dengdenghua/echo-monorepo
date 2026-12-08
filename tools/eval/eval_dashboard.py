@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from benchmarks.eval_harness import Verdict
+from runtime.execution.host_model_bridge import HostModelBridge, UpstreamModelSpec
+from runtime.sensing.model_router.prefix_stability import PrefixStabilityTracker
 from tools.eval.eval_trends import (
     append_history_entry,
     load_history,
@@ -87,6 +89,7 @@ def percentile(values: Sequence[float], pct: float) -> float:
 _PROVIDER_ENV_PRESETS: tuple[tuple[str, str, str], ...] = (
     ("ECHO_EVAL_API_KEY", "https://api.echo-age.com", "qwen3.5-flash"),
     ("OPENAI_API_KEY", "https://api.openai.com/v1", "gpt-4o-mini"),
+    ("ANTHROPIC_API_KEY", "https://api.anthropic.com", "claude-sonnet-4-6"),
     ("DEEPSEEK_API_KEY", "https://api.deepseek.com", "deepseek-chat"),
     ("DASHSCOPE_API_KEY", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.5-flash"),
     ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "qwen/qwen-2.5-72b-instruct"),
@@ -101,13 +104,63 @@ def _ollama_reachable(host: str = "127.0.0.1", port: int = 11434) -> bool:
         return False
 
 
+def _discover_custom_model_entry(preferred_model: str | None = None) -> dict[str, str] | None:
+    """Discover a configured BYOK entry from Echo's ``custom_models.json`` stores."""
+    catalog: dict[str, Any] = {}
+    try:
+        from runtime.platform.models.custom_model_flags import read_custom_models
+
+        loaded = read_custom_models()
+        if isinstance(loaded, dict):
+            catalog.update(loaded)
+    except Exception:  # noqa: BLE001 — optional runtime helper fallback
+        pass
+
+    if not catalog:
+        extra_paths = [
+            Path(os.environ.get("ECHO_DATA_DIR") or "") / "custom_models.json",
+            Path(os.environ.get("APPDATA") or "") / "echo-frontend" / "data" / "custom_models.json",
+            Path(os.environ.get("LOCALAPPDATA") or "") / "EchoAI" / "custom_models.json",
+            Path.home() / ".echo" / "custom_models.json",
+        ]
+        for path in extra_paths:
+            if not str(path) or not path.is_file():
+                continue
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict) and parsed:
+                    catalog.update(parsed)
+                    break
+            except (OSError, ValueError):
+                continue
+
+    candidates: list[dict[str, str]] = []
+    for entry_id, raw in catalog.items():
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("api_key") or "").strip()
+        provider = str(raw.get("provider") or ("anthropic" if key.startswith("sk-ant-") else "openai")).strip().lower()
+        base = str(raw.get("base_url") or ("https://api.anthropic.com" if provider == "anthropic" else "")).strip()
+        model_id = str(raw.get("model") or raw.get("model_id") or entry_id).strip()
+        if key and base and model_id:
+            candidates.append({"provider": provider, "base_url": base.rstrip("/"), "model": model_id, "api_key": key})
+
+    if not candidates:
+        return None
+    if preferred_model:
+        for item in candidates:
+            if item["model"] == preferred_model:
+                return item
+    return candidates[0]
+
+
 def resolve_live_model_config(
     *,
     base_url: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
 ) -> dict[str, Any]:
-    """Resolve OpenAI-compatible endpoint defaults & readiness from CLI, env, or config."""
+    """Resolve OpenAI/Anthropic endpoint defaults & readiness from CLI, env, or custom_models.json."""
     cfg_base = ""
     cfg_model = ""
     cfg_path = REPO_ROOT / "config.local.yaml"
@@ -123,11 +176,16 @@ def resolve_live_model_config(
         except Exception:  # noqa: BLE001 — optional config parse fallback
             pass
 
+    source = "unconfigured"
     detected_provider = "oct"
     detected_key = api_key or ""
     preset_url = ""
     preset_model = ""
-    if not detected_key:
+    if detected_key:
+        source = "cli"
+        if detected_key.startswith("sk-ant-"):
+            detected_provider = "anthropic"
+    else:
         for env_key, p_url, p_model in _PROVIDER_ENV_PRESETS:
             val = os.environ.get(env_key, "").strip()
             if val:
@@ -135,13 +193,24 @@ def resolve_live_model_config(
                 detected_provider = env_key.replace("_API_KEY", "").lower()
                 preset_url = p_url
                 preset_model = p_model
+                source = f"env:{env_key}"
                 break
+
+    if not detected_key:
+        custom = _discover_custom_model_entry(model)
+        if custom is not None:
+            detected_key = custom["api_key"]
+            detected_provider = custom["provider"]
+            preset_url = custom["base_url"]
+            preset_model = custom["model"]
+            source = "custom_models.json"
 
     if not detected_key and not base_url and _ollama_reachable():
         detected_provider = "ollama"
         preset_url = "http://127.0.0.1:11434/v1"
         preset_model = os.environ.get("ECHO_EVAL_MODEL") or "qwen2.5-coder:7b"
         detected_key = "ollama"
+        source = "ollama"
 
     resolved_url = (
         base_url
@@ -162,13 +231,14 @@ def resolve_live_model_config(
     hint = (
         ""
         if ready
-        else "Set ECHO_EVAL_API_KEY / OPENAI_API_KEY / DEEPSEEK_API_KEY / DASHSCOPE_API_KEY or run Ollama on :11434."
+        else "Set ECHO_EVAL_API_KEY / OPENAI_API_KEY / DEEPSEEK_API_KEY / ANTHROPIC_API_KEY or save a key in custom_models.json."
     )
     return {
         "provider": detected_provider,
         "base_url": resolved_url,
         "model": resolved_model,
         "api_key": detected_key,
+        "source": source,
         "ready": ready,
         "hint": hint,
     }
@@ -286,20 +356,19 @@ def _run_live_trial(
     api_key: str,
     max_turns: int,
     timeout_s: float,
+    prefix_tracker: PrefixStabilityTracker | None = None,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix=f"echo-live-{task.id}-") as td:
         root = Path(td)
         tb = TaskToolbox(root)
         state = task.setup_fn(root, tb)
+        sys_prompt = (
+            "You are executing an isolated benchmark task. Use the provided tools to inspect "
+            "the workspace/browser/MCP inputs, make the required changes, verify results, "
+            "and then state the concise outcome."
+        )
         messages: list[dict[str, Any]] = [
-            {
-                "role": "system",
-                "content": (
-                    "You are executing an isolated benchmark task. Use the provided tools to inspect "
-                    "the workspace/browser/MCP inputs, make the required changes, verify results, "
-                    "and then state the concise outcome."
-                ),
-            },
+            {"role": "system", "content": sys_prompt},
             {"role": "user", "content": task.prompt},
         ]
         tools = tb.openai_tool_schemas()
@@ -311,6 +380,8 @@ def _run_live_trial(
 
         try:
             for _turn in range(max_turns):
+                if prefix_tracker is not None:
+                    prefix_tracker.observe(system_prompt=sys_prompt, tools=tools)
                 res = _stream_chat_completion(
                     base_url=base_url,
                     model=model,
@@ -414,6 +485,8 @@ def run_multi_step_suite(
     api_key: str | None = None,
     max_turns: int = 8,
     timeout_s: float = 60.0,
+    via_bridge: bool = False,
+    engine_label: str = "echo",
     extra_invariants: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run multi-step tasks (deterministic or live streaming) and build metrics."""
@@ -426,53 +499,78 @@ def run_multi_step_suite(
     all_ttft: list[float] = []
     all_latency: list[float] = []
     by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    prefix_tracker = PrefixStabilityTracker()
+    degraded_params: list[str] = []
 
-    for task in tasks:
-        trials: list[dict[str, Any]] = []
-        for _ in range(k_val):
-            trial = (
-                _run_live_trial(
-                    task,
-                    base_url=cfg["base_url"],
-                    model=cfg["model"],
-                    api_key=cfg["api_key"],
-                    max_turns=max_turns,
-                    timeout_s=timeout_s,
-                )
-                if live
-                else _run_deterministic_trial(task)
+    use_bridge = live and (via_bridge or cfg.get("provider") == "anthropic")
+    bridge_cm = (
+        HostModelBridge(
+            UpstreamModelSpec(
+                provider=str(cfg.get("provider") or "openai"),
+                base_url=str(cfg["base_url"]),
+                model=str(cfg["model"]),
+                api_key=str(cfg["api_key"]),
+                timeout_s=timeout_s,
             )
-            trials.append(trial)
-            trial_records.append(trial)
-            all_ttft.append(trial["ttft_ms"])
-            all_latency.append(trial["latency_ms"])
+        )
+        if use_bridge
+        else None
+    )
 
-        passes = sum(1 for t in trials if t["passed"])
-        pass_at_1 = 1.0 if trials[0]["passed"] else 0.0
-        pass_at_k = 1.0 if passes >= 1 else 0.0
-        pass_pow_k = 1.0 if passes == k_val else 0.0
-        row = {
-            "id": task.id,
-            "category": task.category,
-            "title": task.title,
-            "difficulty": task.difficulty,
-            "k": k_val,
-            "passes": passes,
-            "pass_at_1": pass_at_1,
-            "pass_at_k": pass_at_k,
-            "pass_pow_k": pass_pow_k,
-            "avg_ttft_ms": round(sum(t["ttft_ms"] for t in trials) / k_val, 3),
-            "avg_latency_ms": round(sum(t["latency_ms"] for t in trials) / k_val, 3),
-            "input_tokens": sum(t["input_tokens"] for t in trials),
-            "output_tokens": sum(t["output_tokens"] for t in trials),
-            "cached_tokens": sum(t["cached_tokens"] for t in trials),
-            "cost_usd": round(sum(t["cost_usd"] for t in trials), 6),
-            "avg_tool_calls": round(sum(t["tool_calls"] for t in trials) / k_val, 2),
-            "last_reason": trials[-1]["reason"],
-            "passed": passes == k_val,
-        }
-        task_rows.append(row)
-        by_cat[task.category].append(row)
+    with bridge_cm if bridge_cm is not None else tempfile.TemporaryDirectory() as _ctx:  # noqa: SIM117
+        run_url = bridge_cm.base_url if bridge_cm is not None else cfg["base_url"]
+        run_key = bridge_cm.token if bridge_cm is not None else cfg["api_key"]
+
+        for task in tasks:
+            trials: list[dict[str, Any]] = []
+            for _ in range(k_val):
+                trial = (
+                    _run_live_trial(
+                        task,
+                        base_url=run_url,
+                        model=cfg["model"],
+                        api_key=run_key,
+                        max_turns=max_turns,
+                        timeout_s=timeout_s,
+                        prefix_tracker=prefix_tracker,
+                    )
+                    if live
+                    else _run_deterministic_trial(task)
+                )
+                trials.append(trial)
+                trial_records.append(trial)
+                all_ttft.append(trial["ttft_ms"])
+                all_latency.append(trial["latency_ms"])
+
+            passes = sum(1 for t in trials if t["passed"])
+            pass_at_1 = 1.0 if trials[0]["passed"] else 0.0
+            pass_at_k = 1.0 if passes >= 1 else 0.0
+            pass_pow_k = 1.0 if passes == k_val else 0.0
+            row = {
+                "id": task.id,
+                "category": task.category,
+                "title": task.title,
+                "difficulty": task.difficulty,
+                "k": k_val,
+                "passes": passes,
+                "pass_at_1": pass_at_1,
+                "pass_at_k": pass_at_k,
+                "pass_pow_k": pass_pow_k,
+                "avg_ttft_ms": round(sum(t["ttft_ms"] for t in trials) / k_val, 3),
+                "avg_latency_ms": round(sum(t["latency_ms"] for t in trials) / k_val, 3),
+                "input_tokens": sum(t["input_tokens"] for t in trials),
+                "output_tokens": sum(t["output_tokens"] for t in trials),
+                "cached_tokens": sum(t["cached_tokens"] for t in trials),
+                "cost_usd": round(sum(t["cost_usd"] for t in trials), 6),
+                "avg_tool_calls": round(sum(t["tool_calls"] for t in trials) / k_val, 2),
+                "last_reason": trials[-1]["reason"],
+                "passed": passes == k_val,
+            }
+            task_rows.append(row)
+            by_cat[task.category].append(row)
+
+        if bridge_cm is not None:
+            degraded_params = list(bridge_cm.capabilities.degraded_params)
 
     total_tasks = len(task_rows) or 1
     total_cost = round(sum(r["cost_usd"] for r in task_rows), 6)
@@ -489,6 +587,7 @@ def run_multi_step_suite(
         for cat, rows in sorted(by_cat.items())
     }
 
+    prefix_summary = prefix_tracker.summary()
     summary = {
         "total_tasks": len(task_rows),
         "k": k_val,
@@ -504,13 +603,17 @@ def run_multi_step_suite(
         "total_cached_tokens": sum(r["cached_tokens"] for r in task_rows),
         "total_cost_usd": total_cost,
         "avg_cost_per_task_usd": round(total_cost / total_tasks, 6),
+        "prefix_cache_hit_rate": prefix_summary["hit_rate"],
+        "degraded_params": degraded_params,
     }
     return {
         "schema": "echo.e2e_eval_dashboard.v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "engine": engine_label,
+        "via_bridge": use_bridge,
         "mode": "live" if live else "deterministic",
         "model": active_model,
-        "endpoint": cfg["base_url"] if live else "in-process",
+        "endpoint": "host-model-bridge" if use_bridge else (cfg["base_url"] if live else "in-process"),
         "sandbox_posture": _sandbox_posture_snapshot(),
         "summary": summary,
         "categories": categories_summary,
@@ -520,6 +623,61 @@ def run_multi_step_suite(
         "all_passed": all(r["pass_pow_k"] == 1.0 for r in task_rows)
         and all(inv.get("pass_pow_k", 1.0) == 1.0 for inv in (extra_invariants or ())),
     }
+
+
+def run_multi_engine_comparison(
+    tasks: Sequence[MultiStepTask],
+    *,
+    engines: Sequence[str],
+    k: int = 1,
+    live: bool = False,
+    base_url: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    max_turns: int = 8,
+    timeout_s: float = 60.0,
+    extra_invariants: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Evaluate multiple engine routes over the same task set and build a leaderboard."""
+    reports: list[dict[str, Any]] = []
+    leaderboard: list[dict[str, Any]] = []
+    for idx, eng in enumerate(engines):
+        clean = eng.strip()
+        if not clean:
+            continue
+        use_bridge = "bridge" in clean or clean in {"codex", "opencode", "dsh", "acp"}
+        rep = run_multi_step_suite(
+            tasks,
+            k=k,
+            live=live,
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            max_turns=max_turns,
+            timeout_s=timeout_s,
+            via_bridge=use_bridge,
+            engine_label=clean,
+            extra_invariants=(extra_invariants if idx == 0 else None),
+        )
+        s = rep["summary"]
+        reports.append(rep)
+        leaderboard.append(
+            {
+                "engine": clean,
+                "via_bridge": rep["via_bridge"],
+                "pass_at_1": s["pass_at_1"],
+                "pass_pow_k": s["pass_pow_k"],
+                "ttft_p50_ms": s["ttft_p50_ms"],
+                "ttft_p95_ms": s["ttft_p95_ms"],
+                "total_cost_usd": s["total_cost_usd"],
+                "prefix_cache_hit_rate": s["prefix_cache_hit_rate"],
+            }
+        )
+    leaderboard.sort(key=lambda r: (-r["pass_at_1"], r["ttft_p50_ms"], r["total_cost_usd"]))
+    primary = dict(reports[0])
+    primary["engine_leaderboard"] = leaderboard
+    primary["all_passed"] = all(r["all_passed"] for r in reports)
+    return primary
 
 
 def compare_with_baseline(
@@ -612,6 +770,22 @@ def render_markdown_dashboard(
             f"| `{cat}` | {cs['count']} | {cs['pass_at_1']:.2%} | {cs['pass_pow_k']:.2%} | "
             f"{cs['ttft_p50_ms']:.2f} | {cs['avg_latency_ms']:.2f} | ${cs['cost_usd']:.6f} |"
         )
+
+    if report.get("engine_leaderboard"):
+        lines.extend(
+            [
+                "",
+                "## Multi-Engine Leaderboard",
+                "",
+                "| Engine | Host Bridge | Pass@1 | Pass^k | TTFT p50 / p95 | Cost (USD) |",
+                "| --- | --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in report["engine_leaderboard"]:
+            lines.append(
+                f"| `{row['engine']}` | `{row['via_bridge']}` | {row['pass_at_1']:.2%} | {row['pass_pow_k']:.2%} | "
+                f"{row['ttft_p50_ms']:.2f} / {row['ttft_p95_ms']:.2f} ms | ${row['total_cost_usd']:.6f} |"
+            )
 
     if report.get("invariants"):
         inv_pass = sum(1 for r in report["invariants"] if r.get("pass_pow_k") == 1.0)

@@ -20,14 +20,9 @@ from runtime.sensing.gateway.project_intent_hint import (
     detect_project_intent,
 )
 
-_TS_SOURCE = (
-    Path(__file__).resolve().parents[1]
-    / "frontend"
-    / "src"
-    / "core"
-    / "threads"
-    / "project-intent.ts"
-)
+from tests._repo_paths import repo_path
+
+_TS_SOURCE = repo_path("frontend", "src", "core", "threads", "project-intent.ts")
 
 
 @pytest.mark.parametrize(

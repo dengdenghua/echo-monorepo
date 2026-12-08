@@ -25,6 +25,8 @@ _SPEC = CliEngineDriverSpec(
     heartbeat_role="codebuddy-server",
     error_kind="codebuddy_engine_error",
     error_cls=CodeBuddyError,
+    supports_images=True,
+    uses_acp_pool=True,
 )
 
 

@@ -146,6 +146,30 @@ def _assemble_memory_sections(state: _AssemblyState) -> None:
     if _team_block:
         state.system_parts.append(_team_block)
 
+    _state_agent_id = (
+        str(getattr(state.agent, "agent_id", "") or "").strip()
+        if state.agent is not None
+        else ""
+    )
+    _state_caps = getattr(state.agent, "capabilities", None) if state.agent is not None else None
+    if _state_agent_id == "echo" or (
+        isinstance(_state_caps, dict) and bool(_state_caps.get("manage_agents"))
+    ):
+        try:
+            from runtime.execution.agents.org_management import (
+                build_echo_org_roster_prompt,
+                get_org_agent_registry,
+            )
+
+            _org_roster = build_echo_org_roster_prompt(
+                registry=getattr(state.stack, "agent_registry", None)
+                or get_org_agent_registry(),
+            )
+            if _org_roster:
+                state.volatile_parts.append(_org_roster)
+        except Exception:  # noqa: BLE001 — roster injection must never break a turn
+            _logger.debug("org agent roster injection failed", exc_info=True)
+
     cowork_manifest = state.user_context.get("cowork_context_manifest")
     if isinstance(cowork_manifest, str) and cowork_manifest.strip():
         # Volatile and per-recipient: unlike the stable roster contract this

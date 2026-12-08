@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
+from tests._repo_paths import MONOREPO_ROOT
+
+ROOT = MONOREPO_ROOT
 
 
 def _ignored_tracked_files(paths: list[str]) -> list[str]:

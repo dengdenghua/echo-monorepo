@@ -355,6 +355,9 @@ class PluginHub(_PluginHubLifecycleMixin, _PluginHubSurfaceMixin):
             if built is None:
                 return None
             manifest, ctx, block_manifest = built
+            effect_scope = PluginEffectScope(name)
+            ctx.effect_scope = effect_scope
+            self._effect_scopes[name] = effect_scope
 
             # 5. Call on_load (which triggers register_skills/channels/routes).
             # Snapshot routes first because a plugin may call include_router

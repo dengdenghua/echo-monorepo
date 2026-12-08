@@ -191,6 +191,12 @@ class _PluginHubSurfaceMixin:
             instance.on_unload(ctx)
         with suppress(Exception):
             ctx.cleanup_registrations()
+        effect_scope = self._effect_scopes.pop(name, None) or getattr(
+            ctx, "effect_scope", None
+        )
+        if effect_scope is not None:
+            with suppress(Exception):
+                effect_scope.dispose_all()
         self._remove_route_objects(self._routes_added_since(route_snapshot))
         self._routers.pop(name, None)
         self._plugin_routes.pop(name, None)

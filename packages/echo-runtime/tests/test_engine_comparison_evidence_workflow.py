@@ -8,8 +8,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import MONOREPO_ROOT
+
+REPO_ROOT = MONOREPO_ROOT
 WORKFLOW = REPO_ROOT / ".github/workflows/engine-comparison-evidence.yml"
+pytestmark = pytest.mark.skipif(
+    not WORKFLOW.is_file(),
+    reason="standalone engine-comparison-evidence.yml not present in echo-monorepo layout",
+)
 
 
 def _job() -> dict:

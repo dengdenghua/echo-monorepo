@@ -6,8 +6,10 @@ import json
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-FRONTEND = ROOT / "frontend"
+from tests._repo_paths import FRONTEND_ROOT, MONOREPO_ROOT
+
+ROOT = MONOREPO_ROOT
+FRONTEND = FRONTEND_ROOT
 
 
 def test_frontend_declares_pnpm_package_manager() -> None:
@@ -38,7 +40,10 @@ def test_frontend_docs_use_pnpm_commands() -> None:
     compiled = [(re.compile(pattern), label) for pattern, label in forbidden.items()]
     failures: list[str] = []
     for rel in docs:
-        text = (ROOT / rel).read_text(encoding="utf-8")
+        doc_path = ROOT / rel
+        if not doc_path.is_file():
+            continue
+        text = doc_path.read_text(encoding="utf-8")
         hits = [label for pattern, label in compiled if pattern.search(text)]
         if hits:
             failures.append(f"{rel}: {', '.join(hits)}")

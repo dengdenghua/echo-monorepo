@@ -70,6 +70,7 @@ class _ConfigCtx:
     codex_accounts: Any
     codex_preferences: Any
     codex_updates: Any
+    codebuddy_accounts: Any = None
 
 
 def _build_endpoints(ctx: _ConfigCtx) -> None:

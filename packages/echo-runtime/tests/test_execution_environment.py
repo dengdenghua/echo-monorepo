@@ -54,3 +54,35 @@ def test_existing_workspace_outside_permission_scope_is_rejected(tmp_path):
     allowed.mkdir()
     with pytest.raises(EnvironmentNotReady):
         ExecutionEnvironment(outside).check(scope(allowed))
+
+
+def test_environment_normalizes_windows_extended_paths(tmp_path, monkeypatch):
+    import os as stdlib_os
+
+    import runtime.execution.environment as env_mod
+
+    (tmp_path / "project.toml").write_text("project")
+    is_windows = stdlib_os.name == "nt"
+    resolved_root = tmp_path.resolve(strict=True)
+    extended_root = Path(f"\\\\?\\{resolved_root}")
+    extended_file = Path(f"\\\\?\\{resolved_root / 'project.toml'}")
+
+    monkeypatch.setattr(env_mod.os, "name", "nt")
+    original_resolve = Path.resolve
+
+    def fake_resolve(self: Path, strict: bool = False) -> Path:
+        if self in {tmp_path, extended_root}:
+            return extended_root
+        if self in {extended_root / "project.toml", resolved_root / "project.toml"}:
+            return extended_file
+        return original_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+    if not is_windows:
+        monkeypatch.setattr(Path, "is_dir", lambda self: self == resolved_root)
+        monkeypatch.setattr(Path, "is_file", lambda self: self == resolved_root / "project.toml")
+
+    result = ExecutionEnvironment(tmp_path, required_files=("project.toml",)).check(scope(tmp_path))
+    assert result["ready"] is True
+    assert result["workspace"] == str(resolved_root)
+    assert not str(result["workspace"]).startswith("\\\\?\\")

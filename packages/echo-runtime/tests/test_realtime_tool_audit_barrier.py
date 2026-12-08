@@ -312,10 +312,10 @@ async def test_critical_structural_enqueue_timeout_fails_turn_and_exits(
     advanced_past_critical = threading.Event()
 
     def _blocked_queue_stream(*_args: Any, **_kwargs: Any):
-        # The consumer removes sequence 1 before blocking; 2..65 then fill
-        # every queue slot, so the critical receipt below hits the bounded
-        # enqueue timeout deterministically.
-        for sequence in range(1, 66):
+        # The consumer removes sequence 1 before blocking; 2..257 then fill
+        # every queue slot (maxsize=256), so the critical receipt below hits
+        # the bounded enqueue timeout deterministically.
+        for sequence in range(1, 258):
             yield {"type": "text_delta", "delta": str(sequence), "sequence": sequence}
         critical_attempted.set()
         yield {

@@ -182,9 +182,9 @@ def create_mirror_router(coordinator_provider: Callable[[], Any]) -> APIRouter:
                     break
                 socket = getattr(cur_coord.ws_server, "_connections", {}).get(device_id)
 
-                async def execute_stream():
+                async def execute_stream(coord=cur_coord):
                     return await asyncio.wait_for(
-                        cur_coord.ws_server.send_tool_execute(
+                        coord.ws_server.send_tool_execute(
                             device_id,
                             ToolCall(
                                 call_id=f"mirror-stream-{uuid.uuid4().hex}",

@@ -63,3 +63,14 @@ config.local.*.yaml
 
 # Runtime lock artifacts
 ..scores.jsonl.transaction.lock
+.runtime-logs/
+.echo/*.bak
+.echo/*.lock
+.echo/archive/
+agents/*/workspace/
+benchmarks/results/
+frontend/release/
+frontend/coverage/
+frontend/playwright-report/
+frontend/dist-regression/
+!config.example.yaml

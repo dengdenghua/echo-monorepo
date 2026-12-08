@@ -273,3 +273,67 @@ async def test_resident_tool_crosses_durable_boundary_after_owner_send_timeout(
     # can claim the same thread immediately instead of hanging behind I/O.
     replacement = acquire_thread_turn_claim(runtime._logs_root, "thread-slow")
     replacement.release()
+
+
+@pytest.mark.asyncio
+async def test_serve_exits_and_closes_socket_on_outbound_send_timeout(tmp_path: Path) -> None:
+    """When outbound send times out while receive_text waits, _serve must close and return."""
+    import json
+
+    class _SlowServerWebSocket:
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {"origin": "http://localhost"}
+            self.query_params: dict[str, str] = {}
+            self.cookies: dict[str, str] = {}
+            self.client = SimpleNamespace(host="127.0.0.1", port=12345)
+            self.url = SimpleNamespace(path="/api/realtime", scheme="ws")
+            self.accepted = False
+            self.closed_args: tuple[int, str | None] | None = None
+            self.send_started = asyncio.Event()
+            self.release_send = asyncio.Event()
+            self._inbound_delivered = False
+
+        async def accept(self, subprotocol: str | None = None) -> None:
+            del subprotocol
+            self.accepted = True
+
+        async def receive_text(self) -> str:
+            if not self._inbound_delivered:
+                self._inbound_delivered = True
+                return json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "thread/resume",
+                        "params": {"threadId": "th-blackhole"},
+                    }
+                )
+            await asyncio.Future()
+            return ""
+
+        async def send_text(self, _text: str) -> None:
+            self.send_started.set()
+            await self.release_send.wait()
+
+        async def close(self, code: int = 1000, reason: str | None = None) -> None:
+            self.closed_args = (code, reason)
+
+    class _StubRuntime:
+        def __init__(self, logs_root: Path) -> None:
+            self._logs_root = logs_root
+
+        async def handle_request(self, method: str, params: dict[str, Any], _conn: Any) -> Any:
+            assert method == "thread/resume"
+            return {"thread": {"id": params["threadId"]}, "nextEventSequence": 0}
+
+    gateway = RealtimeGateway(
+        runtime=_StubRuntime(tmp_path / "threads"),  # type: ignore[arg-type]
+        outbound_send_timeout_seconds=0.05,
+    )
+    ws = _SlowServerWebSocket()
+    await asyncio.wait_for(gateway._serve(ws), timeout=0.5)  # type: ignore[arg-type]  # noqa: SLF001
+
+    assert ws.accepted is True
+    assert ws.send_started.is_set()
+    assert ws.closed_args is not None
+    assert ws.closed_args[0] == 1011

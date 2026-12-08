@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 GapArea = Literal["codex_parity", "echo_advantage"]
 
@@ -499,7 +500,9 @@ def _score_capability(base: Path, capability: GapCapability) -> dict[str, Any]:
 
 
 def _path_status(base: Path, paths: tuple[str, ...]) -> dict[str, Any]:
-    rows = [{"path": path, "exists": (base / path).exists()} for path in paths]
+    rows = [
+        {"path": path, "exists": resolve_repo_path(base, path).exists()} for path in paths
+    ]
     present = sum(1 for row in rows if row["exists"])
     return {
         "present": present,
@@ -515,7 +518,7 @@ def _behavior_status(
 ) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for check in checks:
-        path = base / check.path
+        path = resolve_repo_path(base, check.path)
         exists = path.exists()
         text = ""
         if exists:

@@ -72,7 +72,11 @@ def capture(root: Path, engine: str):
     staged = root / ".staging" / (engine + "-baseline-" + uuid.uuid4().hex)
     try:
         shutil.copytree(source, staged)
+        from .installer import _ensure_windows_medium_integrity
         from .releases import verify, verify_node_entrypoint
+
+        _ensure_windows_medium_integrity(staged)
+        _ensure_windows_medium_integrity(staged / entry)
 
         if engine in _MANAGED_ACP_SPECS:
             node = shutil.which("node")

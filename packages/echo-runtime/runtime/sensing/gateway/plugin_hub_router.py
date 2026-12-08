@@ -10,6 +10,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from runtime.platform.plugins.plugin_hub import PluginHub
+from runtime.platform.plugins.presets import (
+    apply_feature_pack,
+    apply_preset,
+    list_presets_payload,
+)
 
 
 def _lifecycle_error(exc: Exception) -> HTTPException:
@@ -106,6 +111,35 @@ def create_plugin_hub_router(
     def discover_plugins():
         """Scan plugin directories and return unloaded plugin candidates."""
         return hub.discover()
+
+    @router.get("/presets")
+    def list_presets(include_pro_engineering: bool = Query(default=False)):
+        """Return official host presets and optional feature packs."""
+        return list_presets_payload(hub, include_pro_engineering=include_pro_engineering)
+
+    @router.post("/presets/{preset_id}/apply", dependencies=[Depends(_operator_dep)])
+    def apply_host_preset(preset_id: str):
+        """Install/enable recommended runtime plugins for one host preset."""
+        try:
+            return apply_preset(hub, preset_id)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/packs/{pack_id}/install", dependencies=[Depends(_operator_dep)])
+    def install_pack(pack_id: str):
+        """Install/enable all runtime plugins belonging to one feature pack."""
+        try:
+            return apply_feature_pack(hub, pack_id, action="install")
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/packs/{pack_id}/uninstall", dependencies=[Depends(_operator_dep)])
+    def uninstall_pack(pack_id: str):
+        """Uninstall/disable optional runtime plugins belonging to one feature pack."""
+        try:
+            return apply_feature_pack(hub, pack_id, action="uninstall")
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
 
     @router.get("/contributions")
     def list_contributions(kind: str | None = None, owner: str | None = None):

@@ -19,7 +19,9 @@ from runtime.platform.config.schema import MCPServerConfigEntry
 from runtime.platform.plugins.codex_discovery import discover_codex_plugins
 from tools.install_personal_cad_plugins import PLUGINS, echo_entry, merge_config
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import EXTENSIONS_ROOT
+
+ROOT = EXTENSIONS_ROOT.parent
 
 
 def test_registration_never_executes_cad_tools():

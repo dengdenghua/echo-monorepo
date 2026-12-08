@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from runtime.platform.io import atomic_write_json
 from runtime.platform.io.atomic import read_json_with_backup
@@ -311,89 +311,6 @@ class ContinuityBus:
             self._save()
             return item
 
-    def publish_airdrop(
-        self,
-        *,
-        source_device: str,
-        title: str,
-        payload_kind: str = "text",
-        text: str = "",
-        file_name: str = "",
-        blob_url: str = "",
-        size_bytes: int = 0,
-        target_devices: list[str] | None = None,
-        run_id: str = "",
-    ) -> ContinuityItem:
-        now = time.time()
-        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
-        item_id = f"airdrop:{uuid4().hex[:12]}"
-        summary_text = file_name.strip() or text.strip()[:240]
-        with self._lock:
-            item = ContinuityItem(
-                item_id=item_id,
-                kind="airdrop",
-                run_id=resolved_run_id,
-                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
-                phase="airdrop_received",
-                summary=summary_text,
-                status="received",
-                source_device=source_device.strip() or "desktop",
-                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
-                risk_level="low",
-                route="/superhub",
-                created_at=now,
-                updated_at=now,
-                metadata={
-                    "payload_kind": payload_kind.strip() or "text",
-                    "text": text,
-                    "file_name": file_name.strip(),
-                    "blob_url": blob_url.strip(),
-                    "size_bytes": max(0, int(size_bytes)),
-                },
-            )
-            self._items[item_id] = item
-            self._record_event(item)
-            self._save()
-            return item
-
-    def publish_clipboard_sync(
-        self,
-        *,
-        source_device: str,
-        text: str,
-        kind: str = "text",
-        target_devices: list[str] | None = None,
-    ) -> ContinuityItem:
-        now = time.time()
-        item_id = "clipboard:latest"
-        cleaned = str(text or "")
-        with self._lock:
-            existing = self._items.get(item_id)
-            item = ContinuityItem(
-                item_id=item_id,
-                kind="clipboard_sync",
-                run_id=f"clip-{int(now * 1000)}",
-                title="通用剪贴板同步",
-                phase="synced",
-                summary=cleaned[:240],
-                status="synced",
-                source_device=source_device.strip() or "desktop",
-                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
-                risk_level="low",
-                route="/superhub",
-                created_at=existing.created_at if existing else now,
-                updated_at=now,
-                metadata={
-                    "clipboard_kind": kind.strip() or "text",
-                    "text": cleaned,
-                    "length": len(cleaned),
-                },
-            )
-            self._items[item_id] = item
-            self._record_event(item)
-            self._save()
-            return item
-
     def request_approval(
         self,
         *,
@@ -427,89 +344,6 @@ class ContinuityBus:
                 created_at=now,
                 updated_at=now,
                 metadata=dict(metadata or {}),
-            )
-            self._items[item_id] = item
-            self._record_event(item)
-            self._save()
-            return item
-
-    def publish_airdrop(
-        self,
-        *,
-        source_device: str,
-        title: str,
-        payload_kind: str = "text",
-        text: str = "",
-        file_name: str = "",
-        blob_url: str = "",
-        size_bytes: int = 0,
-        target_devices: list[str] | None = None,
-        run_id: str = "",
-    ) -> ContinuityItem:
-        now = time.time()
-        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
-        item_id = f"airdrop:{uuid4().hex[:12]}"
-        summary_text = file_name.strip() or text.strip()[:240]
-        with self._lock:
-            item = ContinuityItem(
-                item_id=item_id,
-                kind="airdrop",
-                run_id=resolved_run_id,
-                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
-                phase="airdrop_received",
-                summary=summary_text,
-                status="received",
-                source_device=source_device.strip() or "desktop",
-                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
-                risk_level="low",
-                route="/superhub",
-                created_at=now,
-                updated_at=now,
-                metadata={
-                    "payload_kind": payload_kind.strip() or "text",
-                    "text": text,
-                    "file_name": file_name.strip(),
-                    "blob_url": blob_url.strip(),
-                    "size_bytes": max(0, int(size_bytes)),
-                },
-            )
-            self._items[item_id] = item
-            self._record_event(item)
-            self._save()
-            return item
-
-    def publish_clipboard_sync(
-        self,
-        *,
-        source_device: str,
-        text: str,
-        kind: str = "text",
-        target_devices: list[str] | None = None,
-    ) -> ContinuityItem:
-        now = time.time()
-        item_id = "clipboard:latest"
-        cleaned = str(text or "")
-        with self._lock:
-            existing = self._items.get(item_id)
-            item = ContinuityItem(
-                item_id=item_id,
-                kind="clipboard_sync",
-                run_id=f"clip-{int(now * 1000)}",
-                title="通用剪贴板同步",
-                phase="synced",
-                summary=cleaned[:240],
-                status="synced",
-                source_device=source_device.strip() or "desktop",
-                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
-                risk_level="low",
-                route="/superhub",
-                created_at=existing.created_at if existing else now,
-                updated_at=now,
-                metadata={
-                    "clipboard_kind": kind.strip() or "text",
-                    "text": cleaned,
-                    "length": len(cleaned),
-                },
             )
             self._items[item_id] = item
             self._record_event(item)
@@ -593,89 +427,6 @@ class ContinuityBus:
                 created_at=now,
                 updated_at=now,
                 metadata=dict(metadata or {}),
-            )
-            self._items[item_id] = item
-            self._record_event(item)
-            self._save()
-            return item
-
-    def publish_airdrop(
-        self,
-        *,
-        source_device: str,
-        title: str,
-        payload_kind: str = "text",
-        text: str = "",
-        file_name: str = "",
-        blob_url: str = "",
-        size_bytes: int = 0,
-        target_devices: list[str] | None = None,
-        run_id: str = "",
-    ) -> ContinuityItem:
-        now = time.time()
-        resolved_run_id = run_id.strip() or f"airdrop-{uuid4().hex[:8]}"
-        item_id = f"airdrop:{uuid4().hex[:12]}"
-        summary_text = file_name.strip() or text.strip()[:240]
-        with self._lock:
-            item = ContinuityItem(
-                item_id=item_id,
-                kind="airdrop",
-                run_id=resolved_run_id,
-                title=title.strip() or file_name.strip() or "AirDrop 隔空投送",
-                phase="airdrop_received",
-                summary=summary_text,
-                status="received",
-                source_device=source_device.strip() or "desktop",
-                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
-                risk_level="low",
-                route="/superhub",
-                created_at=now,
-                updated_at=now,
-                metadata={
-                    "payload_kind": payload_kind.strip() or "text",
-                    "text": text,
-                    "file_name": file_name.strip(),
-                    "blob_url": blob_url.strip(),
-                    "size_bytes": max(0, int(size_bytes)),
-                },
-            )
-            self._items[item_id] = item
-            self._record_event(item)
-            self._save()
-            return item
-
-    def publish_clipboard_sync(
-        self,
-        *,
-        source_device: str,
-        text: str,
-        kind: str = "text",
-        target_devices: list[str] | None = None,
-    ) -> ContinuityItem:
-        now = time.time()
-        item_id = "clipboard:latest"
-        cleaned = str(text or "")
-        with self._lock:
-            existing = self._items.get(item_id)
-            item = ContinuityItem(
-                item_id=item_id,
-                kind="clipboard_sync",
-                run_id=f"clip-{int(now * 1000)}",
-                title="通用剪贴板同步",
-                phase="synced",
-                summary=cleaned[:240],
-                status="synced",
-                source_device=source_device.strip() or "desktop",
-                target_devices=[str(d).strip() for d in (target_devices or []) if str(d).strip()],
-                risk_level="low",
-                route="/superhub",
-                created_at=existing.created_at if existing else now,
-                updated_at=now,
-                metadata={
-                    "clipboard_kind": kind.strip() or "text",
-                    "text": cleaned,
-                    "length": len(cleaned),
-                },
             )
             self._items[item_id] = item
             self._record_event(item)

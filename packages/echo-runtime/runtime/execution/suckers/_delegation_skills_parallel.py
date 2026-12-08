@@ -323,10 +323,25 @@ def _call_agent_parallel(
     # the cap. (Under an orchestration budget, per-spec ``try_charge`` already
     # enforces this inside ``_run_one``.)
     dropped_specs = 0
+    if orch_budget is None and turn_id:
+        try:
+            from runtime.execution.agents.org_management import (
+                default_delegation_config_path,
+                load_delegation_config,
+            )
+
+            if default_delegation_config_path().is_file():
+                guardrails = load_delegation_config().get("guardrails") or {}
+                max_parallel = int(guardrails.get("max_parallel_delegations") or 0)
+                if max_parallel > 0 and len(cleaned) > max_parallel:
+                    dropped_specs += len(cleaned) - max_parallel
+                    cleaned = cleaned[:max_parallel]
+        except Exception:  # noqa: BLE001 — optional guardrail cap
+            pass
     if orch_budget is None:
         slots = _remaining_flat_delegations(turn_id)
         if slots is not None and len(cleaned) > slots:
-            dropped_specs = len(cleaned) - slots
+            dropped_specs += len(cleaned) - slots
             cleaned = cleaned[:slots]
 
     if policy == "quorum":

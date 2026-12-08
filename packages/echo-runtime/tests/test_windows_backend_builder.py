@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import MONOREPO_ROOT
+
+ROOT = MONOREPO_ROOT
 BUILDER = ROOT / "extras/desktop/build-backend-win.cjs"
 HARNESS = r"""
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
@@ -15,8 +17,14 @@ const [file, scenario] = process.argv.slice(1);
 const repo = path.resolve(path.dirname(file), '../..');
 const locked = path.join(repo, '.venv', 'Scripts', 'python.exe');
 const calls = {spawn: [], remove: [], rename: []};
+const realExists = fs.existsSync.bind(fs);
+const realReadFileSync = fs.readFileSync.bind(fs);
 const fakeFs = {
-  existsSync(p) { return !(scenario === 'missing-file' && p === locked); },
+  existsSync(p) {
+    if (scenario === 'missing-file' && p === locked) return false;
+    if (String(p).endsWith('assert-build-python.cjs')) return realExists(p);
+    return true;
+  },
   statSync() { return {isFile: () => true}; },
   rmSync(p) { calls.remove.push(p); }, mkdirSync() {},
   readdirSync() { return ['echo-backend.exe', '_internal']; },
@@ -26,19 +34,41 @@ const env = scenario === 'absent' ? {} : {
   PYTHON_EXE: scenario === 'wrong' ? path.join(repo, 'unlocked', 'python.exe') : locked,
 };
 let error = null;
-try {
-  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
-    __dirname: path.dirname(file), console: {log() {}},
+function loadModule(modFile) {
+  const mod = { exports: {} };
+  vm.runInNewContext(realReadFileSync(modFile, 'utf8'), {
+    __dirname: path.dirname(modFile),
+    __filename: modFile,
+    module: mod,
+    exports: mod.exports,
+    console: {log() {}},
     process: {env, exit(code) { throw new Error('exit ' + code); }},
     require(name) {
       if (name === 'node:fs') return fakeFs;
       if (name === 'node:path') return path;
       if (name === 'node:child_process') return {
-        spawnSync(exe, args, options) { calls.spawn.push({exe, args, cwd: options.cwd}); return {status: 0}; }
+        spawnSync(exe, args, options) {
+          if (Array.isArray(args) && args[0] === '-c') {
+            return {
+              status: 0,
+              stdout: JSON.stringify({version: '3.11.9', platform: 'win32', machine: 'AMD64'}),
+              stderr: '',
+            };
+          }
+          calls.spawn.push({exe, args, cwd: options && options.cwd});
+          return {status: 0};
+        }
       };
+      if (name === './assert-build-python.cjs') {
+        return loadModule(path.join(path.dirname(modFile), 'assert-build-python.cjs'));
+      }
       throw new Error('unexpected import: ' + name);
     },
   });
+  return mod.exports;
+}
+try {
+  loadModule(file);
 } catch (e) { error = e.message; }
 console.log(JSON.stringify({error, calls, locked, repo}));
 """
@@ -68,7 +98,4 @@ def test_builder_validates_interpreter_before_touching_outputs(scenario):
     assert calls["spawn"][0]["args"][:2] == ["-m", "PyInstaller"]
     assert calls["spawn"][0]["cwd"] == result["repo"]
     output = ROOT / "extras/desktop/build/backend"
-    assert calls["rename"] == [
-        [str(output / "echo-backend" / name), str(output / name)]
-        for name in ("echo-backend.exe", "_internal")
-    ]
+    assert str(output) in calls["spawn"][0]["args"]

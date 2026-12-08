@@ -23,16 +23,21 @@ def _run_native_ephemeral_call(stack: Any, call: Any) -> str:
 
 
 def make_host_ephemeral_runner(stack: Any):
+    from runtime.execution.parallel_agents.stack_runner import member_execution_backend
+
     def run(call):
         from runtime.execution.parallel_agents.stack_runner import (
             _codex_member_fallback_available,
             _external_role_runner,
             _has_live_native_router,
             _run_codex_member,
-            member_execution_backend,
         )
         from runtime.execution.subagents.opencode_progress import progress_emitter
         from runtime.safety.approval.cancellation import current_cancellation_token
+
+        backend = member_execution_backend(stack, None)
+        if backend == "native":
+            return _run_native_ephemeral_call(stack, call)
 
         context = dict(call.context or {})
         agent = SimpleNamespace(
@@ -44,9 +49,6 @@ def make_host_ephemeral_runner(stack: Any):
             extra_skills=(),
             capabilities={},
         )
-        backend = member_execution_backend(stack, agent)
-        if backend == "native":
-            return _run_native_ephemeral_call(stack, call)
         if backend == "codex_app_server":
             return _run_codex_member(
                 stack,
@@ -62,6 +64,9 @@ def make_host_ephemeral_runner(stack: Any):
         allowlist = context.get("tool_allowlist")
         tool_ceiling = frozenset(allowlist) if isinstance(allowlist, list) and allowlist else None
         run_role_sync = _external_role_runner(backend)
+        extra_kwargs: dict[str, Any] = (
+            {"tool_ceiling": tool_ceiling} if tool_ceiling is not None else {}
+        )
 
         try:
             return run_role_sync(
@@ -70,8 +75,8 @@ def make_host_ephemeral_runner(stack: Any):
                 call.user_prompt,
                 context=context,
                 interrupted=lambda: cancellation.is_cancelled,
-                tool_ceiling=tool_ceiling,
                 on_event=emit,
+                **extra_kwargs,
             )
         except Exception as exc:
             if backend == "opencode_server":
@@ -93,4 +98,5 @@ def make_host_ephemeral_runner(stack: Any):
                         )
             raise
 
+    run.execution_backend = member_execution_backend(stack, None)
     return run

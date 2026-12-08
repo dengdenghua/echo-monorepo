@@ -167,7 +167,9 @@ class TestPermissionsExampleFile:
     it does. Otherwise we're shipping a misleading template."""
 
     def setup_method(self) -> None:
-        self.path = _repo_root() / "permissions.example.json"
+        from tests._repo_paths import repo_path
+
+        self.path = repo_path("permissions.example.json")
         assert self.path.is_file(), f"permissions.example.json missing at repo root: {self.path}"
 
     def test_is_valid_json_with_v1_schema(self) -> None:

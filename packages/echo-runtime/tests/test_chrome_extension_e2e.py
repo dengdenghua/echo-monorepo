@@ -33,8 +33,10 @@ pytestmark = pytest.mark.integration
 playwright = pytest.importorskip("playwright.sync_api")
 uvicorn = pytest.importorskip("uvicorn")
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE_EXTENSION = ROOT / "extensions" / "echo-browser-relay"
+from tests._repo_paths import EXTENSIONS_ROOT, repo_path
+
+ROOT = repo_path()
+SOURCE_EXTENSION = EXTENSIONS_ROOT / "echo-browser-relay"
 
 
 def test_relay_manifest_allows_capture_of_the_leased_page() -> None:

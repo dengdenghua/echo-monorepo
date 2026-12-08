@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from runtime.platform.process.scope import _resolved_scope_path
+
 if TYPE_CHECKING:
     from runtime.platform.process.scope import ExecutionScope
 
@@ -37,7 +39,7 @@ class ExecutionEnvironment:
             if not root.is_absolute():
                 raise EnvironmentNotReady("Execution workspace must be an absolute path")
             try:
-                root = root.resolve(strict=True)
+                root = _resolved_scope_path(root.resolve(strict=True))
                 if not root.is_dir():
                     raise NotADirectoryError
                 if not permissions.allows_read(root):
@@ -49,7 +51,7 @@ class ExecutionEnvironment:
         for name in self.required_files:
             if root is None or Path(name).is_absolute() or ".." in Path(name).parts:
                 raise EnvironmentNotReady("Required files must be relative to the workspace")
-            path = (root / name).resolve()
+            path = _resolved_scope_path((root / name).resolve())
             if not path.is_relative_to(root) or not permissions.allows_read(path):
                 raise EnvironmentNotReady("Required file exceeds the execution workspace")
             if not path.is_file():

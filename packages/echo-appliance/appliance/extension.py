@@ -115,13 +115,48 @@ def register_app(app: Any, context: Any) -> None:
             ADMIN_USERNAME,
             generated_pw,
         )
-    login_auth_cfg = auth_cfg
+    # 高风险控制面与本地设备态加密继续使用 appliance-auth.json 的持久化密钥；
+    # 浏览器会话 JWT 域（签名密钥 / issuer / audience）则在宿主 Agent 配置了
+    # jwt_secret 时与其对齐，保证 /api/auth/local/login 签发的会话同时通过
+    # /api/auth/me、/api/agents 与 /api/appliance/*，避免 401 自动登出循环。
+    if not auth_cfg.jwt_secret:
+        raise RuntimeError("appliance auth requires a JWT secret")
+    host_jwt_secret = str(getattr(context, "jwt_secret", None) or "").strip()
+    session_jwt_secret = host_jwt_secret or auth_cfg.jwt_secret
+    session_jwt_issuer = (
+        getattr(context, "jwt_issuer", None)
+        if host_jwt_secret
+        else getattr(auth_cfg, "jwt_issuer", None)
+    )
+    session_jwt_audience = (
+        getattr(context, "jwt_audience", None)
+        if host_jwt_secret
+        else getattr(auth_cfg, "jwt_audience", None)
+    )
+    session_auth_cfg = auth_cfg
+    if (
+        session_jwt_secret != auth_cfg.jwt_secret
+        or session_jwt_issuer != getattr(auth_cfg, "jwt_issuer", None)
+        or session_jwt_audience != getattr(auth_cfg, "jwt_audience", None)
+    ):
+        session_auth_cfg = auth_cfg.model_copy(
+            update={
+                "jwt_secret": session_jwt_secret,
+                "jwt_issuer": session_jwt_issuer,
+                "jwt_audience": session_jwt_audience,
+            }
+        )
+        _alog.info(
+            "aligning appliance session JWT domain with host Agent (issuer=%s)",
+            session_jwt_issuer,
+        )
+    login_auth_cfg = session_auth_cfg
     if os.environ.get("ECHO_APPLIANCE_DEV_PASSWORDLESS") == "1":
         # The Vite all-in-one launcher is loopback-only and advertises a
         # passwordless local login. Keep the persistent device password for
         # high-risk approvals, while allowing only already-provisioned local
         # accounts (normally ``admin``) through the development login gate.
-        login_auth_cfg = auth_cfg.model_copy(
+        login_auth_cfg = session_auth_cfg.model_copy(
             update={
                 "allow_any_username": False,
                 "allowed_usernames": list(auth_cfg.users),
@@ -144,15 +179,20 @@ def register_app(app: Any, context: Any) -> None:
     has_local_auth = "/api/auth/local/login" in _route_paths(getattr(app, "routes", ()))
     if not has_local_auth:
         app.include_router(
-            create_local_auth_router(config=auth_cfg, identity_store=context.identity_store)
+            create_local_auth_router(
+                config=session_auth_cfg,
+                identity_store=context.identity_store,
+            )
         )
 
     # 高风险控制面必须同时具备持久审计和人类密码复核。bootstrap 形态必定有
     # jwt_secret；若未来 Agent 配置意外改变，宁可拒绝启动控制面也不降级成
     # 只有确认框的假审批。
-    if not auth_cfg.jwt_secret:
-        raise RuntimeError("appliance auth requires a JWT secret")
-    authenticator = ApplianceAuthenticator(auth_cfg.jwt_secret)
+    authenticator = ApplianceAuthenticator(
+        session_jwt_secret,
+        expected_issuer=session_jwt_issuer,
+        expected_audience=session_jwt_audience,
+    )
     audit = ApplianceAudit.from_data_dir(data_dir, jwt_secret=auth_cfg.jwt_secret)
     approval = HighRiskApprovalService(
         password_hash=auth_cfg.users[ADMIN_USERNAME],
@@ -163,6 +203,7 @@ def register_app(app: Any, context: Any) -> None:
         auth_config=auth_cfg,
         approval=approval,
         audit=audit,
+        session_jwt_secret=session_jwt_secret,
     )
     app.state.echo_appliance_auth_config = auth_cfg
     app.state.echo_appliance_authenticator = authenticator

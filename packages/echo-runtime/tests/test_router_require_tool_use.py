@@ -106,17 +106,44 @@ def test_ollama_forwards_the_catalog_and_parses_calls_back() -> None:
 
 
 def test_ollama_streaming_reuses_the_call_path() -> None:
-    """The ReAct loop streams, so the fix only lands if streaming routes here.
+    """The ReAct loop streams, so ``call_stream`` must forward tools and emit tool_use.
 
-    ``ollama_router`` deliberately has no ``call_stream``: the abstract base
-    wraps ``call()`` as a synthetic stream and re-emits ``tool_calls`` as
-    ``tool_use`` events. If a real streaming override is ever added it must
-    forward the catalog too, or native mode silently regresses on ollama only.
+    ``ollama_router`` implements real SSE streaming via ``_build_chat_payload(...,
+    stream=True)`` and ``iter_openai_sse``, falling back to ``super().call_stream``
+    when the client has no ``stream`` method.
     """
-    from runtime.platform.models.llm import ModelRouter
     from runtime.sensing.model_router.ollama_router import OllamaModelRouter
 
-    assert OllamaModelRouter.call_stream is ModelRouter.call_stream
+    router = OllamaModelRouter(base_url="http://unused.invalid")
+    payload = router._build_chat_payload(_request(force=True), "m", stream=True)
+    assert payload["stream"] is True
+    assert payload["tools"][0]["function"]["name"] == "edit_file"
+    assert payload["tool_choice"] == "required"
+
+    class _FakeStreamResp:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_lines(self):
+            yield 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"edit_file","arguments":"{\\"path\\":\\"a.py\\"}"}}]},"finish_reason":"tool_calls"}]}'
+            yield "data: [DONE]"
+
+    class _FakeClient:
+        def stream(self, *_args, **_kwargs):
+            return _FakeStreamResp()
+
+    router._client = _FakeClient()
+    events = list(router.call_stream(_request(force=True)))
+    tool_events = [e for e in events if e.type == "tool_use"]
+    assert len(tool_events) == 1
+    assert tool_events[0].tool_call is not None
+    assert tool_events[0].tool_call.name == "edit_file"
+    assert tool_events[0].tool_call.input == {"path": "a.py"}
 
 
 def test_base_stream_fallback_reemits_tool_calls() -> None:

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 
 @dataclass(frozen=True)
@@ -235,10 +236,13 @@ def compute_product_experience_quality(
 
 
 def _check_row(base: Path, check: ProductExperienceCheck) -> dict[str, Any]:
+    resolved_rows = [(path, resolve_repo_path(base, path)) for path in check.paths]
     paths: list[dict[str, Any]] = [
-        {"path": path, "exists": (base / path).exists()} for path in check.paths
+        {"path": path, "exists": resolved.exists()} for path, resolved in resolved_rows
     ]
-    text = "\n".join(_read_text(base / str(row["path"])) for row in paths if row["exists"]).lower()
+    text = "\n".join(
+        _read_text(resolved) for _, resolved in resolved_rows if resolved.exists()
+    ).lower()
     missing_paths = [str(row["path"]) for row in paths if not row["exists"]]
     missing_terms = [term for term in check.required_terms if term.lower() not in text]
     return {

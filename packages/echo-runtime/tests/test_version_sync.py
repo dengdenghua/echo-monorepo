@@ -6,11 +6,13 @@ from pathlib import Path
 
 import runtime
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import FRONTEND_ROOT, MONOREPO_ROOT, RUNTIME_ROOT
+
+ROOT = MONOREPO_ROOT
 
 
 def _project_version() -> str:
-    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    metadata = tomllib.loads((RUNTIME_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     return str(metadata["project"]["version"])
 
 
@@ -19,28 +21,38 @@ def test_runtime_version_matches_project_metadata():
 
 
 def test_every_release_version_source_agrees():
-    """One version per release: release.yml tags ``v<pyproject version>``.
-
-    The release workflow itself only compares pyproject.toml with
-    frontend/package.json; the desktop packages and the lock file carry the
-    same number and must move with them. (runtime/bundle.json has its own
-    supply-contract version and is deliberately not pinned here.)
-    """
+    """One version per product line in monorepo (Echo AI vs Echo OS) or unified standalone."""
     expected = _project_version()
-    sources = {
-        "frontend/package.json": json.loads(
-            (ROOT / "frontend/package.json").read_text(encoding="utf-8")
-        )["version"],
-        "extras/desktop/package.json": json.loads(
-            (ROOT / "extras/desktop/package.json").read_text(encoding="utf-8")
-        )["version"],
-        "package.json": json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"],
-    }
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    sources["uv.lock"] = next(
+    uv_version = next(
         package["version"] for package in lock["package"] if package["name"] == "echo-ai-runtime"
     )
+    frontend_version = json.loads((FRONTEND_ROOT / "package.json").read_text(encoding="utf-8"))[
+        "version"
+    ]
+    desktop_version = json.loads(
+        (ROOT / "extras/desktop/package.json").read_text(encoding="utf-8")
+    )["version"]
+    root_version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 
+    if (MONOREPO_ROOT / "pnpm-workspace.yaml").is_file():
+        ai_sources = {
+            "apps/echo-ai-web/package.json": frontend_version,
+            "uv.lock": uv_version,
+        }
+        assert {k: v for k, v in ai_sources.items() if v != expected} == {}
+        assert desktop_version == root_version
+        os_desktop_pkg = MONOREPO_ROOT / "apps/echo-os-desktop/package.json"
+        if os_desktop_pkg.is_file():
+            assert json.loads(os_desktop_pkg.read_text(encoding="utf-8"))["version"] == root_version
+        return
+
+    sources = {
+        "frontend/package.json": frontend_version,
+        "extras/desktop/package.json": desktop_version,
+        "package.json": root_version,
+        "uv.lock": uv_version,
+    }
     assert {name: version for name, version in sources.items() if version != expected} == {}
 
 

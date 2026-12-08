@@ -370,10 +370,7 @@ def run_restricted_child(cmd: list[str], spec: RestrictedSpec) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if "--" in args:
-        cmd = args[args.index("--") + 1 :]
-    else:
-        cmd = args
+    cmd = args[args.index("--") + 1 :] if "--" in args else args
     raw_spec = os.environ.pop(SPEC_ENV, "")
     if not raw_spec:
         print(f"missing {SPEC_ENV}", file=sys.stderr)

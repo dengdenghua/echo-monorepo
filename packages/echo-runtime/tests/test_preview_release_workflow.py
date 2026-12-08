@@ -14,10 +14,16 @@ from pathlib import Path
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import MONOREPO_ROOT
+
+ROOT = MONOREPO_ROOT
 WORKFLOWS = ROOT / ".github" / "workflows"
 PREVIEW = "preview-release.yml"
 STABLE = "release.yml"
+pytestmark = pytest.mark.skipif(
+    not (WORKFLOWS / PREVIEW).is_file(),
+    reason="standalone preview-release.yml not present in echo-monorepo layout",
+)
 STABLE_TAGS = ("v0.2.0", "v1.0.0", "v10.20.30")
 PREVIEW_TAGS = ("v0.2.0-preview.1", "v0.2.0-preview.12", "v1.0.0-preview.3")
 

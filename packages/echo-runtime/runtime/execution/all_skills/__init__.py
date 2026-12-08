@@ -69,9 +69,6 @@ from runtime.execution.suckers.cron_skills import (
 from runtime.execution.suckers.delegation_skills import (
     register_delegation_skills as _register_delegation,
 )
-from runtime.execution.suckers.swarm_tool import (
-    register_swarm_tool as _register_swarm,
-)
 from runtime.execution.suckers.fs_search_skills import (
     register_fs_search_skills as _register_fs_search,
 )
@@ -94,6 +91,9 @@ from runtime.execution.suckers.market_skills import (
 from runtime.execution.suckers.memory_skills import (
     register_memory_skills as _register_memory,
 )
+from runtime.execution.suckers.org_agent_management_skills import (
+    register_org_agent_management_skills as _register_org_agent_mgmt,
+)
 from runtime.execution.suckers.plan_mode import (
     register_plan_mode_skill as _register_mode,
 )
@@ -102,6 +102,9 @@ from runtime.execution.suckers.skill_library_skills import (
 )
 from runtime.execution.suckers.subagent_management_skills import (
     register_subagent_management_skills as _register_subagent_mgmt,
+)
+from runtime.execution.suckers.swarm_tool import (
+    register_swarm_tool as _register_swarm,
 )
 from runtime.execution.suckers.visual_skills import register_visual_skills as _register_visual
 from runtime.execution.suckers.web_skills import (
@@ -215,6 +218,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
     "mouse_move": {"group": "computer", "atomic": False},
     "keyboard_type": {"group": "computer", "atomic": False},
     "keyboard_press": {"group": "computer", "atomic": False},
+    "computer_list_windows": {"group": "computer", "atomic": False},
+    "computer_focus_window": {"group": "computer", "atomic": False},
     "computer_observe": {"group": "computer", "atomic": False},
     "computer_plan_next": {"group": "computer", "atomic": False},
     "computer_preview_action": {"group": "computer", "atomic": False},
@@ -311,6 +316,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
     "reconcile_candidate_patch": {"group": "delegation", "atomic": False},
     "define_subagent": {"group": "subagent_mgmt", "atomic": False},
     "manage_subagents": {"group": "subagent_mgmt", "atomic": False},
+    "list_org_agents": {"group": "org_agent_mgmt", "atomic": False},
+    "update_org_agent": {"group": "org_agent_mgmt", "atomic": False},
+    "create_or_clone_org_agent": {"group": "org_agent_mgmt", "atomic": False},
+    "toggle_org_agent": {"group": "org_agent_mgmt", "atomic": False},
+    "list_delegation_routing_rules": {"group": "org_agent_mgmt", "atomic": False},
+    "set_delegation_routing_rule": {"group": "org_agent_mgmt", "atomic": False},
     # ``workflow`` runs a model-authored orchestration script that fans out
     # subagents (agent/phase/log/parallel/pipeline) and returns a JSON value.
     "workflow": {"group": "workflow", "atomic": False},
@@ -449,6 +460,7 @@ _GROUP_REGISTRARS: dict[str, Callable[[SkillRegistry], Any]] = {
     "ask_user": _register_ask_user_question,
     "delegation": lambda registry: _register_delegation(registry) + _register_swarm(registry),
     "subagent_mgmt": _register_subagent_mgmt,
+    "org_agent_mgmt": _register_org_agent_mgmt,
     "workflow": _register_workflow,
     "jobs": _register_jobs,
     "blackboard": _register_blackboard,
@@ -486,6 +498,7 @@ LOCAL_SKILL_GROUPS: frozenset[str] = frozenset(
         "ask_user",
         "delegation",
         "subagent_mgmt",
+        "org_agent_mgmt",
         "workflow",
         "jobs",
         "blackboard",
@@ -722,6 +735,7 @@ _SYSTEM_GROUPS: frozenset[str] = frozenset(
         "agent_meta",
         "delegation",
         "subagent_mgmt",
+        "org_agent_mgmt",
         "workflow",
         "jobs",
         "blackboard",

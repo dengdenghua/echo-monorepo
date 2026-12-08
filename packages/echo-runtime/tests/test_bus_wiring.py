@@ -208,7 +208,9 @@ class TestForgeTriggersEvent:
         if shutil.which("git") is None:
             pytest.skip("git not on PATH")
 
-        from demos.bugfix_demo import build_safe_observation_graph, setup_buggy_project
+        demos_bugfix = pytest.importorskip("demos.bugfix_demo")
+        build_safe_observation_graph = demos_bugfix.build_safe_observation_graph
+        setup_buggy_project = demos_bugfix.setup_buggy_project
         from runtime.execution.suckers.builtins import register_all
         from runtime.execution.tool_engine import ToolExecutor
         from runtime.memory.journal import JSONLJournal

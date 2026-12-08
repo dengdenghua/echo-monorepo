@@ -218,20 +218,29 @@ class TestComputeFitnessRegression:
     cannot recur silently.
     """
 
-    def test_compute_fitness_returns_report_for_unknown_agent(self):
+    @staticmethod
+    def _isolate_paths(monkeypatch, tmp_path):
+        from runtime.memory.learning import turn_scoring
+
+        monkeypatch.setattr(turn_scoring, "_project_root", lambda: tmp_path)
+        monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
+
+    def test_compute_fitness_returns_report_for_unknown_agent(self, tmp_path, monkeypatch):
+        self._isolate_paths(monkeypatch, tmp_path)
         report = compute_fitness("nonexistent_agent_for_regression_test")
         assert isinstance(report, FitnessReport)
         assert report.agent_id == "nonexistent_agent_for_regression_test"
         assert report.verdict in {"healthy", "degraded", "unhealthy", "critical"}
         assert 0.0 <= report.combined <= 1.0
 
-    def test_compute_fitness_publishes_event(self, monkeypatch):
+    def test_compute_fitness_publishes_event(self, tmp_path, monkeypatch):
         """``_publish_fitness_event`` must run on the constructed report,
         not on an uninitialised name. Patch the eventbus and assert it
         sees the right agent_id + verdict.
         """
         from runtime.platform import eventbus as _eventbus
 
+        self._isolate_paths(monkeypatch, tmp_path)
         captured: list[object] = []
 
         def _capture(event, *, logger=None):  # noqa: ARG001
@@ -244,9 +253,10 @@ class TestComputeFitnessRegression:
         assert captured[0].agent_id == report.agent_id
         assert captured[0].verdict == report.verdict
 
-    def test_compute_fitness_read_only_mode_skips_event(self, monkeypatch):
+    def test_compute_fitness_read_only_mode_skips_event(self, tmp_path, monkeypatch):
         from runtime.safety.evolution import fitness as fitness_module
 
+        self._isolate_paths(monkeypatch, tmp_path)
         published: list[object] = []
         monkeypatch.setattr(
             fitness_module,

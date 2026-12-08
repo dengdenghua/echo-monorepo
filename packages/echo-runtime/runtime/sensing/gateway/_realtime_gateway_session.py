@@ -183,11 +183,26 @@ class _RealtimeGatewaySessionMixin:
             if self._max_inbound_msgs_per_sec > 0
             else None
         )
+        client_disconnected = False
         try:
-            while True:
+            while not conn._closed:
+                receive_task = asyncio.create_task(ws.receive_text())
+                closed_task = asyncio.create_task(conn.wait_closed())
+                done, pending = await asyncio.wait(
+                    {receive_task, closed_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in pending:
+                    task.cancel()
+                for task in pending:
+                    with suppress(asyncio.CancelledError, Exception):
+                        await task
+                if closed_task in done and receive_task not in done:
+                    break
                 try:
-                    payload = await ws.receive_text()
+                    payload = receive_task.result()
                 except WebSocketDisconnect:
+                    client_disconnected = True
                     break
                 payload_bytes = len(payload.encode("utf-8"))
                 if self._max_inbound_msg_bytes > 0 and payload_bytes > self._max_inbound_msg_bytes:
@@ -220,6 +235,7 @@ class _RealtimeGatewaySessionMixin:
                 in_flight.add(task)
                 task.add_done_callback(in_flight.discard)
         finally:
+            close_transport = conn._closed and not client_disconnected
             self._connections.discard(conn)
             for watched in list(getattr(conn, "watched_threads", ())):
                 self._unwatch_thread(watched)
@@ -227,6 +243,12 @@ class _RealtimeGatewaySessionMixin:
             for task in list(in_flight):
                 task.cancel()
             await conn.close()
+            if close_transport:
+                with suppress(Exception):
+                    await asyncio.wait_for(
+                        ws.close(code=1011, reason="outbound send timeout"),
+                        timeout=1.0,
+                    )
 
     async def _handle_payload(self, conn: RpcConnection, payload: str) -> None:
         try:

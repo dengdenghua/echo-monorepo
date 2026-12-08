@@ -25,6 +25,7 @@ from runtime.platform.models.model_provider_plugin import (
 from runtime.safety.auth import Identity, IdentityStore
 from runtime.sensing.gateway.capability_router import create_capability_router
 from runtime.sensing.gateway.config_router import create_config_router
+from tests._repo_paths import EXTENSIONS_ROOT
 
 
 class _Credentials:
@@ -409,9 +410,7 @@ def test_plugin_connect_hot_registers_and_disconnect_removes_routes(
     monkeypatch.setattr(httpx, "get", lambda *_args, **_kwargs: _Response())
     credentials = CredentialStore(root=tmp_path / "credentials")
     connector_registry = ConnectorRegistry(
-        marketplace_root=(
-            Path(__file__).resolve().parents[1] / "extensions" / "workbuddy-connectors"
-        ),
+        marketplace_root=(EXTENSIONS_ROOT / "workbuddy-connectors"),
         skills_root=tmp_path / "skills",
         state_file=tmp_path / "connectors.json",
     )

@@ -8,7 +8,7 @@ privileged CDP and native AX snapshots without ``--remote-debugging-port``.
 
 from __future__ import annotations
 
-from collections import deque
+import contextlib
 import ctypes
 import json
 import os
@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import time
+from collections import deque
 from typing import Any
 
 
@@ -67,10 +68,8 @@ def probe_ego_pipe_available(
     except OSError:
         return False
     finally:
-        try:
+        with contextlib.suppress(OSError):
             sock.close()
-        except OSError:
-            pass
 
 
 class _WindowsPipeTransport:
@@ -83,7 +82,7 @@ class _WindowsPipeTransport:
                 code="EGO_BROWSER_UNAVAILABLE",
             )
         try:
-            self._fh = open(pipe_name, "r+b", buffering=0)
+            self._fh = open(pipe_name, "r+b", buffering=0)  # noqa: SIM115
         except OSError as exc:
             raise EchoChromiumError(
                 f"Failed to open native Ego IPC pipe {pipe_name}: {exc}",
@@ -105,10 +104,8 @@ class _WindowsPipeTransport:
         return raw.decode("utf-8", errors="replace").rstrip("\r\n")
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             self._fh.close()
-        except OSError:
-            pass
 
 
 class _UnixSocketTransport:
@@ -144,10 +141,8 @@ class _UnixSocketTransport:
         for obj_name in ("_reader", "_sock"):
             obj = getattr(self, obj_name, None)
             if obj is not None:
-                try:
+                with contextlib.suppress(OSError):
                     obj.close()
-                except OSError:
-                    pass
 
 
 def _open_default_transport(pipe_name: str, *, timeout_seconds: float) -> Any:

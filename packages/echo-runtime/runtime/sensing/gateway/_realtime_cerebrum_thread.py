@@ -480,9 +480,7 @@ def _snapshot_to_thread_store(
         # (including shared group chats where another member posts a turn).
         for protected_key in ("owner_actor_id", "tenant_id"):
             protected_value = existing_metadata.get(protected_key)
-            if isinstance(protected_value, str) and protected_value.strip():
-                metadata[protected_key] = protected_value
-            elif (
+            if isinstance(protected_value, str) and protected_value.strip() or (
                 existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY) == MANAGED_WORKSPACE_MARKER
                 and protected_value is not None
             ):

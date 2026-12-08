@@ -16,6 +16,8 @@ Echo/Agent 进程；每次启停还需要与 actor/action/container 绑定的单
 
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -112,7 +114,7 @@ def create_appliance_router(
     async def auth_status(request: Request) -> dict:
         # 公开:前端据此决定是否弹登录。
         actor = auth.actor(request)
-        return {
+        payload: dict[str, object] = {
             "authRequired": auth.required,
             "authenticated": actor is not None,
             "role": (
@@ -123,6 +125,9 @@ def create_appliance_router(
                 else None
             ),
         }
+        if auth.required and os.environ.get("ECHO_APPLIANCE_DEV_PASSWORDLESS") == "1":
+            payload["passwordRequired"] = False
+        return payload
 
     @router.get("/apps", dependencies=[Depends(_require_auth)])
     async def list_apps() -> dict:

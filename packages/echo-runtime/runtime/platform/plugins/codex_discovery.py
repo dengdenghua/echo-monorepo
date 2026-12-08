@@ -20,7 +20,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from runtime.platform.plugins.codex_exclusions import is_superseded_codex_plugin
+from runtime.platform.plugins.codex_exclusions import (
+    is_pro_engineering_codex_plugin,
+    is_superseded_codex_plugin,
+)
 from runtime.platform.plugins.publisher_provenance import (
     SIGNATURE_RELATIVE_PATH,
     verify_plugin_publisher_provenance,
@@ -590,6 +593,8 @@ def _plugin_info(
         "icon_url": composer_icon_url or logo_url,
         "brand_color": _string(interface.get("brandColor")) or None,
         "source": "codex",
+        "catalog_channel": "pro_engineering" if is_pro_engineering_codex_plugin(name) else "standard",
+        "feature_pack": "pro_engineering" if is_pro_engineering_codex_plugin(name) else None,
         "path": str(plugin_dir),
     }
     info["smoke"] = _plugin_smoke_check(

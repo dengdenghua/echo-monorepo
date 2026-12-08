@@ -6,11 +6,18 @@ from typing import Any
 import pytest
 import yaml
 
-pytestmark = pytest.mark.contract
+from tests._repo_paths import MONOREPO_ROOT
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = MONOREPO_ROOT
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 GITHUB_JOB_TIMEOUT_LIMIT_MINUTES = 360
+pytestmark = [
+    pytest.mark.contract,
+    pytest.mark.skipif(
+        not (WORKFLOWS_DIR / "ci.yml").is_file(),
+        reason="standalone ci.yml not present in echo-monorepo layout",
+    ),
+]
 
 
 def _ci_jobs() -> dict[str, Any]:

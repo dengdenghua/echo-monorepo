@@ -64,12 +64,17 @@ def _build_gemini_system(
             )
         system += "\n本轮可执行宿主已授权的写入工具，以执行器校验为准。" if writable else "\n本轮只读，不得写入。"
     system += f"\n当前工作区：{workspace}。历史权限说明不代表当前状态。"
-    if output_root := session.metadata.get("_artifact_output_root"):
-        system += (
-            f"\n本轮文件产物输出目录：{output_root}。"
-            "已成功生成的工作区图片可用 Markdown 图片语法展示（如 ![预览](output/final/preview.png)）。"
-        )
+    system += (
+        "\n已成功生成的工作区图片可用 Markdown 图片语法展示（如 ![预览](output/final/preview.png)）。"
+    )
     return system
+
+
+def _append_turn_artifact_note(prompt: str, session: Session) -> str:
+    output_root = session.metadata.get("_artifact_output_root")
+    if not output_root or not prompt:
+        return prompt
+    return f"{prompt}\n\n[本轮文件产物输出目录：{output_root}]"
 
 
 def _prepare_broker(
@@ -201,6 +206,10 @@ async def stream_role(
         if broker is not None
         else {}
     )
+    turn_text = _append_turn_artifact_note(
+        fresh_text if fresh_text is not None else text,
+        session,
+    )
     with execution_request_scope(request), session_scope(session):
         async with _task_deadline(request), contextlib.AsyncExitStack() as lifetime:
             connection = (
@@ -208,7 +217,7 @@ async def stream_role(
             )
             async with contextlib.aclosing(
                 backend.stream_prompt(
-                    text=fresh_text if fresh_text is not None else text,
+                    text=turn_text,
                     system=system,
                     model=model,
                     interrupted=interrupted,

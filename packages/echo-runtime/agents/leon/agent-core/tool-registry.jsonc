@@ -31,6 +31,12 @@
     "plugin-creator",
     "agent-generator",
     "github",
-    "project-retrospective"
+    "project-retrospective",
+    "list_org_agents",
+    "update_org_agent",
+    "create_or_clone_org_agent",
+    "toggle_org_agent",
+    "list_delegation_routing_rules",
+    "set_delegation_routing_rule"
   ]
 }

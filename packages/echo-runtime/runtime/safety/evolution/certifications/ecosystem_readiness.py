@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 
 @dataclass(frozen=True)
@@ -137,7 +138,7 @@ def compute_ecosystem_readiness(
 
 
 def _topic_status(base: Path, topic: ReadinessTopic) -> dict[str, Any]:
-    path = base / topic.path
+    path = resolve_repo_path(base, topic.path)
     text = path.read_text(encoding="utf-8").lower() if path.exists() else ""
     missing_terms = [term for term in topic.required_terms if term.lower() not in text]
     return {

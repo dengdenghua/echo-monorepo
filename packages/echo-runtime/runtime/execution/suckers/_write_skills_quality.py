@@ -60,9 +60,9 @@ def _run_quality_cmd(
         }
     return {
         "exit_code": r["exit_code"],
+        "success": r["exit_code"] == 0,
         "stdout": r["stdout"],
         "stderr": r["stderr"],
-        "success": r["exit_code"] == 0,
         "sandbox_backend": r.get("sandbox_backend", "direct"),
         "sandbox_hard": bool(r.get("sandbox_hard")),
         "execution_policy": _execution_policy_from_result(r),

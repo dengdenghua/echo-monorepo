@@ -1035,7 +1035,12 @@ def test_turn_completed_fans_out_to_thread_watchers(gateway_client: Any) -> None
                 approval_policy="never",
             )
             assert outcome["response"].result["turn"]["status"] == "completed"
-            fanned = _recv(ws_b)
+            fanned = None
+            for _ in range(30):
+                msg = _recv(ws_b)
+                if isinstance(msg, Notification) and msg.method == "turn/completed":
+                    fanned = msg
+                    break
             assert isinstance(fanned, Notification)
             assert fanned.method == "turn/completed"
             assert fanned.params["threadId"] == "th_fanout"

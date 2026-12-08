@@ -1,0 +1,57 @@
+{
+  "schema": "echo.plugin_channel.v1",
+  "channel": "pro_engineering",
+  "display_name": "专业工程插件源（光学 / CAD / EDA）",
+  "description": "面向光学仿真、PCB EDA 与三维 CAD/DCC 的专业工具链插件集合，与日常办公和娱乐场景解耦，按需开启展示与安装。",
+  "default_visible": false,
+  "plugins": [
+    {
+      "id": "zemax-control",
+      "name": "Zemax OpticStudio 控制",
+      "domain": "optics",
+      "requires": "Ansys Zemax OpticStudio (Windows)"
+    },
+    {
+      "id": "lighttools-control",
+      "name": "LightTools 光学控制",
+      "domain": "optics",
+      "requires": "Synopsys LightTools (Windows)"
+    },
+    {
+      "id": "lens-toolkit",
+      "name": "光学镜头工具箱",
+      "domain": "optics",
+      "requires": "Python optical analysis runtime"
+    },
+    {
+      "id": "optics-workbench",
+      "name": "光学仿真工作台",
+      "domain": "optics",
+      "requires": "Local optical design workspace"
+    },
+    {
+      "id": "projection-optics",
+      "name": "投影光学分析",
+      "domain": "optics",
+      "requires": "Projection optics calibration & ray tools"
+    },
+    {
+      "id": "kicad-control",
+      "name": "KiCad EDA 控制",
+      "domain": "eda",
+      "requires": "KiCad CLI / IPC"
+    },
+    {
+      "id": "solidworks-control",
+      "name": "SolidWorks CAD 控制",
+      "domain": "cad",
+      "requires": "SolidWorks COM Automation (Windows)"
+    },
+    {
+      "id": "blender-control",
+      "name": "Blender 3D 控制",
+      "domain": "dcc",
+      "requires": "Blender Python Bridge"
+    }
+  ]
+}

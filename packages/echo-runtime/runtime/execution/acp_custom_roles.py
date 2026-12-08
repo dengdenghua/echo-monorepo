@@ -53,9 +53,14 @@ def _build_acp_system(
     else:
         system += "\n本轮可执行宿主已授权的写入工具。" if writable else "\n本轮只读，不得写入。"
     system += f"\n当前工作区：{workspace}。"
-    if output_root := session.metadata.get("_artifact_output_root"):
-        system += f"\n本轮产物输出目录：{output_root}。"
     return system
+
+
+def _append_turn_artifact_note(prompt: str, session: Session) -> str:
+    output_root = session.metadata.get("_artifact_output_root")
+    if not output_root or not prompt:
+        return prompt
+    return f"{prompt}\n\n[本轮文件产物输出目录：{output_root}]"
 
 
 async def stream_role(
@@ -151,6 +156,10 @@ async def stream_role(
             broker.approval_provider if broker is not None else task.approval_provider
         )
 
+    turn_text = _append_turn_artifact_note(text, session)
+    turn_fresh_text = (
+        _append_turn_artifact_note(fresh_text, session) if fresh_text is not None else None
+    )
     with execution_request_scope(request), session_scope(session):
         async with _task_deadline(request), contextlib.AsyncExitStack() as lifetime:
             connection = (
@@ -158,8 +167,8 @@ async def stream_role(
             )
             async with contextlib.aclosing(
                 backend.stream_prompt(
-                    text=text,
-                    fresh_text=fresh_text,
+                    text=turn_text,
+                    fresh_text=turn_fresh_text,
                     system=system,
                     model=resolved_selection,
                     effort=effort,

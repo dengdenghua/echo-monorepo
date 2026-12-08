@@ -67,6 +67,16 @@ class TestAuthGate:
         body = _client(JWT_SECRET).get("/api/appliance/auth/status").json()
         assert body == {"authRequired": True, "authenticated": False, "role": None}
 
+    def test_status_reports_dev_passwordless_only_when_enabled(self, monkeypatch):
+        monkeypatch.setenv("ECHO_APPLIANCE_DEV_PASSWORDLESS", "1")
+        body = _client(JWT_SECRET).get("/api/appliance/auth/status").json()
+        assert body == {
+            "authRequired": True,
+            "authenticated": False,
+            "role": None,
+            "passwordRequired": False,
+        }
+
     def test_status_authenticated_with_valid_token(self):
         client = _client(JWT_SECRET)
         body = client.get("/api/appliance/auth/status", headers=_bearer(JWT_SECRET)).json()

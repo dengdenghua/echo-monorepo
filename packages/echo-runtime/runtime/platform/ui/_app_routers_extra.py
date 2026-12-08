@@ -662,6 +662,48 @@ def mount_routers_b(
             _rt_exc,
         )
 
+    # Encrypted Credential Vault REST API (masked previews only; runtime-only secret injection).
+    try:
+        from runtime.platform.ui.credential_vault_router import (
+            create_credential_vault_router,
+        )
+
+        app.include_router(
+            create_credential_vault_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _vault_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "credential vault router failed to mount: %s",
+            _vault_exc,
+        )
+
+    # Echo delegation routing preferences and budget/risk guardrails REST API.
+    try:
+        from runtime.platform.ui.delegation_routing_router import (
+            create_delegation_routing_router,
+        )
+
+        app.include_router(
+            create_delegation_routing_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _routing_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "delegation routing router failed to mount: %s",
+            _routing_exc,
+        )
+
     # Codex-compatible plugin catalog. Keep it before the broad stub router
     # so the frontend /plugins page shows copied .codex-plugin manifests.
     try:

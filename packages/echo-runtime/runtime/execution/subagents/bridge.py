@@ -628,16 +628,22 @@ def _dispatch(
         merged_eph: dict[str, Any] = dict(context or {})
         use_native_cheap = False
         if use_cheap_model and "model_name" not in merged_eph:
-            try:
-                from runtime.execution.parallel_agents.stack_runner import member_execution_backend
+            react_stack = merged_eph.get("react_stack")
+            if react_stack is not None:
+                try:
+                    from runtime.execution.parallel_agents.stack_runner import (
+                        member_execution_backend,
+                    )
 
+                    use_native_cheap = member_execution_backend(react_stack, None) == "native"
+                except Exception:  # noqa: BLE001
+                    use_native_cheap = (
+                        getattr(get_ephemeral_role_runner(), "execution_backend", "native")
+                        == "native"
+                    )
+            else:
                 use_native_cheap = (
-                    member_execution_backend(merged_eph.get("react_stack"), None) == "native"
-                )
-            except Exception:  # noqa: BLE001
-                use_native_cheap = (
-                    getattr(get_ephemeral_role_runner(), "execution_backend", "native")
-                    == "native"
+                    getattr(get_ephemeral_role_runner(), "execution_backend", "native") == "native"
                 )
         if use_native_cheap:
             cheap = _resolve_cheap_subagent_model()

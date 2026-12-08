@@ -487,13 +487,58 @@ def install_antigravity(
     return bin_name, files
 
 
+def _repair_windows_binary_acl(command) -> None:
+    if os.name != "nt" or not command:
+        return
+    try:
+        from .installer import _ensure_windows_medium_integrity
+
+        exe_path = Path(command[0])
+        if exe_path.exists():
+            if exe_path.parent.exists():
+                _ensure_windows_medium_integrity(exe_path.parent)
+            _ensure_windows_medium_integrity(exe_path)
+    except Exception:  # noqa: BLE001 — best-effort retry prep only
+        pass
+
+
 def verify(command, version):
-    result = subprocess.run(
-        [*command, "--version"],
-        capture_output=True,
-        timeout=30,
-        **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
-    )
+    attempts = 2 if os.name == "nt" else 1
+    result = None
+    for attempt in range(attempts):
+        try:
+            result = subprocess.run(
+                [*command, "--version"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=30,
+                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+            )
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            _repair_windows_binary_acl(command)
+            time.sleep(0.4)
+            continue
+        if result.returncode and attempt + 1 < attempts:
+            _repair_windows_binary_acl(command)
+            time.sleep(0.4)
+            continue
+        break
+    assert result is not None
     text = (result.stdout + result.stderr).decode("utf-8", "replace")
     if result.returncode or not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", text):
-        raise ValueError("engine version smoke test failed")
+        details: list[str] = []
+        if result.returncode:
+            rc = int(result.returncode)
+            if os.name == "nt" and (rc > 0xFFFF or rc < 0):
+                details.append(f"exit {rc} (0x{rc & 0xFFFFFFFF:08X})")
+            else:
+                details.append(f"exit {rc}")
+        snippet = " ".join(text.split())
+        if snippet:
+            if len(snippet) > 160:
+                snippet = snippet[:159].rstrip() + "…"
+            details.append(snippet)
+        suffix = f" ({'; '.join(details)})" if details else ""
+        raise ValueError(f"engine version smoke test failed{suffix}")

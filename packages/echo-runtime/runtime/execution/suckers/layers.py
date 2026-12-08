@@ -196,6 +196,8 @@ READ_ONLY_SKILL_NAMES: frozenset[str] = frozenset(
         "recall_scores",
         "list_soul_history",
         "list_learned_skills",
+        "list_org_agents",
+        "list_delegation_routing_rules",
     }
 )
 

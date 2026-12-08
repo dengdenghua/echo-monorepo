@@ -155,3 +155,123 @@ def test_tool_bridge_preserves_identity_for_local_and_tenant_delegation(
 
     with pytest.raises(VerifiedBoundary):
         asyncio.run(run())
+
+
+def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_static(
+    host, monkeypatch, tmp_path
+):
+    import hashlib
+    from runtime.execution import codebuddy_roles, dsh_roles
+    from runtime.execution.suckers.registry import Skill, SkillRegistry
+    from runtime.execution.tool_engine.host_tool_broker import HostToolBroker
+
+    registry = SkillRegistry()
+    # Register in reverse order with unsorted schema properties.
+    for name in ("zeta_tool", "alpha_tool"):
+        registry.register(
+            Skill(
+                name=name,
+                description=f"desc {name}",
+                input_schema={
+                    "type": "object",
+                    "properties": {"z_param": {"type": "string"}, "a_param": {"type": "string"}},
+                    "required": ["a_param"],
+                },
+                handler=lambda **_kw: {"ok": True},
+                trusted_source="builtin://test",
+            )
+        )
+    agent = replace_agent = SimpleNamespace(
+        agent_id="member",
+        soul="A helpful member",
+        arms=[],
+        extra_skills=["zeta_tool", "alpha_tool"],
+        capabilities={"execution_backend": "codebuddy_cli"},
+    )
+    broker = HostToolBroker(
+        SimpleNamespace(executor=SimpleNamespace(registry=registry)),
+        replace_agent,
+        context={},
+        goal="test",
+        outer_thread_id="t",
+        outer_turn_id="u",
+        workspace=str(tmp_path),
+        tenant_id="acme",
+        principal_id="alice",
+        approval_provider=None,
+        is_interrupted=lambda: False,
+    )
+    assert list(broker.catalog.names) == ["alpha_tool", "zeta_tool"]
+    assert [s["name"] for s in broker.catalog.specs] == ["alpha_tool", "zeta_tool"]
+    assert list(broker.catalog.specs[0]["inputSchema"]["properties"].keys()) == [
+        "a_param",
+        "z_param",
+    ]
+
+    # Dynamic _artifact_output_root must NOT alter system prompt (preserves AcpPoolKey + KV cache).
+    captured_cb: list[tuple[str, str]] = []
+    monkeypatch.setattr(codebuddy_roles.backend, "inspect_readiness", lambda _s: {"available": True})
+
+    async def fake_cb_stream(**kwargs):
+        captured_cb.append((kwargs["system"], kwargs["text"]))
+        yield {"type": "text_delta", "delta": "ok"}
+        yield {"type": "react_completed", "success": True}
+
+    monkeypatch.setattr(codebuddy_roles.backend, "stream_prompt", fake_cb_stream)
+
+    for root in (tmp_path / "run-1", tmp_path / "run-2"):
+        sess = replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(root)})
+        asyncio.run(
+            _collect_async(
+                codebuddy_roles.stream_role(
+                    host.stack,
+                    host.agent,
+                    request=host.request,
+                    session=sess,
+                    context={},
+                    model="auto",
+                    text="hello",
+                    tool_free=True,
+                    interrupted=lambda: False,
+                )
+            )
+        )
+    assert hashlib.sha256(captured_cb[0][0].encode()).hexdigest() == hashlib.sha256(
+        captured_cb[1][0].encode()
+    ).hexdigest()
+    assert str(tmp_path / "run-1") in captured_cb[0][1]
+    assert str(tmp_path / "run-2") in captured_cb[1][1]
+
+    # Same static-system guarantee for DSH.
+    sys1 = dsh_roles._build_dsh_system(
+        host.stack,
+        host.agent,
+        request=host.request,
+        session=replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d1")}),
+        context={},
+        workspace=tmp_path,
+        tool_free=True,
+        broker=None,
+        writable=False,
+    )
+    sys2 = dsh_roles._build_dsh_system(
+        host.stack,
+        host.agent,
+        request=host.request,
+        session=replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d2")}),
+        context={},
+        workspace=tmp_path,
+        tool_free=True,
+        broker=None,
+        writable=False,
+    )
+    assert sys1 == sys2
+    noted = dsh_roles._append_turn_artifact_note(
+        "hello",
+        replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d2")}),
+    )
+    assert str(tmp_path / "d2") in noted
+
+
+async def _collect_async(gen):
+    return [item async for item in gen]

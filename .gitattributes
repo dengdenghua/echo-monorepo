@@ -2,3 +2,15 @@
 extras/desktop/licenses/** text eol=lf
 # Debian OMV package metadata and maintainer scripts require LF line endings.
 packages/echo-appliance/deploy/omv/plugin/** text eol=lf
+# Hidden coding verifiers are attested by exact SHA-256; keep LF line endings on Windows.
+benchmarks/verifiers/*.py text eol=lf
+# Kane capability bundle files are checksummed byte-for-byte against bundle.json; keep LF on Windows.
+packages/echo-runtime/resources/kane-capabilities/** text eol=lf
+packages/echo-runtime/resources/kane-capabilities/**/*.DRWDOT binary
+packages/echo-runtime/resources/kane-capabilities/**/*.slddrt binary
+packages/echo-runtime/resources/kane-capabilities/**/*.pyc binary
+# Bundled skills under runtime/execution/all_skills are hashed byte-for-byte against runtime/bundle.json; keep LF on Windows.
+packages/echo-runtime/runtime/execution/all_skills/** text eol=lf
+packages/echo-runtime/runtime/execution/all_skills/**/*.pyc binary
+# Shell scripts should stay LF on Windows checkouts.
+*.sh text eol=lf

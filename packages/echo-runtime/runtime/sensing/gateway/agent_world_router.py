@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
 from runtime.execution.agents.loader import default_agents_root  # noqa: F401
 from runtime.execution.misc.agent_avatar import pixel_agent_avatar_svg
 from runtime.platform.io import atomic_write_json, atomic_write_text, read_json_with_backup
-from runtime.platform.process.paths import app_paths, extensions_root, resources_root
+from runtime.platform.process.paths import app_paths, resources_root
 from runtime.sensing._fastapi_guard import require_fastapi
 
 # ── Re-exports from helper submodule ──────────────────────────────

@@ -21,7 +21,6 @@ import re
 import secrets
 import socket
 import ssl
-import stat
 import tempfile
 import threading
 import time
@@ -32,126 +31,50 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from appliance import native_storage
-from appliance.approval import HighRiskApprovalService, consume_request_approval
-from appliance.audit import ApplianceAudit, AuditIntegrityError
+from appliance._nas_alert_router import create_nas_alert_delivery_router
+from appliance._nas_alert_snapshot import (
+    MAX_ALERTS,
+    NasAlertSnapshotSource,
+    _alert,
+    _safe_identifier,
+    _service_alerts,
+    _timestamp,
+    _ups_alerts,
+    _valid_optional_timestamp,
+    collect_nas_alerts,
+)
+from appliance._nas_alert_state import (
+    _AAD,
+    ALERT_DELIVERY_CONFIGURE_ACTION,
+    ALERT_DELIVERY_ENVELOPE_SCHEMA,
+    ALERT_DELIVERY_FILENAME,
+    ALERT_DELIVERY_SCHEMA,
+    ALERT_DELIVERY_TEST_ACTION,
+    DEFAULT_INTERVAL_SECONDS,
+    MAX_ALERT_DELIVERY_BYTES,
+    MAX_DESTINATION_ADDRESSES,
+    MAX_PENDING_PLANS,
+    MAX_RESPONSE_HEADER_BYTES,
+    MAX_TRACKED_ALERTS,
+    MAX_WEBHOOK_PAYLOAD_BYTES,
+    PLAN_TTL_SECONDS,
+    NasAlertDeliveryError,
+    WebhookApplyRequest,
+    WebhookDesiredState,
+    _empty_state,
+    _read_envelope,
+    _valid_bearer_token,
+    _validate_state,
+    _validate_url,
+    validate_alert_delivery_state,
+)
 from appliance.native_service_health import service_health
 from appliance.native_ups import ups_status
-from appliance.security import ApplianceAuthenticator, resolve_authenticator
 
-ALERT_DELIVERY_FILENAME = "nas-alert-delivery.json"
-ALERT_DELIVERY_SCHEMA = "echo.nas-alert-delivery.v1"
-ALERT_DELIVERY_ENVELOPE_SCHEMA = "echo.nas-alert-delivery.encrypted.v1"
-ALERT_DELIVERY_CONFIGURE_ACTION = "notifications.webhook.configure"
-ALERT_DELIVERY_TEST_ACTION = "notifications.webhook.test"
-MAX_ALERT_DELIVERY_BYTES = 256 * 1024
-MAX_ALERTS = 128
-MAX_TRACKED_ALERTS = 256
-MAX_PENDING_PLANS = 32
-PLAN_TTL_SECONDS = 5 * 60
-DEFAULT_INTERVAL_SECONDS = 300
-MAX_DESTINATION_ADDRESSES = 8
-MAX_RESPONSE_HEADER_BYTES = 64 * 1024
-MAX_WEBHOOK_PAYLOAD_BYTES = 128 * 1024
-_AAD = b"echo-os/nas-alert-delivery/v1"
 _log = logging.getLogger("echo.appliance.nas_alert_delivery")
-
-
-class NasAlertDeliveryError(RuntimeError):
-    def __init__(self, status_code: int, detail: str) -> None:
-        super().__init__(detail)
-        self.status_code = status_code
-        self.detail = detail
-
-
-class WebhookDesiredState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool
-    url: SecretStr | None = Field(default=None, max_length=2048)
-    bearer_token: SecretStr | None = Field(
-        default=None,
-        alias="bearerToken",
-        max_length=4096,
-    )
-
-    @model_validator(mode="after")
-    def validate_enabled_destination(self) -> WebhookDesiredState:
-        if self.enabled and (self.url is None or not self.url.get_secret_value().strip()):
-            raise ValueError("enabled webhook delivery requires a URL")
-        return self
-
-
-class WebhookApplyRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    plan_id: str = Field(alias="planId", pattern=r"^[0-9a-f]{64}$")
-
-
-def _timestamp(value: datetime | None = None) -> str:
-    return (
-        (value or datetime.now(UTC))
-        .astimezone(UTC)
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
-
-
-def _valid_optional_timestamp(value: Any) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str) or len(value) > 32:
-        raise ValueError("invalid alert delivery timestamp")
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("alert delivery timestamp lacks a timezone")
-    return _timestamp(parsed)
-
-
-def _safe_identifier(value: Any, *, maximum: int = 128) -> str:
-    if (
-        not isinstance(value, str)
-        or not value
-        or len(value) > maximum
-        or any(character < " " for character in value)
-    ):
-        raise ValueError("invalid alert identifier")
-    return value
-
-
-def _validate_url(value: str) -> tuple[str, str]:
-    url = value.strip()
-    if not url or len(url) > 2048:
-        raise NasAlertDeliveryError(422, "webhook URL is invalid")
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-    except ValueError as exc:
-        raise NasAlertDeliveryError(422, "webhook URL is invalid") from exc
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.fragment
-        or port not in {None, 443}
-    ):
-        raise NasAlertDeliveryError(
-            422,
-            "webhook URL must use public HTTPS on port 443 without credentials or a fragment",
-        )
-    try:
-        host = parsed.hostname.encode("idna").decode("ascii").rstrip(".").lower()
-    except UnicodeError as exc:
-        raise NasAlertDeliveryError(422, "webhook hostname is invalid") from exc
-    if not host or len(host) > 253 or host == "localhost" or host.endswith(".localhost"):
-        raise NasAlertDeliveryError(422, "webhook hostname is invalid")
-    return url, host
 
 
 def _public_destination_addresses(host: str) -> tuple[tuple[int, tuple[Any, ...]], ...]:
@@ -197,17 +120,6 @@ def _public_destination_addresses(host: str) -> tuple[tuple[int, tuple[Any, ...]
 
 def _assert_public_destination(host: str) -> None:
     _public_destination_addresses(host)
-
-
-def _valid_bearer_token(value: str) -> str:
-    if (
-        not 1 <= len(value) <= 4096
-        or any(ord(character) <= 0x20 or ord(character) > 0x7E for character in value)
-        or "\r" in value
-        or "\n" in value
-    ):
-        raise NasAlertDeliveryError(422, "bearer token contains invalid characters")
-    return value
 
 
 def _request_header(name: str, value: str) -> bytes:
@@ -309,254 +221,6 @@ def _default_sender(
     if connection_failed:
         raise NasAlertDeliveryError(503, "webhook delivery failed")
     raise NasAlertDeliveryError(503, "webhook destination could not be reached")
-
-
-def _empty_state() -> dict[str, Any]:
-    return {
-        "schema": ALERT_DELIVERY_SCHEMA,
-        "enabled": False,
-        "url": None,
-        "bearerToken": None,
-        "deliveredIds": [],
-        "consecutiveFailures": 0,
-        "nextRetryAt": None,
-        "lastAttemptAt": None,
-        "lastSuccessAt": None,
-        "lastError": None,
-    }
-
-
-def _validate_state(value: Any) -> dict[str, Any]:
-    expected = {
-        "schema",
-        "enabled",
-        "url",
-        "bearerToken",
-        "deliveredIds",
-        "consecutiveFailures",
-        "nextRetryAt",
-        "lastAttemptAt",
-        "lastSuccessAt",
-        "lastError",
-    }
-    if not isinstance(value, dict) or set(value) != expected:
-        raise ValueError("invalid alert delivery state fields")
-    if value.get("schema") != ALERT_DELIVERY_SCHEMA or not isinstance(value.get("enabled"), bool):
-        raise ValueError("unsupported alert delivery state")
-    url_value = value.get("url")
-    host: str | None = None
-    if url_value is not None:
-        if not isinstance(url_value, str):
-            raise ValueError("invalid alert delivery URL")
-        url_value, host = _validate_url(url_value)
-    if value["enabled"] and host is None:
-        raise ValueError("enabled alert delivery lacks a URL")
-    token = value.get("bearerToken")
-    if token is not None:
-        if not isinstance(token, str):
-            raise ValueError("invalid alert delivery bearer token")
-        try:
-            token = _valid_bearer_token(token)
-        except NasAlertDeliveryError as exc:
-            raise ValueError("invalid alert delivery bearer token") from exc
-    delivered = value.get("deliveredIds")
-    if not isinstance(delivered, list) or len(delivered) > MAX_TRACKED_ALERTS:
-        raise ValueError("invalid alert delivery cursor")
-    identifiers = [_safe_identifier(item) for item in delivered]
-    if len(set(identifiers)) != len(identifiers):
-        raise ValueError("duplicate alert delivery cursor")
-    failures = value.get("consecutiveFailures")
-    if isinstance(failures, bool) or not isinstance(failures, int) or not 0 <= failures <= 31:
-        raise ValueError("invalid alert delivery failure count")
-    error = value.get("lastError")
-    if error is not None and error not in {"delivery_failed", "health_probe_failed"}:
-        raise ValueError("invalid alert delivery error")
-    return {
-        "schema": ALERT_DELIVERY_SCHEMA,
-        "enabled": value["enabled"],
-        "url": url_value,
-        "bearerToken": token,
-        "deliveredIds": identifiers,
-        "consecutiveFailures": failures,
-        "nextRetryAt": _valid_optional_timestamp(value.get("nextRetryAt")),
-        "lastAttemptAt": _valid_optional_timestamp(value.get("lastAttemptAt")),
-        "lastSuccessAt": _valid_optional_timestamp(value.get("lastSuccessAt")),
-        "lastError": error,
-    }
-
-
-def _read_envelope(path: Path) -> dict[str, Any]:
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or stat.S_ISLNK(info.st_mode)
-        or info.st_size < 1
-        or info.st_size > MAX_ALERT_DELIVERY_BYTES
-        or (os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077)
-    ):
-        raise ValueError("alert delivery state is unsafe")
-    if os.name == "nt":
-        from appliance.windows_state import open_private_file, private_state_directory
-
-        with (
-            private_state_directory(path.parent, protect=True),
-            os.fdopen(open_private_file(path), "r", encoding="utf-8") as handle,
-        ):
-            raw = json.load(handle)
-    else:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or set(raw) != {"schema", "ciphertext"}:
-        raise ValueError("invalid alert delivery envelope")
-    if raw.get("schema") != ALERT_DELIVERY_ENVELOPE_SCHEMA:
-        raise ValueError("unsupported alert delivery envelope")
-    return raw
-
-
-def validate_alert_delivery_state(path: Path | str, *, encryption_secret: str) -> dict[str, Any]:
-    """Decrypt and strictly validate one restored alert delivery file."""
-
-    raw = _read_envelope(Path(path))
-    try:
-        encoded = base64.b64decode(raw["ciphertext"], validate=True)
-        if len(encoded) < 13 or len(encoded) > MAX_ALERT_DELIVERY_BYTES:
-            raise ValueError("invalid alert delivery ciphertext")
-        key = hashlib.sha256(
-            b"echo-os/nas-alert-delivery/v1\0" + encryption_secret.encode("utf-8")
-        ).digest()
-        plaintext = AESGCM(key).decrypt(encoded[:12], encoded[12:], _AAD)
-        state = json.loads(plaintext)
-    except (InvalidTag, UnicodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise ValueError("alert delivery state authentication failed") from exc
-    return _validate_state(state)
-
-
-def _alert(source: str, value: Mapping[str, Any]) -> dict[str, str] | None:
-    severity = value.get("severity")
-    if severity not in {"warning", "critical"}:
-        return None
-    raw_id = _safe_identifier(value.get("id"), maximum=256)
-    message = value.get("message")
-    resource = value.get("resource", "unknown")
-    code = value.get("code", "unknown")
-    if not isinstance(message, str) or not message or len(message) > 512:
-        raise ValueError("invalid NAS alert message")
-    if not isinstance(resource, str) or not resource or len(resource) > 256:
-        raise ValueError("invalid NAS alert resource")
-    if not isinstance(code, str) or not code or len(code) > 64:
-        raise ValueError("invalid NAS alert code")
-    return {
-        "id": hashlib.sha256(f"{source}\0{raw_id}".encode()).hexdigest()[:32],
-        "source": source,
-        "code": code,
-        "severity": severity,
-        "resource": resource,
-        "message": message,
-    }
-
-
-def _ups_alerts(snapshot: Mapping[str, Any]) -> list[dict[str, str]]:
-    if snapshot.get("configured") is not True:
-        return []
-    results: list[dict[str, str]] = []
-    labels = {
-        "onBattery": ("warning", "UPS 已切换到电池供电"),
-        "lowBattery": ("critical", "UPS 电量低"),
-        "replaceBattery": ("critical", "UPS 报告需要更换电池"),
-        "shutdownPending": ("critical", "UPS 已发出强制关机信号"),
-        "offline": ("warning", "UPS 离线"),
-        "unknown": ("warning", "UPS 状态未知"),
-    }
-    devices = snapshot.get("devices")
-    if not isinstance(devices, list) or len(devices) > 16:
-        raise ValueError("invalid UPS snapshot")
-    for device in devices:
-        if not isinstance(device, dict):
-            raise ValueError("invalid UPS device")
-        state = device.get("state")
-        if state not in labels:
-            continue
-        name = _safe_identifier(device.get("name"), maximum=64)
-        severity, message = labels[state]
-        results.append(
-            {
-                "id": hashlib.sha256(f"ups\0{name}\0{state}".encode()).hexdigest()[:32],
-                "source": "ups",
-                "code": f"ups.{state}",
-                "severity": severity,
-                "resource": name,
-                "message": f"UPS {name}：{message}",
-            }
-        )
-    return results
-
-
-def _service_alerts(snapshot: Mapping[str, Any]) -> list[dict[str, str]]:
-    raw_alerts = snapshot.get("activeAlerts", [])
-    if not isinstance(raw_alerts, list) or len(raw_alerts) > MAX_ALERTS:
-        raise ValueError("invalid system service health snapshot")
-    return [item for value in raw_alerts if (item := _alert("service", value))]
-
-
-def collect_nas_alerts(
-    storage_snapshot: Mapping[str, Any],
-    ups_snapshot: Mapping[str, Any],
-    service_snapshot: Mapping[str, Any] | None = None,
-) -> list[dict[str, str]]:
-    """Return one bounded, stable warning/critical alert snapshot."""
-
-    raw_alerts = storage_snapshot.get("activeAlerts")
-    if not isinstance(raw_alerts, list) or len(raw_alerts) > MAX_ALERTS:
-        raise ValueError("invalid storage health snapshot")
-    alerts = [item for value in raw_alerts if (item := _alert("storage", value))]
-    alerts.extend(_ups_alerts(ups_snapshot))
-    if service_snapshot is not None:
-        alerts.extend(_service_alerts(service_snapshot))
-    if len(alerts) > MAX_ALERTS or len({item["id"] for item in alerts}) != len(alerts):
-        raise ValueError("invalid or duplicate NAS alerts")
-    return sorted(alerts, key=lambda item: (item["severity"] != "critical", item["id"]))
-
-
-class NasAlertSnapshotSource:
-    """Share one short-lived hardware probe across independent delivery channels."""
-
-    def __init__(
-        self,
-        *,
-        storage_reader: Callable[[], Mapping[str, Any]] = native_storage.storage_health,
-        ups_reader: Callable[[], Mapping[str, Any]] = ups_status,
-        service_reader: Callable[[], Mapping[str, Any]] = service_health,
-        cache_seconds: float = 30.0,
-        monotonic: Callable[[], float] = time.monotonic,
-    ) -> None:
-        if cache_seconds < 0:
-            raise ValueError("NAS alert snapshot cache must not be negative")
-        self._storage_reader = storage_reader
-        self._ups_reader = ups_reader
-        self._service_reader = service_reader
-        self._cache_seconds = cache_seconds
-        self._monotonic = monotonic
-        self._lock = threading.Lock()
-        self._cached_at: float | None = None
-        self._cached: list[dict[str, str]] | None = None
-
-    def read(self) -> list[dict[str, str]]:
-        with self._lock:
-            now = self._monotonic()
-            if (
-                self._cached is not None
-                and self._cached_at is not None
-                and self._cache_seconds > 0
-                and now - self._cached_at <= self._cache_seconds
-            ):
-                return copy.deepcopy(self._cached)
-            alerts = collect_nas_alerts(
-                self._storage_reader(),
-                self._ups_reader(),
-                self._service_reader(),
-            )
-            self._cached = copy.deepcopy(alerts)
-            self._cached_at = now
-            return alerts
 
 
 class NasAlertDeliveryService:
@@ -917,122 +581,6 @@ class NasAlertDeliveryService:
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=timeout)
-
-
-def create_nas_alert_delivery_router(
-    service: NasAlertDeliveryService,
-    *,
-    approval: HighRiskApprovalService,
-    audit: ApplianceAudit,
-    jwt_secret: str | None = None,
-    authenticator: ApplianceAuthenticator | None = None,
-) -> APIRouter:
-    auth = resolve_authenticator(jwt_secret=jwt_secret, authenticator=authenticator)
-    require_operator = auth.operator_dependency()
-    router = APIRouter(prefix="/api/appliance/notifications", tags=["appliance", "notifications"])
-
-    def record(*, actor: str, action: str, target: str, outcome: str) -> None:
-        try:
-            audit.record(
-                actor=actor,
-                action=action,
-                target=target,
-                outcome=outcome,
-                metadata={"channel": "webhook", "secretsRedacted": True},
-            )
-        except (OSError, AuditIntegrityError) as exc:
-            raise HTTPException(503, "appliance audit integrity check failed") from exc
-
-    @router.get("/webhook")
-    def status(_actor: str = Depends(require_operator)) -> dict[str, Any]:
-        return service.status()
-
-    @router.post("/webhook/plan")
-    def plan(
-        body: WebhookDesiredState,
-        _actor: str = Depends(require_operator),
-    ) -> dict[str, Any]:
-        try:
-            return service.plan(body)
-        except NasAlertDeliveryError as exc:
-            raise HTTPException(exc.status_code, exc.detail) from exc
-
-    @router.post("/webhook/apply")
-    def apply(
-        body: WebhookApplyRequest,
-        request: Request,
-        actor: str = Depends(require_operator),
-    ) -> dict[str, Any]:
-        plan_id = body.plan_id
-        consume_request_approval(
-            request,
-            approval,
-            actor=actor,
-            action=ALERT_DELIVERY_CONFIGURE_ACTION,
-            target=plan_id,
-        )
-        record(
-            actor=actor,
-            action=ALERT_DELIVERY_CONFIGURE_ACTION,
-            target=plan_id,
-            outcome="attempted",
-        )
-        try:
-            result = service.apply(plan_id)
-        except NasAlertDeliveryError as exc:
-            record(
-                actor=actor,
-                action=ALERT_DELIVERY_CONFIGURE_ACTION,
-                target=plan_id,
-                outcome="failed",
-            )
-            raise HTTPException(exc.status_code, exc.detail) from exc
-        record(
-            actor=actor,
-            action=ALERT_DELIVERY_CONFIGURE_ACTION,
-            target=plan_id,
-            outcome="succeeded",
-        )
-        return result
-
-    @router.post("/webhook/test")
-    def send_test(
-        request: Request,
-        actor: str = Depends(require_operator),
-    ) -> dict[str, Any]:
-        target = service.status()["revision"]
-        consume_request_approval(
-            request,
-            approval,
-            actor=actor,
-            action=ALERT_DELIVERY_TEST_ACTION,
-            target=target,
-        )
-        record(
-            actor=actor,
-            action=ALERT_DELIVERY_TEST_ACTION,
-            target=target,
-            outcome="attempted",
-        )
-        try:
-            result = service.send_test()
-        except NasAlertDeliveryError as exc:
-            record(
-                actor=actor,
-                action=ALERT_DELIVERY_TEST_ACTION,
-                target=target,
-                outcome="failed",
-            )
-            raise HTTPException(exc.status_code, exc.detail) from exc
-        record(
-            actor=actor,
-            action=ALERT_DELIVERY_TEST_ACTION,
-            target=target,
-            outcome="succeeded",
-        )
-        return result
-
-    return router
 
 
 __all__ = [

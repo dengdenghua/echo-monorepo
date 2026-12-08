@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 
 @dataclass(frozen=True)
@@ -455,9 +456,10 @@ def compute_agent_benchmark(
 
 
 def _case_row(base: Path, case: AgentBenchmarkCase) -> dict[str, Any]:
-    path_rows = [{"path": path, "exists": (base / path).exists()} for path in case.paths]
+    resolved_rows = [(path, resolve_repo_path(base, path)) for path in case.paths]
+    path_rows = [{"path": path, "exists": resolved.exists()} for path, resolved in resolved_rows]
     haystack = "\n".join(
-        _read_text(base / str(row["path"])) for row in path_rows if row["exists"]
+        _read_text(resolved) for _, resolved in resolved_rows if resolved.exists()
     ).lower()
     missing_paths = [str(row["path"]) for row in path_rows if not row["exists"]]
     missing_terms = [term for term in case.required_terms if term.lower() not in haystack]

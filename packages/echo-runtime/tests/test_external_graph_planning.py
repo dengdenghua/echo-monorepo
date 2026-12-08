@@ -231,7 +231,7 @@ def test_mesh_driver_uses_external_planning_without_native_fallback(
     if valid:
         assert run.call_args.args[0].strategy == f"{engine}_planner"
         assert results[0].all_successful, [arm.reason for arm in results[0].arm_results]
-        assert any('"content": "before"' in item.text for item in turn.items)
+        assert any("n0 · read_file" in item.text and "before" in item.text for item in turn.items)
 
 
 @pytest.mark.parametrize("engine", ["opencode", "codex"])

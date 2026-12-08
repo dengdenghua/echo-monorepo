@@ -373,7 +373,20 @@ async def _acquire_dsh_session(
 
     session_cwd = Path(client.cwd)
     if reused and prev_sid and not resume_session_id:
-        return client, cleanup, prev_sid, None, True
+        if not mcp_servers:
+            return client, cleanup, prev_sid, None, True
+        if client.supports_load_session:
+            try:
+                session = await client.load_session(
+                    session_id=prev_sid,
+                    cwd=session_cwd,
+                    mcp_servers=mcp_servers,
+                )
+                sid = str(session.get("sessionId") or prev_sid).strip()
+                if sid:
+                    return client, cleanup, sid, session.get("configOptions"), True
+            except AcpError:
+                pass
     if resume_session_id and client.supports_load_session:
         session = await client.load_session(
             session_id=resume_session_id,

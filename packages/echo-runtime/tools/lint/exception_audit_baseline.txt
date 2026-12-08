@@ -8,14 +8,10 @@ runtime/execution/gemini_roles.py:251
 runtime/execution/misc/document_extraction.py:205
 runtime/execution/misc/document_process_limits.py:427
 runtime/execution/parallel_agents/_batch_host.py:137
-runtime/execution/suckers/echo_chromium_client.py:72
-runtime/execution/suckers/echo_chromium_client.py:110
-runtime/execution/suckers/echo_chromium_client.py:149
 runtime/execution/workspace_isolation.py:131
 runtime/memory/hemolymph/_image_index_builder.py:495
-runtime/memory/hemolymph/image_semantic_index.py:136
 runtime/platform/system_memory.py:48
 runtime/platform/system_memory.py:73
 runtime/platform/system_memory.py:90
 runtime/platform/system_memory.py:111
-runtime/tentacle/continuity_bus.py:844
+runtime/tentacle/continuity_bus.py:595

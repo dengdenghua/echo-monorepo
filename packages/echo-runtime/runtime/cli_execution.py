@@ -46,9 +46,11 @@ def cli_execution_boundary(*, engine, agent, prompt, thread_id, metadata, provid
         server_auto_approve=metadata["permission_mode"] == "bypassPermissions",
         authorization_intent=prompt,
     )
+    request = ExecutionRequest(task, prompt)
     session = replace(
         boundary.session,
+        execution_request=request,
         agent=agent,
         metadata={**boundary.session.metadata, "_execution_task": task},
     )
-    return ExecutionRequest(task, prompt), session
+    return request, session

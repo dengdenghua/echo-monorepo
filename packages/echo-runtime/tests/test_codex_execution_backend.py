@@ -34,6 +34,7 @@ from runtime.safety.sandboxing.sandbox import (
     SandboxViolation,
     SeatbeltBackend,
 )
+from runtime.safety.sandboxing.windows_appcontainer import WindowsAppContainerBackend
 from runtime.safety.sandboxing.windows_mxc import WindowsMXCBackend
 
 
@@ -649,6 +650,48 @@ async def test_required_windows_outer_boundary_never_uses_host_control_plane(
         ),
     )
     with pytest.raises(CodexSecurityError, match="required outer Windows MXC"):
+        await session.start()
+    assert client.calls == []
+    assert security.prepare_kwargs is None
+
+
+@pytest.mark.asyncio
+async def test_local_windows_appcontainer_uses_host_control_plane(tmp_path: Path) -> None:
+    session, security, context, _factory, client = _make_session(
+        tmp_path,
+        require_hard=False,
+        process_backend=BackendChoice(
+            backend=WindowsAppContainerBackend(),
+            name="windows-appcontainer",
+            hard=True,
+            strict=False,
+        ),
+    )
+    await session.start()
+    assert session.outer_sandbox == "host_control_plane"
+    assert security.prepare_kwargs is not None
+    assert security.prepare_kwargs["outer_hard_sandbox_active"] is False
+    assert client.config.command == ("/opt/codex", "app-server", "--listen", "stdio://")
+    assert client.config.env_overrides == context.launch_env()
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("require_hard, strict", [(True, False), (False, True)])
+async def test_required_windows_appcontainer_never_uses_host_control_plane(
+    tmp_path, require_hard, strict
+):
+    session, security, _context, _factory, client = _make_session(
+        tmp_path,
+        require_hard=require_hard,
+        process_backend=BackendChoice(
+            backend=WindowsAppContainerBackend(),
+            name="windows-appcontainer",
+            hard=True,
+            strict=strict,
+        ),
+    )
+    with pytest.raises(CodexSecurityError, match="required outer Windows AppContainer"):
         await session.start()
     assert client.calls == []
     assert security.prepare_kwargs is None

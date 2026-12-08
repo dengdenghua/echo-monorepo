@@ -23,7 +23,6 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from runtime.execution.misc.skill_policy import (
@@ -32,8 +31,22 @@ from runtime.execution.misc.skill_policy import (
     resolve_agent_skill_policy,
     resolve_context_tool_policy,
 )
-from runtime.execution.tool_engine.effect_receipts import should_refresh_read_result
 from runtime.execution.tool_engine._broker_cancellation import run_broker_sync
+from runtime.execution.tool_engine._broker_catalog import (
+    _MAX_SELECTED_PLUGINS as _MAX_SELECTED_PLUGINS,
+)
+from runtime.execution.tool_engine._broker_catalog import (
+    _SAFE_PLUGIN_ID as _SAFE_PLUGIN_ID,
+)
+from runtime.execution.tool_engine._broker_catalog import (
+    _canonicalize_schema,
+    _catalog_agent,
+    _load_selected_plugin_actions,
+)
+from runtime.execution.tool_engine._broker_catalog import (
+    _selected_plugin_ids as _selected_plugin_ids,
+)
+from runtime.execution.tool_engine.effect_receipts import should_refresh_read_result
 from runtime.execution.tool_engine.native_tool_execution import execute_native_tool_call
 from runtime.execution.tool_engine.session_metadata import project_tool_session_metadata
 from runtime.execution.tool_engine.tool_images import valid_inline_image
@@ -80,9 +93,7 @@ _MAX_ARGUMENT_DEPTH = 16
 _MAX_ARGUMENT_NODES = 2_048
 _MAX_ARGUMENT_CHARS = 65_536
 _MAX_ARGUMENT_STRING_CHARS = 32_768
-_MAX_SELECTED_PLUGINS = 32
 _SAFE_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
-_SAFE_PLUGIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/\-]{0,127}\Z")
 _TAINT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
@@ -319,123 +330,6 @@ def _effective_tool_policy(agent: Any, context: Mapping[str, Any]):
     )
 
 
-def _selected_plugin_ids(goal: str, context: Mapping[str, Any]) -> tuple[str, ...]:
-    """Return bounded, explicit Echo plugin selections for this turn.
-
-    ``plugin_grants`` is the standard delegated-agent context field. Direct
-    turns use the same ``@plugin:...`` / ``plugin://...`` mention parser as
-    Cerebrum. Values are identifiers only: neither this function nor the
-    loader accepts a caller-supplied filesystem root.
-    """
-
-    candidates = coerce_skill_names(context.get("plugin_grants"))
-    try:
-        from runtime.core.cerebrum.input_mentions import parse_input_mentions
-
-        candidates.extend(parse_input_mentions(goal).plugins)
-    except (
-        ImportError,
-        AttributeError,
-        TypeError,
-        ValueError,
-    ):  # best-effort: explicit grants remain
-        pass
-
-    selected: list[str] = []
-    seen: set[str] = set()
-    for raw in candidates:
-        plugin_id = str(raw or "").strip()
-        canonical = plugin_id.casefold()
-        if (
-            not _SAFE_PLUGIN_ID.fullmatch(plugin_id)
-            or canonical in seen
-            or len(selected) >= _MAX_SELECTED_PLUGINS
-        ):
-            continue
-        seen.add(canonical)
-        selected.append(plugin_id)
-    return tuple(selected)
-
-
-def _load_selected_plugin_actions(
-    registry: Any,
-    *,
-    goal: str,
-    context: Mapping[str, Any],
-    role_skills: tuple[str, ...] = (),
-) -> tuple[str, ...]:
-    """Load only prompt actions from explicitly selected Codex plugins.
-
-    The shared loader deliberately ignores plugin MCP servers, apps, commands,
-    hooks and agents. We additionally verify every returned action against the
-    live tenant-filtered registry and its ``plugin://`` provenance before it
-    can become an allowlist grant.
-    """
-
-    explicit = _selected_plugin_ids(goal, context)
-    # Role-owned plugin actions are also explicit bindings. Loading their package
-    # must not grant its other actions; only user-selected packages grant siblings.
-    bound = tuple(
-        dict.fromkeys(
-            name.split("__", 1)[0]
-            for name in role_skills
-            if "__" in name and _SAFE_PLUGIN_ID.fullmatch(name.split("__", 1)[0])
-        )
-    )
-    selected = tuple(dict.fromkeys((*explicit, *bound)))[:_MAX_SELECTED_PLUGINS]
-    if not selected:
-        return ()
-    try:
-        from runtime.execution.suckers.codex_plugin_skills import (
-            load_codex_plugin_skills,
-        )
-
-        report = load_codex_plugin_skills(registry, selected)
-    except (ImportError, AttributeError, OSError, TypeError, ValueError) as exc:
-        _logger.warning(
-            "Selected Codex plugin skills could not be loaded (%s)",
-            type(exc).__name__,
-        )
-        return ()
-
-    actions: list[str] = []
-    for load in report.loads:
-        if not load.found or load.error:
-            continue
-        expected_source = f"plugin://{load.plugin_id}/"
-        for action in (*load.loaded_actions, *load.already_registered):
-            if load.plugin_id not in explicit and action not in role_skills:
-                continue
-            if action in actions:
-                continue
-            try:
-                skill = registry.get(action)
-                enabled = registry.is_enabled(action)
-            except (AttributeError, KeyError, TypeError, ValueError):
-                continue
-            source = str(getattr(skill, "trusted_source", "") or "")
-            if enabled and source.startswith(expected_source):
-                actions.append(action)
-    return tuple(actions)
-
-
-def _catalog_agent(agent: Any, policy: Any) -> Any:
-    """Present an effective policy to the shared tool-spec builder."""
-
-    if policy.allow_all:
-        return None
-    return SimpleNamespace(
-        agent_id=str(getattr(agent, "agent_id", "") or "engine-role"),
-        arms=(
-            SimpleNamespace(
-                arm_id="engine-effective-turn-policy",
-                allowed_skills=tuple(policy.allowed),
-            ),
-        ),
-        extra_skills=(),
-    )
-
-
 class HostToolBroker:
     """Execute one frozen host tool catalog for one exact engine turn."""
 
@@ -554,6 +448,7 @@ class HostToolBroker:
                 user_context=dict(self._context),
             )
 
+        specs = sorted(specs, key=lambda spec: str(getattr(spec, "name", "") or "").strip())
         used_names: set[str] = set()
         entries: dict[str, _CatalogEntry] = {}
         advertised_specs: list[dict[str, Any]] = []
@@ -563,7 +458,7 @@ class HostToolBroker:
                 continue
             advertised = _advertised_name(skill_name, used_names)
             schema_value = getattr(spec, "input_schema", None)
-            schema = (
+            schema = _canonicalize_schema(
                 dict(schema_value)
                 if isinstance(schema_value, Mapping)
                 else {"type": "object", "properties": {}, "additionalProperties": True}
@@ -608,10 +503,11 @@ class HostToolBroker:
                     "inputSchema": schema,
                 }
             )
-        self._entries = entries
+        advertised_specs.sort(key=lambda item: item["name"])
+        self._entries = {name: entries[name] for name in sorted(entries)}
         self.catalog = HostToolCatalog(
             specs=tuple(advertised_specs),
-            names=tuple(entries),
+            names=tuple(self._entries),
         )
 
     def bind_inner_scope(self, *, thread_id: str, turn_id: str) -> None:

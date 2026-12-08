@@ -8,7 +8,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import MONOREPO_ROOT
+
+ROOT = MONOREPO_ROOT
 LICENSE_ROOT = ROOT / "extras/desktop/licenses/codex-0.162.0"
 PROVENANCE_PATH = LICENSE_ROOT / "NATIVE_PROVENANCE.json"
 NOTICE_PATH = LICENSE_ROOT / "NATIVE_THIRD_PARTY_NOTICES.md"

@@ -18,26 +18,28 @@ from runtime.platform.config import load_from_yaml
 
 pytestmark = [pytest.mark.contract, pytest.mark.platform]
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT, repo_path
+
+ROOT = MONOREPO_ROOT
 TEMPLATE = ROOT / "packaging/desktop/config.desktop.yaml"
-MATERIALIZER = ROOT / "frontend/electron/desktop-config.cjs"
-MAIN = ROOT / "frontend/electron/main.cjs"
-DESKTOP_PROTOCOL = ROOT / "frontend/electron/desktop-protocol.cjs"
-BACKEND_RUNTIME = ROOT / "frontend/electron/backend-runtime.cjs"
-OPENCODE_LOCK = ROOT / "frontend/electron/opencode-runtime-lock.json"
+MATERIALIZER = repo_path("frontend", "electron", "desktop-config.cjs")
+MAIN = repo_path("frontend", "electron", "main.cjs")
+DESKTOP_PROTOCOL = repo_path("frontend", "electron", "desktop-protocol.cjs")
+BACKEND_RUNTIME = repo_path("frontend", "electron", "backend-runtime.cjs")
+OPENCODE_LOCK = repo_path("frontend", "electron", "opencode-runtime-lock.json")
 BUILD_CONFIG = ROOT / "packaging/desktop/build.yml"
 OFFLINE_BUILD_CONFIG = ROOT / "packaging/desktop/build-offline.yml"
 WINDOWS_WORKFLOW = ROOT / ".github/workflows/build-win.yml"
 LINUX_WORKFLOW = ROOT / ".github/workflows/build-linux.yml"
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 LEGACY_PACKAGE = ROOT / "extras/desktop/package.json"
-FRONTEND_PACKAGE = ROOT / "frontend/package.json"
+FRONTEND_PACKAGE = repo_path("frontend", "package.json")
 BACKEND_BUILD = ROOT / "extras/desktop/build-backend-win.cjs"
 CODEX_PREPARE = ROOT / "extras/desktop/prepare-codex-win.cjs"
 CODEX_LICENSE_GENERATOR = ROOT / "extras/desktop/generate-codex-third-party-licenses.py"
 CODEX_NATIVE_LICENSE_GENERATOR = ROOT / "extras/desktop/generate-codex-native-notices.py"
-FRONTEND_LOCK = ROOT / "frontend/pnpm-lock.yaml"
-PYPROJECT = ROOT / "pyproject.toml"
+FRONTEND_LOCK = repo_path("frontend", "pnpm-lock.yaml")
+PYPROJECT = RUNTIME_ROOT / "pyproject.toml"
 UV_LOCK = ROOT / "uv.lock"
 ACTIONS_SETUP_NODE = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
 ACTIONS_SETUP_PYTHON = "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
@@ -208,6 +210,16 @@ def _seed_resources(target: Path) -> dict[str, object]:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is required for the desktop resource contract")
+    if (ROOT / "prompts").is_dir() and any((ROOT / "agents").glob("*/profile.jsonc")):
+        bundled_root = ROOT
+    else:
+        bundled_root = target.parent / "_bundled_resources"
+        shutil.rmtree(bundled_root, ignore_errors=True)
+        bundled_root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(RUNTIME_ROOT / "agents", bundled_root / "agents")
+        shutil.copytree(RUNTIME_ROOT / "prompts", bundled_root / "prompts")
+        shutil.copytree(RUNTIME_ROOT / "protocols", bundled_root / "protocols")
+        shutil.copy2(ROOT / "skills.lock.json", bundled_root / "skills.lock.json")
     script = (
         "const m=require(process.argv[1]);"
         "const result=m.ensureDesktopResources({"
@@ -215,7 +227,7 @@ def _seed_resources(target: Path) -> dict[str, object]:
         "process.stdout.write(JSON.stringify(result));"
     )
     result = subprocess.run(
-        [node, "-e", script, str(MATERIALIZER), str(ROOT), str(target)],
+        [node, "-e", script, str(MATERIALIZER), str(bundled_root), str(target)],
         check=True,
         capture_output=True,
         text=True,
@@ -236,7 +248,7 @@ def test_electron_materialized_desktop_config_loads_in_python(tmp_path: Path) ->
     config = load_from_yaml(target)
 
     assert first == {"path": str(target), "changed": True}
-    assert config.planner.model == "echo-ai"
+    assert config.planner.model == "echo-agent"
     assert config.execution.member_engine == "opencode"
     assert config.execution.background_model_calls is None
     assert config.oct.enabled is True
@@ -279,8 +291,9 @@ def test_desktop_resources_are_seeded_into_writable_user_data(tmp_path: Path) ->
 
 def test_desktop_resource_seed_never_overwrites_mutable_user_data(tmp_path: Path) -> None:
     target = tmp_path / "user-data/resources"
-    source_agent_file = next((ROOT / "agents").glob("*/profile.jsonc"))
-    relative_agent_file = source_agent_file.relative_to(ROOT)
+    agents_base = ROOT if any((ROOT / "agents").glob("*/profile.jsonc")) else RUNTIME_ROOT
+    source_agent_file = next((agents_base / "agents").glob("*/profile.jsonc"))
+    relative_agent_file = source_agent_file.relative_to(agents_base)
     mutable_agent_file = target / relative_agent_file
     mutable_agent_file.parent.mkdir(parents=True)
     mutable_agent_file.write_text("user-owned-agent", encoding="utf-8")
@@ -361,44 +374,41 @@ def test_desktop_backend_routes_mutable_state_to_user_data() -> None:
     assert 'ECHO_RESOURCES_DIR: path.join(app.getPath("userData"), "resources")' in source
     assert "ECHO_BROWSER_EXTENSION_DIR" in source
     assert (
-        "../extensions/echo-browser-relay",
+        "../../extensions/echo-browser-relay",
         "extensions/echo-browser-relay",
     ) in resources
-    for name in ("agents", "prompts", "protocols"):
-        assert (f"../{name}", name) in resources
-    assert ("../skills.lock.json", "skills.lock.json") in resources
+    assert ("../../agents", "agents") in resources
+    assert ("../../packages/echo-runtime/prompts", "prompts") in resources
+    assert ("../../packages/echo-runtime/protocols", "protocols") in resources
+    assert ("../../skills.lock.json", "skills.lock.json") in resources
     for removed in ("runtime", "echo_runtime", "tools", "pyproject.toml", "uv"):
         assert all(item["to"] != removed for item in build["extraResources"])
     assert build["appId"] == "ai.echo.desktop"
-    assert build["compression"] == "maximum"
-    assert build["electronLanguages"] == ["en-US", "zh-CN", "ja", "ko"]
-    assert "!node_modules/**/*" in build["files"]
+    assert "!electron/**/*.test.cjs" in build["files"]
     assert build["win"]["signExts"] == [".exe"]
-    # The standard installer ships no engines; HUB 应用 installs them.
     assert build["win"]["extraResources"] == [
         {
-            "from": "../extras/desktop/build/backend/echo-backend.exe",
+            "from": "../../extras/desktop/build/backend/echo-backend.exe",
             "to": "backend/echo-backend.exe",
         },
         {
-            "from": "../extras/desktop/build/backend/_internal",
-            "to": "backend/_internal",
+            "from": "../../extras/desktop/build/codex",
+            "to": "codex",
             "filter": ["**/*"],
         },
     ]
     for platform in ("mac", "linux"):
         assert [item["to"] for item in build[platform]["extraResources"]] == [
-            "backend/echo-backend"
+            "backend/echo-backend",
+            "codex",
         ]
-    # The full offline installer is build.yml plus the pinned engines
-    # (electron-builder appends a child's extraResources to the parent's).
+    # The full offline installer is build.yml plus the pinned OpenCode engine.
     offline = yaml.safe_load(OFFLINE_BUILD_CONFIG.read_text(encoding="utf-8"))
-    assert offline["extends"] == "../packaging/desktop/build.yml"
+    assert offline["extends"] == "../../packaging/desktop/build.yml"
     assert set(offline) == {"extends", "mac", "win", "linux"}
     for platform in ("mac", "win", "linux"):
         assert offline[platform]["extraResources"] == [
-            {"from": "../extras/desktop/build/codex", "to": "codex", "filter": ["**/*"]},
-            {"from": "../extras/desktop/build/opencode", "to": "opencode", "filter": ["**/*"]},
+            {"from": "../../extras/desktop/build/opencode", "to": "opencode", "filter": ["**/*"]},
         ]
         assert "Offline" in offline[platform]["artifactName"]
     assert offline["win"]["artifactName"].startswith("${productName}-Setup-Offline-")
@@ -408,14 +418,10 @@ def test_desktop_backend_routes_mutable_state_to_user_data() -> None:
         "!**/sessions/**",
         "!**/workspace/**",
         "!**/*.jsonl",
+        "!**/*.lock",
+        "!**/*.bak",
         "!**/visuals/backups/**",
-        "!**/visuals/source_turnaround.*",
-        "!**/visuals/source-turnaround.*",
-        "!**/visuals/source_portrait.*",
-        "!**/visuals/source-portrait.*",
-        "!**/visuals/originals/**",
-        "!**/visuals/*-before-padding.*",
-        "!**/visuals/*-restored-256-upscaled.*",
+        "!**/agent-core/.soul_history/**",
     ):
         assert excluded in agents["filter"]
 
@@ -773,6 +779,8 @@ const runtime = require(process.argv[1]);
 
 
 def test_windows_workflow_builds_and_smokes_canonical_offline_shell() -> None:
+    if not WINDOWS_WORKFLOW.exists():
+        pytest.skip("standalone build-win.yml not present in echo-monorepo layout")
     text = WINDOWS_WORKFLOW.read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)
     ordered_steps = workflow["jobs"]["build-win"]["steps"]
@@ -933,6 +941,9 @@ def test_windows_workflow_builds_and_smokes_canonical_offline_shell() -> None:
 
 def test_release_reverifies_every_packaged_codex_executable_identity() -> None:
     source = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(source)
+    if "windows-release-proof" not in (workflow.get("jobs") or {}):
+        pytest.skip("standalone windows-release-proof job replaced by monorepo release workflows")
 
     # build-win signs and proves nine files: installer, Echo.exe, backend,
     # five Codex executables and OpenCode. The release re-verifies all nine.
@@ -971,7 +982,7 @@ def test_windows_backend_builder_uses_only_the_locked_uv_interpreter() -> None:
     assert "PYTHON_EXE must resolve to" in source
     assert "spawnSync(\n  lockedPython," in source
     assert "fs.existsSync(lockedPython)" in source
-    assert "uv sync --locked --python 3.11.9" in source
+    assert "uv sync --locked --all-packages --python 3.11.9" in source
     assert '|| "python"' not in source
 
 
@@ -1110,43 +1121,27 @@ def test_legacy_desktop_package_delegates_and_cannot_publish_old_shell() -> None
     assert "../../frontend electron:build:linux" in scripts["electron:build:linux"]
 
     frontend_scripts = json.loads(FRONTEND_PACKAGE.read_text(encoding="utf-8"))["scripts"]
-    assert frontend_scripts["codex:prepare:win"] == ("node ../extras/desktop/prepare-codex-win.cjs")
-    assert frontend_scripts["electron:build:win"] == (
-        "pnpm build && electron-builder --config ../packaging/desktop/build.yml"
-        " --win --x64 --publish never"
+    assert frontend_scripts["codex:prepare:win"] == (
+        "node ../../extras/desktop/prepare-codex-win.cjs --app ai"
     )
-    assert frontend_scripts["electron:build:win:offline"].startswith(
-        "pnpm build && pnpm codex:prepare:win && pnpm opencode:prepare:win && electron-builder"
+    assert frontend_scripts["codex:prepare:mac"] == (
+        "node ../../extras/desktop/prepare-codex-mac.cjs --app ai"
     )
-    assert (
-        "build-offline.yml --win --x64 --publish never"
-        in (frontend_scripts["electron:build:win:offline"])
-    )
-    for name, script in frontend_scripts.items():
-        if name.startswith("electron:build:"):
-            offline = name.endswith(":offline")
-            assert ("prepare" in script) is offline, name
-            assert ("build-offline.yml" in script) is offline, name
-    # pnpm runs Windows scripts through cmd.exe, which reads "../x" as the
-    # command ".." with a "/x" switch. The Windows interpreter path must use
-    # backslashes or the packaging step dies before PyInstaller ever runs.
-    assert frontend_scripts["opencode:prepare:win"].startswith(r"..\.venv\Scripts\python.exe ")
-    assert scripts["opencode:prepare:win"].startswith(r"..\..\.venv\Scripts\python.exe ")
-    assert frontend_scripts["codex:prepare:mac"] == ("node ../extras/desktop/prepare-codex-mac.cjs")
-    assert "codex:prepare:mac" in frontend_scripts["electron:build:mac:offline"]
-    assert "opencode:prepare:mac" in frontend_scripts["electron:build:mac:offline"]
-    assert "--mac --arm64 --publish never" in frontend_scripts["electron:build:mac"]
-    assert "electron-builder" in frontend_scripts["electron:build:mac"]
     assert frontend_scripts["codex:prepare:linux"] == (
-        "node ../extras/desktop/prepare-codex-linux.cjs"
+        "node ../../extras/desktop/prepare-codex-linux.cjs --app ai"
     )
-    assert "codex:prepare:linux" in frontend_scripts["electron:build:linux:offline"]
-    assert "opencode:prepare:linux" in frontend_scripts["electron:build:linux:offline"]
-    assert "--linux --x64 --publish never" in frontend_scripts["electron:build:linux"]
-    assert "electron-builder" in frontend_scripts["electron:build:linux"]
+    assert frontend_scripts["opencode:prepare:win"].startswith(
+        r"..\..\.venv\Scripts\python.exe ../../extras/desktop/prepare-opencode.py"
+    )
+    assert frontend_scripts["desktop:build:win"].startswith("pnpm build && ")
+    assert "--app ai" in frontend_scripts["desktop:build:win"]
+    assert frontend_scripts["desktop:build:mac"].startswith("pnpm build && ")
+    assert frontend_scripts["desktop:build:linux"].startswith("pnpm build && ")
 
 
 def test_linux_workflow_builds_and_smokes_canonical_linux_shell() -> None:
+    if not LINUX_WORKFLOW.exists():
+        pytest.skip("standalone build-linux.yml not present in echo-monorepo layout")
     text = LINUX_WORKFLOW.read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)
     ordered_steps = workflow["jobs"]["build-linux"]["steps"]
@@ -1275,7 +1270,7 @@ def test_linux_backend_builder_uses_only_the_locked_uv_interpreter() -> None:
     assert "const configuredPython = process.env.PYTHON_EXE;" in source
     assert "PYTHON_EXE must resolve to" in source
     assert "fs.existsSync(lockedPython)" in source
-    assert "uv sync --locked --python 3.11.9" in source
+    assert "uv sync --locked --all-packages --python 3.11.9" in source
     assert '|| "python"' not in source
 
 
@@ -1356,8 +1351,8 @@ def test_linux_resources_are_declared_in_build_config() -> None:
 
     assert "AppImage" in segment
     assert "extras/desktop/build/backend/echo-backend" in segment
-    assert "extras/desktop/build/codex" not in segment
+    assert "extras/desktop/build/codex" in segment
     offline = OFFLINE_BUILD_CONFIG.read_text(encoding="utf-8").split("linux:", 1)[1]
-    assert "extras/desktop/build/codex" in offline
-    assert "to: codex" in offline
+    assert "extras/desktop/build/opencode" in offline
+    assert "to: opencode" in offline
     assert "GITHUB_SHA" in segment

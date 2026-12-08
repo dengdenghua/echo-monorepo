@@ -35,8 +35,15 @@ from pathlib import Path
 
 import pytest
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT
+
+_REPO_ROOT = RUNTIME_ROOT
 _AUTO_DIR = _REPO_ROOT / "docs" / "auto"
+_GENERATOR = MONOREPO_ROOT / "scripts" / "gen_wiki.py"
+pytestmark = pytest.mark.skipif(
+    not _GENERATOR.is_file(),
+    reason="standalone scripts/gen_wiki.py not present in echo-monorepo layout",
+)
 
 
 def _import_generator():

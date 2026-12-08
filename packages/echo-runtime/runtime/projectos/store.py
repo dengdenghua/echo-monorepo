@@ -9,16 +9,13 @@ import json
 import sqlite3
 import threading
 import time
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 from runtime.platform.io.sqlite import connect_closing
 from runtime.platform.io.sqlite_schema import configure, migrate
 from runtime.projectos._store_event_write import insert_sealed_event
 from runtime.projectos._store_helpers import (
-    _MAX_NAME_LENGTH,
     _available_milestone_id,
     _json_dict,
     _milestone_from_doc,
@@ -26,15 +23,12 @@ from runtime.projectos._store_helpers import (
     _normalize_milestone,
     _normalize_project,
     _normalize_task,
-    _optional_id,
     _project_from_doc,
     _require_id,
     _require_kind,
     _task_from_doc,
-    _text,
 )
 from runtime.projectos._store_message_actions import ProjectMessageActionStoreMixin
-from runtime.projectos._store_queries import ProjectStoreQueryMixin
 from runtime.projectos._store_project_deletion import (
     ProjectDeletedError as _ProjectDeletedError,
 )
@@ -52,6 +46,7 @@ from runtime.projectos._store_project_deletion import (
 from runtime.projectos._store_project_deletion import (
     ProjectThreadDeletingError as _ProjectThreadDeletingError,
 )
+from runtime.projectos._store_queries import ProjectStoreQueryMixin
 from runtime.projectos._store_schema import _MIGRATIONS
 from runtime.projectos._store_task_claims import ProjectClaimStoreMixin
 from runtime.projectos._store_thread_bindings import (

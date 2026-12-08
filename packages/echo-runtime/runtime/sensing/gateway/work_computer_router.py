@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import base64
 from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+
 from runtime.platform.work_computer import ComputerError, WorkCommand, work_computer
 
 

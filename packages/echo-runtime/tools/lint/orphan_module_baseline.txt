@@ -4,7 +4,40 @@
 # A line for a module used only via importlib/registry documents
 # that dynamic dependency — keep it, it's not a bug.
 
-# Reached only through runtime/cli.py's string-keyed dispatch table
-# (importlib-resolved at runtime), so static imports never see them.
+runtime/adapters/integrations/local_auth/desktop_owner.py
 runtime/cli_reflect.py
 runtime/cli_run.py
+runtime/core/cerebrum/react_approval_checkpoint.py
+runtime/execution/agent_policy.py
+runtime/execution/agents/context_contracts.py
+runtime/execution/codex_backend/timeouts.py
+runtime/execution/misc/document_extraction.py
+runtime/execution/misc/document_worker.py
+runtime/execution/parallel_agents/_batch_host.py
+runtime/execution/suckers/enterprise_skills.py
+runtime/execution/suckers/resource_refs.py
+runtime/execution/suckers/work_computer_skills.py
+runtime/execution/tool_engine/_native_tool_approval.py
+runtime/memory/runtime_state/_file_rollback_io.py
+runtime/platform/plugins/bundled/clip_studio/readiness.py
+runtime/platform/resource_identity.py
+runtime/platform/ui/_app_reset.py
+runtime/projectos/cowork_bridge.py
+runtime/research/deep_research_models.py
+runtime/safety/evolution/e2e_surpass_certification.py
+runtime/safety/evolution/kimi_swarm_certification.py
+runtime/safety/evolution/plugin_migration_readiness.py
+runtime/safety/evolution/repair_route_quality.py
+runtime/safety/storage_privacy.py
+runtime/sensing/gateway/_agents_endpoints_local_partners.py
+runtime/sensing/gateway/_config_endpoints_local_setup.py
+runtime/sensing/gateway/_fs_router_content.py
+runtime/sensing/gateway/_observability_crashes.py
+runtime/sensing/gateway/_observability_rollback_scope.py
+runtime/sensing/gateway/organizations_router.py
+runtime/sensing/gateway/realtime_execution_evidence.py
+runtime/sensing/gateway/realtime_gemini_backend.py
+runtime/sensing/gateway/work_computer_router.py
+runtime/sensing/model_router/local_ai_deployment.py
+runtime/tentacle/dashboard_support.py
+runtime/workspace/cowork_bridge.py

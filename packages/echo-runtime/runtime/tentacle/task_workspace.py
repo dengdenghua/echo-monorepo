@@ -596,8 +596,8 @@ class TaskWorkspace:
         meta = getattr(device, "meta", None) if device is not None else None
         if not isinstance(meta, dict):
             meta = {}
-        brand = str(meta.get("brand") or "").strip()
-        model = str(meta.get("model") or "").strip()
+        brand = str(meta.get("brand") or getattr(device, "brand", "") or "").strip()
+        model = str(meta.get("model") or getattr(device, "model", "") or "").strip()
         resolved_name = f"{brand} {model}".strip() or str(source or "").strip() or "Echo Phone"
         resolved_platform = str(getattr(device, "platform", "") or "").strip() or "android"
         return resolved_name, resolved_platform
@@ -606,18 +606,13 @@ class TaskWorkspace:
         self, command: str, args: dict[str, Any], *, actor: str, source: str | None
     ) -> dict[str, Any]:
         bridge = getattr(self.coordinator, "super_device_bridge", None)
+        clipboard = bridge or self.clipboard_store
         if command == "clipboard_get":
-            if bridge is None:
-                return {"schema": "echo.clipboard.v1", "latest": None, "items": []}
-            return bridge.get_clipboard(actor=actor)
+            return clipboard.get_clipboard(actor=actor)
         if command == "clipboard_clear":
-            if bridge is None:
-                return {"schema": "echo.clipboard.v1", "latest": None, "items": []}
-            return bridge.clear_clipboard(actor=actor)
+            return clipboard.clear_clipboard(actor=actor)
         resolved_name, resolved_platform = self._resolve_caller_device(source)
         if command == "clipboard_push":
-            if bridge is None:
-                raise ValueError("超级终端剪贴板服务未启用")
             text = str(args.get("text") or "")
             source_device = (
                 str(args.get("source_device") or args.get("sourceDevice") or "").strip()
@@ -629,7 +624,7 @@ class TaskWorkspace:
             )
             kind = str(args.get("kind") or "").strip() or None
             otp_code = str(args.get("otp_code") or args.get("otpCode") or "").strip() or None
-            return bridge.push_clipboard(
+            return clipboard.push_clipboard(
                 actor=actor,
                 text=text,
                 source_device=source_device,
@@ -638,8 +633,6 @@ class TaskWorkspace:
                 otp_code=otp_code,
             )
         if command == "clipboard_push_blob":
-            if bridge is None:
-                raise ValueError("超级终端剪贴板服务未启用")
             data_b64 = str(args.get("data_base64") or args.get("dataBase64") or "").strip()
             if not data_b64:
                 raise ValueError("上传文件数据不能为空")
@@ -660,7 +653,7 @@ class TaskWorkspace:
                 str(args.get("source_platform") or args.get("sourcePlatform") or "").strip()
                 or resolved_platform
             )
-            return bridge.push_clipboard_file(
+            return clipboard.push_clipboard_file(
                 actor=actor,
                 filename=filename,
                 content_type=content_type,

@@ -191,6 +191,8 @@ def test_memory_legacy_module_exports_preserve_identity(alias, module):
 
 @pytest.mark.parametrize("configured", [False, True])
 def test_native_provider_is_loaded_only_when_configured(configured):
+    if configured:
+        pytest.importorskip("anthropic")
     code = f"""
 import os,sys,tempfile
 from unittest.mock import patch

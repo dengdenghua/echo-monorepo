@@ -75,7 +75,7 @@ def host(tmp_path, monkeypatch, installed_hub_roles):
     monkeypatch.setattr(bridge, "_REGISTRY", None)
     # Candidates and judges are dispatched as installed HUB roles; the bridge
     # refuses to substitute one that is not installed.
-    installed_hub_roles("coder", *_VOTER_INDEPENDENT_ROLES)
+    installed_hub_roles("implementer", *_VOTER_INDEPENDENT_ROLES)
     return _host(tmp_path)
 
 
@@ -143,7 +143,7 @@ def test_handler_runs_real_scoped_candidates_and_readonly_judges(host, monkeypat
         goal="implement X",
         n=3,
         judge_n=2,
-        agent_id="coder",
+        agent_id="implementer",
         session=parent,
         input_files=["README.md"],
         output_files=["README.md", "asset.bin"],
@@ -180,11 +180,14 @@ def test_failed_contracts_keep_patches_and_are_not_candidates(host, monkeypatch)
         return "done"
 
     monkeypatch.setattr(bridge, "_RUNNER", runner)
+    monkeypatch.setattr(
+        ephemeral_agents, "_EPHEMERAL_RUNNER", lambda call: runner(call.user_prompt)
+    )
     monkeypatch.setattr(ds, "_call_agent_vote", lambda **kw: pytest.fail("unexpected judge"))
     result = ds._run_tournament(
         goal="implement",
         n=2,
-        agent_id="coder",
+        agent_id="implementer",
         session=parent,
         output_files=["README.md"],
         timeout_s=30,
@@ -226,10 +229,13 @@ def test_selection_failure_preserves_candidates_and_does_not_name_winner(
         return {"ok": True, "verdict": "candidate_1"}
 
     monkeypatch.setattr(bridge, "_RUNNER", runner)
+    monkeypatch.setattr(
+        ephemeral_agents, "_EPHEMERAL_RUNNER", lambda call: runner(call.user_prompt)
+    )
     monkeypatch.setattr(ds, "_call_agent_vote", judge)
     with scoped_cancellation(source.token):
         result = ds._run_tournament(
-            goal="implement", n=2, agent_id="coder", session=parent, max_workers=1, timeout_s=30
+            goal="implement", n=2, agent_id="implementer", session=parent, max_workers=1, timeout_s=30
         )
     assert not result["ok"] and result["winner"] is None, result
     assert result["status"] == "selection_failed" and result["retry_allowed"] is False
@@ -248,10 +254,13 @@ def test_tournament_respects_enclosing_spawn_budget(host, monkeypatch):
         return "done"
 
     monkeypatch.setattr(bridge, "_RUNNER", runner)
+    monkeypatch.setattr(
+        ephemeral_agents, "_EPHEMERAL_RUNNER", lambda call: runner(call.user_prompt)
+    )
     monkeypatch.setattr(ds, "_call_agent_vote", lambda **kw: pytest.fail("unexpected judge"))
     with orchestration_budget_scope(1) as budget:
         result = ds._run_tournament(
-            goal="implement", n=3, agent_id="coder", session=parent, max_workers=1, timeout_s=30
+            goal="implement", n=3, agent_id="implementer", session=parent, max_workers=1, timeout_s=30
         )
         assert budget.used == 1
     assert result["ok"] and result["decided_by"] == "only_candidate", result

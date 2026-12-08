@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 from runtime.safety.evolution.certifications.agent_benchmark import compute_agent_benchmark
 from runtime.safety.evolution.certifications.kimi_swarm_load_test import (
     best_kimi_swarm_load_test_proof,
@@ -467,9 +468,10 @@ def _provider_load_test_missing(report: dict[str, Any] | None) -> dict[str, Any]
 
 
 def _check_row(base: Path, check: KimiSwarmEvidenceCheck) -> dict[str, Any]:
-    path_rows = [{"path": path, "exists": (base / path).exists()} for path in check.paths]
+    resolved_rows = [(path, resolve_repo_path(base, path)) for path in check.paths]
+    path_rows = [{"path": path, "exists": resolved.exists()} for path, resolved in resolved_rows]
     haystack = "\n".join(
-        _read_text(base / str(row["path"])) for row in path_rows if row["exists"]
+        _read_text(resolved) for _, resolved in resolved_rows if resolved.exists()
     ).lower()
     missing_paths = [str(row["path"]) for row in path_rows if not row["exists"]]
     missing_terms = [term for term in check.required_terms if term.lower() not in haystack]

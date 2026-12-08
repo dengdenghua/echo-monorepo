@@ -5,8 +5,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-EXTENSION = ROOT / "extensions" / "echo-browser-relay"
+from tests._repo_paths import EXTENSIONS_ROOT, repo_path
+
+ROOT = repo_path()
+EXTENSION = EXTENSIONS_ROOT / "echo-browser-relay"
 
 
 def test_chrome_extension_manifest_declares_side_panel() -> None:

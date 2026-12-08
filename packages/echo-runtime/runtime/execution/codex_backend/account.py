@@ -16,8 +16,8 @@ import os
 import stat
 import threading
 import time
-import weakref
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -40,11 +40,11 @@ from ._account_wire import (
     _normalize_login_response,
 )
 from ._security_support import (
+    CodexSecurityError,
     _atomic_write_private,
     _ensure_private_directory,
     _prepare_state_root,
     _read_owned_private_file,
-    CodexSecurityError,
 )
 from .client import CodexAppServerClient
 from .command import resolve_codex_app_server_command

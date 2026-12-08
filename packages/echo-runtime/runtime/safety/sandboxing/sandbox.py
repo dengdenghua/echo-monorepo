@@ -574,7 +574,13 @@ def _warn_soft_fallback_once() -> None:
 # remains available for embedders; a PATH-shadowed CLI must not be the probe.
 
 _PROBE_COMMAND = (
-    (str(Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "whoami.exe"),)
+    (
+        str(Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "cmd.exe"),
+        "/d",
+        "/c",
+        "echo",
+        "echo-sandbox-probe",
+    )
     if os.name == "nt"
     else (shutil.which("echo", path=os.defpath) or "/bin/echo", "echo-sandbox-probe")
 )

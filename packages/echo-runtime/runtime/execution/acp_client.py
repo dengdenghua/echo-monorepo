@@ -63,6 +63,7 @@ def acp_stdio_mcp_server(
 
 PermissionHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 UpdateHandler = Callable[[dict[str, Any]], None]
+NotificationHandler = Callable[[str, dict[str, Any]], None]
 CapabilityHandler = Callable[[str, dict[str, Any]], Awaitable[tuple[bool, Any]]]
 
 
@@ -105,6 +106,7 @@ class AcpClient:
     env: dict[str, str] | None = None
     permission_handler: PermissionHandler | None = None
     on_update: UpdateHandler | None = None
+    on_notification: NotificationHandler | None = None
     capabilities: Any | None = None
     request_timeout: float = 60.0
 
@@ -154,10 +156,12 @@ class AcpClient:
         *,
         permission_handler: PermissionHandler | None = None,
         on_update: UpdateHandler | None = None,
+        on_notification: NotificationHandler | None = None,
         capabilities: Any | None = None,
     ) -> None:
         self.permission_handler = permission_handler
         self.on_update = on_update
+        self.on_notification = on_notification
         self.capabilities = capabilities
 
     def clear_stale_updates(self) -> None:
@@ -294,12 +298,16 @@ class AcpClient:
                 self._bg_tasks.add(task)
                 task.add_done_callback(self._bg_tasks.discard)
                 return
+            params = message.get("params") if isinstance(message.get("params"), dict) else {}
+            if self.on_notification is not None:
+                with contextlib.suppress(Exception):
+                    self.on_notification(method, params)
             if method == "session/update":
-                params = message.get("params")
-                if isinstance(params, dict):
+                raw_params = message.get("params")
+                if isinstance(raw_params, dict):
                     if self.on_update is not None:
-                        self.on_update(params)
-                    self._updates.put_nowait(params)
+                        self.on_update(raw_params)
+                    self._updates.put_nowait(raw_params)
             return
 
         req_id = message.get("id")

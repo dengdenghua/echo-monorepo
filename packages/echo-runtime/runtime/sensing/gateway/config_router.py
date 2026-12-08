@@ -50,6 +50,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from runtime.execution.codebuddy_account import CodeBuddyAccountService
 from runtime.execution.codex_backend.account import CodexAccountService
 from runtime.execution.codex_backend.model_profile import CodexModelPreferenceStore
 from runtime.execution.codex_backend.paths import resolve_codex_state_root
@@ -299,6 +300,7 @@ def create_config_router(
         # control plane from starting in those images.
         allow_unavailable=True,
     )
+    codebuddy_accounts = CodeBuddyAccountService()
 
     @asynccontextmanager
     async def _config_lifespan(_app: Any):
@@ -307,6 +309,7 @@ def create_config_router(
         try:
             yield
         finally:
+            await codebuddy_accounts.close_all()
             await codex_updates.close()
             await codex_accounts.close_all()
 
@@ -703,6 +706,7 @@ def create_config_router(
             codex_accounts=codex_accounts,
             codex_preferences=codex_preferences,
             codex_updates=codex_updates,
+            codebuddy_accounts=codebuddy_accounts,
         )
     )
 

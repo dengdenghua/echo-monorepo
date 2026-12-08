@@ -173,13 +173,17 @@ class ExecutionNodeWorker:
                 task = replace(
                     boundary.request.task, permissions=permissions, allowed_tools=allowed_tools
                 )
-                boundary.session.metadata["_execution_task"] = task
                 request = replace(boundary.request, task=task)
-                with session_scope(boundary.session), execution_request_scope(request):
+                session = replace(
+                    boundary.session,
+                    execution_request=request,
+                    metadata={**boundary.session.metadata, "_execution_task": task},
+                )
+                with session_scope(session), execution_request_scope(request):
                     result = call_subagent(
                         spec["role"],
                         spec["goal"],
-                        session=boundary.session,
+                        session=session,
                         runner=self.runner,
                         context={
                             "_require_installed_market_role": True,

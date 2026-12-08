@@ -288,8 +288,9 @@ class TestOAuthCallback:
         if node is None:
             pytest.skip("Node.js is required for the desktop bridge contract")
         state = self._start_pending()
-        root = Path(__file__).resolve().parents[1]
-        bridge = root / "frontend" / "electron" / "mcp-oauth-deep-link.cjs"
+        from tests._repo_paths import repo_path
+
+        bridge = repo_path("frontend", "electron", "mcp-oauth-deep-link.cjs")
         fixture = {
             "sourceURL": (
                 "https://auth.tdx.com.cn/tdx-oauth/page_workbuddy_oauth.html?client_id=test"

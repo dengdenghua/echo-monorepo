@@ -79,7 +79,9 @@ def test_design_skill_pack_is_complete_original_and_catalogued() -> None:
     found = {path.parent.name for path in SKILLS.glob("creative-*/SKILL.md")}
     assert found == EXPECTED
 
-    catalog = (ROOT / "frontend/src/app/workspace/design/design-catalog.ts").read_text(
+    from tests._repo_paths import repo_path
+
+    catalog = repo_path("frontend", "src", "app", "workspace", "design", "design-catalog.ts").read_text(
         encoding="utf-8"
     )
     for skill_id in sorted(EXPECTED):

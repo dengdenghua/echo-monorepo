@@ -213,7 +213,9 @@ def test_exact_coding_wrapper_routes_only_to_trusted_controller(
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    wrapper = Path("benchmarks/verifiers/verify_path_boundary.py").resolve(strict=True)
+    from tests._repo_paths import repo_path
+
+    wrapper = repo_path("benchmarks", "verifiers", "verify_path_boundary.py").resolve(strict=True)
     calls: list[dict[str, object]] = []
 
     class FakeRunner:

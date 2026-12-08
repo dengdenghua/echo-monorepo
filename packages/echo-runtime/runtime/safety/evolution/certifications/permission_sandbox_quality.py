@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.platform.process.paths import project_root as default_project_root
+from runtime.safety.evolution.certifications._path_resolution import resolve_repo_path
 
 
 @dataclass(frozen=True)
@@ -210,7 +211,7 @@ def _plugin_policy_coverage(base: Path) -> dict[str, Any]:
             verify_policy_review_rule_draft,
         )
 
-        bundled_root = base / "extensions" / "codex-plugins"
+        bundled_root = resolve_repo_path(base, "extensions/codex-plugins")
         installed_root = base / ".echo" / "plugins" / "codex"
         # Coverage verifies pre-install deny drafts for shipped packages too.
         # Discovery's later-root precedence keeps a local same-id replacement
@@ -254,8 +255,11 @@ def _plugin_policy_coverage(base: Path) -> dict[str, Any]:
 
 
 def _check_row(base: Path, check: PermissionSandboxCheck) -> dict[str, Any]:
-    paths = [{"path": path, "exists": (base / path).exists()} for path in check.paths]
-    text = "\n".join(_read_text(base / row["path"]) for row in paths if row["exists"]).lower()
+    resolved_rows = [(path, resolve_repo_path(base, path)) for path in check.paths]
+    paths = [{"path": path, "exists": resolved.exists()} for path, resolved in resolved_rows]
+    text = "\n".join(
+        _read_text(resolved) for _, resolved in resolved_rows if resolved.exists()
+    ).lower()
     missing_paths = [str(row["path"]) for row in paths if not row["exists"]]
     missing_terms = [term for term in check.required_terms if term.lower() not in text]
     return {

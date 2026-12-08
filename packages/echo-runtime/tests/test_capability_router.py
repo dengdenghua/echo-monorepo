@@ -23,6 +23,7 @@ from runtime.safety.auth import Identity, IdentityStore
 from runtime.sensing.gateway import _codex_catalog_reader
 from runtime.sensing.gateway._codex_catalog_reader import CodexCatalogReader
 from runtime.sensing.gateway.capability_router import create_capability_router
+from tests._repo_paths import EXTENSIONS_ROOT
 
 
 class _FakeRegistry:
@@ -1027,9 +1028,7 @@ def test_uninstall_reaps_replacement_and_rejects_prechecked_connect_until_reinst
 
     connector_id = "cnb-api"
     connector_registry = ConnectorRegistry(
-        marketplace_root=Path(__file__).resolve().parents[1]
-        / "extensions"
-        / "workbuddy-connectors",
+        marketplace_root=EXTENSIONS_ROOT / "workbuddy-connectors",
         skills_root=tmp_path / "skills",
         state_file=tmp_path / "connectors.json",
     )
@@ -1185,9 +1184,7 @@ def test_disable_reaps_current_device_flow(tmp_path: Path) -> None:
 
     connector_id = "cnb-api"
     connector_registry = ConnectorRegistry(
-        marketplace_root=Path(__file__).resolve().parents[1]
-        / "extensions"
-        / "workbuddy-connectors",
+        marketplace_root=EXTENSIONS_ROOT / "workbuddy-connectors",
         skills_root=tmp_path / "skills",
         state_file=tmp_path / "connectors.json",
     )

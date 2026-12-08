@@ -96,7 +96,10 @@ def test_tool_end_with_diff_emits_file_change_item(gateway: Any) -> None:
     assert fci["status"] == "completed"
 
 
-def test_code_file_change_without_verification_fails_turn(gateway: Any) -> None:
+def test_code_file_change_without_verification_fails_turn(
+    gateway: Any,
+    tmp_path: Path,
+) -> None:
     client, logs_root = gateway
     diff = "--- a/src/foo.py\n+++ b/src/foo.py\n@@ -1,2 +1,2 @@\n-old\n+new\n"
     _set_script(
@@ -124,6 +127,7 @@ def test_code_file_change_without_verification_fails_turn(gateway: Any) -> None:
             ws,
             {
                 "threadId": "th_unverified_code_change",
+                "cwd": str(tmp_path),
                 "input": [{"type": "text", "text": "edit"}],
                 "approvalPolicy": "never",
             },

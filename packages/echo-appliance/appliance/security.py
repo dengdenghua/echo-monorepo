@@ -32,21 +32,39 @@ _LEGACY_AGENT_ISSUER = "octo" + "pus-agent"
 class ApplianceAuthenticator:
     """Capability-style verifier that keeps the JWT signing secret encapsulated."""
 
-    __slots__ = ("__secret",)
+    __slots__ = ("__secret", "_expected_issuer", "_expected_audience")
 
-    def __init__(self, jwt_secret: str | None) -> None:
+    def __init__(
+        self,
+        jwt_secret: str | None,
+        *,
+        expected_issuer: str | None = None,
+        expected_audience: str | None = None,
+    ) -> None:
         self.__secret = str(jwt_secret or "")
+        self._expected_issuer = expected_issuer
+        self._expected_audience = expected_audience
 
     @property
     def required(self) -> bool:
         return bool(self.__secret) or os.environ.get("ECHO_APPLIANCE") == "1"
 
     def actor(self, request: Request) -> str | None:
-        return _authenticated_actor(request, self.__secret or None)
+        return _authenticated_actor(
+            request,
+            self.__secret or None,
+            expected_issuer=self._expected_issuer,
+            expected_audience=self._expected_audience,
+        )
 
     def verified_claims(self, token: str) -> dict[str, Any] | None:
         """Verify a token without exposing signing material to an OS bridge."""
-        return _verified_appliance_claims(token, self.__secret)
+        return _verified_appliance_claims(
+            token,
+            self.__secret,
+            expected_issuer=self._expected_issuer,
+            expected_audience=self._expected_audience,
+        )
 
     def is_authenticated(self, request: Request) -> bool:
         return self.actor(request) is not None
@@ -108,15 +126,28 @@ def request_token(request: Request) -> str | None:
     return None
 
 
-def _verified_appliance_claims(token: str, jwt_secret: str) -> dict[str, Any] | None:
+def _verified_appliance_claims(
+    token: str,
+    jwt_secret: str,
+    *,
+    expected_issuer: str | None = None,
+    expected_audience: str | None = None,
+) -> dict[str, Any] | None:
     if not token or not jwt_secret:
         return None
     try:
-        claims = verify_jwt_hs256(token, secret=jwt_secret)
-        # 若 token 携带 iss，则必须为 echo-agent，避免同一 secret 签发的 evil token 复用；
+        claims = verify_jwt_hs256(
+            token,
+            secret=jwt_secret,
+            required_audience=expected_audience,
+        )
+        # 若 token 携带 iss，则必须为受信任的签发者，避免同一 secret 签发的 evil token 复用；
         # 兼容未带 iss 的旧 token/测试 token
         iss = claims.get("iss")
-        if iss is not None and iss not in {"echo-agent", "echo-ai", _LEGACY_AGENT_ISSUER}:
+        allowed_issuers = {"echo-agent", "echo-ai", _LEGACY_AGENT_ISSUER}
+        if expected_issuer:
+            allowed_issuers.add(expected_issuer)
+        if iss is not None and iss not in allowed_issuers:
             return None
     except JWTError:
         return None
@@ -131,7 +162,13 @@ def _verified_appliance_claims(token: str, jwt_secret: str) -> dict[str, Any] | 
     return {**claims, "sub": actor.strip()}
 
 
-def _authenticated_actor(request: Request, jwt_secret: str | None) -> str | None:
+def _authenticated_actor(
+    request: Request,
+    jwt_secret: str | None,
+    *,
+    expected_issuer: str | None = None,
+    expected_audience: str | None = None,
+) -> str | None:
     """Return the verified JWT subject, or ``None`` when authentication fails."""
 
     if not jwt_secret:
@@ -140,7 +177,12 @@ def _authenticated_actor(request: Request, jwt_secret: str | None) -> str | None
         if os.environ.get("ECHO_APPLIANCE") == "1":
             return None
         return DEVELOPMENT_ACTOR
-    claims = _verified_appliance_claims(request_token(request) or "", jwt_secret)
+    claims = _verified_appliance_claims(
+        request_token(request) or "",
+        jwt_secret,
+        expected_issuer=expected_issuer,
+        expected_audience=expected_audience,
+    )
     if claims is None:
         return None
     account_security = getattr(

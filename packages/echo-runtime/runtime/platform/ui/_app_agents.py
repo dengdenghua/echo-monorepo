@@ -75,6 +75,19 @@ def mount_agents(
         ):  # — optional agent preset group; skip if unavailable
             pass
     ctx.agent_registry = agent_registry
+    if agent_registry is not None:
+        try:
+            from runtime.execution.agents.org_management import bind_org_agent_registry
+
+            bind_org_agent_registry(
+                agent_registry,
+                runtime=stack.runtime if stack is not None else None,
+            )
+        except Exception as exc:  # noqa: BLE001 — optional binding
+            logging.getLogger(__name__).debug(
+                "org agent registry bind skipped: %s",
+                exc,
+            )
 
     # Regeneration starts during ``wire_stack`` but this compatibility loader
     # runs afterwards. Rebind so fitness/drift always resolve against the

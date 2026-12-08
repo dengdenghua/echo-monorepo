@@ -118,6 +118,95 @@ def _check_hop(url: str) -> None:
         raise _SourceFailed(f"refusing to download from {parts.scheme}://{parts.hostname}")
 
 
+def _ensure_windows_medium_integrity(path: Path) -> None:
+    """Ensure ``path`` and newly created children inherit Medium Integrity on Windows.
+
+    Sandboxed dev runs can stamp ``(OI)(CI)Low`` onto workspace-adjacent data
+    directories; an unpacked native binary (such as ``codex.exe``) that inherits
+    Low Mandatory Level fails Windows process initialization (``0xC0000142``).
+    """
+
+    if os.name != "nt" or not path.exists():
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.LocalFree.argtypes = [ctypes.c_void_p]
+        adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+        adv.GetSecurityDescriptorSacl.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(wintypes.BOOL),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.BOOL),
+        ]
+        adv.GetSecurityDescriptorSacl.restype = wintypes.BOOL
+        adv.SetNamedSecurityInfoW.argtypes = [
+            wintypes.LPWSTR,
+            ctypes.c_int,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        adv.SetNamedSecurityInfoW.restype = wintypes.DWORD
+
+        is_dir = path.is_dir()
+        sddl = "S:(ML;OICI;NW;;;ME)" if is_dir else "S:(ML;;NW;;;ME)"
+        sd = ctypes.c_void_p()
+        sd_size = wintypes.DWORD()
+        if adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, 1, ctypes.byref(sd), ctypes.byref(sd_size)
+        ):
+            try:
+                present = wintypes.BOOL()
+                defaulted = wintypes.BOOL()
+                sacl = ctypes.c_void_p()
+                if (
+                    adv.GetSecurityDescriptorSacl(
+                        sd, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)
+                    )
+                    and present.value
+                ):
+                    err = adv.SetNamedSecurityInfoW(
+                        str(path), 1, 0x00000010, None, None, None, sacl
+                    )
+                    if err == 0:
+                        return
+            finally:
+                if sd.value:
+                    k32.LocalFree(sd)
+    except Exception as exc:  # noqa: BLE001 — fall back to icacls below
+        _logger.debug("win32 medium integrity setup failed for %s: %s", path, exc)
+
+    icacls = shutil.which("icacls")
+    if not icacls:
+        return
+    try:
+        import subprocess
+
+        icacls_level = "(OI)(CI)M" if path.is_dir() else "M"
+        subprocess.run(  # noqa: S603
+            [icacls, str(path), "/setintegritylevel", icacls_level],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+    except Exception as exc:  # noqa: BLE001 — best-effort ACL normalization only
+        _logger.debug("icacls medium integrity fallback failed for %s: %s", path, exc)
+
+
 def download(
     url: str,
     destination: Path,
@@ -127,6 +216,7 @@ def download(
     client: Any = None,
     min_rate: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    on_total: Callable[[int], None] | None = None,
 ) -> None:
     """Stream ``url`` to ``destination``; fail unless it is the pinned archive.
 
@@ -158,6 +248,13 @@ def download(
                     continue
                 if response.status_code != 200:
                     raise _SourceFailed(f"HTTP {response.status_code}")
+                if on_total is not None and not artifact.size:
+                    raw_length = response.headers.get("content-length")
+                    if raw_length is not None:
+                        with contextlib.suppress(TypeError, ValueError):
+                            content_length = int(raw_length)
+                            if 0 < content_length <= _MAX_UNPACKED:
+                                on_total(content_length)
                 received = 0
                 started = clock()
                 with destination.open("wb") as handle:
@@ -355,6 +452,74 @@ def _classify_install_error(
     return default_code, _sanitize_install_detail(raw)
 
 
+_PERSISTED_ERROR_TTL_S = 24 * 3600
+
+
+def _last_error_path(root: Path, engine_id: str) -> Path:
+    return versions._base(root, engine_id) / "last-error.json"
+
+
+def _clear_persisted_error(root: Path, engine_id: str) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        _last_error_path(root, engine_id).unlink(missing_ok=True)
+
+
+def _write_persisted_error(root: Path, job: InstallJob) -> None:
+    if job.state != "failed":
+        return
+    with contextlib.suppress(OSError, ValueError):
+        path = _last_error_path(root, job.engine)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = job.snapshot()
+        if payload.get("finished_at") is None:
+            payload["finished_at"] = time.time()
+        temp = path.with_name(f".last-error-{uuid.uuid4().hex}.tmp")
+        try:
+            temp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _read_persisted_error(root: Path, engine_id: str) -> InstallJob | None:
+    try:
+        path = _last_error_path(root, engine_id)
+    except ValueError:
+        return None
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("invalid error record")
+        if data.get("state") != "failed" or data.get("engine") != engine_id:
+            raise ValueError("mismatched error record")
+        finished_at = data.get("finished_at")
+        if (
+            not isinstance(finished_at, (int, float))
+            or isinstance(finished_at, bool)
+            or time.time() - float(finished_at) > _PERSISTED_ERROR_TTL_S
+        ):
+            _clear_persisted_error(root, engine_id)
+            return None
+        return InstallJob(
+            engine=engine_id,
+            version=str(data.get("version") or ""),
+            state="failed",
+            received=int(data.get("received") or 0),
+            total=int(data.get("total") or 0),
+            source=data.get("source") if isinstance(data.get("source"), str) else None,
+            error=data.get("error") if isinstance(data.get("error"), str) else None,
+            error_detail=(
+                data.get("error_detail") if isinstance(data.get("error_detail"), str) else None
+            ),
+            finished_at=float(finished_at),
+        )
+    except (OSError, ValueError, TypeError):
+        _clear_persisted_error(root, engine_id)
+        return None
+
+
 def _swap_in(staged: Path, target: Path) -> None:
     """Replace ``target`` with ``staged`` by renames on the same volume."""
 
@@ -381,13 +546,17 @@ class EngineInstaller:
 
     def job(self, engine_id: str) -> InstallJob | None:
         with self._lock:
-            return self._jobs.get(engine_id)
+            current = self._jobs.get(engine_id)
+        if current is not None:
+            return current
+        return _read_persisted_error(self._root(), engine_id)
 
     def start(self, engine_id: str, *, update: bool = False) -> InstallJob:
         spec = ENGINES.get(engine_id)
         if spec is None:
             raise EngineInstallError("unknown_engine", engine_id)
-        if versions.snapshot(self._root(), engine_id).get("pending"):
+        root = self._root()
+        if versions.snapshot(root, engine_id).get("pending"):
             raise EngineInstallError("busy", "activation pending")
         with self._lock:
             current = self._jobs.get(engine_id)
@@ -395,6 +564,7 @@ class EngineInstaller:
                 return current
             job = InstallJob(engine=engine_id, version=spec.version, state="checking")
             self._jobs[engine_id] = job
+        _clear_persisted_error(root, engine_id)
         threading.Thread(
             target=self._prepare,
             args=(job, update),
@@ -410,6 +580,7 @@ class EngineInstaller:
 
         root = self._root()
         root.mkdir(parents=True, exist_ok=True)
+        _ensure_windows_medium_integrity(root)
         try:
             with (root / (job.engine + ".install.lock")).open("a+b") as handle:
                 handle.write(b"0")
@@ -459,6 +630,10 @@ class EngineInstaller:
             job.error, job.error_detail = _classify_install_error(exc, default_code="update_failed")
         finally:
             job.finished_at = time.time()
+            if job.state == "done":
+                _clear_persisted_error(root, job.engine)
+            elif job.state == "failed":
+                _write_persisted_error(root, job)
 
     def _run_antigravity_engine(self, job, data):
         from .releases import install_antigravity
@@ -467,6 +642,7 @@ class EngineInstaller:
         _cleanup_stale_staging(root)
         staging = root / ".staging" / (job.engine + "-" + uuid.uuid4().hex)
         staging.mkdir(parents=True)
+        _ensure_windows_medium_integrity(staging)
         try:
             if shutil.disk_usage(staging).free < 512 * 1024**2:
                 raise EngineInstallError("disk_full")
@@ -499,6 +675,7 @@ class EngineInstaller:
                 ),
                 "utf-8",
             )
+            _ensure_windows_medium_integrity(root / ".versions" / job.engine)
             versions.publish(root, job.engine, staging)
             job.state = "done"
         finally:
@@ -511,6 +688,7 @@ class EngineInstaller:
         _cleanup_stale_staging(root)
         staging = root / ".staging" / (job.engine + "-" + uuid.uuid4().hex)
         staging.mkdir(parents=True)
+        _ensure_windows_medium_integrity(staging)
         try:
             if shutil.disk_usage(staging).free < 700 * 1024**2:
                 raise EngineInstallError("disk_full")
@@ -538,6 +716,7 @@ class EngineInstaller:
                 ),
                 "utf-8",
             )
+            _ensure_windows_medium_integrity(root / ".versions" / job.engine)
             versions.publish(root, job.engine, staging)
             job.state = "done"
         finally:
@@ -547,12 +726,19 @@ class EngineInstaller:
         job = self.job(engine_id)
         if job and job.running:
             raise EngineInstallError("busy")
+        root = self._root()
         try:
-            return versions.rollback(self._root(), engine_id)
+            result = versions.rollback(root, engine_id)
         except RuntimeError as exc:
             raise EngineInstallError("busy") from exc
         except ValueError as exc:
             raise EngineInstallError("no_rollback") from exc
+        with self._lock:
+            current = self._jobs.get(engine_id)
+            if current is not None and not current.running:
+                self._jobs.pop(engine_id, None)
+        _clear_persisted_error(root, engine_id)
+        return result
 
     def install_now(self, engine_id: str) -> InstallJob:
         """Install in the calling thread (tests and the command line)."""
@@ -575,6 +761,7 @@ class EngineInstaller:
         staging = root / ".staging" / f"{spec.id}-{uuid.uuid4().hex[:8]}"
         try:
             staging.mkdir(parents=True)
+            _ensure_windows_medium_integrity(staging)
             if shutil.disk_usage(staging).free < max(artifact.size * 4, 512 * 1024**2):
                 raise EngineInstallError("disk_full")
             archive = staging / artifact.asset
@@ -582,7 +769,9 @@ class EngineInstaller:
             job.state = "installing"
             content = staging / "engine"
             content.mkdir()
+            _ensure_windows_medium_integrity(content)
             files = unpack(archive, artifact, content)
+            _ensure_windows_medium_integrity(content / artifact.entrypoint)
             manifest = {
                 "schema": MANIFEST_SCHEMA,
                 "engine": spec.id,
@@ -610,6 +799,7 @@ class EngineInstaller:
                     )
 
                     verify_codex_sidecar_compatibility(str(content / artifact.entrypoint))
+            _ensure_windows_medium_integrity(root / ".versions" / spec.id)
             versions.publish(root, spec.id, content)
             job.state = "done"
         except EngineInstallError as exc:
@@ -622,6 +812,10 @@ class EngineInstaller:
             job.error, job.error_detail = _classify_install_error(exc, default_code="install_failed")
         finally:
             job.finished_at = time.time()
+            if job.state == "done":
+                _clear_persisted_error(root, spec.id)
+            elif job.state == "failed":
+                _write_persisted_error(root, job)
             _remove_quietly(staging)
 
     def _download(
@@ -633,13 +827,26 @@ class EngineInstaller:
             ("upstream", artifact.upstream, None),
         ]
         for index, (source, url, min_rate) in enumerate(attempts):
+            job.state = "downloading"
             job.source, job.received = source, 0
+            if not artifact.size:
+                job.total = 0
 
             def progress(received: int) -> None:
                 job.received = received
 
             try:
-                self._fetch(url, archive, artifact, progress, min_rate=min_rate)
+                if self._fetch is download:
+                    self._fetch(
+                        url,
+                        archive,
+                        artifact,
+                        progress,
+                        min_rate=min_rate,
+                        on_total=lambda total: setattr(job, "total", total),
+                    )
+                else:
+                    self._fetch(url, archive, artifact, progress, min_rate=min_rate)
                 return url
             except _SourceTooSlow as exc:
                 _logger.info("engine %s: %s source too slow (%s)", spec.id, source, exc)
@@ -657,6 +864,7 @@ class EngineInstaller:
             raise EngineInstallError("unknown_engine", engine_id)
         root = self._root()
         root.mkdir(parents=True, exist_ok=True)
+        _ensure_windows_medium_integrity(root)
         with (root / (engine_id + ".install.lock")).open("a+b") as handle:
             handle.write(b"0")
             handle.flush()
@@ -704,6 +912,7 @@ class EngineInstaller:
             _remove_quietly(destination)
         with self._lock:
             self._jobs.pop(engine_id, None)
+        _clear_persisted_error(root, engine_id)
         return True
 
 

@@ -891,3 +891,130 @@ async def test_acp_and_dsh_backends_send_fresh_text_only_on_cold_sessions(
         ]
 
     assert sent_prompts == ["FULL_HISTORY", "DELTA"]
+
+
+def test_remaining_roles_keep_system_static_across_artifact_roots(tmp_path: Path) -> None:
+    from dataclasses import replace as dc_replace
+    from runtime.execution import acp_custom_roles, antigravity_roles, gemini_roles
+    from runtime.platform.process.session import Session
+
+    agent = SimpleNamespace(
+        agent_id="helper",
+        soul="Helpful agent",
+        arms=[],
+        extra_skills=[],
+        capabilities={},
+    )
+    task = ExecutionTask(
+        task_id="turn-1",
+        thread_id="thread-1",
+        actor_id="alice",
+        tenant_id="acme",
+        goal="Inspect",
+        permissions=ExecutionScope(
+            mode="ask",
+            requested_mode="ask",
+            readable_roots=(tmp_path,),
+            writable_roots=(),
+        ),
+        resources=ExecutionResources(1000, 1.0, None),
+        execution_engine="acp",
+    )
+    req = ExecutionRequest(task, "Inspect")
+    stack = SimpleNamespace(executor=SimpleNamespace(registry=None))
+
+    s1 = Session(actor="alice", agent=agent, thread_id="thread-1", turn_id="turn-1", metadata={"_artifact_output_root": str(tmp_path / "out-1")})
+    s2 = dc_replace(s1, metadata={"_artifact_output_root": str(tmp_path / "out-2")})
+
+    assert acp_custom_roles._build_acp_system(
+        stack, agent, request=req, session=s1, context={}, workspace=tmp_path, tool_free=True, writable=False
+    ) == acp_custom_roles._build_acp_system(
+        stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, writable=False
+    )
+    assert antigravity_roles._build_antigravity_system(
+        stack, agent, request=req, session=s1, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
+    ) == antigravity_roles._build_antigravity_system(
+        stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
+    )
+    assert gemini_roles._build_gemini_system(
+        stack, agent, request=req, session=s1, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
+    ) == gemini_roles._build_gemini_system(
+        stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
+    )
+    for fn in (
+        acp_custom_roles._append_turn_artifact_note,
+        antigravity_roles._append_turn_artifact_note,
+        gemini_roles._append_turn_artifact_note,
+    ):
+        assert str(tmp_path / "out-2") in fn("hello", s2)
+        assert fn("", s2) == ""
+
+
+@pytest.mark.asyncio
+async def test_acquire_custom_session_refreshes_mcp_on_reused_pool_entry(tmp_path: Path) -> None:
+    from unittest.mock import AsyncMock
+    from runtime.execution.acp_client import AcpError
+    from runtime.execution.acp_session_pool import AcpPoolKey
+
+    load_calls: list[dict] = []
+    new_calls: list[dict] = []
+
+    class _MockClient:
+        supports_load_session = True
+
+        async def load_session(self, **kwargs):
+            load_calls.append(kwargs)
+            return {"sessionId": kwargs["session_id"], "configOptions": [{"id": "model"}]}
+
+        async def new_session(self, **kwargs):
+            new_calls.append(kwargs)
+            return {"sessionId": "fresh-sid", "configOptions": []}
+
+    mock_client = _MockClient()
+
+    class _MockPool:
+        async def acquire(self, *_args, **_kwargs):
+            return mock_client, None, "warm-sid", True
+
+    engine = CustomAcpEngine(id="demo", name="Demo", command=sys.executable)
+    key = AcpPoolKey(loop_id=1, engine="acp:demo", argv=("x",), cwd=str(tmp_path), thread_id="th1")
+    mcp = [{"type": "http", "name": "echo", "url": "http://127.0.0.1:42001/mcp", "headers": []}]
+
+    _c, sid, opts, resumed = await acp_backend._acquire_custom_session(
+        engine=engine,
+        pool=_MockPool(),
+        pool_key=key,
+        create_client=AsyncMock(),
+        on_permission=AsyncMock(),
+        on_update=lambda _u: None,
+        capabilities=None,
+        resume_session_id=None,
+        session_cwd=tmp_path,
+        mcp_servers=mcp,
+    )
+    assert sid == "warm-sid"
+    assert resumed is True
+    assert opts == [{"id": "model"}]
+    assert len(load_calls) == 1 and load_calls[0]["mcp_servers"] == mcp
+    assert not new_calls
+
+    # If load_session fails on stale server session, cleanly fall back to new_session.
+    async def _failing_load(**_kwargs):
+        raise AcpError("stale")
+
+    mock_client.load_session = _failing_load  # type: ignore[method-assign]
+    _c, sid2, _opts2, resumed2 = await acp_backend._acquire_custom_session(
+        engine=engine,
+        pool=_MockPool(),
+        pool_key=key,
+        create_client=AsyncMock(),
+        on_permission=AsyncMock(),
+        on_update=lambda _u: None,
+        capabilities=None,
+        resume_session_id=None,
+        session_cwd=tmp_path,
+        mcp_servers=mcp,
+    )
+    assert sid2 == "fresh-sid"
+    assert resumed2 is False
+    assert len(new_calls) == 1

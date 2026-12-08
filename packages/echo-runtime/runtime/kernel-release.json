@@ -1,6 +1,6 @@
 {
   "schema": "echo.kernel-release.v1",
-  "manifestVersion": "1.0.10",
+  "manifestVersion": "1.0.11",
   "authority": "echo-ai",
   "scope": "selected shared cross-device and safety sources; not the entire runtime or a signed bundle",
   "deviceProtocolVersion": "1.0",
@@ -17,11 +17,11 @@
     },
     {
       "path": "runtime/tentacle/task_workspace.py",
-      "sha256": "f6f425ada7ea06cc255b1bedde7946229c34eca2b32bbbaf040a08f57a88ea1a"
+      "sha256": "b3fd8bd823ea5600d9fa7809369db83f049e84212dcb048dfd1b6966f1bc78a4"
     },
     {
       "path": "runtime/tentacle/task_workspace_api.py",
-      "sha256": "c1b0c699dadd68d4930d698bb2b3e09f11742b724b591271f2a5ecfbd3328a07"
+      "sha256": "fe30d39e720bc2a1c84095d96f913656e2724890cd014683ffcdaa9a3b6f7887"
     },
     {
       "path": "runtime/tentacle/procedure.py",
@@ -63,11 +63,11 @@
         },
         {
           "path": "runtime/safety/sandboxing/sandbox.py",
-          "sha256": "6a8a46728815ec9273bfa428c5626335a2432992aa7c92d85bed0681d44c2fac"
+          "sha256": "ab2322a2f7bc466b9c7958c899126d2d2d3d5e18f47e354f9ff64e916e142cde"
         },
         {
           "path": "runtime/safety/auth/principal.py",
-          "sha256": "bb251dc1fe0fb9d54e73bfcf643536d56efae8109b8f7a1cc8e9bf83f2dfdbca"
+          "sha256": "72686968c1bfa0b1759fc5e22756ef5016d5f23854a5f54276c73b0a1a59a78e"
         },
         {
           "path": "runtime/platform/process/streaming.py",
@@ -114,5 +114,5 @@
       ]
     }
   },
-  "revision": "sha256:5e55abef34d1229678d8a8e110a48d7095ee9d7bf7277d3e472a25986b2cbd1e"
+  "revision": "sha256:dca3c46c88820c62da64afbaac58d53c8157b1b2aefd56f9f995f936b65787ad"
 }
