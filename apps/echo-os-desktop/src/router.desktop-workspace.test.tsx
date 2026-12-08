@@ -14,11 +14,16 @@ const auth = vi.hoisted(() => ({
 }));
 const opened = vi.hoisted(() => vi.fn());
 vi.mock("@/providers/AuthProvider", () => ({ useAuth: () => auth }));
-vi.mock("@/components/electron-title-bar", () => ({
-  ElectronTitleBar: () => null,
-  ElectronTitleBarProvider: ({ children }: { children: React.ReactNode }) =>
-    children,
-}));
+vi.mock("@/components/electron-title-bar", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/electron-title-bar")>();
+  return {
+    ...actual,
+    ElectronTitleBar: () => null,
+    ElectronTitleBarProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+  };
+});
 vi.mock("@/app/workspace/workspace-routes", () => ({
   createWorkspaceRoute: () => (
     <Route path="/workspace/*" element={<div>不应加载的全屏工作台</div>} />

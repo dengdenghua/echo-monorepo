@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, useNavigate } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { I18nProvider } from "@/core/i18n/context";
 import { zhCN } from "@/core/i18n/locales";
@@ -37,7 +37,19 @@ vi.mock("@/components/workspace/sidebar-footer", () => ({
   AgentFooter: () => <div data-testid="mock-agent-footer" />,
 }));
 vi.mock("@/components/workspace/command-palette", () => ({
-  CommandPalette: () => null,
+  CommandPalette: ({
+    openSignal = 0,
+    embeddedInWindow = false,
+  }: {
+    openSignal?: number;
+    embeddedInWindow?: boolean;
+  }) => (
+    <div
+      data-testid="mock-command-palette"
+      data-open-signal={openSignal}
+      data-embedded={String(embeddedInWindow)}
+    />
+  ),
 }));
 
 vi.mock("@/app/workspace/workspace-routes", () => ({
@@ -83,5 +95,50 @@ it("mounts the unified DesktopWorkspaceShell and reports the actual task route t
     expect(onRouteChange).toHaveBeenLastCalledWith(
       "/workspace/realtime/created-thread?agent=coder",
     ),
+  );
+});
+
+it("triggers CommandPalette inside windowed workspace and promotes active route to full-screen workbench", async () => {
+  function OuterProbe() {
+    const location = useLocation();
+    return (
+      <output data-testid="outer-promoted-location">
+        {`${location.pathname}${location.search}`}
+      </output>
+    );
+  }
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider initialLocale="zh-CN" initialTranslations={zhCN}>
+        <MemoryRouter initialEntries={["/desktop"]}>
+          <Routes>
+            <Route
+              path="/desktop"
+              element={<EmbeddedAgentWorkspace />}
+            />
+            <Route path="*" element={<OuterProbe />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  const palette = screen.getByTestId("mock-command-palette");
+  expect(palette).toHaveAttribute("data-embedded", "true");
+  expect(palette).toHaveAttribute("data-open-signal", "0");
+
+  fireEvent.click(screen.getByRole("button", { name: "搜索或跳转…" }));
+  expect(palette).toHaveAttribute("data-open-signal", "1");
+
+  fireEvent.click(screen.getByRole("button", { name: "创建后定位" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("desktop-window-promote-workbench")).toBeVisible(),
+  );
+  fireEvent.click(screen.getByTestId("desktop-window-promote-workbench"));
+  expect(screen.getByTestId("outer-promoted-location")).toHaveTextContent(
+    "/workspace/realtime/created-thread?agent=coder&presentation=workbench",
   );
 });

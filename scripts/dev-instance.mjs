@@ -87,6 +87,15 @@ export function devSettings(root, kind, env = process.env) {
         ? resolve(homeRoot, "data")
         : resolve(root, "data/echo-appliance-dev")),
   );
+  const hasExplicitState = Boolean(
+    env.ECHO_DEV_DATA_DIR || env.ECHO_DATA_DIR || env.ECHO_HOME,
+  );
+  const enginesDir = resolve(
+    env.ECHO_ENGINES_DIR ||
+      (hasExplicitState
+        ? resolve(dataRoot, "engines")
+        : resolve(root, ".codex-run/echo/data/engines")),
+  );
   const configPath = env.ECHO_AGENT_CONFIG
     ? resolve(env.ECHO_AGENT_CONFIG)
     : resolve(
@@ -111,6 +120,7 @@ export function devSettings(root, kind, env = process.env) {
     ports,
     homeRoot,
     dataRoot,
+    enginesDir,
     configPath,
     python,
     identity: devIdentity(root, dataRoot),
@@ -162,6 +172,7 @@ export function devEnvironment(settings, env = process.env) {
     ECHO_HOME: settings.homeRoot,
     ECHO_DATA_DIR: settings.dataRoot,
     ECHO_DEV_DATA_DIR: settings.dataRoot,
+    ECHO_ENGINES_DIR: settings.enginesDir,
     ECHO_DEV_INSTANCE: "1",
     ECHO_APP_EXTENSIONS: extensions,
     GATEWAY_PORT: String(settings.ports.backend),
@@ -280,6 +291,7 @@ export function inspectDevSetup(settings, env = process.env) {
     projectRoot: settings.root,
     dataRoot: settings.dataRoot,
     homeRoot: settings.homeRoot,
+    enginesDir: settings.enginesDir,
     configPath: settings.configPath,
     ports: settings.ports,
     identity: settings.identity,

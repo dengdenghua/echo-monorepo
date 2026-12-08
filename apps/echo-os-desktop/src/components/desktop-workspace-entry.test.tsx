@@ -160,3 +160,31 @@ it.each(["iframe", "native"] as const)(
     expect(onOpen).not.toHaveBeenCalled();
   },
 );
+
+it("keeps full-screen workbench navigation inside workbench when an internal link omits presentation=workbench", () => {
+  function WorkbenchScreen() {
+    const navigate = useNavigate();
+    return (
+      <button onClick={() => navigate("/workspace/organizations")}>
+        跳转组织
+      </button>
+    );
+  }
+  render(
+    <MemoryRouter
+      initialEntries={["/workspace/realtime/new?presentation=workbench"]}
+    >
+      <Location />
+      <RetainedShellRoutes>
+        <Route path="/desktop" element={<div>desktop</div>} />
+        <Route element={<DesktopWorkspaceEntry />}>
+          <Route path="/workspace/*" element={<WorkbenchScreen />} />
+        </Route>
+      </RetainedShellRoutes>
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "跳转组织" }));
+  expect(screen.getByTestId("outer-location")).toHaveTextContent(
+    "/workspace/organizations?presentation=workbench",
+  );
+});

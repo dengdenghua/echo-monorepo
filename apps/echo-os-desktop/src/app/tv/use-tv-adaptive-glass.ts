@@ -1,4 +1,10 @@
 import { useEffect, useState, type RefObject } from "react";
+import {
+  adjustAccentForTone,
+  extractDominantAccentFromCanvas,
+  parseHexRgb,
+  readCustomOsWallpaper,
+} from "@/appliance/custom-wallpaper";
 import type { TVAmbienceMode } from "@/core/tv/preferences";
 
 export type TVGlassTone = "dark" | "medium" | "bright";
@@ -17,9 +23,22 @@ export const WALLPAPER_BASE_LUMINANCE: Record<string, number> = {
   beach: 0.74,
   lake: 0.80,
   shared: 0.45,
+  custom: 0.38,
+};
+
+export const WALLPAPER_BASE_ACCENT: Record<string, string> = {
+  orbit: "#818cf8",
+  coast: "#fb923c",
+  ocean: "#22d3ee",
+  alpine: "#60a5fa",
+  beach: "#2dd4bf",
+  lake: "#38bdf8",
+  shared: "#38bdf8",
+  custom: "#38bdf8",
 };
 
 const imageLuminanceCache = new Map<string, number>();
+const imageAccentCache = new Map<string, string>();
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -56,11 +75,21 @@ export function estimateWallpaperLuminance(
  * tokens. Brightness stays strictly below 1.00 across every scene so Liquid
  * Glass never washes out or over-brightens.
  */
-export function computeAdaptiveGlassTokens(luminance: number): TVAdaptiveGlassResult {
+export function computeAdaptiveGlassTokens(
+  luminance: number,
+  accentHex = "#38bdf8",
+): TVAdaptiveGlassResult {
   const clampedLum = clamp(luminance, 0.06, 0.96);
   const t = clamp((clampedLum - 0.15) / 0.7, 0, 1);
   const tone: TVGlassTone =
     clampedLum < 0.34 ? "dark" : clampedLum < 0.62 ? "medium" : "bright";
+  const [ar, ag, ab] = adjustAccentForTone(
+    accentHex,
+    tone === "bright" ? "snow" : "graphite",
+  );
+  const resolvedHex = `#${[ar, ag, ab]
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("")}`;
 
   return {
     tone,
@@ -74,6 +103,10 @@ export function computeAdaptiveGlassTokens(luminance: number): TVAdaptiveGlassRe
       "--tv-lg-clear-alpha": lerp(0.22, 0.46, t).toFixed(3),
       "--tv-lg-edge-hi": lerp(0.44, 0.68, t).toFixed(3),
       "--tv-lg-sheen-top": lerp(0.042, 0.022, t).toFixed(3),
+      "--tv-accent": resolvedHex,
+      "--tv-accent-soft": `rgba(${ar}, ${ag}, ${ab}, 0.22)`,
+      "--tv-accent-rim": `rgba(${ar}, ${ag}, ${ab}, 0.48)`,
+      "--tv-accent-glow": `rgba(${ar}, ${ag}, ${ab}, 0.28)`,
     },
   };
 }
@@ -136,17 +169,21 @@ export function useTVAdaptiveGlass({
     pictureBrightness,
   );
   const [measuredBase, setMeasuredBase] = useState<number | null>(null);
+  const [measuredAccent, setMeasuredAccent] = useState<string | null>(null);
   const [videoLuminance, setVideoLuminance] = useState<number | null>(null);
 
   useEffect(() => {
     setMeasuredBase(null);
+    setMeasuredAccent(null);
     if (!wallpaperUrl || typeof window === "undefined" || isJsdomEnvironment()) {
       return;
     }
 
     const cached = imageLuminanceCache.get(wallpaperUrl);
+    const cachedAccent = imageAccentCache.get(wallpaperUrl);
     if (cached !== undefined) {
       setMeasuredBase(cached);
+      if (cachedAccent) setMeasuredAccent(cachedAccent);
       return;
     }
 
@@ -163,8 +200,11 @@ export function useTVAdaptiveGlass({
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
           if (!ctx) return;
           const rawLum = measureCanvasRegionLuminance(ctx, img);
+          const dominant = extractDominantAccentFromCanvas(ctx, 16, 9);
           imageLuminanceCache.set(wallpaperUrl, rawLum);
+          imageAccentCache.set(wallpaperUrl, dominant.hex);
           setMeasuredBase(rawLum);
+          setMeasuredAccent(dominant.hex);
         } catch {
           // Cross-origin canvas read blocked; keep analytical estimate.
         }
@@ -228,5 +268,16 @@ export function useTVAdaptiveGlass({
         )
       : baseline);
 
-  return computeAdaptiveGlassTokens(rawLuminance);
+  const customAccent =
+    wallpaper === "custom" || wallpaper === "shared"
+      ? readCustomOsWallpaper()?.accent
+      : undefined;
+  const baseAccent =
+    WALLPAPER_BASE_ACCENT[wallpaper] ??
+    (customAccent && parseHexRgb(customAccent) ? customAccent : "#38bdf8");
+  const resolvedAccent =
+    measuredAccent ??
+    (customAccent && parseHexRgb(customAccent) ? customAccent : baseAccent);
+
+  return computeAdaptiveGlassTokens(rawLuminance, resolvedAccent);
 }

@@ -460,10 +460,11 @@ describe("Echo OS account security settings", () => {
     );
 
     expect(screen.getByText("alex")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "外观与语言" }));
+    await user.click(screen.getByRole("button", { name: "外观与壁纸" }));
     expect(
-      screen.getByRole("heading", { name: "外观与语言" }),
+      screen.getByRole("heading", { name: "外观与壁纸" }),
     ).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "语言与界面" }));
     expect(screen.getByTestId("embedded-agent-settings")).toHaveTextContent(
       "appearance",
     );
@@ -496,8 +497,10 @@ describe("Echo OS account security settings", () => {
     expect(
       screen.queryByRole("button", { name: "存储健康" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "外观与语言" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "壁纸与桌面" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "外观与壁纸" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "壁纸与桌面" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "模型与用量" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "AI 与 Agent" })).toBeInTheDocument();
     expect(fetchAdministratorTotpStatus).not.toHaveBeenCalled();

@@ -15,439 +15,59 @@ import {
   useState,
   type MouseEvent,
   type PointerEvent,
-  type ReactNode,
 } from "react";
-import {
-  ExternalLinkIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-  MinusIcon,
-  MoonIcon,
-  PanelLeftIcon,
-  PanelRightIcon,
-  XIcon,
-} from "lucide-react";
+import { ExternalLinkIcon, MoonIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import {
-  calculateLiquidGlassMotion,
-  emitLiquidGlassMotion,
-  type LiquidGlassMotionSample,
-} from "@/appliance/liquid-glass-motion";
-import {
   getDesktopWorkArea,
   getDesktopWorkAreaSync,
-  type ScreenWorkArea,
 } from "./desktop-screen-bounds";
 import type { WindowGeometry } from "./use-desktop-windows";
 import { playSystemSound } from "./desktop-audio-feedback";
+import {
+  WindowSleepShield,
+  WindowSnapPreview,
+  WindowTrafficLights,
+} from "./app-window-chrome";
+import { WorkspaceWindowFocusContext } from "@/components/workspace/embedded-window-bridge";
+import {
+  computeWindowPresetGeometry,
+  detectSnapZone,
+  dispatchWindowTile,
+  fitNormalRectToWorkArea,
+  fitRectToWorkArea,
+  initialRect,
+  isStaleLandscapeStrip,
+  maximizedRect,
+  MIN_H,
+  MIN_W,
+  NON_DRAGGABLE_TARGET,
+  PHONE_PIP_Z,
+  tiledRect,
+  TITLEBAR_DRAG_HEIGHT,
+  WINDOW_TILE_EVENT,
+  WINDOW_TOP_INSET,
+  type DesktopWindow,
+  type Rect,
+  type WindowPresetMode,
+  type WindowSnapZone,
+  type WindowTileEventDetail,
+  type WindowTileMode,
+} from "./app-window-geometry";
+import { useWindowMotion } from "./app-window-motion";
 
-export type DesktopWindow = {
-  threadId?: string;
-  workspaceRoute?: string;
-  artifactRequest?: { path: string; revision: number };
-  id: string;
-  title: string;
-  url: string;
-  /** 系统内建应用直接渲染 React 内容，不经过 iframe 或另一套前端。 */
-  content?: ReactNode;
-  /** Agent 等内建应用把导航并入窗口内容，由 Echo OS 叠加唯一一套系统按钮。 */
-  integratedChrome?: boolean;
-  /** 首次打开时的期望尺寸，会按当前工作区收缩。 */
-  preferredSize?: { w: number; h: number };
-  /** 内容自带标题栏的高度：系统按钮在其中垂直居中，空白处可拖动窗口。 */
-  chromeHeight?: number;
+export {
+  computeWindowPresetGeometry,
+  dispatchWindowTile,
+  fitRectToWorkArea,
+  WINDOW_TILE_EVENT,
+  type DesktopWindow,
+  type WindowPresetMode,
+  type WindowSnapZone,
+  type WindowTileEventDetail,
+  type WindowTileMode,
 };
-
-const MIN_W = 360;
-const MIN_H = 240;
-
-/** 窗口可占用区域相对工作区的留白：顶部让出菜单栏，右侧让出中转站把手，底部让出 Dock。 */
-const WINDOW_SIDE_INSET = 6;
-const WINDOW_RIGHT_EDGE_INSET = 36;
-const WINDOW_TOP_INSET = 31;
-const WINDOW_BOTTOM_INSET = 16;
-const NORMAL_WINDOW_DOCK_CLEARANCE = 88;
-/** 内建应用把导航并入窗口内容，顶部这一条的空白处都可以拖动窗口。 */
-const TITLEBAR_DRAG_HEIGHT = 40;
-const NON_DRAGGABLE_TARGET =
-  "button, a, input, select, textarea, label, summary, [role='button'], [role='tab'], [role='menuitem'], [role='combobox'], [role='slider'], [contenteditable='true'], [data-no-window-drag]";
-/** 手机悬浮小窗始终位于普通窗口之上。 */
-const PHONE_PIP_Z = 10_000;
-const SNAP_PREVIEW_Z = 9_000;
-
-export type WindowSnapZone =
-  | "none"
-  | "maximize"
-  | "left"
-  | "right"
-  | "top"
-  | "bottom"
-  | "top-left"
-  | "top-right"
-  | "bottom-left"
-  | "bottom-right"
-  | "center";
-
-export type WindowTileMode = Exclude<WindowSnapZone, "none" | "maximize">;
-
-type Rect = { x: number; y: number; w: number; h: number };
-
-function maximizedRect(area: ScreenWorkArea): Rect {
-  const rightInset =
-    area.width >= 768 ? WINDOW_RIGHT_EDGE_INSET : WINDOW_SIDE_INSET;
-  return {
-    x: area.x + WINDOW_SIDE_INSET,
-    y: area.y + WINDOW_TOP_INSET,
-    w: Math.max(MIN_W, area.width - WINDOW_SIDE_INSET - rightInset),
-    h: Math.max(MIN_H, area.height - WINDOW_TOP_INSET - WINDOW_BOTTOM_INSET),
-  };
-}
-
-function tiledRect(area: ScreenWorkArea, mode: WindowTileMode): Rect {
-  const full = maximizedRect(area);
-  const gap = 8;
-  const leftW = Math.floor((full.w - gap) / 2);
-  const rightW = full.w - leftW - gap;
-  const topH = Math.floor((full.h - gap) / 2);
-  const bottomH = full.h - topH - gap;
-
-  switch (mode) {
-    case "left":
-      return { x: full.x, y: full.y, w: leftW, h: full.h };
-    case "right":
-      return { x: full.x + leftW + gap, y: full.y, w: rightW, h: full.h };
-    case "top":
-      return { x: full.x, y: full.y, w: full.w, h: topH };
-    case "bottom":
-      return { x: full.x, y: full.y + topH + gap, w: full.w, h: bottomH };
-    case "top-left":
-      return { x: full.x, y: full.y, w: leftW, h: topH };
-    case "top-right":
-      return { x: full.x + leftW + gap, y: full.y, w: rightW, h: topH };
-    case "bottom-left":
-      return { x: full.x, y: full.y + topH + gap, w: leftW, h: bottomH };
-    case "bottom-right":
-      return { x: full.x + leftW + gap, y: full.y + topH + gap, w: rightW, h: bottomH };
-    case "center": {
-      const w = Math.max(MIN_W, Math.min(full.w, Math.round(full.w * 0.8)));
-      const h = Math.max(MIN_H, Math.min(full.h, Math.round(full.h * 0.82)));
-      return {
-        x: Math.round(full.x + (full.w - w) / 2),
-        y: Math.round(full.y + (full.h - h) / 2),
-        w,
-        h,
-      };
-    }
-  }
-}
-
-export const WINDOW_TILE_EVENT = "echo:window-tile";
-export type WindowPresetMode =
-  | WindowTileMode
-  | "maximize"
-  | "restore";
-export type WindowTileEventDetail = {
-  windowId: string;
-  mode: WindowPresetMode;
-};
-
-export function computeWindowPresetGeometry(
-  mode: WindowPresetMode,
-  fallbackRect?: WindowGeometry | null,
-): WindowGeometry {
-  const area = getDesktopWorkAreaSync();
-  if (mode === "maximize") {
-    return { ...maximizedRect(area), maximized: true };
-  }
-  if (mode !== "restore") {
-    return { ...tiledRect(area, mode), maximized: false };
-  }
-  if (
-    fallbackRect &&
-    typeof fallbackRect.x === "number" &&
-    typeof fallbackRect.y === "number" &&
-    fallbackRect.w >= MIN_W &&
-    fallbackRect.h >= MIN_H
-  ) {
-    return {
-      ...fitRectToWorkArea(
-        {
-          x: fallbackRect.x,
-          y: fallbackRect.y,
-          w: fallbackRect.w,
-          h: fallbackRect.h,
-        },
-        area,
-      ),
-      maximized: false,
-    };
-  }
-  return { ...initialRect(0, false, { w: 1020, h: 680 }), maximized: false };
-}
-
-export function dispatchWindowTile(
-  windowId: string,
-  mode: WindowPresetMode,
-): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<WindowTileEventDetail>(WINDOW_TILE_EVENT, {
-      detail: { windowId, mode },
-    }),
-  );
-}
-
-/**
- * 把窗口收回当前工作区：放得下就完整显示，放不下就缩到工作区大小。
- * 已在区域内的窗口原样返回（同一引用），调用方据此跳过状态更新。
- */
-export function fitRectToWorkArea(rect: Rect, area: ScreenWorkArea): Rect {
-  const bounds = maximizedRect(area);
-  const w = Math.min(rect.w, bounds.w);
-  const h = Math.min(rect.h, bounds.h);
-  const x = Math.min(Math.max(rect.x, bounds.x), bounds.x + bounds.w - w);
-  const y = Math.min(Math.max(rect.y, bounds.y), bounds.y + bounds.h - h);
-  if (x === rect.x && y === rect.y && w === rect.w && h === rect.h) return rect;
-  return { x, y, w, h };
-}
-
-function fitNormalRectToWorkArea(rect: Rect, area: ScreenWorkArea): Rect {
-  const dockArea: ScreenWorkArea =
-    area.height >= 640
-      ? {
-          ...area,
-          height:
-            area.height -
-            (NORMAL_WINDOW_DOCK_CLEARANCE - WINDOW_BOTTOM_INSET),
-        }
-      : area;
-  return fitRectToWorkArea(rect, dockArea);
-}
-
-function isStaleLandscapeStrip(
-  geometry: WindowGeometry | undefined,
-  preferredSize: { w: number; h: number } | undefined,
-  area: ScreenWorkArea,
-): boolean {
-  if (!geometry || geometry.maximized || !preferredSize) return false;
-  if (preferredSize.w <= preferredSize.h) return false;
-  if (
-    area.width >= 1024 &&
-    geometry.w < 540 &&
-    geometry.h > geometry.w * 1.5
-  ) {
-    return true;
-  }
-  const bounds = maximizedRect(area);
-  return Boolean(
-    area.width >= 860 &&
-      preferredSize.w >= 900 &&
-      geometry.w < Math.min(720, Math.round(bounds.w * 0.78)) &&
-      geometry.h > geometry.w * 1.15,
-  );
-}
-
-function ZoomTrafficLight({
-  maximized,
-  winTitle,
-  onToggleMaximize,
-  onTile,
-}: {
-  maximized: boolean;
-  winTitle: string;
-  onToggleMaximize: () => void;
-  onTile: (mode: WindowTileMode) => void;
-}) {
-  const [showTileMenu, setShowTileMenu] = useState(false);
-  const hoverTimer = useRef<number | null>(null);
-
-  const handleMouseEnter = useCallback(() => {
-    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => {
-      setShowTileMenu(true);
-    }, 320);
-  }, []);
-
-  const handleMouseLeave = useCallback(() => {
-    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => {
-      setShowTileMenu(false);
-    }, 220);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
-    };
-  }, []);
-
-  return (
-    <div
-      className="relative inline-flex items-center"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-    >
-      <button
-        type="button"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={onToggleMaximize}
-        title={maximized ? "恢复" : "缩放 (悬停分屏)"}
-        aria-label={maximized ? `恢复${winTitle}` : `缩放${winTitle}`}
-        className="mac-traffic-light zoom"
-      >
-        {maximized ? (
-          <Minimize2Icon aria-hidden className="mac-traffic-glyph" />
-        ) : (
-          <Maximize2Icon aria-hidden className="mac-traffic-glyph" />
-        )}
-      </button>
-      {showTileMenu && (
-        <div
-          data-testid="window-quick-tile-menu"
-          className="mac-quick-tile-menu absolute left-0 top-5 z-50 flex min-w-[130px] flex-col gap-1 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--echo-shadow-raised)] backdrop-blur-xl"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="px-2 py-0.5 text-[12px] font-semibold text-muted-foreground select-none">
-            分屏排列
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              playSystemSound("snap");
-              onTile("left");
-              setShowTileMenu(false);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs text-popover-foreground hover:bg-foreground/10 transition-colors"
-          >
-            <PanelLeftIcon className="size-3.5 text-core" />
-            <span>靠左半屏</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSystemSound("snap");
-              onTile("right");
-              setShowTileMenu(false);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs text-popover-foreground hover:bg-foreground/10 transition-colors"
-          >
-            <PanelRightIcon className="size-3.5 text-core" />
-            <span>靠右半屏</span>
-          </button>
-          <div className="grid grid-cols-2 gap-1 px-1 py-0.5">
-            {(
-              [
-                ["top-left", "左上四分"],
-                ["top-right", "右上四分"],
-                ["bottom-left", "左下四分"],
-                ["bottom-right", "右下四分"],
-              ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                data-testid={`window-tile-${mode}`}
-                onClick={() => {
-                  playSystemSound("snap");
-                  onTile(mode);
-                  setShowTileMenu(false);
-                }}
-                className="rounded-md border border-border/60 px-1.5 py-1 text-[11px] text-popover-foreground hover:bg-foreground/10 transition-colors"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            data-testid="window-tile-center"
-            onClick={() => {
-              playSystemSound("snap");
-              onTile("center");
-              setShowTileMenu(false);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs text-popover-foreground hover:bg-foreground/10 transition-colors"
-          >
-            <Maximize2Icon className="size-3.5 text-core" />
-            <span>黄金比例居中</span>
-          </button>
-          <div className="my-0.5 border-t border-border" />
-          <button
-            type="button"
-            onClick={() => {
-              onToggleMaximize();
-              setShowTileMenu(false);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs text-popover-foreground hover:bg-foreground/10 transition-colors"
-          >
-            {maximized ? (
-              <>
-                <Minimize2Icon className="size-3.5 text-core" />
-                <span>还原窗口</span>
-              </>
-            ) : (
-              <>
-                <Maximize2Icon className="size-3.5 text-core" />
-                <span>最大化 (全屏)</span>
-              </>
-            )}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function initialRect(
-  index: number,
-  phone = false,
-  preferred?: { w: number; h: number },
-): Rect {
-  // 层叠摆放,避免完全重叠。
-  const offset = (index % 6) * 28;
-  if (preferred) {
-    // 应用声明了自己的尺寸：居中打开并预留右侧中转站与底部 Dock 安全区，多窗口错开层叠。
-    const area = getDesktopWorkAreaSync();
-    const bounds = maximizedRect(area);
-    const dockInset =
-      area.height >= 640 ? NORMAL_WINDOW_DOCK_CLEARANCE : WINDOW_BOTTOM_INSET;
-    const safeH = Math.max(
-      MIN_H,
-      area.height - WINDOW_TOP_INSET - dockInset,
-    );
-    const w = Math.min(preferred.w, bounds.w);
-    const h = Math.min(preferred.h, safeH);
-    const targetY = Math.min(
-      Math.round(bounds.y + (safeH - h) / 2 + offset),
-      bounds.y + safeH - h,
-    );
-    return fitRectToWorkArea(
-      {
-        x: Math.round(bounds.x + (bounds.w - w) / 2 + offset),
-        y: Math.max(bounds.y, targetY),
-        w,
-        h,
-      },
-      area,
-    );
-  }
-  const w = Math.min(
-    phone ? 480 : 960,
-    Math.max(MIN_W, window.innerWidth - 220),
-  );
-  const h = Math.min(
-    phone ? 780 : 620,
-    Math.max(MIN_H, window.innerHeight - (phone ? 100 : 220)),
-  );
-  return {
-    x: Math.max(20, (window.innerWidth - w) / 2 - 60 + offset),
-    y: Math.max(16, (window.innerHeight - h) / 2 - 40 + offset),
-    w,
-    h,
-  };
-}
 
 export function AppWindow({
   win,
@@ -507,12 +127,13 @@ export function AppWindow({
   );
   /** 入场动画只播一次；拖拽结束或重绘不应让窗口重新"弹入"。 */
   const [entered, setEntered] = useState(false);
-  const [exitMotion, setExitMotion] = useState<"minimize" | "close" | null>(null);
+  const [exitMotion, setExitMotion] = useState<"minimize" | "close" | null>(
+    null,
+  );
   const [restoring, setRestoring] = useState(false);
   const wasHiddenRef = useRef(hidden);
   const exitTimerRef = useRef<number | null>(null);
-  const effectiveAnimateExit =
-    animateExit ?? import.meta.env.MODE !== "test";
+  const effectiveAnimateExit = animateExit ?? import.meta.env.MODE !== "test";
   const [phonePip, setPhonePip] = useState(false);
   const beforePhonePip = useRef<WindowGeometry | null>(null);
   const [isSleeping, setIsSleeping] = useState(false);
@@ -522,15 +143,6 @@ export function AppWindow({
   const restoreRect = useRef<Rect | null>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const rectFrame = useRef<number | null>(null);
-  const pendingRect = useRef<Rect | null>(null);
-  const motionPoint = useRef({ x: 0, y: 0, time: 0 });
-  const lastMotion = useRef<LiquidGlassMotionSample>({
-    x: 0,
-    y: 0,
-    energy: 0,
-    settleMs: 0,
-  });
   const drag = useRef<{
     mode: "move" | "resize";
     startX: number;
@@ -544,6 +156,20 @@ export function AppWindow({
   maximizedRef.current = maximized;
   const onGeometryChangeRef = useRef(onGeometryChange);
   onGeometryChangeRef.current = onGeometryChange;
+
+  const {
+    queueRect,
+    beginWindowMotion,
+    updateWindowMotion,
+    settleWindowMotion,
+  } = useWindowMotion({
+    windowRef,
+    rectRef,
+    maximizedRef,
+    onGeometryChangeRef,
+    dragRef: drag,
+    setRect,
+  });
 
   const snapPreviewRect = useMemo<Rect | null>(() => {
     if (snapZone === "none") return null;
@@ -646,107 +272,6 @@ export function AppWindow({
     return () => window.clearTimeout(timer);
   }, [focused, isSleeping, win.content]);
 
-  const queueRect = useCallback((next: Rect) => {
-    pendingRect.current = next;
-    if (rectFrame.current !== null) return;
-    rectFrame.current = window.requestAnimationFrame(() => {
-      if (pendingRect.current) setRect(pendingRect.current);
-      pendingRect.current = null;
-      rectFrame.current = null;
-    });
-  }, []);
-
-  const beginWindowMotion = useCallback(
-    (x: number, y: number, mode: "move" | "resize", time: number) => {
-      motionPoint.current = { x, y, time };
-      const element = windowRef.current;
-      if (!element) return;
-      element.dataset.windowDragging = mode;
-      element.style.setProperty("--window-tilt-x", "0deg");
-      element.style.setProperty("--window-tilt-y", "0deg");
-    },
-    [],
-  );
-
-  const updateWindowMotion = useCallback(
-    (x: number, y: number, mode: "move" | "resize", time: number) => {
-      const previous = motionPoint.current;
-      const motion = calculateLiquidGlassMotion(
-        x - previous.x,
-        y - previous.y,
-        time - previous.time,
-      );
-      motionPoint.current = { x, y, time };
-      lastMotion.current = motion;
-      const element = windowRef.current;
-      if (element) {
-        const tiltScale = mode === "move" ? 0.62 : 0;
-        element.style.setProperty(
-          "--window-tilt-x",
-          `${(-motion.y * tiltScale).toFixed(3)}deg`,
-        );
-        element.style.setProperty(
-          "--window-tilt-y",
-          `${(motion.x * tiltScale).toFixed(3)}deg`,
-        );
-        element.style.setProperty(
-          "--liquid-motion-x",
-          `${(motion.x * 5.5).toFixed(2)}px`,
-        );
-        element.style.setProperty(
-          "--liquid-motion-y",
-          `${(motion.y * 4.5).toFixed(2)}px`,
-        );
-        element.style.setProperty(
-          "--liquid-motion-energy",
-          motion.energy.toFixed(3),
-        );
-      }
-      if (motion.energy > 0) {
-        emitLiquidGlassMotion({
-          source: mode === "move" ? "window-move" : "window-resize",
-          ...motion,
-          layout: true,
-        });
-      }
-    },
-    [],
-  );
-
-  const settleWindowMotion = useCallback(() => {
-    if (rectFrame.current !== null) {
-      window.cancelAnimationFrame(rectFrame.current);
-      rectFrame.current = null;
-    }
-    let currentRect = rectRef.current;
-    if (pendingRect.current) {
-      currentRect = pendingRect.current;
-      setRect(pendingRect.current);
-      pendingRect.current = null;
-    }
-    const element = windowRef.current;
-    if (element) {
-      delete element.dataset.windowDragging;
-      element.style.setProperty("--window-tilt-x", "0deg");
-      element.style.setProperty("--window-tilt-y", "0deg");
-      element.style.setProperty("--liquid-motion-x", "0px");
-      element.style.setProperty("--liquid-motion-y", "0px");
-      element.style.setProperty("--liquid-motion-energy", "0");
-    }
-    const motion = lastMotion.current;
-    emitLiquidGlassMotion({
-      source: drag.current?.mode === "resize" ? "window-resize" : "window-move",
-      ...motion,
-      settleMs: Math.max(180, motion.settleMs),
-      layout: true,
-    });
-    lastMotion.current = { x: 0, y: 0, energy: 0, settleMs: 0 };
-    onGeometryChangeRef.current?.({
-      ...currentRect,
-      maximized: maximizedRef.current,
-    });
-  }, []);
-
   const onPointerMove = useCallback(
     (event: globalThis.PointerEvent) => {
       const d = drag.current;
@@ -766,34 +291,20 @@ export function AppWindow({
         });
 
         // Smart edge + quadrant snap zone detection (macOS Sequoia style)
-        const cornerH = Math.max(120, Math.round(workArea.height * 0.22));
-        let nextZone: WindowSnapZone = "none";
-        if (event.clientX <= workArea.x + 22) {
-          if (event.clientY <= workArea.y + cornerH) {
-            nextZone = "top-left";
-          } else if (event.clientY >= workArea.y + workArea.height - cornerH) {
-            nextZone = "bottom-left";
-          } else {
-            nextZone = "left";
-          }
-        } else if (event.clientX >= workArea.x + workArea.width - 24) {
-          if (event.clientY <= workArea.y + cornerH) {
-            nextZone = "top-right";
-          } else if (event.clientY >= workArea.y + workArea.height - cornerH) {
-            nextZone = "bottom-right";
-          } else {
-            nextZone = "right";
-          }
-        } else if (event.clientY <= workArea.y + 26) {
-          nextZone = "maximize";
-        }
+        const nextZone = detectSnapZone(event.clientX, event.clientY, workArea);
         if (snapZoneRef.current !== nextZone) {
           snapZoneRef.current = nextZone;
           setSnapZone(nextZone);
         }
       } else {
-        const maxW = Math.max(MIN_W, workArea.width - (d.orig.x - workArea.x));
-        const maxH = Math.max(MIN_H, workArea.height - (d.orig.y - workArea.y));
+        const maxW = Math.max(
+          MIN_W,
+          workArea.width - (d.orig.x - workArea.x),
+        );
+        const maxH = Math.max(
+          MIN_H,
+          workArea.height - (d.orig.y - workArea.y),
+        );
         queueRect({
           ...d.orig,
           w: Math.max(MIN_W, Math.min(maxW, d.orig.w + dx)),
@@ -846,9 +357,6 @@ export function AppWindow({
 
   useEffect(
     () => () => {
-      if (rectFrame.current !== null) {
-        window.cancelAnimationFrame(rectFrame.current);
-      }
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endDrag);
     },
@@ -932,7 +440,10 @@ export function AppWindow({
     if (!initialGeometry || drag.current) return;
     const area = getDesktopWorkAreaSync();
     const targetMax = !!initialGeometry.maximized;
-    if (!targetMax && isStaleLandscapeStrip(initialGeometry, win.preferredSize, area)) {
+    if (
+      !targetMax &&
+      isStaleLandscapeStrip(initialGeometry, win.preferredSize, area)
+    ) {
       return;
     }
     const targetRect = targetMax
@@ -985,18 +496,16 @@ export function AppWindow({
         tile(detail.mode);
         return;
       }
-      if (detail.mode === "restore") {
-        handleWakeAndFocus();
-        const next = fitRectToWorkArea(
-          restoreRect.current ||
-            initialRect(index, win.url === "/phone-mirror", win.preferredSize),
-          getDesktopWorkAreaSync(),
-        );
-        restoreRect.current = null;
-        setRect(next);
-        setMaximized(false);
-        onGeometryChange?.({ ...next, maximized: false });
-      }
+      handleWakeAndFocus();
+      const next = fitRectToWorkArea(
+        restoreRect.current ||
+          initialRect(index, win.url === "/phone-mirror", win.preferredSize),
+        getDesktopWorkAreaSync(),
+      );
+      restoreRect.current = null;
+      setRect(next);
+      setMaximized(false);
+      onGeometryChange?.({ ...next, maximized: false });
     };
     window.addEventListener(WINDOW_TILE_EVENT, handleTileEvent);
     return () => window.removeEventListener(WINDOW_TILE_EVENT, handleTileEvent);
@@ -1083,10 +592,10 @@ export function AppWindow({
     return () => window.removeEventListener("message", onMessage);
   }, [
     beginWindowMotion,
+    handleAnimatedClose,
+    handleAnimatedMinimize,
     maximized,
-    onClose,
     onFocus,
-    onMinimize,
     queueRect,
     rect,
     settleWindowMotion,
@@ -1166,21 +675,7 @@ export function AppWindow({
 
   return (
     <>
-      {snapPreviewRect && (
-        <div
-          data-testid="window-snap-preview"
-          className="mac-window-snap-preview fixed pointer-events-none rounded-2xl transition-all duration-200"
-          style={{
-            zIndex: SNAP_PREVIEW_Z,
-            left: `${snapPreviewRect.x}px`,
-            top: `${snapPreviewRect.y}px`,
-            width: `${snapPreviewRect.w}px`,
-            height: `${snapPreviewRect.h}px`,
-          }}
-        >
-          <div className="size-full rounded-2xl border-2 border-core/30 bg-core/15 backdrop-blur-md shadow-[0_8px_32px_rgba(59,130,246,0.25)]" />
-        </div>
-      )}
+      {snapPreviewRect && <WindowSnapPreview rect={snapPreviewRect} />}
       <div
         ref={windowRef}
         role="dialog"
@@ -1266,34 +761,14 @@ export function AppWindow({
                 {phonePip ? "恢复窗口" : "悬浮小窗"}
               </button>
             )}
-            <div className="mac-traffic-lights">
-              <button
-                type="button"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={handleAnimatedClose}
-                title="关闭"
-                aria-label={`关闭${win.title}`}
-                className="mac-traffic-light close"
-              >
-                <XIcon aria-hidden className="mac-traffic-glyph" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={handleAnimatedMinimize}
-                title="最小化"
-                aria-label={`最小化${win.title}`}
-                className="mac-traffic-light minimize"
-              >
-                <MinusIcon aria-hidden className="mac-traffic-glyph" />
-              </button>
-              <ZoomTrafficLight
-                maximized={maximized}
-                winTitle={win.title}
-                onToggleMaximize={toggleMaximize}
-                onTile={tile}
-              />
-            </div>
+            <WindowTrafficLights
+              winTitle={win.title}
+              maximized={maximized}
+              onClose={handleAnimatedClose}
+              onMinimize={handleAnimatedMinimize}
+              onToggleMaximize={toggleMaximize}
+              onTile={tile}
+            />
           </div>
         )}
 
@@ -1304,34 +779,14 @@ export function AppWindow({
             onDoubleClick={toggleMaximize}
             className="mac-window-titlebar select-none"
           >
-            <div className="mac-traffic-lights">
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={handleAnimatedClose}
-                title="关闭"
-                aria-label={`关闭${win.title}`}
-                className="mac-traffic-light close"
-              >
-                <XIcon aria-hidden className="mac-traffic-glyph" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={handleAnimatedMinimize}
-                title="最小化"
-                aria-label={`最小化${win.title}`}
-                className="mac-traffic-light minimize"
-              >
-                <MinusIcon aria-hidden className="mac-traffic-glyph" />
-              </button>
-              <ZoomTrafficLight
-                maximized={maximized}
-                winTitle={win.title}
-                onToggleMaximize={toggleMaximize}
-                onTile={tile}
-              />
-            </div>
+            <WindowTrafficLights
+              winTitle={win.title}
+              maximized={maximized}
+              onClose={handleAnimatedClose}
+              onMinimize={handleAnimatedMinimize}
+              onToggleMaximize={toggleMaximize}
+              onTile={tile}
+            />
             <span className="mac-window-title">{win.title}</span>
             <div className="mac-window-actions flex items-center gap-1.5">
               {!win.content && (
@@ -1369,7 +824,11 @@ export function AppWindow({
 
         {/* 内容 */}
         <div className="mac-window-content relative">
-          {win.content ?? (
+          {win.content ? (
+            <WorkspaceWindowFocusContext.Provider value={focused && !hidden}>
+              {win.content}
+            </WorkspaceWindowFocusContext.Provider>
+          ) : (
             <>
               <iframe
                 ref={iframeRef}
@@ -1384,28 +843,10 @@ export function AppWindow({
                 sandbox="allow-same-origin allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"
               />
               {isSleeping && (
-                <div
-                  data-testid="window-sleep-shield"
-                  onClick={handleWakeAndFocus}
-                  className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background/85 backdrop-blur-xl text-center p-6 select-none cursor-pointer"
-                >
-                  <div className="flex size-12 items-center justify-center rounded-2xl bg-core/15 border border-core/30 text-core shadow-inner">
-                    <MoonIcon className="size-6 animate-pulse" />
-                  </div>
-                  <h4 className="mt-3 font-semibold text-xs text-foreground">
-                    {win.title} · 已进入节能休眠
-                  </h4>
-                  <p className="mt-1 max-w-xs text-[12px] text-muted-foreground">
-                    后台渲染与 iframe 运算已暂时挂起，大幅降低系统能耗。
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleWakeAndFocus}
-                    className="mt-3.5 rounded-lg bg-primary px-3.5 py-1 text-xs font-semibold text-primary-foreground shadow-md shadow-black/20 hover:bg-primary transition-all"
-                  >
-                    点击即时唤醒 →
-                  </button>
-                </div>
+                <WindowSleepShield
+                  title={win.title}
+                  onWake={handleWakeAndFocus}
+                />
               )}
             </>
           )}

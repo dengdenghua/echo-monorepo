@@ -40,10 +40,12 @@ function getGreetingByHour(hour: number): string {
 
 export function ApplianceLogin({
   onSuccess,
+  passwordRequired = true,
   systemCapabilities,
   onSystemAction,
 }: {
   onSuccess: () => void;
+  passwordRequired?: boolean;
   systemCapabilities: MacSystemCapabilities;
   onSystemAction: (action: MacSystemAction) => void;
 }) {
@@ -88,7 +90,7 @@ export function ApplianceLogin({
     ).trim();
     if (
       !submittedUsername ||
-      !submittedPassword ||
+      (passwordRequired && !submittedPassword) ||
       (secondFactorRequired && !submittedSecondFactor) ||
       submitting
     )
@@ -232,13 +234,15 @@ export function ApplianceLogin({
               name="password"
               type="password"
               autoComplete="current-password"
-              required
+              required={passwordRequired}
               value={password}
               onChange={(event) => {
                 setPassword(event.target.value);
                 if (error) setError(null);
               }}
-              placeholder="输入密码"
+              placeholder={
+                passwordRequired ? "输入密码" : "开发模式免密（直接回车进入）"
+              }
               aria-label="密码"
             />
             {!secondFactorRequired && (
@@ -309,7 +313,9 @@ export function ApplianceLogin({
         <span>
           {ownerSetup
             ? "设置码显示在设备控制台和服务日志中"
-            : "密码由设备所有者设置"}
+            : passwordRequired
+              ? "密码由设备所有者设置"
+              : "本地开发免密登录已开启"}
         </span>
       </footer>
     </main>

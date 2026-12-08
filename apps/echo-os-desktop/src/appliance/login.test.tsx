@@ -88,6 +88,26 @@ describe("appliance login", () => {
     expect(applianceLogin).not.toHaveBeenCalled();
   });
 
+  it("allows empty password submission when dev passwordless mode disables passwordRequired", async () => {
+    const user = userEvent.setup();
+    const onSuccess = vi.fn();
+    render(
+      <ApplianceLogin
+        onSuccess={onSuccess}
+        passwordRequired={false}
+        systemCapabilities={systemCapabilities}
+        onSystemAction={vi.fn()}
+      />,
+    );
+
+    const passwordInput = (await screen.findByLabelText("密码")) as HTMLInputElement;
+    expect(passwordInput.required).toBe(false);
+    await user.click(screen.getByRole("button", { name: "进入桌面" }));
+
+    expect(applianceLogin).toHaveBeenCalledWith("admin", "", undefined);
+    expect(onSuccess).toHaveBeenCalledOnce();
+  });
+
   it("falls back to sign-in when the first-boot check is unavailable", async () => {
     vi.mocked(fetchOwnerSetupStatus).mockResolvedValue(null);
     renderLogin();

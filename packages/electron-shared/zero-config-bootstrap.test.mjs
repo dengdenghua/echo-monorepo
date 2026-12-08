@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import {
   ensureFirstRunBootstrap,
   resolveDefaultDataDir,
+  saveQuickConnectModel,
 } from "./zero-config-bootstrap.mjs";
 
 describe("zero-config-bootstrap", () => {
@@ -52,6 +53,35 @@ describe("zero-config-bootstrap", () => {
       assert.equal(second.firstRun, false);
       assert.equal(second.configCreated, false);
       assert.equal(fs.readFileSync(first.configPath, "utf8"), "custom_marker: true\n");
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("saves quick-connect model to custom_models.json without leaking secrets", () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "echo-qc-"));
+    try {
+      fs.writeFileSync(
+        path.join(tmpRoot, "custom_models.json"),
+        JSON.stringify({ existing: { provider: "deepseek", model: "deepseek-chat" } }),
+        "utf8",
+      );
+      const res = saveQuickConnectModel({
+        dataDir: tmpRoot,
+        entryId: "primary",
+        provider: "openai",
+        baseUrl: "https://api.example.test/v1/",
+        model: "qwen3.5-flash",
+        apiKey: "sk-super-secret-value",
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.apiKeyConfigured, true);
+      assert.equal(JSON.stringify(res).includes("sk-super-secret-value"), false);
+
+      const saved = JSON.parse(fs.readFileSync(res.customModelsPath, "utf8"));
+      assert.equal(saved.existing.model, "deepseek-chat");
+      assert.equal(saved.primary.base_url, "https://api.example.test/v1");
+      assert.equal(saved.primary.api_key, "sk-super-secret-value");
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

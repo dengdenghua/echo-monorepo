@@ -9,10 +9,10 @@ export interface TVScreensaverSlide {
 }
 
 const DEFAULT_FALLBACK_SLIDES: TVScreensaverSlide[] = [
-  { id: "ss-alpine", url: "/tv/wallpapers/alpine.png", title: "雪山晨光" },
-  { id: "ss-orbit", url: "/tv/wallpapers/orbit.png", title: "地球夜弧" },
-  { id: "ss-coast", url: "/tv/wallpapers/coast.png", title: "海岸日落" },
-  { id: "ss-ocean", url: "/tv/wallpapers/ocean.png", title: "海洋流光" },
+  { id: "ss-alpine", url: "/tv/wallpapers/alpine.webp", title: "雪山晨光" },
+  { id: "ss-orbit", url: "/tv/wallpapers/orbit.webp", title: "地球夜弧" },
+  { id: "ss-coast", url: "/tv/wallpapers/coast.webp", title: "海岸日落" },
+  { id: "ss-ocean", url: "/tv/wallpapers/ocean.webp", title: "海洋流光" },
 ];
 
 export function TVScreensaver({
@@ -32,6 +32,7 @@ export function TVScreensaver({
 }) {
   const effectiveSlides = slides.length > 0 ? slides : DEFAULT_FALLBACK_SLIDES;
   const [index, setIndex] = useState(0);
+  const [prevSlide, setPrevSlide] = useState<TVScreensaverSlide | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -42,10 +43,22 @@ export function TVScreensaver({
   useEffect(() => {
     if (effectiveSlides.length <= 1) return;
     const cycle = window.setInterval(() => {
-      setIndex((prev) => (prev + 1) % effectiveSlides.length);
+      setIndex((prev) => {
+        const retired = effectiveSlides[prev % effectiveSlides.length] ?? null;
+        if (!reduceMotion && retired) {
+          setPrevSlide(retired);
+        }
+        return (prev + 1) % effectiveSlides.length;
+      });
     }, 14_000);
     return () => window.clearInterval(cycle);
-  }, [effectiveSlides.length]);
+  }, [effectiveSlides, reduceMotion]);
+
+  useEffect(() => {
+    if (!prevSlide) return;
+    const timer = window.setTimeout(() => setPrevSlide(null), 1150);
+    return () => window.clearTimeout(timer);
+  }, [prevSlide]);
 
   useEffect(() => {
     const wake = (event: Event) => {
@@ -83,11 +96,23 @@ export function TVScreensaver({
       aria-modal="true"
       aria-label="ECHO 客厅动态屏保"
     >
+      {prevSlide && prevSlide.id !== currentSlide.id && (
+        <img
+          key={`prev-${prevSlide.id}`}
+          src={prevSlide.url}
+          alt=""
+          className="tv-screensaver-media"
+        />
+      )}
       <img
         key={currentSlide.id}
         src={currentSlide.url}
         alt=""
-        className="tv-screensaver-media"
+        className={
+          prevSlide && prevSlide.id !== currentSlide.id
+            ? "tv-screensaver-media tv-screensaver-media-in"
+            : "tv-screensaver-media"
+        }
       />
       <div className="tv-screensaver-scrim" aria-hidden="true" />
       <div className="tv-screensaver-footer">

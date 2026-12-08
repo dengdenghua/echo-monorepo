@@ -12,7 +12,13 @@ export function ApprovalCountBadge({ count }: { count: number }) {
   );
 }
 
-export function DesktopLoginGate({ onSuccess }: { onSuccess: () => void }) {
+export function DesktopLoginGate({
+  onSuccess,
+  passwordRequired = true,
+}: {
+  onSuccess: () => void;
+  passwordRequired?: boolean;
+}) {
   const {
     availableSystemActions,
     pendingSystemAction,
@@ -28,6 +34,7 @@ export function DesktopLoginGate({ onSuccess }: { onSuccess: () => void }) {
     <>
       <ApplianceLogin
         onSuccess={onSuccess}
+        passwordRequired={passwordRequired}
         systemCapabilities={availableSystemActions}
         onSystemAction={requestSystemAction}
       />

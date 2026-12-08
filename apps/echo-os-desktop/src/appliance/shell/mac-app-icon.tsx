@@ -12,7 +12,9 @@ import { CheckCircle2Icon } from "lucide-react";
 import {
   DesktopWallpaperVariantContext,
   type DesktopWallpaperSources,
+  isWallpaperDecoded,
   preloadDesktopWallpapers,
+  preloadWallpaperImage,
   useDesktopWallpaperSources,
 } from "@/appliance/desktop-wallpaper";
 import { getEchoAppArtwork } from "@/appliance/echo-app-artworks";
@@ -94,24 +96,54 @@ const ECHO_TECH_FIELD_APP_IDS = new Set([
 export function MacDesktopWallpaperArtwork() {
   const wallpaper = useDesktopWallpaperSources();
   const variant = useContext(DesktopWallpaperVariantContext);
-  const activeUrlRef = useRef(wallpaper.url);
-  const currentSourcesRef = useRef<DesktopWallpaperSources>(wallpaper);
+  const [displayedSources, setDisplayedSources] =
+    useState<DesktopWallpaperSources>(wallpaper);
+  const displayedRef = useRef<DesktopWallpaperSources>(displayedSources);
   const [prevSources, setPrevSources] =
     useState<DesktopWallpaperSources | null>(null);
 
   useEffect(() => {
-    if (wallpaper.url === activeUrlRef.current) {
-      currentSourcesRef.current = wallpaper;
+    if (
+      wallpaper.url === displayedRef.current.url &&
+      wallpaper.srcSet === displayedRef.current.srcSet &&
+      wallpaper.sizes === displayedRef.current.sizes
+    ) {
       return;
     }
-    setPrevSources(currentSourcesRef.current);
-    activeUrlRef.current = wallpaper.url;
-    currentSourcesRef.current = wallpaper;
-    const timer = window.setTimeout(() => {
-      setPrevSources(null);
-    }, 480);
-    return () => window.clearTimeout(timer);
-  }, [wallpaper]);
+
+    const nextSources: DesktopWallpaperSources = {
+      url: wallpaper.url,
+      srcSet: wallpaper.srcSet,
+      sizes: wallpaper.sizes,
+    };
+    let cancelled = false;
+    let clearTimer: number | undefined;
+    const commitTransition = () => {
+      if (cancelled) return;
+      setPrevSources(displayedRef.current);
+      displayedRef.current = nextSources;
+      setDisplayedSources(nextSources);
+      clearTimer = window.setTimeout(() => {
+        setPrevSources(null);
+      }, 480);
+    };
+
+    if (
+      import.meta.env.MODE === "test" ||
+      isWallpaperDecoded(nextSources.url)
+    ) {
+      commitTransition();
+    } else {
+      void preloadWallpaperImage(nextSources.url).then(commitTransition);
+    }
+
+    return () => {
+      cancelled = true;
+      if (clearTimer !== undefined) {
+        window.clearTimeout(clearTimer);
+      }
+    };
+  }, [wallpaper.url, wallpaper.srcSet, wallpaper.sizes]);
 
   useEffect(() => {
     const win = typeof window !== "undefined" ? window : undefined;
@@ -139,7 +171,7 @@ export function MacDesktopWallpaperArtwork() {
         </span>
       )}
       <span
-        key={wallpaper.url}
+        key={displayedSources.url}
         aria-hidden="true"
         className={
           prevSources
@@ -150,9 +182,9 @@ export function MacDesktopWallpaperArtwork() {
         <img
           aria-hidden="true"
           className="desktop-wallpaper-art desktop-wallpaper-art-depth"
-          src={wallpaper.url}
-          srcSet={wallpaper.srcSet}
-          sizes={wallpaper.sizes}
+          src={displayedSources.url}
+          srcSet={displayedSources.srcSet}
+          sizes={displayedSources.sizes}
           alt=""
         />
       </span>

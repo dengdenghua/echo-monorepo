@@ -212,3 +212,27 @@ test("preflight reports URL conflicts without exposing credentials", () => {
   );
   assert.equal(JSON.stringify(report).includes("must-not-appear"), false);
 });
+test("AI and OS dev instances share the default engine store while honoring explicit state isolation", () => {
+  const aiSettings = devSettings(root, "ai", cleanEnv);
+  const osSettings = devSettings(root, "os", cleanEnv);
+  const expectedShared = resolve(root, ".codex-run/echo/data/engines");
+  assert.equal(aiSettings.enginesDir, expectedShared);
+  assert.equal(osSettings.enginesDir, expectedShared);
+  assert.equal(devEnvironment(aiSettings, cleanEnv).ECHO_ENGINES_DIR, expectedShared);
+  assert.equal(devEnvironment(osSettings, cleanEnv).ECHO_ENGINES_DIR, expectedShared);
+
+  const isolatedState = resolve(tmpdir(), "echo-isolated-state");
+  const isolated = devSettings(root, "os", {
+    ...cleanEnv,
+    ECHO_DATA_DIR: isolatedState,
+  });
+  assert.equal(isolated.enginesDir, resolve(isolatedState, "engines"));
+
+  const customEngines = resolve(tmpdir(), "echo-custom-engines");
+  const explicit = devSettings(root, "os", {
+    ...cleanEnv,
+    ECHO_DATA_DIR: isolatedState,
+    ECHO_ENGINES_DIR: customEngines,
+  });
+  assert.equal(explicit.enginesDir, customEngines);
+});

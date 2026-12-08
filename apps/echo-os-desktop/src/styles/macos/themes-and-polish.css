@@ -1,179 +1,90 @@
 /* ==========================================================================
- * TOP STATUS BAR - DYNAMIC THEME & WALLPAPER HARMONY
+ * TOP STATUS BAR - SEMANTIC TOKENS & DYNAMIC THEME / WALLPAPER HARMONY
  * ========================================================================== */
 
-/* 1. 象牙白 / theme-white: Apple macOS Light Mode Frosted Glass */
-.mac-menu-bar.theme-white,
-.theme-white .mac-menu-bar,
-.macos-desktop-root.theme-white .mac-menu-bar {
-  background: rgba(255, 255, 255, 0.72) !important;
-  background-color: rgba(255, 255, 255, 0.72) !important;
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.85) 0%,
-    rgba(255, 255, 255, 0.65) 100%
-  ) !important;
-  backdrop-filter: blur(28px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.1) !important;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04) !important;
-  color: rgba(15, 23, 42, 0.92) !important;
+.theme-white,
+.mac-menu-bar.theme-white {
+  --mac-bar-bg: rgba(255, 255, 255, 0.72);
+  --mac-bar-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.65) 100%);
+  --mac-bar-blur: blur(28px) saturate(180%);
+  --mac-bar-border: 1px solid rgba(0, 0, 0, 0.1);
+  --mac-bar-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+  --mac-bar-ink: rgba(15, 23, 42, 0.92);
+  --mac-bar-item-ink: rgba(15, 23, 42, 0.88);
+  --mac-bar-hover-bg: rgba(0, 0, 0, 0.08);
+  --mac-bar-hover-ink: #0f172a;
+  --mac-bar-pill-border: rgba(0, 0, 0, 0.12);
+  --mac-bar-pill-bg: rgba(0, 0, 0, 0.06);
+  --mac-bar-pill-hover-bg: rgba(0, 0, 0, 0.1);
 }
 
-.mac-menu-bar.theme-white .mac-menu-button,
-.mac-menu-bar.theme-white .mac-status-icon,
-.mac-menu-bar.theme-white .mac-clock,
-.mac-menu-bar.theme-white .mac-menu-logo,
-.theme-white .mac-menu-bar .mac-menu-button,
-.theme-white .mac-menu-bar .mac-status-icon,
-.theme-white .mac-menu-bar .mac-clock,
-.theme-white .mac-menu-bar .mac-menu-logo {
-  color: rgba(15, 23, 42, 0.88) !important;
+.theme-glass,
+.mac-menu-bar.theme-glass {
+  --mac-bar-bg: rgba(16, 18, 22, 0.36);
+  --mac-bar-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent);
+  --mac-bar-blur: blur(28px) saturate(150%);
+  --mac-bar-border: 1px solid var(--echo-line-strong);
+  --mac-bar-shadow: none;
+  --mac-bar-ink: var(--echo-ink);
+  --mac-bar-item-ink: rgba(255, 255, 255, 0.92);
+  --mac-bar-hover-bg: rgba(255, 255, 255, 0.18);
+  --mac-bar-hover-ink: #ffffff;
 }
 
-.mac-menu-bar.theme-white .mac-menu-button:hover,
-.mac-menu-bar.theme-white .mac-menu-button.is-active,
-.mac-menu-bar.theme-white .mac-status-icon:hover,
-.mac-menu-bar.theme-white .mac-status-icon.is-active,
-.mac-menu-bar.theme-white .mac-clock:hover,
-.mac-menu-bar.theme-white .mac-clock.is-active,
-.mac-menu-bar.theme-white .mac-menu-logo:hover,
-.mac-menu-bar.theme-white .mac-menu-logo.is-active,
-.theme-white .mac-menu-bar .mac-menu-button:hover,
-.theme-white .mac-menu-bar .mac-menu-button.is-active,
-.theme-white .mac-menu-bar .mac-status-icon:hover,
-.theme-white .mac-menu-bar .mac-status-icon.is-active,
-.theme-white .mac-menu-bar .mac-clock:hover,
-.theme-white .mac-menu-bar .mac-clock.is-active,
-.theme-white .mac-menu-bar .mac-menu-logo:hover,
-.theme-white .mac-menu-bar .mac-menu-logo.is-active {
-  background: rgba(0, 0, 0, 0.08) !important;
-  color: #0f172a !important;
+.theme-dark,
+.mac-menu-bar.theme-dark {
+  --mac-bar-bg: rgba(9, 10, 12, 0.72);
+  --mac-bar-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 100%);
+  --mac-bar-blur: blur(32px) saturate(160%);
+  --mac-bar-border: 1px solid rgba(255, 255, 255, 0.1);
+  --mac-bar-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+  --mac-bar-ink: rgba(255, 255, 255, 0.92);
+  --mac-bar-item-ink: rgba(255, 255, 255, 0.88);
+  --mac-bar-hover-bg: rgba(255, 255, 255, 0.15);
+  --mac-bar-hover-ink: #ffffff;
+}
+
+:is(.theme-white, .theme-glass, .theme-dark) .mac-menu-bar,
+.mac-menu-bar:is(.theme-white, .theme-glass, .theme-dark) {
+  background: var(--mac-bar-bg);
+  background-color: var(--mac-bar-bg);
+  background-image: var(--mac-bar-grad);
+  backdrop-filter: var(--mac-bar-blur);
+  -webkit-backdrop-filter: var(--mac-bar-blur);
+  border-bottom: var(--mac-bar-border);
+  box-shadow: var(--mac-bar-shadow);
+  color: var(--mac-bar-ink);
+}
+
+:is(.theme-white, .theme-glass, .theme-dark)
+  .mac-menu-bar
+  :is(.mac-menu-button, .mac-status-icon, .mac-clock, .mac-menu-logo),
+.mac-menu-bar:is(.theme-white, .theme-glass, .theme-dark)
+  :is(.mac-menu-button, .mac-status-icon, .mac-clock, .mac-menu-logo) {
+  color: var(--mac-bar-item-ink);
+}
+
+:is(.theme-white, .theme-glass, .theme-dark)
+  .mac-menu-bar
+  :is(.mac-menu-button, .mac-status-icon, .mac-clock, .mac-menu-logo):is(:hover, .is-active),
+.mac-menu-bar:is(.theme-white, .theme-glass, .theme-dark)
+  :is(.mac-menu-button, .mac-status-icon, .mac-clock, .mac-menu-logo):is(:hover, .is-active) {
+  background: var(--mac-bar-hover-bg);
+  color: var(--mac-bar-hover-ink);
 }
 
 /* 象牙白状态栏中的 AI Network 胶囊与工作区下拉按钮 */
-.theme-white .mac-menu-bar button[aria-label*="AI Network"],
-.mac-menu-bar.theme-white button[aria-label*="AI Network"] {
-  border-color: rgba(0, 0, 0, 0.12) !important;
-  background-color: rgba(0, 0, 0, 0.06) !important;
-  color: rgba(15, 23, 42, 0.9) !important;
+:is(.theme-white .mac-menu-bar, .mac-menu-bar.theme-white)
+  :is(button[aria-label*="AI Network"], button[aria-label="空间与模式控制"]) {
+  border-color: var(--mac-bar-pill-border);
+  background-color: var(--mac-bar-pill-bg);
+  color: var(--mac-bar-ink);
 }
 
-.theme-white .mac-menu-bar button[aria-label*="AI Network"]:hover,
-.mac-menu-bar.theme-white button[aria-label*="AI Network"]:hover {
-  background-color: rgba(0, 0, 0, 0.1) !important;
-  color: #0f172a !important;
-}
-
-.theme-white .mac-menu-bar button[aria-label="空间与模式控制"],
-.mac-menu-bar.theme-white button[aria-label="空间与模式控制"] {
-  border-color: rgba(0, 0, 0, 0.12) !important;
-  background-color: rgba(0, 0, 0, 0.06) !important;
-  color: rgba(15, 23, 42, 0.9) !important;
-}
-
-.theme-white .mac-menu-bar button[aria-label="空间与模式控制"]:hover,
-.mac-menu-bar.theme-white button[aria-label="空间与模式控制"]:hover {
-  background-color: rgba(0, 0, 0, 0.1) !important;
-  color: #0f172a !important;
-}
-
-/* 2. 神经玻璃 / theme-glass: clear graphite glass over the wallpaper */
-.mac-menu-bar.theme-glass,
-.theme-glass .mac-menu-bar,
-.macos-desktop-root.theme-glass .mac-menu-bar {
-  background: rgba(16, 18, 22, 0.36) !important;
-  background-color: rgba(16, 18, 22, 0.36) !important;
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.06),
-    transparent
-  ) !important;
-  backdrop-filter: blur(28px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(150%) !important;
-  border-bottom: 1px solid var(--echo-line-strong) !important;
-  box-shadow: none !important;
-  color: var(--echo-ink) !important;
-}
-
-.mac-menu-bar.theme-glass .mac-menu-button,
-.mac-menu-bar.theme-glass .mac-status-icon,
-.mac-menu-bar.theme-glass .mac-clock,
-.mac-menu-bar.theme-glass .mac-menu-logo,
-.theme-glass .mac-menu-bar .mac-menu-button,
-.theme-glass .mac-menu-bar .mac-status-icon,
-.theme-glass .mac-menu-bar .mac-clock,
-.theme-glass .mac-menu-bar .mac-menu-logo {
-  color: rgba(255, 255, 255, 0.92) !important;
-}
-
-.mac-menu-bar.theme-glass .mac-menu-button:hover,
-.mac-menu-bar.theme-glass .mac-menu-button.is-active,
-.mac-menu-bar.theme-glass .mac-status-icon:hover,
-.mac-menu-bar.theme-glass .mac-status-icon.is-active,
-.mac-menu-bar.theme-glass .mac-clock:hover,
-.mac-menu-bar.theme-glass .mac-clock.is-active,
-.mac-menu-bar.theme-glass .mac-menu-logo:hover,
-.mac-menu-bar.theme-glass .mac-menu-logo.is-active,
-.theme-glass .mac-menu-bar .mac-menu-button:hover,
-.theme-glass .mac-menu-bar .mac-menu-button.is-active,
-.theme-glass .mac-menu-bar .mac-status-icon:hover,
-.theme-glass .mac-menu-bar .mac-status-icon.is-active,
-.theme-glass .mac-menu-bar .mac-clock:hover,
-.theme-glass .mac-menu-bar .mac-clock.is-active,
-.theme-glass .mac-menu-bar .mac-menu-logo:hover,
-.theme-glass .mac-menu-bar .mac-menu-logo.is-active {
-  background: rgba(255, 255, 255, 0.18) !important;
-  color: #ffffff !important;
-}
-
-/* 3. 暗夜黑 / theme-dark: Obsidian Night Glass */
-.mac-menu-bar.theme-dark,
-.theme-dark .mac-menu-bar,
-.macos-desktop-root.theme-dark .mac-menu-bar {
-  background: rgba(9, 10, 12, 0.72) !important;
-  background-color: rgba(9, 10, 12, 0.72) !important;
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.05) 0%,
-    transparent 100%
-  ) !important;
-  backdrop-filter: blur(32px) saturate(160%) !important;
-  -webkit-backdrop-filter: blur(32px) saturate(160%) !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important;
-  color: rgba(255, 255, 255, 0.92) !important;
-}
-
-.mac-menu-bar.theme-dark .mac-menu-button,
-.mac-menu-bar.theme-dark .mac-status-icon,
-.mac-menu-bar.theme-dark .mac-clock,
-.mac-menu-bar.theme-dark .mac-menu-logo,
-.theme-dark .mac-menu-bar .mac-menu-button,
-.theme-dark .mac-menu-bar .mac-status-icon,
-.theme-dark .mac-menu-bar .mac-clock,
-.theme-dark .mac-menu-bar .mac-menu-logo {
-  color: rgba(255, 255, 255, 0.88) !important;
-}
-
-.mac-menu-bar.theme-dark .mac-menu-button:hover,
-.mac-menu-bar.theme-dark .mac-menu-button.is-active,
-.mac-menu-bar.theme-dark .mac-status-icon:hover,
-.mac-menu-bar.theme-dark .mac-status-icon.is-active,
-.mac-menu-bar.theme-dark .mac-clock:hover,
-.mac-menu-bar.theme-dark .mac-clock.is-active,
-.mac-menu-bar.theme-dark .mac-menu-logo:hover,
-.mac-menu-bar.theme-dark .mac-menu-logo.is-active,
-.theme-dark .mac-menu-bar .mac-menu-button:hover,
-.theme-dark .mac-menu-bar .mac-menu-button.is-active,
-.theme-dark .mac-menu-bar .mac-status-icon:hover,
-.theme-dark .mac-menu-bar .mac-status-icon.is-active,
-.theme-dark .mac-menu-bar .mac-clock:hover,
-.theme-dark .mac-menu-bar .mac-clock.is-active,
-.theme-dark .mac-menu-bar .mac-menu-logo:hover,
-.theme-dark .mac-menu-bar .mac-menu-logo.is-active {
-  background: rgba(255, 255, 255, 0.15) !important;
-  color: #ffffff !important;
+:is(.theme-white .mac-menu-bar, .mac-menu-bar.theme-white)
+  :is(button[aria-label*="AI Network"], button[aria-label="空间与模式控制"]):hover {
+  background-color: var(--mac-bar-pill-hover-bg);
+  color: var(--mac-bar-hover-ink);
 }
 
 /* ==========================================================================

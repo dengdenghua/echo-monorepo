@@ -28,6 +28,8 @@ export function useDesktopAuthSession({
   const [applianceAuthRequired, setApplianceAuthRequired] = useState<
     boolean | null
   >(null);
+  const [appliancePasswordRequired, setAppliancePasswordRequired] =
+    useState<boolean>(true);
   const [applianceRole, setApplianceRole] =
     useState<ApplianceAuthStatus["role"]>(null);
   const [applianceAuthError, setApplianceAuthError] = useState<Error | null>(
@@ -49,6 +51,7 @@ export function useDesktopAuthSession({
       .then((s) => {
         if (!alive) return;
         setApplianceAuthRequired(s.authRequired);
+        setAppliancePasswordRequired(s.passwordRequired !== false);
         setApplianceAuthed(!s.authRequired || s.authenticated);
         setApplianceRole(s.role);
         setApplianceAuthError(null);
@@ -97,6 +100,7 @@ export function useDesktopAuthSession({
       .then(() => fetchApplianceAuthStatus())
       .then((status) => {
         setApplianceAuthRequired(status.authRequired);
+        setAppliancePasswordRequired(status.passwordRequired !== false);
         setApplianceRole(status.role);
         setApplianceAuthed(!status.authRequired || status.authenticated);
       })
@@ -116,6 +120,7 @@ export function useDesktopAuthSession({
   return {
     applianceAuthed,
     applianceAuthRequired,
+    appliancePasswordRequired,
     applianceRole,
     applianceAuthError,
     retryDesktopAuth,

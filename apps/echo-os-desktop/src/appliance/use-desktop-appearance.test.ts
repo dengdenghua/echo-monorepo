@@ -3,7 +3,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { LIQUID_GLASS_TUNING_STORAGE_KEY } from "./liquid-glass-settings";
 import {
+  OS_APPEARANCE_CHANGE_EVENT,
+  readCustomOsWallpaper,
+} from "./custom-wallpaper";
+import {
   readDesktopWallpaperUrl,
+  resolveAutoDesktopTheme,
   useDesktopAppearance,
 } from "./use-desktop-appearance";
 
@@ -177,4 +182,55 @@ it("keeps the graphite Echo wallpaper under the dark theme", () => {
   const { result } = renderHook(useDesktopAppearance);
   expect(result.current.theme).toBe("theme-dark");
   expect(result.current.wallpaper).toBe("orbit");
+});
+
+it("preserves the user-selected wallpaper when switching themes", () => {
+  const { result } = renderHook(useDesktopAppearance);
+  act(() => result.current.setWallpaper("aurora"));
+  act(() => result.current.setTheme("theme-dark"));
+
+  expect(result.current.theme).toBe("theme-dark");
+  expect(result.current.wallpaper).toBe("aurora");
+  expect(result.current.liquidGlassStyle).toBe("crystal");
+  expect(result.current.liquidGlassIntensity).toBe("strong");
+
+  act(() => result.current.setTheme("theme-white"));
+  expect(result.current.wallpaper).toBe("aurora");
+});
+
+it("supports scheduled and system theme modes cleanly", () => {
+  expect(
+    resolveAutoDesktopTheme("schedule", "theme-white", new Date(2026, 0, 1, 10, 0)),
+  ).toBe("theme-white");
+  expect(
+    resolveAutoDesktopTheme("schedule", "theme-white", new Date(2026, 0, 1, 22, 0)),
+  ).toBe("theme-glass");
+
+  const { result } = renderHook(useDesktopAppearance);
+  act(() => result.current.setThemeMode("schedule"));
+  expect(result.current.themeMode).toBe("schedule");
+  act(() => result.current.setTheme("theme-dark"));
+  expect(result.current.themeMode).toBe("manual");
+});
+
+it("stores custom wallpapers, notifies listeners, and clears cleanly", () => {
+  const onChange = vi.fn();
+  window.addEventListener(OS_APPEARANCE_CHANGE_EVENT, onChange);
+  const { result } = renderHook(useDesktopAppearance);
+  act(() =>
+    result.current.setCustomWallpaper({
+      url: "data:image/webp;base64,UklGRg==",
+      label: "我的客厅",
+      accent: "#38bdf8",
+    }),
+  );
+  expect(result.current.wallpaper).toBe("custom");
+  expect(readCustomOsWallpaper()?.label).toBe("我的客厅");
+  expect(readDesktopWallpaperUrl()).toBe("data:image/webp;base64,UklGRg==");
+  expect(onChange).toHaveBeenCalled();
+
+  act(() => result.current.clearCustomWallpaper());
+  expect(result.current.wallpaper).toBe("lakeshore");
+  expect(readCustomOsWallpaper()).toBeNull();
+  window.removeEventListener(OS_APPEARANCE_CHANGE_EVENT, onChange);
 });

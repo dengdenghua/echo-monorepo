@@ -17,6 +17,7 @@ export type ApplianceAuthStatus = {
   authRequired: boolean;
   authenticated: boolean;
   role: "operator" | "member" | null;
+  passwordRequired?: boolean;
 };
 
 export class ApplianceAuthStatusError extends Error {
@@ -44,7 +45,9 @@ function isApplianceAuthStatus(value: unknown): value is ApplianceAuthStatus {
     typeof status.authenticated === "boolean" &&
     (status.role === "operator" ||
       status.role === "member" ||
-      status.role === null)
+      status.role === null) &&
+    (status.passwordRequired === undefined ||
+      typeof status.passwordRequired === "boolean")
   );
 }
 

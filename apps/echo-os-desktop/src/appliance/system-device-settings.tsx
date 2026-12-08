@@ -1,10 +1,18 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import {
+  compressWallpaperFile,
+  type CustomOsWallpaper,
+} from "./custom-wallpaper";
 import {
   DesktopWallpaperToneContext,
   desktopWallpaperSources,
+  desktopWallpaperThumbUrl,
   getWallpaperAdaptivePalette,
+  preloadWallpaperImage,
   type DesktopWallpaperVariant,
 } from "./desktop-wallpaper";
+import type { DesktopTheme } from "./intent-desktop-surface";
+import type { DesktopThemeMode } from "./use-desktop-appearance";
 import {
   BatteryChargingIcon,
   BellIcon,
@@ -12,11 +20,14 @@ import {
   BluetoothIcon,
   CheckCircle2Icon,
   DownloadIcon,
+  ImagePlusIcon,
   LockKeyholeIcon,
   MonitorIcon,
   PaletteIcon,
   RefreshCwIcon,
   SparklesIcon,
+  SunIcon,
+  Trash2Icon,
   TvIcon,
   Volume2Icon,
   WifiIcon,
@@ -80,6 +91,13 @@ export interface SystemDeviceSettingsProps {
   onSetAudioVolume?: (percentage: number) => Promise<unknown> | unknown;
   onSetDisplayBrightness?: (percentage: number) => Promise<unknown> | unknown;
   onWallpaperChange?: (wallpaper: Wallpaper) => void;
+  customWallpaper?: CustomOsWallpaper | null;
+  onCustomWallpaperSelect?: (entry: CustomOsWallpaper) => void;
+  onCustomWallpaperClear?: () => void;
+  desktopTheme?: DesktopTheme;
+  onDesktopThemeChange?: (theme: DesktopTheme) => void;
+  themeMode?: DesktopThemeMode;
+  onThemeModeChange?: (mode: DesktopThemeMode) => void;
   onOpenNotifications?: () => void;
   onLock?: () => void;
   onRefreshUpdate?: () => void;
@@ -262,6 +280,11 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
     null,
   );
   const [serviceHealthRefresh, setServiceHealthRefresh] = useState(0);
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
+  const [wallpaperUploadBusy, setWallpaperUploadBusy] = useState(false);
+  const [wallpaperUploadError, setWallpaperUploadError] = useState<string | null>(
+    null,
+  );
   const controls = props.controls;
   const native = controls?.nativeShell === true;
 
@@ -421,14 +444,62 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
   }
 
   if (props.section === "wallpaper") {
+    const activeTheme = props.desktopTheme ?? "theme-white";
+    const activeThemeMode = props.themeMode ?? "manual";
+    const handleCustomFile = async (
+      event: React.ChangeEvent<HTMLInputElement>,
+    ) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      setWallpaperUploadBusy(true);
+      setWallpaperUploadError(null);
+      const res = await compressWallpaperFile(file);
+      setWallpaperUploadBusy(false);
+      if (!res.ok) {
+        setWallpaperUploadError(res.error);
+        return;
+      }
+      props.onCustomWallpaperSelect?.(res.wallpaper);
+    };
+
     return (
       <div className="space-y-4">
         <SettingsCard>
           <div className="p-5">
-            <h2 className="text-sm font-semibold">桌面壁纸</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              液态玻璃效果统一采样当前系统壁纸，不再使用独立工作台主题。
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold">桌面壁纸</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  液态玻璃效果统一采样当前系统壁纸，不再使用独立工作台主题。
+                </p>
+              </div>
+              {props.onCustomWallpaperSelect ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={wallpaperInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleCustomFile(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={wallpaperUploadBusy}
+                    onClick={() => wallpaperInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-background disabled:opacity-60"
+                  >
+                    <ImagePlusIcon className="size-3.5" aria-hidden="true" />
+                    {wallpaperUploadBusy ? "处理中…" : "上传自定义壁纸"}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            {wallpaperUploadError ? (
+              <p className="mt-2 text-xs text-destructive" role="alert">
+                {wallpaperUploadError}
+              </p>
+            ) : null}
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {WALLPAPERS.map((item) => {
                 const selected = props.wallpaper === item.id;
@@ -436,11 +507,17 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                   item.id,
                   wallpaperTone,
                 );
+                const warmFullRes = () =>
+                  void preloadWallpaperImage(
+                    desktopWallpaperSources(wallpaperTone, item.id).url,
+                  );
                 return (
                   <button
                     key={item.id}
                     type="button"
                     aria-pressed={selected}
+                    onMouseEnter={warmFullRes}
+                    onFocus={warmFullRes}
                     onClick={() => props.onWallpaperChange?.(item.id)}
                     className={`overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
                       selected
@@ -452,12 +529,12 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                       className="relative block aspect-[16/10] overflow-hidden rounded-lg bg-muted"
                       aria-hidden="true"
                     >
-                      {/* The swatch is the wallpaper itself, in the desktop's tone. */}
+                      {/* Lightweight 480w WebP thumb avoids decoding 9x 2.5K/4K images on open. */}
                       <img
                         className="absolute inset-0 size-full object-cover"
-                        src={desktopWallpaperSources(wallpaperTone, item.id).url}
+                        src={desktopWallpaperThumbUrl(wallpaperTone, item.id)}
                         alt=""
-                        loading="lazy"
+                        decoding="async"
                       />
                     </span>
                     <span className="mt-2 flex items-center justify-between gap-1.5 px-1 text-xs font-medium">
@@ -478,9 +555,135 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                   </button>
                 );
               })}
+              {props.customWallpaper?.url ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-pressed={props.wallpaper === "custom"}
+                    onClick={() => props.onWallpaperChange?.("custom")}
+                    className={`w-full overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
+                      props.wallpaper === "custom"
+                        ? "border-core/40 ring-2 ring-core/30"
+                        : "border-border hover:border-core/45 hover:bg-foreground/[0.03]"
+                    }`}
+                  >
+                    <span
+                      className="relative block aspect-[16/10] overflow-hidden rounded-lg bg-muted"
+                      aria-hidden="true"
+                    >
+                      <img
+                        className="absolute inset-0 size-full object-cover"
+                        src={props.customWallpaper.url}
+                        alt=""
+                        decoding="async"
+                      />
+                    </span>
+                    <span className="mt-2 flex items-center justify-between gap-1.5 px-1 text-xs font-medium">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          data-testid="wallpaper-accent-custom"
+                          className="size-2 shrink-0 rounded-full ring-1 ring-white/25"
+                          style={{
+                            backgroundColor:
+                              getWallpaperAdaptivePalette("custom", wallpaperTone)
+                                .accent,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {props.customWallpaper.label || "自定义壁纸"}
+                        </span>
+                      </span>
+                      {props.wallpaper === "custom" ? (
+                        <CheckCircle2Icon className="size-4 shrink-0 text-core" />
+                      ) : null}
+                    </span>
+                  </button>
+                  {props.onCustomWallpaperClear ? (
+                    <button
+                      type="button"
+                      aria-label="移除自定义壁纸"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        props.onCustomWallpaperClear?.();
+                      }}
+                      className="absolute right-2.5 top-2.5 grid size-6 place-items-center rounded-full bg-black/55 text-white hover:bg-black/75"
+                    >
+                      <Trash2Icon className="size-3" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
         </SettingsCard>
+
+        {(props.onDesktopThemeChange || props.onThemeModeChange) ? (
+          <SettingsCard>
+            {props.onDesktopThemeChange ? (
+              <SettingsRow
+                icon={PaletteIcon}
+                title="桌面主题外观"
+                description="切换浅色、神经玻璃或暗夜主题时保留当前壁纸。"
+              >
+                <div className="inline-flex rounded-lg border border-border bg-background p-1">
+                  {(
+                    [
+                      { id: "theme-white", label: "雪白" },
+                      { id: "theme-glass", label: "神经玻璃" },
+                      { id: "theme-dark", label: "石墨" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={activeTheme === item.id}
+                      onClick={() => props.onDesktopThemeChange?.(item.id)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                        activeTheme === item.id
+                          ? "bg-primary text-primary-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </SettingsRow>
+            ) : null}
+            {props.onThemeModeChange ? (
+              <SettingsRow
+                icon={SunIcon}
+                title="主题自动切换"
+                description="支持手动固定、跟随系统深浅色或按日出日落（06:30 / 18:30）自动切换。"
+              >
+                <div className="inline-flex rounded-lg border border-border bg-background p-1">
+                  {(
+                    [
+                      { id: "manual", label: "手动" },
+                      { id: "system", label: "跟随系统" },
+                      { id: "schedule", label: "昼夜自动" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={activeThemeMode === item.id}
+                      onClick={() => props.onThemeModeChange?.(item.id)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                        activeThemeMode === item.id
+                          ? "bg-primary text-primary-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </SettingsRow>
+            ) : null}
+          </SettingsCard>
+        ) : null}
 
         <SettingsCard>
           {props.onOpenLiquidGlass ? (

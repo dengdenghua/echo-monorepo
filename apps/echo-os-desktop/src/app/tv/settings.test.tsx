@@ -239,11 +239,19 @@ it("exposes TV general companion, default shell mode, language, and platform det
   expect(detectHostPlatformLabel("linux")).toBe("Linux");
   renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
   expect(screen.getByRole("button", { name: /跟随办公模式（/ })).toBeInTheDocument();
+  expect(screen.queryByRole("slider", { name: "调整亮度" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /自定义微调/ }));
+  expect(screen.getByRole("slider", { name: "调整亮度" })).toBeInTheDocument();
+
   const modeBtn = screen.getByRole("button", { name: /默认启动：/ });
   fireEvent.click(modeBtn);
   expect(screen.getByRole("button", { name: "默认启动：娱乐模式" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "交互与氛围" }));
   expect(screen.getByRole("button", { name: "桌面小怪兽：显示" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "重置小怪兽位置" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "成员与守护" }));
   expect(screen.getByRole("button", { name: "English" })).toBeInTheDocument();
 });
 
@@ -666,6 +674,7 @@ it("closes translucent TV settings on clicking left backdrop and supports live p
   expect(buildTVPictureFilter(readTVPreferences().picture)).toContain("saturate(1.26)");
   expect(buildTVPictureTint(readTVPreferences().picture)).toContain("rgba(110, 185, 255");
 
+  fireEvent.click(within(dialog).getByRole("button", { name: /自定义微调/ }));
   fireEvent.change(within(dialog).getByLabelText("调整亮度"), {
     target: { value: "115" },
   });
@@ -735,6 +744,7 @@ it("exposes Google TV two-tier quick settings in overview and preserves focus wh
 
   const grading = screen.getByTestId("tv-picture-grading");
   expect(grading).toBeInTheDocument();
+  expect(within(grading).getByRole("slider", { name: "调整亮度" })).toBeInTheDocument();
   expect(grading.contains(document.activeElement)).toBe(true);
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   expect(grading.contains(document.activeElement)).toBe(true);

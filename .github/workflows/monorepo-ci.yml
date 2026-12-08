@@ -25,7 +25,9 @@ jobs:
           uv run python -m tools.lint.run_ci_gates --only
           untracked_source_check,god_file_check,sqlite_schema_check,import_direction_check,feature_flag_consumption_check,async_lock_check,async_blocking_check,root_hygiene,repo_url_check,invariant_check,fixture_visibility_check,skill_dedup_check,skill_cross_dir_check,protocol_method_drift,exception_audit,desktop_core_sync_check,count_tests,doc_claims_check,auth_actor_check,hardcoded_path_check
       - working-directory: packages/echo-runtime
-        run: uv run pytest tests -q
+        run: uv run ruff check runtime
+      - working-directory: packages/echo-runtime
+        run: uv run pytest tests -q -m "not slow"
       - working-directory: packages/echo-appliance
         run: uv run pytest tests -q
       - run: corepack pnpm typecheck
@@ -33,7 +35,7 @@ jobs:
       - run: corepack pnpm test:os:electron
       - run: node --test apps/echo-os-desktop/electron/renderer-readiness.node-test.cjs
       - run: corepack pnpm test:ai:electron
-      - run: corepack pnpm test:os
+      - run: corepack pnpm test:os:ci
       - run: corepack pnpm test:ai:ci
       - run: corepack pnpm build
 

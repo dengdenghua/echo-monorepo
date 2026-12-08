@@ -285,6 +285,7 @@ describe("Next-gen ECHO TV OS capabilities", () => {
     renderWithProviders(<TVSettings onClose={() => {}} />);
 
     fireEvent.click(screen.getByRole("button", { name: "画面与操作" }));
+    fireEvent.click(screen.getByRole("tab", { name: "成员与守护" }));
     const profileGroup = screen.getByRole("group", { name: "家庭成员模式" });
     const elderBtn = within(profileGroup).getByRole("button", { name: /长辈关怀/ });
     fireEvent.click(elderBtn);
@@ -317,11 +318,10 @@ describe("Next-gen ECHO TV OS capabilities", () => {
     fireEvent.click(within(gate).getByRole("button", { name: "确认" }));
     await waitFor(() => expect(readTVPreferences().profile).toBe("owner"));
 
-    expect(screen.getByRole("button", { name: "设置 PIN 码" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /设置 PIN 码/ })).toBeInTheDocument();
 
-    // Switch to Device settings, verify HA card & trigger Cinema smart scene
-    fireEvent.click(screen.getByRole("button", { name: "返回设置" }));
-    fireEvent.click(screen.getByRole("button", { name: "声音与设备" }));
+    // Switch directly via 2-column sidebar to Smart Home settings, verify HA card & trigger Cinema scene
+    fireEvent.click(screen.getByRole("button", { name: "智能家居" }));
     expect(await screen.findByTestId("tv-ha-setup")).toBeInTheDocument();
 
     const execCinema = await screen.findByRole("button", { name: "执行观影模式" });
@@ -341,7 +341,7 @@ describe("Next-gen ECHO TV OS capabilities", () => {
     const onWake = vi.fn();
     render(
       <TVScreensaver
-        slides={[{ id: "s1", url: "/tv/wallpapers/alpine.png", title: "雪山晨光" }]}
+        slides={[{ id: "s1", url: "/tv/wallpapers/alpine.webp", title: "雪山晨光" }]}
         profile="owner"
         activeSceneLabel="观影模式"
         activeTaskCount={2}

@@ -18,6 +18,10 @@
 
 import { createContext, useContext } from "react";
 import type { DesktopWallpaperVariant } from "@/types/liquid-glass-surfaces";
+import {
+  buildAdaptivePaletteFromHex,
+  readCustomOsWallpaper,
+} from "./custom-wallpaper";
 
 export type { DesktopWallpaperVariant };
 
@@ -179,12 +183,38 @@ const WALLPAPER_PALETTES: Record<
       label: "暖金浅辉",
     },
   },
+  custom: {
+    graphite: {
+      accent: "#38bdf8",
+      accentSoft: "rgba(56, 189, 248, 0.18)",
+      glassRim: "rgba(125, 211, 252, 0.34)",
+      glow: "rgba(14, 165, 233, 0.24)",
+      label: "自定义主色",
+    },
+    snow: {
+      accent: "#0284c7",
+      accentSoft: "rgba(2, 132, 199, 0.14)",
+      glassRim: "rgba(56, 189, 248, 0.28)",
+      glow: "rgba(14, 165, 233, 0.16)",
+      label: "自定义浅辉",
+    },
+  },
 };
 
 export function getWallpaperAdaptivePalette(
   variant: DesktopWallpaperVariant = "orbit",
   tone: DesktopWallpaperTone = "graphite",
 ): WallpaperAdaptivePalette {
+  if (variant === "custom") {
+    const custom = readCustomOsWallpaper();
+    if (custom?.accent) {
+      return buildAdaptivePaletteFromHex(
+        custom.accent,
+        tone,
+        custom.label || "自定义主色",
+      );
+    }
+  }
   const entry = WALLPAPER_PALETTES[variant] ?? WALLPAPER_PALETTES.orbit;
   return tone === "snow" ? entry.snow : entry.graphite;
 }
@@ -249,6 +279,17 @@ export function desktopWallpaperSources(
   tone: DesktopWallpaperTone,
   variant: DesktopWallpaperVariant = "orbit",
 ): DesktopWallpaperSources {
+  if (variant === "custom") {
+    const customWp = readCustomOsWallpaper();
+    if (customWp?.url) {
+      return { url: customWp.url, srcSet: "", sizes: "100vw" };
+    }
+    return {
+      url: CUSTOM_WALLPAPERS.lakeshore ?? "/echo/wallpaper-lakeshore.webp",
+      srcSet: "",
+      sizes: "100vw",
+    };
+  }
   const custom = CUSTOM_WALLPAPERS[variant];
   if (custom) {
     return { url: custom, srcSet: "", sizes: "100vw" };
@@ -262,6 +303,22 @@ export function desktopWallpaperSources(
     // The wallpaper always fills the window.
     sizes: "100vw",
   };
+}
+
+export function desktopWallpaperThumbUrl(
+  tone: DesktopWallpaperTone,
+  variant: DesktopWallpaperVariant = "orbit",
+): string {
+  if (variant === "custom") {
+    return (
+      readCustomOsWallpaper()?.url || "/echo/thumbs/wallpaper-lakeshore-thumb.webp"
+    );
+  }
+  if (CUSTOM_WALLPAPERS[variant]) {
+    return `/echo/thumbs/wallpaper-${variant}-thumb.webp`;
+  }
+  const stem = wallpaperBase(tone, variant).split("/").pop() || "wallpaper-echo";
+  return `/echo/thumbs/${stem}-thumb.webp`;
 }
 
 const GRAPHITE = desktopWallpaperSources("graphite");
@@ -283,22 +340,68 @@ export const DesktopWallpaperToneContext =
 export const DesktopWallpaperVariantContext =
   createContext<DesktopWallpaperVariant>("orbit");
 
-const preloadedWallpaperUrls = new Set<string>();
+const decodedWallpaperUrls = new Set<string>();
+const inFlightWallpaperPreloads = new Map<string, Promise<void>>();
 
-function preloadWallpaperUrl(url: string): void {
-  if (!url || preloadedWallpaperUrls.has(url)) return;
-  preloadedWallpaperUrls.add(url);
-  const img = new Image();
-  img.decoding = "async";
-  img.src = url;
-  if (typeof img.decode === "function") {
-    void img.decode().catch(() => {});
-  }
+export function isWallpaperDecoded(url: string): boolean {
+  return Boolean(url) && (url.startsWith("data:") || decodedWallpaperUrls.has(url));
 }
 
 /**
- * Idle-preload and pre-decode both light/dark wallpaper sources for instant
- * zero-flicker theme switching.
+ * Fetch and decode a wallpaper URL once, deduplicating concurrent requests and
+ * resolving cleanly on timeout or error so UI crossfades never stall.
+ */
+export function preloadWallpaperImage(url: string): Promise<void> {
+  if (
+    !url ||
+    url.startsWith("data:") ||
+    decodedWallpaperUrls.has(url) ||
+    typeof window === "undefined" ||
+    typeof Image === "undefined" ||
+    import.meta.env.MODE === "test"
+  ) {
+    if (url) decodedWallpaperUrls.add(url);
+    return Promise.resolve();
+  }
+  const existing = inFlightWallpaperPreloads.get(url);
+  if (existing) return existing;
+
+  const task = new Promise<void>((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      inFlightWallpaperPreloads.delete(url);
+      if (ok) decodedWallpaperUrls.add(url);
+      resolve();
+    };
+    const timeoutId = window.setTimeout(() => finish(false), 15000);
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        void img
+          .decode()
+          .then(() => finish(true))
+          .catch(() => finish(true));
+      } else {
+        finish(true);
+      }
+    };
+    img.onerror = () => finish(false);
+    img.src = url;
+    if (img.complete && img.naturalWidth > 0) {
+      finish(true);
+    }
+  });
+  inFlightWallpaperPreloads.set(url, task);
+  return task;
+}
+
+/**
+ * Gently warm only the active wallpaper's opposite tone during idle so theme
+ * toggles never flicker without saturating HTTP/1.1 connection pools at boot.
  */
 export function preloadDesktopWallpapers(
   variant: DesktopWallpaperVariant = "orbit",
@@ -310,12 +413,11 @@ export function preloadDesktopWallpapers(
   ) {
     return;
   }
-  const variants: DesktopWallpaperVariant[] = Array.from(
-    new Set<DesktopWallpaperVariant>([variant, "orbit", "lakeshore"]),
-  );
-  for (const item of variants) {
-    preloadWallpaperUrl(desktopWallpaperSources("snow", item).url);
-    preloadWallpaperUrl(desktopWallpaperSources("graphite", item).url);
+  const snowUrl = desktopWallpaperSources("snow", variant).url;
+  const graphiteUrl = desktopWallpaperSources("graphite", variant).url;
+  void preloadWallpaperImage(graphiteUrl);
+  if (snowUrl !== graphiteUrl) {
+    void preloadWallpaperImage(snowUrl);
   }
 }
 

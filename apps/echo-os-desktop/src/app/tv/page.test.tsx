@@ -137,7 +137,7 @@ it("opens movie search at its input and returns to the search shortcut", () => {
 });
 
 it.each([
-  ["智能场景", "声音与设备"],
+  ["智能场景", "智能家居"],
   ["媒体来源", "资料来源"],
 ])("opens the %s shortcut directly in its detail page", (label, heading) => {
   renderWithProviders(<TVPage />);

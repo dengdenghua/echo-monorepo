@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import { createRequire } from "module";
 import path from "path";
 import fs from "fs";
+import net from "node:net";
 import { devSettings, devInstancePlugin } from "./scripts/dev-instance.mjs";
 // @ts-expect-error untyped mjs helper in workspace package
 import { createLayeredAliasPlugin } from "../../packages/web-shared/vite-layered-alias.mjs";
@@ -179,6 +180,88 @@ function chunkSizeGatePlugin() {
   };
 }
 
+const WALLPAPER_DEV_CACHE_VALUE =
+  "public, max-age=3600, stale-while-revalidate=86400";
+
+function wallpaperDevCachePlugin() {
+  return {
+    name: "echo-wallpaper-dev-cache",
+    configureServer(server: {
+      httpServer?: any;
+      config?: { server?: { host?: string | boolean } };
+      middlewares: {
+        use: (
+          fn: (
+            req: { method?: string; url?: string },
+            res: {
+              setHeader: (name: string, value: string | string[]) => unknown;
+              writeHead: (...args: any[]) => unknown;
+            },
+            next: () => void,
+          ) => void,
+        ) => void;
+      };
+    }) {
+      // Bind a loopback-only ::1 companion socket so Windows `localhost` requests
+      // do not stall 2s waiting on an unreachable IPv6 loopback before 127.0.0.1.
+      const httpServer = server.httpServer;
+      if (
+        httpServer &&
+        (server.config?.server?.host === "127.0.0.1" ||
+          server.config?.server?.host === undefined)
+      ) {
+        httpServer.once("listening", () => {
+          const addr = httpServer.address?.();
+          if (!addr || typeof addr === "string" || !addr.port) return;
+          const v6Server = net.createServer((sock) => {
+            httpServer.emit("connection", sock);
+          });
+          v6Server.on("error", () => {
+            // IPv6 disabled or ::1 port already bound; keep IPv4 listener only.
+          });
+          v6Server.listen(addr.port, "::1");
+          httpServer.once("close", () => {
+            v6Server.close();
+          });
+        });
+      }
+
+      server.middlewares.use((req, res, next) => {
+        if (
+          (req.method === "GET" || req.method === "HEAD") &&
+          req.url &&
+          /^\/(echo|tv\/wallpapers|images\/browser-wallpapers)\/[^?]*\.(webp|jpg|jpeg|png)(\?.*)?$/i.test(
+            req.url,
+          )
+        ) {
+          const origSetHeader = res.setHeader.bind(res);
+          const origWriteHead = res.writeHead.bind(res);
+          res.setHeader = ((name: string, value: string | string[]) => {
+            if (name.toLowerCase() === "cache-control") {
+              return origSetHeader(name, WALLPAPER_DEV_CACHE_VALUE);
+            }
+            return origSetHeader(name, value);
+          }) as typeof res.setHeader;
+          res.writeHead = ((statusCode: number, ...rest: any[]) => {
+            origSetHeader("Cache-Control", WALLPAPER_DEV_CACHE_VALUE);
+            const maybeHeaders = rest[rest.length - 1];
+            if (maybeHeaders && typeof maybeHeaders === "object") {
+              for (const k of Object.keys(maybeHeaders)) {
+                if (k.toLowerCase() === "cache-control") {
+                  maybeHeaders[k] = WALLPAPER_DEV_CACHE_VALUE;
+                }
+              }
+            }
+            return origWriteHead(statusCode, ...rest);
+          }) as typeof res.writeHead;
+          origSetHeader("Cache-Control", WALLPAPER_DEV_CACHE_VALUE);
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
   define: {
@@ -206,6 +289,7 @@ export default defineConfig({
       ),
     }),
     ...(process.env.ECHO_BUILD_TRACE === "1" ? [buildTracePlugin()] : []),
+    wallpaperDevCachePlugin(),
     chunkSizeGatePlugin(),
     react(),
   ],

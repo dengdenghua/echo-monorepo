@@ -1,7 +1,7 @@
 /* tvOS reference: full-bleed Top Shelf, glass Dock, scale-based focus,
    and a spacious icon/list hierarchy for system settings. */
 .echo-tv {
-  --tv-wallpaper: url("/tv/wallpapers/beach.png");
+  --tv-wallpaper: url("/tv/wallpapers/beach.webp");
   --tv-muted: #c4c5cb;
   --tv-text: #f5f5f7;
   font-family:
@@ -13,7 +13,7 @@
   background: #12151c;
 }
 .echo-tv[data-wallpaper="ocean"] {
-  --tv-wallpaper: url("/tv/wallpapers/ocean.png");
+  --tv-wallpaper: url("/tv/wallpapers/ocean.webp");
 }
 .echo-tv[data-wallpaper="beach"] .tv-home-status {
   color: #173842;
@@ -23,62 +23,95 @@
   background: #136850;
 }
 .echo-tv[data-wallpaper="coast"] {
-  --tv-wallpaper: url("/tv/wallpapers/coast.png");
+  --tv-wallpaper: url("/tv/wallpapers/coast.webp");
 }
 .echo-tv[data-wallpaper="alpine"] {
-  --tv-wallpaper: url("/tv/wallpapers/alpine.png");
+  --tv-wallpaper: url("/tv/wallpapers/alpine.webp");
 }
 .echo-tv[data-wallpaper="orbit"] {
-  --tv-wallpaper: url("/tv/wallpapers/orbit.png");
+  --tv-wallpaper: url("/tv/wallpapers/orbit.webp");
 }
 .echo-tv[data-wallpaper="lake"] {
-  --tv-wallpaper: url("/tv/wallpapers/lake-natural.png");
+  --tv-wallpaper: url("/tv/wallpapers/lake-natural.webp");
 }
-.echo-tv[data-wallpaper="lake"]::before {
-  background-image:
-    linear-gradient(90deg, #e9f8ff1a, transparent 65%), var(--tv-wallpaper);
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"])::before {
+  content: none;
 }
-.echo-tv[data-wallpaper="lake"] :is(.tv-shelf-copy, .tv-home-status) {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]) :is(.tv-shelf-copy, .tv-home-status) {
   color: #173842;
   text-shadow: none;
 }
-.echo-tv[data-wallpaper="lake"] .tv-shelf-copy h1 {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]) .tv-shelf-copy h1 {
   text-shadow: none;
 }
-.echo-tv[data-wallpaper="lake"] .tv-shelf-copy h1 img {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]) .tv-shelf-copy h1 img {
   filter: brightness(0);
   opacity: 0.8;
 }
-.echo-tv[data-wallpaper="lake"] .tv-shelf-description {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]) .tv-shelf-description {
   color: #234955;
   text-shadow: none;
 }
-.echo-tv[data-wallpaper="lake"]:has(.tv-home) .tv-header-end {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]):has(.tv-home) .tv-header-end {
   color: #f4f7ff;
   background: var(--tv-lg-clear-surface);
   border-color: var(--tv-lg-border);
 }
-.echo-tv[data-wallpaper="lake"] .tv-launcher {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]) .tv-launcher {
   background: linear-gradient(150deg, #ffffff69, #ffffff26);
   border-color: #ffffff85;
 }
-.echo-tv[data-wallpaper="lake"]
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"])
   .tv-home-status
   .tv-status-dot[data-ready="true"] {
   background: #136850;
 }
-.echo-tv[data-wallpaper="lake"]:has(.tv-home) .tv-main > .tv-content > .tv-section > h2 {
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]):has(.tv-home) .tv-main > .tv-content > .tv-section > h2 {
   color: #173842;
 }
+/* Wallpaper layers and crossfade vignette are rendered by TVWallpaperBackdrop (.tv-wallpaper-stage). */
 .echo-tv::before {
-  content: "";
+  content: none;
+}
+.tv-wallpaper-stage {
   position: fixed;
   inset: 0;
-  background-image:
-    linear-gradient(90deg, #03091525, transparent 65%), var(--tv-wallpaper);
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.tv-wallpaper-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(90deg, #03091525, transparent 65%);
+}
+.echo-tv:is([data-wallpaper="lake"], [data-glass-luminance="bright"]) .tv-wallpaper-stage::after {
+  background: linear-gradient(90deg, #e9f8ff1a, transparent 65%);
+}
+.tv-wallpaper-layer {
+  position: absolute;
+  inset: 0;
   background-size: cover;
   background-position: center;
-  pointer-events: none;
+}
+.tv-wallpaper-layer-in {
+  z-index: 1;
+  animation: tv-wallpaper-fade-in 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes tv-wallpaper-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-wallpaper-layer-in {
+    animation: none;
+  }
 }
 .echo-tv [hidden] {
   display: none !important;
@@ -503,6 +536,27 @@
   font-size: 0.92em;
   line-height: 1.55;
 }
+.tv-wallpaper-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  margin-bottom: 0.5em;
+}
+.tv-wallpaper-header h4 {
+  margin: 0;
+}
+.tv-wallpaper-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.38em 0.8em;
+  border-radius: 999px;
+  font-size: 0.65em;
+  border: 1px solid var(--tv-lg-border);
+  background: var(--tv-lg-clear-surface);
+  color: var(--tv-text);
+}
 .tv-wallpaper-picker {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -527,6 +581,7 @@
   aspect-ratio: 16/9;
   object-fit: cover;
   border-radius: 0.4em;
+  background: rgba(255, 255, 255, 0.06);
 }
 .tv-wallpaper-picker span {
   font-size: 0.65em;
@@ -539,12 +594,13 @@
   font-size: 0.88em;
 }
 .echo-tv .tv-wallpaper-picker button[aria-pressed="true"] {
-  border-color: #ffffff66;
+  border-color: var(--tv-accent-rim, #ffffff66);
+  box-shadow: 0 0 0 1px var(--tv-accent-soft, transparent);
 }
 .echo-tv .tv-wallpaper-picker button:focus {
   box-shadow:
     0 0 0 2px #fff,
-    0 8px 25px #0005;
+    0 8px 25px var(--tv-accent-glow, #0005);
   background: #ffffff0b;
   color: white;
   transform: scale(1.05);

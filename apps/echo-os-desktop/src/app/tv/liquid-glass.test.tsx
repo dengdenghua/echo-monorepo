@@ -138,6 +138,9 @@ describe("TV Adaptive Luminance Liquid Glass tokens", () => {
     for (const res of [orbit, ocean, lake]) {
       expect(Number(res.vars["--tv-lg-bright"])).toBeLessThan(1);
       expect(Number(res.vars["--tv-lg-clear-bright"])).toBeLessThan(1);
+      expect(res.vars["--tv-accent"]).toMatch(/^#[0-9a-f]{6}$/);
+      expect(res.vars["--tv-accent-soft"]).toContain("rgba(");
+      expect(res.vars["--tv-accent-rim"]).toContain("rgba(");
     }
 
     expect(Number(lake.vars["--tv-lg-tint-alpha"])).toBeGreaterThan(

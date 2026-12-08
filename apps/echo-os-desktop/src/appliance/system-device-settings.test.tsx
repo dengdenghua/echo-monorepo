@@ -119,15 +119,15 @@ describe("SystemDeviceSettings", () => {
         image.getAttribute("src"),
       ),
     ).toEqual([
-      "/echo/wallpaper-lakeshore.webp",
-      "/echo/wallpaper-echo-2560.webp",
-      "/echo/wallpaper-aurora-2560.webp",
-      "/echo/wallpaper-sunset-2560.webp",
-      "/echo/wallpaper-midnight-2560.webp",
-      "/echo/wallpaper-daylight.webp",
-      "/echo/wallpaper-ocean-glass.webp",
-      "/echo/wallpaper-violet-ribbon.webp",
-      "/echo/wallpaper-amber-dusk.webp",
+      "/echo/thumbs/wallpaper-lakeshore-thumb.webp",
+      "/echo/thumbs/wallpaper-echo-thumb.webp",
+      "/echo/thumbs/wallpaper-aurora-thumb.webp",
+      "/echo/thumbs/wallpaper-sunset-thumb.webp",
+      "/echo/thumbs/wallpaper-midnight-thumb.webp",
+      "/echo/thumbs/wallpaper-daylight-thumb.webp",
+      "/echo/thumbs/wallpaper-ocean-glass-thumb.webp",
+      "/echo/thumbs/wallpaper-violet-ribbon-thumb.webp",
+      "/echo/thumbs/wallpaper-amber-dusk-thumb.webp",
     ]);
   });
 

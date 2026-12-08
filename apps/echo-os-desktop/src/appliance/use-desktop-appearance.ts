@@ -13,10 +13,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { CSSProperties } from "react";
 
+import {
+  clearCustomOsWallpaper,
+  OS_APPEARANCE_CHANGE_EVENT,
+  readCustomOsWallpaper,
+  saveCustomOsWallpaper,
+  type CustomOsWallpaper,
+} from "./custom-wallpaper";
 import type { DesktopTheme } from "./intent-desktop-surface";
 import type { DesktopWallpaperVariant } from "./desktop-wallpaper";
 import {
   desktopWallpaperSources,
+  desktopWallpaperThumbUrl,
   wallpaperAdaptiveCssVariables,
 } from "./desktop-wallpaper";
 import {
@@ -34,9 +42,11 @@ import type {
 } from "./shell/mac-shell-types";
 
 export type WallpaperVariant = DesktopWallpaperVariant;
+export type DesktopThemeMode = "manual" | "system" | "schedule";
 
 export type DesktopAppearance = {
   theme: DesktopTheme;
+  themeMode?: DesktopThemeMode;
   liquidGlassStyle: MacLiquidGlassStyle;
   liquidGlassIntensity: MacLiquidGlassIntensity;
   liquidGlassTuning: LiquidGlassTuning;
@@ -49,6 +59,7 @@ const APPEARANCE_STORAGE_KEY = "echo:desktop-appearance";
 const DEFAULT_APPEARANCE: DesktopAppearance = {
   // Daylight is the new-install default; saved choices remain explicit.
   theme: "theme-white",
+  themeMode: "manual",
   liquidGlassStyle: "softlight",
   liquidGlassIntensity: "weak",
   liquidGlassTuning: DEFAULT_LIQUID_GLASS_TUNING,
@@ -95,6 +106,7 @@ function normalizeWallpaper(
   if (value === "tahoe") return "orbit";
   if (value === "sequoia") return "aurora";
   if (value === "sonoma") return "sunset";
+  if (value === "custom" && readCustomOsWallpaper()?.url) return "custom";
   return value === "lakeshore" ||
     value === "daylight" ||
     value === "orbit" ||
@@ -106,6 +118,29 @@ function normalizeWallpaper(
     value === "amber-dusk"
     ? value
     : THEME_GLASS_PRESETS[theme].wallpaper;
+}
+
+function normalizeThemeMode(value: unknown): DesktopThemeMode {
+  return value === "system" || value === "schedule" ? value : "manual";
+}
+
+export function resolveAutoDesktopTheme(
+  mode: DesktopThemeMode,
+  fallback: DesktopTheme = "theme-white",
+  now: Date = new Date(),
+): DesktopTheme {
+  if (mode === "system") {
+    const prefersDark =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return prefersDark ? "theme-glass" : "theme-white";
+  }
+  if (mode === "schedule") {
+    const hour = now.getHours() + now.getMinutes() / 60;
+    return hour >= 6.5 && hour < 18.5 ? "theme-white" : "theme-glass";
+  }
+  return fallback;
 }
 
 function normalizeTheme(value: string | null): DesktopTheme {
@@ -130,11 +165,17 @@ function loadAppearance(): DesktopAppearance {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DesktopAppearance>;
-      const theme = normalizeTheme(parsed.theme ?? null);
+      const themeMode = normalizeThemeMode(parsed.themeMode);
+      const rawTheme = normalizeTheme(parsed.theme ?? null);
+      const theme =
+        themeMode === "manual"
+          ? rawTheme
+          : resolveAutoDesktopTheme(themeMode, rawTheme);
       // orbit 是 ECHO 石墨回响壁纸，深浅主题都直接使用，不再改写为 midnight。
       const wallpaper = normalizeWallpaper(parsed.wallpaper ?? null, theme);
       return {
         theme,
+        themeMode,
         liquidGlassStyle: normalizeStyle(
           parsed.liquidGlassStyle ??
             THEME_GLASS_PRESETS[theme].liquidGlassStyle,
@@ -201,6 +242,7 @@ export const DESKTOP_WALLPAPER_LABELS: Record<
   "ocean-glass": "深海蓝",
   "violet-ribbon": "紫色流光",
   "amber-dusk": "暖色暮景",
+  custom: "自定义壁纸",
 };
 
 export function readDesktopWallpaperUrl(): string {
@@ -211,8 +253,19 @@ export function readDesktopWallpaperUrl(): string {
   ).url;
 }
 
+export function readDesktopWallpaperThumbUrl(): string {
+  const { theme, wallpaper } = loadAppearance();
+  return desktopWallpaperThumbUrl(
+    theme === "theme-white" ? "snow" : "graphite",
+    wallpaper,
+  );
+}
+
 export function readDesktopWallpaperLabel(): string {
   const { wallpaper } = loadAppearance();
+  if (wallpaper === "custom") {
+    return readCustomOsWallpaper()?.label || "自定义壁纸";
+  }
   return DESKTOP_WALLPAPER_LABELS[wallpaper] ?? "湖岸晨光";
 }
 
@@ -235,6 +288,7 @@ function persistAppearance(appearance: DesktopAppearance) {
       JSON.stringify(appearance.liquidGlassTuning),
     );
     localStorage.setItem("echo:desktop-wallpaper", appearance.wallpaper);
+    window.dispatchEvent(new Event(OS_APPEARANCE_CHANGE_EVENT));
   } catch {
     // localStorage 不可用时静默降级为会话内状态
   }
@@ -242,25 +296,38 @@ function persistAppearance(appearance: DesktopAppearance) {
 
 function applyThemeClass(theme: DesktopTheme) {
   if (typeof document === "undefined") return;
-  document.documentElement.classList.remove(
-    "theme-white",
-    "theme-glass",
-    "theme-dark",
-  );
-  document.documentElement.classList.add(theme);
+  const root = document.documentElement;
+  root.classList.remove("theme-white", "theme-glass", "theme-dark");
+  root.classList.add(theme);
+  const resolved = theme === "theme-white" ? "light" : "dark";
+  root.classList.remove(resolved === "dark" ? "light" : "dark");
+  root.classList.add(resolved);
+  root.style.colorScheme = resolved;
   // Radix menus, popovers and dialogs portal to <body>, outside the desktop
   // root's .dark scope; scope the ECHO tokens on <html> so they match the desktop.
-  document.documentElement.dataset.echoTheme =
-    theme === "theme-white" ? "snow" : "graphite";
+  root.dataset.echoTheme = theme === "theme-white" ? "snow" : "graphite";
 }
 
 export function useDesktopAppearance() {
   const [appearance, setAppearance] =
     useState<DesktopAppearance>(loadAppearance);
+  const [customWallpaper, setCustomWallpaperState] =
+    useState<CustomOsWallpaper | null>(readCustomOsWallpaper);
 
   useEffect(() => {
     applyThemeClass(appearance.theme);
   }, [appearance.theme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncCustom = () => setCustomWallpaperState(readCustomOsWallpaper());
+    window.addEventListener(OS_APPEARANCE_CHANGE_EVENT, syncCustom);
+    window.addEventListener("storage", syncCustom);
+    return () => {
+      window.removeEventListener(OS_APPEARANCE_CHANGE_EVENT, syncCustom);
+      window.removeEventListener("storage", syncCustom);
+    };
+  }, []);
 
   const update = useCallback((patch: Partial<DesktopAppearance>) => {
     setAppearance((current) => {
@@ -282,12 +349,25 @@ export function useDesktopAppearance() {
   const setTheme = useCallback(
     (
       theme: DesktopTheme,
-      options?: { linkGlass?: boolean; silent?: boolean },
+      options?: {
+        linkGlass?: boolean;
+        resetWallpaper?: boolean;
+        silent?: boolean;
+        fromAuto?: boolean;
+      },
     ) => {
       const linkGlass = options?.linkGlass ?? true;
+      const preset = THEME_GLASS_PRESETS[theme];
       update({
         theme,
-        ...(linkGlass ? THEME_GLASS_PRESETS[theme] : {}),
+        ...(options?.fromAuto ? {} : { themeMode: "manual" }),
+        ...(linkGlass
+          ? {
+              liquidGlassStyle: preset.liquidGlassStyle,
+              liquidGlassIntensity: preset.liquidGlassIntensity,
+            }
+          : {}),
+        ...(options?.resetWallpaper ? { wallpaper: preset.wallpaper } : {}),
       });
       if (!options?.silent) {
         toast.success(`桌面主题已切换为：${THEME_NAMES[theme]}`);
@@ -295,6 +375,51 @@ export function useDesktopAppearance() {
     },
     [update],
   );
+
+  const themeMode = appearance.themeMode ?? "manual";
+
+  const setThemeMode = useCallback(
+    (mode: DesktopThemeMode) => {
+      if (mode === "manual") {
+        update({ themeMode: "manual" });
+        toast.success("已切换为手动主题模式");
+        return;
+      }
+      const nextTheme = resolveAutoDesktopTheme(mode, appearance.theme);
+      const preset = THEME_GLASS_PRESETS[nextTheme];
+      update({
+        themeMode: mode,
+        theme: nextTheme,
+        liquidGlassStyle: preset.liquidGlassStyle,
+        liquidGlassIntensity: preset.liquidGlassIntensity,
+      });
+      toast.success(
+        mode === "system" ? "主题已设为跟随系统外观" : "主题已开启昼夜自动切换",
+      );
+    },
+    [appearance.theme, update],
+  );
+
+  useEffect(() => {
+    if (themeMode === "manual" || typeof window === "undefined") return;
+    const syncAuto = () => {
+      const next = resolveAutoDesktopTheme(themeMode, appearance.theme);
+      if (next !== appearance.theme) {
+        setTheme(next, { linkGlass: true, silent: true, fromAuto: true });
+      }
+    };
+    syncAuto();
+    if (themeMode === "system" && typeof window.matchMedia === "function") {
+      const media = window.matchMedia("(prefers-color-scheme: dark)");
+      media.addEventListener?.("change", syncAuto);
+      return () => media.removeEventListener?.("change", syncAuto);
+    }
+    if (themeMode === "schedule") {
+      const timer = window.setInterval(syncAuto, 60_000);
+      return () => window.clearInterval(timer);
+    }
+    return undefined;
+  }, [appearance.theme, setTheme, themeMode]);
 
   const toggleTheme = useCallback(() => {
     const cycle: Record<DesktopTheme, DesktopTheme> = {
@@ -325,6 +450,21 @@ export function useDesktopAppearance() {
     (wallpaper: WallpaperVariant) => update({ wallpaper }),
     [update],
   );
+  const setCustomWallpaper = useCallback(
+    (entry: CustomOsWallpaper) => {
+      saveCustomOsWallpaper(entry);
+      setCustomWallpaperState(entry);
+      update({ wallpaper: "custom" });
+    },
+    [update],
+  );
+  const clearCustomWallpaper = useCallback(() => {
+    clearCustomOsWallpaper();
+    setCustomWallpaperState(null);
+    if (appearance.wallpaper === "custom") {
+      update({ wallpaper: "lakeshore" });
+    }
+  }, [appearance.wallpaper, update]);
   const setAdaptiveAccent = useCallback(
     (adaptiveAccent: boolean) => update({ adaptiveAccent }),
     [update],
@@ -341,6 +481,7 @@ export function useDesktopAppearance() {
       "ocean-glass",
       "violet-ribbon",
       "amber-dusk",
+      ...(readCustomOsWallpaper()?.url ? (["custom"] as const) : []),
     ];
     const index = order.indexOf(appearance.wallpaper);
     setWallpaper(order[(index + 1) % order.length] ?? "orbit");
@@ -365,7 +506,13 @@ export function useDesktopAppearance() {
           ? wallpaperAdaptiveCssVariables(appearance.wallpaper, wallpaperTone)
           : {}),
       }) as CSSProperties,
-    [adaptiveAccent, appearance.liquidGlassTuning, appearance.wallpaper, wallpaperTone],
+    [
+      adaptiveAccent,
+      appearance.liquidGlassTuning,
+      appearance.wallpaper,
+      customWallpaper?.accent,
+      wallpaperTone,
+    ],
   );
   const liquidGlassUsesNativeDefaults = isDefaultLiquidGlassTuning(
     appearance.liquidGlassTuning,
@@ -373,8 +520,13 @@ export function useDesktopAppearance() {
 
   return {
     ...appearance,
+    themeMode,
+    setThemeMode,
     adaptiveAccent,
     setAdaptiveAccent,
+    customWallpaper,
+    setCustomWallpaper,
+    clearCustomWallpaper,
     setTheme,
     toggleTheme,
     setLiquidGlassStyle,

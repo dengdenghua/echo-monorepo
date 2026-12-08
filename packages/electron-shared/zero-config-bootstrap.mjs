@@ -114,3 +114,56 @@ export function ensureFirstRunBootstrap({
   );
   return status;
 }
+
+export function saveQuickConnectModel({
+  dataDir = null,
+  appKind = "ai",
+  entryId = "default",
+  provider = "openai",
+  baseUrl,
+  model,
+  apiKey,
+  env = process.env,
+  platform = process.platform,
+}) {
+  if (!baseUrl || !model || !apiKey) {
+    throw new Error("baseUrl, model, and apiKey are required for quick-connect");
+  }
+  const resolvedDataDir = dataDir
+    ? path.resolve(dataDir)
+    : resolveDefaultDataDir(appKind, env, platform);
+  fs.mkdirSync(resolvedDataDir, { recursive: true });
+  const modelsPath = path.join(resolvedDataDir, "custom_models.json");
+  let existing = {};
+  if (fs.existsSync(modelsPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(modelsPath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existing = parsed;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+  existing[entryId] = {
+    provider: String(provider),
+    base_url: String(baseUrl).replace(/\/+$/, ""),
+    model: String(model),
+    api_key: String(apiKey),
+    supports_tool_use: true,
+    updated_at: new Date().toISOString(),
+  };
+  fs.writeFileSync(modelsPath, JSON.stringify(existing, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  return {
+    ok: true,
+    entryId,
+    provider: String(provider),
+    baseUrl: String(baseUrl).replace(/\/+$/, ""),
+    model: String(model),
+    customModelsPath: modelsPath,
+    apiKeyConfigured: true,
+  };
+}

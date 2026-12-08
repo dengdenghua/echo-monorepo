@@ -13,8 +13,14 @@ import {
 
 import { createWorkspaceRoute } from "@/app/workspace/workspace-routes";
 import { DesktopWorkspaceShell } from "@/components/workspace/desktop-workspace-shell";
-import { EchoDesktopWindowChromeContext } from "@/components/workspace/embedded-window-bridge";
-import { normalizeWorkspaceRoute } from "@/core/router/desktop-workspace-route";
+import {
+  EchoDesktopWindowChromeContext,
+  WorkspaceWindowPromoteContext,
+} from "@/components/workspace/embedded-window-bridge";
+import {
+  normalizeWorkspaceRoute,
+  workbenchRoute,
+} from "@/core/router/desktop-workspace-route";
 
 function EmbeddedWorkspaceLoading() {
   return (
@@ -95,6 +101,18 @@ export function EmbeddedAgentWorkspace({
   );
   const entry =
     normalizeWorkspaceRoute(initialRoute) ?? "/workspace/realtime/new";
+  const currentRouteRef = useRef(entry);
+  const handleRouteChange = useCallback(
+    (route: string) => {
+      currentRouteRef.current = route;
+      onRouteChange?.(route);
+    },
+    [onRouteChange],
+  );
+  const promoteToWorkbench = useCallback(
+    () => outerNavigate(workbenchRoute(currentRouteRef.current)),
+    [outerNavigate],
+  );
 
   return (
     <div
@@ -103,46 +121,48 @@ export function EmbeddedAgentWorkspace({
       className="size-full min-h-0 overflow-hidden bg-background text-foreground"
     >
       <EchoDesktopWindowChromeContext.Provider value>
-        <DetachedRouterContext>
-          <MemoryRouter
-            key={entry}
-            initialEntries={[{ ...parsePath(entry), state: initialState }]}
-          >
-            <WorkspaceLocationReporter onRouteChange={onRouteChange} />
-            <WorkspaceArtifactRequestReceiver />
-            <Suspense fallback={<EmbeddedWorkspaceLoading />}>
-              <Routes>
-                <Route element={<DesktopWorkspaceShell embeddedInWindow />}>
-                  {createWorkspaceRoute({
-                    embeddedInWindow: true,
-                    onOpenBrowser: openDesktopBrowser,
-                  })}
-                </Route>
-                <Route
-                  path="/browser"
-                  element={<OpenDesktopBrowser onOpen={openDesktopBrowser} />}
-                />
-                <Route
-                  path="/plugins"
-                  element={
-                    <Navigate
-                      to="/workspace/agents?surface=chat&tab=plugins"
-                      replace
-                    />
-                  }
-                />
-                <Route
-                  path="/settings"
-                  element={<Navigate to="/workspace/settings" replace />}
-                />
-                <Route
-                  path="*"
-                  element={<Navigate to="/workspace/realtime/new" replace />}
-                />
-              </Routes>
-            </Suspense>
-          </MemoryRouter>
-        </DetachedRouterContext>
+        <WorkspaceWindowPromoteContext.Provider value={promoteToWorkbench}>
+          <DetachedRouterContext>
+            <MemoryRouter
+              key={entry}
+              initialEntries={[{ ...parsePath(entry), state: initialState }]}
+            >
+              <WorkspaceLocationReporter onRouteChange={handleRouteChange} />
+              <WorkspaceArtifactRequestReceiver />
+              <Suspense fallback={<EmbeddedWorkspaceLoading />}>
+                <Routes>
+                  <Route element={<DesktopWorkspaceShell embeddedInWindow />}>
+                    {createWorkspaceRoute({
+                      embeddedInWindow: true,
+                      onOpenBrowser: openDesktopBrowser,
+                    })}
+                  </Route>
+                  <Route
+                    path="/browser"
+                    element={<OpenDesktopBrowser onOpen={openDesktopBrowser} />}
+                  />
+                  <Route
+                    path="/plugins"
+                    element={
+                      <Navigate
+                        to="/workspace/agents?surface=chat&tab=plugins"
+                        replace
+                      />
+                    }
+                  />
+                  <Route
+                    path="/settings"
+                    element={<Navigate to="/workspace/settings" replace />}
+                  />
+                  <Route
+                    path="*"
+                    element={<Navigate to="/workspace/realtime/new" replace />}
+                  />
+                </Routes>
+              </Suspense>
+            </MemoryRouter>
+          </DetachedRouterContext>
+        </WorkspaceWindowPromoteContext.Provider>
       </EchoDesktopWindowChromeContext.Provider>
     </div>
   );
