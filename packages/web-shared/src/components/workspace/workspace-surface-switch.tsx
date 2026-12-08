@@ -10,6 +10,7 @@ import {
   workspaceAgentReturnRoute,
 } from "@/core/workspace/sidebar-routing";
 import { cn } from "@/lib/utils";
+import { useEchoDesktopWindowChrome } from "./embedded-window-bridge";
 
 type WorkspaceSurfaceMode = "agent" | "browser";
 
@@ -29,6 +30,9 @@ export function WorkspaceSurfaceSwitch({
 }) {
   const { t } = useI18n();
   const location = useLocation();
+  const inDesktopWindow = useEchoDesktopWindowChrome();
+  const inWorkbenchPresentation =
+    new URLSearchParams(location.search).get("presentation") === "workbench";
   const slider = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const previous = lastSurface;
@@ -83,8 +87,12 @@ export function WorkspaceSurfaceSwitch({
       value: "agent" as const,
     },
     {
-      to: BROWSER_WORKSPACE_ROUTE,
-      label: t.sidebar.navBrowserSurface,
+      to: inWorkbenchPresentation
+        ? "/workspace/browser?presentation=workbench"
+        : BROWSER_WORKSPACE_ROUTE,
+      label: inDesktopWindow
+        ? `${t.sidebar.navBrowserSurface}（新窗口）`
+        : t.sidebar.navBrowserSurface,
       value: "browser" as const,
     },
   ];

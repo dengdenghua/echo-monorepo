@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2Icon } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import { OrgAgentsWorkspace } from "@/components/organizations/org-agents-workspace";
 import {
@@ -283,12 +284,22 @@ function OrganizationWorkspace({
                       </div>
                       <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                         <Button asChild size="sm" variant="outline">
-                          <Link to="/workspace/organizations?view=agents">
+                          <Link
+                            to={preserveWorkbenchPresentation(
+                              "/workspace/organizations?view=agents",
+                              searchParams.toString(),
+                            )}
+                          >
                             {copy.aiMembers}
                           </Link>
                         </Button>
                         <Button asChild size="sm" variant="ghost">
-                          <Link to="/workspace/organizations?view=create-join">
+                          <Link
+                            to={preserveWorkbenchPresentation(
+                              "/workspace/organizations?view=create-join",
+                              searchParams.toString(),
+                            )}
+                          >
                             {copy.createOrJoin}
                           </Link>
                         </Button>

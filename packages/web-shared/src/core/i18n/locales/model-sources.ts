@@ -69,16 +69,29 @@ export function codeBuddyConnectionCopy(locale: string) {
   return locale.startsWith("zh")
     ? {
         description:
-          "使用 CodeBuddy 中国站官方账号与积分。本机 CLI 登录后，Echo 自动沿用授权，无需复制令牌。",
-        authorization: "本机授权",
-        checking: "正在检测 CLI…",
+          "使用 CodeBuddy 中国站官方账号与积分。Echo 通过官方 ACP 协议发起浏览器授权，不触碰账号密码或令牌。",
+        authorization: "官方账号授权",
+        checking: "正在检测 CLI 与授权状态…",
         unavailable: "无法读取连接状态",
         detected: "已检测到官方 CLI",
+        signedInAs: (name: string, enterprise?: string | null) =>
+          `已登录：${name}${enterprise ? `（${enterprise}）` : ""}`,
+        personalAccount: "CodeBuddy 官方账号",
+        notSignedIn: "尚未登录 CodeBuddy 官方账号，点击下方按钮即可打开浏览器完成授权。",
         callFailed: "最近调用失败，请检查授权与用量",
-        loginHint: "授权是否有效，以实际调用为准；安装就绪不代表已登录。",
-        opening: "正在打开…",
+        loginHint: "尚未检测到本机授权，可点击“登录 / 重新授权”一键拉起浏览器登录。",
+        opening: "正在拉起授权…",
         signIn: "登录 / 重新授权",
+        reauthorize: "重新授权",
+        openAuthPage: "打开授权页面",
+        cancelSignIn: "取消授权",
+        cancelling: "正在取消…",
         refresh: "刷新连接状态",
+        browserLoginPending:
+          "已拉起官方浏览器授权，请在打开的页面中完成登录，完成后状态会自动更新…",
+        acpFlowNote:
+          "通过官方 CodeBuddy ACP 协议完成浏览器 OAuth 授权并同步登录态，不读取或转存原始令牌。",
+        terminalFallback: "终端 /login（备用）",
         loginOpened:
           "已打开官方 CLI。在终端输入 /login，选择中国站完成登录后回到此处，状态会自动刷新。",
         loginOpenedCopied:
@@ -87,11 +100,11 @@ export function codeBuddyConnectionCopy(locale: string) {
         copiedCommand: "已复制 /login",
         autoRefreshing: "等待授权中，切回页面后会自动刷新连接状态…",
         cliFlowNote:
-          "因官方 CLI 需由本机终端发起回调授权，Echo 会拉起官方 CLI 完成登录，不触碰账号密码或令牌。",
-        loginFailed: "无法打开登录窗口",
+          "如浏览器未能自动打开，可使用终端 /login 备用方式在本机 CLI 完成中国站登录。",
+        loginFailed: "无法发起 CodeBuddy 授权",
         adminHint: "本机账号授权由实例管理员管理。",
         platformHint:
-          "此平台暂不支持从 Echo 打开登录窗口，请按官方登录说明在本机 CLI 登录。",
+          "请先安装官方 CodeBuddy CLI 后再发起授权。",
         creditsTitle: "剩余积分与套餐",
         creditsDescription:
           "在官方个人中心查看可用积分、套餐额度和消耗明细。当前 Echo 接入未同步积分余额，不会把 Token 数当成剩余积分。",
@@ -103,17 +116,30 @@ export function codeBuddyConnectionCopy(locale: string) {
       }
     : {
         description:
-          "Uses the official CodeBuddy China account and credits. Echo reuses the local CLI login; no token import is needed.",
-        authorization: "Local authorization",
-        checking: "Checking CLI…",
+          "Uses the official CodeBuddy China account and credits. Echo initiates browser OAuth via the official ACP protocol without handling credentials or tokens.",
+        authorization: "Account authorization",
+        checking: "Checking CLI and sign-in status…",
         unavailable: "Connection status unavailable",
         detected: "Official CLI detected",
+        signedInAs: (name: string, enterprise?: string | null) =>
+          `Signed in as ${name}${enterprise ? ` (${enterprise})` : ""}`,
+        personalAccount: "CodeBuddy account",
+        notSignedIn: "Not signed in to CodeBuddy yet. Click below to authorize in your browser.",
         callFailed: "Recent call failed; check login and usage",
         loginHint:
-          "Login validity is confirmed by an actual call, not CLI installation.",
-        opening: "Opening…",
+          "No active session detected yet. Click Sign in to authorize in your browser.",
+        opening: "Starting sign-in…",
         signIn: "Sign in / Reauthorize",
+        reauthorize: "Reauthorize",
+        openAuthPage: "Open sign-in page",
+        cancelSignIn: "Cancel sign-in",
+        cancelling: "Cancelling…",
         refresh: "Refresh connection",
+        browserLoginPending:
+          "Browser authorization started. Complete sign-in in the opened browser tab; status updates automatically…",
+        acpFlowNote:
+          "Uses the official CodeBuddy ACP OAuth flow and never extracts or stores your raw tokens.",
+        terminalFallback: "Terminal /login (fallback)",
         loginOpened:
           "The official CLI is open. Enter /login, choose the Chinese site, then return here; status refreshes automatically.",
         loginOpenedCopied:
@@ -123,17 +149,18 @@ export function codeBuddyConnectionCopy(locale: string) {
         autoRefreshing:
           "Waiting for sign-in; status refreshes automatically when you return…",
         cliFlowNote:
-          "The official CLI handles its own local OAuth callback, so Echo launches the CLI rather than handling your credentials.",
-        loginFailed: "Could not open the login window",
+          "If your browser did not open automatically, you can fall back to terminal /login.",
+        loginFailed: "Could not start CodeBuddy authorization",
         adminHint: "The instance administrator manages the machine account.",
         platformHint:
-          "Open the CLI on this platform and follow the official sign-in guide.",
+          "Install the official CodeBuddy CLI first to authorize.",
         creditsTitle: "Remaining credits and plan",
         creditsDescription:
           "View credits, plan allowances and usage history in the official account center. Echo does not currently sync the balance or estimate credits from token counts.",
         viewCredits: "View remaining credits",
         signInGuide: "Official sign-in guide",
-        verified: (_model?: string | null) => "Recent call verified",
+        verified: (model?: string | null) =>
+          `Recent call verified${model ? ` · ${model}` : ""}`,
         modelCount: (count: number | string) => `Official models: ${count}`,
       };
 }
@@ -147,6 +174,9 @@ export function antigravityConnectionCopy(locale: string) {
         checking: "正在检测 CLI…",
         unavailable: "无法读取连接状态",
         detected: "已检测到 Antigravity CLI (agy)",
+        signedInDetected: "已检测到本机 Antigravity 授权配置",
+        notSignedIn: "尚未检测到 Antigravity 授权，点击下方按钮完成 Google 登录。",
+        autoRefreshing: "等待授权中，完成登录后状态会自动刷新…",
         authHintConfigured:
           "当前检测到本机 Antigravity CLI 配置（~/.gemini/antigravity-cli/settings.json）。",
         authHintApiKey: "当前检测到环境变量 GEMINI_API_KEY 或 Gemini 提供方配置。",
@@ -157,7 +187,7 @@ export function antigravityConnectionCopy(locale: string) {
         signIn: "登录 / 重新授权",
         refresh: "刷新连接状态",
         loginOpened:
-          "已打开 Antigravity CLI 终端。请按提示完成 Google 登录，然后返回此处刷新。",
+          "已打开 Antigravity CLI 终端。请按提示完成 Google 登录，完成后状态会自动刷新。",
         loginFailed: "无法打开登录窗口",
         adminHint: "本机账号授权由实例管理员管理。",
         platformHint:
@@ -178,6 +208,11 @@ export function antigravityConnectionCopy(locale: string) {
         checking: "Checking CLI…",
         unavailable: "Connection status unavailable",
         detected: "Antigravity CLI (agy) detected",
+        signedInDetected: "Local Antigravity authorization detected",
+        notSignedIn:
+          "No Antigravity authorization detected yet. Sign in with Google below.",
+        autoRefreshing:
+          "Waiting for sign-in; status refreshes automatically when you finish…",
         authHintConfigured:
           "Detected local Antigravity CLI config (~/.gemini/antigravity-cli/settings.json).",
         authHintApiKey:
@@ -190,7 +225,7 @@ export function antigravityConnectionCopy(locale: string) {
         signIn: "Sign in / Reauthorize",
         refresh: "Refresh connection",
         loginOpened:
-          "Antigravity CLI is open in a terminal window. Complete Google login there, then return and refresh.",
+          "Antigravity CLI is open in a terminal window. Complete Google login there; status refreshes automatically.",
         loginFailed: "Could not open the login window",
         adminHint: "The instance administrator manages the machine account.",
         platformHint:
@@ -215,6 +250,9 @@ export function dshConnectionCopy(locale: string) {
         checking: "正在检测 DSH 运行时…",
         unavailable: "无法读取 DSH 连接状态",
         detected: "DeepSeek Harness (dsh) 已就绪",
+        signedInDetected: "DeepSeek Harness 已配置凭据",
+        notSignedIn: "尚未配置 DeepSeek 凭据，可填入 API Key 或打开网页登录。",
+        autoRefreshing: "等待登录中，完成后状态会自动刷新…",
         authEchoStore: (masked?: string | null) =>
           `已保存 Echo 隔离 DeepSeek API Key（${masked || "已配置"}）。`,
         authEnv: (masked?: string | null) =>
@@ -232,9 +270,9 @@ export function dshConnectionCopy(locale: string) {
         keyCleared: "已清除保存的 DeepSeek API Key",
         opening: "正在打开…",
         signIn: "打开 DSH 网页登录",
-        refresh: "刷新状态",
+        refresh: "刷新连接状态",
         loginOpened:
-          "已打开 DeepSeek Harness 登录窗口。完成登录后请返回此处点击刷新状态。",
+          "已打开 DeepSeek Harness 登录窗口。完成登录后状态会自动刷新。",
         loginFailed: "无法打开 DeepSeek Harness 登录窗口",
         adminHint: "本机引擎凭据与授权由实例管理员管理。",
         platformHint:
@@ -256,6 +294,11 @@ export function dshConnectionCopy(locale: string) {
         checking: "Checking DSH runtime…",
         unavailable: "DSH status unavailable",
         detected: "DeepSeek Harness (dsh) ready",
+        signedInDetected: "DeepSeek Harness credentials configured",
+        notSignedIn:
+          "No DeepSeek credentials yet. Save an API key or open the web sign-in.",
+        autoRefreshing:
+          "Waiting for sign-in; status refreshes automatically when you finish…",
         authEchoStore: (masked?: string | null) =>
           `Using saved isolated DeepSeek API key (${masked || "configured"}).`,
         authEnv: (masked?: string | null) =>
@@ -274,9 +317,9 @@ export function dshConnectionCopy(locale: string) {
         keyCleared: "Saved DeepSeek API key cleared",
         opening: "Opening…",
         signIn: "Open DSH web login",
-        refresh: "Refresh status",
+        refresh: "Refresh connection",
         loginOpened:
-          "DeepSeek Harness login is open. Complete sign-in there, then return and refresh.",
+          "DeepSeek Harness login is open. Complete sign-in there; status refreshes automatically.",
         loginFailed: "Could not open the login window",
         adminHint: "The instance administrator manages machine engine credentials.",
         platformHint:

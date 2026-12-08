@@ -13,13 +13,13 @@ export type ToolMode = "select" | "hand";
 export type EmbeddedSurface = "director" | "editor" | "comfyui" | null;
 
 export const COMFY_WORKFLOW_COVERS = [
-  "/images/browser-wallpapers/aurora-lab.png",
-  "/images/browser-wallpapers/sky-studio.png",
-  "/images/browser-wallpapers/forest-calm.png",
-  "/images/browser-wallpapers/ember-dusk.png",
-  "/images/browser-wallpapers/mist-glass.png",
-  "/images/browser-wallpapers/focus-nocturne.png",
-  "/images/browser-wallpapers/clear-productivity.png",
+  "/images/browser-wallpapers/aurora-lab.webp",
+  "/images/browser-wallpapers/sky-studio.webp",
+  "/images/browser-wallpapers/forest-calm.webp",
+  "/images/browser-wallpapers/ember-dusk.webp",
+  "/images/browser-wallpapers/mist-glass.webp",
+  "/images/browser-wallpapers/focus-nocturne.webp",
+  "/images/browser-wallpapers/clear-productivity.webp",
 ] as const;
 export const CANVAS_VIEW_STORAGE_KEY = "echo.design.canvas-view.v1";
 export const WORKSPACE_LAYOUT_STORAGE_KEY = "echo.design.workspace-layout.v1";

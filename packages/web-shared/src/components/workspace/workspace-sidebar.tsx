@@ -1,6 +1,10 @@
 import { RemovedThreadsButton } from "./removed-threads-button";
 import { isMainConversationRoute } from "@/core/workspace/knowledge-application";
-import { GlobeIcon } from "lucide-react";
+import { GlobeIcon, LayersIcon, SparklesIcon } from "lucide-react";
+import {
+  isFocusHiddenRoute,
+  useWorkspaceFocusView,
+} from "@/core/settings/workspace-view-mode";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   lazy,
@@ -22,6 +26,7 @@ import {
 } from "./settings/settings-sections";
 import { AgentFooter } from "./sidebar-footer";
 import { ProjectGroupTrigger } from "./project-group-trigger";
+import { useWorkspaceWindowFocused } from "./embedded-window-bridge";
 
 const LazySettingsDialog = lazy(() =>
   import("./settings/settings-dialog").then((module) => ({
@@ -154,6 +159,7 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const queryClient = useQueryClient();
   const apiClient = useMemo(() => getAPIClient(), []);
   const electron = inElectron();
+  const windowFocused = useWorkspaceWindowFocused();
   const { controlsSide } = useElectronTitleBar();
   // Starting from `/new` swaps in a server thread id before the live page can
   // safely remount. Use its transient route for sidebar selection until the
@@ -216,18 +222,26 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
       })),
     [workspaceWebShortcuts],
   );
-  const workbenchCapabilityItems = useMemo(
-    () => [...chatCapabilityItems, ...workspaceWebShortcutItems],
-    [chatCapabilityItems, workspaceWebShortcutItems],
-  );
-  const communityItems = useMemo(
-    () => resolveRoutes(COMMUNITY_ROUTES),
-    [resolveRoutes],
-  );
-  const nasLibraryItems = useMemo(
-    () => resolveRoutes(STORAGE_LIBRARY_ROUTES),
-    [resolveRoutes],
-  );
+  const { focusView, toggleFocusView } = useWorkspaceFocusView();
+  const workbenchCapabilityItems = useMemo(() => {
+    const combined = [...chatCapabilityItems, ...workspaceWebShortcutItems];
+    if (!focusView) return combined;
+    return combined.filter(
+      (item) => !isFocusHiddenRoute(item.to) || pathname.startsWith(item.to),
+    );
+  }, [chatCapabilityItems, focusView, pathname, workspaceWebShortcutItems]);
+  const communityItems = useMemo(() => {
+    const items = resolveRoutes(COMMUNITY_ROUTES);
+    if (!focusView) return items;
+    return items.filter((item) => pathname.startsWith(item.to));
+  }, [focusView, pathname, resolveRoutes]);
+  const nasLibraryItems = useMemo(() => {
+    const items = resolveRoutes(STORAGE_LIBRARY_ROUTES);
+    if (!focusView) return items;
+    return items.filter(
+      (item) => !isFocusHiddenRoute(item.to) || pathname.startsWith(item.to),
+    );
+  }, [focusView, pathname, resolveRoutes]);
   // Settings dialog state
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsHostActivated, setSettingsHostActivated] = useState(false);
@@ -310,12 +324,14 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
   useEvent(
     "ui:open-settings",
     (payload) => {
+      if (!windowFocused) return;
       openSettingsSection(payload.tab);
     },
-    [],
+    [windowFocused],
   );
 
   useEffect(() => {
+    if (!windowFocused) return;
     const handler = (event: Event) => {
       const tab =
         event instanceof CustomEvent && typeof event.detail?.tab === "string"
@@ -325,7 +341,7 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
     };
     window.addEventListener("echo:open-settings", handler);
     return () => window.removeEventListener("echo:open-settings", handler);
-  }, [openSettingsSection]);
+  }, [openSettingsSection, windowFocused]);
 
   useEffect(() => {
     const handler = () => handleSettingsOpenChange(false);
@@ -838,14 +854,62 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
           </SidebarContent>
 
           {framed && conversationNavigation && (
-            <SidebarFooter className="flex-row items-center justify-end px-2 py-1.5 group-data-[collapsible=icon]:justify-center">
+            <SidebarFooter className="flex-row items-center justify-between gap-1 px-2 py-1.5 group-data-[collapsible=icon]:justify-center">
+              <button
+                type="button"
+                data-testid="workspace-focus-view-toggle"
+                aria-pressed={focusView}
+                onClick={toggleFocusView}
+                title={
+                  focusView
+                    ? "当前为极简视图（已折叠工程/进阶入口），点击恢复完整视图"
+                    : "切换极简视图：折叠工程监控与进阶菜单，聚焦日常对话与任务"
+                }
+                className={cn(
+                  "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors group-data-[collapsible=icon]:hidden",
+                  focusView
+                    ? "bg-primary/12 text-primary hover:bg-primary/20"
+                    : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                )}
+              >
+                {focusView ? (
+                  <SparklesIcon className="size-3" aria-hidden="true" />
+                ) : (
+                  <LayersIcon className="size-3" aria-hidden="true" />
+                )}
+                <span>{focusView ? "极简视图" : "完整视图"}</span>
+              </button>
               <RemovedThreadsButton variant="corner" />
             </SidebarFooter>
           )}
           {!framed && (
             <SidebarFooter className="border-t border-border-subtle p-1.5">
               {conversationNavigation && (
-                <div className="flex justify-end px-1 group-data-[collapsible=icon]:justify-center">
+                <div className="flex items-center justify-between gap-1 px-1 group-data-[collapsible=icon]:justify-center">
+                  <button
+                    type="button"
+                    data-testid="workspace-focus-view-toggle"
+                    aria-pressed={focusView}
+                    onClick={toggleFocusView}
+                    title={
+                      focusView
+                        ? "当前为极简视图（已折叠工程/进阶入口），点击恢复完整视图"
+                        : "切换极简视图：折叠工程监控与进阶菜单，聚焦日常对话与任务"
+                    }
+                    className={cn(
+                      "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors group-data-[collapsible=icon]:hidden",
+                      focusView
+                        ? "bg-primary/12 text-primary hover:bg-primary/20"
+                        : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                    )}
+                  >
+                    {focusView ? (
+                      <SparklesIcon className="size-3" aria-hidden="true" />
+                    ) : (
+                      <LayersIcon className="size-3" aria-hidden="true" />
+                    )}
+                    <span>{focusView ? "极简视图" : "完整视图"}</span>
+                  </button>
                   <RemovedThreadsButton variant="corner" />
                 </div>
               )}

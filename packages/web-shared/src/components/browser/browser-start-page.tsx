@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -8,69 +7,50 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Check,
-  ChevronDown,
   CloudSun,
   Compass,
   Globe,
   Grip,
   Newspaper,
+  Palette,
   PlaneTakeoff,
   Scale,
   Search,
-  Palette,
   Sparkles,
   UserRound,
-  ArrowUpRight,
   type LucideIcon,
 } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { SurfaceBackgroundPicker } from "@/components/workspace/appearance/surface-background-picker";
-import { ThemePalettePicker } from "@/components/workspace/appearance/theme-palette-picker";
-import { WallpaperGallery } from "@/components/workspace/appearance/wallpaper-gallery";
+import { useDesktopShell } from "@/components/workspace/desktop-shell-context";
 import {
   resolveWallpaperOption,
   type WallpaperOption,
 } from "@/core/appearance/wallpapers";
-import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
 import { useI18n } from "@/core/i18n/hooks";
+import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useAuth } from "@/providers/AuthProvider";
-import { useDesktopShell } from "@/components/workspace/desktop-shell-context";
-import { cn } from "@/lib/utils";
 import { StaticEchoCosmos } from "./StaticEchoCosmos";
+import {
+  BrowserStartDialog,
+  type StartApp,
+  type StartPanelKind,
+} from "./browser-start-dialogs";
+import {
+  START_SEARCH_MODE_KEY,
+  StartEnginePicker,
+  type StartEngineOption,
+  type StartSearchMode,
+} from "./browser-start-engine-picker";
 import { resolveBrowserInput } from "./task-browser-start";
 import { describeWeather, useWeather } from "./weather";
 import "./browser-start-page.css";
 
-export type { WallpaperOption };
+export type { WallpaperOption, StartEngineOption };
 
 export interface StartSite {
   url: string;
   title: string;
   favicon?: string;
-}
-
-const SEARCH_MODE_KEY = "echo.browser.start.search-mode.v1";
-
-function readSearchTargetMode(): "ai" | "search" {
-  if (typeof window === "undefined") return "ai";
-  try {
-    return localStorage.getItem(SEARCH_MODE_KEY) === "search" ? "search" : "ai";
-  } catch {
-    return "ai";
-  }
-}
-
-function formatEngineTabLabel(name: string): string {
-  if (name === "Baidu") return "百度";
-  return name;
 }
 
 /** The most visited web sites in browsing history, one tile per host. */
@@ -124,25 +104,6 @@ type StartOption = {
   run: () => void;
 };
 
-type StartSearchMode = "ai" | "search";
-
-const START_SEARCH_MODE_KEY = "echo.browser.start.search-mode.v1";
-
-/** Search engine descriptor accepted by the start page switcher. */
-export interface StartEngineOption {
-  name: string;
-  icon?: string;
-  logoUrl?: string;
-  accent?: string;
-}
-
-interface StartApp {
-  name: string;
-  url: string;
-  icon: LucideIcon;
-  description: string;
-  category: string;
-}
 interface Props {
   children?: ReactNode;
   active: boolean;
@@ -163,161 +124,6 @@ interface Props {
   onAsk?: (text: string) => void;
   /** Most visited sites, shown under the box on an empty start page. */
   topSites?: StartSite[];
-}
-
-function StartEngineGlyph({ engine }: { engine: StartEngineOption }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const showImg = Boolean(engine.logoUrl) && failedUrl !== engine.logoUrl;
-
-  return (
-    <span className="browser-start-engine-glyph" aria-hidden="true">
-      {showImg ? (
-        <img
-          src={engine.logoUrl}
-          alt=""
-          onError={() => setFailedUrl(engine.logoUrl ?? null)}
-        />
-      ) : (
-        <span>{engine.icon ?? engine.name.charAt(0).toUpperCase()}</span>
-      )}
-    </span>
-  );
-}
-
-/** Inline selector for switching between AI chat and configured web search engines. */
-function StartEnginePicker({
-  hasAi,
-  activeMode,
-  engines,
-  selectedEngine,
-  open,
-  onOpenChange,
-  onSelectAi,
-  onSelectEngine,
-}: {
-  hasAi: boolean;
-  activeMode: StartSearchMode;
-  engines: StartEngineOption[];
-  selectedEngine: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSelectAi: () => void;
-  onSelectEngine: (index: number) => void;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const currentEngine = engines[selectedEngine] ?? engines[0];
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        containerRef.current &&
-        event.target instanceof Node &&
-        !containerRef.current.contains(event.target)
-      ) {
-        onOpenChange(false);
-      }
-    };
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") onOpenChange(false);
-    };
-    window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open, onOpenChange]);
-
-  return (
-    <div ref={containerRef} className="browser-start-engine">
-      <button
-        type="button"
-        className="browser-start-engine-trigger"
-        aria-label="切换搜索方式"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={
-          activeMode === "ai"
-            ? "切换搜索引擎（当前：问 AI）"
-            : `切换搜索引擎（当前：${currentEngine?.name ?? "搜索引擎"}）`
-        }
-        onClick={() => onOpenChange(!open)}
-      >
-        {activeMode === "ai" || !currentEngine ? (
-          <>
-            <Sparkles size={15} strokeWidth={1.8} aria-hidden="true" />
-            <span>AI</span>
-          </>
-        ) : (
-          <>
-            <StartEngineGlyph engine={currentEngine} />
-            <span className="truncate">{currentEngine.name}</span>
-          </>
-        )}
-        <ChevronDown
-          size={13}
-          strokeWidth={2}
-          className="browser-start-engine-caret"
-          data-open={open ? "true" : undefined}
-          aria-hidden="true"
-        />
-      </button>
-      {open ? (
-        <div
-          role="menu"
-          aria-label="选择搜索方式"
-          className="browser-start-engine-menu"
-        >
-          {hasAi ? (
-            <>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={activeMode === "ai"}
-                className="browser-start-engine-item"
-                data-selected={activeMode === "ai" ? "true" : undefined}
-                onClick={onSelectAi}
-              >
-                <Sparkles size={15} strokeWidth={1.8} aria-hidden="true" />
-                <span className="browser-start-engine-item-label">问 AI</span>
-                <span className="browser-start-engine-item-hint">对话</span>
-                {activeMode === "ai" ? (
-                  <Check size={14} strokeWidth={2} aria-hidden="true" />
-                ) : null}
-              </button>
-              {engines.length > 0 ? (
-                <div className="browser-start-engine-sep" role="separator" />
-              ) : null}
-            </>
-          ) : null}
-          {engines.map((engine, index) => {
-            const selected =
-              activeMode === "search" && index === selectedEngine;
-            return (
-              <button
-                key={engine.name}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                className="browser-start-engine-item"
-                data-selected={selected ? "true" : undefined}
-                onClick={() => onSelectEngine(index)}
-              >
-                <StartEngineGlyph engine={engine} />
-                <span className="browser-start-engine-item-label">
-                  {engine.name}
-                </span>
-                {selected ? (
-                  <Check size={14} strokeWidth={2} aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 export function BrowserStartPage({
@@ -341,9 +147,7 @@ export function BrowserStartPage({
   const appearanceCopy = getAppearanceThemeCopy(locale);
   const framed = useDesktopShell();
   const navigate = useNavigate();
-  const [panel, setPanel] = useState<
-    "apps" | "settings" | "account" | "weather" | null
-  >(null);
+  const [panel, setPanel] = useState<StartPanelKind>(null);
   const [appQuery, setAppQuery] = useState("");
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
@@ -445,7 +249,6 @@ export function BrowserStartPage({
   };
   const trimmed = query.trim();
   const engineName = engines[selectedEngine]?.name ?? "搜索引擎";
-  const engineLabel = formatEngineTabLabel(engineName);
   const directUrl = (() => {
     if (!trimmed) return "";
     const resolved = resolveBrowserInput(trimmed, "search:");
@@ -713,7 +516,6 @@ export function BrowserStartPage({
                   aria-selected={index === current}
                   className="browser-start-suggest-row"
                   data-active={index === current ? "true" : undefined}
-                  // Keep focus in the box; act on mouse down before blur.
                   onMouseDown={(event) => {
                     event.preventDefault();
                     setSuggestOpen(false);
@@ -785,225 +587,41 @@ export function BrowserStartPage({
           {children}
         </div>
       )}
-      <Dialog
-        open={active && panel !== null}
-        onOpenChange={(open) => {
-          if (!open) setPanel(null);
-        }}
-      >
-        <DialogContent
-          className={cn(
-            "browser-start-panel flex flex-col overflow-hidden",
-            panel === "apps" && "browser-start-app-panel",
-          )}
-        >
-          <DialogHeader className="shrink-0 pr-8 text-left">
-            <DialogTitle>
-              {panel === "apps"
-                ? "应用"
-                : panel === "account"
-                  ? "账号"
-                  : panel === "weather"
-                    ? "天气"
-                    : "主页设置"}
-            </DialogTitle>
-            <DialogDescription>
-              {panel === "apps"
-                ? "打开常用网站与 ECHO AI 工作台"
-                : panel === "account"
-                  ? "当前 ECHO 账户"
-                  : panel === "weather"
-                    ? "数据来自 Open-Meteo，只会发送你填的城市名"
-                    : "设置主页背景、搜索引擎与应用"}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 overflow-y-auto overscroll-contain">
-            {panel === "apps" ? (
-              <>
-                <input
-                  className="browser-start-app-search"
-                  aria-label="搜索应用"
-                  placeholder="搜索应用…"
-                  value={appQuery}
-                  onChange={(event) => setAppQuery(event.target.value)}
-                />
-                <div className="browser-start-apps">
-                  {visibleApps.map((app) => (
-                    <button
-                      type="button"
-                      key={app.url}
-                      title={app.description}
-                      onClick={() => {
-                        setPanel(null);
-                        onOpen(app.url);
-                      }}
-                    >
-                      <span>
-                        <app.icon size={23} strokeWidth={1.6} />
-                      </span>
-                      <span>{app.name}</span>
-                    </button>
-                  ))}
-                </div>
-                {!visibleApps.length && (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    没有找到相关应用
-                  </p>
-                )}
-                <button
-                  type="button"
-                  className="browser-start-setting-row"
-                  onClick={manageDesktop}
-                >
-                  管理应用与小组件
-                  <ArrowUpRight size={16} />
-                </button>
-              </>
-            ) : panel === "weather" ? (
-              <div className="grid gap-4">
-                {weather && weatherLook ? (
-                  <div className="flex items-center gap-3">
-                    <weatherLook.icon
-                      className="size-8 text-foreground"
-                      strokeWidth={1.5}
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <p className="text-2xl font-semibold">
-                        {Math.round(weather.temperature)}°C
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {weather.city} · {weatherLook.text}
-                      </p>
-                    </div>
-                  </div>
-                ) : city && weatherLoading ? (
-                  <p className="text-sm text-muted-foreground">正在获取天气…</p>
-                ) : city && weatherError ? (
-                  <p className="text-sm text-destructive">
-                    找不到「{city}
-                    」的天气，换个写法试试（如「杭州」「Hangzhou」）。
-                  </p>
-                ) : null}
-                <form
-                  className="flex gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    setCity(cityDraft);
-                  }}
-                >
-                  <input
-                    aria-label="城市"
-                    value={cityDraft}
-                    onChange={(event) => setCityDraft(event.target.value)}
-                    placeholder="输入城市，如 杭州"
-                    className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-3 text-sm outline-none focus:border-ring"
-                  />
-                  <button
-                    type="submit"
-                    className="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-                  >
-                    保存
-                  </button>
-                </form>
-                {city ? (
-                  <button
-                    type="button"
-                    className="w-fit text-sm text-primary hover:underline"
-                    onClick={() => {
-                      setPanel(null);
-                      onOpen(
-                        "https://www.bing.com/search?q=" +
-                          encodeURIComponent(
-                            `${weather?.city ?? city} 天气预报`,
-                          ),
-                      );
-                    }}
-                  >
-                    查看未来几天的预报
-                  </button>
-                ) : null}
-              </div>
-            ) : panel === "account" ? (
-              <>
-                <p className="mb-4 text-sm font-medium">
-                  {user?.username || "本地账号"}
-                </p>
-                <button
-                  type="button"
-                  className="browser-start-setting-row"
-                  onClick={() => navigate("/settings?section=account")}
-                >
-                  账号设置
-                  <ArrowUpRight size={16} />
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="mb-3 text-xs font-medium text-muted-foreground">
-                  主页背景
-                </p>
-                <WallpaperGallery
-                  wallpaperId={wallpaperId}
-                  customWallpaper={customWallpaper}
-                  onSelectWallpaper={setWallpaperId}
-                  onSaveCustomWallpaper={saveCustomWallpaper}
-                  onClearCustomWallpaper={clearCustomWallpaper}
-                  compact
-                />
-                <div className="mt-5 space-y-2 border-t border-border pt-4">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {appearanceCopy.paletteSectionTitle}
-                  </p>
-                  <ThemePalettePicker
-                    value={palette}
-                    onChange={setPalette}
-                    compact
-                  />
-                </div>
-                <div className="mt-4 space-y-2 border-t border-border pt-4">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {appearanceCopy.surfaceSectionTitle}
-                  </p>
-                  <SurfaceBackgroundPicker
-                    surfaceBackground={surfaceBackground}
-                    backdropSoftness={backdropSoftness}
-                    onSurfaceBackgroundChange={setSurfaceBackground}
-                    onBackdropSoftnessChange={setBackdropSoftness}
-                    compact
-                  />
-                </div>
-                {panel === "settings" && (
-                  <label className="mt-5 block text-sm">
-                    搜索引擎
-                    <select
-                      className="browser-start-app-search mt-2"
-                      value={selectedEngine}
-                      onChange={(event) =>
-                        onEngineChange(Number(event.target.value))
-                      }
-                    >
-                      {engines.map((engine, index) => (
-                        <option key={engine.name} value={index}>
-                          {engine.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <button
-                  type="button"
-                  className="browser-start-setting-row mt-5"
-                  onClick={manageDesktop}
-                >
-                  管理应用与小组件
-                  <ArrowUpRight size={16} />
-                </button>
-              </>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <BrowserStartDialog
+        active={active}
+        panel={panel}
+        onClose={() => setPanel(null)}
+        appQuery={appQuery}
+        onAppQueryChange={setAppQuery}
+        visibleApps={visibleApps}
+        onOpen={onOpen}
+        onManageDesktop={manageDesktop}
+        city={city}
+        cityDraft={cityDraft}
+        onCityDraftChange={setCityDraft}
+        onSaveCity={setCity}
+        weather={weather}
+        weatherLook={weatherLook}
+        weatherLoading={weatherLoading}
+        weatherError={weatherError}
+        username={user?.username}
+        onOpenAccountSettings={() => navigate("/settings?section=account")}
+        appearanceCopy={appearanceCopy}
+        wallpaperId={wallpaperId}
+        customWallpaper={customWallpaper}
+        onSelectWallpaper={setWallpaperId}
+        onSaveCustomWallpaper={saveCustomWallpaper}
+        onClearCustomWallpaper={clearCustomWallpaper}
+        palette={palette}
+        onPaletteChange={setPalette}
+        surfaceBackground={surfaceBackground}
+        backdropSoftness={backdropSoftness}
+        onSurfaceBackgroundChange={setSurfaceBackground}
+        onBackdropSoftnessChange={setBackdropSoftness}
+        engines={engines}
+        selectedEngine={selectedEngine}
+        onEngineChange={onEngineChange}
+      />
     </section>
   );
 }

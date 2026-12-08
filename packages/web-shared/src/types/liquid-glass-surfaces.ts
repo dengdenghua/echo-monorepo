@@ -7,7 +7,8 @@ export type DesktopWallpaperVariant =
   | "midnight"
   | "ocean-glass"
   | "violet-ribbon"
-  | "amber-dusk";
+  | "amber-dusk"
+  | "custom";
 
 export type NativeLiquidGlassWallpaper = DesktopWallpaperVariant;
 

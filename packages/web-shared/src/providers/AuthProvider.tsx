@@ -239,6 +239,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const initControllerRef = useRef<AbortController | null>(null);
   const initializedRef = useRef(false);
   const expiringRef = useRef(false);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const queryClient = useQueryClient();
   const sessionIdentity = user?.actor_id || user?.user_id || "signed-out";
   const previousSessionIdentity = useRef<string | null>(null);
@@ -561,20 +562,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient, user]);
 
   const refresh = useCallback(async () => {
-    const response = await refreshToken();
-    if (response?.user) {
-      setUser((previous) => {
-        const normalized = normalizeUserIdentity(response.user!, previous);
-        if (response.access_token)
-          _writeToken(response.access_token, normalized);
-        return normalized;
-      });
-    } else if (response?.access_token) {
-      setUser((previous) => {
-        if (!previous) return previous;
-        _writeToken(response.access_token!, previous);
-        return previous;
-      });
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+    const task = (async () => {
+      const response = await refreshToken();
+      if (response?.user) {
+        setUser((previous) => {
+          const normalized = normalizeUserIdentity(response.user!, previous);
+          if (response.access_token)
+            _writeToken(response.access_token, normalized);
+          return normalized;
+        });
+      } else if (response?.access_token) {
+        setUser((previous) => {
+          if (!previous) return previous;
+          _writeToken(response.access_token!, previous);
+          return previous;
+        });
+      }
+    })();
+    refreshInFlightRef.current = task;
+    try {
+      await task;
+    } finally {
+      if (refreshInFlightRef.current === task) {
+        refreshInFlightRef.current = null;
+      }
     }
   }, []);
 
@@ -589,32 +603,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const leadMs = 5 * 60_000;
     const minDelayMs = 30_000;
     const fallbackMs = 20 * 60_000;
+    let cancelled = false;
+    let lastRefreshAt = 0;
+    let consecutiveStaleToken = 0;
     const computeDelay = () => {
+      if (consecutiveStaleToken > 0) return fallbackMs;
       const expMs = jwtExpiryMs(getToken());
       if (expMs === null) return fallbackMs;
       return Math.max(minDelayMs, expMs - Date.now() - leadMs);
     };
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const runRefresh = async () => {
+      if (cancelled) return;
+      const beforeToken = getToken();
+      lastRefreshAt = Date.now();
+      await refresh().catch(swallow);
+      if (cancelled) return;
+      consecutiveStaleToken =
+        getToken() === beforeToken ? consecutiveStaleToken + 1 : 0;
+      schedule();
+    };
     const schedule = () => {
+      if (cancelled) return;
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
-        void refresh().catch(swallow).finally(schedule);
+        timer = null;
+        void runRefresh();
       }, computeDelay());
     };
     schedule();
     const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
+      if (cancelled || document.visibilityState !== "visible") return;
+      if (Date.now() - lastRefreshAt < minDelayMs) return;
       const expMs = jwtExpiryMs(getToken());
       if (expMs !== null && expMs - Date.now() <= 10 * 60_000) {
-        void refresh().catch(swallow).finally(schedule);
+        void runRefresh();
       }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      cancelled = true;
       if (timer !== null) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [authStatus?.enabled, isAuthenticated, refresh, user]);
+  }, [authStatus?.enabled, isAuthenticated, refresh]);
 
   const value = useMemo(
     () => ({

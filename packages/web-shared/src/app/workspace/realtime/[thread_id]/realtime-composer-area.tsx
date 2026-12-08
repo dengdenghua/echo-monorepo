@@ -6,6 +6,7 @@ import { CollaborationCoordination } from "@/components/workspace/collaboration-
 import { ComposerStepProgress } from "@/components/workspace/composer-step-progress";
 import { DesktopTakeoverBar } from "@/components/workspace/computer/desktop-takeover-bar";
 import { GroupQuickTemplates } from "@/components/workspace/collab";
+import { EchoComposerToolbar } from "@/components/workspace/realtime/echo-composer-toolbar";
 import type {
   TeamMode,
   TeamResponseMode,
@@ -62,6 +63,8 @@ export interface RealtimeComposerAreaProps {
   onPrefillTemplate?: (text: string) => void;
   teamModeIntent?: TeamMode;
   onTeamModeIntentChange?: (mode: TeamResponseMode) => void;
+  isEchoAssistant?: boolean;
+  onOpenTeamRoster?: () => void;
   /** The composer itself (see RealtimeChatInput). */
   chatInput: ReactNode;
 }
@@ -103,6 +106,8 @@ export function RealtimeComposerArea({
   onPrefillTemplate,
   teamModeIntent,
   onTeamModeIntentChange,
+  isEchoAssistant,
+  onOpenTeamRoster,
   chatInput,
 }: RealtimeComposerAreaProps) {
   const { locale } = useI18n();
@@ -221,6 +226,20 @@ export function RealtimeComposerArea({
                   ) : null}
                 </span>
               </div>
+            ) : null}
+            {isEchoAssistant ? (
+              <EchoComposerToolbar
+                isLoading={thread.isLoading}
+                events={agentDisplayEvents}
+                onInsertMention={(text) => {
+                  window.dispatchEvent(
+                    new CustomEvent("echo:inject-composer-images", {
+                      detail: { text },
+                    }),
+                  );
+                }}
+                onOpenTeamRoster={onOpenTeamRoster}
+              />
             ) : null}
             {chatInput}
           </div>

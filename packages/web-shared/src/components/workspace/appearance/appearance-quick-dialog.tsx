@@ -7,7 +7,8 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import {
   Dialog,
@@ -43,6 +44,7 @@ export function AppearanceQuickDialog({
   const copy = getAppearanceThemeCopy(locale);
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const currentScheme = theme ?? "system";
 
   const {
@@ -160,7 +162,12 @@ export function AppearanceQuickDialog({
             className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             onClick={() => {
               setOpen(false);
-              void navigate("/workspace/settings?section=appearance");
+              void navigate(
+                preserveWorkbenchPresentation(
+                  "/workspace/settings?section=appearance",
+                  location.search,
+                ),
+              );
             }}
           >
             <span>{copy.openFullSettings}</span>

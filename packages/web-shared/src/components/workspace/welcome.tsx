@@ -17,6 +17,8 @@ import {
   welcomeStartersCopy,
 } from "@/core/i18n/locales/welcome-starters";
 import { cn } from "@/lib/utils";
+import { ProactiveBriefingFeed } from "./proactive-briefing-feed";
+import { MemoryAttributionStrip } from "./realtime/memory-attribution-strip";
 
 const STARTERS: Array<{ id: StarterId; Icon: LucideIcon }> = [
   { id: "daily", Icon: BriefcaseIcon },
@@ -122,6 +124,8 @@ export function Welcome({
               </button>
             ))}
           </div>
+          <ProactiveBriefingFeed />
+          <MemoryAttributionStrip />
         </div>
       )}
     </div>

@@ -86,4 +86,30 @@ describe("WorkspaceSurfaceSwitch", () => {
       "true",
     );
   });
+
+  it("switches in-shell to /workspace/browser when presentation=workbench is active", () => {
+    renderWithProviders(<WorkspaceSurfaceSwitch active="agent" />, {
+      initialRoute: "/workspace/realtime/thread-7?presentation=workbench",
+    });
+
+    expect(screen.getByRole("tab", { name: "AI Browser" })).toHaveAttribute(
+      "href",
+      "/workspace/browser?presentation=workbench",
+    );
+  });
+
+  it("returns from /workspace/browser?presentation=workbench to the remembered workspace route", () => {
+    sessionStorage.setItem(
+      LAST_AGENT_WORKSPACE_ROUTE_KEY,
+      "/workspace/realtime/thread-42?mode=team",
+    );
+    renderWithProviders(<WorkspaceSurfaceSwitch active="browser" />, {
+      initialRoute: "/workspace/browser?presentation=workbench",
+    });
+
+    expect(screen.getByRole("tab", { name: "ECHO AI" })).toHaveAttribute(
+      "href",
+      "/workspace/realtime/thread-42?mode=team&presentation=workbench",
+    );
+  });
 });

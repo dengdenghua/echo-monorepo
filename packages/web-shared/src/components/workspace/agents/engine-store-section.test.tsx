@@ -655,3 +655,79 @@ it("collapses uninstalled secondary ACP engines by default and expands on toggle
   expect(await screen.findByTestId("engine-hermes")).toBeVisible();
   expect(screen.queryByTestId("engine-dsh")).toBeNull();
 });
+
+it("excludes fresh installs from installed filter until ready, keeps in-progress updates, and displays inline failure details", async () => {
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") {
+      return { engines: [], presets: [] };
+    }
+    return {
+      engines: [
+        engine({
+          id: "antigravity",
+          name: "Antigravity CLI",
+          version: "1.5.25",
+          download_size: null,
+          state: "installing",
+          source: null,
+          installed_version: null,
+          job: {
+            engine: "antigravity",
+            version: "1.5.25",
+            state: "downloading",
+            received: 10,
+            total: 100,
+            source: "upstream",
+          },
+        }),
+        engine({
+          id: "codex",
+          name: "Codex",
+          version: "0.174.0",
+          state: "installing",
+          source: "installed",
+          installed_version: "0.162.0",
+          job: {
+            engine: "codex",
+            version: "0.174.0",
+            state: "downloading",
+            received: 50,
+            total: 100,
+            source: "upstream",
+          },
+        }),
+        engine({
+          id: "codebuddy",
+          name: "CodeBuddy",
+          version: "2.190.0",
+          download_size: null,
+          state: "not_installed",
+          job: {
+            engine: "codebuddy",
+            version: "2.190.0",
+            state: "failed",
+            received: 0,
+            total: 0,
+            source: "upstream",
+            error: "verify_failed",
+            error_detail: "engine version smoke test failed (exit 3221225794 (0xC0000142))",
+          },
+        }),
+      ],
+    };
+  });
+
+  const installedView = renderWithProviders(
+    <EngineStoreSection statusFilter="installed" />,
+  );
+  expect(await screen.findByTestId("engine-codex")).toBeVisible();
+  expect(screen.queryByTestId("engine-antigravity")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("engine-codebuddy")).not.toBeInTheDocument();
+  installedView.unmount();
+
+  renderWithProviders(<EngineStoreSection statusFilter="all" />);
+  const detail = await screen.findByTestId("engine-error-detail-codebuddy");
+  expect(detail).toHaveTextContent(
+    "engine version smoke test failed (exit 3221225794 (0xC0000142))",
+  );
+});

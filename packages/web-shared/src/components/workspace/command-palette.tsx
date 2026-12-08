@@ -36,19 +36,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { emitOpenSettings } from "@/core/events";
+import { emitOpenSettings, useEvent } from "@/core/events";
 import { useI18n } from "@/core/i18n/hooks";
 import { ORG_COPY } from "@/core/organizations/copy";
 import { creationCopy } from "@/core/i18n/locales/asset-creation";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { desktopCopy } from "@/core/workspace/desktop-navigation";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
 import { WORKBENCH_HOME_ROUTE } from "@/core/workspace/workbench-application";
 import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
+import { useWorkspaceWindowFocused } from "./embedded-window-bridge";
 
-export function CommandPalette() {
+export function CommandPalette({
+  embeddedInWindow = false,
+  openSignal = 0,
+}: {
+  embeddedInWindow?: boolean;
+  openSignal?: number;
+} = {}) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const windowFocused = useWorkspaceWindowFocused();
   const [open, setOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [isMac, setIsMac] = useState(false);
@@ -58,16 +67,29 @@ export function CommandPalette() {
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (openSignal > 0) {
+      setOpen(true);
+    }
+  }, [openSignal]);
+
   const handleNewChat = useCallback(() => {
-    void navigate("/workspace/realtime/new");
+    void navigate(
+      preserveWorkbenchPresentation("/workspace/realtime/new", search),
+    );
     setOpen(false);
-  }, [navigate]);
+  }, [navigate, search]);
 
   const handleOpenSettings = useCallback(() => {
     setOpen(false);
-    if (pathname === "/browser") void navigate("/workspace/settings");
-    else emitOpenSettings();
-  }, [navigate, pathname]);
+    if (pathname === "/browser" || pathname === "/workspace/browser") {
+      void navigate(
+        preserveWorkbenchPresentation("/workspace/settings", search),
+      );
+    } else {
+      emitOpenSettings();
+    }
+  }, [navigate, pathname, search]);
 
   const handleShowShortcuts = useCallback(() => {
     setOpen(false);
@@ -75,23 +97,43 @@ export function CommandPalette() {
   }, []);
 
   const shortcuts = useMemo(
-    () => [
-      { key: "k", meta: true, action: () => setOpen((o) => !o) },
-      { key: "n", meta: true, shift: true, action: handleNewChat },
-      { key: ",", meta: true, action: handleOpenSettings },
-      { key: "/", meta: true, action: handleShowShortcuts },
+    () =>
+      windowFocused
+        ? [
+            ...(embeddedInWindow
+              ? []
+              : [{ key: "k", meta: true, action: () => setOpen((o) => !o) }]),
+            { key: "n", meta: true, shift: true, action: handleNewChat },
+            { key: ",", meta: true, action: handleOpenSettings },
+            { key: "/", meta: true, action: handleShowShortcuts },
+          ]
+        : [],
+    [
+      embeddedInWindow,
+      handleNewChat,
+      handleOpenSettings,
+      handleShowShortcuts,
+      windowFocused,
     ],
-    [handleNewChat, handleOpenSettings, handleShowShortcuts],
   );
 
   useGlobalShortcuts(shortcuts);
 
-  // Listen for Ctrl+Shift+P dispatched by useWorkspaceShortcuts
+  useEvent(
+    "ui:command-palette",
+    () => {
+      if (windowFocused) setOpen((o) => !o);
+    },
+    [windowFocused],
+  );
+
+  // Listen for Ctrl+Shift+P / command palette trigger dispatched via window
   useEffect(() => {
+    if (!windowFocused) return;
     const handler = () => setOpen((o) => !o);
     window.addEventListener("echo:command-palette", handler);
     return () => window.removeEventListener("echo:command-palette", handler);
-  }, []);
+  }, [windowFocused]);
 
   useEffect(() => {
     setIsMac(navigator.userAgent.includes("Mac"));
@@ -107,10 +149,10 @@ export function CommandPalette() {
   // cmdk library filters both groups from the same input value.
   const handleNavigate = useCallback(
     (to: string) => {
-      void navigate(to);
+      void navigate(preserveWorkbenchPresentation(to, search));
       setOpen(false);
     },
-    [navigate],
+    [navigate, search],
   );
   const PAGE_ITEMS = useMemo(
     () => [
@@ -287,7 +329,9 @@ export function CommandPalette() {
           </DialogHeader>
           <div className="space-y-3 text-sm">
             {[
-              { keys: `${metaKey}K`, label: t.shortcuts.openCommandPalette },
+              ...(embeddedInWindow
+                ? []
+                : [{ keys: `${metaKey}K`, label: t.shortcuts.openCommandPalette }]),
               {
                 keys: `${metaKey}${shiftKey}P`,
                 label: t.shortcuts.openCommandPalette,

@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CheckIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  RefreshCwIcon,
-} from "lucide-react";
+import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { apiGet, apiPost } from "@/core/api/request";
 import {
-  parseCodeBuddyModels,
-  parseCodeBuddyStatus,
+  cancelCodeBuddyLogin,
+  fetchCodeBuddyModels,
+  fetchCodeBuddyStatus,
+  startCodeBuddyLogin,
 } from "@/core/agents/codebuddy-status";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
@@ -19,8 +15,17 @@ import { codeBuddyConnectionCopy } from "@/core/i18n/locales/model-sources";
 import { useCanManageWorkbenches } from "@/core/workbench/workbench-permissions";
 import { useOptionalAuth } from "@/providers/AuthProvider";
 
-const LOGIN_POLL_INTERVAL_MS = 4_000;
-const LOGIN_WATCH_TIMEOUT_MS = 180_000;
+import {
+  EngineAccountNotice,
+  EngineAccountPanel,
+  EngineRefreshButton,
+  errorMessage,
+  useEngineLoginWatch,
+} from "./engine-account-panel";
+
+const ACP_POLL_INTERVAL_MS = 2_000;
+const TERMINAL_POLL_INTERVAL_MS = 4_000;
+const TERMINAL_WATCH_TIMEOUT_MS = 180_000;
 
 export function CodeBuddyConnection() {
   const { locale } = useI18n();
@@ -29,47 +34,80 @@ export function CodeBuddyConnection() {
   const canManage = useCanManageWorkbenches();
   const auth = useOptionalAuth();
   const principal = auth?.user?.actor_id || auth?.user?.user_id || "local";
+  const statusKey = useMemo(
+    () => ["codebuddy-settings-status", principal] as const,
+    [principal],
+  );
+
   const [copiedCommand, setCopiedCommand] = useState(false);
   const [copiedOnLaunch, setCopiedOnLaunch] = useState(false);
-  const [watchingLogin, setWatchingLogin] = useState(false);
-  const lastAutoRefreshRef = useRef(0);
+  const [terminalOpened, setTerminalOpened] = useState(false);
+  const [watchingTerminal, setWatchingTerminal] = useState(false);
+  const authBeforeTerminalRef = useRef(false);
+  const wasPendingRef = useRef(false);
+
   const status = useQuery({
-    queryKey: ["codebuddy-settings-status", principal],
-    queryFn: async ({ signal }) =>
-      parseCodeBuddyStatus(
-        await apiGet("/api/config/codebuddy/status", { signal }),
-      ),
+    queryKey: statusKey,
+    queryFn: ({ signal }) => fetchCodeBuddyStatus({ signal }),
     staleTime: 10_000,
   });
   const models = useQuery({
     queryKey: ["codebuddy-models"],
-    queryFn: async ({ signal }) =>
-      parseCodeBuddyModels(
-        await apiGet("/api/config/codebuddy/models", { signal }),
-      ),
+    queryFn: ({ signal }) => fetchCodeBuddyModels(signal),
     enabled: status.data?.available === true,
     staleTime: 60_000,
   });
-  const check = status.data?.capability_checks?.chat;
-  const refresh = useCallback(async () => {
+
+  const data = status.data;
+  const check = data?.capability_checks?.chat;
+  const loginPending = data?.login_pending === true;
+  const activeLoginId = data?.login_id ?? null;
+
+  const invalidateRelated = useCallback(async () => {
     await Promise.all([
-      status.refetch(),
       models.refetch(),
       client.invalidateQueries({ queryKey: ["codebuddy-status"] }),
       client.invalidateQueries({ queryKey: ["codebuddy-models"] }),
       client.invalidateQueries({ queryKey: ["session-quota", "codebuddy"] }),
       client.invalidateQueries({ queryKey: ["engines"] }),
     ]);
-  }, [client, models.refetch, status.refetch]);
-  const login = useMutation({
-    mutationFn: () => apiPost("/api/config/codebuddy/login"),
+  }, [client, models]);
+
+  /** Force a fresh account probe, bypassing the server-side cache. */
+  const refresh = useCallback(async () => {
+    client.setQueryData(statusKey, await fetchCodeBuddyStatus({ refresh: true }));
+    await invalidateRelated();
+  }, [client, invalidateRelated, statusKey]);
+
+  const acpLogin = useMutation({
+    mutationFn: () => startCodeBuddyLogin("acp"),
+    onSuccess: async (result) => {
+      setTerminalOpened(false);
+      setWatchingTerminal(false);
+      if (result?.auth_url) {
+        try {
+          window.open(result.auth_url, "_blank", "noopener,noreferrer");
+        } catch {
+          // Fallback button below lets the user open the URL manually if blocked.
+        }
+      }
+      await status.refetch();
+    },
+  });
+  const terminalLogin = useMutation({
+    mutationFn: () => startCodeBuddyLogin("official_cli"),
     onSuccess: () => {
-      lastAutoRefreshRef.current = 0;
-      setWatchingLogin(true);
+      setTerminalOpened(true);
+      setWatchingTerminal(true);
     },
     onError: () => {
-      setWatchingLogin(false);
+      setTerminalOpened(false);
+      setWatchingTerminal(false);
     },
+  });
+  const cancelLogin = useMutation({
+    mutationFn: (loginId: string) => cancelCodeBuddyLogin(loginId),
+    onSuccess: () => refresh(),
   });
 
   useEffect(() => {
@@ -78,39 +116,32 @@ export function CodeBuddyConnection() {
     return () => window.clearTimeout(timer);
   }, [copiedCommand]);
 
+  // A browser login finished (success, failure or cancel): reload dependants.
   useEffect(() => {
-    if (!watchingLogin) return;
-    if (check?.state === "verified") {
-      setWatchingLogin(false);
-      return;
-    }
-    const triggerRefresh = () => {
-      if (document.visibilityState === "hidden") return;
-      const now = Date.now();
-      if (now - lastAutoRefreshRef.current < 500) return;
-      lastAutoRefreshRef.current = now;
-      void refresh();
-    };
-    const intervalId = window.setInterval(
-      triggerRefresh,
-      LOGIN_POLL_INTERVAL_MS,
-    );
-    const timeoutId = window.setTimeout(
-      () => setWatchingLogin(false),
-      LOGIN_WATCH_TIMEOUT_MS,
-    );
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") triggerRefresh();
-    };
-    window.addEventListener("focus", triggerRefresh);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.clearInterval(intervalId);
-      window.clearTimeout(timeoutId);
-      window.removeEventListener("focus", triggerRefresh);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [check?.state, refresh, watchingLogin]);
+    if (wasPendingRef.current && !loginPending) void invalidateRelated();
+    wasPendingRef.current = loginPending;
+  }, [invalidateRelated, loginPending]);
+
+  // Terminal fallback is done once a *new* sign-in or a verified call shows up.
+  useEffect(() => {
+    if (!watchingTerminal || loginPending) return;
+    const newlySignedIn =
+      data?.authenticated === true && !authBeforeTerminalRef.current;
+    if (newlySignedIn || check?.state === "verified") setWatchingTerminal(false);
+  }, [check?.state, data?.authenticated, loginPending, watchingTerminal]);
+
+  useEngineLoginWatch({
+    active: loginPending,
+    intervalMs: ACP_POLL_INTERVAL_MS,
+    onTick: () => void status.refetch(),
+  });
+  useEngineLoginWatch({
+    active: watchingTerminal && !loginPending,
+    intervalMs: TERMINAL_POLL_INTERVAL_MS,
+    timeoutMs: TERMINAL_WATCH_TIMEOUT_MS,
+    onTick: () => void refresh(),
+    onTimeout: () => setWatchingTerminal(false),
+  });
 
   const copyLoginCommand = () => {
     void copyTextToClipboard("/login").then(
@@ -119,140 +150,168 @@ export function CodeBuddyConnection() {
     );
   };
 
-  const handleSignIn = () => {
-    setWatchingLogin(false);
+  const handleAcpSignIn = () => {
+    terminalLogin.reset();
+    acpLogin.mutate();
+  };
+
+  const handleTerminalFallback = () => {
+    acpLogin.reset();
+    authBeforeTerminalRef.current = data?.authenticated === true;
+    setWatchingTerminal(false);
     void copyTextToClipboard("/login").then(
       () => {
         setCopiedOnLaunch(true);
         setCopiedCommand(true);
       },
-      () => {
-        setCopiedOnLaunch(false);
-      },
+      () => setCopiedOnLaunch(false),
     );
-    login.mutate();
+    terminalLogin.mutate();
   };
 
+  const account = data?.account ?? null;
+  const accountName =
+    account?.user_nickname ||
+    account?.user_name ||
+    account?.user_id ||
+    copy.personalAccount;
+  const accountEnterprise = account?.enterprise_name || account?.enterprise || null;
+
+  const statusText = status.isPending
+    ? copy.checking
+    : status.isError
+      ? copy.unavailable
+      : !data?.available
+        ? data?.reason
+        : data.authenticated === true
+          ? copy.signedInAs(accountName, accountEnterprise)
+          : data.authenticated === false
+            ? copy.notSignedIn
+            : copy.detected;
+
+  const detailText = data?.available
+    ? check?.state === "verified"
+      ? copy.verified(check.model)
+      : check?.state === "failed"
+        ? copy.callFailed
+        : copy.acpFlowNote
+    : undefined;
+
+  const errorText =
+    data?.login_error ||
+    (acpLogin.isError
+      ? errorMessage(acpLogin.error, copy.loginFailed)
+      : terminalLogin.isError
+        ? errorMessage(terminalLogin.error, copy.loginFailed)
+        : null);
+
+  const busy = acpLogin.isPending || loginPending;
+
   return (
-    <div className="space-y-4">
-      <p className="text-xs leading-5 text-muted-foreground">
-        {copy.description}
-      </p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <section className="space-y-2">
-          <h4 className="text-sm font-medium">{copy.authorization}</h4>
-          <p role="status" className="text-xs text-muted-foreground">
-            {status.isPending
-              ? copy.checking
-              : status.isError
-                ? copy.unavailable
-                : status.data?.available
-                  ? copy.detected
-                  : status.data?.reason}
-          </p>
-          {status.data?.available && (
-            <>
-              <p className="text-xs text-muted-foreground">
-                {check?.state === "verified"
-                  ? copy.verified(check.model)
-                  : check?.state === "failed"
-                    ? copy.callFailed
-                    : copy.loginHint}
-              </p>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {copy.cliFlowNote}
-              </p>
-            </>
-          )}
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Button
-              size="sm"
-              disabled={
-                !canManage ||
-                !status.data?.login_launch_supported ||
-                login.isPending
-              }
-              onClick={handleSignIn}
-            >
-              {login.isPending ? copy.opening : copy.signIn}
+    <EngineAccountPanel
+      description={copy.description}
+      title={copy.authorization}
+      statusText={statusText}
+      detailText={detailText}
+      footer={copy.modelCount(models.data?.models.length ?? "—")}
+      actions={
+        <>
+          <Button
+            size="sm"
+            disabled={!canManage || !data?.login_launch_supported || busy}
+            onClick={handleAcpSignIn}
+          >
+            {busy
+              ? copy.opening
+              : data?.authenticated === true
+                ? copy.reauthorize
+                : copy.signIn}
+          </Button>
+          {loginPending && data?.auth_url ? (
+            <Button asChild size="sm" variant="outline">
+              <a
+                href={data.auth_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLinkIcon className="size-3.5" />
+                {copy.openAuthPage}
+              </a>
             </Button>
-            {status.data?.available && (
-              <Button size="sm" variant="outline" onClick={copyLoginCommand}>
-                {copiedCommand ? (
-                  <CheckIcon className="size-3.5" />
-                ) : (
-                  <CopyIcon className="size-3.5" />
-                )}
-                {copiedCommand ? copy.copiedCommand : copy.copyCommand}
-              </Button>
-            )}
+          ) : null}
+          {loginPending && activeLoginId ? (
             <Button
               size="sm"
               variant="outline"
-              disabled={status.isFetching || models.isFetching}
-              onClick={() => void refresh()}
+              disabled={!canManage || cancelLogin.isPending}
+              onClick={() => cancelLogin.mutate(activeLoginId)}
             >
-              <RefreshCwIcon className="size-3.5" />
-              {copy.refresh}
+              {cancelLogin.isPending ? copy.cancelling : copy.cancelSignIn}
             </Button>
-          </div>
-          {login.isSuccess && (
-            <p
-              role="status"
-              className="text-xs leading-5 text-muted-foreground"
+          ) : null}
+          <EngineRefreshButton
+            label={copy.refresh}
+            disabled={status.isFetching || models.isFetching}
+            onClick={() => void refresh()}
+          />
+          {data?.terminal_fallback_supported ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canManage || terminalLogin.isPending || busy}
+              onClick={handleTerminalFallback}
             >
+              {terminalLogin.isPending ? copy.opening : copy.terminalFallback}
+            </Button>
+          ) : null}
+          {terminalOpened && data?.available ? (
+            <Button size="sm" variant="outline" onClick={copyLoginCommand}>
+              {copiedCommand ? (
+                <CheckIcon className="size-3.5" />
+              ) : (
+                <CopyIcon className="size-3.5" />
+              )}
+              {copiedCommand ? copy.copiedCommand : copy.copyCommand}
+            </Button>
+          ) : null}
+        </>
+      }
+      notices={
+        <>
+          {loginPending ? (
+            <EngineAccountNotice>{copy.browserLoginPending}</EngineAccountNotice>
+          ) : null}
+          {terminalOpened && terminalLogin.isSuccess ? (
+            <EngineAccountNotice>
               {copiedOnLaunch ? copy.loginOpenedCopied : copy.loginOpened}
-            </p>
-          )}
-          {watchingLogin && (
-            <p className="text-xs text-muted-foreground">
-              {copy.autoRefreshing}
-            </p>
-          )}
-          {login.isError && (
-            <p role="alert" className="text-xs text-destructive">
-              {login.error instanceof Error
-                ? login.error.message
-                : copy.loginFailed}
-            </p>
-          )}
-          {!canManage && (
-            <p className="text-xs text-muted-foreground">{copy.adminHint}</p>
-          )}
-          {status.data?.available && !status.data.login_launch_supported && (
-            <p className="text-xs leading-5 text-muted-foreground">
-              {copy.platformHint}
-            </p>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {copy.modelCount(models.data?.models.length ?? "—")}
-          </p>
-        </section>
-        <section className="space-y-2 border-t border-border-subtle pt-3 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
-          <h4 className="text-sm font-medium">{copy.creditsTitle}</h4>
-          <p className="text-xs leading-5 text-muted-foreground">
-            {copy.creditsDescription}
-          </p>
-          <Button asChild size="sm" variant="outline">
-            <a
-              href="https://www.codebuddy.cn/profile/plans-usage"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLinkIcon className="size-3.5" />
-              {copy.viewCredits}
-            </a>
-          </Button>
-          <a
-            className="block text-xs text-muted-foreground underline underline-offset-4"
-            href="https://www.codebuddy.cn/docs/cli/quickstart"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {copy.signInGuide}
-          </a>
-        </section>
-      </div>
-    </div>
+            </EngineAccountNotice>
+          ) : null}
+          {watchingTerminal && !loginPending ? (
+            <EngineAccountNotice>{copy.autoRefreshing}</EngineAccountNotice>
+          ) : null}
+          {errorText ? (
+            <EngineAccountNotice tone="error">{errorText}</EngineAccountNotice>
+          ) : null}
+          {!canManage ? (
+            <EngineAccountNotice>{copy.adminHint}</EngineAccountNotice>
+          ) : null}
+          {data && !data.available ? (
+            <EngineAccountNotice>{copy.platformHint}</EngineAccountNotice>
+          ) : null}
+        </>
+      }
+      aside={{
+        title: copy.creditsTitle,
+        description: copy.creditsDescription,
+        primaryLink: {
+          href: "https://www.codebuddy.cn/profile/plans-usage",
+          label: copy.viewCredits,
+        },
+        secondaryLink: {
+          href: "https://www.codebuddy.cn/docs/cli/quickstart",
+          label: copy.signInGuide,
+        },
+      }}
+    />
   );
 }

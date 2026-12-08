@@ -46,6 +46,7 @@ import {
 } from "@/core/workbench/workbench-permissions";
 
 import { EngineStoreSection } from "./engine-store-section";
+import { FeaturePacksSection } from "./feature-packs-section";
 import {
   HubAssetDetailDialog,
   type HubDetailAsset,
@@ -336,6 +337,10 @@ export function PluginStoreSection({
     : null;
   return (
     <div className="mb-6" data-testid="plugin-store">
+      <FeaturePacksSection
+        searchQuery={searchQuery}
+        installedOnly={installedOnly}
+      />
       <h3 className="mb-1 text-sm font-semibold">{copy.sectionTitle}</h3>
       <p className="mb-2 max-w-3xl text-ui text-muted-foreground">
         {copy.sectionHint}

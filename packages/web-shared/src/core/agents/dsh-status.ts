@@ -1,4 +1,8 @@
-import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
+import {
+  parseCapabilityChecks,
+  parseOptionalBoolean,
+  type EngineCapabilityChecks,
+} from "@/core/agents/engine-capability-checks";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/core/api/request";
 
 /**
@@ -12,6 +16,8 @@ export interface DshStatus {
   api_key_configured?: boolean;
   masked_key?: string | null;
   dsh_account_detected?: boolean;
+  /** API key configured or local DSH account detected; `null` when unknown. */
+  authenticated?: boolean | null;
   login_launch_supported?: boolean;
   capability_checks?: EngineCapabilityChecks;
 }
@@ -44,35 +50,6 @@ export interface DshQuota {
   fetched_at: number | null;
 }
 
-const CAPABILITY_KEYS = ["chat", "web_search", "tools"] as const;
-
-function isCapabilityState(
-  value: unknown,
-): value is "untested" | "verified" | "failed" {
-  return value === "untested" || value === "verified" || value === "failed";
-}
-
-function parseCapabilityChecks(
-  value: unknown,
-): EngineCapabilityChecks | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const checks: EngineCapabilityChecks = {};
-  for (const key of CAPABILITY_KEYS) {
-    const entry = Reflect.get(value, key);
-    if (typeof entry !== "object" || entry === null) continue;
-    const state = Reflect.get(entry, "state");
-    if (!isCapabilityState(state)) continue;
-    const model = Reflect.get(entry, "model");
-    const checkedAt = Reflect.get(entry, "checked_at");
-    checks[key] = {
-      state,
-      ...(typeof model === "string" || model === null ? { model } : {}),
-      ...(typeof checkedAt === "number" ? { checked_at: checkedAt } : {}),
-    };
-  }
-  return Object.keys(checks).length > 0 ? checks : undefined;
-}
-
 export function parseDshStatus(payload: unknown): DshStatus {
   if (typeof payload !== "object" || payload === null) {
     return { available: false, reason: "invalid response" };
@@ -93,6 +70,7 @@ export function parseDshStatus(payload: unknown): DshStatus {
     masked_key: typeof maskedKey === "string" ? maskedKey : null,
     reason: typeof reason === "string" ? reason : null,
     auth_hint: typeof authHint === "string" ? authHint : null,
+    authenticated: parseOptionalBoolean(Reflect.get(payload, "authenticated")),
     ...(checks ? { capability_checks: checks } : {}),
   };
 }

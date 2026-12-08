@@ -7,8 +7,9 @@ import {
   PlayIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import { Button } from "@/components/ui/button";
 import { useDesktopApps } from "@/core/apps/desktop-apps";
@@ -46,6 +47,7 @@ export function AppsView({
   manifest: NASManifest | null;
 }) {
   const { t, locale } = useI18n();
+  const { search } = useLocation();
   const copy = t.storage;
   const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   const echoApps = useDesktopApps(t).filter(
@@ -255,7 +257,10 @@ export function AppsView({
             ))}
           </div>
           <Link
-            to="/workspace/agents?surface=chat&tab=applications"
+            to={preserveWorkbenchPresentation(
+              "/workspace/agents?surface=chat&tab=applications",
+              search,
+            )}
             className="mt-3 inline-block text-xs text-muted-foreground underline hover:text-foreground"
           >
             {wsCopy.manageAppsLink}

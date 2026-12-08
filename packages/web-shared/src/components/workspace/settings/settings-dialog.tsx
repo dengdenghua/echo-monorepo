@@ -15,6 +15,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -708,7 +709,12 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   copy={settingsUxCopy.observability}
                   onOpenDashboard={() => {
                     dialogProps.onOpenChange?.(false);
-                    void navigate("/workspace/observability");
+                    void navigate(
+                      preserveWorkbenchPresentation(
+                        "/workspace/observability",
+                        location.search,
+                      ),
+                    );
                   }}
                 />
               )}

@@ -1,12 +1,43 @@
 import { currentActorId } from "@/core/auth/api";
 export const TV_WALLPAPERS = [
-  { id: "shared", label: "跟随办公模式壁纸", image: null },
-  { id: "beach", label: "晴海沙岸", image: "/tv/wallpapers/beach.png" },
-  { id: "ocean", label: "海洋流光", image: "/tv/wallpapers/ocean.png" },
-  { id: "coast", label: "海岸日落", image: "/tv/wallpapers/coast.png" },
-  { id: "alpine", label: "雪山晨光", image: "/tv/wallpapers/alpine.png" },
-  { id: "orbit", label: "地球夜弧", image: "/tv/wallpapers/orbit.png" },
-  { id: "lake", label: "湖畔晴光", image: "/tv/wallpapers/lake-natural.png" },
+  { id: "shared", label: "跟随办公模式壁纸", image: null, thumb: null },
+  {
+    id: "beach",
+    label: "晴海沙岸",
+    image: "/tv/wallpapers/beach.webp",
+    thumb: "/tv/wallpapers/beach-thumb.webp",
+  },
+  {
+    id: "ocean",
+    label: "海洋流光",
+    image: "/tv/wallpapers/ocean.webp",
+    thumb: "/tv/wallpapers/ocean-thumb.webp",
+  },
+  {
+    id: "coast",
+    label: "海岸日落",
+    image: "/tv/wallpapers/coast.webp",
+    thumb: "/tv/wallpapers/coast-thumb.webp",
+  },
+  {
+    id: "alpine",
+    label: "雪山晨光",
+    image: "/tv/wallpapers/alpine.webp",
+    thumb: "/tv/wallpapers/alpine-thumb.webp",
+  },
+  {
+    id: "orbit",
+    label: "地球夜弧",
+    image: "/tv/wallpapers/orbit.webp",
+    thumb: "/tv/wallpapers/orbit-thumb.webp",
+  },
+  {
+    id: "lake",
+    label: "湖畔晴光",
+    image: "/tv/wallpapers/lake-natural.webp",
+    thumb: "/tv/wallpapers/lake-natural-thumb.webp",
+  },
+  { id: "custom", label: "自定义图片", image: null, thumb: null },
 ] as const;
 export type TVWallpaper = (typeof TV_WALLPAPERS)[number]["id"];
 export type TVProfileId = "owner" | "elder" | "kids";
@@ -144,6 +175,8 @@ export type TVPreferences = {
   largeText: boolean;
   reduceMotion: boolean;
   wallpaper?: TVWallpaper;
+  customWallpaperUrl?: string;
+  customWallpaperLabel?: string;
   profile?: TVProfileId;
   ambience?: TVAmbienceMode;
   voiceWakeEnabled?: boolean;
@@ -175,6 +208,16 @@ export function readTVPreferences(): TVPreferences {
       wallpaper: TV_WALLPAPERS.some((w) => w.id === v.wallpaper)
         ? v.wallpaper
         : DEFAULT_TV_WALLPAPER,
+      customWallpaperUrl:
+        typeof v.customWallpaperUrl === "string" &&
+        v.customWallpaperUrl.trim().length > 0
+          ? v.customWallpaperUrl.trim()
+          : undefined,
+      customWallpaperLabel:
+        typeof v.customWallpaperLabel === "string" &&
+        v.customWallpaperLabel.trim().length > 0
+          ? v.customWallpaperLabel.trim()
+          : undefined,
       profile: VALID_PROFILES.has(v.profile) ? v.profile : "owner",
       ambience: VALID_AMBIENCE.has(v.ambience) ? v.ambience : "normal",
       voiceWakeEnabled: v.voiceWakeEnabled === true,

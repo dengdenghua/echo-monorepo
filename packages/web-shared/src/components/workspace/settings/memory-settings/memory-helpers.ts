@@ -32,6 +32,39 @@ export const DEFAULT_FACT_FORM_STATE: FactFormState = {
   confidence: "0.8",
 };
 
+export type MemorySemanticTier = "goal" | "relation" | "preference";
+
+export function classifyMemoryFactTier(
+  fact: Pick<MemoryFact, "category" | "content">,
+): MemorySemanticTier {
+  const haystack = `${fact.category} ${fact.content}`.toLowerCase();
+  if (
+    /goal|plan|todo|commit|deadline|target|milestone|task|目标|待办|计划|里程碑|推进|约定|截止/.test(
+      haystack,
+    )
+  ) {
+    return "goal";
+  }
+  if (
+    /person|people|team|colleague|contact|org|company|client|partner|repo|project|人物|同事|客户|联系|团队|项目|组织/.test(
+      haystack,
+    )
+  ) {
+    return "relation";
+  }
+  return "preference";
+}
+
+export function memoryTierLabel(
+  tier: MemorySemanticTier,
+  locale: string,
+): string {
+  const isZh = locale.toLowerCase().startsWith("zh");
+  if (tier === "goal") return isZh ? "目标与承诺" : "Goals & Commitments";
+  if (tier === "relation") return isZh ? "人物与项目" : "People & Projects";
+  return isZh ? "长期偏好" : "Preferences";
+}
+
 export function confidenceToLevelKey(confidence: unknown): {
   key: "veryHigh" | "high" | "normal" | "unknown";
   value?: number;

@@ -1,4 +1,7 @@
-import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
+import {
+  parseCapabilityChecks,
+  type EngineCapabilityChecks,
+} from "@/core/agents/engine-capability-checks";
 import { untypedApi } from "@/core/api/request";
 
 export interface GeminiStatus {
@@ -24,35 +27,6 @@ export interface GeminiModelsResponse {
 
 const GEMINI_API_REASON =
   "Gemini CLI config endpoints are newly added ahead of OpenAPI snapshot regen";
-const CAPABILITY_KEYS = ["chat", "web_search", "tools"] as const;
-
-function isCapabilityState(
-  value: unknown,
-): value is "untested" | "verified" | "failed" {
-  return value === "untested" || value === "verified" || value === "failed";
-}
-
-function parseCapabilityChecks(
-  value: unknown,
-): EngineCapabilityChecks | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const checks: EngineCapabilityChecks = {};
-  for (const key of CAPABILITY_KEYS) {
-    const entry = Reflect.get(value, key);
-    if (typeof entry !== "object" || entry === null) continue;
-    const state = Reflect.get(entry, "state");
-    if (!isCapabilityState(state)) continue;
-    const model = Reflect.get(entry, "model");
-    const checkedAt = Reflect.get(entry, "checked_at");
-    checks[key] = {
-      state,
-      ...(typeof model === "string" || model === null ? { model } : {}),
-      ...(typeof checkedAt === "number" ? { checked_at: checkedAt } : {}),
-    };
-  }
-  return Object.keys(checks).length > 0 ? checks : undefined;
-}
-
 export function parseGeminiStatus(payload: unknown): GeminiStatus {
   if (typeof payload !== "object" || payload === null) {
     return { available: false, reason: "invalid response" };

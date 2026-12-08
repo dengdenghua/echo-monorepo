@@ -23,14 +23,17 @@ export function workspaceAgentReturnRoute(
   rememberedRoute?: string | null,
 ): string {
   const currentRoute = `${pathname}${search}`;
-  if (
+  const isBrowserPath =
     pathname === BROWSER_WORKSPACE_ROUTE ||
-    pathname.startsWith(`${BROWSER_WORKSPACE_ROUTE}/`)
-  ) {
+    pathname.startsWith(`${BROWSER_WORKSPACE_ROUTE}/`) ||
+    pathname === "/workspace/browser" ||
+    pathname.startsWith("/workspace/browser/");
+  if (isBrowserPath) {
     if (
       rememberedRoute === "/workspace" ||
       (rememberedRoute?.startsWith("/workspace/") &&
-        !rememberedRoute.startsWith(BROWSER_WORKSPACE_ROUTE))
+        !rememberedRoute.startsWith(BROWSER_WORKSPACE_ROUTE) &&
+        !rememberedRoute.startsWith("/workspace/browser"))
     ) {
       return rememberedRoute;
     }
@@ -41,7 +44,8 @@ export function workspaceAgentReturnRoute(
   }
   if (
     rememberedRoute === "/workspace" ||
-    rememberedRoute?.startsWith("/workspace/")
+    (rememberedRoute?.startsWith("/workspace/") &&
+      !rememberedRoute.startsWith("/workspace/browser"))
   ) {
     return rememberedRoute;
   }

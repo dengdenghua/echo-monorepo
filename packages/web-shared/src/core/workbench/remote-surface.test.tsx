@@ -55,7 +55,8 @@ vi.mock("@/core/config", () => ({
 }));
 vi.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ locale: "zh-CN" }) }));
 
-vi.mock("@/core/auth/api", () => ({
+vi.mock("@/core/auth/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/auth/api")>()),
   authHeaders: () => ({ Authorization: "Bearer test-token" }),
 }));
 
@@ -140,6 +141,7 @@ describe("RemoteWorkbenchSurface", () => {
   });
 
   afterEach(() => {
+    delete document.documentElement.dataset.echoBrand;
     vi.unstubAllGlobals();
   });
 
@@ -467,6 +469,18 @@ describe("RemoteWorkbenchSurface", () => {
     expect(await screen.findByText(/无法连接本地服务/)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "重新检查" }),
+    ).toBeInTheDocument();
+  });
+
+  it("uses ECHO OS brand name in error copy when running inside Echo OS", async () => {
+    document.documentElement.dataset.echoBrand = "ECHO OS";
+    vi.mocked(fetch)
+      .mockReset()
+      .mockRejectedValueOnce(new TypeError("offline"));
+
+    renderSurface();
+    expect(
+      await screen.findByText(/请确认 ECHO OS 服务正在运行/),
     ).toBeInTheDocument();
   });
 });

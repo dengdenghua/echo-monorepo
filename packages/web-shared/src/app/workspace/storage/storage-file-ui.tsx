@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   ExternalLinkIcon,
   EyeIcon,
@@ -219,6 +220,7 @@ export function QuickFileActions({
   const { t, locale } = useI18n();
   const copy = t.storage;
   const dockCopy = desktopDockCopy(locale);
+  const { search } = useLocation();
   const navigate = useNavigate();
   const openPath = async (path: string) => {
     if (window.echo?.desktop) {
@@ -240,7 +242,12 @@ export function QuickFileActions({
   };
   const quoteInTask = () => {
     if (!item) return;
-    void navigate("/workspace/realtime/echo-assistant?agent=echo");
+    void navigate(
+      preserveWorkbenchPresentation(
+        "/workspace/realtime/echo-assistant?agent=echo",
+        search,
+      ),
+    );
     window.setTimeout(() => {
       window.dispatchEvent(
         new CustomEvent("echo:open-file", {
@@ -358,6 +365,7 @@ function PreviewPanel({
   const { t, locale } = useI18n();
   const copy = t.storage;
   const dockCopy = desktopDockCopy(locale);
+  const { search } = useLocation();
   const navigate = useNavigate();
   const Icon = item.icon;
   const openInDock = () => {

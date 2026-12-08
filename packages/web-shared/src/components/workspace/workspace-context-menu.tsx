@@ -395,7 +395,7 @@ export function WorkspaceContextMenu({
   const format = (value: number) => value.toLocaleString(locale);
   const rowClass = "min-h-8 gap-2.5 rounded-lg px-2 text-xs";
   const sectionLabelClass =
-    "px-1 pb-1.5 text-xs font-medium tracking-wide text-muted-foreground/85";
+    "px-1 pb-1.5 text-xs font-medium text-muted-foreground/85";
   const sectionDividerClass = "mt-2.5 border-t border-border/50 pt-2.5";
   const showEnvironmentRows = hasDistinctSessionEnvironment(environment);
   const hasEnvironmentSection = Boolean(showEnvironmentRows || workDir);
@@ -609,7 +609,7 @@ export function WorkspaceContextMenu({
         <div className={sectionDividerClass}>
           {outputs.length === 0 ? (
             <div className="flex items-center justify-between gap-3 px-1.5 py-0.5 text-xs">
-              <span className="text-xs font-medium tracking-wide text-muted-foreground/85">
+              <span className="text-xs font-medium text-muted-foreground/85">
                 {copy.outputs}
               </span>
               <span className="text-muted-foreground">

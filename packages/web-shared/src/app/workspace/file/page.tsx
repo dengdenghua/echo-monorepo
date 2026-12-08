@@ -14,8 +14,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -204,6 +205,7 @@ export default function WorkspaceFilePage() {
   const copy = dockCopy.fileViewer;
   const streamdownPlugins = useStreamdownPlugins();
   const [searchParams] = useSearchParams();
+  const { search } = useLocation();
   const navigate = useNavigate();
 
   const filePath = searchParams.get("path")?.trim() ?? "";
@@ -401,7 +403,12 @@ export default function WorkspaceFilePage() {
 
   const quoteInChat = () => {
     if (!filePath) return;
-    void navigate("/workspace/realtime/echo-assistant?agent=echo");
+    void navigate(
+      preserveWorkbenchPresentation(
+        "/workspace/realtime/echo-assistant?agent=echo",
+        search,
+      ),
+    );
     window.setTimeout(() => {
       window.dispatchEvent(
         new CustomEvent("echo:open-file", {
@@ -684,7 +691,14 @@ export default function WorkspaceFilePage() {
             copy={copy}
             browseKnowledgeLabel={dockCopy.browseKnowledge}
             onClose={handleClose}
-            onBrowseKnowledge={() => void navigate("/workspace/storage?library=docs")}
+            onBrowseKnowledge={() =>
+              void navigate(
+                preserveWorkbenchPresentation(
+                  "/workspace/storage?library=docs",
+                  search,
+                ),
+              )
+            }
             onRetry={handleRefresh}
             onQuoteInChat={quoteInChat}
             onOpenInSystem={() => void openInSystem()}

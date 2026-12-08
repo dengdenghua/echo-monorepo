@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   FolderPlusIcon,
   HardDriveIcon,
@@ -50,6 +51,7 @@ export function SourcesView({
   onRemoveSource: (id: string) => Promise<void>;
 }) {
   const { locale } = useI18n();
+  const { search } = useLocation();
   const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   const isPrivacy = policy.mode === "privacy";
 
@@ -149,7 +151,7 @@ export function SourcesView({
             </p>
             <div className="mt-5">
               <Button asChild size="sm" variant="outline">
-                <Link to="/workspace/knowledge">
+                <Link to={preserveWorkbenchPresentation("/workspace/knowledge", search)}>
                   <NetworkIcon className="size-3.5" />
                   {wsCopy.openKnowledgeGraph}
                 </Link>

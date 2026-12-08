@@ -1,10 +1,13 @@
 import { LoaderCircleIcon, ShieldAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { provisionProjectRoles, type RoleProvision } from "@/core/agents/project-recruitment";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import type { PendingApproval } from "@/core/realtime/items";
+import { addPermissionRule } from "@/core/settings/permissions-api";
 import { useI18n } from "@/core/i18n/hooks";
 import { approvalCardCopy } from "@/core/i18n/locales/approval-card";
 import { workspaceDialogsCopy } from "@/core/i18n/locales/workspace-dialogs";
@@ -36,6 +39,57 @@ const EDIT_APPROVAL_TOOLS = new Set([
   "str_replace",
 ]);
 
+export type ApprovalRiskTier = "read" | "local_write" | "high_risk";
+
+export function classifyApprovalRisk(
+  tool: string | undefined,
+  method: PendingApproval["method"],
+  argsPreview?: string,
+  unconfined?: boolean,
+): ApprovalRiskTier {
+  if (unconfined) return "high_risk";
+  const normalized = canonicalToolName(tool ?? "");
+  if (
+    WEB_READ_TOOL_NAMES.has(normalized) ||
+    WEB_SEARCH_TOOL_NAMES.has(normalized) ||
+    normalized === "list_org_agents" ||
+    normalized === "list_delegation_routing_rules"
+  ) {
+    return "read";
+  }
+  if (normalized === "set_delegation_routing_rule") {
+    return "local_write";
+  }
+  if (
+    normalized === "update_org_agent" ||
+    normalized === "create_or_clone_org_agent" ||
+    normalized === "toggle_org_agent"
+  ) {
+    return "high_risk";
+  }
+  if (
+    normalized === "read_file" ||
+    normalized === "list_dir" ||
+    normalized === "glob" ||
+    normalized === "grep"
+  ) {
+    return "read";
+  }
+  if (WRITE_APPROVAL_TOOLS.has(normalized) || EDIT_APPROVAL_TOOLS.has(normalized)) {
+    return "local_write";
+  }
+  if (
+    SHELL_APPROVAL_TOOLS.has(normalized) ||
+    method.includes("commandExecution") ||
+    /(send|mail|pay|delete|remove|drop|rm\b|browser|click|submit)/i.test(
+      `${normalized} ${argsPreview ?? ""}`,
+    )
+  ) {
+    return "high_risk";
+  }
+  return "local_write";
+}
+
 export function approvalToolLabel(
   tool: string | undefined,
   method: PendingApproval["method"],
@@ -49,6 +103,15 @@ export function approvalToolLabel(
   if (EDIT_APPROVAL_TOOLS.has(normalized)) return labels.str_replace;
   if (WEB_READ_TOOL_NAMES.has(normalized)) return labels.web_read;
   if (WEB_SEARCH_TOOL_NAMES.has(normalized)) return labels.web_search;
+  const orgMgmtLabels: Record<string, string> = {
+    list_org_agents: "查看组织角色",
+    list_delegation_routing_rules: "查看派工路由",
+    set_delegation_routing_rule: "配置派工路由",
+    update_org_agent: "管理角色配置",
+    create_or_clone_org_agent: "创建或克隆角色",
+    toggle_org_agent: "启停角色",
+  };
+  if (normalized in orgMgmtLabels) return orgMgmtLabels[normalized]!;
   const knownTool = (labels as Record<string, string>)[normalized];
   if (knownTool) return knownTool;
   // The runtime sends every Echo tool approval over the command-execution
@@ -138,6 +201,7 @@ export function RealtimeApprovalPrompt({
   className?: string;
 }) {
   const { t, locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith("zh");
   const dialogCopy = workspaceDialogsCopy(locale).approvalDialog;
   const cardCopy = approvalCardCopy(locale);
   const [busy, setBusy] = useState<string | number | null>(null);
@@ -156,6 +220,33 @@ export function RealtimeApprovalPrompt({
       resolveApproval(approval.requestId, true, prepared);
     } catch (e) {
       setError({ id: approval.requestId, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  };
+  const alwaysAllowTool = async (approval: PendingApproval, toolName: string) => {
+    if (inFlight.current) return;
+    const normalized = canonicalToolName(toolName);
+    if (!normalized) return;
+    inFlight.current = true;
+    setBusy(approval.requestId);
+    setError(null);
+    try {
+      await addPermissionRule({
+        effect: "allow",
+        tool: normalized,
+        args_contains: "",
+        reason: isZh ? "通过审批卡「始终允许此类」授权" : "Always allowed from approval prompt",
+      });
+      toast.success(
+        isZh ? `已记住：始终允许「${normalized}」` : `Always allow enabled for ${normalized}`,
+      );
+      resolveApproval(approval.requestId, true);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setError({ id: approval.requestId, message });
+      toast.error(message);
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -227,6 +318,25 @@ export function RealtimeApprovalPrompt({
             </Dialog>
           );
         }
+        const riskTier = classifyApprovalRisk(
+          params.tool,
+          approval.method,
+          params.argsPreview,
+          params.unconfined,
+        );
+        const riskLabel =
+          riskTier === "high_risk"
+            ? isZh
+              ? "高风险"
+              : "High risk"
+            : riskTier === "read"
+              ? isZh
+                ? "只读"
+                : "Read-only"
+              : isZh
+                ? "本地变更"
+                : "Local change";
+        const canAlwaysAllow = Boolean(canonicalToolName(params.tool ?? ""));
         return (
           <section
             key={String(approval.requestId)}
@@ -239,12 +349,24 @@ export function RealtimeApprovalPrompt({
                 className="size-4 shrink-0 text-warning"
               />
               <div className="min-w-0">
-                <p
-                  id={labelId}
-                  className="truncate text-[13px] font-medium leading-5 text-foreground"
-                >
-                  {label}
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p
+                    id={labelId}
+                    className="truncate text-[13px] font-medium leading-5 text-foreground"
+                  >
+                    {label}
+                  </p>
+                  <Badge
+                    variant={riskTier === "high_risk" ? "destructive" : "outline"}
+                    className={cn(
+                      "h-4 shrink-0 px-1.5 text-[10px] font-medium",
+                      riskTier === "high_risk" &&
+                        "border-warning/40 bg-warning/15 text-warning hover:bg-warning/15",
+                    )}
+                  >
+                    {riskLabel}
+                  </Badge>
+                </div>
                 {summary.text ? (
                   <code
                     className={cn("block text-mini leading-4 text-muted-foreground",
@@ -273,6 +395,19 @@ export function RealtimeApprovalPrompt({
               >
                 {t.toolApproval.reject}
               </Button>
+              {canAlwaysAllow ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void alwaysAllowTool(approval, params.tool!)}
+                  disabled={busy !== null}
+                  aria-busy={busy === approval.requestId}
+                  className="text-xs"
+                >
+                  {isZh ? "始终允许此类" : "Always allow"}
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 size="sm"

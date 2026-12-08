@@ -5,33 +5,27 @@ import {
   listCapabilities,
   type CapabilityInfo,
 } from "@/core/agents/agent-world-api";
-import { parseCodeBuddyStatus } from "@/core/agents/codebuddy-status";
+import { fetchCodeBuddyStatus } from "@/core/agents/codebuddy-status";
 import { fetchAntigravityStatus } from "@/core/agents/antigravity-status";
 import { fetchDshStatus } from "@/core/agents/dsh-status";
-import { apiGet } from "@/core/api/request";
+import {
+  summarizeEngineAccount,
+  type EngineAccountSummary,
+} from "@/core/agents/engine-capability-checks";
 import { coderQueryKeys, getCoderAccount } from "@/core/coder/api";
 import { useOptionalAuth } from "@/providers/AuthProvider";
 
-export type CodeBuddySummaryStatus =
-  | "loading"
-  | "verified"
-  | "ready"
-  | "not_installed";
-
-export type AntigravitySummaryStatus =
-  | "loading"
-  | "verified"
-  | "ready"
-  | "not_installed";
-
-export type DshSummaryStatus =
-  | "loading"
-  | "verified"
-  | "ready"
-  | "not_installed";
-
+export type CodeBuddySummaryStatus = EngineAccountSummary;
+export type AntigravitySummaryStatus = EngineAccountSummary;
+export type DshSummaryStatus = EngineAccountSummary;
 export type OpenCodeSummaryStatus = "loading" | "connected" | "disconnected";
 export type CodexSummaryStatus = "loading" | "signed_in" | "not_signed_in";
+
+/** Every state an account row badge can show. */
+export type AccountBadgeState =
+  | EngineAccountSummary
+  | OpenCodeSummaryStatus
+  | CodexSummaryStatus;
 
 export interface AccountSourceStatuses {
   codebuddy: CodeBuddySummaryStatus;
@@ -55,10 +49,7 @@ export function useAccountSourceStatuses(
 
   const codebuddyQuery = useQuery({
     queryKey: ["codebuddy-settings-status", principal],
-    queryFn: async ({ signal }) =>
-      parseCodeBuddyStatus(
-        await apiGet("/api/config/codebuddy/status", { signal }),
-      ),
+    queryFn: ({ signal }) => fetchCodeBuddyStatus({ signal }),
     enabled,
     retry: false,
     staleTime: 10_000,
@@ -113,49 +104,30 @@ export function useAccountSourceStatuses(
     staleTime: 30_000,
   });
 
-  let codebuddy: CodeBuddySummaryStatus = "not_installed";
-  if (!enabled || codebuddyQuery.isPending) {
-    codebuddy = "loading";
-  } else if (codebuddyQuery.data?.available) {
-    codebuddy =
-      codebuddyQuery.data.capability_checks?.chat?.state === "verified"
-        ? "verified"
-        : "ready";
-  }
-
-  let antigravity: AntigravitySummaryStatus = "not_installed";
-  if (!enabled || antigravityQuery.isPending) {
-    antigravity = "loading";
-  } else if (antigravityQuery.data?.available) {
-    antigravity =
-      antigravityQuery.data.capability_checks?.chat?.state === "verified"
-        ? "verified"
-        : "ready";
-  }
-
-  let dsh: DshSummaryStatus = "not_installed";
-  if (!enabled || dshQuery.isPending) {
-    dsh = "loading";
-  } else if (dshQuery.data?.available) {
-    dsh =
-      dshQuery.data.capability_checks?.chat?.state === "verified"
-        ? "verified"
-        : "ready";
-  }
+  const pending = (query: { isPending: boolean }) => !enabled || query.isPending;
 
   let opencode: OpenCodeSummaryStatus = "disconnected";
-  if (!enabled || openCodeQuery.isPending) {
+  if (pending(openCodeQuery)) {
     opencode = "loading";
   } else if (openCodeQuery.data?.capabilities?.some((cap) => cap.connected)) {
     opencode = "connected";
   }
 
   let codex: CodexSummaryStatus = "not_signed_in";
-  if (!enabled || codexQuery.isPending) {
+  if (pending(codexQuery)) {
     codex = "loading";
   } else if (codexQuery.data?.account) {
     codex = "signed_in";
   }
 
-  return { codebuddy, antigravity, dsh, opencode, codex };
+  return {
+    codebuddy: summarizeEngineAccount(codebuddyQuery.data, pending(codebuddyQuery)),
+    antigravity: summarizeEngineAccount(
+      antigravityQuery.data,
+      pending(antigravityQuery),
+    ),
+    dsh: summarizeEngineAccount(dshQuery.data, pending(dshQuery)),
+    opencode,
+    codex,
+  };
 }

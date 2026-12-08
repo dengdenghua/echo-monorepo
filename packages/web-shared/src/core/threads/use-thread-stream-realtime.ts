@@ -1,6 +1,3 @@
-import { QueryClientContext } from "@tanstack/react-query";
-import { coderQueryKeys, type CoderModelProfile } from "@/core/coder/api";
-import { useOptionalAuth } from "@/providers/AuthProvider";
 /**
  * Realtime-backed implementation of `useThreadStream`.
  *
@@ -9,84 +6,58 @@ import { useOptionalAuth } from "@/providers/AuthProvider";
  * live tool events derived from realtime items.
  */
 
-import { executionEnginePreference } from "@/core/realtime/execution-policy";
-import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTeamThreadUpdateRefresh } from "./use-team-thread-refresh";
-import {
-  buildOutboundMetadataContext,
-  stringValue,
-} from "./outbound-context";
+import { useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 
-import {
-  conversationIsLoading,
-  conversationLastError,
-  conversationStreamingMessage,
-  conversationToAgentThreadState,
-} from "@/core/threads/realtime-adapter";
-import { swallow } from "@/core/utils/log";
-import { STEER_RECEIPT_EVENT } from "./task-interaction";
-import { queuesGroupInput } from "./group-turn-policy";
-import { toast } from "sonner";
-import { useI18n } from "@/core/i18n/hooks";
-import {
-  useRealtimeThread,
-  type StreamVitals,
-  type ThreadConnectionPhase,
-} from "@/core/realtime";
-import { itemStreamText } from "@/core/realtime/reducer";
-import type {
-  AgentPhaseSnapshot,
-  ApprovalItem,
-  ArtifactItem,
-  CommandExecutionItem,
-  Conversation,
-  FileChangeItem,
-  Item,
-  McpToolCallItem,
-  SubagentItem,
-  PendingApproval,
-  TodoListItem,
-  Turn,
-  VerificationItem,
-  VisibilityItem,
-  WorkbenchSnapshotV2,
-  WorkspaceFocus,
-} from "@/core/realtime/items";
-
-import type { BaseStream } from "@/core/api/use-stream-types";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline";
-import type { AgentThreadState } from "@/core/threads/types";
-import type { ToolEndEvent } from "@/core/threads/hooks";
-import { getStreamErrorMessage } from "@/core/threads/errors";
+import type { BaseStream } from "@/core/api/use-stream-types";
 import {
   permissionRuntimeConfig,
   type ApprovalPolicy,
   type NetworkAccessMode,
   type SandboxPolicy,
 } from "@/core/permissions";
-import type { PromptInputMessage } from "@/core/uploads";
 import {
-  uploadPromptInputFiles,
-  fallbackFileAttachmentsAsync,
-  extractImageFiles,
-} from "./attachment-upload";
+  useRealtimeThread,
+  type StreamVitals,
+  type ThreadConnectionPhase,
+} from "@/core/realtime";
+import type {
+  Conversation,
+  Item,
+  PendingApproval,
+  Turn,
+} from "@/core/realtime/items";
+import type { ToolEndEvent } from "@/core/threads/hooks";
+import {
+  conversationIsLoading,
+  conversationLastError,
+  conversationStreamingMessage,
+  conversationToAgentThreadState,
+} from "@/core/threads/realtime-adapter";
+import type { AgentThreadState } from "@/core/threads/types";
+import { swallow } from "@/core/utils/log";
+import { useOptionalAuth } from "@/providers/AuthProvider";
+
+import { queuesGroupInput } from "./group-turn-policy";
+import {
+  liveToolEventsFromConversation,
+  liveToolEventsFromLastTurn,
+} from "./realtime-live-event-cache";
+import { commandExecutionToolName } from "./realtime-tool-compat";
+import { useTeamThreadUpdateRefresh } from "./use-team-thread-refresh";
+import {
+  isSameThreadEpoch,
+  type SendMessageFn,
+  type ThreadEpoch,
+  useThreadStreamDelivery,
+} from "./use-thread-stream-delivery";
+
 export { uploadPromptInputFiles } from "./attachment-upload";
-import {
-  commandExecutionInput,
-  commandExecutionToolName,
-} from "./realtime-tool-compat";
-import { liveEventIsReportLike } from "./report-deliverable";
-import { parseCodexComposerModeMarker } from "./codex-composer-mode";
-import {
-  RETRY_PENDING_MESSAGE_EVENT,
-  acknowledgedClientMessageIds,
-  dispatchNewConfirmedMessages,
-  newClientMessageId,
-  mergeOptimisticHumanMessages,
-  optimisticMessageReducer,
-  type OptimisticMessageAction,
-  type PendingOutboundMessage,
-} from "./optimistic-messages";
+export {
+  liveToolEventsFromConversation,
+  liveToolEventsFromLastTurn,
+} from "./realtime-live-event-cache";
 
 /** File payload accepted by `sendMessage`. */
 export interface FileInMessage {
@@ -105,31 +76,6 @@ type ExposedRealtimeThread = Omit<BaseStream<AgentThreadState>, "stop"> & {
   /** The engine's own usage report (thread/tokenUsage/updated), if any. */
   tokenUsage?: Record<string, unknown> | null;
 };
-
-type SendMessageFn = (
-  threadId: string,
-  message: PromptInputMessage,
-  ...args: unknown[]
-) => void;
-
-interface ThreadEpoch {
-  threadId: string;
-  generation: number;
-}
-
-interface ScopedValue<T> extends ThreadEpoch {
-  value: T;
-}
-
-interface ScopedOptimisticMessages extends ThreadEpoch {
-  messages: PendingOutboundMessage[];
-}
-
-function isSameThreadEpoch(left: ThreadEpoch, right: ThreadEpoch): boolean {
-  return (
-    left.threadId === right.threadId && left.generation === right.generation
-  );
-}
 
 export type UseThreadStreamRealtimeResult = readonly [
   ExposedRealtimeThread & { vitals: StreamVitals },
@@ -180,949 +126,6 @@ function activeConversationThreadId(
   return fallbackThreadId;
 }
 
-function toMillis(value: string | null | undefined): number {
-  return toOptionalMillis(value) ?? Date.now();
-}
-
-function toOptionalMillis(
-  value: string | null | undefined,
-): number | undefined {
-  if (!value) return undefined;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function liveStatus(status: Item["status"]): LiveToolEvent["status"] {
-  if (status === "inProgress") return "running";
-  if (status === "completed") return "done";
-  if (status === "interrupted") return "interrupted";
-  return "error";
-}
-
-function finishFields(
-  status: LiveToolEvent["status"],
-  startedAt: number,
-  turn: Turn,
-  durationMs?: number | null,
-): Pick<LiveToolEvent, "finishedAt" | "durationMs"> {
-  if (status === "running" || status === "waiting_approval") return {};
-  const finishedAt =
-    durationMs != null && durationMs >= 0
-      ? startedAt + durationMs
-      : (toOptionalMillis(turn.completedAt) ?? startedAt);
-  return {
-    finishedAt,
-    durationMs:
-      durationMs != null && durationMs >= 0
-        ? durationMs
-        : Math.max(0, finishedAt - startedAt),
-  };
-}
-
-function commandItemToLiveEvent(
-  item: CommandExecutionItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: commandExecutionToolName(item),
-    status,
-    startedAt,
-    iteration,
-    input: commandExecutionInput(item),
-    output: itemStreamText(item) || undefined,
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function requestedAgentIdFromPrompt(value: unknown): string | undefined {
-  const prompt = stringValue(value);
-  if (!prompt) return undefined;
-  return stringValue(prompt.match(/^#\s*Role:\s*([^\s]+)\s*$/im)?.[1]);
-}
-
-/** Stable public lane id for one child.
- *
- * The backend can resolve many custom ids to one builtin role (for example
- * reader_readme + reader_pyproject -> explorer). Prefer the requested id;
- * older histories did not persist it, so recover it from the wrapped prompt
- * or fall back to the unique codename when agent_id is merely the shared role.
- */
-function canonicalSubagentId(
-  args: Record<string, unknown>,
-  options: {
-    role?: string;
-    codename?: string;
-    prompt?: unknown;
-  } = {},
-): string | undefined {
-  const requested =
-    stringValue(args.requested_agent_id) ??
-    stringValue(args.requestedAgentId) ??
-    requestedAgentIdFromPrompt(options.prompt);
-  // Legacy runs copied the resolved builtin role into requested_agent_id.
-  // That is not a distinct lane identity: child tool/progress rows from the
-  // same run use the unique codename. Prefer the codename in that case so a
-  // finish marker settles the existing tile instead of creating a duplicate.
-  if (requested && requested !== options.role) return requested;
-
-  const raw = stringValue(args.agent_id) ?? stringValue(args.agentId);
-  if (raw && raw !== options.role) return raw;
-  return options.codename ?? requested ?? raw ?? options.role;
-}
-
-function mcpItemToLiveEvent(
-  item: McpToolCallItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  // Sub-agent lifecycle markers: the bridge writes synthesised
-  // ``mcpToolCall`` items whose ``tool`` field is one of the magic
-  // marker strings (mirrors ``runtime.protocol.items.ItemMarker``).
-  // Translate them into ``lifecycle`` events so the AgentWorkbench
-  // panel can render a tile from the spawn moment instead of waiting
-  // for the first ``sub_tool_*`` event.
-  if (item.tool === "__subagent_spawned__") {
-    const args = item.arguments ?? {};
-    const codename =
-      typeof args.codename === "string" ? args.codename : undefined;
-    const avatar = typeof args.avatar === "string" ? args.avatar : undefined;
-    const role = typeof args.role === "string" ? args.role : undefined;
-    const roleDisplayName =
-      typeof args.role_display_name === "string"
-        ? args.role_display_name
-        : undefined;
-    const roleDescription =
-      typeof args.role_description === "string"
-        ? args.role_description
-        : undefined;
-    const avatarUrl =
-      typeof args.avatar_url === "string" ? args.avatar_url : undefined;
-    const agentId = canonicalSubagentId(args, {
-      role,
-      codename,
-      prompt: args.prompt_preview,
-    });
-    const parentToolUseId =
-      typeof args.parent_tool_use_id === "string"
-        ? args.parent_tool_use_id
-        : typeof args.parentToolUseId === "string"
-          ? args.parentToolUseId
-          : undefined;
-    return {
-      id: item.id,
-      name: "subagent",
-      status: "running",
-      lifecycle: "spawned",
-      startedAt,
-      iteration,
-      agentId,
-      subAgentRole: role,
-      subagentCodename: codename,
-      subagentAvatar: avatar,
-      subagentAvatarUrl: avatarUrl,
-      subagentRoleDisplayName: roleDisplayName,
-      subagentRoleDescription: roleDescription,
-      parentToolUseId,
-      input: { ...args },
-    };
-  }
-  if (item.tool === "__subagent_finished__") {
-    const args = item.arguments ?? {};
-    const result = (item.result ?? {}) as Record<string, unknown>;
-    const codename =
-      typeof result.codename === "string" ? result.codename : undefined;
-    const avatar =
-      typeof result.avatar === "string" ? result.avatar : undefined;
-    const role = typeof result.role === "string" ? result.role : undefined;
-    const agentId = canonicalSubagentId(result, { role, codename });
-    const parentToolUseId =
-      typeof result.parent_tool_use_id === "string"
-        ? result.parent_tool_use_id
-        : typeof result.parentToolUseId === "string"
-          ? result.parentToolUseId
-          : typeof args.parent_tool_use_id === "string"
-            ? args.parent_tool_use_id
-            : typeof args.parentToolUseId === "string"
-              ? args.parentToolUseId
-              : undefined;
-    const ok = result.ok !== false;
-    const iterationCount =
-      typeof result.iteration_count === "number"
-        ? result.iteration_count
-        : undefined;
-    const filesTouched = Array.isArray(result.files_touched)
-      ? result.files_touched.filter((p): p is string => typeof p === "string")
-      : undefined;
-    const durationS =
-      typeof result.duration_s === "number" ? result.duration_s : undefined;
-    const durationMs =
-      durationS !== undefined
-        ? Math.max(0, Math.round(durationS * 1000))
-        : undefined;
-    const finishedAt =
-      durationMs !== undefined ? startedAt + durationMs : startedAt;
-    // The backend has always sent a concrete cause here (an SSL disconnect, a
-    // round cap, a routing refusal), but this mapper whitelists fields by name
-    // and `error` was not on the list -- so a failed lane reached the UI as a
-    // red tint and nothing else. Users could only ask "why did it fail".
-    const errorText =
-      typeof result.error === "string" && result.error.trim()
-        ? result.error.trim()
-        : undefined;
-    // The bridge now carries the sub-agent's answer text on ``result.output``
-    // (it previously shipped only metadata). Surface it as ``observation`` so
-    // the workbench's sub-agent view can render a readable final message
-    // instead of falling back to the raw result envelope. Older snapshots
-    // without it simply leave ``observation`` unset.
-    const answerText =
-      typeof result.output === "string" && result.output.trim()
-        ? result.output.trim()
-        : typeof result.summary === "string" && result.summary.trim()
-          ? result.summary.trim()
-          : undefined;
-    return {
-      id: item.id,
-      name: "subagent",
-      status: ok ? "done" : "error",
-      error: errorText,
-      lifecycle: "finished",
-      startedAt,
-      finishedAt,
-      durationMs,
-      iteration,
-      agentId,
-      subAgentRole: role,
-      subagentCodename: codename,
-      subagentAvatar: avatar,
-      subagentAvatarUrl:
-        typeof result.avatar_url === "string" ? result.avatar_url : undefined,
-      parentToolUseId,
-      iterationCount,
-      filesTouched,
-      observation: answerText,
-      input: { ...result },
-      output: result,
-    };
-  }
-  if (item.tool === "__subagent_progress__") {
-    const args = item.arguments ?? {};
-    const preview = item.progress?.preview;
-    return {
-      id: item.id,
-      name: "subagent_progress",
-      status,
-      startedAt,
-      iteration,
-      agentId: canonicalSubagentId(args, {
-        role:
-          typeof args.sub_agent_role === "string"
-            ? args.sub_agent_role
-            : undefined,
-        codename:
-          typeof args.subagent_codename === "string"
-            ? args.subagent_codename
-            : undefined,
-      }),
-      subAgentRole:
-        typeof args.sub_agent_role === "string"
-          ? args.sub_agent_role
-          : undefined,
-      subagentCodename:
-        typeof args.subagent_codename === "string"
-          ? args.subagent_codename
-          : undefined,
-      subagentAvatar:
-        typeof args.subagent_avatar === "string"
-          ? args.subagent_avatar
-          : undefined,
-      parentToolUseId:
-        typeof args.parent_tool_use_id === "string"
-          ? args.parent_tool_use_id
-          : undefined,
-      input: { ...args, progress: item.progress ?? null },
-      output: preview,
-      observation:
-        typeof preview === "string" && preview.trim()
-          ? preview.trim()
-          : undefined,
-      ...finishFields(status, startedAt, turn, item.durationMs),
-    };
-  }
-  const args = item.arguments ?? {};
-  const isSubagentTool = item.server === "subagent";
-  const childRole =
-    typeof args.sub_agent_role === "string"
-      ? args.sub_agent_role
-      : typeof args.role === "string"
-        ? args.role
-        : undefined;
-  const childCodename =
-    typeof args.subagent_codename === "string"
-      ? args.subagent_codename
-      : typeof args.codename === "string"
-        ? args.codename
-        : undefined;
-  const childAgentId = canonicalSubagentId(args, {
-    role: childRole,
-    codename: childCodename,
-  });
-  const childAvatar =
-    typeof args.subagent_avatar === "string"
-      ? args.subagent_avatar
-      : typeof args.avatar === "string"
-        ? args.avatar
-        : undefined;
-  const childParentId =
-    typeof args.parent_tool_use_id === "string"
-      ? args.parent_tool_use_id
-      : typeof args.parentToolUseId === "string"
-        ? args.parentToolUseId
-        : undefined;
-  const toolName =
-    item.server === "team" && item.tool === "team_swarm"
-      ? "team_swarm"
-      : item.tool
-        ? `mcp:${item.tool}`
-        : "mcp";
-  return {
-    id: item.id,
-    name: isSubagentTool && item.tool ? item.tool : toolName,
-    status,
-    startedAt,
-    iteration,
-    agentId: childAgentId,
-    subAgentRole: childRole,
-    subagentCodename: childCodename,
-    subagentAvatar: childAvatar,
-    parentToolUseId: childParentId,
-    input: {
-      server: item.server,
-      tool: item.tool,
-      arguments: args,
-      progress: item.progress ?? null,
-    },
-    output: item.error
-      ? item.progress
-        ? { error: item.error, progress: item.progress }
-        : { error: item.error }
-      : item.progress
-        ? { result: item.result, progress: item.progress }
-        : item.result,
-    ...finishFields(status, startedAt, turn, item.durationMs),
-  };
-}
-
-function fileChangeItemToLiveEvent(
-  item: FileChangeItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: "file_change",
-    status,
-    startedAt,
-    iteration,
-    input: {
-      changes: item.changes,
-      grantRoot: item.grantRoot,
-    },
-    output: item.changes,
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function todoItemToLiveEvent(
-  item: TodoListItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: "todo_write",
-    status,
-    startedAt,
-    iteration,
-    input: {
-      items: item.plan.map((entry) => ({
-        content: entry.title,
-        status: entry.status,
-      })),
-      explanation: item.explanation,
-    },
-    output: item.plan,
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function phaseStatusToTodoStatus(status: AgentPhaseSnapshot["status"]): string {
-  if (status === "done") return "completed";
-  if (status === "running" || status === "waiting_approval") {
-    return "in_progress";
-  }
-  if (status === "error") return "error";
-  return "pending";
-}
-
-function phaseSnapshotEventStatus(turn: Turn): LiveToolEvent["status"] {
-  const phases = turn.phases ?? [];
-  if (phases.some((phase) => phase.status === "error")) return "error";
-  if (phases.some((phase) => phase.status === "waiting_approval")) {
-    return "waiting_approval";
-  }
-  if (phases.some((phase) => phase.status === "running")) return "running";
-  if (phases.length > 0 && phases.every((phase) => phase.status === "done")) {
-    return "done";
-  }
-  return turn.status === "inProgress" ? "running" : "done";
-}
-
-function phaseSnapshotsToLiveEvent(
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent | null {
-  const phases = turn.phases ?? [];
-  if (phases.length === 0) return null;
-  const startedAt = toMillis(turn.startedAt);
-  const status = phaseSnapshotEventStatus(turn);
-  return {
-    id: `server-phases:${turn.id}`,
-    name: "todo_write",
-    status,
-    startedAt,
-    iteration,
-    input: {
-      items: phases.map((phase) => ({
-        content: phase.title,
-        activeForm: phase.title,
-        status: phaseStatusToTodoStatus(phase.status),
-        phaseId: phase.id,
-        index: phase.index,
-        total: phase.total,
-        activeItemId: phase.activeItemId,
-        phaseKind: phase.phaseKind ?? null,
-      })),
-      workspaceFocus: turn.workspaceFocus,
-      workbenchSnapshot: turn.workbenchSnapshot ?? null,
-      source: "turn.phases",
-    },
-    output: phases,
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function subagentItemToLiveEvent(
-  item: SubagentItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: "subagent",
-    status,
-    startedAt,
-    iteration,
-    agentId: item.subagentId,
-    subAgentRole: item.role ?? undefined,
-    subagentCodename: item.codename ?? undefined,
-    subagentAvatar: item.avatar ?? undefined,
-    parentToolUseId: item.parentItemId ?? undefined,
-    input: {
-      subagentId: item.subagentId,
-      role: item.role,
-      name: item.name,
-      parentItemId: item.parentItemId,
-    },
-    output: item.error ? { error: item.error } : item.summary,
-    iterationCount: item.iterationCount ?? undefined,
-    filesTouched: item.filesTouched,
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function approvalItemToLiveEvent(
-  item: ApprovalItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status: LiveToolEvent["status"] =
-    item.decision === "pending" ? "waiting_approval" : liveStatus(item.status);
-  return {
-    id: item.targetItemId ?? item.id,
-    name: item.method || "approval",
-    status,
-    startedAt,
-    iteration,
-    input: {
-      requestId: item.requestId,
-      method: item.method,
-      params: item.params,
-      decision: item.decision,
-    },
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function verificationItemToLiveEvent(
-  item: VerificationItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: `verification:${item.kind}`,
-    status,
-    startedAt,
-    iteration,
-    input: {
-      command: item.command,
-      relatedFiles: item.relatedFiles,
-      relatedChangeItemIds: item.relatedChangeItemIds,
-    },
-    output: {
-      exitCode: item.exitCode,
-      summary: item.summary,
-      stdoutTail: item.stdoutTail,
-      stderrTail: item.stderrTail,
-    },
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function visibilityItemToLiveEvent(
-  item: VisibilityItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: "visibility",
-    status,
-    startedAt,
-    iteration,
-    input: {
-      summary: item.summary,
-      steps: item.steps,
-    },
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function artifactItemToLiveEvent(
-  item: ArtifactItem,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent {
-  const startedAt = toMillis(item.createdAt);
-  const status = liveStatus(item.status);
-  return {
-    id: item.id,
-    name: "artifact",
-    status,
-    startedAt,
-    iteration,
-    input: {
-      artifactId: item.artifactId,
-      kind: item.kind,
-      path: item.path,
-      title: item.title,
-      workspaceFocus: {
-        itemId: item.id,
-        view: item.kind === "image" ? "image" : "artifact",
-        title: item.title ?? item.path,
-        subtitle: item.path,
-        previewUrl: item.previewUrl,
-      },
-    },
-    output: {
-      previewUrl: item.previewUrl,
-      renderStatus: item.renderStatus,
-      validationStatus: item.validationStatus,
-    },
-    ...finishFields(status, startedAt, turn),
-  };
-}
-
-function itemToLiveEvent(
-  item: Item,
-  turn: Turn,
-  iteration: number,
-): LiveToolEvent | null {
-  if (item.type === "commandExecution") {
-    return commandItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "mcpToolCall") {
-    return mcpItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "fileChange") {
-    return fileChangeItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "todo-list") {
-    return todoItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "subagent") {
-    return subagentItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "approval") {
-    return approvalItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "verification") {
-    return verificationItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "visibility") {
-    return visibilityItemToLiveEvent(item, turn, iteration);
-  }
-  if (item.type === "artifact") {
-    return artifactItemToLiveEvent(item, turn, iteration);
-  }
-  return null;
-}
-
-// LiveToolEvent identity caches. The realtime reducer rebuilds only the
-// turn/item a delta touched, so an unchanged ``Item`` reference implies
-// unchanged event content except for the inputs that come from outside
-// the item: the owning turn's ``completedAt`` (feeds finishFields) and
-// the positional ``iteration``. Cache per item and validate those two so
-// unchanged items yield reference-equal events across calls (downstream
-// memo/snapshot layers key on identity). Conversation-scope and
-// last-turn-scope caches are separate because the same item receives a
-// different ``iteration`` in each. WeakMaps: entries die with the
-// reducer state that owns the keys.
-interface CachedItemEvent {
-  event: LiveToolEvent;
-  turnCompletedAt: Turn["completedAt"] | undefined;
-  iteration: number;
-  turnIndex: number;
-}
-interface CachedPhaseEvent {
-  event: LiveToolEvent;
-  turnId: string;
-  turnStatus: Turn["status"];
-  startedAt: string;
-  completedAt: Turn["completedAt"] | undefined;
-  workspaceFocus: WorkspaceFocus | null | undefined;
-  workbenchSnapshot: WorkbenchSnapshotV2 | null | undefined;
-  iteration: number;
-  turnIndex: number;
-}
-interface CachedApprovalEvent {
-  event: LiveToolEvent;
-  iteration: number;
-}
-interface LiveEventScopeCache {
-  items: WeakMap<Item, CachedItemEvent>;
-  phases: WeakMap<AgentPhaseSnapshot[], CachedPhaseEvent>;
-  approvals: WeakMap<PendingApproval, CachedApprovalEvent>;
-}
-const newLiveEventScopeCache = (): LiveEventScopeCache => ({
-  items: new WeakMap(),
-  phases: new WeakMap(),
-  approvals: new WeakMap(),
-});
-const conversationEventCache = newLiveEventScopeCache();
-const lastTurnEventCache = newLiveEventScopeCache();
-
-// Scope-level array caches. The reducer only allocates a new ``turns`` array (and
-// a new last-turn object) when a turn was added/replaced/streamed; a stable
-// reference therefore implies the derived event array is unchanged. When the
-// owning scope reference AND the ``pendingApprovals`` reference are both stable,
-// the previously-computed ``LiveToolEvent[]`` array is returned as-is, so its
-// identity is stable across calls and downstream memo/snapshot layers keyed on
-// identity hold during streaming. WeakMaps: entries die with the reducer state.
-interface CachedEventScope {
-  pendingApprovals: PendingApproval[];
-  events: LiveToolEvent[];
-}
-interface CachedTurnEventScope {
-  turnIndex: number;
-  events: LiveToolEvent[];
-}
-const conversationEventScopeCache = new WeakMap<Turn[], CachedEventScope>();
-const conversationTurnEventScopeCache = new WeakMap<
-  Turn,
-  CachedTurnEventScope
->();
-const lastTurnEventScopeCache = new WeakMap<Turn, CachedEventScope>();
-const lastTurnEmptyScopeCache = new WeakMap<Turn[], CachedEventScope>();
-
-// Stamp the report-deliverable flag on every freshly constructed event
-// (cache-miss paths only). The page-level "requires report deliverable"
-// check reads the flag instead of stringifying input/output on every
-// render frame; the WeakMap caches above bound the stringify cost to
-// once per changed item.
-function withReportLikeFlag(event: LiveToolEvent): LiveToolEvent {
-  event.isReportLike = liveEventIsReportLike(event);
-  return event;
-}
-
-function cachedItemToLiveEvent(
-  cache: LiveEventScopeCache,
-  item: Item,
-  turn: Turn,
-  iteration: number,
-  turnIndex: number,
-): LiveToolEvent | null {
-  const hit = cache.items.get(item);
-  if (
-    hit &&
-    hit.turnCompletedAt === turn.completedAt &&
-    hit.iteration === iteration &&
-    hit.turnIndex === turnIndex
-  ) {
-    return hit.event;
-  }
-  const event = itemToLiveEvent(item, turn, iteration);
-  if (event) {
-    event.turnId = turn.id;
-    event.turnIndex = turnIndex;
-    cache.items.set(item, {
-      event: withReportLikeFlag(event),
-      turnCompletedAt: turn.completedAt,
-      iteration,
-      turnIndex,
-    });
-  }
-  return event;
-}
-
-// Keyed by the phases array (stable across item deltas; replaced by the
-// reducer on turn/plan/updated) because the turn object itself gets a
-// new identity on every delta while streaming.
-function cachedPhaseSnapshotsToLiveEvent(
-  cache: LiveEventScopeCache,
-  turn: Turn,
-  iteration: number,
-  turnIndex: number,
-): LiveToolEvent | null {
-  const phases = turn.phases;
-  if (!phases || phases.length === 0) return null;
-  const hit = cache.phases.get(phases);
-  if (
-    hit &&
-    hit.turnId === turn.id &&
-    hit.turnStatus === turn.status &&
-    hit.startedAt === turn.startedAt &&
-    hit.completedAt === turn.completedAt &&
-    hit.workspaceFocus === turn.workspaceFocus &&
-    hit.workbenchSnapshot === turn.workbenchSnapshot &&
-    hit.iteration === iteration &&
-    hit.turnIndex === turnIndex
-  ) {
-    return hit.event;
-  }
-  const event = phaseSnapshotsToLiveEvent(turn, iteration);
-  if (event) {
-    event.turnId = turn.id;
-    event.turnIndex = turnIndex;
-    cache.phases.set(phases, {
-      event: withReportLikeFlag(event),
-      turnId: turn.id,
-      turnStatus: turn.status,
-      startedAt: turn.startedAt,
-      completedAt: turn.completedAt,
-      workspaceFocus: turn.workspaceFocus,
-      workbenchSnapshot: turn.workbenchSnapshot,
-      iteration,
-      turnIndex,
-    });
-  }
-  return event;
-}
-
-function cachedApprovalToLiveEvent(
-  cache: LiveEventScopeCache,
-  approval: PendingApproval,
-  iteration: number,
-): LiveToolEvent {
-  const hit = cache.approvals.get(approval);
-  if (hit && hit.iteration === iteration) return hit.event;
-  const event = withReportLikeFlag(approvalToLiveEvent(approval, iteration));
-  cache.approvals.set(approval, { event, iteration });
-  return event;
-}
-
-/** Normalize aliases within one turn after all items have been mapped.
- *
- * Legacy lifecycle snapshots only persisted the requested custom id on the
- * spawn prompt; finish/tool rows used the generated codename. The spawn mapper
- * recovers the custom id, then this pass rewrites sibling rows to that same id
- * so every consumer (dock, workbench filtering, process trace) sees one lane.
- */
-function normalizeTurnSubagentAliases(
-  events: LiveToolEvent[],
-): LiveToolEvent[] {
-  const aliases = new Map<string, string>();
-  for (const event of events) {
-    if (
-      event.lifecycle === "spawned" &&
-      event.agentId &&
-      event.agentId !== "__main__" &&
-      event.subagentCodename &&
-      event.subagentCodename !== event.agentId
-    ) {
-      aliases.set(event.subagentCodename, event.agentId);
-    }
-  }
-  if (aliases.size === 0) return events;
-  return events.map((event) => {
-    const canonical = event.agentId ? aliases.get(event.agentId) : undefined;
-    return canonical ? { ...event, agentId: canonical } : event;
-  });
-}
-
-function liveToolEventsFromTurn(
-  turn: Turn,
-  turnIndex: number,
-): LiveToolEvent[] {
-  const cached = conversationTurnEventScopeCache.get(turn);
-  if (cached?.turnIndex === turnIndex) return cached.events;
-  const rawEvents = turn.items
-    .map((item, itemIndex) =>
-      cachedItemToLiveEvent(
-        conversationEventCache,
-        item,
-        turn,
-        turnIndex + itemIndex + 1,
-        turnIndex,
-      ),
-    )
-    .filter((event): event is LiveToolEvent => event !== null);
-  const itemEvents = normalizeTurnSubagentAliases(rawEvents);
-  const phaseEvent = cachedPhaseSnapshotsToLiveEvent(
-    conversationEventCache,
-    turn,
-    turnIndex + turn.items.length + 1,
-    turnIndex,
-  );
-  const events = phaseEvent ? [...itemEvents, phaseEvent] : itemEvents;
-  conversationTurnEventScopeCache.set(turn, { turnIndex, events });
-  return events;
-}
-
-export function liveToolEventsFromConversation(
-  conv: Conversation,
-): LiveToolEvent[] {
-  const cached = conversationEventScopeCache.get(conv.turns);
-  if (cached && cached.pendingApprovals === conv.pendingApprovals) {
-    return cached.events;
-  }
-  const itemEvents = conv.turns.flatMap(liveToolEventsFromTurn);
-  const events = [
-    ...itemEvents,
-    ...conv.pendingApprovals.map((approval, index) =>
-      cachedApprovalToLiveEvent(
-        conversationEventCache,
-        approval,
-        conv.turns.length + index + 1,
-      ),
-    ),
-  ];
-  conversationEventScopeCache.set(conv.turns, {
-    pendingApprovals: conv.pendingApprovals,
-    events,
-  });
-  return events;
-}
-
-export function liveToolEventsFromLastTurn(
-  conv: Conversation,
-): LiveToolEvent[] {
-  const last = conv.turns[conv.turns.length - 1];
-  if (!last) {
-    const cached = lastTurnEmptyScopeCache.get(conv.turns);
-    if (cached && cached.pendingApprovals === conv.pendingApprovals) {
-      return cached.events;
-    }
-    const events = conv.pendingApprovals.map((approval, index) =>
-      cachedApprovalToLiveEvent(lastTurnEventCache, approval, index + 1),
-    );
-    lastTurnEmptyScopeCache.set(conv.turns, {
-      pendingApprovals: conv.pendingApprovals,
-      events,
-    });
-    return events;
-  }
-  const cached = lastTurnEventScopeCache.get(last);
-  if (cached && cached.pendingApprovals === conv.pendingApprovals) {
-    return cached.events;
-  }
-  const rawItemEvents = last.items
-    .map((item, index) =>
-      cachedItemToLiveEvent(
-        lastTurnEventCache,
-        item,
-        last,
-        index + 1,
-        conv.turns.length - 1,
-      ),
-    )
-    .filter((event): event is LiveToolEvent => event !== null);
-  const itemEvents = normalizeTurnSubagentAliases(rawItemEvents);
-  const phaseEvent = cachedPhaseSnapshotsToLiveEvent(
-    lastTurnEventCache,
-    last,
-    itemEvents.length + 1,
-    conv.turns.length - 1,
-  );
-  const eventsWithPhase = phaseEvent ? [...itemEvents, phaseEvent] : itemEvents;
-  const events = [
-    ...eventsWithPhase,
-    ...conv.pendingApprovals.map((approval, index) =>
-      cachedApprovalToLiveEvent(
-        lastTurnEventCache,
-        approval,
-        eventsWithPhase.length + index + 1,
-      ),
-    ),
-  ];
-  lastTurnEventScopeCache.set(last, {
-    pendingApprovals: conv.pendingApprovals,
-    events,
-  });
-  return events;
-}
-
-function approvalToLiveEvent(
-  approval: PendingApproval,
-  iteration: number,
-): LiveToolEvent {
-  const params = approval.params;
-  const tool =
-    typeof params.tool === "string" && params.tool
-      ? params.tool
-      : "tool_approval";
-  return {
-    id: String(params.itemId || approval.requestId),
-    name: tool,
-    status: "waiting_approval",
-    startedAt: toMillis(approval.createdAt),
-    iteration,
-    input: {
-      tool,
-      argsPreview: params.argsPreview,
-      detail: params.detail,
-      requestId: approval.requestId,
-    },
-  };
-}
-
 export function useThreadStreamRealtime(
   opts: UseThreadStreamRealtimeOptions,
 ): UseThreadStreamRealtimeResult {
@@ -1138,7 +141,8 @@ export function useThreadStreamRealtime(
   } = opts;
   const modelControlCache = useContext(QueryClientContext);
   const modelControlUser = useOptionalAuth()?.user;
-  const modelControlPrincipal = modelControlUser?.actor_id || modelControlUser?.user_id || "local";
+  const modelControlPrincipal =
+    modelControlUser?.actor_id || modelControlUser?.user_id || "local";
   const queuesGroup = queuesGroupInput(context);
   const realtime = useRealtimeThread({ threadId });
   const {
@@ -1162,12 +166,7 @@ export function useThreadStreamRealtime(
   const connectionPhase: ThreadConnectionPhase =
     realtimeConnectionPhase ??
     (readyForMutations ? "ready" : connected ? "resuming" : "reconnecting");
-  // React preserves hook state when the route swaps from one thread id to
-  // another. Give every mounted thread incarnation its own synchronous epoch
-  // so the very first render for B cannot expose A's optimistic rows, upload
-  // spinner, or local send error while effects are still being cleaned up.
-  // The generation also distinguishes A -> B -> A: late work from the first A
-  // must not become current merely because the string id matches again.
+
   const threadEpochRef = useRef<ThreadEpoch>({
     threadId,
     generation: 0,
@@ -1183,137 +182,12 @@ export function useThreadStreamRealtime(
     (epoch: ThreadEpoch) => isSameThreadEpoch(epoch, threadEpochRef.current),
     [],
   );
-  const [uploadingState, setUploadingState] = useState<ScopedValue<boolean>>(
-    () => ({ ...threadEpoch, value: false }),
-  );
-  const [sendErrorState, setSendErrorState] = useState<
-    ScopedValue<string | null>
-  >(() => ({ ...threadEpoch, value: null }));
-  const [optimisticState, setOptimisticState] =
-    useState<ScopedOptimisticMessages>(() => ({
-      ...threadEpoch,
-      messages: [],
-    }));
-  const isUploading = isSameThreadEpoch(uploadingState, threadEpoch)
-    ? uploadingState.value
-    : false;
-  const sendError = isSameThreadEpoch(sendErrorState, threadEpoch)
-    ? sendErrorState.value
-    : null;
-  const pendingOutboundMessages = useMemo(
-    () =>
-      isSameThreadEpoch(optimisticState, threadEpoch)
-        ? optimisticState.messages
-        : [],
-    [optimisticState, threadEpoch],
-  );
-  const pendingOutboundRef = useRef<ScopedOptimisticMessages>({
-    ...threadEpoch,
-    messages: pendingOutboundMessages,
-  });
-  pendingOutboundRef.current = {
-    ...threadEpoch,
-    messages: pendingOutboundMessages,
-  };
-  const setUploadingForEpoch = useCallback(
-    (epoch: ThreadEpoch, value: boolean) => {
-      if (!isCurrentThreadEpoch(epoch)) return;
-      setUploadingState((current) => {
-        if (!isCurrentThreadEpoch(epoch)) return current;
-        return isSameThreadEpoch(current, epoch) && current.value === value
-          ? current
-          : { ...epoch, value };
-      });
-    },
-    [isCurrentThreadEpoch],
-  );
-  const setSendErrorForEpoch = useCallback(
-    (epoch: ThreadEpoch, value: string | null) => {
-      if (!isCurrentThreadEpoch(epoch)) return;
-      setSendErrorState((current) => {
-        if (!isCurrentThreadEpoch(epoch)) return current;
-        return isSameThreadEpoch(current, epoch) && current.value === value
-          ? current
-          : { ...epoch, value };
-      });
-    },
-    [isCurrentThreadEpoch],
-  );
-  const updateOptimisticMessages = useCallback(
-    (epoch: ThreadEpoch, action: OptimisticMessageAction) => {
-      if (!isCurrentThreadEpoch(epoch)) return;
-      // Keep an eager mirror so two submits in the same render frame cannot
-      // both believe they are the first unacknowledged turn/start.
-      const current = pendingOutboundRef.current;
-      const base = isSameThreadEpoch(current, epoch) ? current.messages : [];
-      const messages = optimisticMessageReducer(base, action);
-      pendingOutboundRef.current = { ...epoch, messages };
-      setOptimisticState((previous) => {
-        if (!isCurrentThreadEpoch(epoch)) return previous;
-        const previousMessages = isSameThreadEpoch(previous, epoch)
-          ? previous.messages
-          : [];
-        const nextMessages = optimisticMessageReducer(previousMessages, action);
-        if (
-          isSameThreadEpoch(previous, epoch) &&
-          nextMessages === previous.messages
-        ) {
-          return previous;
-        }
-        return { ...epoch, messages: nextMessages };
-      });
-    },
-    [isCurrentThreadEpoch],
-  );
-  const { t } = useI18n();
 
-  // A thread change (e.g. starting a new conversation) must purge any stale
-  // send-failure from the previous thread. `useRealtimeThread` resets its own
-  // state (including `realtimeError`) when `threadId` changes, but `sendError`
-  // lives here and would otherwise keep the red failure banner alive in the
-  // fresh workspace until the next send.
-  useEffect(() => {
-    setSendErrorForEpoch(threadEpoch, null);
-    setUploadingForEpoch(threadEpoch, false);
-    updateOptimisticMessages(threadEpoch, { type: "reset" });
-  }, [
-    setSendErrorForEpoch,
-    setUploadingForEpoch,
-    threadEpoch,
-    updateOptimisticMessages,
-  ]);
-
-  // A transport failure belongs to the broken connection, not the recovered
-  // session. Clear its banner only after both layers are authoritative again:
-  // the socket is open and thread/resume has settled successfully. In
-  // particular, keep the error visible for needsResume (including an
-  // unknown/inaccessible historical thread) so reconnecting the socket alone
-  // cannot make a still-unsendable conversation look healthy.
-  useEffect(() => {
-    if (readyForMutations) {
-      setSendErrorForEpoch(threadEpoch, null);
-    }
-  }, [readyForMutations, setSendErrorForEpoch, threadEpoch]);
-
-  const transportReady = readyForMutations;
-  useEffect(() => {
-    // A disconnect can demote an in-flight optimistic row to queued. Becoming
-    // ready does not itself mean the row was sent; the delivery effect below
-    // promotes it only when startTurn is actually invoked.
-    if (!transportReady) {
-      updateOptimisticMessages(threadEpoch, {
-        type: "transport-ready",
-        ready: false,
-      });
-    }
-  }, [threadEpoch, transportReady, updateOptimisticMessages]);
   const permissionRuntime = useMemo(
     () =>
       permissionRuntimeConfig(
         (context as { permission_mode?: unknown } | null | undefined)
           ?.permission_mode,
-        // Explicit user opt-in only; when unset we pass undefined so the
-        // mode's safe default (deny, or allow for full access) applies.
         (context as { network_access?: NetworkAccessMode } | null | undefined)
           ?.network_access,
       ),
@@ -1328,21 +202,38 @@ export function useThreadStreamRealtime(
     () => conversationToAgentThreadState(state),
     [state],
   );
-  const acknowledgedOutboundIds = useMemo(
-    () => acknowledgedClientMessageIds(mapped.messages),
-    [mapped.messages],
-  );
-  const confirmedTrackerRef = useRef({ threadEpoch, ids: new Set<string>() });
-  useEffect(() => {
-    if (dispatchNewConfirmedMessages(confirmedTrackerRef.current, threadEpoch, threadId, acknowledgedOutboundIds)) {
-      updateOptimisticMessages(threadEpoch, { type: "acknowledge", clientMessageIds: acknowledgedOutboundIds });
-    }
-  }, [acknowledgedOutboundIds, threadEpoch, threadId, updateOptimisticMessages]);
-  const visibleMessages = useMemo(
-    () =>
-      mergeOptimisticHumanMessages(mapped.messages, pendingOutboundMessages),
-    [mapped.messages, pendingOutboundMessages],
-  );
+  const isLoading = useMemo(() => conversationIsLoading(state), [state]);
+  const runningTurnId = isLoading
+    ? state.turns[state.turns.length - 1]?.id
+    : undefined;
+
+  const {
+    isUploading,
+    sendError,
+    setSendErrorForEpoch,
+    visibleMessages,
+    isAwaitingTurnStart,
+    sendMessage,
+  } = useThreadStreamDelivery({
+    threadId,
+    threadEpoch,
+    isCurrentThreadEpoch,
+    readyForMutations,
+    isLoading,
+    runningTurnId,
+    queuesGroup,
+    mapped,
+    model,
+    modelControlCache,
+    modelControlPrincipal,
+    context,
+    permissionRuntime,
+    effectiveApprovalPolicy,
+    effectiveSandboxPolicy,
+    startTurn,
+    steer,
+  });
+
   const liveToolEvents = useMemo(
     () => liveToolEventsFromConversation(state),
     [state],
@@ -1374,26 +265,8 @@ export function useThreadStreamRealtime(
     ],
   );
 
-  const isLoading = useMemo(() => conversationIsLoading(state), [state]);
-  // The optimistic human bubble exists before turn/started is received. Treat
-  // an outbound start that is actively being delivered as UI loading so the
-  // assistant activity lane and composer state appear immediately after Send.
-  // Keep lifecycle callbacks bound to the server-authoritative isLoading
-  // below; this flag is presentation-only and never claims a turn started.
-  const isAwaitingTurnStart = pendingOutboundMessages.some(
-    (message) =>
-      message.intent === "start" && message.deliveryState === "sending",
-  );
   const isUiLoading = isLoading || isAwaitingTurnStart;
-  const runningTurnId = isLoading
-    ? state.turns[state.turns.length - 1]?.id
-    : undefined;
   const realtimeError = useMemo(() => conversationLastError(state), [state]);
-  // Send failures are tracked as strings; wrap them so the exposed
-  // BaseStream.error honours its `Error | undefined` type. Consumers
-  // (message-list) key network-error detection off `.message`, which
-  // is unchanged by the wrapping. Memoised so `exposedThread` keeps a
-  // stable identity across unrelated re-renders.
   const error = useMemo(
     () => (sendError ? new Error(sendError) : realtimeError),
     [sendError, realtimeError],
@@ -1444,10 +317,6 @@ export function useThreadStreamRealtime(
     }
     // Edge: idle -> busy -> call onStart with the active thread id.
     if (!previous.isLoading && isLoading) {
-      // A live turn supersedes any stale send-failure banner (the flag
-      // is otherwise only cleared by the next manual send): the turn
-      // either belongs to a delivered-after-all send or to a newer
-      // attempt, so keeping the old error up would be misleading.
       setSendErrorForEpoch(threadEpoch, null);
       try {
         callbacksRef.current.onStart?.(activeThreadId || "");
@@ -1487,10 +356,6 @@ export function useThreadStreamRealtime(
     const previous = toolStatusesRef.current;
     const previousForEpoch =
       previous && isSameThreadEpoch(previous, threadEpoch) ? previous : null;
-    // Arm only after the first resumed snapshot for this epoch has been
-    // observed. That snapshot is hydration, while later absent -> terminal
-    // items can be real quick tools whose started/completed events were folded
-    // into one animation-frame batch.
     if (previousForEpoch?.callbacksArmed) {
       const cb = callbacksRef.current.onToolEnd;
       if (cb) {
@@ -1530,10 +395,7 @@ export function useThreadStreamRealtime(
   }, [isCurrentThreadEpoch, state, threadEpoch]);
 
   // Stable `stop` ref so callers can `useRef(thread.stop)` without tearing on
-  // every render. Preserve the interrupt promise so callers can await and
-  // surface failures. Concurrent calls share one request; this matters because
-  // a slow acknowledgement otherwise leaves enough time for a double click to
-  // send multiple turn/interrupt requests.
+  // every render. Concurrent calls share one interrupt request.
   const stopInFlightRef = useRef<{
     interrupt: typeof interrupt;
     promise: Promise<void>;
@@ -1604,350 +466,6 @@ export function useThreadStreamRealtime(
       readyForMutations,
       lastTurnStatus,
       state.tokenUsage,
-    ],
-  );
-
-  const inFlightDeliveriesRef = useRef<Set<string>>(new Set());
-
-  const deliverOutbound = useCallback(
-    (outbound: PendingOutboundMessage) => {
-      const deliveryEpoch = threadEpoch;
-      if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-      if (inFlightDeliveriesRef.current.has(outbound.clientMessageId)) return;
-      inFlightDeliveriesRef.current.add(outbound.clientMessageId);
-      const rawText = outbound.message.text.trim();
-      const parsedComposerMode = parseCodexComposerModeMarker(rawText);
-      const text = parsedComposerMode.text.trim();
-      const files = outbound.message.files;
-      const hasFileUploads = files.length > 0;
-      updateOptimisticMessages(deliveryEpoch, {
-        type: "set-delivery",
-        clientMessageId: outbound.clientMessageId,
-        deliveryState: "sending",
-      });
-      void (async () => {
-        try {
-          if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-          setSendErrorForEpoch(deliveryEpoch, null);
-          if (outbound.intent === "steer") {
-            if (!runningTurnId || runningTurnId !== outbound.targetTurnId) {
-              throw new Error(t.conversation.steeringTurnUnavailable);
-            }
-            if (files.length > 0) {
-              throw new Error(
-                "Files cannot be added while the current task is running; send a text correction or stop first.",
-              );
-            }
-            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-            await steer({ input: text, itemId: outbound.clientMessageId });
-            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-            window.dispatchEvent(
-              new CustomEvent(STEER_RECEIPT_EVENT, {
-                detail: {
-                  threadId: outbound.threadId,
-                  clientMessageId: outbound.clientMessageId,
-                },
-              }),
-            );
-            return;
-          }
-          if (isLoading && !queuesGroup) {
-            throw new Error(t.conversation.previousMessagePending);
-          }
-          setUploadingForEpoch(deliveryEpoch, hasFileUploads);
-          try {
-            const attachments =
-              outbound.threadId && outbound.threadId !== "new"
-                ? await uploadPromptInputFiles(outbound.threadId, files)
-                : await fallbackFileAttachmentsAsync(files);
-            // Uploads can outlive a route switch. Never let an A upload resume
-            // through useRealtimeThread's now-current B client.
-            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-            // No upload toast here: the composer chip owns that signal now. A
-            // floating "uploaded 1 file" popup fired at send time told the user
-            // about work they had already watched finish, and it appeared
-            // detached from the attachment it described.
-            const rawContext =
-              context && typeof context === "object"
-                ? (context as Record<string, unknown>)
-                : {};
-            const currentModelProfile = modelControlCache?.getQueryData<CoderModelProfile>(
-              coderQueryKeys(modelControlPrincipal).profile,
-            );
-            const budgetModel =
-              rawContext.model_scope === "task"
-                ? model
-                : currentModelProfile?.effective_model || model;
-            const { metadataContext, reasoningEffort, topologyId, projectCwd } =
-              buildOutboundMetadataContext({
-                rawContext,
-                model,
-                budgetModel,
-                modelControlPrincipal,
-                composerMode: parsedComposerMode.mode,
-                permissionRuntime,
-              });
-            setUploadingForEpoch(deliveryEpoch, false);
-            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-            await startTurn({
-              input: text,
-              executionEngine: executionEnginePreference(rawContext.execution_engine_preference),
-              ...(projectCwd ? { cwd: projectCwd } : {}),
-              clientItemId: outbound.clientMessageId,
-              attachments,
-              approvalPolicy: effectiveApprovalPolicy,
-              sandboxPolicy: effectiveSandboxPolicy,
-              ...(permissionRuntime.planningMode ? { planningMode: true } : {}),
-              ...(parsedComposerMode.mode === "plan" ||
-              parsedComposerMode.mode === "spec"
-                ? { planningMode: true }
-                : {}),
-              ...(model ? { model } : {}),
-              ...(reasoningEffort ? { effort: reasoningEffort } : {}),
-              ...(topologyId ? { topologyId } : {}),
-              metadata: {
-                context: metadataContext,
-              },
-            });
-            if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-          } finally {
-            setUploadingForEpoch(deliveryEpoch, false);
-          }
-        } finally {
-          inFlightDeliveriesRef.current.delete(outbound.clientMessageId);
-        }
-      })().catch((err) => {
-        if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-        // Reaching here means the turn was never delivered: startTurn
-        // resolves (not rejects) when a socket drop happens after the
-        // turn/started notification was observed, so mid-turn
-        // disconnects of an already-persisted message don't land in
-        // this catch.
-        // JSON-RPC failures can cross the WebSocket boundary as plain objects,
-        // so `instanceof Error` loses their actionable `message` field.
-        const errorMessage = getStreamErrorMessage(
-          err,
-          t.streaming?.networkLost ?? "Connection unavailable.",
-        );
-        setSendErrorForEpoch(deliveryEpoch, errorMessage);
-        updateOptimisticMessages(deliveryEpoch, {
-          type: "set-delivery",
-          clientMessageId: outbound.clientMessageId,
-          deliveryState: "failed",
-          error: errorMessage,
-        });
-        if (hasFileUploads) {
-          toast.error(errorMessage);
-        }
-        // Keep the failed bubble in the timeline and also hand the original
-        // draft back to the composer so the user can edit before retrying.
-        if (typeof window !== "undefined") {
-          void extractImageFiles(files)
-            .catch(() => [])
-            .then((images) => {
-              if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-              window.dispatchEvent(
-                new CustomEvent("echo:send-failed", {
-                  detail: {
-                    threadId: outbound.threadId,
-                    clientMessageId: outbound.clientMessageId,
-                    text: rawText,
-                    images,
-                  },
-                }),
-              );
-            });
-        }
-      });
-    },
-    [
-      startTurn,
-      steer,
-      isCurrentThreadEpoch,
-      isLoading,
-      runningTurnId,
-      effectiveApprovalPolicy,
-      effectiveSandboxPolicy,
-      model,
-      modelControlPrincipal,
-      modelControlCache,
-      context,
-      queuesGroup,
-      threadEpoch,
-      permissionRuntime,
-      t.conversation.previousMessagePending,
-      t.conversation.steeringTurnUnavailable,
-      t.streaming?.networkLost,
-      setSendErrorForEpoch,
-      setUploadingForEpoch,
-      updateOptimisticMessages,
-    ],
-  );
-
-  useEffect(() => {
-    if (!transportReady) return;
-    if (!isCurrentThreadEpoch(threadEpoch)) return;
-    const pending = pendingOutboundRef.current;
-    if (!isSameThreadEpoch(pending, threadEpoch)) return;
-    const queued = pending.messages.filter(
-      (message) => message.deliveryState === "queued",
-    );
-    // Restored group starts and steering rows preserve their submission order.
-    for (const outbound of queued) {
-      deliverOutbound(outbound);
-    }
-  }, [deliverOutbound, isCurrentThreadEpoch, threadEpoch, transportReady]);
-
-  useEffect(() => {
-    const handleRetry = (
-      event: CustomEvent<{
-        threadId?: string | null;
-        clientMessageId?: string | null;
-      }>,
-    ) => {
-      const detail = event.detail;
-      if (!isCurrentThreadEpoch(threadEpoch)) return;
-      if (detail?.threadId && detail.threadId !== threadId) return;
-      const clientMessageId = detail?.clientMessageId;
-      if (!clientMessageId) return;
-      const currentPending = pendingOutboundRef.current;
-      if (!isSameThreadEpoch(currentPending, threadEpoch)) return;
-      const pending = currentPending.messages.find(
-        (message) =>
-          message.clientMessageId === clientMessageId &&
-          message.deliveryState === "failed",
-      );
-      if (!pending) return;
-      const waitingForFirstTurnReceipt = currentPending.messages.some(
-        (message) =>
-          message.clientMessageId !== clientMessageId &&
-          message.deliveryState !== "failed",
-      );
-      if (waitingForFirstTurnReceipt && !queuesGroup) {
-        setSendErrorForEpoch(
-          threadEpoch,
-          t.conversation.previousMessagePending,
-        );
-        return;
-      }
-      if (pending.intent === "start" && isLoading && !queuesGroup) {
-        setSendErrorForEpoch(
-          threadEpoch,
-          t.conversation.previousMessagePending,
-        );
-        return;
-      }
-      if (
-        pending.intent === "steer" &&
-        (!runningTurnId || runningTurnId !== pending.targetTurnId)
-      ) {
-        setSendErrorForEpoch(
-          threadEpoch,
-          t.conversation.steeringTurnUnavailable,
-        );
-        return;
-      }
-      deliverOutbound(pending);
-    };
-    window.addEventListener(
-      RETRY_PENDING_MESSAGE_EVENT,
-      handleRetry as EventListener,
-    );
-    return () => {
-      window.removeEventListener(
-        RETRY_PENDING_MESSAGE_EVENT,
-        handleRetry as EventListener,
-      );
-    };
-  }, [
-    deliverOutbound,
-    isCurrentThreadEpoch,
-    isLoading,
-    runningTurnId,
-    queuesGroup,
-    setSendErrorForEpoch,
-    t.conversation.previousMessagePending,
-    t.conversation.steeringTurnUnavailable,
-    threadEpoch,
-    threadId,
-  ]);
-
-  const sendMessage = useCallback<SendMessageFn>(
-    (_threadId, message) => {
-      const sendEpoch = threadEpoch;
-      if (!isCurrentThreadEpoch(sendEpoch)) return;
-      const rawText = (message?.text ?? "").trim();
-      const parsedComposerMode = parseCodexComposerModeMarker(rawText);
-      const displayText = parsedComposerMode.text.trim();
-      const files = message.files ?? [];
-      if (!displayText && files.length === 0) return;
-      const effectiveThreadId =
-        _threadId && _threadId !== "new" ? _threadId : threadId;
-      const outbound: PendingOutboundMessage = {
-        clientMessageId: newClientMessageId(message.clientMessageId),
-        threadId: effectiveThreadId,
-        intent: runningTurnId && !queuesGroup ? "steer" : "start",
-        ...(runningTurnId && !queuesGroup ? { targetTurnId: runningTurnId } : {}),
-        message: { text: rawText, files },
-        displayText,
-        createdAt: new Date().toISOString(),
-        afterMessageId: mapped.messages.at(-1)?.id ?? null,
-        deliveryState: transportReady ? "sending" : "queued",
-      };
-      const currentPending = pendingOutboundRef.current;
-      const pendingMessages = isSameThreadEpoch(currentPending, sendEpoch)
-        ? currentPending.messages
-        : [];
-      const waitingForFirstTurnReceipt =
-        !isLoading &&
-        pendingMessages.some((pending) => pending.deliveryState !== "failed");
-      if (waitingForFirstTurnReceipt && !queuesGroup) {
-        const errorMessage = t.conversation.previousMessagePending;
-        const failed = {
-          ...outbound,
-          deliveryState: "failed" as const,
-          error: errorMessage,
-        };
-        updateOptimisticMessages(sendEpoch, {
-          type: "enqueue",
-          message: failed,
-        });
-        setSendErrorForEpoch(sendEpoch, errorMessage);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("echo:send-failed", {
-              detail: {
-                threadId: effectiveThreadId,
-                clientMessageId: outbound.clientMessageId,
-                text: rawText,
-                images: [],
-              },
-            }),
-          );
-        }
-        return;
-      }
-      updateOptimisticMessages(sendEpoch, {
-        type: "enqueue",
-        message: outbound,
-      });
-      if (transportReady) {
-        deliverOutbound(outbound);
-      }
-    },
-    [
-      deliverOutbound,
-      isCurrentThreadEpoch,
-      isLoading,
-      runningTurnId,
-      queuesGroup,
-      setSendErrorForEpoch,
-      t.conversation.previousMessagePending,
-      threadEpoch,
-      threadId,
-      transportReady,
-      updateOptimisticMessages,
-      mapped.messages,
     ],
   );
 

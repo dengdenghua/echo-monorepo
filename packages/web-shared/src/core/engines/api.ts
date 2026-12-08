@@ -99,6 +99,7 @@ export function useEngines(enabled = true) {
       apiGet("/api/engines", { signal }),
     enabled,
     staleTime: 30_000,
+    placeholderData: (previousData) => previousData,
     refetchInterval: (current) => {
       const list = Array.isArray(current.state.data?.engines)
         ? current.state.data.engines
@@ -169,6 +170,7 @@ export function useEngineAction() {
       queryClient.setQueryData<EngineList>(ENGINES_QUERY_KEY, (current) =>
         current
           ? {
+              ...current,
               engines: current.engines.map((engine) =>
                 engine.id === updated.id ? updated : engine,
               ),

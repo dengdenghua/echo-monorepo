@@ -4,17 +4,27 @@ import { ActivityIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { assistantActivityCopy } from "@/core/i18n/locales/assistant-activity";
 import { useI18n } from "@/core/i18n/hooks";
-import { useAssistantActivityScope } from "@/core/assistant/activity";
+import {
+  useAssistantActivity,
+  useAssistantActivityScope,
+} from "@/core/assistant/activity";
+import { cn } from "@/lib/utils";
 
 import { AssistantActivityPanel } from "./assistant-activity-panel";
 
 export function AssistantActivityTrigger() {
   const { locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith("zh");
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { queryKey } = useAssistantActivityScope();
+  const activity = useAssistantActivity(true);
   const copy = assistantActivityCopy(locale);
   const label = copy.title;
+
+  const workingCount = activity.data?.summary.working ?? 0;
+  const attentionCount = activity.data?.summary.attention ?? 0;
+  const liveCount = workingCount + attentionCount;
 
   return (
     <>
@@ -22,15 +32,48 @@ export function AssistantActivityTrigger() {
         ref={trigger}
         variant="ghost"
         size="sm"
-        className="h-[42px] min-w-[42px] gap-1.5 px-2 text-xs text-muted-foreground sm:h-8 sm:min-w-0"
+        className={cn(
+          "h-[42px] min-w-[42px] gap-1.5 px-2 text-xs text-muted-foreground sm:h-8 sm:min-w-0",
+          attentionCount > 0 &&
+            "rounded-full border border-warning/35 bg-warning/10 text-warning hover:bg-warning/15 hover:text-warning",
+          attentionCount === 0 &&
+            workingCount > 0 &&
+            "rounded-full border border-primary/25 bg-primary/8 text-primary hover:bg-primary/15 hover:text-primary",
+        )}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={label}
         onClick={() => setOpen(true)}
       >
+        {attentionCount > 0 ? (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-warning"
+          />
+        ) : workingCount > 0 ? (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
+          />
+        ) : null}
         <ActivityIcon className="size-3.5" aria-hidden="true" />
-        <span className="hidden sm:inline">{copy.shortTitle}</span>
+        <span className="hidden sm:inline">
+          {attentionCount > 0
+            ? isZh
+              ? `待确认 ${attentionCount}`
+              : `Attention ${attentionCount}`
+            : workingCount > 0
+              ? isZh
+                ? `运行中 ${workingCount}`
+                : `Running ${workingCount}`
+              : copy.shortTitle}
+        </span>
+        {liveCount > 0 ? (
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-current/15 px-1 text-[10px] font-semibold sm:hidden">
+            {liveCount}
+          </span>
+        ) : null}
       </Button>
       <AssistantActivityPanel
         key={JSON.stringify(queryKey)}

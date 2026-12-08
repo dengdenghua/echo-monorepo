@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import { swallow } from "@/core/utils/log";
 import { isApiErrorStatus, untypedApi } from "@/core/api/request";
@@ -175,7 +176,12 @@ export default function ObservabilityPage({
               </div>
               <div className="flex shrink-0 gap-2">
                 <Button asChild className="h-9 rounded-full px-4">
-                  <Link to="/workspace/realtime/new">
+                  <Link
+                    to={preserveWorkbenchPresentation(
+                      "/workspace/realtime/new",
+                      searchParams.toString(),
+                    )}
+                  >
                     {t.observabilityPage.shell.startTask}
                   </Link>
                 </Button>
@@ -225,7 +231,12 @@ export default function ObservabilityPage({
                       variant="outline"
                       className="h-9 rounded-full px-4"
                     >
-                      <Link to="/workspace/realtime/new">
+                      <Link
+                        to={preserveWorkbenchPresentation(
+                          "/workspace/realtime/new",
+                          searchParams.toString(),
+                        )}
+                      >
                         {t.observabilityPage.shell.openNewTask}
                       </Link>
                     </Button>

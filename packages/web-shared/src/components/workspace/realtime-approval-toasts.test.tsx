@@ -1,11 +1,19 @@
 import { describe, expect, test, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 
-import { RealtimeApprovalPrompt } from "./realtime-approval-toasts";
+import {
+  classifyApprovalRisk,
+  RealtimeApprovalPrompt,
+} from "./realtime-approval-toasts";
 import { renderWithProviders } from "@/test/harness";
 
 const recruitment = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("@/core/agents/project-recruitment", () => ({ provisionProjectRoles: recruitment.prepare }));
+const permissionMocks = vi.hoisted(() => ({ addRule: vi.fn() }));
+vi.mock("@/core/settings/permissions-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/settings/permissions-api")>();
+  return { ...actual, addPermissionRule: permissionMocks.addRule };
+});
 
 describe("<RealtimeApprovalPrompt />", () => {
   test("HUB recruitment waits for approval and returns the loaded role before joining", async () => {
@@ -195,5 +203,46 @@ describe("<RealtimeApprovalPrompt />", () => {
     );
 
     expect(screen.queryByText("pnpm test")).not.toBeInTheDocument();
+  });
+
+  test("displays risk tier badge and supports Always Allow rule persistence", async () => {
+    permissionMocks.addRule.mockReset();
+    permissionMocks.addRule.mockResolvedValue([]);
+    const resolveApproval = vi.fn();
+    renderWithProviders(
+      <RealtimeApprovalPrompt
+        approvals={[
+          {
+            requestId: 33,
+            method: "item/commandExecution/requestApproval",
+            createdAt: "2026-12-07T00:00:00.000Z",
+            params: { tool: "exec_shell", argsPreview: "ls -la" },
+          },
+        ]}
+        resolveApproval={resolveApproval}
+      />,
+      { locale: "zh-CN" },
+    );
+
+    expect(screen.getByText("高风险")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "始终允许此类" }));
+    await waitFor(() =>
+      expect(permissionMocks.addRule).toHaveBeenCalledWith({
+        effect: "allow",
+        tool: "exec_shell",
+        args_contains: "",
+        reason: "通过审批卡「始终允许此类」授权",
+      }),
+    );
+    expect(resolveApproval).toHaveBeenCalledWith(33, true);
+  });
+
+  test("classifies org-agent management and routing tools into proper risk tiers", () => {
+    expect(classifyApprovalRisk("list_org_agents", "item/commandExecution/requestApproval")).toBe("read");
+    expect(classifyApprovalRisk("list_delegation_routing_rules", "item/commandExecution/requestApproval")).toBe("read");
+    expect(classifyApprovalRisk("set_delegation_routing_rule", "item/commandExecution/requestApproval")).toBe("local_write");
+    expect(classifyApprovalRisk("update_org_agent", "item/commandExecution/requestApproval")).toBe("high_risk");
+    expect(classifyApprovalRisk("create_or_clone_org_agent", "item/commandExecution/requestApproval")).toBe("high_risk");
+    expect(classifyApprovalRisk("toggle_org_agent", "item/commandExecution/requestApproval")).toBe("high_risk");
   });
 });

@@ -74,7 +74,10 @@ import { EditModelForm } from "./model-settings/edit-model-form";
 import { LocalModelsSection } from "./model-settings/local-models-section";
 import { LocalVisionSection } from "./model-settings/local-vision-section";
 import { ModelSettingsOverview } from "./model-settings/overview";
-import { useAccountSourceStatuses } from "./model-settings/use-account-source-statuses";
+import {
+  useAccountSourceStatuses,
+  type AccountBadgeState,
+} from "./model-settings/use-account-source-statuses";
 import { useCustomModelAgentCapabilities } from "./model-settings/use-custom-model-agent-capabilities";
 import {
   AntigravityIcon,
@@ -89,21 +92,50 @@ export {
 
 type ModelSettingsTab = "models" | "sources";
 
+type BadgeTone = "success" | "muted" | "loading";
+
+/** One table for every account row: state → label + tone. */
+function accountBadge(
+  state: AccountBadgeState,
+  copy: ReturnType<typeof modelSettingsPageCopy>,
+): { label: string; tone: BadgeTone } {
+  switch (state) {
+    case "loading":
+      return { label: copy.gatewayChecking, tone: "loading" };
+    case "verified":
+      return { label: copy.statusVerified, tone: "success" };
+    case "signed_in":
+      return { label: copy.statusSignedIn, tone: "success" };
+    case "ready":
+      return { label: copy.statusReady, tone: "success" };
+    case "connected":
+      return { label: copy.statusConnected, tone: "success" };
+    case "not_signed_in":
+      return { label: copy.statusNotSignedIn, tone: "muted" };
+    case "disconnected":
+      return { label: copy.statusDisconnected, tone: "muted" };
+    case "not_installed":
+      return { label: copy.statusNotInstalled, tone: "muted" };
+  }
+}
+
 function AccountStatusBadge({
-  label,
-  tone,
+  state,
+  copy,
 }: {
-  label: string;
-  tone: "success" | "muted" | "loading";
+  state: AccountBadgeState;
+  copy: ReturnType<typeof modelSettingsPageCopy>;
 }) {
-  if (tone === "loading") return null;
+  const { label, tone } = accountBadge(state, copy);
   return (
     <span
+      aria-busy={tone === "loading" || undefined}
       className={cn(
         "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium",
         tone === "success"
           ? "bg-success/10 text-success dark:bg-success/20"
           : "border border-border bg-muted/40 text-muted-foreground",
+        tone === "loading" && "animate-pulse",
       )}
     >
       {label}
@@ -610,20 +642,8 @@ export default function ModelSettingsPage() {
                 description={modelSourceCopy(locale).codebuddySettingsDescription}
                 badge={
                   <AccountStatusBadge
-                    label={
-                      accountStatuses.codebuddy === "verified"
-                        ? pageCopy.statusVerified
-                        : accountStatuses.codebuddy === "ready"
-                          ? pageCopy.statusReady
-                          : pageCopy.statusNotInstalled
-                    }
-                    tone={
-                      accountStatuses.codebuddy === "loading"
-                        ? "loading"
-                        : accountStatuses.codebuddy === "not_installed"
-                          ? "muted"
-                          : "success"
-                    }
+                    state={accountStatuses.codebuddy}
+                    copy={pageCopy}
                   />
                 }
                 open={codebuddyOpen}
@@ -642,20 +662,8 @@ export default function ModelSettingsPage() {
                 }
                 badge={
                   <AccountStatusBadge
-                    label={
-                      accountStatuses.antigravity === "verified"
-                        ? pageCopy.statusVerified
-                        : accountStatuses.antigravity === "ready"
-                          ? pageCopy.statusReady
-                          : pageCopy.statusNotInstalled
-                    }
-                    tone={
-                      accountStatuses.antigravity === "loading"
-                        ? "loading"
-                        : accountStatuses.antigravity === "not_installed"
-                          ? "muted"
-                          : "success"
-                    }
+                    state={accountStatuses.antigravity}
+                    copy={pageCopy}
                   />
                 }
                 open={antigravityOpen}
@@ -671,22 +679,7 @@ export default function ModelSettingsPage() {
                 title="DeepSeek Harness (DSH)"
                 description={modelSourceCopy(locale).dshSettingsDescription}
                 badge={
-                  <AccountStatusBadge
-                    label={
-                      accountStatuses.dsh === "verified"
-                        ? pageCopy.statusVerified
-                        : accountStatuses.dsh === "ready"
-                          ? pageCopy.statusReady
-                          : pageCopy.statusNotInstalled
-                    }
-                    tone={
-                      accountStatuses.dsh === "loading"
-                        ? "loading"
-                        : accountStatuses.dsh === "not_installed"
-                          ? "muted"
-                          : "success"
-                    }
-                  />
+                  <AccountStatusBadge state={accountStatuses.dsh} copy={pageCopy} />
                 }
                 open={dshOpen}
                 onOpenChange={setDshOpen}
@@ -702,18 +695,8 @@ export default function ModelSettingsPage() {
                 description={pageCopy.opencodeSubtitle}
                 badge={
                   <AccountStatusBadge
-                    label={
-                      accountStatuses.opencode === "connected"
-                        ? pageCopy.statusConnected
-                        : pageCopy.statusDisconnected
-                    }
-                    tone={
-                      accountStatuses.opencode === "loading"
-                        ? "loading"
-                        : accountStatuses.opencode === "connected"
-                          ? "success"
-                          : "muted"
-                    }
+                    state={accountStatuses.opencode}
+                    copy={pageCopy}
                   />
                 }
                 open={openCodeOpen}
@@ -729,20 +712,7 @@ export default function ModelSettingsPage() {
                 title={pageCopy.codexTitle}
                 description={pageCopy.codexSubtitle}
                 badge={
-                  <AccountStatusBadge
-                    label={
-                      accountStatuses.codex === "signed_in"
-                        ? pageCopy.statusSignedIn
-                        : pageCopy.statusNotSignedIn
-                    }
-                    tone={
-                      accountStatuses.codex === "loading"
-                        ? "loading"
-                        : accountStatuses.codex === "signed_in"
-                          ? "success"
-                          : "muted"
-                    }
-                  />
+                  <AccountStatusBadge state={accountStatuses.codex} copy={pageCopy} />
                 }
                 open={codexOpen}
                 onOpenChange={setCodexOpen}

@@ -4,6 +4,7 @@ import {
   Suspense,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -21,6 +22,7 @@ import {
 } from "@/components/workspace/desktop-shell-context";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceRouteOutlet } from "@/components/workspace/workspace-route-outlet";
+import { useWorkspaceWindowFocused } from "@/components/workspace/embedded-window-bridge";
 import { useElectronTitleBar } from "@/components/electron-title-bar";
 import {
   STUB_RESPONSE_EVENT,
@@ -103,13 +105,14 @@ function StubResponseBannerHost() {
   );
 }
 
-function DesktopSidebarBridge() {
+function DesktopSidebarBridge({ enabled = true }: { enabled?: boolean }) {
   const { toggleSidebar } = useSidebar();
   useEffect(() => {
+    if (!enabled) return;
     const toggle = () => toggleSidebar();
     window.addEventListener("echo:desktop-sidebar", toggle);
     return () => window.removeEventListener("echo:desktop-sidebar", toggle);
-  }, [toggleSidebar]);
+  }, [enabled, toggleSidebar]);
   return null;
 }
 
@@ -119,6 +122,8 @@ export default function WorkspaceLayout({
   embeddedInWindow?: boolean;
 } = {}) {
   const { pathname } = useLocation();
+  const windowFocused = useWorkspaceWindowFocused();
+  const layoutRef = useRef<HTMLDivElement | null>(null);
   const conversationReturn = useConversationReturnRoute();
   const conversationNavigation = isMainConversationRoute(pathname);
   const framed = useDesktopShell();
@@ -139,7 +144,7 @@ export default function WorkspaceLayout({
   const NotificationHost = getWorkspaceNotificationHost();
   const WorkbenchStatusBar = getWorkbenchStatusBar();
   const hostDesktopHref = getWorkspaceDesktopHref();
-  useWorkspaceShortcuts();
+  useWorkspaceShortcuts({ enabled: windowFocused, containerRef: layoutRef });
   useWorkbenchAvailabilitySync();
   // A hidden module's route must also be unreachable by URL, not just absent
   // from the sidebar.
@@ -147,6 +152,7 @@ export default function WorkspaceLayout({
   useEvent(
     "task:new",
     (taskIdentity) => {
+      if (!windowFocused) return;
       const taskNonce = uuid();
       void navigate(
         preserveWorkbenchPresentation(
@@ -164,11 +170,20 @@ export default function WorkspaceLayout({
         },
       );
     },
-    [currentSearch, navigate],
+    [currentSearch, navigate, windowFocused],
   );
+  if (pathname === "/workspace/browser") {
+    return (
+      <div ref={layoutRef} className="size-full min-h-0 overflow-hidden">
+        {NotificationHost ? <NotificationHost /> : null}
+        <WorkspaceRouteOutlet />
+      </div>
+    );
+  }
   if (isKnowledgeApplication(pathname) && !embeddedWorkspace) {
     return (
       <SidebarProvider
+        ref={layoutRef}
         className={cn(
           "workspace-shell overflow-hidden",
           constrained ? "h-full min-h-0" : "h-screen",
@@ -202,6 +217,7 @@ export default function WorkspaceLayout({
   if (isWorkbenchApplication(pathname) && !embeddedWorkspace) {
     return (
       <SidebarProvider
+        ref={layoutRef}
         className={cn(
           "workspace-shell overflow-hidden",
           constrained ? "h-full min-h-0" : "h-screen",
@@ -245,6 +261,7 @@ export default function WorkspaceLayout({
       {NotificationHost ? <NotificationHost /> : null}
       {embeddedWorkspace ? (
         <SidebarProvider
+          ref={layoutRef}
           data-persona-theme={personaThemeId}
           className={cn(
             "persona-shell workspace-shell overflow-hidden bg-background",
@@ -271,6 +288,7 @@ export default function WorkspaceLayout({
               events ahead of their first publish. */}
           <AttentionNotifierHost />
           <SidebarProvider
+            ref={layoutRef}
             data-persona-theme={personaThemeId}
             className={cn(
               "persona-shell workspace-shell overflow-hidden",
@@ -299,7 +317,9 @@ export default function WorkspaceLayout({
                   : undefined
             }
           >
-            {conversationNavigation && <DesktopSidebarBridge />}
+            {conversationNavigation && (
+              <DesktopSidebarBridge enabled={windowFocused} />
+            )}
             <WorkspaceSidebar />
             <SidebarInset className="relative z-[1] flex min-h-0 min-w-0 flex-col overflow-hidden">
               {!framed && WorkbenchStatusBar ? (

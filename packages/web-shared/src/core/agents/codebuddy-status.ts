@@ -1,4 +1,12 @@
-import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
+import {
+  parseCapabilityChecks,
+  parseOptionalBoolean,
+  type EngineCapabilityChecks,
+} from "@/core/agents/engine-capability-checks";
+import { apiGet, untypedApi } from "@/core/api/request";
+
+const CODEBUDDY_ACCOUNT_REASON =
+  "CodeBuddy ACP account params/routes are newer than the OpenAPI snapshot";
 
 /**
  * Runtime parsers for the CodeBuddy config endpoints.
@@ -7,40 +15,88 @@ import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-che
  * narrowed here instead of being asserted at the call site.
  */
 
+export interface CodeBuddyAccountInfo {
+  user_id: string | null;
+  user_name: string | null;
+  user_nickname: string | null;
+  enterprise_id: string | null;
+  enterprise_name: string | null;
+  enterprise: string | null;
+  auth_type: string | null;
+}
+
+export interface CodeBuddyAuthMethod {
+  id: string;
+  name: string;
+}
+
 export interface CodeBuddyStatus {
   available: boolean;
   reason: string | null;
   login_launch_supported?: boolean;
+  terminal_fallback_supported?: boolean;
+  login_flow?: "acp" | "official_cli";
+  authenticated?: boolean | null;
+  account?: CodeBuddyAccountInfo | null;
+  auth_methods?: CodeBuddyAuthMethod[];
+  login_pending?: boolean;
+  login_id?: string | null;
+  login_method?: string | null;
+  auth_url?: string | null;
+  login_error?: string | null;
   capability_checks?: EngineCapabilityChecks;
 }
 
-const CAPABILITY_KEYS = ["chat", "web_search", "tools"] as const;
-
-function isCapabilityState(
-  value: unknown,
-): value is "untested" | "verified" | "failed" {
-  return value === "untested" || value === "verified" || value === "failed";
+export interface CodeBuddyLoginLaunchResult {
+  launched?: boolean;
+  flow?: string;
+  login_id?: string | null;
+  login_pending?: boolean;
+  auth_url?: string | null;
 }
 
-function parseCapabilityChecks(
-  value: unknown,
-): EngineCapabilityChecks | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const checks: EngineCapabilityChecks = {};
-  for (const key of CAPABILITY_KEYS) {
-    const entry = Reflect.get(value, key);
-    if (typeof entry !== "object" || entry === null) continue;
-    const state = Reflect.get(entry, "state");
-    if (!isCapabilityState(state)) continue;
-    const model = Reflect.get(entry, "model");
-    const checkedAt = Reflect.get(entry, "checked_at");
-    checks[key] = {
-      state,
-      ...(typeof model === "string" || model === null ? { model } : {}),
-      ...(typeof checkedAt === "number" ? { checked_at: checkedAt } : {}),
-    };
+function optionalString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function parseHttpUrl(value: unknown): string | null {
+  const url = optionalString(value);
+  if (!url || url.length > 2048) return null;
+  if (!url.startsWith("https://") && !url.startsWith("http://")) return null;
+  if (/[\s\u0000-\u001f\u007f]/.test(url)) return null;
+  return url;
+}
+
+function parseAccountInfo(value: unknown): CodeBuddyAccountInfo | null {
+  if (typeof value !== "object" || value === null) return null;
+  const user_id = optionalString(Reflect.get(value, "user_id"));
+  const user_name = optionalString(Reflect.get(value, "user_name"));
+  const user_nickname = optionalString(Reflect.get(value, "user_nickname"));
+  if (!user_id && !user_name && !user_nickname) return null;
+  return {
+    user_id,
+    user_name,
+    user_nickname,
+    enterprise_id: optionalString(Reflect.get(value, "enterprise_id")),
+    enterprise_name: optionalString(Reflect.get(value, "enterprise_name")),
+    enterprise: optionalString(Reflect.get(value, "enterprise")),
+    auth_type: optionalString(Reflect.get(value, "auth_type")),
+  };
+}
+
+function parseAuthMethods(value: unknown): CodeBuddyAuthMethod[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const methods: CodeBuddyAuthMethod[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) continue;
+    const id = optionalString(Reflect.get(item, "id"));
+    if (!id) continue;
+    const name = optionalString(Reflect.get(item, "name")) ?? id;
+    methods.push({ id, name });
   }
-  return Object.keys(checks).length > 0 ? checks : undefined;
+  return methods.length > 0 ? methods : undefined;
 }
 
 export function parseCodeBuddyStatus(payload: unknown): CodeBuddyStatus {
@@ -50,12 +106,81 @@ export function parseCodeBuddyStatus(payload: unknown): CodeBuddyStatus {
   const checks = parseCapabilityChecks(
     Reflect.get(payload, "capability_checks"),
   );
+  const rawFlow = Reflect.get(payload, "login_flow");
+  const rawAuthMethods = parseAuthMethods(Reflect.get(payload, "auth_methods"));
   return {
     available: Reflect.get(payload, "available") === true,
     login_launch_supported: Reflect.get(payload, "login_launch_supported") === true,
+    terminal_fallback_supported:
+      Reflect.get(payload, "terminal_fallback_supported") === true,
+    login_flow: rawFlow === "official_cli" ? "official_cli" : "acp",
+    authenticated: parseOptionalBoolean(Reflect.get(payload, "authenticated")),
+    account: parseAccountInfo(Reflect.get(payload, "account")),
+    ...(rawAuthMethods ? { auth_methods: rawAuthMethods } : {}),
+    login_pending: Reflect.get(payload, "login_pending") === true,
+    login_id: optionalString(Reflect.get(payload, "login_id")),
+    login_method: optionalString(Reflect.get(payload, "login_method")),
+    auth_url: parseHttpUrl(Reflect.get(payload, "auth_url")),
+    login_error: optionalString(Reflect.get(payload, "login_error")),
     reason: typeof reason === "string" ? reason : null,
     ...(checks ? { capability_checks: checks } : {}),
   };
+}
+
+/**
+ * Read CodeBuddy status. `includeAccount` probes the official ACP account
+ * (cached server-side); `refresh` bypasses that cache.
+ */
+export async function fetchCodeBuddyStatus({
+  includeAccount = true,
+  refresh = false,
+  signal,
+}: {
+  includeAccount?: boolean;
+  refresh?: boolean;
+  signal?: AbortSignal;
+} = {}): Promise<CodeBuddyStatus> {
+  return parseCodeBuddyStatus(
+    await untypedApi.get("/api/config/codebuddy/status", {
+      reason: CODEBUDDY_ACCOUNT_REASON,
+      query: {
+        ...(includeAccount ? { include_account: true } : {}),
+        ...(refresh ? { refresh: true } : {}),
+      },
+      signal,
+    }),
+  );
+}
+
+export async function fetchCodeBuddyModels(signal?: AbortSignal) {
+  return parseCodeBuddyModels(
+    await apiGet("/api/config/codebuddy/models", { signal }),
+  );
+}
+
+export async function startCodeBuddyLogin(
+  flow: "acp" | "official_cli",
+  methodId = "internal",
+): Promise<CodeBuddyLoginLaunchResult> {
+  const payload = await untypedApi.post("/api/config/codebuddy/login", {
+    reason: CODEBUDDY_ACCOUNT_REASON,
+    body: { flow, method_id: methodId },
+  });
+  if (typeof payload !== "object" || payload === null) return {};
+  return {
+    launched: Reflect.get(payload, "launched") === true,
+    flow: optionalString(Reflect.get(payload, "flow")) ?? undefined,
+    login_id: optionalString(Reflect.get(payload, "login_id")),
+    login_pending: Reflect.get(payload, "login_pending") === true,
+    auth_url: parseHttpUrl(Reflect.get(payload, "auth_url")),
+  };
+}
+
+export async function cancelCodeBuddyLogin(loginId: string): Promise<unknown> {
+  return untypedApi.post(
+    `/api/config/codebuddy/login/${encodeURIComponent(loginId)}/cancel`,
+    { reason: CODEBUDDY_ACCOUNT_REASON },
+  );
 }
 
 export function parseCodeBuddyModels(payload: unknown): {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { FileSearchIcon, MessageSquarePlusIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,7 @@ export function SearchResultsView({
 }) {
   const { locale } = useI18n();
   const wsCopy = knowledgeWorkspaceCopy(locale).storage;
+  const { search } = useLocation();
   const navigate = useNavigate();
   const hasHits = hits.length > 0;
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -50,7 +52,12 @@ export function SearchResultsView({
   const quoteSelected = () => {
     const selectedHits = hits.filter((hit) => selectedPaths.has(hit.path));
     if (selectedHits.length === 0) return;
-    void navigate("/workspace/realtime/echo-assistant?agent=echo");
+    void navigate(
+      preserveWorkbenchPresentation(
+        "/workspace/realtime/echo-assistant?agent=echo",
+        search,
+      ),
+    );
     window.setTimeout(() => {
       selectedHits.forEach((hit) => {
         window.dispatchEvent(

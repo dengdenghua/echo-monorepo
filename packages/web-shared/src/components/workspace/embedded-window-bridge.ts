@@ -8,6 +8,20 @@ export function useEchoDesktopWindowChrome(): boolean {
   return useContext(EchoDesktopWindowChromeContext);
 }
 
+export const WorkspaceWindowFocusContext = createContext<boolean>(true);
+
+export function useWorkspaceWindowFocused(): boolean {
+  return useContext(WorkspaceWindowFocusContext);
+}
+
+export const WorkspaceWindowPromoteContext = createContext<(() => void) | null>(
+  null,
+);
+
+export function useWorkspaceWindowPromote(): (() => void) | null {
+  return useContext(WorkspaceWindowPromoteContext);
+}
+
 export function isEmbeddedWindow(): boolean {
   return typeof window !== "undefined" && window.self !== window.top;
 }

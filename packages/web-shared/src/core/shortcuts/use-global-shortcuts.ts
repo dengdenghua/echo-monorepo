@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type RefObject } from "react";
 import {
   emitToggleSidebar,
   emitCommandPalette,
@@ -7,14 +7,25 @@ import {
   emitTogglePanel,
 } from "../events";
 
+export type WorkspaceShortcutOptions = {
+  enabled?: boolean;
+  containerRef?: RefObject<HTMLElement | null>;
+};
+
 /**
  * Registers workspace-level keyboard shortcuts that emit events via EventBus.
  *
  * Components opt-in to these events via `useEvent` hook so the
  * shortcut layer stays decoupled from individual UI state.
  */
-export function useWorkspaceShortcuts() {
+export function useWorkspaceShortcuts(
+  options: WorkspaceShortcutOptions = {},
+) {
+  const { enabled = true, containerRef } = options;
+
   useEffect(() => {
+    if (!enabled) return;
+
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
 
@@ -24,12 +35,15 @@ export function useWorkspaceShortcuts() {
         emitToggleSidebar();
       }
 
-      // Ctrl+J: Focus chat input
+      // Ctrl+J: Focus chat input in active workspace container
       if (mod && e.key === "j") {
         e.preventDefault();
-        document
-          .querySelector<HTMLTextAreaElement>("[data-chat-input]")
-          ?.focus();
+        const input = containerRef
+          ? containerRef.current?.querySelector<HTMLTextAreaElement>(
+              "[data-chat-input]",
+            )
+          : document.querySelector<HTMLTextAreaElement>("[data-chat-input]");
+        input?.focus();
       }
 
       // Ctrl+Shift+P: Command palette (alternative to Ctrl+K)
@@ -59,5 +73,5 @@ export function useWorkspaceShortcuts() {
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [containerRef, enabled]);
 }

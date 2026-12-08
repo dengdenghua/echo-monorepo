@@ -23,7 +23,7 @@ export function isAuthStatus(value: unknown): value is AuthStatus {
 export function isLoginResponse(value: unknown): value is LoginResponse {
   return (
     isRecord(value) &&
-    isBoolean(value.success) &&
+    (isBoolean(value.success) || isBoolean(value.ok)) &&
     (value.user === undefined || isUser(value.user))
   );
 }

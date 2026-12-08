@@ -1,6 +1,10 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { shouldOpenDesktopWindow } from "@/core/apps/desktop-apps";
-import { desktopWorkspaceRoute } from "@/core/router/desktop-workspace-route";
+import {
+  desktopWorkspaceRoute,
+  workbenchRoute,
+} from "@/core/router/desktop-workspace-route";
+import { useActiveWorkbenchSession } from "./retained-shell-routes";
 import { isEmbeddedWindow } from "./workspace/embedded-window-bridge";
 
 /** Old bookmarks and ordinary links enter the desktop before loading content.
@@ -8,6 +12,7 @@ import { isEmbeddedWindow } from "./workspace/embedded-window-bridge";
  */
 export function DesktopWorkspaceEntry() {
   const location = useLocation();
+  const inWorkbenchSession = useActiveWorkbenchSession();
   const embedded = new URLSearchParams(location.search).get("embedded");
   if (
     new URLSearchParams(location.search).get("presentation") === "workbench"
@@ -19,6 +24,17 @@ export function DesktopWorkspaceEntry() {
     (isEmbeddedWindow() || shouldOpenDesktopWindow())
   )
     return <Outlet />;
+  if (inWorkbenchSession) {
+    return (
+      <Navigate
+        to={workbenchRoute(
+          `${location.pathname}${location.search}${location.hash}`,
+        )}
+        state={location.state}
+        replace
+      />
+    );
+  }
 
   return (
     <Navigate

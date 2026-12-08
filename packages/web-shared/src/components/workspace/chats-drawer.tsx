@@ -5,6 +5,7 @@ import { useThreadRunStatusByHref } from "./use-thread-run-status-by-href";
 import { MODULE_ICONS } from "./module-icons";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import {
   BookUserIcon,
@@ -524,7 +525,12 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
               type="button"
               onClick={() => {
                 onOpenChange(false);
-                void navigate("/workspace/organizations");
+                void navigate(
+                  preserveWorkbenchPresentation(
+                    "/workspace/organizations",
+                    search,
+                  ),
+                );
               }}
               className="flex h-10 w-full items-center gap-2 rounded-md px-2.5 text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-inset"
             >

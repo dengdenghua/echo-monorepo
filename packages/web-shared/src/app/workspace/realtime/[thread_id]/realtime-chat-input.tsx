@@ -167,9 +167,17 @@ export function RealtimeChatInput({
   ]);
 
   const workLocationProp = useMemo<ChatInputBoxProps["workLocation"]>(() => {
-    if (embeddedDesignChat || isGroupConversation) return undefined;
+    if (embeddedDesignChat || isGroupConversation || isEchoAssistant) {
+      return undefined;
+    }
     return { value: workLocation, onChange: setWorkLocation };
-  }, [embeddedDesignChat, isGroupConversation, workLocation, setWorkLocation]);
+  }, [
+    embeddedDesignChat,
+    isGroupConversation,
+    isEchoAssistant,
+    workLocation,
+    setWorkLocation,
+  ]);
 
   const responseModeControl = useMemo<
     ChatInputBoxProps["responseModeControl"]
@@ -250,9 +258,10 @@ export function RealtimeChatInput({
         embeddedDesignChat ? undefined : handleAutomationTargetChange
       }
       disabled={researchLoading || !canWriteConversation}
-      showWorkDirSelector={!embeddedDesignChat}
+      showWorkDirSelector={!embeddedDesignChat && !isEchoAssistant}
+      hideWorkDirSelector={isEchoAssistant}
       workLocation={workLocationProp}
-      showModeSelector
+      showModeSelector={!isEchoAssistant}
       lockWorkDirToThread={!isNewThread}
       // The embedded Design Canvas is a distinct surface,
       // so seed the shared mode chip from the route on the
@@ -262,7 +271,7 @@ export function RealtimeChatInput({
       // flicker to the user.
       projectAgentMode={embeddedDesignChat ? "uxui" : projectAgentMode}
       permissionMode={normalizePermissionMode(settings.context.permission_mode)}
-      allowAgentModes={!embeddedDesignChat}
+      allowAgentModes={!embeddedDesignChat && !isEchoAssistant}
       onResume={
         !thread.isLoading &&
         !isStopping &&

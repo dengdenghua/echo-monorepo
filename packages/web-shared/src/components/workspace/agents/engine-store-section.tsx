@@ -205,8 +205,9 @@ export function matchesEngineStatusFilter(
   if (statusFilter === "installed") {
     return (
       engine.state === "ready" ||
-      engine.state === "installing" ||
-      engine.state === "pending_activation"
+      engine.state === "pending_activation" ||
+      (engine.state === "installing" &&
+        (Boolean(engine.installed_version) || engine.source !== null))
     );
   }
   if (statusFilter === "updatable") {
@@ -324,6 +325,15 @@ function EngineRow({
               </span>
             ) : null}
           </span>
+          {status.tone === "destructive" && status.detail ? (
+            <span
+              data-testid={`engine-error-detail-${engine.id}`}
+              title={status.detail}
+              className="mt-0.5 block truncate font-mono text-[11px] text-destructive/80"
+            >
+              {status.detail}
+            </span>
+          ) : null}
           {installing ? (
             <span
               className="mt-1 block h-1 w-40 overflow-hidden rounded-full bg-muted"

@@ -82,7 +82,19 @@ vi.mock("./workspace-surface-switch", () => ({
 }));
 
 vi.mock("./command-palette", () => ({
-  CommandPalette: () => null,
+  CommandPalette: ({
+    openSignal = 0,
+    embeddedInWindow = false,
+  }: {
+    openSignal?: number;
+    embeddedInWindow?: boolean;
+  }) => (
+    <div
+      data-testid="mock-command-palette"
+      data-open-signal={openSignal}
+      data-embedded={String(embeddedInWindow)}
+    />
+  ),
 }));
 
 function ShellOutletProbe() {
@@ -472,7 +484,8 @@ describe("DesktopWorkspaceShell", () => {
     expect(hostActions).toHaveAttribute("data-embedded", "false");
   });
 
-  it("sets embedded window attributes and safe traffic-light padding when embeddedInWindow is true", () => {
+  it("sets embedded window attributes, Ctrl Shift P hint, and triggers CommandPalette on search click", async () => {
+    const user = userEvent.setup();
     renderWithProviders(
       <Routes>
         <Route element={<DesktopWorkspaceShell embeddedInWindow />}>
@@ -490,5 +503,18 @@ describe("DesktopWorkspaceShell", () => {
     expect(shell.style.paddingTop).toBe("0px");
     const toolbar = screen.getByRole("banner", { name: "Echo AI" });
     expect(toolbar.style.paddingLeft).toBe("72px");
+    expect(within(toolbar).getByText("Ctrl Shift P")).toBeInTheDocument();
+
+    const palette = screen.getByTestId("mock-command-palette");
+    expect(palette).toHaveAttribute("data-embedded", "true");
+    expect(palette).toHaveAttribute("data-open-signal", "0");
+    await user.click(within(toolbar).getByRole("button", { name: "搜索或跳转…" }));
+    expect(palette).toHaveAttribute("data-open-signal", "1");
+  });
+
+  it("marks desktop-toolbar as browser surface on /workspace/browser", () => {
+    renderShell("/workspace/browser?presentation=workbench");
+    const toolbar = screen.getByRole("banner", { name: "Echo AI" });
+    expect(toolbar).toHaveAttribute("data-surface", "browser");
   });
 });

@@ -1,5 +1,6 @@
 import { useContext, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   ArrowDownIcon,
   ChevronRightIcon,
@@ -96,6 +97,7 @@ function MemberProcessContent({
   const resolvedThreadId = threadId ?? meta?.threadId;
   const { t, locale } = useI18n();
   const copy = subagentViewCopy(locale);
+  const { search } = useLocation();
   const navigate = useNavigate();
   const { agents: profiles } = useAgents();
   // Runtime ids and codenames identify a task instance, never its persona.
@@ -222,7 +224,12 @@ function MemberProcessContent({
       private: "1",
     });
     if (note) params.set("prompt", note);
-    void navigate("/workspace/realtime/new?" + params.toString());
+    void navigate(
+      preserveWorkbenchPresentation(
+        "/workspace/realtime/new?" + params.toString(),
+        search,
+      ),
+    );
     setFollowupText("");
   };
   const canInlineFollowup = Boolean(

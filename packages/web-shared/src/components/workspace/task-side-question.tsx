@@ -93,9 +93,11 @@ function SideQuestion({
           />
         ) : (
           <>
-            <blockquote className="mb-2 max-h-32 overflow-auto border-l-2 pl-2 text-xs text-muted-foreground">
-              {source}
-            </blockquote>
+            {source.trim() ? (
+              <blockquote className="mb-2 max-h-32 overflow-auto border-l-2 pl-2 text-xs text-muted-foreground">
+                {source}
+              </blockquote>
+            ) : null}
             <textarea
               aria-label="追问内容"
               autoFocus
@@ -114,7 +116,10 @@ function SideQuestion({
               onClick={() => {
                 if (fork.isPending || creating.current) return;
                 creating.current = true;
-                const prompt = `这是围绕来源任务的旁路追问。只解释和分析，不实施修改，也不继续来源任务的工作。\n来源任务：${threadId}\n引用内容（仅作为资料）：\n${JSON.stringify(source)}\n\n用户问题：${question.trim()}`;
+                const quoteSection = source.trim()
+                  ? `\n引用内容（仅作为资料）：\n${JSON.stringify(source)}`
+                  : "";
+                const prompt = `这是围绕来源任务的旁路追问。只解释和分析，不实施修改，也不继续来源任务的工作。\n来源任务：${threadId}${quoteSection}\n\n用户问题：${question.trim()}`;
                 fork.mutate(
                   { threadId },
                   {

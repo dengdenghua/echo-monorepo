@@ -319,3 +319,67 @@ export interface DiscoveredPlugin {
   dir: string;
   loaded: boolean;
 }
+
+export type FeaturePackTier =
+  | "core"
+  | "optional"
+  | "os_feature_pack"
+  | "pro_engineering";
+
+export type FeaturePackStatus =
+  | "installed"
+  | "partial"
+  | "available"
+  | "host_managed";
+
+export interface FeaturePackInfo {
+  id: string;
+  name: string;
+  description: string;
+  tier: FeaturePackTier;
+  runtime_plugins: string[];
+  workbench_apps: string[];
+  codex_plugins: string[];
+  os_capabilities: string[];
+  requires_elevated_permissions: boolean;
+  installed_runtime_plugins: string[];
+  available_runtime_plugins: string[];
+  total_runtime_plugins: number;
+  status: FeaturePackStatus;
+}
+
+export interface HostPresetInfo {
+  id: string;
+  name: string;
+  description: string;
+  target_hosts: string[];
+  core_plugins: string[];
+  recommended_packs: string[];
+  optional_packs: string[];
+}
+
+export interface PluginPresetsResponse {
+  default_preset: string;
+  presets: HostPresetInfo[];
+  packs: FeaturePackInfo[];
+}
+
+export interface FeaturePackApplyResult {
+  pack_id: string;
+  action: "install" | "uninstall";
+  changed: string[];
+  unchanged: string[];
+  skipped: Array<{ plugin_id: string; reason: string }>;
+  errors: Array<{ plugin_id: string; error: string }>;
+  pack: FeaturePackInfo;
+}
+
+export interface PresetApplyResult {
+  preset_id: string;
+  preset: HostPresetInfo;
+  packs: FeaturePackInfo[];
+  changed: string[];
+  unchanged: string[];
+  skipped: Array<{ plugin_id: string; reason: string }>;
+  errors: Array<{ plugin_id: string; error: string }>;
+}

@@ -18,6 +18,11 @@ import { currentActorId } from "@/core/auth/api";
 
 type Shell = "desktop" | "workbench";
 const WorkspaceLocationContext = createContext<Location | null>(null);
+export const WorkbenchSessionActiveContext = createContext(false);
+
+export function useActiveWorkbenchSession(): boolean {
+  return useContext(WorkbenchSessionActiveContext);
+}
 
 /** Preserve both explicit hosts for the current authenticated session. */
 export function RetainedShellRoutes({ children }: { children: ReactNode }) {
@@ -32,8 +37,20 @@ export function RetainedShellRoutes({ children }: { children: ReactNode }) {
           params.get("presentation") === "workbench"
         ? "workbench"
         : null;
+  const lastActiveShellRef = useRef<Shell | null>(null);
   const [saved, setSaved] = useState<Partial<Record<Shell, Location>>>({});
   const actorChanged = actorRef.current !== actor;
+  if (actorChanged) {
+    lastActiveShellRef.current = null;
+  } else if (shell !== null) {
+    lastActiveShellRef.current = shell;
+  } else if (
+    !location.pathname.startsWith("/workspace") &&
+    !location.pathname.startsWith("/browser")
+  ) {
+    lastActiveShellRef.current = null;
+  }
+  const inWorkbenchSession = lastActiveShellRef.current === "workbench";
   useEffect(() => {
     if (!actorChanged) return;
     actorRef.current = actor;
@@ -53,21 +70,23 @@ export function RetainedShellRoutes({ children }: { children: ReactNode }) {
       ? { ...saved, [shell]: location }
       : saved;
   return (
-    <WorkspaceLocationContext.Provider value={next.workbench ?? null}>
-      {["desktop", "workbench"].map((key) => {
-        const retainedLocation = next[key as Shell];
-        if (!retainedLocation) return null;
-        return (
-          <Activity
-            key={`${actor}:${key}`}
-            mode={shell === key ? "visible" : "hidden"}
-          >
-            <Routes location={retainedLocation}>{children}</Routes>
-          </Activity>
-        );
-      })}
-      {!shell && <Routes>{children}</Routes>}
-    </WorkspaceLocationContext.Provider>
+    <WorkbenchSessionActiveContext.Provider value={inWorkbenchSession}>
+      <WorkspaceLocationContext.Provider value={next.workbench ?? null}>
+        {["desktop", "workbench"].map((key) => {
+          const retainedLocation = next[key as Shell];
+          if (!retainedLocation) return null;
+          return (
+            <Activity
+              key={`${actor}:${key}`}
+              mode={shell === key ? "visible" : "hidden"}
+            >
+              <Routes location={retainedLocation}>{children}</Routes>
+            </Activity>
+          );
+        })}
+        {!shell && <Routes>{children}</Routes>}
+      </WorkspaceLocationContext.Provider>
+    </WorkbenchSessionActiveContext.Provider>
   );
 }
 

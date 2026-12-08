@@ -52,6 +52,51 @@ describe("parseCodeBuddyStatus", () => {
     expect(parseCodeBuddyStatus(undefined).reason).toBe("invalid response");
   });
 
+  it("parses ACP account fields and drops unknown secret keys", () => {
+    const parsed = parseCodeBuddyStatus({
+      available: true,
+      login_launch_supported: true,
+      terminal_fallback_supported: true,
+      login_flow: "acp",
+      authenticated: true,
+      account: {
+        user_id: "u-1",
+        user_name: "Alice",
+        user_nickname: "阿狸",
+        enterprise_id: null,
+        enterprise_name: "Tencent",
+        enterprise: null,
+        auth_type: "personal",
+        token: "secret-token",
+        accessToken: "secret-access",
+      },
+      auth_methods: [{ id: "internal", name: "Login with WeChat" }],
+      login_pending: false,
+      login_id: null,
+      login_method: null,
+      auth_url: "https://copilot.tencent.com/login?state=abc",
+      login_error: null,
+    });
+    expect(parsed.authenticated).toBe(true);
+    expect(parsed.login_flow).toBe("acp");
+    expect(parsed.terminal_fallback_supported).toBe(true);
+    expect(parsed.auth_url).toBe("https://copilot.tencent.com/login?state=abc");
+    expect(parseCodeBuddyStatus({ available: true, auth_url: "javascript:alert(1)" }).auth_url).toBeNull();
+    expect(parsed.account).toEqual({
+      user_id: "u-1",
+      user_name: "Alice",
+      user_nickname: "阿狸",
+      enterprise_id: null,
+      enterprise_name: "Tencent",
+      enterprise: null,
+      auth_type: "personal",
+    });
+    expect("token" in (parsed.account ?? {})).toBe(false);
+    expect(parsed.auth_methods).toEqual([
+      { id: "internal", name: "Login with WeChat" },
+    ]);
+  });
+
   it("keeps reason as null when the field is missing", () => {
     expect(parseCodeBuddyStatus({ available: true }).reason).toBeNull();
   });

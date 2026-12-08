@@ -112,6 +112,8 @@ export interface ChatInputBoxProps {
    * doesn't need a folder); pass true for code-flavored conversations
    * that read/edit local files. */
   showWorkDirSelector?: boolean;
+  /** Explicitly hide the workdir selector even when a bound workDir exists (e.g. Echo Assistant). */
+  hideWorkDirSelector?: boolean;
   /** Show the shared General / Design mode selector independently from the
    * workdir picker. Embedded Design Canvas chats need the mode control while
    * intentionally hiding local-folder controls. */
@@ -453,6 +455,7 @@ export function GroupMemberAvatarStack({
 function ChatInputBoxImpl(props: ChatInputBoxProps) {
   const {
     showWorkDirSelector = false,
+    hideWorkDirSelector = false,
     displayAgent,
     workDir,
     threadId,
@@ -520,11 +523,12 @@ function ChatInputBoxImpl(props: ChatInputBoxProps) {
   // one. When the parent opts into the picker (``showWorkDirSelector``), show it
   // so picking a folder is the entry point into a project/code workflow.
   const showWorkDirSegment =
-    Boolean(workspaceControl) ||
-    isProjectMode ||
-    hasWorkDir ||
-    showWorkDirSelector ||
-    Boolean(workLocation);
+    !hideWorkDirSelector &&
+    (Boolean(workspaceControl) ||
+      isProjectMode ||
+      hasWorkDir ||
+      showWorkDirSelector ||
+      Boolean(workLocation));
   // Personal and project workspaces share the same two work modes. A folder
   // changes scope only; it must not replace the mode selector with another
   // vocabulary or another backend contract.

@@ -1,3 +1,7 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { SUPPORTED_LOCALES, type Locale } from "./locale";
@@ -63,6 +67,72 @@ describe("translation bundles", () => {
       );
       expect.soft(lines, "untranslated en-US placeholders by locale").toEqual([]);
     }
+  });
+
+  it("keeps production code free of eager locale barrel imports", () => {
+    const monorepoRoot = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../../..",
+    );
+    const scanRoots = [
+      "packages/web-shared/src",
+      "apps/echo-ai-web/src",
+      "apps/echo-os-desktop/src",
+    ];
+    const eagerLocaleImportRe =
+      /(?:^|\n)\s*import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
+    const isLocaleBarrelOrBundle = (specifier: string) =>
+      specifier === "@/core/i18n/locales" ||
+      specifier === "./locales" ||
+      /\/locales\/(?:en-US|zh-CN|ja-JP|ko-KR)$/.test(specifier);
+    const hasRuntimeBinding = (clause: string) => {
+      const trimmed = clause.trim();
+      const braceStart = trimmed.indexOf("{");
+      if (braceStart > 0) return true;
+      if (braceStart === 0 && trimmed.endsWith("}")) {
+        return trimmed
+          .slice(1, -1)
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .some((item) => !item.startsWith("type "));
+      }
+      return true;
+    };
+    const walk = (dir: string): string[] => {
+      if (!existsSync(dir)) return [];
+      const out: string[] = [];
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name);
+        const rel = path.relative(monorepoRoot, full).replaceAll("\\", "/");
+        if (statSync(full).isDirectory()) {
+          if (rel.startsWith("packages/web-shared/src/test")) continue;
+          out.push(...walk(full));
+        } else if (
+          /\.(?:ts|tsx)$/.test(name) &&
+          !/(?:\.test|\.spec)\.tsx?$/.test(name)
+        ) {
+          out.push(full);
+        }
+      }
+      return out;
+    };
+
+    const offenders: string[] = [];
+    for (const rootRel of scanRoots) {
+      for (const file of walk(path.join(monorepoRoot, rootRel))) {
+        const content = readFileSync(file, "utf8");
+        for (const match of content.matchAll(eagerLocaleImportRe)) {
+          const [, clause = "", specifier = ""] = match;
+          if (isLocaleBarrelOrBundle(specifier) && hasRuntimeBinding(clause)) {
+            offenders.push(
+              `${path.relative(monorepoRoot, file).replaceAll("\\", "/")} -> ${specifier}`,
+            );
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });
 

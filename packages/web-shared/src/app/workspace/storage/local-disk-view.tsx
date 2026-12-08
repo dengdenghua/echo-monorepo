@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   ChevronRightIcon,
   DatabaseIcon,
@@ -49,6 +50,7 @@ export function LocalDiskView({
   const [retryNonce, setRetryNonce] = useState(0);
   const lastBrowseFailedRef = useRef(false);
   const { t, locale } = useI18n();
+  const { search } = useLocation();
   const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   const directoryUnavailable = t.storage.service.directoryUnavailable;
   const manifestOnline = Boolean(manifest);
@@ -143,7 +145,7 @@ export function LocalDiskView({
         </p>
         <div className="mt-5">
           <Button asChild size="sm" variant="outline">
-            <Link to="/workspace/knowledge">
+            <Link to={preserveWorkbenchPresentation("/workspace/knowledge", search)}>
               <NetworkIcon className="size-3.5" />
               {wsCopy.openKnowledgeGraph}
             </Link>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { DatabaseIcon, NetworkIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -64,6 +65,7 @@ export function TopicCenterView({
   pluginInactiveReason?: "uninstalled" | "disabled" | null;
 }) {
   const { t, locale } = useI18n();
+  const { search } = useLocation();
   const copy = t.storage;
   const wsCopy = knowledgeWorkspaceCopy(locale).storage;
   const [overviewPreview, setOverviewPreview] = useState<FileItem | null>(null);
@@ -88,7 +90,7 @@ export function TopicCenterView({
         </p>
         <div className="mt-5">
           <Button asChild size="sm" variant="outline">
-            <Link to="/workspace/knowledge">
+            <Link to={preserveWorkbenchPresentation("/workspace/knowledge", search)}>
               <NetworkIcon className="size-3.5" />
               {wsCopy.openKnowledgeGraph}
             </Link>

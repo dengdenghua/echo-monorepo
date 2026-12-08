@@ -17,6 +17,7 @@ describe("antigravity-status parsers", () => {
         available: true,
         reason: null,
         auth_hint: "configured",
+        authenticated: true,
         login_launch_supported: true,
         capability_checks: {
           chat: { state: "verified", model: "gemini-4-neon", checked_at: 42 },
@@ -27,6 +28,7 @@ describe("antigravity-status parsers", () => {
       available: true,
       reason: null,
       auth_hint: "configured",
+      authenticated: true,
       login_launch_supported: true,
       capability_checks: {
         chat: { state: "verified", model: "gemini-4-neon", checked_at: 42 },

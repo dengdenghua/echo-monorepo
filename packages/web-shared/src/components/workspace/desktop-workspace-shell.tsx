@@ -24,6 +24,7 @@ import {
   GlobeIcon,
   LayoutGridIcon,
   ListChecksIcon,
+  Maximize2Icon,
   MenuIcon,
   MessageSquareIcon,
   MonitorSmartphoneIcon,
@@ -39,6 +40,7 @@ import {
 import { useElectronTitleBar } from "@/components/electron-title-bar";
 import { DESKTOP_TITLE_BAR_HEIGHT } from "@/core/workspace/window-chrome";
 import { useEngines } from "@/core/engines/api";
+import { useWorkspaceFocusView } from "@/core/settings/workspace-view-mode";
 import { hubCopy } from "@/core/i18n/locales/hub";
 import { desktopDockCopy } from "@/core/i18n/locales/desktop-dock";
 import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
@@ -109,7 +111,10 @@ import {
   DesktopSidebarState,
   DesktopToolbarTarget,
 } from "./desktop-shell-context";
-import { useEchoDesktopWindowChrome } from "./embedded-window-bridge";
+import {
+  useEchoDesktopWindowChrome,
+  useWorkspaceWindowPromote,
+} from "./embedded-window-bridge";
 
 const CommandPalette = lazy(() =>
   import("./command-palette").then((m) => ({ default: m.CommandPalette })),
@@ -165,6 +170,7 @@ function DesktopFrame({
     setSidebarOpen(open);
   }, []);
   const { t, locale } = useI18n();
+  const { focusView } = useWorkspaceFocusView();
   const copy = desktopCopy(locale);
   const appearanceCopy = getAppearanceThemeCopy(locale);
   const dockCopy = desktopDockCopy(locale);
@@ -181,6 +187,8 @@ function DesktopFrame({
     ).length ?? 0;
   const { pathname, search } = useLocation();
   const echoDesktopOwnsChrome = useEchoDesktopWindowChrome();
+  const promoteToWorkbench = useWorkspaceWindowPromote();
+  const [paletteOpenSignal, setPaletteOpenSignal] = useState(0);
   const inDesktopWindow = embeddedInWindow || echoDesktopOwnsChrome;
   useEffect(() => {
     if (!inDesktopWindow || typeof ResizeObserver === "undefined") return;
@@ -240,7 +248,8 @@ function DesktopFrame({
   });
   const [more, setMore] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const browser = pathname === BROWSER_WORKSPACE_ROUTE;
+  const browser =
+    pathname === BROWSER_WORKSPACE_ROUTE || pathname === "/workspace/browser";
   useEffect(() => {
     try {
       setAppMode(browser ? "browser" : "workspace");
@@ -563,16 +572,36 @@ function DesktopFrame({
                 <MenuIcon className="size-[18px]" />
               </button>
               <button
+                type="button"
                 className="desktop-search"
-                onClick={() =>
-                  window.dispatchEvent(new Event("echo:command-palette"))
-                }
+                onClick={() => setPaletteOpenSignal((n) => n + 1)}
                 aria-label={copy.search}
               >
                 <SearchIcon className="size-3.5" />
                 <span>{copy.search}</span>
-                <kbd>Ctrl K</kbd>
+                <kbd>{inDesktopWindow ? "Ctrl Shift P" : "Ctrl K"}</kbd>
               </button>
+              {!browser && inDesktopWindow && promoteToWorkbench ? (
+                <div className="ml-auto flex shrink-0 items-center">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="desktop-window-promote-workbench"
+                        aria-label="全屏工作台"
+                        onClick={promoteToWorkbench}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+                      >
+                        <Maximize2Icon className="size-3.5" />
+                        <span className="hidden sm:inline">全屏工作台</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" sideOffset={8}>
+                      切换到全屏工作台
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              ) : null}
               {!browser && WorkbenchStatusBar ? (
                 <div className="ml-auto flex shrink-0 items-center">
                   <WorkbenchStatusBar
@@ -591,11 +620,21 @@ function DesktopFrame({
                   className="desktop-rail-core"
                   data-testid="desktop-rail-core"
                 >
-                  {coreEntries.map(railLink)}
+                  {(focusView
+                    ? coreEntries.filter(
+                        (entry) =>
+                          entry.id === "chat" ||
+                          entry.id === "assistant" ||
+                          entry.id === "workbench" ||
+                          entry.active,
+                      )
+                    : coreEntries
+                  ).map(railLink)}
                 </div>
 
                 {/* Divider + "..." + Lower Custom & File/Web Tab Dock */}
-                <DesktopRailDock
+                {!focusView && (
+                  <DesktopRailDock
                   moreOpen={more}
                   onMoreOpenChange={setMore}
                   moreLabel={copy.more}
@@ -619,6 +658,7 @@ function DesktopFrame({
                     suppressingTabIdRef.current = null;
                   }}
                 />
+                )}
 
                 {/* Bottom Utility Zone */}
                 <div className="desktop-rail-bottom">
@@ -641,19 +681,22 @@ function DesktopFrame({
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <button
+                        type="button"
                         className="desktop-rail-button desktop-rail-search"
-                        aria-label={`${copy.search} · Ctrl K`}
-                        onClick={() =>
-                          window.dispatchEvent(
-                            new Event("echo:command-palette"),
-                          )
+                        aria-label={
+                          inDesktopWindow
+                            ? `${copy.search} · Ctrl Shift P`
+                            : `${copy.search} · Ctrl K`
                         }
+                        onClick={() => setPaletteOpenSignal((n) => n + 1)}
                       >
                         <SearchIcon />
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="right" sideOffset={10}>
-                      {copy.search} · Ctrl K
+                      {inDesktopWindow
+                        ? `${copy.search} · Ctrl Shift P`
+                        : `${copy.search} · Ctrl K`}
                     </TooltipContent>
                   </Tooltip>
                   {railLink(devices)}
@@ -675,11 +718,12 @@ function DesktopFrame({
                 </Suspense>
               </div>
             </div>
-            {!embeddedInWindow && (
-              <Suspense fallback={null}>
-                <CommandPalette />
-              </Suspense>
-            )}
+            <Suspense fallback={null}>
+              <CommandPalette
+                embeddedInWindow={inDesktopWindow}
+                openSignal={paletteOpenSignal}
+              />
+            </Suspense>
             <AppearanceQuickDialog
               open={appearanceOpen}
               onOpenChange={setAppearanceOpen}

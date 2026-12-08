@@ -17,7 +17,11 @@ import { useI18n } from "@/core/i18n/hooks";
 const ChannelsPage = lazy(() => import("@/app/workspace/channels/page"));
 
 /** Message connections are configured within the persistent Assistant chat. */
-export function AssistantChannels() {
+export function AssistantChannels({
+  hideTrigger = false,
+}: {
+  hideTrigger?: boolean;
+} = {}) {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const open = searchParams.get("assistantPanel") === "channels";
@@ -35,18 +39,20 @@ export function AssistantChannels() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-[42px] gap-1.5 px-2 sm:h-8"
-          aria-label={t.channels.title}
-          title={t.channels.title}
-        >
-          <MessageCircleIcon className="size-4" />
-          <span className="hidden sm:inline">{t.channels.title}</span>
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-[42px] gap-1.5 px-2 sm:h-8"
+            aria-label={t.channels.title}
+            title={t.channels.title}
+          >
+            <MessageCircleIcon className="size-4" />
+            <span className="hidden sm:inline">{t.channels.title}</span>
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="flex h-[90dvh] max-h-[900px] w-[calc(100vw-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
         <DialogHeader className="sr-only">
           <DialogTitle>{t.channels.title}</DialogTitle>

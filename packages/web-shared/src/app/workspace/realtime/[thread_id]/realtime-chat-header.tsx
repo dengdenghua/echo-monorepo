@@ -1,5 +1,30 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { BotIcon, Settings2Icon } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  ArrowRightLeftIcon,
+  BotIcon,
+  MessageCircleIcon,
+  MessageSquareDashedIcon,
+  MoreHorizontalIcon,
+  Settings2Icon,
+  UsersIcon,
+} from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { SIDE_QUESTION_EVENT } from "@/core/threads/task-interaction";
+import { requestAutomationPanelTab } from "@/components/workspace/automation/automation-subscription-panel";
+import {
+  EchoHandoffDialog,
+  type HandoffSeedMessage,
+} from "@/components/workspace/realtime/echo-handoff-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
+import { useLocalSettings } from "@/core/settings";
+import { extractTextFromMessage } from "@/core/messages/visible-content";
 
 import type { ProjectFullState } from "@/components/workspace/agent-workbench-panel/project-os-tab";
 import { moodIndicatorColor } from "@/components/companion/companion-clips";
@@ -12,7 +37,6 @@ import { useCompanionProjection } from "@/components/companion/companion-store";
 import { useAssistantDisplayName } from "@/core/agents/assistant-naming";
 import { companionCopy, statusLabelFor } from "@/core/i18n/locales/companion";
 import { AssistantChannels } from "@/components/workspace/assistant-channels";
-import { AssistantSettingsMenu } from "@/components/workspace/assistant-settings-menu";
 import { ChatHeaderMenuButton } from "@/components/workspace/chat-header-menu-button";
 import {
   countOnlineRoomParticipants,
@@ -104,6 +128,7 @@ export interface RealtimeChatHeaderProps {
   connectedChannels: ChannelName[];
   showAutomationPanel: boolean;
   toggleAutomationPanel: () => void;
+  handoffSeedMessages?: HandoffSeedMessage[];
 }
 
 /**
@@ -150,7 +175,15 @@ export function RealtimeChatHeader({
   connectedChannels,
   showAutomationPanel,
   toggleAutomationPanel,
+  handoffSeedMessages,
 }: RealtimeChatHeaderProps) {
+  const derivedHandoffMessages = useMemo<HandoffSeedMessage[]>(() => {
+    if (handoffSeedMessages) return handoffSeedMessages;
+    return (thread?.messages ?? []).map((msg) => ({
+      role: msg.type,
+      text: extractTextFromMessage(msg),
+    }));
+  }, [handoffSeedMessages, thread?.messages]);
   const headerCopy = chatHeaderCopy(useI18n().locale);
   const headerTitle = !isEchoAssistant ? (
     <div className="flex min-w-0 items-center gap-2">
@@ -268,6 +301,8 @@ export function RealtimeChatHeader({
           headerWorkbench={headerWorkbench}
           showAutomationPanel={showAutomationPanel}
           toggleAutomationPanel={toggleAutomationPanel}
+          handoffSeedMessages={derivedHandoffMessages}
+          fallbackHandoffTitle={headerThreadTitle || initialPrompt}
         />
       )}
       {canPromoteGroupToProject ? (
@@ -299,6 +334,8 @@ function RealtimeEchoAssistantHeader({
   headerWorkbench,
   showAutomationPanel,
   toggleAutomationPanel,
+  handoffSeedMessages = [],
+  fallbackHandoffTitle,
 }: {
   threadId: string;
   perspectiveDisplayAgent: Agent | null;
@@ -310,7 +347,14 @@ function RealtimeEchoAssistantHeader({
   headerWorkbench: ReactNode;
   showAutomationPanel: boolean;
   toggleAutomationPanel: () => void;
+  handoffSeedMessages?: readonly HandoffSeedMessage[];
+  fallbackHandoffTitle?: string;
 }) {
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [, setSearchParams] = useSearchParams();
+  const [settings, setSettings] = useLocalSettings();
+  const autoNewSessionHours = settings.session.auto_new_session_hours;
+  const autoNewSessionEnabled = autoNewSessionHours > 0;
   const { locale, t } = useI18n();
   const headerCopy = chatHeaderCopy(locale);
   const petCopy = companionCopy(locale);
@@ -397,28 +441,136 @@ function RealtimeEchoAssistantHeader({
         {headerRunStatus}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {/* 助理是单聊：不提供加人/协作，也不录制，头部保持极简 */}
-        {headerEchoShare}
-        {headerEnvironment}
-        <AssistantChannels />
+        {/* 助理单聊主入口收敛为 3 个清晰按钮 + ··· 更多菜单 */}
         <AssistantActivityTrigger />
         <Button
           type="button"
-          aria-label={headerCopy.automationAndSubscriptions}
-          title={headerCopy.automationAndSubscriptions}
-          onClick={toggleAutomationPanel}
+          variant="ghost"
+          size="sm"
+          data-testid="echo-team-roster-trigger"
+          aria-label={
+            locale.toLowerCase().startsWith("zh")
+              ? "团队值班表"
+              : "Team Duty Roster"
+          }
+          title={
+            locale.toLowerCase().startsWith("zh")
+              ? "打开团队值班表（查看各角色执勤状态、配置默认派工路由与预算护栏）"
+              : "Open Team Duty Roster & Routing Guardrails"
+          }
+          onClick={() => {
+            requestAutomationPanelTab("team-roster");
+            if (!showAutomationPanel) {
+              toggleAutomationPanel();
+            }
+          }}
           className={cn(
-            "flex size-[42px] items-center justify-center rounded-lg border shadow-none transition-all duration-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 sm:size-8",
-            showAutomationPanel
-              ? "border-transparent bg-transparent text-foreground hover:border-border-default hover:bg-muted/55 hover:text-foreground"
-              : "border-transparent bg-transparent text-muted-foreground hover:border-border-default hover:bg-muted/55 hover:text-foreground",
+            "h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8",
+            showAutomationPanel && "bg-muted/60 text-foreground",
           )}
         >
-          <Settings2Icon className="size-4" />
+          <UsersIcon className="size-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">团队值班</span>
         </Button>
-        <AssistantSettingsMenu />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="echo-handoff-trigger"
+          aria-label={
+            locale.toLowerCase().startsWith("zh")
+              ? "转交角色或拉起小组"
+              : "Handoff to role or squad"
+          }
+          title={
+            locale.toLowerCase().startsWith("zh")
+              ? "将当前会话浓缩转交给指定角色或拉起专项小组"
+              : "Hand off to specialist or squad"
+          }
+          onClick={() => setHandoffOpen(true)}
+          className="h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+        >
+          <ArrowRightLeftIcon className="size-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">转交/拉群</span>
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="echo-header-more-menu"
+              aria-label="更多操作"
+              title="更多操作"
+              className="size-[42px] text-muted-foreground hover:text-foreground sm:size-8"
+            >
+              <MoreHorizontalIcon className="size-4" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={8} className="w-56">
+            <DropdownMenuItem onClick={toggleAutomationPanel}>
+              <Settings2Icon className="mr-2 size-4" />
+              <span>{headerCopy.automationAndSubscriptions}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!threadId || threadId === "new"}
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent(SIDE_QUESTION_EVENT, {
+                    detail: { threadId, text: "" },
+                  }),
+                );
+              }}
+            >
+              <MessageSquareDashedIcon className="mr-2 size-4" />
+              <span>
+                {locale.toLowerCase().startsWith("zh") ? "旁支会话" : "Side chat"}
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => {
+                setSearchParams(
+                  (current) => {
+                    const params = new URLSearchParams(current);
+                    params.set("assistantPanel", "channels");
+                    return params;
+                  },
+                  { replace: true },
+                );
+              }}
+            >
+              <MessageCircleIcon className="mr-2 size-4" />
+              <span>{t.channels.title}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <div
+              className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="text-foreground">自动开启新会话</span>
+              <Switch
+                checked={autoNewSessionEnabled}
+                aria-label="自动开启新会话"
+                onCheckedChange={(checked) =>
+                  setSettings("session", {
+                    auto_new_session_hours: checked ? 6 : 0,
+                  })
+                }
+              />
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {headerEchoShare}
+        {headerEnvironment}
         {headerWorkbench}
       </div>
+      <AssistantChannels hideTrigger />
+      <EchoHandoffDialog
+        open={handoffOpen}
+        onOpenChange={setHandoffOpen}
+        seedMessages={handoffSeedMessages}
+        fallbackTitle={fallbackHandoffTitle}
+      />
     </>
   );
 }

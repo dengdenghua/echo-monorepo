@@ -33,6 +33,7 @@ import {
 } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
 import { useActiveAgentId } from "@/core/agents/active";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
   setModuleAvailable,
   setModuleEnabled,
@@ -83,6 +84,16 @@ class RemoteWorkbenchLoadError extends Error {
   }
 }
 
+function hostBrandName(): string {
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.echoBrand === "ECHO OS"
+  ) {
+    return "ECHO OS";
+  }
+  return "ECHO AI";
+}
+
 function issueFromError(error: unknown): SurfaceIssue {
   if (error instanceof RemoteWorkbenchLoadError) {
     return { kind: error.kind, message: error.message };
@@ -90,7 +101,7 @@ function issueFromError(error: unknown): SurfaceIssue {
   if (error instanceof TypeError) {
     return {
       kind: "offline",
-      message: "无法连接本地服务。请确认 ECHO AI 服务正在运行，然后重试。",
+      message: `无法连接本地服务。请确认 ${hostBrandName()} 服务正在运行，然后重试。`,
     };
   }
   return {
@@ -124,7 +135,7 @@ function manifestLoadError(
   if (status === 409) {
     return new RemoteWorkbenchLoadError(
       "incompatible",
-      detail || "当前应用版本与 ECHO AI 宿主不兼容，请更新应用。",
+      detail || `当前应用版本与 ${hostBrandName()} 宿主不兼容，请更新应用。`,
     );
   }
   if (status === 422) {
@@ -316,7 +327,12 @@ function SurfaceState({
               variant={enable || retry ? "outline" : "default"}
               size="sm"
               onClick={() =>
-                navigate("/workspace/agents?surface=chat&tab=applications")
+                navigate(
+                  preserveWorkbenchPresentation(
+                    "/workspace/agents?surface=chat&tab=applications",
+                    location.search,
+                  ),
+                )
               }
             >
               <CloudDownloadIcon className="mr-1.5 size-3.5" />
@@ -406,7 +422,7 @@ function PackageWorkbenchSurface({
         if (packageStatus?.lifecycle_state === "incompatible") {
           throw new RemoteWorkbenchLoadError(
             "incompatible",
-            packageStatus.error || "应用版本与当前 ECHO AI 宿主不兼容。",
+            packageStatus.error || `应用版本与当前 ${hostBrandName()} 宿主不兼容。`,
           );
         }
         if (packageStatus && !packageStatus.installed) {
@@ -465,7 +481,7 @@ function PackageWorkbenchSurface({
           if (status.lifecycle_state === "incompatible") {
             throw new RemoteWorkbenchLoadError(
               "incompatible",
-              status.error || "应用版本与当前 ECHO AI 宿主不兼容。",
+              status.error || `应用版本与当前 ${hostBrandName()} 宿主不兼容。`,
             );
           }
         } catch (statusError) {
@@ -593,11 +609,16 @@ function PackageWorkbenchSurface({
       ) {
         return;
       }
-      void navigate(`${target.pathname}${target.search}${target.hash}`);
+      void navigate(
+        preserveWorkbenchPresentation(
+          `${target.pathname}${target.search}${target.hash}`,
+          location.search,
+        ),
+      );
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [frameOrigin, navigate]);
+  }, [frameOrigin, location.search, navigate]);
 
   const sendContext = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage(
@@ -662,7 +683,14 @@ function PackageWorkbenchSurface({
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => navigate("/workspace/agents?tab=applications")}
+          onClick={() =>
+            navigate(
+              preserveWorkbenchPresentation(
+                "/workspace/agents?tab=applications",
+                location.search,
+              ),
+            )
+          }
         >
           返回 HUB
         </Button>

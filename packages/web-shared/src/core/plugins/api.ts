@@ -10,13 +10,16 @@ import {
 
 import type {
   CapabilityInfo,
+  FeaturePackApplyResult,
   PluginMigrationReadiness,
   PluginInfo,
   PluginLifecycleHistory,
+  PluginPresetsResponse,
   PluginRuntimeProfile,
   PluginRegistryUpdates,
   PluginSmokeSummary,
   PluginPublisherTrustReport,
+  PresetApplyResult,
 } from "./types";
 import type { HubPluginInfo, DiscoveredPlugin } from "./types";
 import { looseBody } from "@/core/api/response";
@@ -353,6 +356,59 @@ export async function hubTestEchoMedia(
       reason: "Plugin endpoint is not in the generated OpenAPI schema",
       body: payload ?? {},
       errorMessage: failed("Failed to test Echo Media connection"),
+    },
+  );
+}
+
+/** Fetch official host presets and optional feature packs from PluginHub. */
+export async function fetchPluginPresets(
+  includeProEngineering = false,
+): Promise<PluginPresetsResponse> {
+  return untypedApi.get<PluginPresetsResponse>("/api/plugin-hub/presets", {
+    reason: "Host preset and feature-pack catalog endpoint",
+    query: includeProEngineering ? { include_pro_engineering: "true" } : undefined,
+    errorMessage: failed("Failed to load plugin presets"),
+  });
+}
+
+/** Apply all recommended optional runtime packs for one host preset. */
+export async function applyPluginPreset(
+  presetId: string,
+): Promise<PresetApplyResult> {
+  return untypedApi.post<PresetApplyResult>(
+    `/api/plugin-hub/presets/${encodeURIComponent(presetId)}/apply`,
+    {
+      reason: "Apply host preset endpoint",
+      body: {},
+      errorMessage: failed("Failed to apply host preset"),
+    },
+  );
+}
+
+/** Install or enable all runtime plugins in a curated feature pack. */
+export async function installFeaturePack(
+  packId: string,
+): Promise<FeaturePackApplyResult> {
+  return untypedApi.post<FeaturePackApplyResult>(
+    `/api/plugin-hub/packs/${encodeURIComponent(packId)}/install`,
+    {
+      reason: "Install curated feature pack endpoint",
+      body: {},
+      errorMessage: failed("Failed to install feature pack"),
+    },
+  );
+}
+
+/** Uninstall or disable optional runtime plugins in a curated feature pack. */
+export async function uninstallFeaturePack(
+  packId: string,
+): Promise<FeaturePackApplyResult> {
+  return untypedApi.post<FeaturePackApplyResult>(
+    `/api/plugin-hub/packs/${encodeURIComponent(packId)}/uninstall`,
+    {
+      reason: "Uninstall curated feature pack endpoint",
+      body: {},
+      errorMessage: failed("Failed to uninstall feature pack"),
     },
   );
 }

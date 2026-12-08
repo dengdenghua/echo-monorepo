@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   clearTokens: vi.fn(),
   desktopOwnerLogin: vi.fn(),
   logout: vi.fn(),
+  refreshToken: vi.fn(),
   packaged: false,
 }));
 vi.mock("@/core/backend/desktop-shell", () => ({
@@ -27,7 +28,7 @@ vi.mock("@/core/auth/api", () => ({
   getUser: mocks.getStoredUser,
   login: mocks.login,
   logout: mocks.logout,
-  refreshToken: vi.fn(),
+  refreshToken: mocks.refreshToken,
   register: vi.fn(),
   _writeToken: vi.fn(),
   _clearTokens: mocks.clearTokens,
@@ -468,4 +469,85 @@ it("names the account by its display name after a reload", async () => {
   );
 
   expect(await screen.findByText("name:Administrator")).toBeInTheDocument();
+});
+
+function makeJwt(expSeconds: number): string {
+  const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = btoa(JSON.stringify({ sub: "local:owner", exp: expSeconds }));
+  return `${header}.${payload}.sig`;
+}
+
+it("schedules at most one refresh per interval even as user changes and cancels cleanly on unmount", async () => {
+  vi.useFakeTimers();
+  try {
+    let token = makeJwt(Math.floor(Date.now() / 1000) + 120);
+    mocks.getToken.mockImplementation(() => token);
+    mocks.getMe.mockResolvedValue({
+      user_id: "local:owner",
+      actor_id: "local:owner",
+      username: "owner",
+      roles: ["user", "admin"],
+      permissions: [],
+      is_active: true,
+    });
+    let seq = 0;
+    mocks.refreshToken.mockImplementation(async () => {
+      seq += 1;
+      token = makeJwt(Math.floor(Date.now() / 1000) + 120);
+      return {
+        success: true,
+        access_token: token,
+        user: {
+          user_id: "local:owner",
+          actor_id: "local:owner",
+          username: `owner-${seq}`,
+          roles: ["user", "admin"],
+          permissions: [],
+          is_active: true,
+        },
+      };
+    });
+
+    const view = renderWithProviders(
+      <AuthProvider>
+        <AuthState />
+      </AuthProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.getByText("authenticated")).toBeInTheDocument();
+    expect(mocks.refreshToken).not.toHaveBeenCalled();
+
+    // Advance across 4 x 30s intervals; changing user identity must NOT fork extra timers.
+    for (let i = 1; i <= 4; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(i);
+    }
+
+    // Stale-token response (no new JWT) backs off to fallbackMs (20 min) instead of spinning every 30s.
+    mocks.refreshToken.mockImplementation(async () => ({
+      success: true,
+      access_token: undefined,
+    }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(5);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90_000);
+    });
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(5);
+
+    // Unmounting stops any future refresh loops completely.
+    view.unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25 * 60_000);
+    });
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(5);
+  } finally {
+    vi.useRealTimers();
+  }
 });
