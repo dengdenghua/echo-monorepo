@@ -4,8 +4,8 @@ import json
 import re
 from typing import Any
 
+from runtime.platform.models.llm import Message, ModelRequest
 from runtime.platform.process.service_provider import get_provider
-from runtime.sensing.model_router import Message, ModelRequest
 
 _FENCED_JSON = re.compile(
     r"```(?:json)?\s*\n(\{.*?\})\s*\n```",

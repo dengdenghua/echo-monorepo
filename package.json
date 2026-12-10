@@ -33,7 +33,8 @@
     "package:portable:win:os": "node scripts/package-windows-portable.mjs --app os",
     "package:portable:linux": "node scripts/package-linux-portable.mjs",
     "verify:packaging": "uv run pytest tests/scripts/test_monorepo_packaging.py -q",
-    "audit:convergence": "uv run python scripts/convergence_audit.py --verify-monorepo"
+    "audit:convergence": "uv run python scripts/convergence_audit.py --verify-monorepo",
+    "check:gates": "uv run python packages/echo-runtime/tools/lint/god_file_check.py --target frontend --strict && uv run --directory packages/echo-runtime python -m tools.lint.run_ci_gates --only untracked_source_check,god_file_check,function_length_check,sqlite_schema_check,raw_fetch_check,import_direction_check,orphan_module_check,exception_audit,doc_claims_check,auth_actor_check,hardcoded_path_check,mypy_ratchet,ruff_check,ruff_format"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

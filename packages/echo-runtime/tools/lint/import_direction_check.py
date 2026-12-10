@@ -83,6 +83,7 @@ _FORBIDDEN_EDGES: tuple[tuple[str, str], ...] = (
     ("tentacle", "sensing.gateway"),
     ("platform.plugins", "sensing"),
     ("platform.process", "sensing.gateway"),
+    ("platform.llm_infra", "sensing"),
 )
 
 # Always-allowed target prefix — the shared primitives base used by all

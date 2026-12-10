@@ -23,9 +23,7 @@ jobs:
       - working-directory: packages/echo-runtime
         run: >-
           uv run python -m tools.lint.run_ci_gates --only
-          untracked_source_check,god_file_check,sqlite_schema_check,import_direction_check,orphan_module_check,feature_flag_consumption_check,async_lock_check,async_blocking_check,root_hygiene,repo_url_check,invariant_check,fixture_visibility_check,skill_dedup_check,skill_cross_dir_check,protocol_method_drift,exception_audit,desktop_core_sync_check,count_tests,doc_claims_check,auth_actor_check,hardcoded_path_check
-      - working-directory: packages/echo-runtime
-        run: uv run ruff check runtime
+          untracked_source_check,god_file_check,function_length_check,raw_fetch_check,sqlite_schema_check,import_direction_check,orphan_module_check,feature_flag_consumption_check,async_lock_check,async_blocking_check,root_hygiene,repo_url_check,invariant_check,fixture_visibility_check,skill_dedup_check,skill_cross_dir_check,protocol_method_drift,exception_audit,desktop_core_sync_check,count_tests,doc_claims_check,auth_actor_check,hardcoded_path_check,mypy_ratchet,ruff_check,ruff_format
       - working-directory: packages/echo-runtime
         run: uv run pytest tests -q -m "not slow"
       - working-directory: packages/echo-runtime
@@ -54,9 +52,10 @@ jobs:
       - run: uv sync --locked --all-packages --extra serve --extra dev
       - run: corepack pnpm install --frozen-lockfile
       - working-directory: packages/echo-runtime
-        run: uv run pytest tests/test_r3_hardening.py -q
+        run: uv run pytest tests/test_r3_hardening.py tests/test_default_hard_sandbox.py -q
       - working-directory: packages/echo-runtime
         run: uv run python -m runtime.evals.harness_ablation_eval
+      - run: uv run pytest tests/scripts/test_monorepo_packaging.py -q
       - run: corepack pnpm test:electron-shared
       - run: corepack pnpm test:os:electron
       - run: corepack pnpm test:ai:electron
