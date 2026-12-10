@@ -6,6 +6,8 @@ export interface SettingsPagesCopy {
     codingDescription: string;
     browserAutomation: string;
     desktopAutomation: string;
+    computerControl: string;
+    computerControlDescription: string;
     groupAccount: string;
     groupWorkspace: string;
     groupCapabilities: string;
@@ -59,6 +61,8 @@ const zhCN: SettingsPagesCopy = {
     codingDescription: "管理编码工作流、项目连接、执行环境与并行工作树。",
     browserAutomation: "浏览器自动化",
     desktopAutomation: "桌面自动化",
+    computerControl: "电脑操控与安全",
+    computerControlDescription: "集中管理浏览器接管、桌面键鼠授权以及沙箱与执行审批边界。",
     groupAccount: "账户与方案",
     groupWorkspace: "体验与工作方式",
     groupCapabilities: "能力与安全",
@@ -155,6 +159,8 @@ export const enUS: SettingsPagesCopy = {
       "Manage coding workflows, project connections, execution environments, and parallel worktrees.",
     browserAutomation: "Browser automation",
     desktopAutomation: "Desktop automation",
+    computerControl: "Computer control & safety",
+    computerControlDescription: "Manage browser takeover, desktop input permissions, and execution boundaries in one place.",
     groupAccount: "Account & plan",
     groupWorkspace: "Experience & workflow",
     groupCapabilities: "Capabilities & security",
@@ -254,6 +260,8 @@ const jaJP: SettingsPagesCopy = {
       "コーディングワークフロー、プロジェクト連携、実行環境、並列ワークツリーを管理します。",
     browserAutomation: "ブラウザ自動化",
     desktopAutomation: "デスクトップ自動化",
+    computerControl: "コンピュータ操作と安全",
+    computerControlDescription: "ブラウザ制御、デスクトップ権限、実行サンドボックスを一元管理します。",
     groupAccount: "アカウントとプラン",
     groupWorkspace: "体験とワークフロー",
     groupCapabilities: "機能とセキュリティ",
@@ -353,6 +361,8 @@ const koKR: SettingsPagesCopy = {
       "코딩 워크플로우, 프로젝트 연결, 실행 환경 및 병렬 워크트리를 관리합니다.",
     browserAutomation: "브라우저 자동화",
     desktopAutomation: "데스크톱 자동화",
+    computerControl: "컴퓨터 제어 및 보안",
+    computerControlDescription: "브라우저 제어, 데스크톱 권한 및 실행 보안 경계를 한곳에서 관리합니다.",
     groupAccount: "계정 및 요금제",
     groupWorkspace: "경험 및 작업 방식",
     groupCapabilities: "기능 및 보안",

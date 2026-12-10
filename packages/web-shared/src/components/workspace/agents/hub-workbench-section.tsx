@@ -81,8 +81,11 @@ export function buildWorkbenchRows({
   locale?: string;
 }): HubWorkbenchRow[] {
   return WORKBENCH_BUILTIN_APPS.flatMap((app): HubWorkbenchRow[] => {
+    // HUB only hosts installable/manageable extensions; core built-in surfaces
+    // (本地数据库, 邮箱, 广场) live natively in the shell & Workbench.
+    if (app.delivery === "core") return [];
     const isInSidebar = enabledModuleIdSet.has(app.moduleId);
-    const isCore = app.delivery === "core";
+    const isCore = false;
     const packageStatus = app.packageId
       ? workbenchPackageStatuses.get(app.packageId)
       : undefined;

@@ -53,6 +53,23 @@ function HubAssetRedirect({ tab }: { tab: "plugins" | "skills" }) {
   );
 }
 
+function HubAliasRedirect() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  if (!params.has("surface")) {
+    params.set("surface", "chat");
+  }
+  return (
+    <Navigate
+      to={preserveWorkbenchPresentation(
+        `/workspace/agents?${params.toString()}`,
+        location.search,
+      )}
+      replace
+    />
+  );
+}
+
 function RouteTransition() {
   return (
     <div
@@ -222,6 +239,7 @@ export function createWorkspaceRoute({
         element={<WorkspaceRedirect to="/workspace/settings?section=tools" />}
       />
       <Route path="agents" element={<AgentsPage />} />
+      <Route path="hub" element={<HubAliasRedirect />} />
       <Route path="agents/new" element={<AgentsNewPage />} />
       <Route path="skills" element={<HubAssetRedirect tab="skills" />} />
       <Route path="community" element={<CommunityPage />} />

@@ -210,7 +210,7 @@ export function DesktopIntentStage({
               onStorage={() => appLauncher.openSystemSettingsSection("sharing")}
               onModel={() => appLauncher.openSystemAgentSettings("models")}
               onPermissions={() =>
-                appLauncher.openSystemAgentSettings("automationSecurity")
+                appLauncher.openSystemAgentSettings("computerControl")
               }
               onStart={(prompt) =>
                 appLauncher.openApp(

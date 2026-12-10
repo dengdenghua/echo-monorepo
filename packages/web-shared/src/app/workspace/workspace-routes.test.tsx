@@ -39,6 +39,10 @@ vi.mock("./mail/page", () => ({
   default: () => <div data-testid="mail-page">Mail</div>,
 }));
 
+vi.mock("./agents/page", () => ({
+  default: () => <div data-testid="agents-page">Agents</div>,
+}));
+
 function renderWorkspaceRoute(initialEntry: string) {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
@@ -75,5 +79,13 @@ describe("createWorkspaceRoute", () => {
     renderWorkspaceRoute("/workspace/realtime/echo-assistant");
     expect(await screen.findByTestId("assistant-alias-wrapper")).toBeInTheDocument();
     expect(screen.getByTestId("chat-page")).toBeInTheDocument();
+  });
+
+  it("redirects /workspace/hub to /workspace/agents while preserving query params", async () => {
+    renderWorkspaceRoute("/workspace/hub?tab=engines");
+    expect(await screen.findByTestId("agents-page")).toBeInTheDocument();
+    expect(screen.getByTestId("ws-path")).toHaveTextContent(
+      "/workspace/agents?tab=engines&surface=chat",
+    );
   });
 });

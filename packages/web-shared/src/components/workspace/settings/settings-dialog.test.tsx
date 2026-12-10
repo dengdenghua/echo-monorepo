@@ -34,8 +34,11 @@ describe("SettingsDialog", () => {
     expect(normalizeSettingsSection("personalSpace")).toBe("privacy");
     expect(normalizeSettingsSection("session")).toBe("privacy");
     expect(normalizeSettingsSection("conversation")).toBe("conversation");
-    expect(normalizeSettingsSection("automation")).toBe("browserAutomation");
-    expect(normalizeSettingsSection("sandbox")).toBe("automationSecurity");
+    expect(normalizeSettingsSection("automation")).toBe("computerControl");
+    expect(normalizeSettingsSection("browserAutomation")).toBe("computerControl");
+    expect(normalizeSettingsSection("desktopAutomation")).toBe("computerControl");
+    expect(normalizeSettingsSection("automationSecurity")).toBe("computerControl");
+    expect(normalizeSettingsSection("sandbox")).toBe("computerControl");
     expect(normalizeSettingsSection("modelSharing")).toBe("hotspot");
     expect(normalizeSettingsSection("sharing")).toBe("hotspot");
     expect(normalizeSettingsSection("hotspot")).toBe("hotspot");
@@ -59,25 +62,33 @@ describe("SettingsDialog", () => {
     expect(search).toHaveValue("");
   });
 
-  it("exposes browser and desktop automation as independent destinations", () => {
+  it("merges browser, desktop automation, and safety into one Computer Control destination", async () => {
+    const user = userEvent.setup();
     renderWithProviders(
       <SettingsDialog
         open
-        defaultSection="browserAutomation"
+        defaultSection="computerControl"
         onOpenChange={vi.fn()}
       />,
       { locale: "zh-CN" },
     );
 
     expect(
-      screen.getByRole("button", { name: "浏览器自动化" }),
+      screen.getByRole("button", { name: "电脑操控与安全" }),
     ).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "浏览器自动化" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "桌面自动化" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "执行与安全" })).toBeNull();
+
     expect(
-      screen.getByRole("button", { name: "桌面自动化" }),
+      screen.getByRole("tab", { name: /浏览器自动化/ }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "执行与安全" }),
-    ).toBeInTheDocument();
+    const desktopTab = screen.getByRole("tab", { name: /桌面自动化/ });
+    expect(desktopTab).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /执行与安全/ })).toBeInTheDocument();
+
+    await user.click(desktopTab);
+    expect(desktopTab).toHaveAttribute("aria-selected", "true");
 
     const destinations = screen
       .getAllByRole("button")
@@ -87,10 +98,7 @@ describe("SettingsDialog", () => {
       destinations.indexOf("对话"),
     );
     expect(destinations.indexOf("对话")).toBeLessThan(
-      destinations.indexOf("浏览器自动化"),
-    );
-    expect(destinations.indexOf("浏览器自动化")).toBeLessThan(
-      destinations.indexOf("桌面自动化"),
+      destinations.indexOf("电脑操控与安全"),
     );
   });
 

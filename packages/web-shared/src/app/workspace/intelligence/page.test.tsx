@@ -73,4 +73,35 @@ describe("IntelligencePage", () => {
     expect(screen.queryByRole("tab", { name: "Swarm 蜂群" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Subagent 子代理" })).toBeNull();
   });
+
+  it("hides the empty panels tab when no workspace panels exist and unifies creation in one menu", async () => {
+    const user = userEvent.setup();
+    resetPanelsForTests();
+    renderWithProviders(<IntelligencePage />, {
+      locale: "zh-CN",
+      initialRoute: "/workspace/intelligence",
+    });
+
+    expect(screen.queryByRole("tab", { name: "面板" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /新建自动化/ }));
+    expect(
+      await screen.findByRole("menuitem", { name: /新建 Agent 自动化/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: /新建情报订阅/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: /在对话中创建/ }),
+    ).toBeVisible();
+  });
+
+  it("localizes headers and tabs cleanly in English", () => {
+    renderWithProviders(<IntelligencePage />, {
+      locale: "en-US",
+      initialRoute: "/workspace/intelligence",
+    });
+    expect(screen.getByText("Automation")).toBeVisible();
+    expect(screen.getByRole("button", { name: /New Automation/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Agent Tasks/ })).toBeVisible();
+  });
 });

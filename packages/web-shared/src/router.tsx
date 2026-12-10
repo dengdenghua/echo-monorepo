@@ -58,6 +58,15 @@ function HubAssetRedirect({ tab }: { tab: "plugins" | "skills" }) {
   return <Navigate to={`/workspace/agents?${params.toString()}`} replace />;
 }
 
+function HubAliasRedirect() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  if (!params.has("surface")) {
+    params.set("surface", "chat");
+  }
+  return <Navigate to={`/workspace/agents?${params.toString()}`} replace />;
+}
+
 function SettingsRoute() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -279,6 +288,7 @@ export function AppRouter() {
                     }
                   />
                   <Route path="agents" element={<AgentsPage />} />
+                  <Route path="hub" element={<HubAliasRedirect />} />
                   <Route path="agents/new" element={<AgentsNewPage />} />
                   <Route
                     path="skills"

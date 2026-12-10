@@ -69,10 +69,8 @@ import {
 import { useCustomAcpEngines } from "@/core/engines/acp-api";
 import { hubCopy } from "@/core/i18n/locales/hub";
 import { matchesCustomAcpFilter } from "./custom-acp-engines-section";
-import {
-  EngineStoreSection,
-  matchesEngineStatusFilter,
-} from "./engine-store-section";
+import { matchesEngineStatusFilter } from "./engine-store-section";
+import { HubEnginesTab } from "./hub-engines-tab";
 import {
   HubAppsFilterBar,
   type HubAppStatusFilter,
@@ -149,6 +147,7 @@ export function AgentWorldUnified() {
   // State
   const [searchQuery, setSearchQuery] = useState("");
   const [appsFilter, setAppsFilter] = useState<HubAppStatusFilter>("all");
+  const [enginesFilter, setEnginesFilter] = useState<HubAppStatusFilter>("all");
   const marketRoute = useMemo(
     () => resolveHubMarketRoute(location.search),
     [location.search],
@@ -417,6 +416,7 @@ export function AgentWorldUnified() {
       params.delete("view");
       params.delete("plugin");
       if (section === "applications") params.set("tab", "applications");
+      if (section === "engines") params.set("tab", "engines");
       if (section === "plugins") {
         params.set("tab", "plugins");
         params.set("view", "featured");
@@ -560,23 +560,21 @@ export function AgentWorldUnified() {
   const engineUpdateCount = engineItems.filter((engine) =>
     matchesEngineStatusFilter(engine, "updatable"),
   ).length;
-  const totalUpdateCount = workbenchUpdateCount + engineUpdateCount;
+  const engineFilterCounts = {
+    all: engineItems.length + customAcpItems.length,
+    installed:
+      engineItems.filter((engine) =>
+        matchesEngineStatusFilter(engine, "installed"),
+      ).length + customAcpItems.filter((engine) => engine.enabled).length,
+    updatable: engineUpdateCount,
+  };
   const appsFilterCounts = {
-    all:
-      workbenchRows.length +
-      bundledAppRows.length +
-      engineItems.length +
-      customAcpItems.length +
-      personalAppsCount,
+    all: workbenchRows.length + bundledAppRows.length + personalAppsCount,
     installed:
       workbenchRows.filter((row) => row.isInstalled).length +
       bundledAppRows.filter((row) => row.isInstalled).length +
-      engineItems.filter((engine) =>
-        matchesEngineStatusFilter(engine, "installed"),
-      ).length +
-      customAcpItems.filter((engine) => engine.enabled).length +
       personalAppsCount,
-    updatable: totalUpdateCount,
+    updatable: workbenchUpdateCount,
   };
   const filteredWorkbenchRows = workbenchRows.filter(
     (row) => row.matchesQuery && row.matchesFilter,
@@ -584,19 +582,18 @@ export function AgentWorldUnified() {
   const filteredEnginesCount =
     engineItems.filter(
       (engine) =>
-        matchesEngineStatusFilter(engine, appsFilter) &&
+        matchesEngineStatusFilter(engine, enginesFilter) &&
         (!normalizedSearch ||
           `${engine.id} ${engine.name}`
             .toLowerCase()
             .includes(normalizedSearch)),
     ).length +
     customAcpItems.filter((engine) =>
-      matchesCustomAcpFilter(engine, appsFilter, normalizedSearch),
+      matchesCustomAcpFilter(engine, enginesFilter, normalizedSearch),
     ).length;
   const hasAnyApplicationMatch =
     filteredWorkbenchRows.length > 0 ||
     filteredBundledAppRows.length > 0 ||
-    filteredEnginesCount > 0 ||
     (appsFilter !== "updatable" && personalAppsCount > 0);
 
   const searchPlaceholder =
@@ -604,7 +601,9 @@ export function AgentWorldUnified() {
       ? hub.search.skills
       : activeMarket === "plugins"
         ? hub.search.plugins
-        : hub.search.applications;
+        : activeMarket === "engines"
+          ? hub.search.engines
+          : hub.search.applications;
 
   if (orgRedirectTarget) {
     return (
@@ -659,12 +658,26 @@ export function AgentWorldUnified() {
                     className="h-9 gap-1.5 px-3 text-ui"
                   >
                     <span>{hub.tabs.applications}</span>
-                    {totalUpdateCount > 0 ? (
+                    {workbenchUpdateCount > 0 ? (
                       <span
                         data-testid="hub-apps-update-badge"
                         className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-micro font-semibold leading-4 text-primary"
                       >
-                        {totalUpdateCount}
+                        {workbenchUpdateCount}
+                      </span>
+                    ) : null}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="engines"
+                    className="h-9 gap-1.5 px-3 text-ui"
+                  >
+                    <span>{hub.tabs.engines}</span>
+                    {engineUpdateCount > 0 ? (
+                      <span
+                        data-testid="hub-engines-update-badge"
+                        className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/15 px-1.5 text-micro font-semibold leading-4 text-primary"
+                      >
+                        {engineUpdateCount}
                       </span>
                     ) : null}
                   </TabsTrigger>
@@ -773,11 +786,6 @@ export function AgentWorldUnified() {
                     bundledAppMutation.mutate({ id: pluginId, action })
                   }
                 />
-                <EngineStoreSection
-                  searchQuery={searchQuery}
-                  statusFilter={appsFilter}
-                  hideWhenEmpty
-                />
                 {!hasAnyApplicationMatch &&
                 (normalizedSearch || appsFilter !== "all") ? (
                   <div
@@ -794,6 +802,17 @@ export function AgentWorldUnified() {
                     <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                       {normalizedSearch ? (
                         <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              navigateToHubSection("engines", {
+                                preserveSearch: true,
+                              })
+                            }
+                          >
+                            {hub.apps.searchInEngines(searchQuery)}
+                          </Button>
                           <Button
                             size="sm"
                             variant="outline"
@@ -837,6 +856,19 @@ export function AgentWorldUnified() {
                   </div>
                 ) : null}
               </section>
+            </TabsContent>
+
+            <TabsContent value="engines" className="mt-0">
+              <HubEnginesTab
+                copy={hub}
+                enginesFilter={enginesFilter}
+                filterCounts={engineFilterCounts}
+                searchQuery={searchQuery}
+                hasAnyEngineMatch={filteredEnginesCount > 0}
+                onFilterChange={setEnginesFilter}
+                onNavigateSection={navigateToHubSection}
+                onClearSearch={() => setSearchQuery("")}
+              />
             </TabsContent>
 
             <TabsContent value="plugins" className="mt-0">

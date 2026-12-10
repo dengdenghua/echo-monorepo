@@ -8,7 +8,7 @@ export const LOCAL_LIBRARY_INSTALLED_ONLY = false;
 // since #22 (CUA productization).
 export const HIDDEN_LOCAL_AGENT_IDS = new Set(["admin"]);
 
-export type HubMarketSection = "applications" | "plugins" | "skills";
+export type HubMarketSection = "applications" | "engines" | "plugins" | "skills";
 export type HubApplicationView =
   | "featured"
   | "all"
@@ -42,6 +42,9 @@ export function resolveHubMarketRoute(search: string): {
   const tab = params.get("tab");
   if (tab === "skills" || tab === "skill-packs") {
     return { section: "skills", applicationView: "all" };
+  }
+  if (tab === "engines") {
+    return { section: "engines", applicationView: "all" };
   }
   if (tab === "applications" || tab === "apps" || tab === "assets") {
     return { section: "applications", applicationView: "all" };

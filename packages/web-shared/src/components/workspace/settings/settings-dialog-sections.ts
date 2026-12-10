@@ -41,9 +41,7 @@ export type SettingsNavSection = {
 
 export const ADVANCED_SETTINGS_SECTION_IDS: ReadonlySet<SettingsSection> = new Set([
   "coding",
-  "browserAutomation",
-  "desktopAutomation",
-  "automationSecurity",
+  "computerControl",
   "privacy",
   "observability",
 ]);
@@ -64,9 +62,7 @@ export interface SettingsSectionLabels {
   notification: string;
   coding: string;
   tools: string;
-  browserAutomation: string;
-  desktopAutomation: string;
-  automationSecurity: string;
+  computerControl: string;
   privacy: string;
   observability: string;
   about: string;
@@ -222,55 +218,33 @@ export function buildSettingsSections(
       ],
     },
     {
-      id: "browserAutomation",
+      id: "computerControl",
       group: "capabilities",
       advanced: true,
-      label: labels.browserAutomation,
-      icon: Globe2Icon,
+      label: labels.computerControl,
+      icon: MonitorIcon,
       keywords: [
         "browser",
         "relay",
         "extension",
         "link",
-        "浏览器",
-        "扩展",
-        "链接",
-        ...sectionKeywords.automation,
-      ],
-    },
-    {
-      id: "desktopAutomation",
-      group: "capabilities",
-      advanced: true,
-      label: labels.desktopAutomation,
-      icon: MonitorIcon,
-      keywords: [
         "desktop",
         "computer",
         "screen recording",
         "accessibility",
-        "桌面",
-        "电脑",
-        "屏幕录制",
-        "辅助功能",
-        ...sectionKeywords.automation,
-      ],
-    },
-    {
-      id: "automationSecurity",
-      group: "capabilities",
-      advanced: true,
-      label: labels.automationSecurity,
-      icon: ZapIcon,
-      keywords: [
         "automation",
         "security",
         "sandbox",
         "execution",
         "permission",
-        "browser",
-        "desktop",
         "approval",
+        "浏览器",
+        "扩展",
+        "链接",
+        "桌面",
+        "电脑",
+        "屏幕录制",
+        "辅助功能",
         "沙箱",
         "执行",
         "权限",

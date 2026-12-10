@@ -310,7 +310,7 @@ describe("HUB market shell", () => {
       within(screen.getByTestId("hub-market-navigation"))
         .getAllByRole("tab")
         .map((tab) => tab.textContent?.trim()),
-    ).toEqual(["应用", "插件", "技能"]);
+    ).toEqual(["应用", "引擎", "插件", "技能"]);
   });
 
   it("maps HUB tabs cleanly and routes legacy agent deep links to Organization", () => {
@@ -738,39 +738,60 @@ describe("HUB market shell", () => {
       },
     );
 
-    // Update badge sums workbench update (design) + engine update (antigravity) = 2
+    // Pure built-in system surfaces (本地数据库, 邮箱, 广场) stay out of HUB Apps
+    expect(screen.queryByRole("button", { name: /本地数据库/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^邮箱/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^广场/ })).toBeNull();
+
+    // Update badges split: 1 app update (design) + 1 engine update (antigravity)
     await waitFor(() =>
       expect(screen.getByTestId("hub-apps-update-badge")).toHaveTextContent(
-        "2",
+        "1",
       ),
+    );
+    expect(screen.getByTestId("hub-engines-update-badge")).toHaveTextContent(
+      "1",
     );
     expect(
       await screen.findByRole("button", { name: "更新设计画布" }),
     ).toBeVisible();
 
-    // Searching Antigravity matches Antigravity CLI without showing false "没有与 Antigravity 匹配的应用"
+    // Unknown search in Apps offers cross-tab links including 引擎 / 插件 / 技能
     const searchInput = screen.getByTestId("agents-search-input");
     await user.type(searchInput, "Antigravity");
-    expect(screen.getByTestId("engine-antigravity")).toBeVisible();
-    expect(screen.queryByText(/没有与“Antigravity”匹配的应用/)).toBeNull();
-    expect(screen.queryByTestId("hub-apps-empty-state")).toBeNull();
+    const emptyApps = await screen.findByTestId("hub-apps-empty-state");
+    expect(emptyApps).toHaveTextContent("未找到与“Antigravity”匹配的应用。");
+    await user.click(
+      within(emptyApps).getByRole("button", {
+        name: "在「引擎」中搜索“Antigravity”",
+      }),
+    );
+    expect(await screen.findByTestId("engine-antigravity")).toBeVisible();
 
-    // Unknown search shows unified empty state with cross-tab jump links
+    // Switching back to Apps and searching an unknown term shows all jump actions
+    await user.click(screen.getByRole("tab", { name: /应用/ }));
     await user.clear(searchInput);
     await user.type(searchInput, "nonexistent-xyz");
     const emptyState = await screen.findByTestId("hub-apps-empty-state");
-    expect(emptyState).toHaveTextContent("未找到与“nonexistent-xyz”匹配的应用或执行引擎。");
+    expect(emptyState).toHaveTextContent("未找到与“nonexistent-xyz”匹配的应用。");
+    expect(
+      within(emptyState).getByRole("button", {
+        name: "在「引擎」中搜索“nonexistent-xyz”",
+      }),
+    ).toBeVisible();
     expect(
       within(emptyState).getByRole("button", {
         name: "在「插件」中搜索“nonexistent-xyz”",
       }),
     ).toBeVisible();
 
-    // Filtering by 可更新 shows only updatable items and clears query on normal tab switch
+    // Filtering Apps by 可更新 shows design update; filtering Engines shows Antigravity update
     await user.clear(searchInput);
     await user.click(screen.getByTestId("hub-apps-filter-updatable"));
-    expect(screen.getByTestId("engine-antigravity")).toBeVisible();
     expect(screen.getByRole("button", { name: "更新设计画布" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: /引擎/ }));
+    await user.click(screen.getByTestId("hub-apps-filter-updatable"));
+    expect(await screen.findByTestId("engine-antigravity")).toBeVisible();
 
     await user.type(searchInput, "temporary");
     await user.click(screen.getByRole("tab", { name: "插件" }));

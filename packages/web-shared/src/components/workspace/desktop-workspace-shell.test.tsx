@@ -151,9 +151,12 @@ describe("DesktopWorkspaceShell", () => {
     expect(within(topCore).getByRole("link", { name: "组织" })).toBeVisible();
 
     const lowerCustom = screen.getByTestId("desktop-rail-custom");
-    // Knowledge is pre-loaded in lower custom zone without repeating top core icons
+    // Knowledge & Automation are pre-loaded in lower custom zone without repeating top core icons
     expect(
       within(lowerCustom).getByRole("link", { name: "知识库" }),
+    ).toBeVisible();
+    expect(
+      within(lowerCustom).getByRole("link", { name: "自动化" }),
     ).toBeVisible();
     expect(
       within(lowerCustom).queryByRole("link", { name: "对话" }),

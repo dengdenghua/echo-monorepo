@@ -1,9 +1,25 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { MessageCirclePlusIcon, PlusIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  HistoryIcon,
+  LayoutTemplateIcon,
+  MessageCirclePlusIcon,
+  PanelsTopLeftIcon,
+  PlusIcon,
+  RssIcon,
+  ZapIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentAutomationDialog } from "@/components/workspace/automation/agent-automation-dialog";
 import { AgentAutomationsTab } from "@/components/workspace/automation/agent-automations-tab";
@@ -18,13 +34,18 @@ import {
   WorkspaceBody,
   WorkspaceContainer,
 } from "@/components/workspace/workspace-container";
+import { useI18n } from "@/core/i18n/hooks";
+import { automationPageCopy } from "@/core/i18n/locales/automation-page";
 import { PanelHost } from "@/core/panels/panel-host";
+import { usePanels } from "@/core/panels/use-panels";
 
 export default function IntelligencePage({
   initialTab,
 }: {
   initialTab?: string;
 } = {}) {
+  const { locale } = useI18n();
+  const copy = automationPageCopy(locale);
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab") || initialTab || "agent-automations";
   const [activeTab, setActiveTab] = useState(requestedTab);
@@ -37,6 +58,12 @@ export default function IntelligencePage({
     useState<AutomationTemplate | null>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const workspacePanels = usePanels({ zone: "workspace" });
+  const hasWorkspacePanels = workspacePanels.length > 0;
+  const effectiveTab =
+    activeTab === "panels" && !hasWorkspacePanels
+      ? "agent-automations"
+      : activeTab;
 
   const openCreate = (template: AutomationTemplate | null = null) => {
     setPresetTemplate(template);
@@ -49,82 +76,108 @@ export default function IntelligencePage({
         <div className="flex h-full min-h-0 w-full flex-col bg-background">
           <header className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/24 px-3 py-2 sm:h-12 sm:py-0">
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold">自动化</div>
+              <div className="truncate text-sm font-semibold">{copy.title}</div>
               <div className="hidden truncate text-xs text-muted-foreground sm:block">
-                定时 Agent 任务、运行收件箱与情报订阅
+                {copy.subtitle}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 bg-card/80 px-2 text-xs sm:h-7 sm:px-2.5"
-                onClick={() => setAgentDialogOpen(true)}
-              >
-                <PlusIcon className="mr-1.5 size-3.5" />
-                <span className="hidden sm:inline">新建 Agent 自动化</span>
-                <span className="sm:hidden">Agent</span>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 bg-card/80 px-2 text-xs sm:h-7 sm:px-2.5"
-                onClick={() => openCreate()}
-              >
-                <PlusIcon className="mr-1.5 size-3.5" />
-                <span className="hidden sm:inline">新建订阅</span>
-                <span className="sm:hidden">订阅</span>
-              </Button>
-              <Button
-                size="sm"
-                className="h-8 px-2 text-xs sm:h-7 sm:px-2.5"
-                onClick={() =>
-                  navigate(
-                    "/workspace/realtime/new?prompt=" +
-                      encodeURIComponent("帮我创建一个自动化订阅任务"),
-                  )
-                }
-              >
-                <MessageCirclePlusIcon className="mr-1.5 size-3.5" />
-                <span className="hidden sm:inline">在对话中创建</span>
-                <span className="sm:hidden">对话创建</span>
-              </Button>
-            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" className="h-8 gap-1.5 px-2.5 text-xs sm:h-7">
+                  <PlusIcon className="size-3.5" />
+                  <span>{copy.createButton}</span>
+                  <ChevronDownIcon className="size-3 opacity-80" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-72">
+                <DropdownMenuItem
+                  onSelect={() => setAgentDialogOpen(true)}
+                  className="items-start gap-2.5 py-2"
+                >
+                  <ZapIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">{copy.createAgentTitle}</div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                      {copy.createAgentDesc}
+                    </div>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => openCreate()}
+                  className="items-start gap-2.5 py-2"
+                >
+                  <RssIcon className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">
+                      {copy.createSubscriptionTitle}
+                    </div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                      {copy.createSubscriptionDesc}
+                    </div>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() =>
+                    void navigate(
+                      "/workspace/realtime/new?prompt=" +
+                        encodeURIComponent(copy.chatDefaultPrompt),
+                    )
+                  }
+                  className="items-start gap-2.5 py-2"
+                >
+                  <MessageCirclePlusIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">{copy.createInChatTitle}</div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                      {copy.createInChatDesc}
+                    </div>
+                  </div>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </header>
 
           <div className="min-h-0 flex-1 overflow-auto bg-background p-2.5 sm:p-3">
-            <Tabs value={activeTab} onValueChange={setActiveTab}>
+            <Tabs value={effectiveTab} onValueChange={setActiveTab}>
               <TabsList variant="line" className="mb-3 h-8 w-fit">
                 <TabsTrigger
                   value="agent-automations"
-                  className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
                 >
-                  Agent 自动化
+                  <ZapIcon className="size-3.5" />
+                  <span>{copy.tabs.agentAutomations}</span>
                 </TabsTrigger>
                 <TabsTrigger
                   value="configured"
-                  className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
                 >
-                  情报订阅
+                  <RssIcon className="size-3.5" />
+                  <span>{copy.tabs.subscriptions}</span>
                 </TabsTrigger>
                 <TabsTrigger
                   value="history"
-                  className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
                 >
-                  执行历史
+                  <HistoryIcon className="size-3.5" />
+                  <span>{copy.tabs.history}</span>
                 </TabsTrigger>
                 <TabsTrigger
                   value="templates"
-                  className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
                 >
-                  任务模板
+                  <LayoutTemplateIcon className="size-3.5" />
+                  <span>{copy.tabs.templates}</span>
                 </TabsTrigger>
-                <TabsTrigger
-                  value="panels"
-                  className="h-8 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
-                >
-                  面板
-                </TabsTrigger>
+                {hasWorkspacePanels ? (
+                  <TabsTrigger
+                    value="panels"
+                    className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  >
+                    <PanelsTopLeftIcon className="size-3.5" />
+                    <span>{copy.tabs.panels}</span>
+                  </TabsTrigger>
+                ) : null}
               </TabsList>
 
               <TabsContent value="agent-automations" className="mt-0">
@@ -148,11 +201,13 @@ export default function IntelligencePage({
                 />
               </TabsContent>
 
-              <TabsContent value="panels" className="mt-0">
-                {/* Composition-layer host: every registered workspace panel
-                    renders here; new panels are register-and-done. */}
-                <PanelHost zone="workspace" />
-              </TabsContent>
+              {hasWorkspacePanels ? (
+                <TabsContent value="panels" className="mt-0">
+                  {/* Composition-layer host: only rendered when workspace panels
+                      are registered so empty extension slots never clutter the bar. */}
+                  <PanelHost zone="workspace" />
+                </TabsContent>
+              ) : null}
             </Tabs>
           </div>
         </div>

@@ -1,6 +1,6 @@
 export const DESKTOP_PIN_KEY = "echo.desktop.pins.v1";
 export const DEFAULT_DESKTOP_PINS: string[] = [
-  "chat", "local-knowledge", "hr", "assistant",
+  "chat", "local-knowledge", "automation", "hr", "assistant",
 ];
 
 export function parseDesktopPins(raw: string | null): string[] {

@@ -37,14 +37,16 @@ import { Suspense } from "react";
 import { getSettingsUxCopy } from "./settings-ux-copy";
 import AppearanceSettingsPage from "./appearance-settings-page";
 import { CodingToolboxPanel } from "./coding-toolbox-panel";
-import type { SettingsSection } from "./settings-sections";
+import { ComputerControlSettingsPage } from "./computer-control-settings-page";
+import {
+  resolveComputerControlSubTab,
+  type ComputerControlSubTab,
+  type SettingsSection,
+} from "./settings-sections";
 import {
   AboutSettingsPage,
   AccountSettingsPage,
-  AutomationSecuritySettingsPage,
-  BrowserAutomationSettingsPage,
   ConversationSettingsPage,
-  DesktopAutomationSettingsPage,
   HotspotSettingsPage,
   McpSettingsPage,
   MemorySettingsPage,
@@ -122,6 +124,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const queryClient = useQueryClient();
   const [activeSection, setActiveSection] =
     useState<SettingsSection>(defaultSection);
+  const [computerControlSubTab, setComputerControlSubTab] =
+    useState<ComputerControlSubTab>(() =>
+      resolveComputerControlSubTab(defaultSection),
+    );
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     isAdvancedSettingsSection(defaultSection),
   );
@@ -168,6 +174,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     // This allows triggers like "About" to open the dialog directly on that page.
     if (dialogProps.open) {
       setActiveSection(defaultSection);
+      setComputerControlSubTab(resolveComputerControlSubTab(defaultSection));
       if (isAdvancedSettingsSection(defaultSection)) {
         setAdvancedOpen(true);
       }
@@ -230,9 +237,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
         notification: t.settings.sections.notification,
         coding: dialogCopy.coding,
         tools: dialogCopy.tools,
-        browserAutomation: dialogCopy.browserAutomation,
-        desktopAutomation: dialogCopy.desktopAutomation,
-        automationSecurity: dialogCopy.automationSecurity,
+        computerControl: dialogCopy.computerControl,
         privacy: t.settings.sections.privacy,
         observability: t.settings.sections.observability,
         about: t.settings.sections.about,
@@ -662,9 +667,12 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   </header>
                   <CodingToolboxPanel
                     onOpen={(target) => {
-                      setActiveSection(
-                        target === "tools" ? "tools" : "automationSecurity",
-                      );
+                      if (target === "tools") {
+                        setActiveSection("tools");
+                      } else {
+                        setComputerControlSubTab("security");
+                        setActiveSection("computerControl");
+                      }
                     }}
                   />
                 </section>
@@ -679,20 +687,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   <McpSettingsPage />
                 </Suspense>
               )}
-              {hasSettingsResults && activeSection === "automationSecurity" && (
-                <Suspense fallback={<SettingsPageSkeleton />}>
-                  <AutomationSecuritySettingsPage />
-                </Suspense>
-              )}
-              {hasSettingsResults && activeSection === "browserAutomation" && (
-                <Suspense fallback={<SettingsPageSkeleton />}>
-                  <BrowserAutomationSettingsPage />
-                </Suspense>
-              )}
-              {hasSettingsResults && activeSection === "desktopAutomation" && (
-                <Suspense fallback={<SettingsPageSkeleton />}>
-                  <DesktopAutomationSettingsPage />
-                </Suspense>
+              {hasSettingsResults && activeSection === "computerControl" && (
+                <ComputerControlSettingsPage initialTab={computerControlSubTab} />
               )}
               {hasSettingsResults && activeSection === "privacy" && (
                 <Suspense fallback={<SettingsPageSkeleton />}>

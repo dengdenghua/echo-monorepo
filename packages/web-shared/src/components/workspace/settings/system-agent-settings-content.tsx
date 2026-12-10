@@ -5,6 +5,7 @@ import { I18nContext } from "@/core/i18n/context";
 
 import AppearanceSettingsPage from "./appearance-settings-page";
 import { CodingToolboxPanel } from "./coding-toolbox-panel";
+import { ComputerControlSettingsPage } from "./computer-control-settings-page";
 import { SettingsObservabilitySection } from "./settings-observability-section";
 import type { SettingsSection } from "./settings-sections";
 import { getSettingsUxCopy } from "./settings-ux-copy";
@@ -26,15 +27,6 @@ const McpSettingsPage = lazy(() =>
     default: module.McpSettingsPage,
   })),
 );
-const BrowserAutomationSettingsPage = lazy(
-  () => import("./browser-automation-settings-page"),
-);
-const DesktopAutomationSettingsPage = lazy(
-  () => import("./desktop-automation-settings-page"),
-);
-const AutomationSecuritySettingsPage = lazy(
-  () => import("./automation-security-settings-page"),
-);
 const PrivacySettingsPage = lazy(() => import("./privacy-settings-page"));
 
 export const OS_AGENT_SETTINGS_ITEMS = [
@@ -42,9 +34,7 @@ export const OS_AGENT_SETTINGS_ITEMS = [
   { id: "tools", label: "工具、技能与 MCP" },
   { id: "coding", label: "编码与工作树" },
   { id: "memory", label: "记忆与个人规则" },
-  { id: "browserAutomation", label: "浏览器自动化" },
-  { id: "desktopAutomation", label: "桌面自动化" },
-  { id: "automationSecurity", label: "执行与安全" },
+  { id: "computerControl", label: "电脑操控与安全" },
   { id: "conversation", label: "对话" },
   { id: "notification", label: "通知" },
   { id: "subscription", label: "账户与用量" },
@@ -100,9 +90,7 @@ export function SystemAgentSettingsContent({
           </header>
           <CodingToolboxPanel
             onOpen={(target) =>
-              onSelectSection?.(
-                target === "tools" ? "tools" : "automationSecurity",
-              )
+              onSelectSection?.(target === "tools" ? "tools" : "computerControl")
             }
           />
         </section>
@@ -111,14 +99,8 @@ export function SystemAgentSettingsContent({
     case "memory":
       content = <MemorySettingsPage />;
       break;
-    case "browserAutomation":
-      content = <BrowserAutomationSettingsPage />;
-      break;
-    case "desktopAutomation":
-      content = <DesktopAutomationSettingsPage />;
-      break;
-    case "automationSecurity":
-      content = <AutomationSecuritySettingsPage />;
+    case "computerControl":
+      content = <ComputerControlSettingsPage />;
       break;
     case "conversation":
       content = <ConversationSettingsPage />;

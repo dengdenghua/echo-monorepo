@@ -34,6 +34,7 @@ export interface WorkbenchCopy {
   groups: {
     recent: string;
     businessApps: string;
+    availableFromHub: string;
     personalApps: string;
     webApps: string;
     tools: string;
@@ -127,6 +128,7 @@ const zhCN: WorkbenchCopy = {
   groups: {
     recent: "最近使用",
     businessApps: "业务应用",
+    availableFromHub: "可在 HUB 扩展",
     personalApps: "自建应用",
     webApps: "自建网页",
     tools: "快捷入口",
@@ -259,6 +261,7 @@ const enUS: WorkbenchCopy = {
   groups: {
     recent: "Recent",
     businessApps: "Business Apps",
+    availableFromHub: "Available in HUB",
     personalApps: "My Apps",
     webApps: "Web Apps",
     tools: "Shortcuts",
@@ -392,6 +395,7 @@ const jaJP: WorkbenchCopy = {
   groups: {
     recent: "最近使用",
     businessApps: "業務アプリ",
+    availableFromHub: "HUB から追加可能",
     personalApps: "自作アプリ",
     webApps: "Web アプリ",
     tools: "ショートカット",
@@ -450,6 +454,7 @@ const koKR: WorkbenchCopy = {
   groups: {
     recent: "최근 사용",
     businessApps: "업무 앱",
+    availableFromHub: "HUB에서 추가 가능",
     personalApps: "내 앱",
     webApps: "웹 앱",
     tools: "바로가기",

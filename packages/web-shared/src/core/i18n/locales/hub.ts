@@ -18,11 +18,12 @@ export interface HubScene {
 }
 
 export interface HubCopy {
-  tabs: { agents: string; applications: string; skills: string };
+  tabs: { agents: string; applications: string; engines: string; skills: string };
   search: {
     agents: string;
     skills: string;
     plugins: string;
+    engines: string;
     applications: string;
     clear: string;
   };
@@ -54,6 +55,7 @@ export interface HubCopy {
     noMatchAny: (query: string) => string;
     noInstalled: string;
     noUpdates: string;
+    searchInEngines: (query: string) => string;
     searchInPlugins: (query: string) => string;
     searchInSkills: (query: string) => string;
     clearSearch: string;
@@ -71,6 +73,13 @@ export interface HubCopy {
     installUndone: (name: string) => string;
     enabled: (name: string) => string;
     disabled: (name: string) => string;
+  };
+  engines: {
+    heading: string;
+    noMatch: (query: string) => string;
+    noInstalled: string;
+    noUpdates: string;
+    searchInApps: (query: string) => string;
   };
   plugins: {
     featuredHeading: string;
@@ -153,11 +162,12 @@ export interface HubCopy {
 }
 
 const zhCN: HubCopy = {
-  tabs: { agents: "智能体", applications: "应用", skills: "技能" },
+  tabs: { agents: "智能体", applications: "应用", engines: "引擎", skills: "技能" },
   search: {
     agents: "搜索智能体…",
     skills: "搜索技能名称、用途或标签…",
     plugins: "搜索插件…",
+    engines: "搜索编码引擎、CLI 或自定义 ACP…",
     applications: "搜索应用…",
     clear: "清空搜索",
   },
@@ -207,9 +217,10 @@ const zhCN: HubCopy = {
     statusUnread: (detail) => `应用安装状态未读取：${detail}`,
     retry: "重试",
     noMatch: (query) => `没有与“${query}”匹配的应用。`,
-    noMatchAny: (query) => `未找到与“${query}”匹配的应用或执行引擎。`,
-    noInstalled: "暂无已安装的应用或执行引擎。",
-    noUpdates: "当前所有应用和执行引擎均已是最新。",
+    noMatchAny: (query) => `未找到与“${query}”匹配的应用。`,
+    noInstalled: "暂无已安装的应用。",
+    noUpdates: "当前所有应用均已是最新。",
+    searchInEngines: (query) => `在「引擎」中搜索“${query}”`,
     searchInPlugins: (query) => `在「插件」中搜索“${query}”`,
     searchInSkills: (query) => `在「技能」中搜索“${query}”`,
     clearSearch: "清除搜索",
@@ -227,6 +238,13 @@ const zhCN: HubCopy = {
     installUndone: (name) => `${name}的最近安装已撤销`,
     enabled: (name) => `${name}已启用`,
     disabled: (name) => `${name}已停用`,
+  },
+  engines: {
+    heading: "执行引擎",
+    noMatch: (query) => `未找到与“${query}”匹配的执行引擎。`,
+    noInstalled: "暂无已安装的执行引擎。",
+    noUpdates: "当前所有执行引擎均已是最新。",
+    searchInApps: (query) => `在「应用」中搜索“${query}”`,
   },
   plugins: {
     featuredHeading: "推荐插件",
@@ -312,11 +330,12 @@ const zhCN: HubCopy = {
 };
 
 const enUS: HubCopy = {
-  tabs: { agents: "Agents", applications: "Apps", skills: "Skills" },
+  tabs: { agents: "Agents", applications: "Apps", engines: "Engines", skills: "Skills" },
   search: {
     agents: "Search agents…",
     skills: "Search skills by name, purpose or tag…",
     plugins: "Search plugins…",
+    engines: "Search coding engines, CLIs, or custom ACP…",
     applications: "Search apps…",
     clear: "Clear search",
   },
@@ -371,9 +390,10 @@ const enUS: HubCopy = {
     statusUnread: (detail) => `App install status could not be read: ${detail}`,
     retry: "Retry",
     noMatch: (query) => `No apps match “${query}”.`,
-    noMatchAny: (query) => `No apps or execution engines match “${query}”.`,
-    noInstalled: "No installed apps or execution engines yet.",
-    noUpdates: "All apps and execution engines are up to date.",
+    noMatchAny: (query) => `No apps match “${query}”.`,
+    noInstalled: "No installed apps yet.",
+    noUpdates: "All apps are up to date.",
+    searchInEngines: (query) => `Search “${query}” in Engines`,
     searchInPlugins: (query) => `Search “${query}” in Plugins`,
     searchInSkills: (query) => `Search “${query}” in Skills`,
     clearSearch: "Clear search",
@@ -393,6 +413,13 @@ const enUS: HubCopy = {
     installUndone: (name) => `${name}'s latest install was undone`,
     enabled: (name) => `${name} enabled`,
     disabled: (name) => `${name} disabled`,
+  },
+  engines: {
+    heading: "Execution engines",
+    noMatch: (query) => `No execution engines match “${query}”.`,
+    noInstalled: "No installed execution engines yet.",
+    noUpdates: "All execution engines are up to date.",
+    searchInApps: (query) => `Search “${query}” in Apps`,
   },
   plugins: {
     featuredHeading: "Featured plugins",
@@ -481,11 +508,12 @@ const enUS: HubCopy = {
 };
 
 const jaJP: HubCopy = {
-  tabs: { agents: "エージェント", applications: "アプリ", skills: "スキル" },
+  tabs: { agents: "エージェント", applications: "アプリ", engines: "エンジン", skills: "スキル" },
   search: {
     agents: "エージェントを検索…",
     skills: "スキル名・用途・タグで検索…",
     plugins: "プラグインを検索…",
+    engines: "コーディングエンジン・CLI・ACP を検索…",
     applications: "アプリを検索…",
     clear: "検索をクリア",
   },
@@ -541,10 +569,10 @@ const jaJP: HubCopy = {
       `アプリのインストール状態を読み込めません：${detail}`,
     retry: "再試行",
     noMatch: (query) => `「${query}」に一致するアプリはありません。`,
-    noMatchAny: (query) =>
-      `「${query}」に一致するアプリまたは実行エンジンはありません。`,
-    noInstalled: "インストール済みのアプリや実行エンジンはまだありません。",
-    noUpdates: "すべてのアプリと実行エンジンは最新です。",
+    noMatchAny: (query) => `「${query}」に一致するアプリはありません。`,
+    noInstalled: "インストール済みのアプリはまだありません。",
+    noUpdates: "すべてのアプリは最新です。",
+    searchInEngines: (query) => `「エンジン」で「${query}」を検索`,
     searchInPlugins: (query) => `「プラグイン」で「${query}」を検索`,
     searchInSkills: (query) => `「スキル」で「${query}」を検索`,
     clearSearch: "検索をクリア",
@@ -564,6 +592,13 @@ const jaJP: HubCopy = {
     installUndone: (name) => `${name} の直近のインストールを取り消しました`,
     enabled: (name) => `${name} を有効にしました`,
     disabled: (name) => `${name} を無効にしました`,
+  },
+  engines: {
+    heading: "実行エンジン",
+    noMatch: (query) => `「${query}」に一致する実行エンジンはありません。`,
+    noInstalled: "インストール済みの実行エンジンはまだありません。",
+    noUpdates: "すべての実行エンジンは最新です。",
+    searchInApps: (query) => `「アプリ」で「${query}」を検索`,
   },
   plugins: {
     featuredHeading: "おすすめプラグイン",
@@ -653,11 +688,12 @@ const jaJP: HubCopy = {
 };
 
 const koKR: HubCopy = {
-  tabs: { agents: "에이전트", applications: "앱", skills: "스킬" },
+  tabs: { agents: "에이전트", applications: "앱", engines: "엔진", skills: "스킬" },
   search: {
     agents: "에이전트 검색…",
     skills: "스킬 이름, 용도 또는 태그로 검색…",
     plugins: "플러그인 검색…",
+    engines: "코딩 엔진, CLI 또는 사용자 정의 ACP 검색…",
     applications: "앱 검색…",
     clear: "검색 지우기",
   },
@@ -712,10 +748,10 @@ const koKR: HubCopy = {
     statusUnread: (detail) => `앱 설치 상태를 읽을 수 없습니다: ${detail}`,
     retry: "다시 시도",
     noMatch: (query) => `“${query}”와(과) 일치하는 앱이 없습니다.`,
-    noMatchAny: (query) =>
-      `“${query}”와(과) 일치하는 앱 또는 실행 엔진이 없습니다.`,
-    noInstalled: "설치된 앱이나 실행 엔진이 아직 없습니다.",
-    noUpdates: "모든 앱과 실행 엔진이 최신 상태입니다.",
+    noMatchAny: (query) => `“${query}”와(과) 일치하는 앱이 없습니다.`,
+    noInstalled: "설치된 앱이 아직 없습니다.",
+    noUpdates: "모든 앱이 최신 상태입니다.",
+    searchInEngines: (query) => `엔진에서 “${query}” 검색`,
     searchInPlugins: (query) => `플러그인에서 “${query}” 검색`,
     searchInSkills: (query) => `스킬에서 “${query}” 검색`,
     clearSearch: "검색 지우기",
@@ -734,6 +770,13 @@ const koKR: HubCopy = {
     installUndone: (name) => `${name}의 최근 설치를 취소했습니다`,
     enabled: (name) => `${name} 사용함`,
     disabled: (name) => `${name} 사용 중지됨`,
+  },
+  engines: {
+    heading: "실행 엔진",
+    noMatch: (query) => `“${query}”와(과) 일치하는 실행 엔진이 없습니다.`,
+    noInstalled: "설치된 실행 엔진이 아직 없습니다.",
+    noUpdates: "모든 실행 엔진이 최신 상태입니다.",
+    searchInApps: (query) => `앱에서 “${query}” 검색`,
   },
   plugins: {
     featuredHeading: "추천 플러그인",

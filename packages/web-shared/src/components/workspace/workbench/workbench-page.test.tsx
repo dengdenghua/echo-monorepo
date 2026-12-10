@@ -132,6 +132,14 @@ describe("Workbench unified hub", () => {
     expect(
       await screen.findByTestId("workbench-business-card-projects"),
     ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("workbench-ready-business-apps"),
+      ).toContainElement(screen.getByTestId("workbench-business-card-projects")),
+    );
+    expect(
+      screen.getByTestId("workbench-available-business-apps"),
+    ).toContainElement(screen.getByTestId("workbench-business-card-design"));
     expect(
       screen.getByTestId("workbench-business-card-design"),
     ).toBeVisible();
