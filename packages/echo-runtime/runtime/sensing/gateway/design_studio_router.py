@@ -20,6 +20,19 @@ import httpx  # noqa: F401 - patched on module by ComfyUI tests
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from runtime.platform.process.comfyui_manager import (
+    cancel_manager_job,  # noqa: F401 - patched on module by tests
+    list_managed_models,  # noqa: F401 - patched on module by tests
+    list_model_backups,  # noqa: F401 - patched on module by tests
+    list_node_backups,  # noqa: F401 - patched on module by tests
+    managed_home,
+    manager_status,
+    remove_managed_model,  # noqa: F401 - patched on module by tests
+    restore_managed_model,  # noqa: F401 - patched on module by tests
+    rollback_managed_node,  # noqa: F401 - patched on module by tests
+    start_manager_job,  # noqa: F401 - patched on module by tests
+    uninstall_managed_node,  # noqa: F401 - patched on module by tests
+)
 from runtime.platform.process.paths import app_paths
 from runtime.platform.process.state import SQLiteBackend, StateStore
 from runtime.sensing.gateway._design_studio_comfyui_routes import (
@@ -37,19 +50,6 @@ from runtime.sensing.gateway._design_studio_models import (
 )
 from runtime.sensing.gateway._design_studio_security import extract_design_asset_pack_sync
 from runtime.sensing.gateway._untrusted_content import untrusted_file_response
-from runtime.sensing.gateway.comfyui_manager import (
-    cancel_manager_job,  # noqa: F401 - patched on module by tests
-    list_managed_models,  # noqa: F401 - patched on module by tests
-    list_model_backups,  # noqa: F401 - patched on module by tests
-    list_node_backups,  # noqa: F401 - patched on module by tests
-    managed_home,
-    manager_status,
-    remove_managed_model,  # noqa: F401 - patched on module by tests
-    restore_managed_model,  # noqa: F401 - patched on module by tests
-    rollback_managed_node,  # noqa: F401 - patched on module by tests
-    start_manager_job,  # noqa: F401 - patched on module by tests
-    uninstall_managed_node,  # noqa: F401 - patched on module by tests
-)
 from runtime.sensing.gateway.comfyui_supervisor import (
     process_status as comfyui_process_status,  # noqa: F401 - patched on module by tests
 )

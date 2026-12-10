@@ -43,7 +43,7 @@ def _candidate_actors(explicit_actor: str | None = None) -> list[str]:
     ):  # expected: no active process session context
         pass
     try:
-        from runtime.sensing.model_router.actor_context import current_actor
+        from runtime.platform.models.actor_context import current_actor
 
         actor = current_actor.get()
         if actor:

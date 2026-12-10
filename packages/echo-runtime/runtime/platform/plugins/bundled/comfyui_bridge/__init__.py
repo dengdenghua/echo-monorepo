@@ -15,8 +15,8 @@ from fastapi import APIRouter
 
 from runtime.execution.suckers.registry import Skill
 from runtime.platform.plugins.plugin_base import ModulePlugin
+from runtime.platform.process.comfyui_manager import managed_home, manager_status
 from runtime.platform.process.paths import app_paths
-from runtime.sensing.gateway.comfyui_manager import managed_home, manager_status
 
 from .workflow_diagnostics import diagnose_workflow
 

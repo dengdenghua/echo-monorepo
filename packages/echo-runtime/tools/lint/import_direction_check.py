@@ -81,6 +81,8 @@ _FORBIDDEN_EDGES: tuple[tuple[str, str], ...] = (
     ("execution", "projectos"),
     ("adapters", "sensing.gateway"),
     ("tentacle", "sensing.gateway"),
+    ("platform.plugins", "sensing"),
+    ("platform.process", "sensing.gateway"),
 )
 
 # Always-allowed target prefix — the shared primitives base used by all
@@ -93,7 +95,9 @@ def _src_pkg(path: Path) -> str | None:
         parts = path.relative_to(_RUNTIME).parts
     except ValueError:
         return None
-    return parts[0] if parts else None
+    if not parts:
+        return None
+    return ".".join(parts[:-1]) if len(parts) > 1 else parts[0]
 
 
 def _typecheck_lines(tree: ast.AST) -> set[int]:
@@ -141,7 +145,7 @@ def _violation(src: str, target: str) -> str | None:
     if any(target == p or target.startswith(p + ".") for p in _ALWAYS_ALLOWED_PREFIXES):
         return None
     for edge_src, edge_dst in _FORBIDDEN_EDGES:
-        if src != edge_src:
+        if src != edge_src and not src.startswith(edge_src + "."):
             continue
         if target == edge_dst or target.startswith(edge_dst + "."):
             return f"{edge_src}->{edge_dst}"

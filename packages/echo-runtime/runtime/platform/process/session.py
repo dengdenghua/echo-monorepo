@@ -175,7 +175,7 @@ def session_scope(session: Session) -> Iterator[Session]:
     tok_session: Token = _current_session.set(session)
     tok_agent: Token = _current_agent_id.set(session.agent_id)
 
-    from runtime.sensing.model_router.actor_context import current_actor as _model_actor
+    from runtime.platform.models.actor_context import current_actor as _model_actor
 
     model_actor_tok = _model_actor.set(session.actor)
 
@@ -207,7 +207,7 @@ def bind_thread_session(
     """
     tok_session = _current_session.set(session)
     tok_agent = _current_agent_id.set(session.agent_id)
-    from runtime.sensing.model_router.actor_context import current_actor as _model_actor
+    from runtime.platform.models.actor_context import current_actor as _model_actor
 
     tok_model_actor = _model_actor.set(session.actor)
     return tok_session, tok_agent, tok_model_actor
@@ -224,7 +224,7 @@ def unbind_thread_session(
     _current_session.reset(tok_session)
     _current_agent_id.reset(tok_agent)
     if tok_model_actor is not None:
-        from runtime.sensing.model_router.actor_context import current_actor as _model_actor
+        from runtime.platform.models.actor_context import current_actor as _model_actor
 
         _model_actor.reset(tok_model_actor)
 

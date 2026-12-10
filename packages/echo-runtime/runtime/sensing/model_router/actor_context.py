@@ -1,15 +1,7 @@
-"""Provider-neutral actor context for model-router calls.
-
-The ``current_actor`` ContextVar carries the human / API identity into the
-model call path so account-backed routers can attribute usage and enforce
-per-actor access without coupling callers to a specific provider.
-"""
+"""Backwards-compatible re-export of :mod:`runtime.platform.models.actor_context`."""
 
 from __future__ import annotations
 
-import contextvars
+from runtime.platform.models.actor_context import current_actor
 
-current_actor: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "model_router_current_actor",
-    default=None,
-)
+__all__ = ["current_actor"]

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.execution.agents.loader import default_agents_root
+from runtime.platform.models.agent_categories import _category_for
 from runtime.platform.plugins._secure_fetch import fetch_public_https_bytes
 from runtime.platform.plugins.cloud_expert_sanitizer import (
     sanitize_brand_text,
@@ -36,7 +37,6 @@ from runtime.platform.plugins.cloud_expert_sanitizer import (
     sanitize_store_category,
 )
 from runtime.platform.process.paths import extensions_root, resources_root
-from runtime.sensing.gateway._agent_world_helpers import _category_for
 
 # 远程商城数据(发布脚本 scripts/publish-cloud.py 推到 gh-pages)
 REMOTE_STORE_URL = os.environ.get(

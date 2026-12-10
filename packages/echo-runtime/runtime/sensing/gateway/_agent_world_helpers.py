@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.execution.agents.loader import default_agents_root
+from runtime.platform.models.agent_categories import _category_for
 from runtime.platform.process.utils import parse_jsonc as _parse_jsonc
 
 _ECHO_AUTHOR = "echo"
@@ -527,20 +528,6 @@ def _register_public_prompt_skills(skill_registry: Any, skills_root: Path) -> in
         )
     except Exception:  # noqa: BLE001 - copied skills are optional; agent still installs
         return 0
-
-
-def _category_for(agent_id: str) -> str:
-    if agent_id in {"coder", "kane"}:
-        return "coder"
-    if agent_id in {"general", "eve", "echo"}:
-        return "assistant"
-    if agent_id in {"ecommerce_mind", "shion"}:
-        return "specialist"
-    if agent_id in {"vibe_selling", "luna"}:
-        return "creative"
-    if agent_id in {"desktop_operator", "admin", "raven", "leon"}:
-        return "automation"
-    return "assistant"
 
 
 def _tags_for(agent_id: str, profile: dict[str, Any] | None = None) -> list[str]:

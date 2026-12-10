@@ -19,7 +19,7 @@ _LOCK = threading.Lock()
 
 
 def resolve_comfyui_home() -> Path | None:
-    from runtime.sensing.gateway.comfyui_manager import managed_home
+    from runtime.platform.process.comfyui_manager import managed_home
 
     configured = os.environ.get("ECHO_COMFYUI_HOME", "").strip()
     candidates = [
@@ -35,7 +35,7 @@ def resolve_comfyui_home() -> Path | None:
 
 
 def resolve_comfyui_command() -> tuple[list[str], Path] | None:
-    from runtime.sensing.gateway.comfyui_manager import managed_home, managed_python
+    from runtime.platform.process.comfyui_manager import managed_home, managed_python
 
     home = resolve_comfyui_home()
     if home is None or not (home / "main.py").is_file():

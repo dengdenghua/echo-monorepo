@@ -4,7 +4,7 @@ import json
 import os
 from types import SimpleNamespace
 
-from runtime.sensing.gateway import comfyui_manager
+from runtime.platform.process import comfyui_manager
 
 
 def test_worker_commands_are_fixed_to_managed_stable_install(monkeypatch, tmp_path) -> None:
