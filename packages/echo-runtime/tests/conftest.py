@@ -10,6 +10,23 @@ from uuid import uuid4
 
 import pytest
 
+if sys.platform == "win32":
+    from ctypes import WinError, WinDLL, c_wchar_p
+    from ctypes.wintypes import BOOL
+
+    _inherited_empty_vars = tuple(key for key, value in os.environ.items() if value == "")
+    _set_env = WinDLL("kernel32", use_last_error=True).SetEnvironmentVariableW
+    _set_env.argtypes = (c_wchar_p, c_wchar_p)
+    _set_env.restype = BOOL
+
+    def pytest_runtest_setup():
+        # patch.dict restores os.environ through the Windows CRT. For an empty
+        # value, the CRT removes the native variable while Python keeps the key.
+        # Git subprocesses must inherit empty config values exactly as supplied.
+        for key in _inherited_empty_vars:
+            if os.environ.get(key) == "" and not _set_env(key, ""):
+                raise WinError()
+
 _MONOREPO_ROOT = Path(__file__).resolve().parents[3]
 if (_MONOREPO_ROOT / "benchmarks").is_dir() and str(_MONOREPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_MONOREPO_ROOT))

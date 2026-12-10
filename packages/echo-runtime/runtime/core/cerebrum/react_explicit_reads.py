@@ -314,3 +314,32 @@ def _punctuation_only_goal(value: str | None) -> bool:
 
     text = str(value or "").strip()
     return bool(text) and not any(char.isalnum() for char in text)
+
+
+_SIMPLE_CONVERSATIONAL_RE = re.compile(
+    r"^(?:"
+    r"你好|您好|嗨|哈喽|在吗|在不在|早上好|上午好|中午好|下午好|晚上好|晚安|早安|"
+    r"hi|hello|hey|good morning|good afternoon|good evening|"
+    r"你是谁|你叫什么|你叫什么名字|介绍一下你自己|自我介绍|你能做什么|你能干什么|你可以做什么|"
+    r"who are you|what is your name|what can you do|"
+    r"谢谢|感谢|多谢|好的|好|好滴|明白|知道了|收到|哈哈|哈哈哈|"
+    r"ok|okay|thanks|thank you|got it|cool|nice"
+    r")$",
+    re.IGNORECASE,
+)
+_CONVERSATIONAL_DISALLOWED_MARKERS = ("/", "\\", ".", "@", "http", "`", "{", "}", "(")
+
+
+def _simple_conversational_goal(value: str | None) -> bool:
+    """Whether a short greeting, identity query, or thanks needs no tools."""
+
+    text = str(value or "").strip()
+    if not text or len(text) > 24:
+        return False
+    lowered = text.lower()
+    if any(marker in lowered for marker in _CONVERSATIONAL_DISALLOWED_MARKERS):
+        return False
+    cleaned = lowered.strip("!?！？。，,~～ \t\r\n")
+    if not cleaned:
+        return False
+    return bool(_SIMPLE_CONVERSATIONAL_RE.match(cleaned))

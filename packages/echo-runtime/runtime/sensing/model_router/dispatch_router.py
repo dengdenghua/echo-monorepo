@@ -6,10 +6,16 @@ from typing import Any
 
 from .models import ModelRequest, ModelResponse, ModelRouter, router_has_model
 from .rescue_policy import (
+    is_model_stalled as _is_model_stalled,
+)
+from .rescue_policy import (
     is_retryable_model_error as _is_provider_unavailable_error,
 )
 from .rescue_policy import (
     model_rescue_quality as _model_rescue_quality,
+)
+from .rescue_policy import (
+    note_model_stall as _note_model_stall,
 )
 from .vision_guard import (
     apply_vision_guard,
@@ -93,6 +99,7 @@ class ModelDispatchRouter(ModelRouter):
                     # the image; re-raise the original so we never mask.
                     raise exc from None
             if not yielded_any and _is_provider_unavailable_error(exc):
+                _note_unavailable_models(request.model, guarded.model)
                 # A row-level selection id is an explicit endpoint choice from
                 # the model picker.  Silently rescuing it through another
                 # provider both violates that choice and replaces the useful
@@ -110,12 +117,20 @@ class ModelDispatchRouter(ModelRouter):
                     # A residual image rejection on an unknown rescue
                     # model surfaces like any other rescue-stream error —
                     # the generator is lazy, so it cannot be caught here.
-                    yield from _stamp_stream_model(
-                        rescue_router.call_stream(
-                            apply_vision_guard(rewritten),
-                        ),
-                        rescue_model,
-                    )
+                    rescue_yielded = False
+                    try:
+                        for event in _stamp_stream_model(
+                            rescue_router.call_stream(
+                                apply_vision_guard(rewritten),
+                            ),
+                            rescue_model,
+                        ):
+                            rescue_yielded = True
+                            yield event
+                    except Exception:
+                        if rescue_yielded:
+                            raise
+                        raise exc from None
                     return
             if yielded_any or picked is not self._fallback:
                 raise
@@ -175,6 +190,7 @@ class ModelDispatchRouter(ModelRouter):
                 except Exception:
                     raise exc from None
             if _is_provider_unavailable_error(exc):
+                _note_unavailable_models(request.model, guarded.model)
                 rescue = (
                     None
                     if request.model.startswith("echo-custom-model:v1:")
@@ -183,11 +199,14 @@ class ModelDispatchRouter(ModelRouter):
                 if rescue is not None:
                     rescue_model, rescue_router = rescue
                     rewritten = request.model_copy(update={"model": rescue_model})
-                    response = _call_with_vision_recovery(
-                        rescue_router,
-                        apply_vision_guard(rewritten),
-                        original_exc=exc,
-                    )
+                    try:
+                        response = _call_with_vision_recovery(
+                            rescue_router,
+                            apply_vision_guard(rewritten),
+                            original_exc=exc,
+                        )
+                    except Exception:
+                        raise exc from None
                     return response.model_copy(update={"model": rescue_model})
             # Guest-mode rescue · an account-backed fallback may require
             # a logged-in actor. A guest with ONE registered custom
@@ -264,7 +283,7 @@ class ModelDispatchRouter(ModelRouter):
         ]
         seen = {id(failed_router)}
         for name, router in ordered:
-            if id(router) in seen:
+            if id(router) in seen or _is_model_stalled(name):
                 continue
             seen.add(id(router))
             return name, router
@@ -352,6 +371,31 @@ class ModelDispatchRouter(ModelRouter):
     @property
     def default_model(self) -> Any:
         return getattr(self._fallback, "default_model", None)
+
+
+def _note_unavailable_models(requested_model: str, effective_model: str) -> None:
+    """Record cooldown for requested, rewritten, and resolved selection models."""
+    _note_model_stall(requested_model)
+    if effective_model and effective_model != requested_model:
+        _note_model_stall(effective_model)
+    if str(requested_model or "").startswith("echo-custom-model:v1:"):
+        try:
+            from runtime.platform.models.custom_model_selection import (
+                resolve_custom_model_selection,
+            )
+
+            from .custom_model_flags import read_custom_models
+
+            data = read_custom_models()
+            selection = (
+                resolve_custom_model_selection(data, requested_model)
+                if isinstance(data, dict)
+                else None
+            )
+            if selection is not None and selection.model:
+                _note_model_stall(selection.model)
+        except Exception:  # noqa: BLE001 — cooldown hint must never mask upstream errors
+            pass
 
 
 def _stamp_stream_model(events: Any, model_id: str):

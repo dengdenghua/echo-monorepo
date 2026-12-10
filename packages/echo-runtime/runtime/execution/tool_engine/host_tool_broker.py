@@ -39,9 +39,14 @@ from runtime.execution.tool_engine._broker_catalog import (
     _SAFE_PLUGIN_ID as _SAFE_PLUGIN_ID,
 )
 from runtime.execution.tool_engine._broker_catalog import (
+    DEFERRED_DISCOVERY_TOOL_NAME,
     _canonicalize_schema,
     _catalog_agent,
     _load_selected_plugin_actions,
+    deferred_discovery_tool_spec,
+    deferred_tool_threshold,
+    partition_tiered_specs,
+    search_deferred_specs,
 )
 from runtime.execution.tool_engine._broker_catalog import (
     _selected_plugin_ids as _selected_plugin_ids,
@@ -51,6 +56,12 @@ from runtime.execution.tool_engine.native_tool_execution import execute_native_t
 from runtime.execution.tool_engine.session_metadata import project_tool_session_metadata
 from runtime.execution.tool_engine.tool_images import valid_inline_image
 from runtime.execution.tool_spec_builder import build_anthropic_tool_specs
+from runtime.platform.context.token_juicer import (
+    is_enabled as _juice_enabled,
+)
+from runtime.platform.context.token_juicer import (
+    juice_observation,
+)
 from runtime.platform.process.session import (
     Session,
     current_session,
@@ -374,6 +385,10 @@ class HostToolBroker:
         self._lock = asyncio.Lock()
         self._results: OrderedDict[str, tuple[str, str, dict[str, Any]]] = OrderedDict()
         self._result_cache_chars = 0
+        self._juiced_calls = 0
+        self._juiced_chars_saved = 0
+        self._deferred_catalog: dict[str, dict[str, Any]] = {}
+        self._schema_chars = 0
         # One broker serves one engine turn, so this is the turn's memory of
         # refused network access (see ``NetworkDenialMemory``).
         self._network_denials = NetworkDenialMemory()
@@ -505,10 +520,34 @@ class HostToolBroker:
             )
         advertised_specs.sort(key=lambda item: item["name"])
         self._entries = {name: entries[name] for name in sorted(entries)}
-        self.catalog = HostToolCatalog(
-            specs=tuple(advertised_specs),
-            names=tuple(self._entries),
+        upfront_specs, deferred_map = partition_tiered_specs(
+            advertised_specs,
+            threshold=deferred_tool_threshold(),
         )
+        if deferred_map:
+            self._deferred_catalog = deferred_map
+            upfront_specs.append(deferred_discovery_tool_spec())
+        upfront_specs.sort(key=lambda item: item["name"])
+        self._schema_chars = sum(
+            len(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+            for item in upfront_specs
+        )
+        self.catalog = HostToolCatalog(
+            specs=tuple(upfront_specs),
+            names=tuple(str(item["name"]) for item in upfront_specs),
+        )
+
+    @property
+    def catalog_stats(self) -> dict[str, int]:
+        """Return compact observability metrics for tool schema and output sizing."""
+        return {
+            "total_entries": len(self._entries),
+            "advertised_tools": len(self.catalog.specs),
+            "deferred_tools": len(self._deferred_catalog),
+            "schema_chars": self._schema_chars,
+            "juiced_calls": self._juiced_calls,
+            "juiced_chars_saved": self._juiced_chars_saved,
+        }
 
     def bind_inner_scope(self, *, thread_id: str, turn_id: str) -> None:
         if not thread_id or not turn_id:
@@ -517,6 +556,8 @@ class HostToolBroker:
         self._inner_turn_id = turn_id
 
     def skill_name(self, advertised_name: str) -> str | None:
+        if advertised_name == DEFERRED_DISCOVERY_TOOL_NAME and self._deferred_catalog:
+            return DEFERRED_DISCOVERY_TOOL_NAME
         entry = self._entries.get(advertised_name)
         return entry.skill_name if entry else None
 
@@ -563,6 +604,32 @@ class HostToolBroker:
         call_id = str(params.get("callId") or "").strip()
         if not advertised or not call_id:
             return dynamic_tool_failure("dynamic tool and callId are required")
+        if advertised == DEFERRED_DISCOVERY_TOOL_NAME and self._deferred_catalog:
+            arguments = params.get("arguments")
+            if arguments is None:
+                arguments = {}
+            if not isinstance(arguments, dict):
+                return dynamic_tool_failure("dynamic tool arguments must be a JSON object")
+            try:
+                limit = int(arguments.get("limit", 8))
+            except (TypeError, ValueError):
+                limit = 8
+            discovered = search_deferred_specs(
+                self._deferred_catalog,
+                query=str(arguments.get("query") or ""),
+                limit=limit,
+            )
+            return validate_dynamic_tool_response(
+                {
+                    "contentItems": [
+                        {
+                            "type": "inputText",
+                            "text": json.dumps(discovered, ensure_ascii=False),
+                        }
+                    ],
+                    "success": True,
+                }
+            )
         entry = self._entries.get(advertised)
         if entry is None:
             return dynamic_tool_failure("dynamic tool is not in this turn's Echo catalog")
@@ -702,6 +769,17 @@ class HostToolBroker:
             if _TAINT_ORDER.get(observed_taint, 0) > _TAINT_ORDER.get(self._taint, 0):
                 self._taint = observed_taint
                 mark_injection_taint(observed_taint)
+            if (
+                not is_error
+                and isinstance(output, str)
+                and len(output) > 1_200
+                and _juice_enabled()
+            ):
+                juiced_output, juice_stats = juice_observation(output)
+                if juice_stats.saved > 0:
+                    self._juiced_calls += 1
+                    self._juiced_chars_saved += juice_stats.saved
+                    output = juiced_output
             result = validate_dynamic_tool_response(
                 {
                     "contentItems": [

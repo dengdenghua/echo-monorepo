@@ -30,6 +30,13 @@ except ImportError:  # pragma: no cover
 
 
 DEFAULT_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+VERTEX_EXPRESS_API_BASE = "https://aiplatform.googleapis.com/v1/publishers/google"
+
+
+def resolve_gemini_base_url(base_url: str | None) -> str:
+    """Normalize a Gemini API base URL while preserving explicit endpoints."""
+    cleaned_base = (base_url or "").strip().rstrip("/")
+    return cleaned_base or DEFAULT_API_BASE
 
 _DEFAULT_INPUT_USD_PER_TOKEN = 1.25e-7
 _DEFAULT_OUTPUT_USD_PER_TOKEN = 5e-7
@@ -48,7 +55,7 @@ class GeminiModelRouter(Provider, ModelRouter):
         supports_vision=True,
         supports_tool_use=True,
         supports_streaming=True,
-        supports_prompt_cache=False,  # Gemini has explicit cache API but not auto
+        supports_prompt_cache=True,  # Gemini 2.5+/3.x/4.x implicit prefix cache & cachedContentTokenCount
         supports_structured_output=True,
         default_model="gemini-2.5-flash",
         pricing_hint="low",
@@ -70,8 +77,10 @@ class GeminiModelRouter(Provider, ModelRouter):
             raise GeminiRouterError(
                 "httpx not installed · `pip install httpx` (or install extras: '.[web]')",
             )
-        self.base_url = base_url.rstrip("/")
-        self.api_key = api_key if api_key is not None else os.environ.get(env_var_name, "")
+        self.api_key = (
+            api_key if api_key is not None else os.environ.get(env_var_name, "")
+        )
+        self.base_url = resolve_gemini_base_url(base_url)
         self.default_model = default_model
         self.timeout_seconds = timeout_seconds
         self.pricing_per_1k = pricing_per_1k or {}
@@ -127,7 +136,13 @@ class GeminiModelRouter(Provider, ModelRouter):
             usage = data.get("usageMetadata") or {}
             input_tokens = int(usage.get("promptTokenCount", 0) or 0)
             output_tokens = int(usage.get("candidatesTokenCount", 0) or 0)
-            cost_usd = self._estimate_cost(model, input_tokens, output_tokens)
+            cache_read_tokens = int(usage.get("cachedContentTokenCount", 0) or 0)
+            cost_usd = self._estimate_cost(
+                model,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens=cache_read_tokens,
+            )
 
             cost = CostEntry(
                 tokens_in=input_tokens,
@@ -148,6 +163,7 @@ class GeminiModelRouter(Provider, ModelRouter):
                 tool_calls=tool_calls,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cache_read_tokens=cache_read_tokens,
                 cost=cost,
                 finish_reason=finish_reason,
                 model=model,
@@ -201,6 +217,7 @@ class GeminiModelRouter(Provider, ModelRouter):
             finish_reason = "stop"
             input_tokens = 0
             output_tokens = 0
+            cache_read_tokens = 0
             try:
                 if cancellation.is_cancelled:
                     return
@@ -235,6 +252,8 @@ class GeminiModelRouter(Provider, ModelRouter):
                             output_tokens = int(
                                 usage.get("candidatesTokenCount", output_tokens) or 0
                             )
+                            if usage.get("cachedContentTokenCount") is not None:
+                                cache_read_tokens = int(usage.get("cachedContentTokenCount") or 0)
                         candidates = chunk.get("candidates") or []
                         if not candidates or not isinstance(candidates[0], dict):
                             continue
@@ -277,7 +296,12 @@ class GeminiModelRouter(Provider, ModelRouter):
                 if close_after:
                     client.close()
 
-            cost_usd = self._estimate_cost(model, input_tokens, output_tokens)
+            cost_usd = self._estimate_cost(
+                model,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens=cache_read_tokens,
+            )
             cost = CostEntry(tokens_in=input_tokens, tokens_out=output_tokens, usd=cost_usd)
             record_gen_ai_cost(
                 span,
@@ -295,6 +319,7 @@ class GeminiModelRouter(Provider, ModelRouter):
                     tool_calls=tool_calls,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    cache_read_tokens=cache_read_tokens,
                     cost=cost,
                     finish_reason=finish_reason,
                     model=model,
@@ -325,18 +350,17 @@ class GeminiModelRouter(Provider, ModelRouter):
         # ``parameters`` field follows a subset of JSON Schema;
         # our permissive ``{type:"object"}`` fits fine.
         if request.tools:
-            payload["tools"] = [
-                {
-                    "functionDeclarations": [
-                        {
-                            "name": t.name,
-                            "description": t.description,
-                            "parameters": t.input_schema,
-                        }
-                        for t in request.tools
-                    ],
+            decls: list[dict[str, Any]] = []
+            for t in request.tools:
+                decl: dict[str, Any] = {
+                    "name": t.name,
+                    "description": t.description,
                 }
-            ]
+                sanitized_params = _sanitize_gemini_schema(t.input_schema)
+                if sanitized_params is not None:
+                    decl["parameters"] = sanitized_params
+                decls.append(decl)
+            payload["tools"] = [{"functionDeclarations": decls}]
             # toolConfig.functionCallingConfig.mode = "AUTO" is the
             # default when tools are present; we set it explicitly
             # to match Anthropic's ``tool_choice=auto`` semantics.
@@ -424,19 +448,185 @@ class GeminiModelRouter(Provider, ModelRouter):
         model: str,
         input_tokens: int,
         output_tokens: int,
+        *,
+        cache_read_tokens: int = 0,
     ) -> float:
+        cached = min(max(0, cache_read_tokens), max(0, input_tokens))
+        billable_input = (max(0, input_tokens) - cached) + 0.25 * cached
         pricing = self.pricing_per_1k.get(model)
         if pricing is not None:
             in_usd, out_usd = pricing
-            return (input_tokens / 1000) * in_usd + (output_tokens / 1000) * out_usd
+            return (billable_input / 1000) * in_usd + (output_tokens / 1000) * out_usd
         return (
-            input_tokens * _DEFAULT_INPUT_USD_PER_TOKEN
+            billable_input * _DEFAULT_INPUT_USD_PER_TOKEN
             + output_tokens * _DEFAULT_OUTPUT_USD_PER_TOKEN
         )
 
 
 # ═══════════════════════════════════════════════════════════
 # ═══════════════════════════════════════════════════════════
+
+
+_GEMINI_ALLOWED_SCHEMA_KEYS = frozenset(
+    {
+        "type",
+        "format",
+        "description",
+        "nullable",
+        "enum",
+        "properties",
+        "required",
+        "items",
+    }
+)
+_GEMINI_ALLOWED_SCHEMA_TYPES = frozenset(
+    {"string", "number", "integer", "boolean", "array", "object"}
+)
+
+
+def _infer_const_schema(val: Any) -> dict[str, Any]:
+    if isinstance(val, bool):
+        return {"type": "boolean"}
+    if isinstance(val, int):
+        return {"type": "integer"}
+    if isinstance(val, float):
+        return {"type": "number"}
+    if isinstance(val, str):
+        return {"type": "string", "enum": [val]}
+    return {"type": "string"}
+
+
+def _sanitize_gemini_schema(
+    schema: Any,
+    *,
+    _top_level: bool = True,
+) -> dict[str, Any] | None:
+    """Normalize JSON Schema into Gemini v1beta ``Schema`` protobuf subset.
+
+    Gemini v1beta only allows ``{type, format, description, nullable, enum,
+    properties, required, items}`` and rejects keys such as ``const``,
+    ``discriminator``, ``$ref``, ``anyOf``, ``additionalProperties``,
+    ``default``, or ``OBJECT`` schemas with empty ``properties``.
+    """
+    if not isinstance(schema, dict):
+        return None
+
+    desc = schema.get("description") if isinstance(schema.get("description"), str) else ""
+
+    if "$ref" in schema:
+        if _top_level:
+            return None
+        out: dict[str, Any] = {"type": "string"}
+        if desc:
+            out["description"] = desc
+        return out
+
+    for union_key in ("anyOf", "oneOf"):
+        variants = schema.get(union_key)
+        if isinstance(variants, list):
+            nullable = any(
+                isinstance(v, dict) and str(v.get("type") or "").lower() == "null"
+                for v in variants
+            )
+            non_null = [
+                v
+                for v in variants
+                if isinstance(v, dict) and str(v.get("type") or "").lower() != "null"
+            ]
+            chosen = (
+                _sanitize_gemini_schema(non_null[0], _top_level=_top_level)
+                if non_null
+                else (None if _top_level else {"type": "string"})
+            )
+            if chosen is None:
+                return None
+            if desc and "description" not in chosen:
+                chosen["description"] = desc
+            if nullable:
+                chosen["nullable"] = True
+            return chosen
+
+    if "const" in schema:
+        cleaned: dict[str, Any] = _infer_const_schema(schema.get("const"))
+        if desc:
+            cleaned["description"] = desc
+        return cleaned
+
+    cleaned = {k: v for k, v in schema.items() if k in _GEMINI_ALLOWED_SCHEMA_KEYS}
+
+    raw_type = cleaned.get("type")
+    if isinstance(raw_type, list):
+        has_null = any(str(item).lower() == "null" for item in raw_type)
+        non_null_types = [str(item).lower() for item in raw_type if str(item).lower() != "null"]
+        cleaned["type"] = non_null_types[0] if non_null_types else "string"
+        if has_null:
+            cleaned["nullable"] = True
+    elif isinstance(raw_type, str):
+        cleaned["type"] = raw_type.lower()
+
+    if "properties" in cleaned:
+        raw_props = cleaned.get("properties")
+        if isinstance(raw_props, dict):
+            sanitized_props: dict[str, Any] = {}
+            for prop_name, prop_schema in raw_props.items():
+                sub = _sanitize_gemini_schema(prop_schema, _top_level=False)
+                sanitized_props[str(prop_name)] = (
+                    sub if sub is not None else {"type": "string"}
+                )
+            cleaned["properties"] = sanitized_props
+        else:
+            cleaned.pop("properties", None)
+
+    schema_type = str(cleaned.get("type") or "").lower()
+    if schema_type not in _GEMINI_ALLOWED_SCHEMA_TYPES:
+        schema_type = "object" if isinstance(cleaned.get("properties"), dict) else "string"
+        cleaned["type"] = schema_type
+
+    if schema_type == "array":
+        sanitized_items = _sanitize_gemini_schema(cleaned.get("items"), _top_level=False)
+        cleaned["items"] = (
+            sanitized_items if sanitized_items is not None else {"type": "string"}
+        )
+    elif "items" in cleaned:
+        sanitized_items = _sanitize_gemini_schema(cleaned.get("items"), _top_level=False)
+        if sanitized_items is None:
+            cleaned.pop("items", None)
+        else:
+            cleaned["items"] = sanitized_items
+
+    if "enum" in cleaned:
+        enum_vals = cleaned.get("enum")
+        if schema_type == "string" and isinstance(enum_vals, list):
+            str_vals = [v for v in enum_vals if isinstance(v, str)]
+            if str_vals:
+                cleaned["enum"] = str_vals
+            else:
+                cleaned.pop("enum", None)
+        else:
+            cleaned.pop("enum", None)
+
+    if "required" in cleaned:
+        req = cleaned.get("required")
+        props = cleaned.get("properties") if isinstance(cleaned.get("properties"), dict) else {}
+        if isinstance(req, list) and props:
+            filtered = [str(name) for name in req if str(name) in props]
+            if filtered:
+                cleaned["required"] = filtered
+            else:
+                cleaned.pop("required", None)
+        else:
+            cleaned.pop("required", None)
+
+    if schema_type == "object":
+        props = cleaned.get("properties")
+        if not isinstance(props, dict) or not props:
+            if _top_level:
+                return None
+            cleaned = {"type": "string"}
+            if desc:
+                cleaned["description"] = desc
+
+    return cleaned or None
 
 
 def _split_system_and_contents(

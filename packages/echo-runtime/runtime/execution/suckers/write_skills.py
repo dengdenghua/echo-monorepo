@@ -71,6 +71,12 @@ from ._write_skills_git_network import (
     _git_push,
     _git_stash,
 )
+from ._write_skills_interactive import (
+    _close_shell_session,
+    _open_shell_session,
+    _write_shell_input,
+)
+from ._write_skills_patch import _apply_patch
 from ._write_skills_quality import (
     _format_code,
     _lint_check,
@@ -87,6 +93,7 @@ WRITE_SKILL_NAMES = [
     "edit_text_file",
     "edit_file",
     "multi_edit_file",
+    "apply_patch",
 ]
 EXEC_SKILL_NAME = "exec_shell"
 GIT_SKILL_NAMES = [
@@ -173,8 +180,9 @@ def register_write_skills(registry: SkillRegistry) -> int:
         Skill(
             name="edit_file",
             description=(
-                "用途: 安全的精确编辑 — 把 old_string 替换为 new_string，默认要求文件中只出现一次 (避免误改)。改源码首选。\n"
-                "何时不用: 要一次性应用多处不同替换用 multi_edit_file (原子化、按序合并)；要写全新文件用 write_text_file；只是末尾追加用 append_text_file；宽松全替换用 edit_text_file。\n"
+                "用途: 安全的精确编辑 — 把 old_string 替换为 new_string，默认要求文件中只出现一次 (避免误改)。单文件局部修改首选。\n"
+                "何时不用: 跨 2 个及以上文件重构或同一文件 3+ 处改动请直接用 `apply_patch` 一次原子提交；"
+                "同文件 2 处精确替换用 `multi_edit_file`；写全新文件用 `write_text_file`；末尾追加用 `append_text_file`。\n"
                 "关键参数: path / old_string / new_string (均必填, old≠new); replace_all (默认 False, True 时允许多处匹配并全替换)。\n"
                 '示例: edit_file({"path": "a.py", "old_string": "def foo():\\n    pass", "new_string": "def foo():\\n    return 1"})'
             ),
@@ -217,7 +225,33 @@ def register_write_skills(registry: SkillRegistry) -> int:
             ],
         )
     )
-    return 5
+    registry.register(
+        Skill(
+            name="apply_patch",
+            description=(
+                "用途: 跨文件/多处原子化补丁（跨 2+ 文件或 3+ 处重构首选，避免逐个文件连续调用 edit_file）— "
+                "一次提交多文件的创建/修改/删除 (支持 *** Begin Patch / unified diff)，"
+                "全量预校验后才落盘，任一 hunk 失败零修改或自动回滚。\n"
+                "何时不用: 仅改单文件一处用 `edit_file`；新建单文件用 `write_text_file`。\n"
+                "关键参数: patch (必填, 补丁全文)。\n"
+                '示例: apply_patch({"patch": "*** Begin Patch\\n*** Update File: a.py\\n@@\\n-old\\n+new\\n*** End Patch"})'
+            ),
+            summary="Apply a multi-file patch transactionally with rollback.",
+            affinity=["file", "write", "code"],
+            cost_profile="low",
+            trusted_source="skill://public/apply_patch",
+            handler=_apply_patch,
+            tests=[
+                SkillTestCase(
+                    name="missing_patch_error",
+                    tier="golden",
+                    args={"patch": ""},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        )
+    )
+    return 6
 
 
 def register_git_skills(registry: SkillRegistry) -> int:
@@ -631,16 +665,93 @@ def register_code_quality_skills(registry: SkillRegistry) -> int:
     return 3
 
 
+INTERACTIVE_SHELL_SKILL_NAMES = [
+    "open_shell_session",
+    "write_shell_input",
+    "close_shell_session",
+]
+
+
+def register_interactive_shell_skills(registry: SkillRegistry) -> int:
+    registry.register(
+        Skill(
+            name="open_shell_session",
+            description=(
+                "Start a persistent interactive REPL/PTY session (e.g. `python -i -u`, node, "
+                "debugger) and return a `session_id` + initial output. Send follow-up input with "
+                "`write_shell_input` and tear down with `close_shell_session`."
+            ),
+            summary="Open a persistent interactive shell/PTY session.",
+            affinity=["shell", "exec", "interactive", "dangerous"],
+            cost_profile="mid",
+            trusted_source="skill://public/open_shell_session",
+            handler=_open_shell_session,
+            tests=[
+                SkillTestCase(
+                    name="missing_command_error",
+                    tier="golden",
+                    args={"command": ""},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        )
+    )
+    registry.register(
+        Skill(
+            name="write_shell_input",
+            description=(
+                "Write UTF-8 stdin characters (or `eof=True`) to an active interactive session "
+                "opened by `open_shell_session`, wait briefly, and return the incremental output delta."
+            ),
+            summary="Send input to an interactive shell session and read output.",
+            affinity=["shell", "exec", "interactive", "dangerous"],
+            cost_profile="low",
+            trusted_source="skill://public/write_shell_input",
+            handler=_write_shell_input,
+            tests=[
+                SkillTestCase(
+                    name="missing_session_id_error",
+                    tier="golden",
+                    args={"session_id": "", "data": "x"},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        )
+    )
+    registry.register(
+        Skill(
+            name="close_shell_session",
+            description="Terminate an interactive session opened by `open_shell_session` cleanly.",
+            summary="Close an interactive shell session.",
+            affinity=["shell", "exec", "interactive", "dangerous"],
+            cost_profile="low",
+            trusted_source="skill://public/close_shell_session",
+            handler=_close_shell_session,
+            tests=[
+                SkillTestCase(
+                    name="missing_session_id_error",
+                    tier="golden",
+                    args={"session_id": ""},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        )
+    )
+    return 3
+
+
 __all__ = [
     # registrars
     "register_write_skills",
     "register_git_skills",
     "register_exec_skill",
+    "register_interactive_shell_skills",
     "register_git_network_skills",
     "register_code_quality_skills",
     # skill-name constants
     "WRITE_SKILL_NAMES",
     "EXEC_SKILL_NAME",
+    "INTERACTIVE_SHELL_SKILL_NAMES",
     "GIT_SKILL_NAMES",
     "GIT_NETWORK_SKILL_NAMES",
     "CODE_QUALITY_SKILL_NAMES",
@@ -680,6 +791,9 @@ __all__ = [
     "_kill_background_exec",
     "_kill_shell",
     "_ipython",
+    "_open_shell_session",
+    "_write_shell_input",
+    "_close_shell_session",
     # git core
     "_run_git",
     "_git_status",

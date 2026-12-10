@@ -28,17 +28,17 @@ _logger = logging.getLogger(__name__)
 _PATH_IN_CONTEXT_RE = re.compile(
     r"(?:(?:/|\./|\.\./)[^\s'\"`:,;]+|[A-Za-z0-9_.-]+/(?:[^\s'\"`:,;]+))"
 )
+_CODE_TEXT_EXTENDED_INTENT_RE = re.compile(
+    r"\b(?:browser|playwright|chrome|screenshot|pdf|docx|pptx|xlsx|excel|word|"
+    r"slide|chart|diagram|mermaid|visual|image|video|audio|voice|email|mail|"
+    r"calendar|dingtalk|feishu|slack|swarm|subagent|research|web\s+search|"
+    r"monorepo|multi[- ]?module|worktree|across\s+(?:all\s+)?packages|parallel\s+refactor)\b|"
+    r"浏览器|截图|网页|画图|图表|可视化|流程图|生成图片|视频|音频|邮件|日程|"
+    r"钉钉|飞书|深度研究|联网|搜索资料|调研|跨模块|多模块|多包|并行重构|分治",
+    re.IGNORECASE,
+)
 _RECEIPT_MARKERS = (
-    "exit code",
-    "exit_code",
-    "passed",
-    "failed",
-    "error",
-    "applied",
-    "success",
-    "成功",
-    "失败",
-    "通过",
+    "exit code", "exit_code", "passed", "failed", "error", "applied", "success", "成功", "失败", "通过",
 )
 
 
@@ -162,11 +162,16 @@ def _compress_context(
     current_phase: Any = None,
     working_set: Any = None,
 ) -> list:
+    from runtime.core.cerebrum._react_micro_compaction import (
+        evict_superseded_file_reads,
+        micro_compact_messages,
+    )
+
+    if is_code_mode and len(messages) > 10:
+        messages, _evicted = evict_superseded_file_reads(messages, protect_tail=4)
     total = _estimate_messages_tokens(messages)
     if total <= max_tokens:
         return messages
-
-    from runtime.core.cerebrum._react_micro_compaction import micro_compact_messages
 
     micro_messages, micro_saved_chars = micro_compact_messages(messages, protect_tail=8)
     if micro_saved_chars > 0:
@@ -734,6 +739,27 @@ def _format_skill_catalog(
         or _delegation_mode in {"deep", "deep_research", "research"}
     )
     _media_cap = "media-generation" in _labels
+    _slim_code_text_catalog = bool(
+        include_names is None
+        and _delegation_mode == "code"
+        and not _workflow_preset
+        and not _personal_mode
+        and not _browser_cap
+        and not _research_cap
+        and not _media_cap
+        and not (_labels & {"delegation", "swarm"})
+        and not _CODE_TEXT_EXTENDED_INTENT_RE.search(goal or "")
+    )
+    if _slim_code_text_catalog:
+        _omit_non_code = frozenset({
+            "visual_guidelines", "show_visual", "visual_status",
+            "web_search", "web_fetch", "fetch_url",
+            "call_agent_parallel", "bb_write", "bb_read", "bb_keys", "run_orchestration",
+        })
+        names = [n for n in names if n not in _omit_non_code]
+    effective_max_skills = (
+        min(max_skills, 36) if (_slim_code_text_catalog and max_skills >= 50) else max_skills
+    )
 
     priority = [
         # Native media execution — keep these out of catalog truncation for
@@ -745,9 +771,7 @@ def _format_skill_catalog(
         "todo_write",
         "search_capabilities",
         "find_capability",
-        "visual_guidelines",
-        "show_visual",
-        "visual_status",
+        *([] if _slim_code_text_catalog else ["visual_guidelines", "show_visual", "visual_status"]),
         "query_capability",
         "use_capability",
         "search_skills",
@@ -756,6 +780,12 @@ def _format_skill_catalog(
         # Files + code inspection/editing (always on — universal primitives).
         "list_cwd",
         "read_file",
+        *(["read_file_range", "read_files"] if _slim_code_text_catalog else []),
+        "glob_files",
+        "grep_text",
+        "lsp_definition",
+        "lsp_references",
+        "lsp_document_symbols",
         "file_stats",
         "code_search",
         "code_find_symbol",
@@ -763,14 +793,14 @@ def _format_skill_catalog(
         "write_text_file",
         "edit_file",
         "multi_edit_file",
+        "apply_patch",
         "append_text_file",
         "edit_text_file",
-        # Web research + URL reading (always on).
-        "web_search",
-        "web_fetch",
-        "fetch_url",
+        # Web research + URL reading (omitted on pure code-mode turns).
+        *([] if _slim_code_text_catalog else ["web_search", "web_fetch", "fetch_url"]),
         # Local execution + background jobs (always on).
         "exec_shell",
+        *(["run_tests", "run_checks", "lint_check"] if _slim_code_text_catalog else []),
         "ipython",
         "background_exec",
         "read_background_output",
@@ -797,7 +827,7 @@ def _format_skill_catalog(
                 "bb_keys",
                 *(["run_orchestration"] if _is_deep_mode else []),
             ]
-            if _delegation_cap
+            if (_delegation_cap and not _slim_code_text_catalog)
             else []
         ),
         # Browser/Desktop observation for UI work — only for browser turns.
@@ -846,13 +876,13 @@ def _format_skill_catalog(
     # skills survive the truncation, so a 300-skill registry no longer
     # evicts goal-relevant skills behind 100 alphabetically-lucky ones.
     _catalog_total = len(names)
-    if goal and len(names) > max_skills:
+    if goal and len(names) > effective_max_skills:
         try:
             from runtime.execution.suckers.search import TfIdfSkillSearcher
 
             pinned = [n for n in names if n in priority_set]
             rest = [n for n in names if n not in priority_set]
-            budget = max(0, max_skills - len(pinned))
+            budget = max(0, effective_max_skills - len(pinned))
             relevant_order = TfIdfSkillSearcher(registry).search(goal, k=budget)
             relevant = [n for n in relevant_order if n in rest]
             relevant_set = set(relevant)
@@ -867,22 +897,22 @@ def _format_skill_catalog(
     record_visibility(
         "context.skill_catalog",
         conclusion=(
-            f"技能目录 {_catalog_total} -> {min(len(names), max_skills)} 保留"
-            if _catalog_total > min(len(names), max_skills)
-            else f"技能目录 {min(len(names), max_skills)} 条（未截断）"
+            f"技能目录 {_catalog_total} -> {min(len(names), effective_max_skills)} 保留"
+            if _catalog_total > min(len(names), effective_max_skills)
+            else f"技能目录 {min(len(names), effective_max_skills)} 条（未截断）"
         ),
         basis=(
             "pinned 优先 + TF-IDF 选择"
-            if goal and _catalog_total > max_skills
+            if goal and _catalog_total > effective_max_skills
             else "总数未超过 max_skills"
         ),
         total=_catalog_total,
-        kept=min(len(names), max_skills),
-        truncated=max(0, _catalog_total - min(len(names), max_skills)),
-        max_skills=max_skills,
+        kept=min(len(names), effective_max_skills),
+        truncated=max(0, _catalog_total - min(len(names), effective_max_skills)),
+        max_skills=effective_max_skills,
     )
     lines: list[str] = ["可用工具 (skill):"]
-    for name in names[:max_skills]:
+    for name in names[:effective_max_skills]:
         try:
             skill = registry.get(name)
             # Progressive disclosure (echo optimisation lane C):
@@ -913,7 +943,7 @@ def _format_skill_catalog(
         except (AttributeError, TypeError, KeyError, ValueError):  # noqa: BLE001
             short = "(无描述)"
         lines.append(f"  - {name}: {short}")
-    _catalog_omitted = max(0, _catalog_total - min(len(names), max_skills))
+    _catalog_omitted = max(0, _catalog_total - min(len(names), effective_max_skills))
     if _catalog_omitted:
         lines.append(f"  ... (还有 {_catalog_omitted} 个,可搜索发现)")
     lines.append(

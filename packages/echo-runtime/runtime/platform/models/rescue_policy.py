@@ -8,8 +8,55 @@ making the core depend on the transport-facing sensing package.
 from __future__ import annotations
 
 import json
+import re
 import time
 from urllib.parse import urlsplit
+
+_ZERO_QUOTA_TTL_S = 3600.0
+_RETRY_AFTER_RE = re.compile(
+    r"(?:retry[-_\s]*(?:in|after)\s*[:=]?\s*)(\d+(?:\.\d+)?)\s*s?",
+    re.IGNORECASE,
+)
+
+
+def is_zero_quota_error(exc: BaseException) -> bool:
+    """Return whether ``exc`` signals permanent zero quota (e.g. ``limit: 0``)."""
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return "limit: 0" in text
+
+
+def is_transient_rate_limit_error(exc: BaseException) -> bool:
+    """Return whether ``exc`` is a recoverable per-minute rate limit (RPM/TPM)."""
+    if is_zero_quota_error(exc):
+        return False
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(
+        marker in text
+        for marker in (
+            "http_429",
+            "rate limit",
+            "too many requests",
+            "resource_exhausted",
+            "quota exceeded",
+        )
+    )
+
+
+def parse_retry_after_seconds(
+    exc: BaseException,
+    *,
+    default_s: float = 4.0,
+    max_s: float = 12.0,
+) -> float:
+    """Extract a bounded retry delay from a 429 exception message."""
+    match = _RETRY_AFTER_RE.search(str(exc or ""))
+    if not match:
+        return min(max(1.0, default_s), max_s)
+    try:
+        parsed = float(match.group(1))
+    except (TypeError, ValueError):
+        return min(max(1.0, default_s), max_s)
+    return min(max(1.0, parsed), max_s)
 
 
 def is_retryable_model_error(exc: BaseException) -> bool:
@@ -101,9 +148,43 @@ def note_model_stall(
         _recent_stall_expiry[key] = (time.monotonic() if now is None else now) + max(0.0, ttl_s)
 
 
+def note_model_zero_quota(
+    model_id: str,
+    *,
+    ttl_s: float = _ZERO_QUOTA_TTL_S,
+    now: float | None = None,
+) -> None:
+    """Blacklist a model (and its resolved selection upstream) after a ``limit: 0`` failure."""
+    key = str(model_id or "").strip()
+    if not key:
+        return
+    note_model_stall(key, ttl_s=ttl_s, now=now)
+    if key.startswith("echo-custom-model:v1:"):
+        try:
+            from runtime.platform.models.custom_model_selection import (
+                resolve_custom_model_selection,
+            )
+            from runtime.platform.process.paths import app_paths
+
+            data = json.loads(app_paths().custom_models_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                sel = resolve_custom_model_selection(data, key)
+                if sel is not None and sel.model:
+                    note_model_stall(sel.model, ttl_s=ttl_s, now=now)
+        except Exception:  # noqa: BLE001 - best-effort secondary alias note
+            pass
+
+
 def _recently_stalled_models(now: float | None = None) -> set[str]:
     now = time.monotonic() if now is None else now
     return {key for key, expiry in _recent_stall_expiry.items() if expiry > now}
+
+
+def is_model_stalled(model_id: str, *, now: float | None = None) -> bool:
+    """Return whether ``model_id`` is within its cooldown window after an outage."""
+
+    key = str(model_id or "").strip()
+    return bool(key) and key in _recently_stalled_models(now)
 
 
 def next_custom_model_fallback(
@@ -151,7 +232,15 @@ def next_custom_model_fallback(
         if fallback_id:
             upstream_by_model.setdefault(fallback_id, upstream)
 
-    current_upstream = upstream_by_model.get(str(current_model or "").strip())
+    from runtime.platform.models.custom_model_selection import resolve_custom_model_selection
+
+    current_str = str(current_model or "").strip()
+    current_sel = resolve_custom_model_selection(data, current_str)
+    current_upstream = (
+        _upstream_key(current_sel.entry.get("base_url"))
+        if current_sel is not None
+        else upstream_by_model.get(current_str)
+    )
     indexed = list(enumerate(upstream_by_model.items()))
     ordered = [
         model
@@ -165,14 +254,23 @@ def next_custom_model_fallback(
         )
     ]
     excluded = {str(model or "").strip() for model in attempted}
-    excluded.add(str(current_model or "").strip())
+    excluded.add(current_str)
+    for item in list(excluded):
+        sel = resolve_custom_model_selection(data, item)
+        if sel is not None:
+            excluded.add(sel.model)
     excluded.update(_recently_stalled_models())
     return next((model for model in ordered if model not in excluded), None)
 
 
 __all__ = [
+    "is_model_stalled",
     "is_retryable_model_error",
+    "is_transient_rate_limit_error",
+    "is_zero_quota_error",
     "model_rescue_quality",
     "next_custom_model_fallback",
     "note_model_stall",
+    "note_model_zero_quota",
+    "parse_retry_after_seconds",
 ]

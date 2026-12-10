@@ -15,6 +15,7 @@ from typing import Any
 
 SCHEMA = "echo.kernel-release.v1"
 SUPPORTED_RELEASES = {
+    "1.0.12": "f28a6d312d1213a956a686de943461d3d03a45bbb6ac0491aaaeb21cb5c713cf",
     "1.0.11": "ca4673956e71c4be750a3189b982d6c21d38ebae39cc52d2b96d8bb1f8867f1a",
     "1.0.10": "fe61792f0bb18d1574b6e100a0bcfbe3812056b519a329a156ba1e69e960553e",
     "1.0.9": "6278e170365147397427c1d978de4d33cc4ebc158f213fd0e8acc62a0c56d3bc",

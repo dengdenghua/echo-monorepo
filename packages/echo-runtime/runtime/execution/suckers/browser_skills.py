@@ -652,37 +652,47 @@ def _browser_type(
     # accepting both explicit schema aliases instead of silently filling an
     # empty string through ``**_kw``.
     text = text or option_label or value or ""
-    if page is None:
-        if not url:
-            routed = _dispatch_higher_track(
-                "type",
-                {"selector": selector, "text": text, "clear": clear_first},
-                url="",
-            )
-            if routed is not None:
-                return routed
-            if not _has_agent_browser_session():
-                return {"error": "missing url", "blocked": False}
-        else:
-            err = _check_url_safe(url, allow_private)
-            if err:
-                return {"error": err, "blocked": err.startswith("ssrf_")}
+    def _do_type(resolved_text: str) -> dict[str, Any]:
+        if page is None:
+            if not url:
+                routed = _dispatch_higher_track(
+                    "type",
+                    {"selector": selector, "text": resolved_text, "clear": clear_first},
+                    url="",
+                )
+                if routed is not None:
+                    return routed
+                if not _has_agent_browser_session():
+                    return {"error": "missing url", "blocked": False}
+            else:
+                err = _check_url_safe(url, allow_private)
+                if err:
+                    return {"error": err, "blocked": err.startswith("ssrf_")}
 
-    return _with_page(
-        page,
-        lambda p: _type_page(
-            p,
-            url,
-            selector,
-            text,
-            press_enter=press_enter,
-            clear_first=clear_first,
-            timeout_ms=timeout_ms,
-        ),
-        verb="type",
-        payload={"selector": selector, "text": text, "clear": clear_first},
-        url=url,
-        allow_private=allow_private,
+        return _with_page(
+            page,
+            lambda p: _type_page(
+                p,
+                url,
+                selector,
+                resolved_text,
+                press_enter=press_enter,
+                clear_first=clear_first,
+                timeout_ms=timeout_ms,
+            ),
+            verb="type",
+            payload={"selector": selector, "text": resolved_text, "clear": clear_first},
+            url=url,
+            allow_private=allow_private,
+        )
+
+    from runtime.platform.credentials.vault_autofill import run_vault_aware_type
+
+    return run_vault_aware_type(
+        text,
+        target_url=url or str(getattr(page, "url", "") or ""),
+        url_fn=lambda: str((_dispatch_higher_track("state", {}, url="") or {}).get("url") or ""),
+        execute_fn=_do_type,
     )
 
 

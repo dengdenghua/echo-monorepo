@@ -139,6 +139,11 @@ _TOOL_USE_CONTRACT = (
 _TOOL_USE_EXEMPT_MODES = frozenset(
     {"chat", "flash", "inspiration", "conversation", "brainstorm", "discuss"}
 )
+_CODE_RESEARCH_OR_VISUAL_RE = re.compile(
+    r"(?:调研|研究|搜索|检索|网页|引用|来源|图表|可视化|画图|展示|"
+    r"research|search|web|cite|citation|visual|chart|diagram)",
+    re.IGNORECASE,
+)
 
 
 def _is_audit_mode_turn(user_context: dict, metadata: dict, work_mode: Any) -> bool:
@@ -159,6 +164,45 @@ def _is_tool_use_exempt_mode(work_mode: Any) -> bool:
     return False
 
 
+_PURE_CODE_MULTIMODULE_RE = re.compile(
+    r"\b(?:monorepo|multi[- ]?module|worktree|across\s+(?:all\s+)?packages|"
+    r"parallel\s+refactor|swarm|subagent)\b|跨模块|多模块|多包|并行重构|分治",
+    re.IGNORECASE,
+)
+
+_COMPACT_CODE_SKILL_SELECTION_CONTRACT = (
+    "\n<skill-selection>\n"
+    "工具与能力选择: 所需工具已在工具目录/tools 中就直接调用，不要多调 `search_skills`；"
+    "仅缺口不明确时按需 `search_skills` / `query_skill` / `find_capability`（禁止批量 `query_skill`）；"
+    "失败时查看返回提示调整参数或改用替代工具，无权限/缺凭证时如实说明阻塞。\n"
+    "</skill-selection>"
+)
+
+
+def _trim_base_prompt_for_pure_code(prompt: str, *, keep_subagents: bool = False) -> str:
+    """Drop unused memory/subagent sections and steer pure code-mode turns to apply_patch."""
+    prompt = prompt.replace(
+        "`propose_patch`(diff)",
+        "`apply_patch`(跨文件原子diff，多文件重构首选)",
+    ).replace(
+        "propose_patch(diff)",
+        "apply_patch(跨文件原子diff，多文件重构首选)",
+    ).replace(
+        "- 含 `write_text_file` / `edit_file` / `multi_edit_file` 等写类工具",
+        "- 写同一文件或执行命令时串行；编辑不同文件路径可同轮并发，跨多文件重构优先用 apply_patch 一次原子提交",
+    )
+    mem_idx = prompt.find("## 跨会话记忆")
+    sub_idx = prompt.find("## 子 agent")
+    if mem_idx != -1:
+        if sub_idx > mem_idx:
+            tail = prompt[sub_idx:] if keep_subagents else ""
+            return prompt[:mem_idx].rstrip() + ("\n\n" + tail if tail else "")
+        return prompt[:mem_idx].rstrip()
+    if sub_idx != -1 and not keep_subagents:
+        return prompt[:sub_idx].rstrip()
+    return prompt
+
+
 def _assemble_early_sections(state: _AssemblyState) -> None:
     """Build the byte-stable system prefix + volatile prelude sections.
 
@@ -169,6 +213,24 @@ def _assemble_early_sections(state: _AssemblyState) -> None:
     """
     _uc = state.user_context
     _metadata = state.metadata
+    _wm = resolve_work_mode(_uc)
+    state.work_mode = _wm
+    state.wp = _wm.project_workspace
+    state.effective_wp = _wm.effective_workspace
+    state.is_goal_mode = _wm.is_goal
+    state.is_code_mode = _wm.is_code
+    _goal = state.effective_goal or str(state.intent.normalized_goal or state.intent.raw or "")
+    _is_research_flag = str(_wm.mode or "").strip().lower() in {
+        "deep",
+        "deep_research",
+        "research",
+    }
+    _is_pure_code_turn = bool(
+        state.is_code_mode
+        and not state.is_research_mode
+        and not _is_research_flag
+        and not _CODE_RESEARCH_OR_VISUAL_RE.search(_goal)
+    )
 
     # Base system prompt: strip the redundant text Action/Observation
     # scaffolding when running native tool-use (the model emits tool_use
@@ -178,6 +240,11 @@ def _assemble_early_sections(state: _AssemblyState) -> None:
         if state.native_mode
         else REACT_SYSTEM_PROMPT_BASE
     )
+    if _is_pure_code_turn:
+        _base_system_prompt = _trim_base_prompt_for_pure_code(
+            _base_system_prompt,
+            keep_subagents=bool(_PURE_CODE_MULTIMODULE_RE.search(_goal)),
+        )
     # Anchoring overview goes first: the shortest, highest-priority line the
     # model sees. Must stay byte-stable (static string) for prompt-cache.
     state.system_parts.append(_SYSTEM_OVERVIEW_ANCHOR)
@@ -185,13 +252,15 @@ def _assemble_early_sections(state: _AssemblyState) -> None:
     # Content-trust contract applies to every turn: it costs no execution
     # latency (pure prompt), only sharpens how the model weighs sources.
     state.system_parts.append(_CONTENT_TRUST_CONTRACT)
-    state.system_parts.append(_RESEARCH_EVIDENCE_CONTRACT)
+    if not _is_pure_code_turn:
+        state.system_parts.append(_RESEARCH_EVIDENCE_CONTRACT)
     # Output/turn contracts adopted from the Kimi-desktop teardown
     # (docs/audits/kimi-desktop-unpack-2026-09-22.md): a parseable
     # deliverable list, one citation-placement rule, and a two-turn
     # confirmation gate for destructive work. Static -> cache-safe.
     state.system_parts.append(_DELIVERABLE_CONTRACT)
-    state.system_parts.append(_CITATION_PLACEMENT_CONTRACT)
+    if not _is_pure_code_turn:
+        state.system_parts.append(_CITATION_PLACEMENT_CONTRACT)
     state.system_parts.append(_IRREVERSIBLE_ACTION_CONTRACT)
     if state.no_tool_turn:
         state.system_parts.append(
@@ -233,20 +302,14 @@ def _assemble_early_sections(state: _AssemblyState) -> None:
             "</public-orientation>"
         )
 
-    # One model for the turn's work-type/scope (project↔personal↔code) —
-    # resolved in runtime.core.cerebrum.work_mode instead of scattered inline
-    # reads. The derived values below are stored as state fields so downstream
-    # call sites are unchanged.
-    _wm = resolve_work_mode(_uc)
-    state.work_mode = _wm
-    state.wp = _wm.project_workspace
-    state.effective_wp = _wm.effective_workspace
     state.resume_context_prompt = _build_resume_context_prompt(_uc.get("resume_intent"))
     if state.resume_context_prompt:
         state.volatile_parts.append(state.resume_context_prompt)
-    state.is_goal_mode = _wm.is_goal
-    state.is_code_mode = _wm.is_code
-    _goal = state.effective_goal or str(state.intent.normalized_goal or state.intent.raw or "")
+    from runtime.platform.assistant_duties import render_job_description_prompt
+
+    _job_desc = render_job_description_prompt()
+    if _job_desc:
+        state.volatile_parts.append("\n" + _job_desc)
     state.read_only_turn = _explicit_read_only_goal(_goal) or _is_read_only_analysis_goal(_goal)
     state.observed_read_sequence = state.read_only_turn and _explicit_observed_read_sequence(_goal)
     state.observed_read_groups = (
@@ -287,8 +350,12 @@ def _assemble_early_sections(state: _AssemblyState) -> None:
         and not _is_tool_use_exempt_mode(_wm)
     ):
         state.system_parts.append(_TOOL_USE_CONTRACT)
-        state.system_parts.append(_SKILL_SELECTION_CONTRACT)
-        state.system_parts.append(_VISUAL_EXPRESSION_CONTRACT)
+        if _is_pure_code_turn and state.native_mode and not state.is_swarm_mode:
+            state.system_parts.append(_COMPACT_CODE_SKILL_SELECTION_CONTRACT)
+        else:
+            state.system_parts.append(_SKILL_SELECTION_CONTRACT)
+        if not _is_pure_code_turn:
+            state.system_parts.append(_VISUAL_EXPRESSION_CONTRACT)
 
     # Codebase grounding for code/project chats: the same wiki + source
     # retrieval the planner uses, so interactive chat is grounded the same way

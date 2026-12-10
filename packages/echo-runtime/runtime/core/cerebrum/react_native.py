@@ -98,25 +98,57 @@ def native_tool_use_flag_enabled() -> bool:
 def model_supports_tool_use(router: Any, model: str) -> bool:
     """Whether ``router`` can serve ``model`` via native tool-use.
 
-    Handles both router topologies defensively:
-
-    * a direct provider router exposes ``capabilities.supports_tool_use``;
-    * a ``ModelDispatchRouter`` resolves a per-model sub-router — we peek
-      at the resolved sub-router's capabilities.
-
-    Any uncertainty (missing attribute, resolve failure) returns False so
-    the loop falls back to the text protocol — never the other way round.
+    Handles direct providers as well as multi-layer wrapper topologies
+    (``ModelDispatchRouter`` → ``_UpstreamModelRewrite`` → ``Gemini/OpenAI``,
+    ``LiveCustomModelFallback``, ``MultiModelRouter``, ``PooledModelRouter``).
     """
-    if _caps_support(getattr(router, "capabilities", None)):
-        return True
-    resolve = getattr(router, "_resolve", None)
-    if callable(resolve):
-        try:
-            sub = resolve(model)
-        except Exception:  # noqa: BLE001 — resolution must never break gating
+    from runtime.platform.models.custom_model_flags import (
+        model_supports_tool_use as _custom_model_flag_supports_tool_use,
+    )
+
+    if model and not _custom_model_flag_supports_tool_use(model):
+        return False
+
+    seen: set[int] = set()
+    cur: Any = router
+    for _ in range(8):
+        if cur is None or id(cur) in seen:
             return False
-        if sub is not None and sub is not router:
-            return _caps_support(getattr(sub, "capabilities", None))
+        seen.add(id(cur))
+
+        caps = getattr(cur, "capabilities", None)
+        if caps is not None:
+            return _caps_support(caps)
+
+        resolve = getattr(cur, "_resolve", None)
+        if callable(resolve):
+            try:
+                sub = resolve(model)
+            except Exception:  # noqa: BLE001 — wrapper _resolve may expect ModelRequest or fail
+                sub = None
+            if sub is not None and not isinstance(sub, str) and sub is not cur:
+                cur = sub
+                continue
+
+        current_fn = getattr(cur, "current", None)
+        if callable(current_fn):
+            try:
+                sub = current_fn()
+            except Exception:  # noqa: BLE001
+                return False
+            if sub is not None and sub is not cur:
+                cur = sub
+                continue
+
+        next_hop = (
+            getattr(cur, "_inner", None)
+            or getattr(cur, "_responses_inner", None)
+            or getattr(cur, "primary", None)
+        )
+        if next_hop is not None and next_hop is not cur:
+            cur = next_hop
+            continue
+        return False
     return False
 
 
@@ -201,10 +233,7 @@ def require_public_update_on_tool_specs(
                 "minLength": 8,
                 "maxLength": 280,
                 "description": (
-                    "One concrete user-facing fact established by the immediately "
-                    "preceding tool results. It must name the actual finding, not merely "
-                    "say that files were read or work continues. Use the user's language; "
-                    "do not expose hidden reasoning or use a heading/stage label."
+                    "One concrete actual finding from last tool result (user language, no stage labels)."
                 ),
             }
             properties["next_action"] = {
@@ -212,8 +241,7 @@ def require_public_update_on_tool_specs(
                 "minLength": 4,
                 "maxLength": 220,
                 "description": (
-                    "What this tool call will now establish, in one natural user-facing "
-                    "clause. Do not mention internal protocol names or claim completion."
+                    "Immediate next step this tool establishes (user language, no completion claim)."
                 ),
             }
             for field in ("confirmed_fact", "next_action"):
@@ -224,11 +252,7 @@ def require_public_update_on_tool_specs(
                 "type": "string",
                 "maxLength": 420,
                 "description": (
-                    "One short user-facing sentence in the user's language naming the "
-                    "concrete scope being inspected or changed and what that will "
-                    "establish. Do not include hidden reasoning, stage labels, tool or "
-                    "protocol names, generic status filler, repeated wording, or an "
-                    "unsupported completion claim."
+                    "Short user-facing scope update (no tool/stage names or completion claims)."
                 ),
             }
             if "public_update" not in required:
@@ -390,6 +414,12 @@ def trim_text_protocol_for_native(system_prompt: str) -> str:
         "一句具体的范围说明，不写阶段标题、工具名或完成式结论；"
         "收到工具结果后若还要继续调用工具，先用普通文本给用户 1-3 句进度，"
         "概括刚确认的事实以及它如何影响下一步，不要暴露私有思考或工具参数；"
+        "独立只读工具或路径互斥的文件编辑可在同一轮并发调用；"
         "完成后给出最终答案。"
     )
+    tools_idx = system_prompt.find("## 工具选择", line_end)
+    if tools_idx != -1:
+        format_header = system_prompt.find("每轮严格按格式输出:")
+        cut_start = format_header if 0 <= format_header < start else start
+        return system_prompt[:cut_start] + native_note + "\n\n" + system_prompt[tools_idx:]
     return system_prompt[:start] + native_note + system_prompt[line_end:]

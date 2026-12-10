@@ -182,8 +182,90 @@ def _step_is_verify(step: ReActStep, *, markers: tuple[str, ...]) -> bool:
     return False
 
 
+def _script_observation_failed(observation: str) -> bool:
+    """True when running a written Python script failed or was blocked."""
+    obs = (observation or "").strip()
+    if not obs:
+        return False
+    lowered = obs.lower()
+    return bool(
+        _verification_observation_is_red(obs)
+        or "traceback (most recent call last)" in lowered
+        or "syntaxerror:" in lowered
+        or "未执行观察" in obs
+        or "not executed" in lowered
+        or "tool-availability guard" in lowered
+        or "工具失败" in obs
+        or "工具执行异常" in obs
+        or "command not found" in lowered
+        or "no such file" in lowered
+        or "modulenotfounderror" in lowered
+        or "returned non-zero" in lowered
+        or re.search(r"(?:exit_code|returncode)\s*[:=]\s*[1-9]\d*", obs, re.IGNORECASE)
+        or re.search(r'"status"\s*:\s*"error"', obs, re.IGNORECASE)
+    )
+
+
+_PYTHON_EXEC_CMD_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:uv\s+run\s+)?"
+    r"(?:[^\s;|&\"']*[\\/])?(?:python3?(?:\.exe)?|py(?:\s+-\d(?:\.\d)?)?)\s+",
+    re.IGNORECASE,
+)
+_PYTHON_INLINE_FLAG_RE = re.compile(r"(?:^|\s)-c(?:\s|$)")
+
+
+def _python_written_script_executed(steps: list[ReActStep]) -> bool:
+    """Return True when a written ``.py`` file was cleanly executed after writing."""
+    last_py_write_idx = -1
+    basenames: set[str] = set()
+    for idx, step in enumerate(steps):
+        if not _is_code_write_step(step):
+            continue
+        raw_path = _extract_step_path(step)
+        if not raw_path:
+            continue
+        norm = raw_path.strip().replace("\\", "/")
+        if not norm.lower().endswith(".py"):
+            continue
+        last_py_write_idx = idx
+        base = norm.rsplit("/", 1)[-1]
+        if base:
+            basenames.add(base)
+
+    if last_py_write_idx < 0 or not basenames:
+        return False
+
+    name_patterns = [
+        re.compile(rf"(?:^|[\s\"'/\\]){re.escape(base)}(?:$|[\s\"'])", re.IGNORECASE)
+        for base in basenames
+    ]
+    for step in steps[last_py_write_idx + 1 :]:
+        if _script_observation_failed(step.observation or ""):
+            continue
+        actions = step.actions or ([step.action] if step.action else [])
+        for action in actions:
+            parsed = _parse_action(action)
+            if parsed is None:
+                continue
+            name, args = parsed
+            if name not in _VERIFY_TOOLS:
+                continue
+            command = str(args.get("command") or args.get("cmd") or "").strip()
+            if not command:
+                continue
+            if _VERIFICATION_PROBE_ONLY_RE.search(command) or _PYTHON_INLINE_FLAG_RE.search(command):
+                continue
+            if not _PYTHON_EXEC_CMD_RE.search(command):
+                continue
+            if any(pat.search(command) for pat in name_patterns):
+                return True
+    return False
+
+
 def _has_code_verification(steps: list[ReActStep]) -> bool:
-    return any(_step_is_verify(step, markers=_VERIFY_MARKERS_ALL) for step in steps)
+    return any(_step_is_verify(step, markers=_VERIFY_MARKERS_ALL) for step in steps) or (
+        _python_written_script_executed(steps)
+    )
 
 
 def _has_language_specific_verification(
@@ -201,7 +283,9 @@ def _has_language_specific_verification(
     markers = _LANG_VERIFY_MARKERS.get(language)
     if not markers:
         return False
-    return any(_step_is_verify(step, markers=markers) for step in steps)
+    return any(_step_is_verify(step, markers=markers) for step in steps) or (
+        language == "python" and _python_written_script_executed(steps)
+    )
 
 
 # ──────────────────────────────────────────────────────────────────

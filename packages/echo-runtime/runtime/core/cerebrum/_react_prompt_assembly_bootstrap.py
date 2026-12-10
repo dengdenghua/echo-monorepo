@@ -24,6 +24,7 @@ from runtime.core.cerebrum.react_explicit_reads import (
     _explicit_observed_read_sequence,
     _explicit_read_only_goal,
     _punctuation_only_goal,
+    _simple_conversational_goal,
 )
 from runtime.core.cerebrum.react_guards import _explicit_source_paths
 from runtime.platform.models.llm import Message
@@ -95,7 +96,22 @@ def _resolve_turn_bootstrap(
     # human-in-the-loop approval, but auto-detection no longer strands
     # the turn in plan-only territory.
     _turn_goal = str(getattr(intent, "normalized_goal", "") or getattr(intent, "raw", "") or "")
-    _no_tool_turn = _explicit_no_tool_goal(_turn_goal) or _punctuation_only_goal(_turn_goal)
+    _user_ctx = intent.user_context or {}
+    _has_attachments = bool(_user_ctx.get("attachments"))
+    _is_realtime_turn = bool(
+        _user_ctx.get("realtime_public_narrative")
+        or _user_ctx.get("simple_conversational_turn")
+    )
+    _no_tool_turn = (
+        _explicit_no_tool_goal(_turn_goal)
+        or _punctuation_only_goal(_turn_goal)
+        or (
+            _is_realtime_turn
+            and _simple_conversational_goal(_turn_goal)
+            and not _browser_operation_requested(intent.user_context)
+            and not _has_attachments
+        )
+    )
     executor = getattr(stack, "executor", None) if enable_tools and not _no_tool_turn else None
     tools_active = executor is not None
     # Explicit Browser turns must register their dependency-gated local tools

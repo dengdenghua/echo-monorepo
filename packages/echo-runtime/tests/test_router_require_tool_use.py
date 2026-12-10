@@ -114,12 +114,6 @@ def test_ollama_streaming_reuses_the_call_path() -> None:
     """
     from runtime.sensing.model_router.ollama_router import OllamaModelRouter
 
-    router = OllamaModelRouter(base_url="http://unused.invalid")
-    payload = router._build_chat_payload(_request(force=True), "m", stream=True)
-    assert payload["stream"] is True
-    assert payload["tools"][0]["function"]["name"] == "edit_file"
-    assert payload["tool_choice"] == "required"
-
     class _FakeStreamResp:
         status_code = 200
 
@@ -137,7 +131,11 @@ def test_ollama_streaming_reuses_the_call_path() -> None:
         def stream(self, *_args, **_kwargs):
             return _FakeStreamResp()
 
-    router._client = _FakeClient()
+    router = OllamaModelRouter(client=_FakeClient(), auto_detect=False)
+    payload = router._build_chat_payload(_request(force=True), "m", stream=True)
+    assert payload["stream"] is True
+    assert payload["tools"][0]["function"]["name"] == "edit_file"
+    assert payload["tool_choice"] == "required"
     events = list(router.call_stream(_request(force=True)))
     tool_events = [e for e in events if e.type == "tool_use"]
     assert len(tool_events) == 1

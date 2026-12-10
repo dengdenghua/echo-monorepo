@@ -32,6 +32,7 @@ from runtime.execution.subagents.worktree_loop import (
     _resolve_worktree_gitdir,
     worktree_scope,
 )
+from runtime.platform.process.scope import _resolved_scope_path
 from runtime.platform.process.session import Session
 from runtime.platform.process.tree import (
     close_process_job,
@@ -289,7 +290,9 @@ def isolated_worktree_scope(
     root = parent.metadata.get("_artifact_output_root") or task.permissions.primary_write
     if root is None:
         raise PermissionError("isolation requires an approved output directory")
-    storage = (Path(root) / ".execution" / "isolated").resolve(strict=False)
+    # Parallel mkdir can leave a Win32 extended prefix on a non-strict
+    # realpath. Use the scope's canonical spelling for Git's private index.
+    storage = _resolved_scope_path(Path(root) / ".execution" / "isolated")
     if not task.permissions.allows_write(storage) or not task.permissions.allows_read(storage):
         raise PermissionError("isolated workspace storage is outside the parent scope")
     storage.mkdir(parents=True, exist_ok=True)

@@ -455,7 +455,7 @@ def _stream_react_loop_impl(
     # continuation logic below) decided the task was done, emitting a
     # short summary instead of resuming. 8k is enough for a single
     # report section; the continuation path catches anything longer.
-    _max_tokens_per_iter = 4096 if _wants_thinking else 8000
+    _max_tokens_per_iter = 8192 if _wants_thinking else 8000
     _attempted_models = {effective_model}
     _model_failovers = 0
 
@@ -473,7 +473,7 @@ def _stream_react_loop_impl(
             except (AttributeError, TypeError):  # noqa: BLE001 — optional router introspection
                 pass
         _wants_thinking = _supports_thinking(_resolved_model)
-        _max_tokens_per_iter = 4096 if _wants_thinking else 8000
+        _max_tokens_per_iter = 8192 if _wants_thinking else 8000
 
     def _try_react_model_failover(reason: str) -> str | None:
         nonlocal _model_failovers

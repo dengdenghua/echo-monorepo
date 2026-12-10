@@ -72,6 +72,7 @@ _logger = logging.getLogger(__name__)
 # remaining iterations up to the generic near-limit auto-pause.
 _SPIN_BAIL_AT = 3
 _MAX_AUTO_ITERATION_EXTENSIONS = 2
+_MAX_AUTO_ITERATION_EXTENSIONS_CODE = 4
 
 
 def _step_has_successful_tool_evidence(step: ReActStep) -> bool:
@@ -110,7 +111,9 @@ def _is_making_iteration_progress(state: _LoopState) -> bool:
 
 def _auto_extend_iteration_limit(state: _LoopState, max_iterations: int) -> int:
     """Return a bounded extended limit when the recent trajectory is healthy."""
-    if state.iteration.iteration_extensions_used >= _MAX_AUTO_ITERATION_EXTENSIONS:
+    is_code_mode = bool(getattr(getattr(state, "mode", None), "is_code_mode", False))
+    cap = _MAX_AUTO_ITERATION_EXTENSIONS_CODE if is_code_mode else _MAX_AUTO_ITERATION_EXTENSIONS
+    if state.iteration.iteration_extensions_used >= cap:
         return max_iterations
     if not _is_making_iteration_progress(state):
         return max_iterations
@@ -124,6 +127,23 @@ def _auto_extend_iteration_limit(state: _LoopState, max_iterations: int) -> int:
     if task_id:
         with contextlib.suppress(Exception):
             state.wiring.pause_controller.update_active_iteration_limit(task_id, extended_limit)
+    if is_code_mode:
+        summary = str(getattr(state.iteration, "progress_summary", "") or "").strip()
+        working_keys = [str(k) for k in list(state.convo.working_set.keys())[:20]]
+        lines = ["<refactor-checkpoint>", f"Iteration limit extended to {extended_limit}."]
+        if summary:
+            lines.append(f"Progress: {summary}")
+        if working_keys:
+            lines.append("Touched/inspected files: " + ", ".join(working_keys))
+        lines.append("</refactor-checkpoint>")
+        checkpoint_text = "\n".join(lines)[:600]
+        if checkpoint_text.endswith("…") is False and len("\n".join(lines)) > 600:
+            checkpoint_text = checkpoint_text.rstrip() + "\n</refactor-checkpoint>"
+        if not (
+            state.convo.messages
+            and getattr(state.convo.messages[-1], "content", "") == checkpoint_text
+        ):
+            state.convo.messages.append(Message(role="user", content=checkpoint_text))
     return extended_limit
 
 

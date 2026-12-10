@@ -925,7 +925,7 @@ class TestRegistration:
     def test_register_write_skills_count(self):
         reg = SkillRegistry()
         n = register_write_skills(reg)
-        assert n == 5
+        assert n == 6
         for name in WRITE_SKILL_NAMES:
             assert reg.has(name)
 

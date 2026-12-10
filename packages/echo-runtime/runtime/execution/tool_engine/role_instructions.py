@@ -258,6 +258,16 @@ def compose_role_instructions(
         "Do not replace a questionnaire with a long numbered interrogation. User answers do not authorize "
         "project creation or adding members. End the turn to await the answer.</clarification-interaction>"
     )
+    if ".csv" in goal.lower() or ".tsv" in goal.lower():
+        sections.append(
+            "<tabular-files>For full-table reconciliation, ranking or aggregation, use one "
+            "workspace computation (for example, Python csv or sqlite3 via the advertised exec_shell). "
+            "Resolve uploaded files with the workspace listing first. Use absolute input and output paths: "
+            "the command working directory may already be output/final. Use range reads for "
+            "headers or spot checks. If execution needs approval, surface that request. If it is denied "
+            "or times out, report the blocker instead of paging through the entire dataset. Reopen "
+            "the resulting files and verify counts and totals before reporting success.</tabular-files>"
+        )
     sections.append(
         "<tool-error-recovery>工具失败时依据本轮返回的 error_type 和具体操作判断原因。"
         "read_before_write_required 表示需先读取当前文件：调用 recovery 指定的读取工具，"

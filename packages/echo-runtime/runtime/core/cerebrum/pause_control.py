@@ -521,6 +521,31 @@ class PauseController:
 
     # ─── Journal-based recovery (D3) ──────────────────
 
+    def reconcile_realtime_stops(self, logs_root: Path) -> None:
+        """Older clients queued a pause alongside a realtime turn interrupt."""
+        from runtime.memory.threads.event_log import EventLog, thread_log_path
+
+        candidates: dict[str, set[str]] = {}
+        for request in self.list_pending():
+            if request.reason == "user_request" and request.task_id.startswith("trn_") and request.thread_id:
+                candidates.setdefault(request.thread_id, set()).add(request.task_id)
+        for thread_id, task_ids in candidates.items():
+            try:
+                log_path = thread_log_path(logs_root, thread_id)
+                if not log_path.is_file():
+                    continue
+                terminal = {event.turn_id for event in EventLog(log_path).iter_events()
+                            if event.event == "turn_completed" and event.turn_id in task_ids}
+            except (ValueError, OSError):
+                continue
+            with self._lock:
+                stale = [tid for tid in terminal if tid in self._pending
+                         and self._pending[tid].reason == "user_request" and tid not in self._active]
+                for tid in stale:
+                    del self._pending[tid]
+                if stale:
+                    self._persist_locked()
+
     def recover_from_journal(self, journal: object) -> int:
         if journal is None:
             return 0
@@ -567,6 +592,12 @@ class PauseController:
 
         recovered = 0
         with self._lock:
+            stale_user_requests = [
+                tid for tid in terminal_tids
+                if tid in self._pending and self._pending[tid].reason == "user_request"
+            ]
+            for tid in stale_user_requests:
+                self._pending.pop(tid)
             for tid, ckpt in last_ckpt.items():
                 if tid in self._pending or tid in self._paused or tid in self._active:
                     continue  # Implementation note.
@@ -610,7 +641,7 @@ class PauseController:
             # After recovery, sweep any records older than TTL or with
             # no thread_id — these are abandoned and will never resolve.
             gc_removed = self._gc_stale_pauses_locked()
-            if recovered > 0 or gc_removed > 0:
+            if recovered > 0 or gc_removed > 0 or stale_user_requests:
                 self._persist_locked()
             if recovered > 0:
                 _log.info(
@@ -717,6 +748,12 @@ class PauseController:
     def unregister_active(self, task_id: str) -> None:
         with self._lock:
             self._active.pop(task_id, None)
+            # A pending user pause can race with interruption or normal exit.
+            # Acknowledged pauses live in _paused and remain resumable.
+            request = self._pending.get(task_id)
+            if request and request.reason == "user_request":
+                del self._pending[task_id]
+                self._persist_locked()
 
     def get_active(self, task_id: str) -> ActiveTask | None:
         with self._lock:

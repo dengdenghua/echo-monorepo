@@ -206,16 +206,21 @@ def render_todo_protocol_guidance(*, required: bool, mode: str = "") -> str:
 
     lead = "TASK CHECKLIST PROTOCOL REQUIRED" if required else "TASK CHECKLIST PROTOCOL AVAILABLE"
     scope = f" for {mode} mode" if mode else ""
-    requirement = (
-        "For this turn, call `todo_write` before giving the final answer. "
-        "For execution-heavy work, create the checklist before substantial "
-        "tool work when possible."
-        if required
-        else "Use `todo_write` when the task becomes multi-step."
-    )
+    if not required:
+        return (
+            f"{lead}{scope}:\n"
+            "- Skip `todo_write` for short 1-3 step tasks (e.g., creating/editing 1-2 files "
+            "and running a verification command) — execute file edits and commands directly.\n"
+            "- Use `todo_write` only when work genuinely spans 4+ distinct steps or multiple "
+            "files; pass the complete list (`pending`/`in_progress`/`completed`, at most one "
+            "`in_progress`) and combine updates with real tool work rather than spending "
+            "dedicated turns on checklist bookkeeping."
+        )
     return (
         f"{lead}{scope}:\n"
-        f"- {requirement}\n"
+        "- For this turn, call `todo_write` before giving the final answer. "
+        "For execution-heavy work, create the checklist before substantial "
+        "tool work when possible.\n"
         "- The checklist is user-visible progress, not hidden reasoning.\n"
         "- Pass the complete list every time; do not send diffs.\n"
         "- Items must use status `pending`, `in_progress`, or `completed`; "

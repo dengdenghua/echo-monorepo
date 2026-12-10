@@ -18,6 +18,19 @@ def ctrl(temp_store: Path) -> PauseController:
     return PauseController(store_path=temp_store, autoload=False)
 
 
+def test_reconcile_only_terminal_realtime_stop_requests(ctrl, tmp_path):
+    from runtime.memory.threads.event_log import EventLog, thread_log_path
+    from runtime.protocol.items import TurnStatus
+
+    logs = tmp_path / "logs"
+    log = EventLog(thread_log_path(logs, "thread-a"))
+    ctrl.request_pause("trn_done", thread_id="thread-a", reason="user_request")
+    ctrl.request_pause("trn_live", thread_id="thread-a", reason="user_request")
+    log.turn_completed("thread-a", "trn_done", TurnStatus.CANCELLED)
+    ctrl.reconcile_realtime_stops(logs)
+    assert [request.task_id for request in ctrl.list_pending()] == ["trn_live"]
+
+
 def test_active_task_wall_time_check():
     """ActiveTask.is_wall_time_exceeded() detects wall-clock timeout."""
     task = ActiveTask(

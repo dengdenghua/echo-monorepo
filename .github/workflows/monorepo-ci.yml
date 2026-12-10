@@ -28,6 +28,8 @@ jobs:
         run: uv run ruff check runtime
       - working-directory: packages/echo-runtime
         run: uv run pytest tests -q -m "not slow"
+      - working-directory: packages/echo-runtime
+        run: uv run python -m runtime.evals.harness_ablation_eval
       - working-directory: packages/echo-appliance
         run: uv run pytest tests -q
       - run: corepack pnpm typecheck
@@ -53,6 +55,8 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - working-directory: packages/echo-runtime
         run: uv run pytest tests/test_r3_hardening.py -q
+      - working-directory: packages/echo-runtime
+        run: uv run python -m runtime.evals.harness_ablation_eval
       - run: corepack pnpm test:electron-shared
       - run: corepack pnpm test:os:electron
       - run: corepack pnpm test:ai:electron

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
 from runtime.sensing.model_router.models import (
     Message,
@@ -220,3 +222,45 @@ def test_routed_model_is_never_rewritten() -> None:
 
     assert served.models == ["deepseek-v4-flash"]
     assert fallback.models == []
+
+
+class _QuotaExceeded(ModelRouter):
+    def call(self, request: ModelRequest) -> ModelResponse:
+        raise RuntimeError("http_429: quota exceeded for gemini-4-neon")
+
+    def call_stream(self, request: ModelRequest):
+        raise RuntimeError("http_429: quota exceeded for gemini-4-neon")
+        yield  # pragma: no cover
+
+
+class _RescueAuthBroken(ModelRouter):
+    def call(self, request: ModelRequest) -> ModelResponse:
+        raise RuntimeError("ChatGPT 登录凭据刷新失败，请在设置中重新登录 ChatGPT。")
+
+    def call_stream(self, request: ModelRequest):
+        raise RuntimeError("ChatGPT 登录凭据刷新失败，请在设置中重新登录 ChatGPT。")
+        yield  # pragma: no cover
+
+
+def test_failed_rescue_does_not_mask_primary_quota_error_for_call() -> None:
+    primary = _QuotaExceeded()
+    rescue = _RescueAuthBroken()
+    router = ModelDispatchRouter(fallback=primary)
+    router.register("gemini-4-neon", primary)
+    router.register("gpt-5", rescue)
+
+    req = ModelRequest(model="gemini-4-neon", messages=[Message(role="user", content="hi")])
+    with pytest.raises(RuntimeError, match="http_429"):
+        router.call(req)
+
+
+def test_failed_rescue_does_not_mask_primary_quota_error_for_stream() -> None:
+    primary = _QuotaExceeded()
+    rescue = _RescueAuthBroken()
+    router = ModelDispatchRouter(fallback=primary)
+    router.register("gemini-4-neon", primary)
+    router.register("gpt-5", rescue)
+
+    req = ModelRequest(model="gemini-4-neon", messages=[Message(role="user", content="hi")])
+    with pytest.raises(RuntimeError, match="http_429"):
+        list(router.call_stream(req))

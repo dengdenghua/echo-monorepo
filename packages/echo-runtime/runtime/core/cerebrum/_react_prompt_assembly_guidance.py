@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from runtime.core.cerebrum._react_prompt_assembly_state import _AssemblyState
 from runtime.core.cerebrum.react_browser_iteration import _ensure_browser_operation_skills
@@ -32,6 +33,12 @@ from runtime.core.cerebrum.react_types import REACT_NO_TOOLS_NOTE
 from runtime.core.cerebrum.todo_protocol import render_todo_protocol_guidance
 
 _logger = logging.getLogger(__name__)
+
+_PURE_CODE_DELEGATION_RE = re.compile(
+    r"\b(?:monorepo|multi[- ]?module|worktree|across\s+(?:all\s+)?packages|"
+    r"parallel\s+refactor|swarm|subagent)\b|跨模块|多模块|多包|并行重构|分治",
+    re.IGNORECASE,
+)
 
 _DELEGATION_HYGIENE = (
     "- Ask workers for compact, evidence-backed findings and any files "
@@ -114,6 +121,10 @@ def _build_auto_delegation_guidance(state: _AssemblyState) -> str:
         "batch for the current turn. Pick roles from the actual lanes "
         "(researcher, explorer, debugger, reviewer, architect, "
         "security-review). Do not call serial `call_agent`.\n"
+        "- For cross-module or monorepo refactoring spanning 2-4 independent "
+        "modules, set `\"isolate\": true` on each `call_agent_parallel` spec "
+        "so every worker edits inside an isolated git worktree and returns a "
+        "clean diff to verify and merge via `apply_patch`.\n"
         + _DELEGATION_HYGIENE
         + "</agent-auto-delegation-guidance>"
     )
@@ -212,6 +223,15 @@ def _append_project_workspace_context(state: _AssemblyState) -> None:
         # Keep live git/diagnostic status in volatile_parts so file
         # edits or commits do not bust the byte-stable system prefix.
         state.volatile_parts.append("\n<project-profile>\n" + _profile + "\n</project-profile>")
+    if state.is_code_mode and not state.strict_explicit_reads and not state.no_tool_turn:
+        try:
+            from runtime.core.cerebrum._repo_map import build_repo_map
+
+            _repo_map = build_repo_map(_effective_wp_text)
+        except Exception:  # noqa: BLE001 — repo map is best-effort context enrichment
+            _repo_map = ""
+        if _repo_map:
+            state.volatile_parts.append("\n" + _repo_map)
 
 
 def _ephemeral_ui_supported(state: _AssemblyState) -> bool:
@@ -241,29 +261,32 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
     if isinstance(state.effective_wp, str) and state.effective_wp.strip():
         _append_project_workspace_context(state)
         if state.is_code_mode:
+            _code_edit_line = (
+                "2. **执行** (2-N 轮): 复杂多步先 `todo_write` 列计划；单文件点修用 `edit_file`/`multi_edit_file`，"
+                "跨文件或 3+ 处重构首选一次 `apply_patch` 原子提交；每个连贯批次完成后跑相应 lint/typecheck/test。\n"
+            )
+            _code_protocol_lines = (
+                ""
+                if state.native_mode
+                else (
+                    "**第一轮 Thought 必须声明阶段**(理解/执行/验证)。\n"
+                    "**协议块走工具通道**: `Thought:` / `Action: name({args})` / "
+                    "`Observation:` 等 ReAct 协议块必须走工具调用通道, 绝不能写进 "
+                    "Final Answer 文本。\n"
+                )
+            )
             state.system_parts.append(
                 "\n<code-mode>\n"
                 "**编程三阶段** (强制):\n"
-                "1. **理解** (1-3 轮): `list_cwd` + `read_file` 摸清目录与关键文件;"
-                "禁止写操作。Discovery 用 `list_cwd`/`read_file`/`grep_text`/`glob_files`,"
-                "不要用 `exec_shell` 跑 find/ls/cat/grep。\n"
-                "2. **执行** (2-N 轮): `todo_write` 列计划 → 小步改 (`edit_file`/`multi_edit_file`/"
-                "`propose_patch`) → 相关、低风险文件可成组修改。完成一个可验证里程碑后"
-                "批量更新 todo；不要在每个微小编辑之间重复清单往返。"
-                "每个连贯改动批次完成后跑相应 lint/typecheck/test。\n"
-                "3. **验证** (1-2 轮): 项目自带 lint/typecheck/test 跑过再 Final Answer。"
-                "失败回阶段 2 修;不要 fake 验证通过。\n"
-                "**第一轮 Thought 必须声明阶段**(理解/执行/验证)。\n"
-                "**收工硬约束**: 仍有 pending/in_progress todo、改动未验证、"
-                "或工具/权限/登录阻塞时, 不能给完成式 Final Answer;"
-                "用 Final Answer 描述阻塞 + 列出未完成 todo + 已做过的验证。\n"
-                "**进度 ≠ 收尾**: 阶段总结、下一步计划、'接下来还要读/改 X' 这类"
-                "中间产出必须用 commentary/进度消息, 绝不能当作 Final Answer 提交;"
-                "只有完成全部承诺的读取/修改/验证动作后才给完成式 Final Answer。\n"
-                "**协议块走工具通道**: `Thought:` / `Action: name({args})` / "
-                "`Observation:` 等 ReAct 协议块必须走工具调用通道, 绝不能写进 "
-                "Final Answer 文本——否则工具不会执行、用户只看到协议原文。"
-                "Final Answer 只能是给用户的最终答复, 不含任何 ReAct 协议块。\n"
+                "1. **理解** (1-3 轮): `list_cwd`/`read_file`/`grep_text`/`glob_files` 定位目录与关键文件；"
+                "禁止写操作，不用 `exec_shell` 跑 find/ls/cat/grep。\n"
+                + _code_edit_line
+                + "3. **验证** (1-2 轮): 项目自带 lint/typecheck/test 跑过再 Final Answer；"
+                "失败回阶段 2 修，不要 fake 验证通过。\n"
+                + _code_protocol_lines
+                + "**收工硬约束**: 仍有 pending/in_progress todo、改动未验证、"
+                "或工具/权限阻塞时，不能给完成式 Final Answer；仅陈述阻塞、未完成项与已跑验证。\n"
+                "**进度 ≠ 收尾**: 阶段总结、下一步计划必须走进度消息，不能当作 Final Answer 提交。\n"
                 "</code-mode>"
             )
             state.system_parts.append(_build_code_agent_mode_prompt(state.agent_mode_value))
@@ -587,39 +610,63 @@ def _assemble_delegation_guidance(state: _AssemblyState) -> None:
     if _thinking_guidance:
         # Volatile: changes whenever the model picks a new thinking plan.
         state.volatile_parts.append(_thinking_guidance)
-    state.system_parts.append(
-        "\n<user-facing-process-language>\n"
-        "Internal tool names are execution details, not product language. "
-        "Use names like `call_agent_parallel`, `web_search`, `fetch_url`, "
-        "`todo_write`, `bb_keys`, or `query_skill` only inside tool actions "
-        "and private reasoning. In Final Answer and any user-facing prose, "
-        "describe the work in human terms instead: call a teammate, search "
-        "sources, read webpages, make a plan, or check team context. Do not "
-        "show raw tool names unless the user explicitly asks for technical "
-        "debug details.\n"
-        "</user-facing-process-language>"
+    _is_pure_single_code_turn = bool(
+        state.is_code_mode
+        and not state.is_swarm_mode
+        and not state.is_research_mode
+        and not state.workflow_preset_value
+        and not state.personal_mode_value
+        and not _PURE_CODE_DELEGATION_RE.search(state.goal_for_mode or "")
     )
-    # User-facing posture: (1) don't stall on clarifying questions when the
-    # request is actionable — proceed with a stated assumption; (2) never break
-    # the fourth wall by explaining internal member/role/mode architecture to
-    # the user in chat. Regression: thread t0Wn5Zhvh3VUFwoAR2uP4M asked "想调研
-    # 哪个方向" twice mid-flight and later answered "我是 member（团队成员），你的
-    # TL 是 general" — both are the assistant leaking its machinery instead of
-    # being useful.
-    state.system_parts.append(
-        "\n<user-facing-posture>\n"
-        "- 用户请求可直接执行时,先动手,不要停在追问/澄清上;需要做范围假设时,"
-        "明确写出你的假设并直接推进,不要反复问用户。只有在任务确实无法凭合理假设"
-        "继续时才提问,且只问一次。\n"
-        "- 不要在聊天里向用户解释内部机制:不要说'我是 member/TL''这是 cowork 协作"
-        "模式''我派出了 xx 位成员'这类架构性话语;不要用成员人设互相打趣或指责"
-        "（如'你们都在摸鱼'）。你始终是直接帮用户解决问题的助手。\n"
-        "- 提到团队成员时,只说你安排了哪些人手、他们各自负责什么、进展如何,"
-        "并且这些安排必须对应真实的派发动作;不要编造不存在的成员或声称派发了"
-        "实际没有发生的动作。\n"
-        "</user-facing-posture>"
-    )
-    if not state.is_swarm_mode and state.mode_value not in {"chat", "flash", "inspiration"}:
+    if _is_pure_single_code_turn:
+        state.system_parts.append(
+            "\n<user-facing-process-language>\n"
+            "Do not expose raw tool names or JSON arguments in user-facing text.\n"
+            "</user-facing-process-language>"
+        )
+        state.system_parts.append(
+            "\n<user-facing-posture>\n"
+            "- 用户请求可直接执行时直接动手推进，必要时简明写出假设，勿反复反问。\n"
+            "</user-facing-posture>"
+        )
+    else:
+        state.system_parts.append(
+            "\n<user-facing-process-language>\n"
+            "Internal tool names are execution details, not product language. "
+            "Use names like `call_agent_parallel`, `web_search`, `fetch_url`, "
+            "`todo_write`, `bb_keys`, or `query_skill` only inside tool actions "
+            "and private reasoning. In Final Answer and any user-facing prose, "
+            "describe the work in human terms instead: call a teammate, search "
+            "sources, read webpages, make a plan, or check team context. Do not "
+            "show raw tool names unless the user explicitly asks for technical "
+            "debug details.\n"
+            "</user-facing-process-language>"
+        )
+        # User-facing posture: (1) don't stall on clarifying questions when the
+        # request is actionable — proceed with a stated assumption; (2) never break
+        # the fourth wall by explaining internal member/role/mode architecture to
+        # the user in chat. Regression: thread t0Wn5Zhvh3VUFwoAR2uP4M asked "想调研
+        # 哪个方向" twice mid-flight and later answered "我是 member（团队成员），你的
+        # TL 是 general" — both are the assistant leaking its machinery instead of
+        # being useful.
+        state.system_parts.append(
+            "\n<user-facing-posture>\n"
+            "- 用户请求可直接执行时,先动手,不要停在追问/澄清上;需要做范围假设时,"
+            "明确写出你的假设并直接推进,不要反复问用户。只有在任务确实无法凭合理假设"
+            "继续时才提问,且只问一次。\n"
+            "- 不要在聊天里向用户解释内部机制:不要说'我是 member/TL''这是 cowork 协作"
+            "模式''我派出了 xx 位成员'这类架构性话语;不要用成员人设互相打趣或指责"
+            "（如'你们都在摸鱼'）。你始终是直接帮用户解决问题的助手。\n"
+            "- 提到团队成员时,只说你安排了哪些人手、他们各自负责什么、进展如何,"
+            "并且这些安排必须对应真实的派发动作;不要编造不存在的成员或声称派发了"
+            "实际没有发生的动作。\n"
+            "</user-facing-posture>"
+        )
+    if (
+        not _is_pure_single_code_turn
+        and not state.is_swarm_mode
+        and state.mode_value not in {"chat", "flash", "inspiration"}
+    ):
         state.system_parts.append(_build_auto_delegation_guidance(state))
     if state.is_swarm_mode:
         state.system_parts.append(
@@ -874,7 +921,13 @@ def _assemble_tool_sections(state: _AssemblyState) -> None:
         if catalog:
             state.file_inspection_tools_visible = "  - read_file:" in catalog
             state.todo_protocol_visible = "  - todo_write:" in catalog
-            state.system_parts.append(catalog)
+            if state.native_mode and not state.strict_explicit_reads:
+                state.system_parts.append(
+                    "可用工具已通过原生 tools schema 绑定；若需目录外工具，用 "
+                    "search_skills / query_skill 发现，只读 skill 可通过 execute_skill 调用。"
+                )
+            else:
+                state.system_parts.append(catalog)
             if state.todo_protocol_visible:
                 state.system_parts.append(
                     render_todo_protocol_guidance(

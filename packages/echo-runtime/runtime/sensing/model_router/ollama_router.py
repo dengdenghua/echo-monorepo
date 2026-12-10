@@ -14,10 +14,12 @@ from .models import (
 )
 from .provider import Provider, ProviderCapabilities
 
+_PROBE_ERRORS: tuple[type[Exception], ...] = (OSError, TypeError, ValueError)
 try:
     import httpx
 
     HTTPX_AVAILABLE = True
+    _PROBE_ERRORS += (httpx.RequestError,)
 except ImportError:
     HTTPX_AVAILABLE = False
     httpx = None  # type: ignore[assignment]
@@ -86,7 +88,7 @@ class OllamaModelRouter(Provider, ModelRouter):
             self._available = resp.status_code == 200
             if self._available:
                 self._parse_models(resp.json())
-        except (ConnectionError, TimeoutError, OSError, TypeError, ValueError):
+        except _PROBE_ERRORS:
             self._available = False
         return self._available
 
@@ -99,7 +101,7 @@ class OllamaModelRouter(Provider, ModelRouter):
             if resp.status_code == 200:
                 self._parse_models(resp.json())
                 self._available = True
-        except (ConnectionError, TimeoutError, OSError, TypeError, ValueError):  # noqa: BLE001 — ollama probe failed; return cached or empty model list
+        except _PROBE_ERRORS:  # noqa: BLE001 — failed discovery returns the cached model list
             pass
         return self._models
 

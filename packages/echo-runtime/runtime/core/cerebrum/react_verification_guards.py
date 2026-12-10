@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from runtime.core.cerebrum.react_goal_analysis import _final_answer_requests_user_help
 from runtime.core.cerebrum.react_parsing import (
+    _extract_write_payload,
     _final_answer_claims_verification,
     _has_code_verification,
     _has_code_write,
@@ -25,6 +26,7 @@ from runtime.core.cerebrum.react_parsing import (
     _latest_verification_observation_is_red,
     _parse_action,
     _path_language,
+    _python_written_script_executed,
     _step_changed_public_signature,
     _step_command_text,
     _step_edits_wire_schema,
@@ -413,6 +415,34 @@ def _path_verification_policy_guard(
 
 
 _NEW_SYMBOL_LOOKBACK = 12
+_PACKAGE_SOURCE_TREE_PREFIXES: tuple[str, ...] = (
+    "runtime/",
+    "packages/",
+    "src/",
+    "app/",
+    "lib/",
+    "server/",
+    "backend/",
+)
+
+
+def _all_public_symbols_are_executed_scripts(steps: list[ReActStep]) -> bool:
+    """True when every newly introduced public symbol is inside a cleanly executed ``__main__`` script outside package trees."""
+    if not _python_written_script_executed(steps):
+        return False
+    window = steps[-_NEW_SYMBOL_LOOKBACK:] if steps else []
+    symbol_steps = [step for step in window if _step_introduces_python_public_symbol(step)]
+    if not symbol_steps:
+        return False
+    for step in symbol_steps:
+        norm = (_action_path(step) or "").lstrip("./").lower()
+        if not norm:
+            return False
+        if any(norm.startswith(p) or f"/{p}" in norm for p in _PACKAGE_SOURCE_TREE_PREFIXES):
+            return False
+        if "__main__" not in _extract_write_payload(step.action):
+            return False
+    return True
 
 
 def _trajectory_added_public_python_symbol(steps: list[ReActStep]) -> bool:
@@ -442,6 +472,8 @@ def _new_python_code_without_test_guard(
     if not _trajectory_added_public_python_symbol(steps):
         return None
     if _has_test_write(steps):
+        return None
+    if _all_public_symbols_are_executed_scripts(steps):
         return None
     return (
         "Cannot finish yet: a new public Python function or class was "

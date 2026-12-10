@@ -8,6 +8,7 @@ These are the low-level UTF-8 file mutation tools that back the
 
 from __future__ import annotations
 
+import difflib
 from typing import Any
 
 from ._write_skills_common import _DEFAULT_MAX_BYTES, _ensure_sandbox, file_change_entry
@@ -187,6 +188,50 @@ def _edit_text_file(
     return result
 
 
+def _closest_line_snippet(
+    original: str,
+    needle: str,
+    *,
+    context_lines: int = 2,
+    max_chars: int = 420,
+) -> tuple[int | None, str]:
+    """Return ``(1_based_line, snippet)`` closest to ``needle``'s anchor line."""
+    lines = original.splitlines()
+    if not lines:
+        return None, ""
+    needle_lines = [ln.strip() for ln in needle.splitlines() if ln.strip()]
+    if not needle_lines:
+        return None, ""
+    anchor = needle_lines[0]
+
+    best_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip() == anchor:
+            best_idx = idx
+            break
+    if best_idx is None:
+        best_ratio = 0.0
+        for idx, line in enumerate(lines):
+            candidate = line.strip()
+            if not candidate:
+                continue
+            ratio = difflib.SequenceMatcher(None, anchor, candidate).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_idx = idx
+        if best_ratio < 0.55:
+            return None, ""
+
+    assert best_idx is not None
+    start = max(0, best_idx - context_lines)
+    end = min(len(lines), best_idx + context_lines + len(needle_lines))
+    end = min(end, start + 8)
+    rendered = "\n".join(f"{pos + 1}: {lines[pos]}" for pos in range(start, end))
+    if len(rendered) > max_chars:
+        rendered = rendered[: max_chars - 1].rstrip() + "…"
+    return best_idx + 1, rendered
+
+
 def _edit_file(
     path: str = "",
     old_string: str = "",
@@ -234,23 +279,33 @@ def _edit_file(
                 "new_string_present": True,
                 "preview": preview,
             }
-        # Help the model recover by hinting at the most common cause —
-        # whitespace / line-ending / quoting drift between what they
-        # remembered and what's actually on disk.
+        # Help the model recover by locating the closest region on disk and
+        # returning a high-signal line-numbered snippet alongside common hints.
         preview = old_string[:80].replace("\n", "\\n")
-        return {
+        closest_line, closest_snippet = _closest_line_snippet(original, old_string)
+        hint_prefix = (
+            f"Searched for: {preview!r}. The exact bytes weren't found"
+            + (f" (closest match around line {closest_line}). " if closest_line is not None else ". ")
+        )
+        payload: dict[str, Any] = {
             "error": "old_string_not_found",
             "occurrences": 0,
             "hint": (
-                f"Searched for: {preview!r}. The exact bytes weren't "
-                "found. Common causes: (1) whitespace/indentation "
-                "differs from what you remember, (2) the file was "
-                "modified by a previous tool call this turn, (3) "
-                "different line endings (\\r\\n vs \\n). "
-                "Re-read the file with read_file(path) and copy the "
-                "block literally."
+                hint_prefix
+                + "Common causes: (1) whitespace/indentation differs from what you remember, "
+                "(2) the file was modified by a previous tool call this turn, "
+                "(3) different line endings (\\r\\n vs \\n). "
+                + (
+                    "Copy directly from `closest_snippet` below or re-read with read_file(path)."
+                    if closest_snippet
+                    else "Re-read the file with read_file(path) and copy the block literally."
+                )
             ),
         }
+        if closest_line is not None and closest_snippet:
+            payload["closest_match_line"] = closest_line
+            payload["closest_snippet"] = closest_snippet
+        return payload
     if not replace_all and occurrences != 1:
         # Show approximate locations so the model can disambiguate
         # by adding surrounding context.

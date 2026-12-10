@@ -35,12 +35,14 @@ from runtime.core.cerebrum._react_model_stream_helpers import (
     _ambient_subagent_session_id as _ambient_subagent_session_id,
 )
 from runtime.core.cerebrum._react_model_stream_helpers import (
-    _is_context_limit_error as _is_context_limit_error,
-)
-from runtime.core.cerebrum._react_model_stream_helpers import (
+    _code_turn_needs_verification_buffer,
     _record_model_stream_usage,
     _safe_stream_end,
     _stream_answer_lane,
+    _wait_rate_limit_backoff,
+)
+from runtime.core.cerebrum._react_model_stream_helpers import (
+    _is_context_limit_error as _is_context_limit_error,
 )
 from runtime.core.cerebrum._react_model_stream_helpers import (
     _stream_answer_body as _stream_answer_body,
@@ -85,7 +87,13 @@ from runtime.platform.models.llm import (
     ModelRequest,
     thinking_budget_for_effort,
 )
-from runtime.platform.models.rescue_policy import is_retryable_model_error
+from runtime.platform.models.rescue_policy import (
+    is_retryable_model_error,
+    is_transient_rate_limit_error,
+    is_zero_quota_error,
+    note_model_zero_quota,
+    parse_retry_after_seconds,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -250,6 +258,7 @@ def _phase_6b_model_stream(
                 record_request_context(thread_id, req.messages, req.tools, model=req.model)
             text_parts: list[str] = []
             thinking_parts: list[str] = []
+            _saw_native_tool_use = False
             resp = state.parse.resp = None
             # Once we detect the ``Final Answer:`` anchor in the streaming
             # text we switch to live token streaming so short tasks see
@@ -352,17 +361,22 @@ def _phase_6b_model_stream(
                     # the explicit cancellation outcome.
                     state.emit.terminated_reason = "cancelled"
                     return _LoopControl.BREAK
+                if evt.type == "tool_use":
+                    _saw_native_tool_use = True
+                    continue
                 if evt.type == "text_delta":
                     text_parts.append(evt.delta)
                     # A native provider may stream polished-looking answer prose and
                     # only reveal its structured tool calls in the terminal ``done``
-                    # event. Hold the complete answer lane atomically whenever this
-                    # request advertised native tools. PHASE 6c publishes it after
-                    # ``done`` only when the final response has no tool calls.
-                    # Thinking, structured commentary, and tool lifecycle events keep
-                    # their existing live paths.
+                    # event. Hold unanchored prose atomically whenever this
+                    # request advertised native tools, but let an explicit
+                    # ``Final Answer:`` anchor stream live if no tool call has fired.
                     if _native_mode and bool(req.tools):
-                        continue
+                        _native_joined = "".join(text_parts)
+                        if _saw_native_tool_use or not (
+                            _final_stream_started or _FINAL_RE.search(_native_joined) is not None
+                        ):
+                            continue
                     joined = "".join(text_parts)
                     if _final_stream_started:
                         # Already past the anchor.  Re-evaluate the complete
@@ -501,6 +515,8 @@ def _phase_6b_model_stream(
                                 if (
                                     _final_stream_guarded
                                     or _evidence_convergence_active is not None
+                                    or (bool(req.tools) and not steps and (_native_mode or _is_code_mode))
+                                    or (_is_code_mode and bool(steps) and _code_turn_needs_verification_buffer(steps))
                                     or _final_answer_needs_pre_emit_guard(
                                         answer_so_far,
                                         is_code_mode=_is_code_mode,
@@ -537,7 +553,29 @@ def _phase_6b_model_stream(
                                 _final_stream_started = state.iteration.final_stream_started = True
                                 _visible_stream_state["chars"] = _streamed_final_chars
                         elif (
-                            len(joined) >= _ZERO_ANCHOR_STREAM_GATE_CHARS
+                            not m
+                            and bool(joined.strip())
+                            and len(joined)
+                            >= (1 if state.mode.no_tool_turn else _ZERO_ANCHOR_STREAM_GATE_CHARS)
+                            and not (
+                                state.mode.no_tool_turn
+                                and any(
+                                    leader.startswith(joined.lstrip().lower())
+                                    for leader in (
+                                        "thought:",
+                                        "action:",
+                                        "observation:",
+                                        "final answer:",
+                                        "update:",
+                                        "progress:",
+                                        "<tool_call>",
+                                        "<tool_invocation",
+                                        "<function=",
+                                        "<seed:tool_call",
+                                        "<final_answer",
+                                    )
+                                )
+                            )
                             and not _THOUGHT_RE.match(joined.lstrip())
                             and not _ACTION_RE.match(joined.lstrip())
                             and not _looks_like_observation_echo(joined)
@@ -564,6 +602,8 @@ def _phase_6b_model_stream(
                             # clear ReAct format isn't coming.
                             if (
                                 _evidence_convergence_active is not None
+                                or (bool(req.tools) and not steps and (_native_mode or _is_code_mode))
+                                or (_is_code_mode and bool(steps) and _code_turn_needs_verification_buffer(steps))
                                 or _final_answer_needs_pre_emit_guard(
                                     joined,
                                     is_code_mode=_is_code_mode,
@@ -785,7 +825,49 @@ def _phase_6b_model_stream(
                     "attempt": consecutive_llm_errors,
                 }
                 return _LoopControl.NEXT_ITERATION
-            if not _error_text_was_exposed and is_retryable_model_error(exc):
+            _zero_quota_error = is_zero_quota_error(exc)
+            if _zero_quota_error:
+                note_model_zero_quota(str(effective_model or ""))
+            _pinned_zero_quota_fail_fast = (
+                _zero_quota_error
+                and str(effective_model or "").startswith("echo-custom-model:v1:")
+                and i == 0
+                and not steps
+            )
+            if (
+                not _error_text_was_exposed
+                and is_transient_rate_limit_error(exc)
+                and consecutive_llm_errors < 2
+            ):
+                _delay_s = parse_retry_after_seconds(
+                    exc,
+                    default_s=(5.0 if consecutive_llm_errors == 0 else 12.0),
+                    max_s=15.0,
+                )
+                yield {
+                    "type": "commentary_delta",
+                    "delta": f"触发模型速率限制，等待 {_delay_s:.0f}s 后自动重试…",
+                    "progress_source": "runtime",
+                    "iteration": i + 1,
+                }
+                if not _wait_rate_limit_backoff(_delay_s):
+                    state.emit.terminated_reason = "cancelled"
+                    return _LoopControl.BREAK
+                consecutive_llm_errors = state.iteration.consecutive_llm_errors = (
+                    consecutive_llm_errors + 1
+                )
+                yield {
+                    "type": "react_retry",
+                    "kind": "rate_limit_backoff",
+                    "iteration": i + 1,
+                    "attempt": consecutive_llm_errors,
+                }
+                return _LoopControl.NEXT_ITERATION
+            if (
+                not _error_text_was_exposed
+                and not _pinned_zero_quota_fail_fast
+                and is_retryable_model_error(exc)
+            ):
                 _fallback_model = _try_react_model_failover(type(exc).__name__)
                 # The injected wrapper bumped the counter through the
                 # react_loop closure; refresh the local mirror.
@@ -824,6 +906,7 @@ def _phase_6b_model_stream(
             if (
                 not _error_text_was_exposed
                 and not _auth_failure
+                and not _zero_quota_error
                 and consecutive_llm_errors < 2
                 and (bool(steps) or is_retryable_model_error(exc))
             ):

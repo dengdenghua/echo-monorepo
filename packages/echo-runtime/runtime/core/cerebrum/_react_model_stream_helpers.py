@@ -10,13 +10,17 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import time
 import uuid
 from typing import Any
 
 from runtime.core.cerebrum.react_context import context_budget_tokens_for_model
 from runtime.core.cerebrum.react_parsing import (
     _FINAL_RE,
+    _has_code_write,
     _has_react_protocol_stream_prefix,
+    _has_successful_verification_observation,
+    _latest_verification_observation_is_red,
     _looks_like_protocol_leak,
 )
 
@@ -154,10 +158,21 @@ def _safe_stream_end(text: str) -> int:
     return len(text)
 
 
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_PROTOCOL_LEAK_RE = re.compile(
+    r"(?:^|[\s。.!！?？;；])(?:Action\s*:\s*(?:[A-Za-z_][A-Za-z0-9_.-]*\s*\(|\{)|"
+    r"(?:Action|Thought|Observation|Update)\s*:)",
+    re.IGNORECASE,
+)
+
+
 def _stream_has_protocol(text: str) -> bool:
     """Strict completed-marker check for an in-flight answer lane."""
 
-    return _has_react_protocol_stream_prefix(text) or _looks_like_protocol_leak(text)
+    if _has_react_protocol_stream_prefix(text) or _looks_like_protocol_leak(text):
+        return True
+    unquoted = _FENCED_CODE_RE.sub(" ", text or "")
+    return bool(_INLINE_PROTOCOL_LEAK_RE.search(unquoted))
 
 
 def _ambient_subagent_session_id() -> str:
@@ -408,3 +423,29 @@ def _record_model_stream_usage(
         )
     except (AttributeError, TypeError):
         _logger.debug("budget check failed", exc_info=True)
+
+
+def _wait_rate_limit_backoff(seconds: float, cancellation: Any = None) -> bool:
+    """Sleep up to ``seconds`` in short cancellation-aware slices."""
+    if cancellation is None:
+        with contextlib.suppress(ImportError, AttributeError, TypeError, UnboundLocalError):
+            from runtime.safety.approval.cancellation import current_cancellation_token
+
+            cancellation = current_cancellation_token()
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        if cancellation is not None and getattr(cancellation, "is_cancelled", False):
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(0.25, remaining))
+
+
+def _code_turn_needs_verification_buffer(steps: list[Any]) -> bool:
+    """Buffer unverified or red code-mode finals until guards run at ``done``."""
+    if not steps or not _has_code_write(steps):
+        return False
+    if _latest_verification_observation_is_red(steps):
+        return True
+    return not _has_successful_verification_observation(steps)

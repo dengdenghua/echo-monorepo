@@ -123,6 +123,9 @@ from runtime.execution.suckers.write_skills import (
     register_git_skills as _register_git,
 )
 from runtime.execution.suckers.write_skills import (
+    register_interactive_shell_skills as _register_interactive_shell,
+)
+from runtime.execution.suckers.write_skills import (
     register_write_skills as _register_fs_write,
 )
 
@@ -211,6 +214,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
     "read_shell_output": {"group": "shell", "atomic": False},
     "kill_background_exec": {"group": "shell", "atomic": False},
     "kill_shell": {"group": "shell", "atomic": False},
+    # ── interactive shell / PTY sessions ──────────────────────────────────
+    "open_shell_session": {"group": "interactive_shell", "atomic": False},
+    "write_shell_input": {"group": "interactive_shell", "atomic": False},
+    "close_shell_session": {"group": "interactive_shell", "atomic": False},
     # ── desktop automation (pyautogui) ───────────────────────
     "screen_capture": {"group": "computer", "atomic": False},
     "screen_info": {"group": "computer", "atomic": False},
@@ -451,6 +458,7 @@ _GROUP_REGISTRARS: dict[str, Callable[[SkillRegistry], Any]] = {
     "code_quality": _register_code_quality,
     "git": _register_git,
     "shell": _register_shell,
+    "interactive_shell": _register_interactive_shell,
     "computer": lambda registry: _register_computer(registry, verify_tests=False),
     "browser": _register_browser,
     "browser_act": _register_browser_act,
@@ -491,6 +499,7 @@ LOCAL_SKILL_GROUPS: frozenset[str] = frozenset(
         "code_quality",
         "git",
         "shell",
+        "interactive_shell",
         "computer",
         "memory",
         "mode",
@@ -745,6 +754,7 @@ _SYSTEM_GROUPS: frozenset[str] = frozenset(
         "fs_write",
         "git",
         "shell",
+        "interactive_shell",
         "web",
         "kimi_compat",
         "cron",

@@ -450,3 +450,38 @@ class TestEnvVar:
         monkeypatch.setenv("GEMINI_API_KEY", "env")
         r = GeminiModelRouter(api_key="explicit")
         assert r.api_key == "explicit"
+
+    def test_aq_key_uses_default_ai_studio_base_and_supports_explicit_vertex_base(self):
+        from runtime.sensing.model_router.gemini_router import (
+            DEFAULT_API_BASE,
+            VERTEX_EXPRESS_API_BASE,
+        )
+
+        http = _FakeClient(resp=_FakeResp(body=_default_ok("ok")))
+        r = GeminiModelRouter(
+            api_key="AQ.test-key",
+            default_model="gemini-3.5-flash-lite",
+            client=http,
+        )
+        assert r.base_url == DEFAULT_API_BASE
+        res = r.call(
+            ModelRequest(
+                model="gemini-3.5-flash-lite",
+                messages=[Message(role="user", content="hi")],
+            )
+        )
+        assert res.text == "ok"
+        assert http.calls[0]["url"] == (
+            f"{DEFAULT_API_BASE}/models/gemini-3.5-flash-lite:generateContent"
+        )
+        assert http.calls[0]["params"] == {"key": "AQ.test-key"}
+
+        r_empty = GeminiModelRouter(api_key="AQ.test-key", base_url="", client=http)
+        assert r_empty.base_url == DEFAULT_API_BASE
+
+        r_vertex = GeminiModelRouter(
+            api_key="AQ.test-key",
+            base_url=f"{VERTEX_EXPRESS_API_BASE}/",
+            client=http,
+        )
+        assert r_vertex.base_url == VERTEX_EXPRESS_API_BASE

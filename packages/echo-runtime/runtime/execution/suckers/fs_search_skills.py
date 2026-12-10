@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
+from functools import lru_cache
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -411,6 +414,31 @@ def _tree(
     }
 
 
+_INDEX_BLOCK_LINES = 1024
+
+
+@lru_cache(maxsize=32)
+def _line_index(path: Path, fingerprint: tuple[int, ...]) -> tuple[int, tuple[int, ...]]:
+    """Cache text-stream seek cookies, never file contents, for large range reads."""
+    offsets = []
+    total = 0
+    with path.open("r", encoding="utf-8", newline="") as stream:
+        if _file_fingerprint(os.fstat(stream.fileno())) != fingerprint:
+            raise OSError("file changed during range read")
+        while True:
+            offsets.append(stream.tell())
+            for _ in range(_INDEX_BLOCK_LINES):
+                if not stream.readline():
+                    if _file_fingerprint(os.fstat(stream.fileno())) != fingerprint:
+                        raise OSError("file changed during range read")
+                    return total, tuple(offsets)
+                total += 1
+
+
+def _file_fingerprint(stat: os.stat_result) -> tuple[int, ...]:
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
 def _read_file_range(
     path: str,
     *,
@@ -430,22 +458,21 @@ def _read_file_range(
 
     start = max(1, int(offset))
     cap = max(1, min(int(limit), _MAX_RANGE_LINES))
-    # Streaming window read: iterate the file once and keep only the requested
-    # slice, instead of reading the whole file into memory then slicing. This
-    # keeps both time and memory proportional to the file size (it must be
-    # scanned to count total_lines / detect truncation) but never materializes
-    # the full text, avoiding slow/giant reads that used to surface as tool
-    # timeouts on large files.
-    want_lo = start - 1
-    want_hi = start - 1 + cap  # exclusive
     lines: list[str] = []
     total = 0
     try:
         with base.open("r", encoding="utf-8", errors="strict", newline="") as fh:
-            for line in fh:
-                total += 1
-                if want_lo <= total - 1 < want_hi:
-                    lines.append(line.rstrip("\r\n"))
+            stat = os.fstat(fh.fileno())
+            if stat.st_size >= 1024 * 1024:
+                total, offsets = _line_index(base, _file_fingerprint(stat))
+                if start <= total:
+                    block, skip = divmod(start - 1, _INDEX_BLOCK_LINES)
+                    fh.seek(offsets[block])
+                    lines = [line.rstrip("\r\n") for line in islice(fh, skip, skip + cap)]
+            else:
+                for total, line in enumerate(fh, 1):
+                    if start <= total < start + cap:
+                        lines.append(line.rstrip("\r\n"))
     except UnicodeDecodeError:
         return {"error": "non-utf8 content", "path": path}
     except OSError as exc:
@@ -461,6 +488,9 @@ def _read_file_range(
         "end_line": end,
         "truncated": end < total,
         "content": "\n".join(sliced),
+        **({"usage_hint": "For whole-table calculations use an authorized workspace computation. "
+                          "Range reads are for previews or spot checks."}
+           if base.suffix.lower() in {".csv", ".tsv"} and total > _MAX_RANGE_LINES else {}),
     }
 
 

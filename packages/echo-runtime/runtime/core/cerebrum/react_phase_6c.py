@@ -22,6 +22,7 @@ import logging
 from collections.abc import Callable, Generator
 from typing import Any
 
+from runtime.core.cerebrum._react_model_stream_helpers import _stream_has_protocol
 from runtime.core.cerebrum.react_auto_inspect import (
     _try_auto_project_inspection_salvage,
 )
@@ -63,6 +64,7 @@ from runtime.core.cerebrum.react_native import (
     step_from_tool_calls,
 )
 from runtime.core.cerebrum.react_parsing import (
+    _ACTION_RE,
     _FINAL_RE,
     _is_format_violation,
     _looks_like_special_tool_envelope,
@@ -562,7 +564,19 @@ def _phase_6c_parse_and_guard(
                 # prose stays private and joins ``final_answer_segments`` so
                 # citation/fact guards see the complete cross-segment report
                 # before any answer item is published.
-                if text and not maybe_final and not _final_stream_started:
+                _truncated_has_protocol = bool(
+                    text
+                    and (
+                        _stream_has_protocol(text)
+                        or _ACTION_RE.search(text)
+                        or _looks_like_special_tool_envelope(text)
+                        or "Action:" in text
+                        or "Update:" in text
+                        or "<tool_call" in text
+                        or "<function=" in text
+                    )
+                )
+                if text and not maybe_final and not _final_stream_started and not _truncated_has_protocol:
                     if _research_guard_active:
                         final_answer_segments.append(text)
                     else:

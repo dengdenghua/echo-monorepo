@@ -614,7 +614,14 @@ class OpenAIModelRouter(Provider, ModelRouter):
             if request.enable_thinking:
                 payload["thinking"] = {"type": "enabled"}
         profile = self._profile_for_model(model)
-        if "api.openai.com" in (self.base_url or "").lower() and "prompt_cache_key" not in payload:
+        entry = self._entry_for_model(model)
+        _base_lower = (self.base_url or "").lower()
+        _supports_cache_key = (
+            "api.openai.com" in _base_lower
+            or "openai.azure.com" in _base_lower
+            or (isinstance(entry, dict) and entry.get("supports_prompt_cache_key") is True)
+        )
+        if _supports_cache_key and "prompt_cache_key" not in payload:
             system_prefix = "\n".join(
                 str(m.get("content") or "")
                 for m in msgs

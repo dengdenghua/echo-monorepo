@@ -512,6 +512,7 @@ def build_codebase_context(
     goal: str,
     *,
     strict_explicit_scope: bool = False,
+    wiki_dir: Path | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """Combined codebase grounding for a goal: relevant wiki pages (summaries)
     + the actual source chunks. Returns ``(prompt_section, sources)`` where
@@ -532,7 +533,7 @@ def build_codebase_context(
     sources: list[dict[str, str]] = []
     if not strict_explicit_scope:
         with contextlib.suppress(Exception):
-            wiki = retrieve_repo_context(goal, _sink=sources)
+            wiki = retrieve_repo_context(goal, wiki_dir=wiki_dir, _sink=sources)
             if wiki:
                 parts.append(wiki)
     with contextlib.suppress(Exception):

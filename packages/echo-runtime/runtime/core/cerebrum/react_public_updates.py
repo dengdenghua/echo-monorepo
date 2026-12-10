@@ -30,6 +30,7 @@ from runtime.core.cerebrum.react_parsing import (
     _parse_action,
 )
 from runtime.core.cerebrum.react_types import ReActStep
+from runtime.platform.models.llm import model_supports_thinking
 from runtime.platform.models.rescue_policy import next_custom_model_fallback
 
 _PUBLIC_UPDATE_PROTOCOL_RE = re.compile(
@@ -295,6 +296,29 @@ def _build_public_action_orientation_input(*, goal: str, step: ReActStep) -> str
     return "\n\n".join(sections)
 
 
+_FAST_NARRATOR_MODEL_TOKENS = ("flash", "lite", "mini", "haiku", "turbo", "chat")
+
+
+def _select_narrator_model(model: str) -> str:
+    """Keep pinned or already-lightweight models instead of jumping to arbitrary fallbacks."""
+    raw = str(model or "").strip()
+    if raw.startswith("echo-custom-model:v1:"):
+        return raw
+    lowered = raw.lower()
+    if any(token in lowered for token in _FAST_NARRATOR_MODEL_TOKENS):
+        return raw
+    if not model_supports_thinking(raw):
+        return raw
+    return (
+        next_custom_model_fallback(
+            raw,
+            set(),
+            require_tool_use=False,
+        )
+        or raw
+    )
+
+
 def _stream_public_evidence_narrative(
     router: Any,
     *,
@@ -341,16 +365,9 @@ def _stream_public_evidence_narrative(
     )
     system_content += _public_narrative_language_instruction(goal)
     # A public checkpoint is latency-sensitive and tool-free. Prefer another
-    # configured lightweight endpoint when available so a slow primary
-    # reasoning model does not leave the conversation silent between batches.
-    narrator_model = (
-        next_custom_model_fallback(
-            model,
-            set(),
-            require_tool_use=False,
-        )
-        or model
-    )
+    # configured lightweight endpoint only for slow primary reasoning models
+    # that are not explicitly pinned.
+    narrator_model = _select_narrator_model(model)
     request = ModelRequest(
         model=narrator_model,
         messages=[

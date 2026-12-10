@@ -64,6 +64,45 @@ TASK_CHAIN_SKILLS: frozenset[str] = frozenset(
     }
 )
 
+_CODE_MODE_CORE_PRIORITY: frozenset[str] = frozenset(
+    {
+        "ask_user_question",
+        "todo_write",
+        "search_capabilities",
+        "find_capability",
+        "apply_patch",
+        "glob_files",
+        "grep_text",
+        "lsp_definition",
+        "lsp_references",
+        "lsp_document_symbols",
+    }
+)
+
+_CODE_DELEGATION_INTENT_RE = re.compile(
+    r"(?:跨模块|多模块|多包|并行重构|分治|"
+    r"monorepo|multi[- ]?module|worktree|across\s+(?:all\s+)?packages|parallel\s+refactor)",
+    re.IGNORECASE,
+)
+
+_CODE_EXTENDED_INTENT_RE = re.compile(
+    r"(?:调研|研究|报告|docx|word|图表|可视化|画图|白板|协同|群聊|团队|"
+    r"swarm|agent|research|report|visual|chart|diagram|collaborat|team)",
+    re.IGNORECASE,
+)
+
+
+def _trim_tool_description(desc: str, limit: int = 260) -> str:
+    if len(desc) <= limit:
+        return desc
+    clipped = desc[:limit]
+    for sep in ("。", ". ", "\n", " "):
+        idx = clipped.rfind(sep)
+        if idx >= limit // 2:
+            clipped = clipped[: idx + (1 if sep == "。" else 0)]
+            break
+    return clipped.rstrip() + "…"
+
 
 def _goal_tokens(goal: str) -> frozenset[str]:
     """Lowercased, stopword-filtered tokens of the current goal.
@@ -422,23 +461,54 @@ def build_anthropic_tool_specs(
     # budget with ordinary tools. This keeps the model's first mental
     # frame at the plugin / skill-pack level instead of a flat pile of
     # child tools. Priority entries still survive catalog clipping.
+    from runtime.platform.process.session import current_session
+
+    session = current_session()
+    coordination = getattr(registry, "coordination", None)
+    group_members = (
+        coordination.members(session.thread_id)
+        if coordination is not None and session is not None and session.thread_id
+        else []
+    )
+
     forced: list[str] = []
     forced_set: set[str] = set()
     activation_priority = set(activation.priority_skills)
     workflow_preset = str((user_context or {}).get("workflow_preset") or "").strip().lower()
     personal_mode = str((user_context or {}).get("personal_mode") or "").strip().lower()
+    _delegation_intent = bool(_CODE_DELEGATION_INTENT_RE.search(goal or ""))
+    _slim_code_catalog = bool(
+        mode == "code"
+        and not workflow_preset
+        and not personal_mode
+        and not group_members
+        and not _CODE_EXTENDED_INTENT_RE.search(goal or "")
+    )
+    _priority_pool = _CODE_MODE_CORE_PRIORITY if _slim_code_catalog else PRIORITY_SKILLS
     for name in all_names:
         if (
-            name in PRIORITY_SKILLS
+            name in _priority_pool
             or name in activation_priority
+            or (_delegation_intent and name == "call_agent_parallel")
             or (workflow_preset == "audit.ultracode" and name == "run_orchestration")
             or (personal_mode == "research" and name == "deep-research")
         ):
             forced.append(name)
             forced_set.add(name)
     selected = list(forced)
-    budget = max_skills + len(forced)
-    candidates = [name for name in all_names if name not in forced_set]
+    if _slim_code_catalog:
+        _effective_max_skills = min(22, max_skills) if max_skills == 50 else max_skills
+        budget = min(max(_effective_max_skills, len(forced)), max_skills + len(forced))
+    else:
+        budget = max_skills + len(forced)
+    _slim_excluded = (
+        (PRIORITY_SKILLS - _CODE_MODE_CORE_PRIORITY) - activation_priority
+        if _slim_code_catalog
+        else frozenset()
+    )
+    candidates = [
+        name for name in all_names if name not in forced_set and name not in _slim_excluded
+    ]
     tokens = _goal_tokens(goal)
     if tokens and len(candidates) + len(forced) > budget:
         # Tool search: when the registry outgrows the budget, keep the
@@ -464,15 +534,6 @@ def build_anthropic_tool_specs(
             selected.append(name)
 
     specs: list[ToolSpec] = []
-    from runtime.platform.process.session import current_session
-
-    session = current_session()
-    coordination = getattr(registry, "coordination", None)
-    group_members = (
-        coordination.members(session.thread_id)
-        if coordination is not None and session is not None and session.thread_id
-        else []
-    )
     for name in selected:
         try:
             skill = registry.get(name)
@@ -499,6 +560,8 @@ def build_anthropic_tool_specs(
                 "Pending is not completion. Query collaboration list/inbox for real results before summarizing.\n"
                 + (desc if name == "collaboration" else "")
             )
+        elif _slim_code_catalog:
+            desc = _trim_tool_description(desc, limit=160)
         if isinstance(declared_schema, dict):
             input_schema = deepcopy(declared_schema)
         else:

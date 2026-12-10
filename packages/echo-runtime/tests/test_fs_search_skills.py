@@ -291,6 +291,23 @@ class TestReadFileRange:
         assert r["returned_lines"] == 4
         assert r["content"] == "line3\nline4\nline5\nline6"
 
+    def test_large_range_reuses_seek_index_and_observes_new_file_version(self, tmp_path):
+        from runtime.execution.suckers.fs_search_skills import _line_index
+
+        path = tmp_path / "调整.csv"
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            for i in range(12000):
+                stream.write(f"{i}," + "数" * 32 + "\r\n")
+        first = _read_file_range(str(path), offset=1024, limit=2)
+        hits = _line_index.cache_info().hits
+        last = _read_file_range(str(path), offset=12000, limit=2)
+        assert first["total_lines"] == 12000 and "1024," in first["content"]
+        assert last["content"].startswith("11999,") and not last["truncated"]
+        assert _line_index.cache_info().hits > hits
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("new,row\n")
+        assert _read_file_range(str(path), offset=12001)["content"] == "new,row"
+
     def test_limit_beyond_file_caps(self, tmp_path: Path):
         p = tmp_path / "a.txt"
         p.write_text("one\ntwo\nthree")

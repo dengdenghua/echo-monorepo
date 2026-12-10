@@ -39,6 +39,14 @@ class PooledModelRouter(ModelRouter):
                 return getattr(first, "default_model", None)
         return None
 
+    @property
+    def capabilities(self) -> Any:
+        with self._pool._lock:
+            if self._routers:
+                first = next(iter(self._routers.values()))
+                return getattr(first, "capabilities", None)
+        return None
+
     def call(self, request: ModelRequest) -> ModelResponse:
         last_exc: Exception | None = None
         key: str | None = None

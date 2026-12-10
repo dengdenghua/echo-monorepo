@@ -575,6 +575,16 @@ _HARD_GUARD_LABELS = frozenset(
         "red-verification guard",
     }
 )
+# Lean profile keeps hard security/integrity invariants plus loop, timeout, and
+# research fact-grounding safeguards while dropping advisory/style bloat.
+_LEAN_GUARD_LABELS = frozenset(
+    _HARD_GUARD_LABELS
+    | {
+        "consecutive-same-tool guard",
+        "consecutive-timeout guard",
+        "fact-grounding guard",
+    }
+)
 
 # Guards whose evidence contract REQUIRES RUNNING a test / typechecker /
 # verification command — not merely writing or reading files. When the
@@ -634,6 +644,8 @@ def evaluate_guards(
     recorder: Callable[[str, str, str], None] | None = None,  # Now takes message too
     disabled_labels: frozenset[str] | set[str] | None = None,
     categories: frozenset[str] | set[str] | None = None,
+    profile: str | None = None,
+    stats: dict[str, int] | None = None,
 ) -> tuple[str, str] | None:
     """Walk the registry in priority order; return the first
     ``(label, message)`` that fires, or ``None`` if all pass.
@@ -659,14 +671,31 @@ def evaluate_guards(
     Salvage paths use this to skip mutation-specific quality checks while
     retaining security, protocol-completeness, and research-grounding gates.
 
+    ``profile`` (optional) overrides ``ECHO_GUARD_PROFILE`` (``lean``,
+    ``standard``, ``strict``). In non-``strict`` modes on the built-in
+    registry, purely advisory guards are skipped when ``recorder is None``
+    instead of running AST/regex detectors only to discard the message.
+
     Model-aware routing: if ctx.model is set, code-smell guards are only
     applied to cheap models (Haiku, Flash, mini). Premium models (Opus,
-    Sonnet) skip code-smell guards as they rarely make basic mistakes.
+    Sonnet, GPT-5, Codex, Gemini 3/4) skip code-smell guards (and
+    test-quality guards in non-strict built-in evaluation).
     """
+    from runtime.core.cerebrum.guard_model_policy import (
+        classify_model_tier,
+        guard_categories_for_model,
+        resolve_guard_profile,
+    )
+
+    resolved_profile = resolve_guard_profile(profile)
+    if stats is not None:
+        stats.setdefault("invoked", 0)
+        stats.setdefault("skipped_profile", 0)
+        stats.setdefault("skipped_advisory", 0)
+        stats.setdefault("advisory_hits", 0)
+
     # Model-aware category filtering
     if ctx.model and categories is None:
-        from runtime.core.cerebrum.guard_model_policy import guard_categories_for_model
-
         # Default categories that always apply. "research" is deliberately
         # in the always-on base set: the docstring contract says salvage
         # paths retain research-grounding gates (citation / fact-grounding),
@@ -675,6 +704,10 @@ def evaluate_guards(
         # path silently drop research guards whenever a model was passed.
         base_categories = {"security", "protocol", "verification", "evidence", "other", "research"}
         categories = guard_categories_for_model(ctx.model, base_categories=base_categories)
+        if registry is None and resolved_profile != "strict":
+            tier = classify_model_tier(ctx.model)
+            if tier != "premium":
+                categories = frozenset(set(categories) | {"test-quality"})
 
     specs = registry if registry is not None else GUARD_REGISTRY
     if registry is None and (categories is None or "security" in categories):
@@ -693,6 +726,25 @@ def evaluate_guards(
             continue
         if disabled_labels and spec.label in disabled_labels:
             continue
+        if registry is None:
+            if (
+                resolved_profile == "lean"
+                and spec.label not in _LEAN_GUARD_LABELS
+                and spec.category != "security"
+            ):
+                if stats is not None:
+                    stats["skipped_profile"] += 1
+                continue
+            if (
+                resolved_profile != "strict"
+                and recorder is None
+                and _guard_effectively_advisory(ctx, spec)
+            ):
+                if stats is not None:
+                    stats["skipped_advisory"] += 1
+                continue
+        if stats is not None:
+            stats["invoked"] += 1
         msg = spec.invoke(ctx)
         if msg:
             if recorder is not None:
@@ -706,6 +758,8 @@ def evaluate_guards(
             # trajectory shows a degraded execution environment — the
             # demanded test/typecheck evidence physically cannot exist.
             if registry is None and _guard_effectively_advisory(ctx, spec):
+                if stats is not None:
+                    stats["advisory_hits"] += 1
                 continue
             return (spec.label, msg)
     return None
@@ -716,6 +770,7 @@ __all__ = [
     "GuardContext",
     "GuardSpec",
     "GUARD_REGISTRY",
+    "_LEAN_GUARD_LABELS",
     "evaluate_guards",
     "guard_disposition",
     "_guard_effectively_advisory",

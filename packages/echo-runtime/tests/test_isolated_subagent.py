@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -134,6 +135,24 @@ def test_snapshot_retains_dirty_working_files_without_touching_head_or_index(tmp
     _git(repo, "apply", "--check", str(patch))
     assert [row["phase"] for row in _events(log)] == ["worktree_assigned", "worktree_exported"]
     assert result["worktree"]["child_task_id"] != "parent-turn"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 extended path spelling")
+def test_isolated_git_accepts_extended_artifact_root(tmp_path):
+    repo, parent, _ = _host(tmp_path)
+    artifacts = tmp_path / "artifacts"
+    parent.metadata["_artifact_output_root"] = "\\\\?\\" + str(artifacts)
+
+    def runner(*_args, **_kwargs):
+        workspace = Path(current_session().metadata["workspace_path"])
+        (workspace / "README.md").write_text("updated\n")
+        return "done"
+
+    result = call_subagent("coder", "write", session=parent, isolate=True, runner=runner)
+    assert result["success"], result.get("error")
+    patch = Path(result["worktree"]["patch"]["path"])
+    assert patch.is_relative_to(artifacts) and "+updated" in patch.read_text()
+    assert (repo / "README.md").read_text() == "base\n"
 
 
 def test_parallel_lanes_edit_the_same_file_in_distinct_workspaces(tmp_path, monkeypatch):

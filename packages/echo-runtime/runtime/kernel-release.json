@@ -1,6 +1,6 @@
 {
   "schema": "echo.kernel-release.v1",
-  "manifestVersion": "1.0.11",
+  "manifestVersion": "1.0.12",
   "authority": "echo-ai",
   "scope": "selected shared cross-device and safety sources; not the entire runtime or a signed bundle",
   "deviceProtocolVersion": "1.0",
@@ -75,7 +75,7 @@
         },
         {
           "path": "runtime/safety/sandboxing/windows_mxc.py",
-          "sha256": "25d8d8efb1c2eb7bdfbbaebc96e528dbc69581f5706a392adc998811fe638633"
+          "sha256": "ff34f89474259038860680bce7703a69d121996cdb7e9dd96c2b538f786bb307"
         },
         {
           "path": "runtime/safety/sandboxing/execution_mode.py",
@@ -114,5 +114,5 @@
       ]
     }
   },
-  "revision": "sha256:dca3c46c88820c62da64afbaac58d53c8157b1b2aefd56f9f995f936b65787ad"
+  "revision": "sha256:a1f718256a973a729cbe77f17a1c8a96ecf70e12937dd667aa2fce45107e300f"
 }

@@ -114,6 +114,18 @@ def test_is_available_failure() -> None:
     assert r.list_models() == []
 
 
+def test_auto_detect_falls_back_on_httpx_timeout() -> None:
+    httpx = pytest.importorskip("httpx")
+
+    def timeout():
+        raise httpx.ReadTimeout("model discovery timed out")
+
+    router = OllamaModelRouter(client=_Client(tags=timeout))
+    assert router.default_model == "llama3.2:3b"
+    assert not router.is_available()
+    assert router.list_models() == []
+
+
 def test_call_text_and_tool_calls(monkeypatch) -> None:
     chat = {
         "choices": [

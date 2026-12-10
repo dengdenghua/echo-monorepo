@@ -56,6 +56,7 @@ _WRITE_TOOLS: frozenset[str] = frozenset(
         "str_replace",
         "write_file",
         "create_file",
+        "apply_patch",
         "documents.create_docx",
         "documents.replace_text",
         "presentations.create_pptx",
@@ -67,6 +68,58 @@ _WRITE_TOOLS: frozenset[str] = frozenset(
         "pdf.split",
     }
 )
+_PARALLEL_SAFE_FILE_WRITE_TOOLS: frozenset[str] = frozenset(
+    {
+        "write_text_file",
+        "edit_file",
+        "multi_edit_file",
+        "edit_text_file",
+        "edit_code",
+        "str_replace",
+        "write_file",
+        "create_file",
+    }
+)
+
+
+def _normalized_target_path(args: dict[str, Any] | None) -> str:
+    if not isinstance(args, dict):
+        return ""
+    for key in ("path", "file_path", "target_file", "filepath", "file"):
+        raw = args.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().replace("\\", "/").lstrip("./").lower()
+    return ""
+
+
+def _can_parallelize_disjoint_writes(
+    resolved_names: list[str | None],
+    parsed_pairs: list[tuple[str, dict[str, Any]] | None],
+    *,
+    has_write_tool: bool,
+    has_unregistered: bool,
+    has_non_file_risky_or_untrusted: bool,
+) -> bool:
+    """Allow concurrent writes only when every path is disjoint and free of shell/untrusted risk."""
+    if not has_write_tool or has_unregistered or has_non_file_risky_or_untrusted:
+        return False
+    write_paths: set[str] = set()
+    read_paths: set[str] = set()
+    for name, pair in zip(resolved_names, parsed_pairs, strict=True):
+        if name is None or pair is None:
+            return False
+        path = _normalized_target_path(pair[1])
+        if name in _WRITE_TOOLS:
+            if name not in _PARALLEL_SAFE_FILE_WRITE_TOOLS or not path:
+                return False
+            if path in write_paths or path in read_paths:
+                return False
+            write_paths.add(path)
+        else:
+            if not path or path in write_paths:
+                return False
+            read_paths.add(path)
+    return bool(write_paths)
 
 # Default cap on parallel actions. Beyond this we still execute every
 # call but slice them into pool-sized batches; protects against a
@@ -319,6 +372,7 @@ def _dispatch_parallel_actions(
     # inline also lets an untrusted tool's taint apply to a later risky tool
     # in the same batch via the executor's chokepoint block.
     has_risky_or_untrusted = False
+    has_non_file_risky_or_untrusted = False
     # Per-action flag: does this tool's OUTPUT taint the turn (untrusted
     # source)? Used to order the serial batch so untrusted tools run before
     # risky ones (see below).
@@ -369,6 +423,8 @@ def _dispatch_parallel_actions(
                 has_write_tool = True
             if assess_approval_risk(name).level in {"medium", "high", "critical"} or _is_untrusted:
                 has_risky_or_untrusted = True
+                if _is_untrusted or name not in _PARALLEL_SAFE_FILE_WRITE_TOOLS:
+                    has_non_file_risky_or_untrusted = True
 
     # Pre-allocate per-action call_ids so tool_start/tool_end can be
     # paired even if work runs out-of-order.
@@ -395,7 +451,18 @@ def _dispatch_parallel_actions(
             )
         )
 
-    serial = has_write_tool or has_unregistered or has_risky_or_untrusted
+    _disjoint_parallel_writes = _can_parallelize_disjoint_writes(
+        resolved_names,
+        parsed_pairs,
+        has_write_tool=has_write_tool,
+        has_unregistered=has_unregistered,
+        has_non_file_risky_or_untrusted=has_non_file_risky_or_untrusted,
+    )
+    serial = (
+        (has_write_tool and not _disjoint_parallel_writes)
+        or has_unregistered
+        or (has_risky_or_untrusted and not _disjoint_parallel_writes)
+    )
     reviews: list[Any] = [None] * len(actions)
 
     def _review_one(idx: int):

@@ -309,6 +309,10 @@ def _evaluate_final_answer_guards(
     prior_grounding_text: str = "",
 ) -> tuple[str, str] | None:
     """Run the final-answer guard registry for regular and salvage paths."""
+    from runtime.core.cerebrum.guard_model_policy import (
+        resolve_effective_guard_profile,
+        should_record_guard_telemetry,
+    )
     from runtime.core.cerebrum.react_guards import (
         GuardContext,
         evaluate_guards,
@@ -318,6 +322,23 @@ def _evaluate_final_answer_guards(
         :16
     ]
     all_steps = steps + [step]
+    dedupe_key = f"{id(steps)}:{step.iteration}:{candidate_digest}"
+    effective_profile = resolve_effective_guard_profile(model=model)
+    recorder = (
+        _guard_hit_recorder(
+            dedupe_key=dedupe_key,
+            goal=goal,
+            iteration=step.iteration,
+            metadata={
+                "candidate_digest": candidate_digest,
+                "step_count": len(steps) + 1,
+                "model": model,
+                "profile": effective_profile,
+            },
+        )
+        if should_record_guard_telemetry(effective_profile, dedupe_key=dedupe_key)
+        else None
+    )
     return evaluate_guards(
         GuardContext(
             steps=all_steps,
@@ -334,18 +355,10 @@ def _evaluate_final_answer_guards(
             prior_grounding_text=prior_grounding_text,
             execution_degraded=_trajectory_execution_degraded(all_steps),
         ),
-        recorder=_guard_hit_recorder(
-            dedupe_key=f"{id(steps)}:{step.iteration}:{candidate_digest}",
-            goal=goal,
-            iteration=step.iteration,
-            metadata={
-                "candidate_digest": candidate_digest,
-                "step_count": len(steps) + 1,
-                "model": model,
-            },
-        ),
+        recorder=recorder,
         disabled_labels=_disabled_guard_labels(),
         categories=categories,
+        profile=effective_profile,
     )
 
 
