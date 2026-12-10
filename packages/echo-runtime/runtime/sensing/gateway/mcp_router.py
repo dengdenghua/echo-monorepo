@@ -185,37 +185,216 @@ def _approve_and_activate_mcp(
     }
 
 
-def create_mcp_router(
-    *,
-    registry: Any,
-    initial_mcp_servers: Any = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> McpRouter:
-    """Build the MCP router.
+@dataclass
+class _McpCtx:
+    registry: Any
+    require_auth: bool
+    config_states: dict[str, dict[str, Any]]
+    runtime: dict[str, dict[str, Any]]
+    operator_dep: Callable[[Request], None]
 
-    Parameters
-    ----------
-    registry :
-        ``SkillRegistry``. MCP tools get grafted into this at
-        enable-time; at disable-time we pop them back out. The
-        unregister path reaches into the registry's private
-        ``_by_name`` dict because ``SkillRegistry`` doesn't expose
-        an ``unregister()`` method — safe, the attribute's been
-        stable, but flagged with ``# noqa: SLF001``.
-    initial_mcp_servers :
-        Optional iterable of ``(name, MCPServerConfig-ish)``
-        objects coming from ``stack.config.mcp_servers``. Each
-        entry seeds the config_state as ``enabled=True`` with a
-        synthesized description — mirrors the pre-split behavior
-        so a user's ``config.yaml`` declarations still appear in
-        the UI immediately.
+
+def _tenant_id(request: Any) -> str | None:
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    value = getattr(principal, "tenant_id", None)
+    return str(value).strip() if value else None
+
+
+def _tenant_key(tenant_id: str | None) -> str:
+    return tenant_id or "__legacy__"
+
+
+def _runtime_key(name: str, tenant_id: str | None) -> str:
+    return f"{_tenant_key(tenant_id)}\x00{name}"
+
+
+def _config_for(ctx: _McpCtx, tenant_id: str | None) -> dict[str, Any]:
+    key = _tenant_key(tenant_id)
+    if key not in ctx.config_states:
+        ctx.config_states[key] = {"mcp_servers": {}}
+    return ctx.config_states[key]
+
+
+def _resolve_oct_bridge_env(request: Any) -> dict[str, str]:
+    """Auto-fill LLM_* env pointing the MCP server at our local Oct proxy."""
+    if request is None:
+        return {}
+    from runtime.safety.auth.principal import _request_token
+
+    token = _request_token(request)
+    base = str(request.base_url).rstrip("/") + "/api/oct/openai/v1"
+    env: dict[str, str] = {"LLM_BASE_URL": base}
+    if token and token not in {"__guest__", "__account_free__"}:
+        env["LLM_API_KEY"] = token
+    env.setdefault("LLM_MODEL_NAME", "qwen3.5-flash")
+    return env
+
+
+def _oauth_redirect_uri(request: Request) -> str:
+    return str(request.base_url).rstrip("/") + "/api/mcp/oauth/callback"
+
+
+def _register_runtime_mcp(
+    ctx: _McpCtx,
+    name: str,
+    entry: dict[str, Any],
+    request: Any = None,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
+    """Spawn an MCP server + graft its tools into the registry.
+
+    Returns a status dict the caller stuffs into the PUT
+    response's ``_status`` field so the UI can render an error
+    toast on failure (subprocess spawn / missing command /
+    import failure) rather than silently doing nothing.
     """
-    require_fastapi(__name__)
+    registry = ctx.registry
+    if registry is None:
+        return {"ok": False, "error": "registry not ready"}
+    try:
+        from runtime.adapters.mcp_client import (
+            HttpMCPClient,
+            MCPServerConfig,
+            PersistentStdioMCPClient,
+            register_mcp_tools_as_skills,
+        )
+        from runtime.adapters.mcp_client.client import (
+            HTTP_AVAILABLE,
+            STDIO_AVAILABLE,
+        )
+        from runtime.adapters.mcp_client.trust import get_trust_store
+    except ImportError as e:
+        return {"ok": False, "error": f"mcp_client import failed: {e}"}
 
+    preset = MCP_PRESETS.get(name, {})
+    transport = str(entry.get("transport") or preset.get("transport") or "stdio")
+    url = str(entry.get("url") or preset.get("url") or "")
+    is_remote = transport in ("http", "sse") or bool(url)
+    name_prefix = entry.get("name_prefix") or preset.get("name_prefix") or name
+    if tenant_id:
+        tenant_tag = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()[:12]
+        name_prefix = f"mcp_t{tenant_tag}_{name_prefix}"
+
+    if is_remote:
+        # Remote (streamable-http / SSE) server.
+        if not HTTP_AVAILABLE:
+            return {"ok": False, "error": "mcp SDK not installed (pip install mcp)"}
+        if not url:
+            return {"ok": False, "error": f"no url configured for remote MCP {name!r}"}
+        config = MCPServerConfig(
+            name=name,
+            transport=transport if transport in ("http", "sse") else "http",
+            url=url,
+            headers=dict(entry.get("headers") or {}),
+            tenant_id=tenant_id,
+            timeout_ms=entry.get("timeout_ms", 30_000),
+        )
+        summary: dict[str, Any] = {"transport": transport, "url": url}
+    else:
+        # Local stdio (subprocess) server.
+        if not STDIO_AVAILABLE:
+            return {"ok": False, "error": "mcp SDK not installed (pip install mcp)"}
+        command = entry.get("command") or preset.get("command")
+        args = entry.get("args") or preset.get("args", [])
+        # env layers (later wins): preset → account bridge → user env.
+        bridge_env: dict[str, str] = {}
+        if entry.get("bridge") == "oct" or preset.get("bridge") == "oct":
+            bridge_env = _resolve_oct_bridge_env(request)
+        env = {
+            **preset.get("env", {}),
+            **bridge_env,
+            **(entry.get("env") or {}),
+        }
+        if not command:
+            return {
+                "ok": False,
+                "error": (f"no command configured for {name!r} (not a known preset)"),
+            }
+        config = MCPServerConfig(
+            name=name,
+            command=command,
+            args=list(args),
+            env=dict(env),
+            tenant_id=tenant_id,
+            sandbox_dir=(str(entry.get("sandbox_dir")) if entry.get("sandbox_dir") else None),
+            cwd=str(entry["cwd"]) if entry.get("cwd") else None,
+            timeout_ms=entry.get("timeout_ms", 30_000),
+        )
+        summary = {"command": command, "args": list(args), "env": dict(env)}
+
+    before = set(registry.all_names())
+    client = None
+    try:
+        client = (
+            HttpMCPClient(config)
+            if is_remote
+            else PersistentStdioMCPClient(
+                config, connect_timeout_ms=int(entry.get("connect_timeout_ms", 10_000))
+            )
+        )
+        # Production path · enforce user trust approval. The
+        # frontend Settings → MCP page surfaces an "Approve" CTA
+        # that calls ``/api/mcp/trust``; until then the bridge
+        # refuses to register tools from the server.
+        register_mcp_tools_as_skills(
+            registry,
+            client,
+            name_prefix=name_prefix,
+            require_trust=True,
+            server_name=name,
+            tenant_id=tenant_id,
+            trust_store=get_trust_store(tenant_id),
+        )
+    except Exception as e:  # noqa: BLE001
+        # Spawn / connection can fail in dozens of ways (missing
+        # binary, npm network error, bad url, handshake timeout) ·
+        # bundle them into the UI-visible error string rather than
+        # fail the whole PUT.
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.close()
+        return {"ok": False, "error": f"register failed: {e}"}
+    after = set(registry.all_names())
+    added = sorted(after - before)
+    ctx.runtime[_runtime_key(name, tenant_id)] = {
+        "skills": added,
+        "server_name": name,
+        "tenant_id": tenant_id,
+        "name_prefix": name_prefix,
+        "client": client,
+        **summary,
+    }
+    return {"ok": True, "registered": added}
+
+
+def _unregister_runtime_mcp(
+    ctx: _McpCtx, name: str, tenant_id: str | None = None
+) -> dict[str, Any]:
+    record = ctx.runtime.pop(_runtime_key(name, tenant_id), None)
+    if not record or ctx.registry is None:
+        return {"ok": True, "removed": []}
+    removed: list[str] = []
+    for skill_name in record.get("skills") or []:
+        # SkillRegistry doesn't expose unregister(); pop the
+        # internal dict directly. The attribute is part of the
+        # public-for-internal-callers API · stable enough.
+        if skill_name in ctx.registry._by_name:  # noqa: SLF001
+            del ctx.registry._by_name[skill_name]
+            removed.append(skill_name)
+    client = record.get("client")
+    if client is not None:
+        with contextlib.suppress(Exception):
+            client.close()
+    return {"ok": True, "removed": removed}
+
+
+def _make_mcp_auth_deps(
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
+) -> tuple[Callable[[Request], None], Callable[[Request], None]]:
     def _auth_dep(request: Request) -> None:
         # Router-level auth keeps MCP config/trust self-contained: if
         # this router is mounted without app.py's legacy middleware, it
@@ -255,222 +434,45 @@ def create_mcp_router(
             jwt_audience=jwt_audience,
         )
 
-    router = APIRouter(tags=["mcp"], dependencies=[Depends(_auth_dep)])
-    mcp_config_state: dict[str, Any] = {"mcp_servers": {}}
-    # Configuration and runtime clients are tenant-owned.  A single process
-    # may serve many tenants, so neither map may be keyed only by server name.
-    mcp_config_states: dict[str, dict[str, Any]] = {"__legacy__": mcp_config_state}
-    mcp_runtime: dict[str, dict[str, Any]] = {}
+    return _auth_dep, _operator_dep
 
-    def _tenant_id(request: Any) -> str | None:
-        principal = getattr(getattr(request, "state", None), "principal", None)
-        value = getattr(principal, "tenant_id", None)
-        return str(value).strip() if value else None
 
-    def _tenant_key(tenant_id: str | None) -> str:
-        return tenant_id or "__legacy__"
-
-    def _runtime_key(name: str, tenant_id: str | None) -> str:
-        return f"{_tenant_key(tenant_id)}\x00{name}"
-
-    def _config_for(tenant_id: str | None) -> dict[str, Any]:
-        key = _tenant_key(tenant_id)
-        if key not in mcp_config_states:
-            mcp_config_states[key] = {"mcp_servers": {}}
-        return mcp_config_states[key]
-
-    # Seed declared state from config.yaml's mcp_servers list.
-    if initial_mcp_servers:
-        servers = {}
-        for entry in initial_mcp_servers:
-            entry_name = getattr(entry, "name", None)
-            if not entry_name:
-                continue
-            cmd = getattr(entry, "command", "")
-            args = getattr(entry, "args", None) or []
-            servers[entry_name] = {
-                "enabled": True,
-                "description": f"{cmd} {' '.join(args)}".strip(),
-            }
-        mcp_config_state["mcp_servers"] = servers
-
-    # ─── Helpers ────────────────────────────────────────────
-
-    def _resolve_oct_bridge_env(request: Any) -> dict[str, str]:
-        """Auto-fill LLM_* env pointing the MCP server at our local Oct proxy."""
-        if request is None:
-            return {}
-        from runtime.safety.auth.principal import _request_token
-
-        token = _request_token(request)
-        base = str(request.base_url).rstrip("/") + "/api/oct/openai/v1"
-        env: dict[str, str] = {"LLM_BASE_URL": base}
-        if token and token not in {"__guest__", "__account_free__"}:
-            env["LLM_API_KEY"] = token
-        env.setdefault("LLM_MODEL_NAME", "qwen3.5-flash")
-        return env
-
-    def _register_runtime_mcp(
-        name: str,
-        entry: dict[str, Any],
-        request: Any = None,
-        tenant_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Spawn an MCP server + graft its tools into the registry.
-
-        Returns a status dict the caller stuffs into the PUT
-        response's ``_status`` field so the UI can render an error
-        toast on failure (subprocess spawn / missing command /
-        import failure) rather than silently doing nothing.
-        """
-        if registry is None:
-            return {"ok": False, "error": "registry not ready"}
-        try:
-            from runtime.adapters.mcp_client import (
-                HttpMCPClient,
-                MCPServerConfig,
-                PersistentStdioMCPClient,
-                register_mcp_tools_as_skills,
-            )
-            from runtime.adapters.mcp_client.client import (
-                HTTP_AVAILABLE,
-                STDIO_AVAILABLE,
-            )
-            from runtime.adapters.mcp_client.trust import get_trust_store
-        except ImportError as e:
-            return {"ok": False, "error": f"mcp_client import failed: {e}"}
-
-        preset = MCP_PRESETS.get(name, {})
-        transport = str(entry.get("transport") or preset.get("transport") or "stdio")
-        url = str(entry.get("url") or preset.get("url") or "")
-        is_remote = transport in ("http", "sse") or bool(url)
-        name_prefix = entry.get("name_prefix") or preset.get("name_prefix") or name
-        if tenant_id:
-            tenant_tag = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()[:12]
-            name_prefix = f"mcp_t{tenant_tag}_{name_prefix}"
-
-        if is_remote:
-            # Remote (streamable-http / SSE) server.
-            if not HTTP_AVAILABLE:
-                return {"ok": False, "error": "mcp SDK not installed (pip install mcp)"}
-            if not url:
-                return {"ok": False, "error": f"no url configured for remote MCP {name!r}"}
-            config = MCPServerConfig(
-                name=name,
-                transport=transport if transport in ("http", "sse") else "http",
-                url=url,
-                headers=dict(entry.get("headers") or {}),
-                tenant_id=tenant_id,
-                timeout_ms=entry.get("timeout_ms", 30_000),
-            )
-            summary: dict[str, Any] = {"transport": transport, "url": url}
-        else:
-            # Local stdio (subprocess) server.
-            if not STDIO_AVAILABLE:
-                return {"ok": False, "error": "mcp SDK not installed (pip install mcp)"}
-            command = entry.get("command") or preset.get("command")
-            args = entry.get("args") or preset.get("args", [])
-            # env layers (later wins): preset → account bridge → user env.
-            bridge_env: dict[str, str] = {}
-            if entry.get("bridge") == "oct" or preset.get("bridge") == "oct":
-                bridge_env = _resolve_oct_bridge_env(request)
-            env = {
-                **preset.get("env", {}),
-                **bridge_env,
-                **(entry.get("env") or {}),
-            }
-            if not command:
-                return {
-                    "ok": False,
-                    "error": (f"no command configured for {name!r} (not a known preset)"),
-                }
-            config = MCPServerConfig(
-                name=name,
-                command=command,
-                args=list(args),
-                env=dict(env),
-                tenant_id=tenant_id,
-                sandbox_dir=(str(entry.get("sandbox_dir")) if entry.get("sandbox_dir") else None),
-                cwd=str(entry["cwd"]) if entry.get("cwd") else None,
-                timeout_ms=entry.get("timeout_ms", 30_000),
-            )
-            summary = {"command": command, "args": list(args), "env": dict(env)}
-
-        before = set(registry.all_names())
-        client = None
-        try:
-            client = (
-                HttpMCPClient(config)
-                if is_remote
-                else PersistentStdioMCPClient(
-                    config, connect_timeout_ms=int(entry.get("connect_timeout_ms", 10_000))
-                )
-            )
-            # Production path · enforce user trust approval. The
-            # frontend Settings → MCP page surfaces an "Approve" CTA
-            # that calls ``/api/mcp/trust``; until then the bridge
-            # refuses to register tools from the server.
-            register_mcp_tools_as_skills(
-                registry,
-                client,
-                name_prefix=name_prefix,
-                require_trust=True,
-                server_name=name,
-                tenant_id=tenant_id,
-                trust_store=get_trust_store(tenant_id),
-            )
-        except Exception as e:  # noqa: BLE001
-            # Spawn / connection can fail in dozens of ways (missing
-            # binary, npm network error, bad url, handshake timeout) ·
-            # bundle them into the UI-visible error string rather than
-            # fail the whole PUT.
-            if client is not None:
-                with contextlib.suppress(Exception):
-                    client.close()
-            return {"ok": False, "error": f"register failed: {e}"}
-        after = set(registry.all_names())
-        added = sorted(after - before)
-        mcp_runtime[_runtime_key(name, tenant_id)] = {
-            "skills": added,
-            "server_name": name,
-            "tenant_id": tenant_id,
-            "name_prefix": name_prefix,
-            "client": client,
-            **summary,
+def _seed_initial_mcp_servers(
+    initial_mcp_servers: Any,
+    mcp_config_state: dict[str, Any],
+) -> None:
+    if not initial_mcp_servers:
+        return
+    servers = {}
+    for entry in initial_mcp_servers:
+        entry_name = getattr(entry, "name", None)
+        if not entry_name:
+            continue
+        cmd = getattr(entry, "command", "")
+        args = getattr(entry, "args", None) or []
+        servers[entry_name] = {
+            "enabled": True,
+            "description": f"{cmd} {' '.join(args)}".strip(),
         }
-        return {"ok": True, "registered": added}
+    mcp_config_state["mcp_servers"] = servers
 
-    def _unregister_runtime_mcp(name: str, tenant_id: str | None = None) -> dict[str, Any]:
-        record = mcp_runtime.pop(_runtime_key(name, tenant_id), None)
-        if not record or registry is None:
-            return {"ok": True, "removed": []}
-        removed: list[str] = []
-        for skill_name in record.get("skills") or []:
-            # SkillRegistry doesn't expose unregister(); pop the
-            # internal dict directly. The attribute is part of the
-            # public-for-internal-callers API · stable enough.
-            if skill_name in registry._by_name:  # noqa: SLF001
-                del registry._by_name[skill_name]
-                removed.append(skill_name)
-        client = record.get("client")
-        if client is not None:
-            with contextlib.suppress(Exception):
-                client.close()
-        return {"ok": True, "removed": removed}
 
-    # ─── Endpoints ──────────────────────────────────────────
-
+def _register_mcp_config_and_trust_routes(router: Any, ctx: _McpCtx) -> None:
     @router.get("/api/mcp/config")
     def api_mcp_config(request: Request) -> dict[str, Any]:
-        return _redact_mcp_config(_config_for(_tenant_id(request)), request, require_auth)
+        return _redact_mcp_config(
+            _config_for(ctx, _tenant_id(request)),
+            request,
+            ctx.require_auth,
+        )
 
-    @router.put("/api/mcp/config", dependencies=[Depends(_operator_dep)])
+    @router.put("/api/mcp/config", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_config_update(
         body: dict[str, Any],
         request: Request,
     ) -> dict[str, Any]:
         tenant_id = _tenant_id(request)
-        config_state = _config_for(tenant_id)
+        config_state = _config_for(ctx, tenant_id)
         servers = body.get("mcp_servers")
         if not isinstance(servers, dict):
             raise HTTPException(400, "mcp_servers must be an object")
@@ -506,19 +508,17 @@ def create_mcp_router(
                     entry[key] = payload[key]
             normalized[name] = entry
 
-            was_enabled = _runtime_key(name, tenant_id) in mcp_runtime
+            was_enabled = _runtime_key(name, tenant_id) in ctx.runtime
             if enabled and not was_enabled:
-                status[name] = _register_runtime_mcp(name, entry, request, tenant_id)
+                status[name] = _register_runtime_mcp(ctx, name, entry, request, tenant_id)
                 # Bubble errors to the entry so the UI can render.
                 if not status[name].get("ok"):
                     entry["enabled"] = False
                     entry["error"] = status[name].get("error")
             elif not enabled and was_enabled:
-                status[name] = _unregister_runtime_mcp(name, tenant_id)
+                status[name] = _unregister_runtime_mcp(ctx, name, tenant_id)
         config_state["mcp_servers"] = normalized
         return {**config_state, "_status": status}
-
-    # ─── Trust management ─────────────────────────────────
 
     @router.get("/api/mcp/trust")
     def api_mcp_trust_list(request: Request) -> dict[str, Any]:
@@ -539,35 +539,21 @@ def create_mcp_router(
             ],
         }
 
-    @router.post("/api/mcp/trust", dependencies=[Depends(_operator_dep)])
+    @router.post("/api/mcp/trust", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_trust_approve(body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _approve_and_activate_mcp(
             body,
             request,
             _tenant_id(request),
-            _config_for,
-            mcp_runtime,
+            lambda tid: _config_for(ctx, tid),
+            ctx.runtime,
             _runtime_key,
-            _register_runtime_mcp,
+            lambda n, e, req, tid: _register_runtime_mcp(ctx, n, e, req, tid),
         )
 
-    # ─── OAuth (remote MCP servers that require it) ────────
-    #
-    # runtime/adapters/mcp_client/oauth.py (PKCE authorize/token/store) and
-    # oauth_discovery.py (RFC 9728/8414/7591 endpoint discovery + dynamic
-    # client registration) existed with full test coverage on the core
-    # module but were never wired to a route — a server needing OAuth had
-    # no way to get authorized. These three endpoints close that gap:
-    #   1. POST   /api/mcp/oauth/authorize  · discover + kick off PKCE
-    #   2. GET    /api/mcp/oauth/callback   · provider redirects here
-    #   3. GET    /api/mcp/oauth/status     · UI polls "authorized?"
-    # HttpMCPClient._transport() (client.py) reads the resulting token via
-    # ``bearer_for_server(config.name)`` on every connect.
 
-    def _oauth_redirect_uri(request: Request) -> str:
-        return str(request.base_url).rstrip("/") + "/api/mcp/oauth/callback"
-
-    @router.post("/api/mcp/oauth/authorize", dependencies=[Depends(_operator_dep)])
+def _register_mcp_oauth_authorize_route(router: Any, ctx: _McpCtx) -> None:
+    @router.post("/api/mcp/oauth/authorize", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_oauth_authorize(
         body: dict[str, Any],
         request: Request,
@@ -685,6 +671,8 @@ def create_mcp_router(
         )
         return {"ok": True, "authorize_url": authorize_url, "provider": prov.id}
 
+
+def _register_mcp_oauth_callback_and_token_routes(router: Any, ctx: _McpCtx) -> None:
     @router.get("/api/mcp/oauth/callback")
     def api_mcp_oauth_callback(
         code: str | None = None,
@@ -761,17 +749,14 @@ window.close();
             "authorized": oauth.get_oauth_store(_tenant_id(request)).has_tokens(server),
         }
 
-    @router.delete("/api/mcp/oauth/{server_name}", dependencies=[Depends(_operator_dep)])
+    @router.delete("/api/mcp/oauth/{server_name}", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_oauth_forget(server_name: str, request: Request) -> dict[str, Any]:
         from runtime.adapters.mcp_client import oauth
 
         return {"ok": oauth.get_oauth_store(_tenant_id(request)).forget(server_name)}
 
-    # ── 服务商 OAuth App 凭据管理(BYO OAuth)──────────────
-    # GitHub / GitLab 等不暴露 .well-known 元数据的连接器,靠用户自己注册的
-    # OAuth App(client_id + client_secret)完成网页登录。凭据与 token 一起
-    # 加密存到 ~/.echo/mcp_oauth.json,接口不返回明文 secret。
 
+def _register_mcp_oauth_app_and_revoke_routes(router: Any, ctx: _McpCtx) -> None:
     @router.get("/api/mcp/oauth/app/{provider}")
     def api_mcp_oauth_app_get(provider: str, request: Request) -> dict[str, Any]:
         from runtime.adapters.mcp_client import oauth, oauth_providers
@@ -789,7 +774,7 @@ window.close();
             "client_id_masked": _mask_client_id(cid),
         }
 
-    @router.post("/api/mcp/oauth/app/{provider}", dependencies=[Depends(_operator_dep)])
+    @router.post("/api/mcp/oauth/app/{provider}", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_oauth_app_save(
         provider: str,
         body: dict[str, Any],
@@ -818,7 +803,7 @@ window.close();
             "client_id_masked": _mask_client_id(client_id),
         }
 
-    @router.delete("/api/mcp/oauth/app/{provider}", dependencies=[Depends(_operator_dep)])
+    @router.delete("/api/mcp/oauth/app/{provider}", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_oauth_app_delete(provider: str, request: Request) -> dict[str, Any]:
         from runtime.adapters.mcp_client import oauth, oauth_providers
 
@@ -828,7 +813,7 @@ window.close();
         ok = oauth.get_oauth_store(_tenant_id(request)).forget_app_client(prov.id)
         return {"ok": ok, "provider": prov.id, "provider_name": prov.name}
 
-    @router.delete("/api/mcp/trust/{server_name}", dependencies=[Depends(_operator_dep)])
+    @router.delete("/api/mcp/trust/{server_name}", dependencies=[Depends(ctx.operator_dep)])
     def api_mcp_trust_revoke(server_name: str, request: Request) -> dict[str, Any]:
         """Revoke approval · tools drop out immediately.
 
@@ -845,9 +830,9 @@ window.close();
         tenant_id = _tenant_id(request)
         revoked = get_trust_store(tenant_id).revoke(server_name)
         runtime_status: dict[str, Any] | None = None
-        if _runtime_key(server_name, tenant_id) in mcp_runtime:
+        if _runtime_key(server_name, tenant_id) in ctx.runtime:
             try:
-                runtime_status = _unregister_runtime_mcp(server_name, tenant_id)
+                runtime_status = _unregister_runtime_mcp(ctx, server_name, tenant_id)
             except Exception as exc:  # noqa: BLE001
                 runtime_status = {"error": str(exc)}
         return {
@@ -855,6 +840,65 @@ window.close();
             "server_name": server_name,
             "runtime": runtime_status,
         }
+
+
+def create_mcp_router(
+    *,
+    registry: Any,
+    initial_mcp_servers: Any = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> McpRouter:
+    """Build the MCP router.
+
+    Parameters
+    ----------
+    registry :
+        ``SkillRegistry``. MCP tools get grafted into this at
+        enable-time; at disable-time we pop them back out. The
+        unregister path reaches into the registry's private
+        ``_by_name`` dict because ``SkillRegistry`` doesn't expose
+        an ``unregister()`` method — safe, the attribute's been
+        stable, but flagged with ``# noqa: SLF001``.
+    initial_mcp_servers :
+        Optional iterable of ``(name, MCPServerConfig-ish)``
+        objects coming from ``stack.config.mcp_servers``. Each
+        entry seeds the config_state as ``enabled=True`` with a
+        synthesized description — mirrors the pre-split behavior
+        so a user's ``config.yaml`` declarations still appear in
+        the UI immediately.
+    """
+    require_fastapi(__name__)
+
+    auth_dep, operator_dep = _make_mcp_auth_deps(
+        identity_store,
+        require_auth,
+        jwt_secret,
+        jwt_issuer,
+        jwt_audience,
+    )
+    router = APIRouter(tags=["mcp"], dependencies=[Depends(auth_dep)])
+    mcp_config_state: dict[str, Any] = {"mcp_servers": {}}
+    # Configuration and runtime clients are tenant-owned.  A single process
+    # may serve many tenants, so neither map may be keyed only by server name.
+    mcp_config_states: dict[str, dict[str, Any]] = {"__legacy__": mcp_config_state}
+    mcp_runtime: dict[str, dict[str, Any]] = {}
+    _seed_initial_mcp_servers(initial_mcp_servers, mcp_config_state)
+
+    ctx = _McpCtx(
+        registry=registry,
+        require_auth=require_auth,
+        config_states=mcp_config_states,
+        runtime=mcp_runtime,
+        operator_dep=operator_dep,
+    )
+    _register_mcp_config_and_trust_routes(router, ctx)
+    _register_mcp_oauth_authorize_route(router, ctx)
+    _register_mcp_oauth_callback_and_token_routes(router, ctx)
+    _register_mcp_oauth_app_and_revoke_routes(router, ctx)
 
     return McpRouter(
         router=router,

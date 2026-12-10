@@ -353,83 +353,298 @@ def _stream_snapshot(value: Any) -> tuple[dict[str, Any], str, str]:
 # ── Router ───────────────────────────────────────────────────────
 
 
-def create_a2a_router(
+def _registered_agent(agent_id: str) -> dict[str, Any]:
+    with _lock:
+        registry = _load_registry()
+        entry = _find_agent(registry["agents"], agent_id)
+    if entry is None:
+        raise HTTPException(404, f"agent not found: {agent_id}")
+    return entry
+
+
+async def _client_for(entry: dict[str, Any]) -> Any:
+    try:
+        from runtime.sensing.gateway.remote_credentials import remote_client
+
+        return await remote_client(entry)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"failed to connect to remote agent: {exc}") from exc
+
+
+def _stored_task(task_store: A2ATaskStore, local_task_id: str) -> dict[str, Any]:
+    task = task_store.get(local_task_id)
+    if task is None:
+        raise HTTPException(404, f"A2A task not found: {local_task_id}")
+    return task
+
+
+def _update_from_remote(
+    task_store: A2ATaskStore,
+    local_task_id: str,
+    result: dict[str, Any],
     *,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> APIRouter:
-    def _auth_dep(request: Request) -> None:
-        if require_auth and identity_store is None:
-            raise HTTPException(401, "identity store required for a2a auth")
-        from runtime.safety.auth.principal import require_operator
-
-        require_operator(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
+    event_type: str,
+) -> dict[str, Any]:
+    current = _stored_task(task_store, local_task_id)
+    state = canonical_a2a_state(result.get("status", {}).get("state"))
+    if current["terminal_at"]:
+        state = str(current["status"])
+    try:
+        return task_store.update(
+            local_task_id,
+            status=state,
+            remote_task_id=str(result.get("id") or ""),
+            context_id=str(result.get("context_id") or ""),
+            result=result,
+            event_type=event_type,
+            event_payload={"remote": result},
         )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
-    router = APIRouter(
-        prefix="/api/a2a",
-        tags=["a2a"],
-        dependencies=[Depends(_auth_dep)],
+
+async def _send_remote_task(
+    task_store: A2ATaskStore,
+    agent_id: str,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "text is required")
+    entry = _registered_agent(agent_id)
+    local_task_id = str(body.get("local_task_id") or f"a2at_{uuid.uuid4().hex}").strip()
+    if not _LOCAL_TASK_ID_RE.fullmatch(local_task_id):
+        raise HTTPException(400, "local_task_id contains unsupported characters")
+    context_id = str(body.get("context_id") or "").strip()
+    request_payload = {"text": text, "context_id": context_id}
+    try:
+        existing, created = task_store.create_once(
+            local_task_id=local_task_id,
+            agent_id=agent_id,
+            request=request_payload,
+            context_id=context_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not created:
+        if existing["agent_id"] != agent_id or existing["request"] != request_payload:
+            raise HTTPException(409, "local_task_id already belongs to a different A2A task")
+        if isinstance(existing["result"], dict) and existing["terminal_at"]:
+            return {
+                **existing["result"],
+                "local_task_id": local_task_id,
+                "lifecycle_status": existing["status"],
+                "replayed": True,
+            }
+        raise HTTPException(409, "A2A task is already in progress")
+
+    return await _dispatch_send_task(
+        task_store,
+        entry,
+        local_task_id=local_task_id,
+        text=text,
+        context_id=context_id,
     )
-    task_store = A2ATaskStore(_REGISTRY_DIR)
-    from runtime.sensing.gateway.hotspot_control import mount_control
 
-    mount_control(router)
 
-    def _registered_agent(agent_id: str) -> dict[str, Any]:
-        with _lock:
-            registry = _load_registry()
-            entry = _find_agent(registry["agents"], agent_id)
-        if entry is None:
-            raise HTTPException(404, f"agent not found: {agent_id}")
-        return entry
+async def _dispatch_send_task(
+    task_store: A2ATaskStore,
+    entry: dict[str, Any],
+    *,
+    local_task_id: str,
+    text: str,
+    context_id: str,
+) -> dict[str, Any]:
+    try:
+        from a2a.types import Message, Part, Role, SendMessageRequest
+    except ImportError as exc:  # pragma: no cover
+        task_store.update(
+            local_task_id,
+            status="failed",
+            error="a2a-sdk not installed",
+            event_type="local_error",
+            event_payload={"error": "a2a-sdk not installed"},
+        )
+        raise HTTPException(500, "a2a-sdk not installed") from exc
 
-    async def _client_for(entry: dict[str, Any]) -> Any:
-        try:
-            from runtime.sensing.gateway.remote_credentials import remote_client
-
-            return await remote_client(entry)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(502, f"failed to connect to remote agent: {exc}") from exc
-
-    def _stored_task(local_task_id: str) -> dict[str, Any]:
-        task = task_store.get(local_task_id)
-        if task is None:
-            raise HTTPException(404, f"A2A task not found: {local_task_id}")
-        return task
-
-    def _update_from_remote(
-        local_task_id: str,
-        result: dict[str, Any],
-        *,
-        event_type: str,
-    ) -> dict[str, Any]:
-        current = _stored_task(local_task_id)
-        state = canonical_a2a_state(result.get("status", {}).get("state"))
-        if current["terminal_at"]:
-            state = str(current["status"])
-        try:
-            return task_store.update(
+    last_result: dict[str, Any] = {}
+    response_count = 0
+    client = None
+    event_type = ""
+    try:
+        client = await _client_for(entry)
+        message = Message(
+            message_id=str(uuid.uuid4()),
+            role=Role.ROLE_USER,
+            parts=[Part(text=text)],
+        )
+        if context_id:
+            message.context_id = context_id
+        request = SendMessageRequest(message=message)
+        async for response in client.send_message(request):
+            response_count += 1
+            result, state, event_type = _stream_snapshot(response)
+            if result:
+                if last_result:
+                    result["id"] = result.get("id") or last_result.get("id", "")
+                    result["context_id"] = result.get("context_id") or last_result.get(
+                        "context_id", ""
+                    )
+                    result["messages"] = result.get("messages") or last_result.get("messages", [])
+                    result["artifacts"] = result.get("artifacts") or last_result.get(
+                        "artifacts", []
+                    )
+                last_result = result
+            else:
+                result = last_result or {
+                    "id": "",
+                    "context_id": context_id,
+                    "status": {"state": state, "message": ""},
+                    "messages": [],
+                    "artifacts": [],
+                }
+            current = _stored_task(task_store, local_task_id)
+            effective_state = current["status"] if current["terminal_at"] else state
+            task_store.update(
                 local_task_id,
-                status=state,
+                status=effective_state,
                 remote_task_id=str(result.get("id") or ""),
                 context_id=str(result.get("context_id") or ""),
                 result=result,
                 event_type=event_type,
-                event_payload={"remote": result},
+                event_payload={"remote": _protobuf_dict(response) or result},
             )
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+        # A2A streaming servers send one initial Task followed by status
+        # and artifact deltas, not a second complete Task. Reconcile the
+        # durable final snapshot so replies and binary files are retained.
+        if response_count and event_type != "remote_task" and last_result.get("id"):
+            from a2a.types import GetTaskRequest
 
+            last_result = _task_result(await client.get_task(GetTaskRequest(id=last_result["id"])))
+            _update_from_remote(
+                task_store, local_task_id, last_result, event_type="remote_snapshot"
+            )
+    except HTTPException as exc:
+        current = _stored_task(task_store, local_task_id)
+        failure_state = current["status"] if current["terminal_at"] else "failed"
+        task_store.update(
+            local_task_id,
+            status=failure_state,
+            result=last_result or None,
+            error=str(exc.detail),
+            event_type="remote_error",
+            event_payload={"error": str(exc.detail)[:4000]},
+        )
+        raise
+    except Exception as exc:  # noqa: BLE001 — surface remote failure cleanly
+        current = _stored_task(task_store, local_task_id)
+        failure_state = current["status"] if current["terminal_at"] else "failed"
+        task_store.update(
+            local_task_id,
+            status=failure_state,
+            result=last_result or None,
+            error=str(exc),
+            event_type="remote_error",
+            event_payload={"error": str(exc)[:4000]},
+        )
+        _log.warning("A2A send_task to %s failed: %s", entry["base_url"], exc)
+        raise HTTPException(502, f"remote agent call failed: {exc}") from exc
+    finally:
+        await _close_client(client)
+
+    if response_count == 0:
+        task_store.update(
+            local_task_id,
+            status="failed",
+            error="remote agent returned no response",
+            event_type="remote_error",
+            event_payload={"error": "remote agent returned no response"},
+        )
+        raise HTTPException(502, "remote agent returned no response")
+
+    stored = _stored_task(task_store, local_task_id)
+    return {
+        **last_result,
+        "id": str(last_result.get("id") or local_task_id),
+        "local_task_id": local_task_id,
+        "lifecycle_status": stored["status"],
+    }
+
+
+async def _subscribe_task_stream(
+    task_store: A2ATaskStore,
+    local_task_id: str,
+) -> StreamingResponse:
+    task = _stored_task(task_store, local_task_id)
+    if not task["remote_task_id"]:
+        raise HTTPException(409, "remote task id is not available")
+    entry = _registered_agent(str(task["agent_id"]))
+    try:
+        from a2a.types import SubscribeToTaskRequest
+
+        client = await _client_for(entry)
+        request = SubscribeToTaskRequest(id=task["remote_task_id"])
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"remote task subscription failed: {exc}") from exc
+
+    async def _events():
+        yield f"event: snapshot\ndata: {json.dumps(task, ensure_ascii=False)}\n\n"
+        try:
+            async for response in client.subscribe(request):
+                result, state, event_type = _stream_snapshot(response)
+                if state in {"completed", "failed", "canceled", "rejected"}:
+                    from a2a.types import GetTaskRequest
+
+                    result = _task_result(
+                        await client.get_task(GetTaskRequest(id=task["remote_task_id"]))
+                    )
+                if result:
+                    stored = _update_from_remote(
+                        task_store,
+                        local_task_id,
+                        result,
+                        event_type=f"subscription_{event_type}",
+                    )
+                else:
+                    current = _stored_task(task_store, local_task_id)
+                    effective_state = current["status"] if current["terminal_at"] else state
+                    stored = task_store.update(
+                        local_task_id,
+                        status=effective_state,
+                        result=current["result"],
+                        event_type=f"subscription_{event_type}",
+                        event_payload={"remote": _protobuf_dict(response)},
+                    )
+                yield f"event: update\ndata: {json.dumps(stored, ensure_ascii=False)}\n\n"
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            current = _stored_task(task_store, local_task_id)
+            stored = task_store.update(
+                local_task_id,
+                status=current["status"],
+                result=current["result"],
+                error=str(exc),
+                event_type="subscription_failed",
+                event_payload={"error": str(exc)[:4000]},
+            )
+            yield (
+                "event: error\ndata: "
+                f"{json.dumps({'task': stored, 'error': str(exc)}, ensure_ascii=False)}\n\n"
+            )
+        finally:
+            await _close_client(client)
+
+    return StreamingResponse(
+        _events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _register_a2a_agent_routes(router: APIRouter) -> None:
     @router.get("/agents")
     def list_agents() -> dict[str, Any]:
         with _lock:
@@ -537,153 +752,11 @@ def create_a2a_router(
                 _save_registry(registry["agents"])
         return {"healthy": result["healthy"], "status": result["status"], "error": result["error"]}
 
+
+def _register_a2a_task_routes(router: APIRouter, task_store: A2ATaskStore) -> None:
     @router.post("/agents/{agent_id}/send")
     async def send_task(agent_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        text = str(body.get("text") or "").strip()
-        if not text:
-            raise HTTPException(400, "text is required")
-        entry = _registered_agent(agent_id)
-        local_task_id = str(body.get("local_task_id") or f"a2at_{uuid.uuid4().hex}").strip()
-        if not _LOCAL_TASK_ID_RE.fullmatch(local_task_id):
-            raise HTTPException(400, "local_task_id contains unsupported characters")
-        context_id = str(body.get("context_id") or "").strip()
-        request_payload = {"text": text, "context_id": context_id}
-        try:
-            existing, created = task_store.create_once(
-                local_task_id=local_task_id,
-                agent_id=agent_id,
-                request=request_payload,
-                context_id=context_id,
-            )
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        if not created:
-            if existing["agent_id"] != agent_id or existing["request"] != request_payload:
-                raise HTTPException(409, "local_task_id already belongs to a different A2A task")
-            if isinstance(existing["result"], dict) and existing["terminal_at"]:
-                return {
-                    **existing["result"],
-                    "local_task_id": local_task_id,
-                    "lifecycle_status": existing["status"],
-                    "replayed": True,
-                }
-            raise HTTPException(409, "A2A task is already in progress")
-
-        try:
-            from a2a.types import Message, Part, Role, SendMessageRequest
-        except ImportError as exc:  # pragma: no cover
-            task_store.update(
-                local_task_id,
-                status="failed",
-                error="a2a-sdk not installed",
-                event_type="local_error",
-                event_payload={"error": "a2a-sdk not installed"},
-            )
-            raise HTTPException(500, "a2a-sdk not installed") from exc
-
-        last_result: dict[str, Any] = {}
-        response_count = 0
-        client = None
-        try:
-            client = await _client_for(entry)
-            message = Message(
-                message_id=str(uuid.uuid4()),
-                role=Role.ROLE_USER,
-                parts=[Part(text=text)],
-            )
-            if context_id:
-                message.context_id = context_id
-            request = SendMessageRequest(message=message)
-            async for response in client.send_message(request):
-                response_count += 1
-                result, state, event_type = _stream_snapshot(response)
-                if result:
-                    if last_result:
-                        result["id"] = result.get("id") or last_result.get("id", "")
-                        result["context_id"] = result.get("context_id") or last_result.get(
-                            "context_id", ""
-                        )
-                        result["messages"] = result.get("messages") or last_result.get(
-                            "messages", []
-                        )
-                        result["artifacts"] = result.get("artifacts") or last_result.get(
-                            "artifacts", []
-                        )
-                    last_result = result
-                else:
-                    result = last_result or {
-                        "id": "",
-                        "context_id": context_id,
-                        "status": {"state": state, "message": ""},
-                        "messages": [],
-                        "artifacts": [],
-                    }
-                current = _stored_task(local_task_id)
-                effective_state = current["status"] if current["terminal_at"] else state
-                task_store.update(
-                    local_task_id,
-                    status=effective_state,
-                    remote_task_id=str(result.get("id") or ""),
-                    context_id=str(result.get("context_id") or ""),
-                    result=result,
-                    event_type=event_type,
-                    event_payload={"remote": _protobuf_dict(response) or result},
-                )
-            # A2A streaming servers send one initial Task followed by status
-            # and artifact deltas, not a second complete Task. Reconcile the
-            # durable final snapshot so replies and binary files are retained.
-            if response_count and event_type != "remote_task" and last_result.get("id"):
-                from a2a.types import GetTaskRequest
-
-                last_result = _task_result(
-                    await client.get_task(GetTaskRequest(id=last_result["id"]))
-                )
-                _update_from_remote(local_task_id, last_result, event_type="remote_snapshot")
-        except HTTPException as exc:
-            current = _stored_task(local_task_id)
-            failure_state = current["status"] if current["terminal_at"] else "failed"
-            task_store.update(
-                local_task_id,
-                status=failure_state,
-                result=last_result or None,
-                error=str(exc.detail),
-                event_type="remote_error",
-                event_payload={"error": str(exc.detail)[:4000]},
-            )
-            raise
-        except Exception as exc:  # noqa: BLE001 — surface remote failure cleanly
-            current = _stored_task(local_task_id)
-            failure_state = current["status"] if current["terminal_at"] else "failed"
-            task_store.update(
-                local_task_id,
-                status=failure_state,
-                result=last_result or None,
-                error=str(exc),
-                event_type="remote_error",
-                event_payload={"error": str(exc)[:4000]},
-            )
-            _log.warning("A2A send_task to %s failed: %s", entry["base_url"], exc)
-            raise HTTPException(502, f"remote agent call failed: {exc}") from exc
-        finally:
-            await _close_client(client)
-
-        if response_count == 0:
-            task_store.update(
-                local_task_id,
-                status="failed",
-                error="remote agent returned no response",
-                event_type="remote_error",
-                event_payload={"error": "remote agent returned no response"},
-            )
-            raise HTTPException(502, "remote agent returned no response")
-
-        stored = _stored_task(local_task_id)
-        return {
-            **last_result,
-            "id": str(last_result.get("id") or local_task_id),
-            "local_task_id": local_task_id,
-            "lifecycle_status": stored["status"],
-        }
+        return await _send_remote_task(task_store, agent_id, body)
 
     @router.get("/tasks")
     def list_tasks(agent_id: str = "", status: str = "", limit: int = 100) -> dict[str, Any]:
@@ -695,18 +768,18 @@ def create_a2a_router(
 
     @router.get("/tasks/{local_task_id}")
     def get_task(local_task_id: str) -> dict[str, Any]:
-        return _stored_task(local_task_id)
+        return _stored_task(task_store, local_task_id)
 
     @router.get("/tasks/{local_task_id}/events")
     def get_task_events(local_task_id: str, after_seq: int = 0) -> dict[str, Any]:
-        _stored_task(local_task_id)
+        _stored_task(task_store, local_task_id)
         events = task_store.events(local_task_id, after_seq=after_seq)
         return {"events": events, "count": len(events)}
 
     @router.post("/tasks/{local_task_id}/refresh")
     async def refresh_task(local_task_id: str) -> dict[str, Any]:
         client = None
-        task = _stored_task(local_task_id)
+        task = _stored_task(task_store, local_task_id)
         if not task["remote_task_id"]:
             raise HTTPException(409, "remote task id is not available")
         entry = _registered_agent(str(task["agent_id"]))
@@ -735,12 +808,14 @@ def create_a2a_router(
             raise HTTPException(502, f"remote task refresh failed: {exc}") from exc
         finally:
             await _close_client(client)
-        return _update_from_remote(local_task_id, _task_result(remote_task), event_type="refreshed")
+        return _update_from_remote(
+            task_store, local_task_id, _task_result(remote_task), event_type="refreshed"
+        )
 
     @router.post("/tasks/{local_task_id}/cancel")
     async def cancel_task(local_task_id: str) -> dict[str, Any]:
         client = None
-        task = _stored_task(local_task_id)
+        task = _stored_task(task_store, local_task_id)
         if task["terminal_at"]:
             return task
         if not task["remote_task_id"]:
@@ -771,77 +846,48 @@ def create_a2a_router(
             raise HTTPException(502, f"remote task cancellation failed: {exc}") from exc
         finally:
             await _close_client(client)
-        return _update_from_remote(local_task_id, _task_result(remote_task), event_type="canceled")
+        return _update_from_remote(
+            task_store, local_task_id, _task_result(remote_task), event_type="canceled"
+        )
 
     @router.get("/tasks/{local_task_id}/subscribe")
     async def subscribe_task(local_task_id: str) -> StreamingResponse:
-        task = _stored_task(local_task_id)
-        if not task["remote_task_id"]:
-            raise HTTPException(409, "remote task id is not available")
-        entry = _registered_agent(str(task["agent_id"]))
-        try:
-            from a2a.types import SubscribeToTaskRequest
+        return await _subscribe_task_stream(task_store, local_task_id)
 
-            client = await _client_for(entry)
-            request = SubscribeToTaskRequest(id=task["remote_task_id"])
-        except HTTPException:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(502, f"remote task subscription failed: {exc}") from exc
 
-        async def _events():
-            yield f"event: snapshot\ndata: {json.dumps(task, ensure_ascii=False)}\n\n"
-            try:
-                async for response in client.subscribe(request):
-                    result, state, event_type = _stream_snapshot(response)
-                    if state in {"completed", "failed", "canceled", "rejected"}:
-                        from a2a.types import GetTaskRequest
+def create_a2a_router(
+    *,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> APIRouter:
+    def _auth_dep(request: Request) -> None:
+        if require_auth and identity_store is None:
+            raise HTTPException(401, "identity store required for a2a auth")
+        from runtime.safety.auth.principal import require_operator
 
-                        result = _task_result(
-                            await client.get_task(GetTaskRequest(id=task["remote_task_id"]))
-                        )
-                    if result:
-                        stored = _update_from_remote(
-                            local_task_id,
-                            result,
-                            event_type=f"subscription_{event_type}",
-                        )
-                    else:
-                        current = _stored_task(local_task_id)
-                        effective_state = current["status"] if current["terminal_at"] else state
-                        stored = task_store.update(
-                            local_task_id,
-                            status=effective_state,
-                            result=current["result"],
-                            event_type=f"subscription_{event_type}",
-                            event_payload={"remote": _protobuf_dict(response)},
-                        )
-                    yield f"event: update\ndata: {json.dumps(stored, ensure_ascii=False)}\n\n"
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                current = _stored_task(local_task_id)
-                stored = task_store.update(
-                    local_task_id,
-                    status=current["status"],
-                    result=current["result"],
-                    error=str(exc),
-                    event_type="subscription_failed",
-                    event_payload={"error": str(exc)[:4000]},
-                )
-                yield (
-                    "event: error\ndata: "
-                    f"{json.dumps({'task': stored, 'error': str(exc)}, ensure_ascii=False)}\n\n"
-                )
-            finally:
-                await _close_client(client)
-
-        return StreamingResponse(
-            _events(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        require_operator(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
         )
 
+    router = APIRouter(
+        prefix="/api/a2a",
+        tags=["a2a"],
+        dependencies=[Depends(_auth_dep)],
+    )
+    task_store = A2ATaskStore(_REGISTRY_DIR)
+    from runtime.sensing.gateway.hotspot_control import mount_control
+
+    mount_control(router)
+    _register_a2a_agent_routes(router)
+    _register_a2a_task_routes(router, task_store)
     return router
 
 

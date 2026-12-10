@@ -188,13 +188,7 @@ def _parse_git_branch_line(raw: str) -> tuple[str, str | None, int, int, bool]:
     )
 
 
-def register_endpoints(router: Any, ctx: _FsContext) -> None:
-    from ._fs_file_preview import register_file_preview_endpoint
-    from ._fs_file_reads import register_file_read_endpoints
-
-    register_file_read_endpoints(router, ctx)
-    register_file_preview_endpoint(router, ctx)
-
+def _register_fs_discovery_routes(router: Any, ctx: _FsContext) -> None:
     @router.get("/api/fs/roots", response_model=FsRootsResponse)
     def api_fs_roots(
         request: Request,
@@ -267,6 +261,8 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
             )
         return {"success": True, "path": path, "canceled": False, "error": None}
 
+
+def _register_fs_import_route(router: Any, ctx: _FsContext) -> None:
     @router.post(
         "/api/fs/import-directory",
         response_model=FsImportDirectoryResponse,
@@ -383,6 +379,8 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
             "files": saved,
         }
 
+
+def _register_fs_write_route(router: Any, ctx: _FsContext) -> None:
     @router.post("/api/fs/write", response_model=FsWriteResponse)
     async def api_fs_write(
         request: Request,
@@ -499,6 +497,8 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
             "bytes": len(content.encode("utf-8")),
         }
 
+
+def _register_fs_revert_routes(router: Any, ctx: _FsContext) -> None:
     @router.post("/api/fs/revert-diff")
     def api_fs_revert_diff(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         """Reverse-apply a unified diff against the current file contents."""
@@ -638,6 +638,8 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
         except subprocess.TimeoutExpired:
             raise HTTPException(504, "git checkout timed out") from None
 
+
+def _register_git_status_route(router: Any, ctx: _FsContext) -> None:
     @router.get("/api/git/status")
     def api_git_status(
         request: Request,
@@ -703,6 +705,8 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
             files.append({"path": file_path, "status": status})
         return {"branch": branch, "files": files}
 
+
+def _register_git_summary_route(router: Any, ctx: _FsContext) -> None:
     @router.get("/api/git/summary")
     def api_git_summary(
         request: Request,
@@ -834,3 +838,17 @@ def register_endpoints(router: Any, ctx: _FsContext) -> None:
             "error": None,
             "diff_error": diff_error,
         }
+
+
+def register_endpoints(router: Any, ctx: _FsContext) -> None:
+    from ._fs_file_preview import register_file_preview_endpoint
+    from ._fs_file_reads import register_file_read_endpoints
+
+    register_file_read_endpoints(router, ctx)
+    register_file_preview_endpoint(router, ctx)
+    _register_fs_discovery_routes(router, ctx)
+    _register_fs_import_route(router, ctx)
+    _register_fs_write_route(router, ctx)
+    _register_fs_revert_routes(router, ctx)
+    _register_git_status_route(router, ctx)
+    _register_git_summary_route(router, ctx)

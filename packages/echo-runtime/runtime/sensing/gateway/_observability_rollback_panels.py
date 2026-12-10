@@ -28,95 +28,94 @@ from ._observability_helpers import (
 from ._observability_state import ObservabilityContext
 
 
-def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -> None:
-    """Register the rollback / rewind / panel / budget / run endpoints."""
-    require_fastapi(__name__)
+def _rollback_file_events(
+    source_journal: Any,
+    *,
+    event_id: str | None = None,
+    task_id: str | None = None,
+    path: str | None = None,
+    limit: int = 500,
+) -> list[Any]:
+    events: list[Any] = []
+    for event in source_journal.read_by_type("file_op"):
+        if event_id and str(getattr(event, "event_id", "") or "") != event_id:
+            continue
+        if task_id and str(getattr(event, "task_id", "") or "") != task_id:
+            continue
+        if path and str(getattr(event, "path", "") or "") != path:
+            continue
+        events.append(event)
+    return events[-limit:]
 
-    journal = ctx.journal
-    registry = ctx.registry
 
-    def _rollback_file_events(
-        source_journal: Any,
-        *,
-        event_id: str | None = None,
-        task_id: str | None = None,
-        path: str | None = None,
-        limit: int = 500,
-    ) -> list[Any]:
-        events: list[Any] = []
-        for event in source_journal.read_by_type("file_op"):
-            if event_id and str(getattr(event, "event_id", "") or "") != event_id:
-                continue
-            if task_id and str(getattr(event, "task_id", "") or "") != task_id:
-                continue
-            if path and str(getattr(event, "path", "") or "") != path:
-                continue
-            events.append(event)
-        return events[-limit:]
+def _rollback_result(
+    journal: Any,
+    source_journal: Any,
+    scope: Any,
+    *,
+    event_id: str | None,
+    task_id: str | None,
+    path: str | None,
+    project_root: str | None,
+    limit: int,
+    dry_run: bool,
+) -> dict[str, Any]:
+    from runtime.memory.runtime_state.file_transactions import (
+        apply_file_rollback_ledger,
+    )
 
-    def _rollback_result(
-        source_journal: Any,
-        scope: Any,
-        *,
-        event_id: str | None,
-        task_id: str | None,
-        path: str | None,
-        project_root: str | None,
-        limit: int,
-        dry_run: bool,
-    ) -> dict[str, Any]:
-        from runtime.memory.runtime_state.file_transactions import (
-            apply_file_rollback_ledger,
-        )
+    events = _rollback_file_events(
+        source_journal,
+        event_id=event_id,
+        task_id=task_id,
+        path=path,
+        limit=limit,
+    )
+    result = apply_file_rollback_ledger(
+        events,
+        project_root=project_root,
+        dry_run=dry_run,
+    )
+    if not dry_run:
+        from runtime.memory.journal import FileRollbackEvent
 
-        events = _rollback_file_events(
-            source_journal,
-            event_id=event_id,
-            task_id=task_id,
-            path=path,
-            limit=limit,
-        )
-        result = apply_file_rollback_ledger(
-            events,
-            project_root=project_root,
-            dry_run=dry_run,
-        )
-        if not dry_run:
-            from runtime.memory.journal import FileRollbackEvent
-
-            with _journal_scope_context(scope):
-                journal.write(
-                    FileRollbackEvent(
-                        dry_run=False,
-                        project_root=project_root or "",
-                        event_id_filter=event_id,
-                        task_id_filter=task_id,
-                        path_filter=path,
-                        applied=int(getattr(result, "applied", 0) or 0),
-                        skipped=int(getattr(result, "skipped", 0) or 0),
-                        failed=int(getattr(result, "failed", 0) or 0),
-                        source_event_ids=[
-                            str(getattr(entry, "source_event_id", "") or "")
-                            for entry in getattr(result, "entries", ()) or ()
-                            if getattr(entry, "source_event_id", "") or ""
-                        ],
-                        paths=[
-                            str(getattr(entry, "path", "") or "")
-                            for entry in getattr(result, "entries", ()) or ()
-                            if getattr(entry, "path", "") or ""
-                        ],
-                        errors=list(getattr(result, "errors", ()) or ()),
-                    )
+        with _journal_scope_context(scope):
+            journal.write(
+                FileRollbackEvent(
+                    dry_run=False,
+                    project_root=project_root or "",
+                    event_id_filter=event_id,
+                    task_id_filter=task_id,
+                    path_filter=path,
+                    applied=int(getattr(result, "applied", 0) or 0),
+                    skipped=int(getattr(result, "skipped", 0) or 0),
+                    failed=int(getattr(result, "failed", 0) or 0),
+                    source_event_ids=[
+                        str(getattr(entry, "source_event_id", "") or "")
+                        for entry in getattr(result, "entries", ()) or ()
+                        if getattr(entry, "source_event_id", "") or ""
+                    ],
+                    paths=[
+                        str(getattr(entry, "path", "") or "")
+                        for entry in getattr(result, "entries", ()) or ()
+                        if getattr(entry, "path", "") or ""
+                    ],
+                    errors=list(getattr(result, "errors", ()) or ()),
                 )
-        return _serialize_rollback_result(
-            result,
-            dry_run=dry_run,
-            matched_events=len(events),
-            event_id=event_id,
-            task_id=task_id,
-            path=path,
-            project_root=project_root,
-        )
+            )
+    return _serialize_rollback_result(
+        result,
+        dry_run=dry_run,
+        matched_events=len(events),
+        event_id=event_id,
+        task_id=task_id,
+        path=path,
+        project_root=project_root,
+    )
+
+
+def _register_file_rollback_routes(router: Any, ctx: ObservabilityContext) -> None:
+    journal = ctx.journal
 
     # ═══════════════════════════════════════════════════════
     # Observability panels · feed the /workspace/observability UI.
@@ -139,6 +138,7 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
         """Dry-run reversible file operations from the journal."""
         scope = _observability_scope(request, ctx, cross_tenant=cross_tenant)
         return _rollback_result(
+            journal,
             _scoped_observability_journal(journal, scope),
             scope,
             event_id=event_id,
@@ -180,6 +180,7 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
             raise HTTPException(400, "limit must be between 1 and 2000")
 
         return _rollback_result(
+            journal,
             _scoped_observability_journal(journal, scope),
             scope,
             event_id=event_filter,
@@ -205,6 +206,10 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
             "count": len(serialized),
             "events": serialized,
         }
+
+
+def _register_task_rewind_routes(router: Any, ctx: ObservabilityContext) -> None:
+    journal = ctx.journal
 
     # ─── /api/tasks/{task_id}/rewind · turn-scoped rewind ────
     # Sibling to /api/files/rollback/* · rolls a task back to a
@@ -305,6 +310,8 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
 
         return result.to_dict()
 
+
+def _register_blackboard_and_hemolymph_routes(router: Any, ctx: ObservabilityContext) -> None:
     @router.get("/api/blackboard")
     def api_blackboard(
         request: Request,
@@ -376,6 +383,11 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
             "max_tracked": 50,
             "snapshots": snaps,
         }
+
+
+def _register_regeneration_summary_route(router: Any, ctx: ObservabilityContext) -> None:
+    journal = ctx.journal
+    registry = ctx.registry
 
     # ─── /api/regeneration/summary · 6-producer aggregate ───
     @router.get("/api/regeneration/summary")
@@ -496,6 +508,11 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
                 "by_strategy": traj_by_strategy,
             },
         }
+
+
+def _register_budget_and_probe_routes(router: Any, ctx: ObservabilityContext) -> None:
+    journal = ctx.journal
+    registry = ctx.registry
 
     # ─── /api/budget/summary · per-task cost roll-up ────────
     @router.get("/api/budget/summary")
@@ -629,6 +646,16 @@ def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -
             "tokens_spent": budget.tokens_spent,
             "usd_spent": round(budget.usd_spent, 6),
         }
+
+
+def register_rollback_panels_endpoints(router: Any, ctx: ObservabilityContext) -> None:
+    """Register the rollback / rewind / panel / budget / run endpoints."""
+    require_fastapi(__name__)
+    _register_file_rollback_routes(router, ctx)
+    _register_task_rewind_routes(router, ctx)
+    _register_blackboard_and_hemolymph_routes(router, ctx)
+    _register_regeneration_summary_route(router, ctx)
+    _register_budget_and_probe_routes(router, ctx)
 
 
 __all__ = ["register_rollback_panels_endpoints"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -263,200 +264,333 @@ def _put_bounded_bus_event(queue: Any, event: dict[str, Any]) -> None:
         queue.put_nowait(event)
 
 
-def create_subagents_router(
-    *,
-    registry: Any = None,
-    thread_store: Any = None,
-    workspace_root: Any = None,
-    logs_root: Any = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    allow_local_workspace_access: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> Any:
-    require_fastapi(__name__)
+@dataclass(frozen=True, slots=True)
+class _SubagentDeps:
+    registry: Any = None
+    thread_store: Any = None
+    workspace_root: Any = None
+    logs_root: Any = None
+    identity_store: Any = None
+    require_auth: bool = False
+    allow_local_workspace_access: bool = False
+    jwt_secret: str | None = None
+    jwt_issuer: str | None = None
+    jwt_audience: str | None = None
 
-    router = APIRouter(tags=["subagents"])
 
-    def _auth(request: Any) -> str | None:
-        from .openai_gateway_router import _resolve_actor
+def _auth(deps: _SubagentDeps, request: Any) -> str | None:
+    from .openai_gateway_router import _resolve_actor
 
-        return _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
+    return _resolve_actor(
+        request,
+        deps.identity_store,
+        deps.require_auth,
+        jwt_secret=deps.jwt_secret,
+        jwt_issuer=deps.jwt_issuer,
+        jwt_audience=deps.jwt_audience,
+    )
 
-    def _require_root_thread_access(request: Any, root_thread_id: str) -> None:
-        actor = _auth(request)
-        if not require_auth:
-            return
-        principal = getattr(getattr(request, "state", None), "principal", None)
-        if not actor or principal is None:
-            raise HTTPException(401, "authentication required")
-        if thread_store is None:
-            raise HTTPException(503, "thread ownership store unavailable")
-        thread = None
-        if hasattr(thread_store, "get"):
-            thread = thread_store.get(root_thread_id)
-        if thread is None and hasattr(thread_store, "get_state"):
-            thread = thread_store.get_state(root_thread_id)
-        if not isinstance(thread, dict):
-            raise HTTPException(404, f"thread not found: {root_thread_id}")
-        raw_metadata = thread.get("metadata")
-        metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
-        owner = metadata.get("owner_actor_id") or metadata.get("actor_id")
-        privileged = bool(principal.roles.intersection({"admin", "operator"}))
-        if owner != actor and not privileged:
-            raise HTTPException(404, f"thread not found: {root_thread_id}")
-        if privileged:
-            return
-        stored_tenant = str(metadata.get("tenant_id") or "").strip()
-        principal_tenant = str(getattr(principal, "tenant_id", "") or "").strip()
-        if (
-            principal_tenant
-            and not principal_tenant.startswith("legacy:")
-            and stored_tenant != principal_tenant
-        ):
-            raise HTTPException(404, f"thread not found: {root_thread_id}")
-        if principal_tenant and stored_tenant and stored_tenant != principal_tenant:
-            raise HTTPException(404, f"thread not found: {root_thread_id}")
 
-    def _authenticated_dispatch_context(
-        request: Any,
-        body: SubagentDispatchRequest,
-    ) -> tuple[dict[str, Any], str | None, Any]:
-        """Resolve direct-dispatch execution authority from the owned thread.
+def _require_root_thread_access(
+    deps: _SubagentDeps,
+    request: Any,
+    root_thread_id: str,
+) -> None:
+    actor = _auth(deps, request)
+    if not deps.require_auth:
+        return
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    if not actor or principal is None:
+        raise HTTPException(401, "authentication required")
+    if deps.thread_store is None:
+        raise HTTPException(503, "thread ownership store unavailable")
+    thread = None
+    if hasattr(deps.thread_store, "get"):
+        thread = deps.thread_store.get(root_thread_id)
+    if thread is None and hasattr(deps.thread_store, "get_state"):
+        thread = deps.thread_store.get_state(root_thread_id)
+    if not isinstance(thread, dict):
+        raise HTTPException(404, f"thread not found: {root_thread_id}")
+    raw_metadata = thread.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
+    owner = metadata.get("owner_actor_id") or metadata.get("actor_id")
+    privileged = bool(principal.roles.intersection({"admin", "operator"}))
+    if owner != actor and not privileged:
+        raise HTTPException(404, f"thread not found: {root_thread_id}")
+    if privileged:
+        return
+    stored_tenant = str(metadata.get("tenant_id") or "").strip()
+    principal_tenant = str(getattr(principal, "tenant_id", "") or "").strip()
+    if (
+        principal_tenant
+        and not principal_tenant.startswith("legacy:")
+        and stored_tenant != principal_tenant
+    ):
+        raise HTTPException(404, f"thread not found: {root_thread_id}")
+    if principal_tenant and stored_tenant and stored_tenant != principal_tenant:
+        raise HTTPException(404, f"thread not found: {root_thread_id}")
 
-        Anonymous local mode retains the legacy caller-selected context. In
-        authenticated mode, the thread id is mandatory and the principal,
-        workspace and tool policy are all server-owned.
-        """
-        actor = _auth(request)
-        if not require_auth:
-            return _dispatch_context_from_body(body), None, None
-        principal = getattr(getattr(request, "state", None), "principal", None)
-        if not actor or principal is None:
-            raise HTTPException(401, "authentication required")
-        tenant_id = str(getattr(principal, "tenant_id", "") or "").strip()
-        thread_id = str(body.thread_id or "").strip()
-        workspace = resolve_thread_dispatch_workspace(
-            workspace_root,
-            thread_id=thread_id,
-            actor=actor,
-            tenant_id=tenant_id,
-            thread_store=thread_store,
-            require_auth=True,
-            allow_local_workspace_access=allow_local_workspace_access,
-        )
-        assert workspace is not None
 
-        from runtime.sensing.gateway.thread_workspace import (
-            PROTECTED_WORKSPACE_METADATA_KEYS,
-        )
+def _authenticated_dispatch_context(
+    deps: _SubagentDeps,
+    request: Any,
+    body: SubagentDispatchRequest,
+) -> tuple[dict[str, Any], str | None, Any]:
+    """Resolve direct-dispatch execution authority from the owned thread.
 
-        context = _dispatch_context_from_body(body)
-        untrusted_keys = {
-            *PROTECTED_WORKSPACE_METADATA_KEYS,
-            "workspace",
-            "sandbox_dir",
-            "locked_write_root",
-            "_locked_write_root",
-            "allowed_paths",
-            "tool_allowlist",
-            "tool_allowlist_mode",
-            "allowed_tools",
-            "tools",
-            "extra_tool_allowlist",
-            "extra_tools",
-            "extra_skills",
-            "actor",
-            "actor_id",
-            "owner_actor_id",
-            "tenant_id",
-            "caller_thread_id",
+    Anonymous local mode retains the legacy caller-selected context. In
+    authenticated mode, the thread id is mandatory and the principal,
+    workspace and tool policy are all server-owned.
+    """
+    actor = _auth(deps, request)
+    if not deps.require_auth:
+        return _dispatch_context_from_body(body), None, None
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    if not actor or principal is None:
+        raise HTTPException(401, "authentication required")
+    tenant_id = str(getattr(principal, "tenant_id", "") or "").strip()
+    thread_id = str(body.thread_id or "").strip()
+    workspace = resolve_thread_dispatch_workspace(
+        deps.workspace_root,
+        thread_id=thread_id,
+        actor=actor,
+        tenant_id=tenant_id,
+        thread_store=deps.thread_store,
+        require_auth=True,
+        allow_local_workspace_access=deps.allow_local_workspace_access,
+    )
+    assert workspace is not None
+
+    from runtime.sensing.gateway.thread_workspace import (
+        PROTECTED_WORKSPACE_METADATA_KEYS,
+    )
+
+    context = _dispatch_context_from_body(body)
+    untrusted_keys = {
+        *PROTECTED_WORKSPACE_METADATA_KEYS,
+        "workspace",
+        "sandbox_dir",
+        "locked_write_root",
+        "_locked_write_root",
+        "allowed_paths",
+        "tool_allowlist",
+        "tool_allowlist_mode",
+        "allowed_tools",
+        "tools",
+        "extra_tool_allowlist",
+        "extra_tools",
+        "extra_skills",
+        "actor",
+        "actor_id",
+        "owner_actor_id",
+        "tenant_id",
+        "caller_thread_id",
+    }
+    for key in untrusted_keys:
+        context.pop(key, None)
+    raw_runtime_metadata = context.get("runtime_session_metadata")
+    runtime_metadata = dict(raw_runtime_metadata) if isinstance(raw_runtime_metadata, dict) else {}
+    for key in untrusted_keys:
+        runtime_metadata.pop(key, None)
+    workspace_str = str(workspace)
+    runtime_metadata.update(
+        {
+            "thread_id": thread_id,
+            "workspace_path": workspace_str,
+            "_locked_write_root": workspace_str,
+            "_artifact_output_root": str(workspace / "output" / "final"),
+            "owner_actor_id": actor,
+            "tenant_id": tenant_id,
         }
-        for key in untrusted_keys:
-            context.pop(key, None)
-        raw_runtime_metadata = context.get("runtime_session_metadata")
-        runtime_metadata = (
-            dict(raw_runtime_metadata) if isinstance(raw_runtime_metadata, dict) else {}
-        )
-        for key in untrusted_keys:
-            runtime_metadata.pop(key, None)
-        workspace_str = str(workspace)
-        runtime_metadata.update(
-            {
-                "thread_id": thread_id,
-                "workspace_path": workspace_str,
-                "_locked_write_root": workspace_str,
-                "_artifact_output_root": str(workspace / "output" / "final"),
-                "owner_actor_id": actor,
-                "tenant_id": tenant_id,
-            }
-        )
-        context.update(
-            {
-                "thread_id": thread_id,
-                "caller_thread_id": thread_id,
-                "actor": actor,
-                "actor_id": actor,
-                "owner_actor_id": actor,
-                "tenant_id": tenant_id,
-                "workspace_path": workspace_str,
-                "_locked_write_root": workspace_str,
-                # A client cannot promote a direct HTTP dispatch to the full
-                # catalog. The selected role's server-defined allowlist is the
-                # only positive tool grant.
-                "tool_allowlist_mode": "role",
-                "runtime_session_metadata": runtime_metadata,
-            }
-        )
-        return context, workspace_str, principal
+    )
+    context.update(
+        {
+            "thread_id": thread_id,
+            "caller_thread_id": thread_id,
+            "actor": actor,
+            "actor_id": actor,
+            "owner_actor_id": actor,
+            "tenant_id": tenant_id,
+            "workspace_path": workspace_str,
+            "_locked_write_root": workspace_str,
+            # A client cannot promote a direct HTTP dispatch to the full
+            # catalog. The selected role's server-defined allowlist is the
+            # only positive tool grant.
+            "tool_allowlist_mode": "role",
+            "runtime_session_metadata": runtime_metadata,
+        }
+    )
+    return context, workspace_str, principal
 
-    def _host_dispatch_session(
-        context: dict[str, Any],
-        body: SubagentDispatchRequest,
-        *,
-        timeout_s: int,
-        principal: Any,
-    ) -> Any:
-        """Create the immutable host task used by both direct dispatch routes."""
-        actor = str(getattr(principal, "actor_id", "") or "").strip() or None
-        tenant = str(getattr(principal, "tenant_id", "") or "").strip() or None
-        raw_thread_id = str(context.get("thread_id") or body.thread_id or "").strip()
-        raw_metadata = context.get("runtime_session_metadata")
-        runtime_meta = raw_metadata if isinstance(raw_metadata, dict) else None
-        host_session, task_id = build_host_dispatch_session(
-            thread_id=raw_thread_id,
-            goal=body.prompt,
-            timeout_s=timeout_s,
-            actor=actor,
-            tenant_id=tenant,
-            require_auth=require_auth,
-            logs_root=logs_root,
-            runtime_metadata=runtime_meta,
-            source="subagents_http_dispatch",
-        )
-        context["host_task_id"] = task_id
-        return host_session
 
-    def _registry() -> Any:
-        if registry is not None:
-            return registry
-        from runtime.execution.subagents import get_subagent_registry
+def _host_dispatch_session(
+    deps: _SubagentDeps,
+    context: dict[str, Any],
+    body: SubagentDispatchRequest,
+    *,
+    timeout_s: int,
+    principal: Any,
+) -> Any:
+    """Create the immutable host task used by both direct dispatch routes."""
+    actor = str(getattr(principal, "actor_id", "") or "").strip() or None
+    tenant = str(getattr(principal, "tenant_id", "") or "").strip() or None
+    raw_thread_id = str(context.get("thread_id") or body.thread_id or "").strip()
+    raw_metadata = context.get("runtime_session_metadata")
+    runtime_meta = raw_metadata if isinstance(raw_metadata, dict) else None
+    host_session, task_id = build_host_dispatch_session(
+        thread_id=raw_thread_id,
+        goal=body.prompt,
+        timeout_s=timeout_s,
+        actor=actor,
+        tenant_id=tenant,
+        require_auth=deps.require_auth,
+        logs_root=deps.logs_root,
+        runtime_metadata=runtime_meta,
+        source="subagents_http_dispatch",
+    )
+    context["host_task_id"] = task_id
+    return host_session
 
-        return get_subagent_registry()
 
+def _subagent_registry(deps: _SubagentDeps) -> Any:
+    if deps.registry is not None:
+        return deps.registry
+    from runtime.execution.subagents import get_subagent_registry
+
+    return get_subagent_registry()
+
+
+async def _stream_dispatch_response(
+    deps: _SubagentDeps,
+    request: Request,
+    body: SubagentDispatchRequest,
+) -> Any:
+    stream_ctx, workspace_path, principal = _authenticated_dispatch_context(deps, request, body)
+    target = (body.subagent_type or body.name or "").strip()
+    if not target:
+        raise HTTPException(400, "subagent_type is required")
+    if not body.prompt.strip():
+        raise HTTPException(400, "prompt is required")
+
+    import json
+    import threading
+
+    from runtime.execution.subagents import call_subagent
+
+    timeout_s = _bounded_dispatch_timeout(body.timeout_s)
+    host_session = _host_dispatch_session(
+        deps,
+        stream_ctx,
+        body,
+        timeout_s=timeout_s,
+        principal=principal,
+    )
+
+    loop = asyncio.get_running_loop()
+    event_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(
+        maxsize=1024,
+    )
+
+    def _put_event(item: dict[str, Any] | None, priority: bool) -> None:
+        if priority and event_queue.full():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                event_queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            event_queue.put_nowait(item)
+
+    def _enqueue(item: dict[str, Any] | None, *, priority: bool = False) -> None:
+        if loop.is_closed():
+            return
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(_put_event, item, priority)
+
+    def _emitter(event: dict[str, Any]) -> None:
+        # Drop on flood — preserves liveness over completeness.
+        _enqueue(event, priority=False)
+
+    def _runner() -> None:
+        try:
+            result = call_subagent(
+                target,
+                body.prompt,
+                context=stream_ctx,
+                timeout_s=timeout_s,
+                timeout_seconds=float(timeout_s),
+                workspace_path=workspace_path or "",
+                session=host_session,
+                isolate=body.isolate,
+                input_files=body.input_files,
+                output_files=body.output_files,
+                output_schema=body.output_schema,
+                schema_max_retries=max(0, min(3, int(body.schema_max_retries))),
+                event_emitter=_emitter,
+                requires_capabilities=body.requires_capabilities,
+                continue_session_id=body.continue_session_id,
+            )
+            _enqueue({"type": "result", **result}, priority=True)
+        except Exception as exc:  # noqa: BLE001 — surface as terminal event
+            _enqueue(
+                {
+                    "type": "result",
+                    "success": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "agent_id": target,
+                },
+                priority=True,
+            )
+        finally:
+            _enqueue(None, priority=True)  # sentinel: stream done
+
+    worker = threading.Thread(
+        target=_runner,
+        name=f"subagent-stream-{target}",
+        daemon=True,
+    )
+    worker.start()
+
+    async def _sse_iter() -> Any:
+        """SSE event generator. Each event is one ``data: <json>\\n\\n`` block."""
+        while True:
+            if await request.is_disconnected():
+                return
+            try:
+                event = await asyncio.wait_for(event_queue.get(), timeout=15.0)
+            except TimeoutError:
+                if await request.is_disconnected():
+                    return
+                yield ": keepalive\n\n"
+                continue
+            if event is None:
+                yield 'data: {"type":"done"}\n\n'
+                return
+            try:
+                payload = json.dumps(event, ensure_ascii=False)
+            except (TypeError, ValueError):
+                # Non-serializable event → emit a marker rather than crash
+                payload = json.dumps(
+                    {
+                        "type": "error",
+                        "error": "event-not-serializable",
+                        "event_type": str(event.get("type", "unknown")),
+                    }
+                )
+            yield f"data: {payload}\n\n"
+
+    return StreamingResponse(
+        _sse_iter(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # disable nginx buffering if proxied
+        },
+    )
+
+
+def _register_subagent_catalog_routes(router: Any, deps: _SubagentDeps) -> None:
     @router.get("/api/subagents")
     def list_subagents(request: Request) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic — subagent definitions are global
-        reg = _registry()
+        _auth(deps, request)  # AUTH-OK: actor-agnostic — subagent definitions are global
+        reg = _subagent_registry(deps)
         items: list[dict[str, Any]] = []
         if reg is not None:
             items.extend(_with_market_identity(d.to_wire()) for d in reg.all())
@@ -493,16 +627,16 @@ def create_subagents_router(
         substring ``query``, excluding ``target``. ``limit`` is clamped to
         [1, 200]. Best-effort — an unavailable store returns an empty list.
         """
-        actor = _auth(request)
+        actor = _auth(deps, request)
         principal = getattr(getattr(request, "state", None), "principal", None)
-        if require_auth:
+        if deps.require_auth:
             if not target.strip():
                 raise HTTPException(400, "target thread is required")
             if not actor or principal is None:
                 raise HTTPException(401, "authentication required")
-            if thread_store is None or not hasattr(thread_store, "get"):
+            if deps.thread_store is None or not hasattr(deps.thread_store, "get"):
                 raise HTTPException(503, "thread ownership store unavailable")
-            thread = thread_store.get(target.strip())
+            thread = deps.thread_store.get(target.strip())
             raw_metadata = thread.get("metadata") if isinstance(thread, dict) else None
             metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
             if (
@@ -523,15 +657,17 @@ def create_subagents_router(
             target_id=target or "",
             query=query or "",
             limit=limit_int,
-            owner_actor_id=(actor if require_auth else None),
-            tenant_id=(principal.tenant_id if require_auth and principal is not None else None),
+            owner_actor_id=(actor if deps.require_auth else None),
+            tenant_id=(
+                principal.tenant_id if deps.require_auth and principal is not None else None
+            ),
         )
         return {"candidates": candidates}
 
     @router.get("/api/subagents/{name}")
     def get_subagent(request: Request, name: str) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic — subagent definitions are global
-        reg = _registry()
+        _auth(deps, request)  # AUTH-OK: actor-agnostic — subagent definitions are global
+        reg = _subagent_registry(deps)
         if reg is not None and reg.has(name):
             return _with_market_identity(reg.get(name).to_wire(include_prompt=True))
         from runtime.execution.suckers.ephemeral_agents import BUILTIN_ROLES
@@ -549,9 +685,11 @@ def create_subagents_router(
             "system_prompt": role.system_prompt,
         }
 
+
+def _register_subagent_dispatch_routes(router: Any, deps: _SubagentDeps) -> None:
     @router.post("/api/subagents/dispatch")
     def dispatch_subagent(request: Request, body: SubagentDispatchRequest) -> dict[str, Any]:
-        ctx, workspace_path, principal = _authenticated_dispatch_context(request, body)
+        ctx, workspace_path, principal = _authenticated_dispatch_context(deps, request, body)
         target = (body.subagent_type or body.name or "").strip()
         if not target:
             raise HTTPException(400, "subagent_type is required")
@@ -561,6 +699,7 @@ def create_subagents_router(
 
         timeout_s = _bounded_dispatch_timeout(body.timeout_s)
         host_session = _host_dispatch_session(
+            deps,
             ctx,
             body,
             timeout_s=timeout_s,
@@ -609,124 +748,7 @@ def create_subagents_router(
         The terminal ``result`` event always fires last so consumers can
         treat it as the canonical end-of-stream marker.
         """
-        stream_ctx, workspace_path, principal = _authenticated_dispatch_context(request, body)
-        target = (body.subagent_type or body.name or "").strip()
-        if not target:
-            raise HTTPException(400, "subagent_type is required")
-        if not body.prompt.strip():
-            raise HTTPException(400, "prompt is required")
-
-        import json
-        import threading
-
-        from runtime.execution.subagents import call_subagent
-
-        timeout_s = _bounded_dispatch_timeout(body.timeout_s)
-        host_session = _host_dispatch_session(
-            stream_ctx,
-            body,
-            timeout_s=timeout_s,
-            principal=principal,
-        )
-
-        loop = asyncio.get_running_loop()
-        event_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(
-            maxsize=1024,
-        )
-
-        def _put_event(item: dict[str, Any] | None, priority: bool) -> None:
-            if priority and event_queue.full():
-                with contextlib.suppress(asyncio.QueueEmpty):
-                    event_queue.get_nowait()
-            with contextlib.suppress(asyncio.QueueFull):
-                event_queue.put_nowait(item)
-
-        def _enqueue(item: dict[str, Any] | None, *, priority: bool = False) -> None:
-            if loop.is_closed():
-                return
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(_put_event, item, priority)
-
-        def _emitter(event: dict[str, Any]) -> None:
-            # Drop on flood — preserves liveness over completeness.
-            _enqueue(event, priority=False)
-
-        def _runner() -> None:
-            try:
-                result = call_subagent(
-                    target,
-                    body.prompt,
-                    context=stream_ctx,
-                    timeout_s=timeout_s,
-                    timeout_seconds=float(timeout_s),
-                    workspace_path=workspace_path or "",
-                    session=host_session,
-                    isolate=body.isolate,
-                    input_files=body.input_files,
-                    output_files=body.output_files,
-                    output_schema=body.output_schema,
-                    schema_max_retries=max(0, min(3, int(body.schema_max_retries))),
-                    event_emitter=_emitter,
-                    requires_capabilities=body.requires_capabilities,
-                    continue_session_id=body.continue_session_id,
-                )
-                _enqueue({"type": "result", **result}, priority=True)
-            except Exception as exc:  # noqa: BLE001 — surface as terminal event
-                _enqueue(
-                    {
-                        "type": "result",
-                        "success": False,
-                        "error": f"{type(exc).__name__}: {exc}",
-                        "agent_id": target,
-                    },
-                    priority=True,
-                )
-            finally:
-                _enqueue(None, priority=True)  # sentinel: stream done
-
-        worker = threading.Thread(
-            target=_runner,
-            name=f"subagent-stream-{target}",
-            daemon=True,
-        )
-        worker.start()
-
-        async def _sse_iter() -> Any:
-            """SSE event generator. Each event is one ``data: <json>\\n\\n`` block."""
-            while True:
-                if await request.is_disconnected():
-                    return
-                try:
-                    event = await asyncio.wait_for(event_queue.get(), timeout=15.0)
-                except TimeoutError:
-                    if await request.is_disconnected():
-                        return
-                    yield ": keepalive\n\n"
-                    continue
-                if event is None:
-                    yield 'data: {"type":"done"}\n\n'
-                    return
-                try:
-                    payload = json.dumps(event, ensure_ascii=False)
-                except (TypeError, ValueError):
-                    # Non-serializable event → emit a marker rather than crash
-                    payload = json.dumps(
-                        {
-                            "type": "error",
-                            "error": "event-not-serializable",
-                            "event_type": str(event.get("type", "unknown")),
-                        }
-                    )
-                yield f"data: {payload}\n\n"
-
-        return StreamingResponse(
-            _sse_iter(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",  # disable nginx buffering if proxied
-            },
-        )
+        return await _stream_dispatch_response(deps, request, body)
 
     @router.get("/api/subagents/stream/{root_thread_id}")
     async def _subagents_bus_stream(
@@ -742,9 +764,40 @@ def create_subagents_router(
         full-fidelity stream of a sub-agent run. Pass ``limit`` for a bounded
         snapshot instead of a long-lived subscription.
         """
-        _require_root_thread_access(request, root_thread_id)
+        _require_root_thread_access(deps, request, root_thread_id)
         return _subagent_bus_endpoint(root_thread_id, after_seq, limit)
 
+
+def create_subagents_router(
+    *,
+    registry: Any = None,
+    thread_store: Any = None,
+    workspace_root: Any = None,
+    logs_root: Any = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    allow_local_workspace_access: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> Any:
+    require_fastapi(__name__)
+
+    deps = _SubagentDeps(
+        registry=registry,
+        thread_store=thread_store,
+        workspace_root=workspace_root,
+        logs_root=logs_root,
+        identity_store=identity_store,
+        require_auth=require_auth,
+        allow_local_workspace_access=allow_local_workspace_access,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+    )
+    router = APIRouter(tags=["subagents"])
+    _register_subagent_catalog_routes(router, deps)
+    _register_subagent_dispatch_routes(router, deps)
     return router
 
 

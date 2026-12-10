@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 try:
@@ -57,7 +58,206 @@ if TYPE_CHECKING:
     from ._agents_endpoints import _AgentsCtx
 
 
-def _register_agents_crud(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
+def _init_agent_directories(agent_dir: Path) -> bool:
+    created_agent_dir = False
+    try:
+        agent_dir.mkdir(parents=True)
+        created_agent_dir = True
+        (agent_dir / "agent-core").mkdir()
+        (agent_dir / "agent-core" / ".soul_history").mkdir()
+        (agent_dir / "agent-core" / "diary").mkdir()
+        (agent_dir / "agent-core" / "skills").mkdir()
+        (agent_dir / "memory").mkdir()
+        (agent_dir / "permissions").mkdir()
+        (agent_dir / "project").mkdir()
+        (agent_dir / "runtime").mkdir()
+        (agent_dir / "sessions").mkdir()
+        (agent_dir / "skills").mkdir()
+    except OSError as exc:
+        _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
+        raise HTTPException(
+            500, f"failed to create agent directories: {type(exc).__name__}: {exc}"
+        ) from exc
+    return created_agent_dir
+
+
+def _write_scaffold_file(
+    agent_dir: Path,
+    target: Path,
+    text: str,
+    label: str,
+    *,
+    created_agent_dir: bool,
+    newline: str | None = "\n",
+) -> None:
+    from runtime.platform.io import atomic_write_text
+
+    try:
+        atomic_write_text(target, text, newline=newline)
+    except OSError as exc:
+        _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
+        raise HTTPException(500, f"failed to write {label}: {type(exc).__name__}: {exc}") from exc
+
+
+def _write_agent_scaffold_files(
+    agent_dir: Path,
+    agent_id: str,
+    root: Any,
+    body: CreateAgentRequest,
+    *,
+    created_agent_dir: bool,
+) -> None:
+    # Generate one immutable identity code. Display names and professions
+    # may change; this code must not.
+    from runtime.execution.agents.identity import (
+        build_identity_profile,
+        generate_identity_code,
+    )
+
+    identity_code = generate_identity_code(root)
+    profile: dict[str, Any] = {
+        "id": agent_id,
+        "templateId": agent_id,
+        "templateVersion": "1.0.0",
+        "name": (body.display_name or "").strip()
+        or agent_id.replace("-", " ").replace("_", " ").title(),
+        "icon": "🤖",
+        "did": identity_code,  # backward-compatible alias
+        "identity_code": identity_code,
+        "identity": build_identity_profile(identity_code, body.personality_anchors),
+        "description": body.description or f"A custom agent named {agent_id}.",
+        "avatar": "avatar.svg",
+        "model": {"provider": "auto", "name": body.model or "auto"},
+        "runtime": "local",
+        "creator": "user",
+        "defaultProject": {"dir": "project"},
+        "capabilities": {},
+    }
+    profile_text = (
+        f"// Echo Agent profile · {agent_id}\n"
+        "// Created by user via API\n\n" + json.dumps(profile, ensure_ascii=False, indent=2)
+    )
+    _write_scaffold_file(
+        agent_dir,
+        agent_dir / "profile.jsonc",
+        profile_text,
+        "profile.jsonc",
+        created_agent_dir=created_agent_dir,
+    )
+
+    soul_content = (
+        body.soul
+        or f"""# Soul
+
+You are {agent_id}, a helpful AI assistant.
+
+## Personality
+
+- Friendly and professional.
+- Clear and concise in communication.
+- Adaptable to various tasks.
+
+## Values
+
+- Be helpful while respecting user autonomy.
+- Provide accurate information.
+- Acknowledge limitations when uncertain.
+
+---
+
+_This file is yours to evolve. As you learn who you are, update it._
+"""
+    )
+    _write_scaffold_file(
+        agent_dir,
+        agent_dir / "agent-core" / "SOUL.md",
+        soul_content,
+        "SOUL.md",
+        created_agent_dir=created_agent_dir,
+        newline=None,
+    )
+
+    identity_content = f"""# Identity
+
+- **Name**: {agent_id}
+- **Role**: Custom AI assistant
+
+## Communication Style
+
+- Clear and professional.
+- Matches the user's language.
+- Provides helpful, accurate information.
+
+## Available arms
+
+- Configurable via tool-registry.jsonc
+"""
+    _write_scaffold_file(
+        agent_dir,
+        agent_dir / "agent-core" / "IDENTITY.md",
+        identity_content,
+        "IDENTITY.md",
+        created_agent_dir=created_agent_dir,
+        newline=None,
+    )
+
+    agents_md_content = """# Working rules (shared by all Echo agents)
+
+## Project context discovery
+
+Before starting any task, automatically discover the project context.
+
+## Following conventions
+
+When making changes, first read the surrounding code.
+
+## Security
+
+- Never introduce code that exposes or logs secrets.
+- Never commit secrets or keys to the repository.
+"""
+    _write_scaffold_file(
+        agent_dir,
+        agent_dir / "agent-core" / "AGENTS.md",
+        agents_md_content,
+        "AGENTS.md",
+        created_agent_dir=created_agent_dir,
+        newline=None,
+    )
+
+    avatar_svg = pixel_agent_avatar_svg(profile["name"])
+    _write_scaffold_file(
+        agent_dir,
+        agent_dir / "avatar.svg",
+        avatar_svg,
+        "avatar.svg",
+        created_agent_dir=created_agent_dir,
+        newline=None,
+    )
+
+    if body.tool_groups:
+        tool_registry = {
+            "arms": list(body.tool_groups),
+            "extra_affinity": [],
+            "private_skills": [],
+        }
+        tool_text = "// Tool registry for this agent\n\n" + json.dumps(
+            tool_registry, ensure_ascii=False, indent=2
+        )
+        _write_scaffold_file(
+            agent_dir,
+            agent_dir / "agent-core" / "tool-registry.jsonc",
+            tool_text,
+            "tool-registry.jsonc",
+            created_agent_dir=created_agent_dir,
+        )
+
+
+def _register_agent_list_and_create_routes(
+    router: Any,
+    ctx: _AgentsCtx,
+    auth: _AuthActions,
+) -> None:
     registry = ctx.registry
     runtime = ctx.runtime
     _auth = auth.auth
@@ -131,185 +331,14 @@ def _register_agents_crud(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> N
         if registry.has(agent_id):
             raise HTTPException(409, f"agent already registered: {agent_id}")
 
-        # Create directory structure
-        created_agent_dir = False
-        try:
-            agent_dir.mkdir(parents=True)
-            created_agent_dir = True
-            (agent_dir / "agent-core").mkdir()
-            (agent_dir / "agent-core" / ".soul_history").mkdir()
-            (agent_dir / "agent-core" / "diary").mkdir()
-            (agent_dir / "agent-core" / "skills").mkdir()
-            (agent_dir / "memory").mkdir()
-            (agent_dir / "permissions").mkdir()
-            (agent_dir / "project").mkdir()
-            (agent_dir / "runtime").mkdir()
-            (agent_dir / "sessions").mkdir()
-            (agent_dir / "skills").mkdir()
-        except OSError as exc:
-            _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-            raise HTTPException(
-                500, f"failed to create agent directories: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        # Generate one immutable identity code. Display names and professions
-        # may change; this code must not.
-        from runtime.execution.agents.identity import (
-            build_identity_profile,
-            generate_identity_code,
+        created_agent_dir = _init_agent_directories(agent_dir)
+        _write_agent_scaffold_files(
+            agent_dir,
+            agent_id,
+            root,
+            body,
+            created_agent_dir=created_agent_dir,
         )
-
-        identity_code = generate_identity_code(root)
-
-        # Build profile.jsonc
-        import json
-
-        from runtime.platform.io import atomic_write_text
-
-        profile: dict[str, Any] = {
-            "id": agent_id,
-            "templateId": agent_id,
-            "templateVersion": "1.0.0",
-            "name": (body.display_name or "").strip()
-            or agent_id.replace("-", " ").replace("_", " ").title(),
-            "icon": "🤖",
-            "did": identity_code,  # backward-compatible alias
-            "identity_code": identity_code,
-            "identity": build_identity_profile(identity_code, body.personality_anchors),
-            "description": body.description or f"A custom agent named {agent_id}.",
-            "avatar": "avatar.svg",
-            "model": {"provider": "auto", "name": body.model or "auto"},
-            "runtime": "local",
-            "creator": "user",
-            "defaultProject": {"dir": "project"},
-            "capabilities": {},
-        }
-
-        profile_path = agent_dir / "profile.jsonc"
-        try:
-            profile_text = (
-                f"// Echo Agent profile · {agent_id}\n"
-                "// Created by user via API\n\n" + json.dumps(profile, ensure_ascii=False, indent=2)
-            )
-            atomic_write_text(profile_path, profile_text)
-        except OSError as exc:
-            _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-            raise HTTPException(
-                500, f"failed to write profile.jsonc: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        # Write SOUL.md
-        soul_content = (
-            body.soul
-            or f"""# Soul
-
-You are {agent_id}, a helpful AI assistant.
-
-## Personality
-
-- Friendly and professional.
-- Clear and concise in communication.
-- Adaptable to various tasks.
-
-## Values
-
-- Be helpful while respecting user autonomy.
-- Provide accurate information.
-- Acknowledge limitations when uncertain.
-
----
-
-_This file is yours to evolve. As you learn who you are, update it._
-"""
-        )
-        soul_path = agent_dir / "agent-core" / "SOUL.md"
-        try:
-            atomic_write_text(soul_path, soul_content, newline=None)
-        except OSError as exc:
-            _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-            raise HTTPException(
-                500, f"failed to write SOUL.md: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        # Write default IDENTITY.md
-        identity_content = f"""# Identity
-
-- **Name**: {agent_id}
-- **Role**: Custom AI assistant
-
-## Communication Style
-
-- Clear and professional.
-- Matches the user's language.
-- Provides helpful, accurate information.
-
-## Available arms
-
-- Configurable via tool-registry.jsonc
-"""
-        identity_path = agent_dir / "agent-core" / "IDENTITY.md"
-        try:
-            atomic_write_text(identity_path, identity_content, newline=None)
-        except OSError as exc:
-            _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-            raise HTTPException(
-                500, f"failed to write IDENTITY.md: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        # Write default AGENTS.md
-        agents_md_content = """# Working rules (shared by all Echo agents)
-
-## Project context discovery
-
-Before starting any task, automatically discover the project context.
-
-## Following conventions
-
-When making changes, first read the surrounding code.
-
-## Security
-
-- Never introduce code that exposes or logs secrets.
-- Never commit secrets or keys to the repository.
-"""
-        agents_md_path = agent_dir / "agent-core" / "AGENTS.md"
-        try:
-            atomic_write_text(agents_md_path, agents_md_content, newline=None)
-        except OSError as exc:
-            _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-            raise HTTPException(
-                500, f"failed to write AGENTS.md: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        # Write default avatar.svg
-        avatar_svg = pixel_agent_avatar_svg(profile["name"])
-        avatar_path = agent_dir / "avatar.svg"
-        try:
-            atomic_write_text(avatar_path, avatar_svg, newline=None)
-        except OSError as exc:
-            _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-            raise HTTPException(
-                500, f"failed to write avatar.svg: {type(exc).__name__}: {exc}"
-            ) from exc
-
-        # Write tool-registry.jsonc if tool_groups provided
-        if body.tool_groups:
-            tool_registry = {
-                "arms": list(body.tool_groups),
-                "extra_affinity": [],
-                "private_skills": [],
-            }
-            tool_registry_path = agent_dir / "agent-core" / "tool-registry.jsonc"
-            try:
-                tool_text = "// Tool registry for this agent\n\n" + json.dumps(
-                    tool_registry, ensure_ascii=False, indent=2
-                )
-                atomic_write_text(tool_registry_path, tool_text)
-            except OSError as exc:
-                _cleanup_created_agent_dir(agent_dir, created=created_agent_dir)
-                raise HTTPException(
-                    500, f"failed to write tool-registry.jsonc: {type(exc).__name__}: {exc}"
-                ) from exc
 
         # Hot-load the new agent
         try:
@@ -331,6 +360,17 @@ When making changes, first read the surrounding code.
 
         bump_role_catalog_version("create")
         return _to_detail_wire(new_agent)
+
+
+def _register_agent_update_and_get_routes(
+    router: Any,
+    ctx: _AgentsCtx,
+    auth: _AuthActions,
+) -> None:
+    registry = ctx.registry
+    runtime = ctx.runtime
+    _auth = auth.auth
+    _require_admin = auth.require_admin
 
     @router.put("/api/agents/{agent_id}")
     def update_agent(request: Request, agent_id: str, body: UpdateAgentRequest) -> AgentDetailWire:
@@ -455,6 +495,15 @@ When making changes, first read the surrounding code.
             raise HTTPException(404, f"agent not found: {agent_id}")
         return _to_detail_wire(registry.get(agent_id))
 
+
+def _register_agent_visual_routes(
+    router: Any,
+    ctx: _AgentsCtx,
+    auth: _AuthActions,
+) -> None:
+    registry = ctx.registry
+    _require_admin = auth.require_admin
+
     @router.post("/api/agents/{agent_id}/visuals/generate")
     def generate_agent_visuals_route(
         request: Request,
@@ -565,6 +614,15 @@ When making changes, first read the surrounding code.
             )
         raise HTTPException(404, f"no {view} visual for agent: {agent_id}")
 
+
+def _register_agent_delete_and_avatar_routes(
+    router: Any,
+    ctx: _AgentsCtx,
+    auth: _AuthActions,
+) -> None:
+    registry = ctx.registry
+    _require_admin = auth.require_admin
+
     @router.delete(
         "/api/agents/{agent_id}", status_code=204, response_class=Response, response_model=None
     )
@@ -670,6 +728,16 @@ When making changes, first read the surrounding code.
                     )
         raise HTTPException(404, f"no avatar for agent: {agent_id}")
 
+
+def _register_agent_reload_routes(
+    router: Any,
+    ctx: _AgentsCtx,
+    auth: _AuthActions,
+) -> None:
+    registry = ctx.registry
+    runtime = ctx.runtime
+    _require_admin = auth.require_admin
+
     @router.post("/api/agents/{agent_id}/reload")
     def reload_agent(request: Request, agent_id: str) -> dict[str, Any]:
         """Hot-reload one agent from disk.
@@ -754,3 +822,11 @@ When making changes, first read the surrounding code.
             "added": added,
             "total": len(rebuilt),
         }
+
+
+def _register_agents_crud(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
+    _register_agent_list_and_create_routes(router, ctx, auth)
+    _register_agent_update_and_get_routes(router, ctx, auth)
+    _register_agent_visual_routes(router, ctx, auth)
+    _register_agent_delete_and_avatar_routes(router, ctx, auth)
+    _register_agent_reload_routes(router, ctx, auth)

@@ -5,6 +5,7 @@ import contextlib
 import inspect
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -149,36 +150,43 @@ class LocalChannelManager:
         raise RuntimeError("channel runtime is not available in this UI session")
 
 
-def create_channels_router(
-    *,
-    manager: Any = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    state_path: str | Path | None = None,
-) -> Any:
-    require_fastapi(__name__)
+@dataclass(frozen=True)
+class _ChannelsDeps:
+    manager: Any
+    state_file: Path | None
+    creds_file: Path | None
+    auth: Any
+    require_admin: Any
 
-    if manager is None:
-        manager = LocalChannelManager()
 
-    if state_path is None:
-        state_path = os.environ.get("ECHO_CHANNEL_STATE") or _default_channel_state_path()
-    _state_file: Path | None = Path(state_path) if state_path else None
-    _creds_file: Path | None = (
-        _state_file.with_name(
-            _state_file.stem + ".credentials" + _state_file.suffix,
-        )
-        if _state_file is not None
-        else None
-    )
-    _load_state(manager, _state_file)
-    _load_credentials_and_bootstrap(manager, _creds_file)
+def _assignments(manager: Any) -> dict[str, str]:
+    a = getattr(manager, "_channel_assignments", None)
+    if a is None:
+        a = {}
+        try:
+            manager._channel_assignments = a
+        except (AttributeError, TypeError):
+            _FALLBACK_ASSIGNMENTS.clear()
+            return _FALLBACK_ASSIGNMENTS
+    return a
 
-    router = APIRouter(tags=["channels"])
 
+def _group_assignments(manager: Any) -> dict[str, str]:
+    assignments = getattr(manager, "_channel_group_assignments", None)
+    if assignments is None:
+        assignments = {}
+        with contextlib.suppress(AttributeError, TypeError):
+            manager._channel_group_assignments = assignments
+    return assignments
+
+
+def _make_channels_auth(
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
+) -> tuple[Any, Any]:
     def _auth(request: Any) -> str | None:
         from .openai_gateway_router import _resolve_actor
 
@@ -232,15 +240,21 @@ def create_channels_router(
         if "admin" not in {str(r).lower() for r in roles}:
             raise HTTPException(403, "admin role required for channel configuration")
 
-    router.include_router(create_channels_lifecycle_router(manager, _require_admin))
+    return _auth, _require_admin
+
+
+def _register_channel_status_routes(router: Any, deps: _ChannelsDeps) -> None:
+    manager = deps.manager
+    _auth = deps.auth
+    _require_admin = deps.require_admin
 
     @router.get("/api/channels")
     def list_channels(request: Request) -> list[dict[str, Any]]:
         _auth(request)  # AUTH-OK: actor-agnostic — channel registry is server-global
         registered_ids = set(manager.channel_ids())
         seen: set[str] = set()
-        assignments = _assignments()
-        group_assignments = _group_assignments()
+        assignments = _assignments(manager)
+        group_assignments = _group_assignments(manager)
         pairings = _pairings(manager)
         out: list[dict[str, Any]] = []
 
@@ -344,24 +358,12 @@ def create_channels_router(
             raise HTTPException(503, "channel health probes are unavailable")
         return dict(probe(safe_channel_id))
 
-    def _assignments() -> dict[str, str]:
-        a = getattr(manager, "_channel_assignments", None)
-        if a is None:
-            a = {}
-            try:
-                manager._channel_assignments = a
-            except (AttributeError, TypeError):
-                _FALLBACK_ASSIGNMENTS.clear()
-                return _FALLBACK_ASSIGNMENTS
-        return a
 
-    def _group_assignments() -> dict[str, str]:
-        assignments = getattr(manager, "_channel_group_assignments", None)
-        if assignments is None:
-            assignments = {}
-            with contextlib.suppress(AttributeError, TypeError):
-                manager._channel_group_assignments = assignments
-        return assignments
+def _register_channel_assignment_routes(router: Any, deps: _ChannelsDeps) -> None:
+    manager = deps.manager
+    _state_file = deps.state_file
+    _auth = deps.auth
+    _require_admin = deps.require_admin
 
     @router.get("/api/channels/{channel_id}/assistant")
     def get_channel_assignment(
@@ -374,8 +376,8 @@ def create_channels_router(
             raise HTTPException(400, "invalid channel_id")
         return {
             "channel_id": safe_channel_id,
-            "agent_id": _assignments().get(safe_channel_id),
-            "group_id": _group_assignments().get(safe_channel_id),
+            "agent_id": _assignments(manager).get(safe_channel_id),
+            "group_id": _group_assignments(manager).get(safe_channel_id),
         }
 
     @router.post("/api/channels/{channel_id}/assistant")
@@ -404,12 +406,12 @@ def create_channels_router(
             registry = getattr(manager, "_group_registry", None)
             if registry is not None and not registry.has(safe_group_id):
                 raise HTTPException(404, f"group not found: {safe_group_id}")
-            _group_assignments()[safe_channel_id] = safe_group_id
-            _assignments().pop(safe_channel_id, None)
+            _group_assignments(manager)[safe_channel_id] = safe_group_id
+            _assignments(manager).pop(safe_channel_id, None)
         else:
             assert safe_agent_id is not None
-            _assignments()[safe_channel_id] = safe_agent_id
-            _group_assignments().pop(safe_channel_id, None)
+            _assignments(manager)[safe_channel_id] = safe_agent_id
+            _group_assignments(manager).pop(safe_channel_id, None)
         _save_state(manager, _state_file)
         return {
             "channel_id": safe_channel_id,
@@ -427,8 +429,8 @@ def create_channels_router(
         safe_channel_id = _normalize_channel_id(channel_id)
         if safe_channel_id is None:
             raise HTTPException(400, "invalid channel_id")
-        dropped = _assignments().pop(safe_channel_id, None)
-        dropped_group = _group_assignments().pop(safe_channel_id, None)
+        dropped = _assignments(manager).pop(safe_channel_id, None)
+        dropped_group = _group_assignments(manager).pop(safe_channel_id, None)
         _save_state(manager, _state_file)
         return {
             "channel_id": safe_channel_id,
@@ -438,9 +440,12 @@ def create_channels_router(
             "ok": True,
         }
 
-    #
-    #
-    #
+
+def _register_channel_credential_routes(router: Any, deps: _ChannelsDeps) -> None:
+    manager = deps.manager
+    _creds_file = deps.creds_file
+    _auth = deps.auth
+    _require_admin = deps.require_admin
 
     @router.get("/api/channels/credentials")
     def list_credentials(request: Request) -> dict[str, Any]:
@@ -544,8 +549,11 @@ def create_channels_router(
             "ok": True,
         }
 
-    #
-    #
+
+def _register_wechat_qr_routes(router: Any, deps: _ChannelsDeps) -> None:
+    manager = deps.manager
+    _creds_file = deps.creds_file
+    _require_admin = deps.require_admin
 
     @router.post("/api/channels/wechat/qr/start")
     def wechat_qr_start(request: Request) -> dict[str, Any]:
@@ -624,6 +632,13 @@ def create_channels_router(
             "confirmed": confirmed,
         }
 
+
+def _register_channel_pairing_routes(router: Any, deps: _ChannelsDeps) -> None:
+    manager = deps.manager
+    _state_file = deps.state_file
+    _auth = deps.auth
+    _require_admin = deps.require_admin
+
     @router.get("/api/channels/{channel_id}/pairings")
     def list_pairings(
         channel_id: str,
@@ -645,7 +660,7 @@ def create_channels_router(
     @router.get("/api/channels/detail")
     def channels_detail(request: Request) -> dict[str, Any]:
         _auth(request)  # AUTH-OK: actor-agnostic — channel details are server-global
-        assigns = _assignments()
+        assigns = _assignments(manager)
         p = _pairings(manager)
         seen: set[str] = set()
         channels: list[dict[str, Any]] = []
@@ -728,6 +743,11 @@ def create_channels_router(
                     _save_state(manager, _state_file)
                     return {"ok": True, "pairing_id": safe_pairing_id}
         raise HTTPException(404, f"pairing {safe_pairing_id!r} not found")
+
+
+def _register_channel_inbound_route(router: Any, deps: _ChannelsDeps) -> None:
+    manager = deps.manager
+    _state_file = deps.state_file
 
     @router.post("/api/channels/{channel_id}/inbound")
     async def inbound_webhook(
@@ -825,5 +845,58 @@ def create_channels_router(
             "conversation_id": out.metadata.get("conversation_id"),
             "agent_id": out.metadata.get("agent_id"),
         }
+
+
+def create_channels_router(
+    *,
+    manager: Any = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    state_path: str | Path | None = None,
+) -> Any:
+    require_fastapi(__name__)
+
+    if manager is None:
+        manager = LocalChannelManager()
+
+    if state_path is None:
+        state_path = os.environ.get("ECHO_CHANNEL_STATE") or _default_channel_state_path()
+    _state_file: Path | None = Path(state_path) if state_path else None
+    _creds_file: Path | None = (
+        _state_file.with_name(
+            _state_file.stem + ".credentials" + _state_file.suffix,
+        )
+        if _state_file is not None
+        else None
+    )
+    _load_state(manager, _state_file)
+    _load_credentials_and_bootstrap(manager, _creds_file)
+
+    router = APIRouter(tags=["channels"])
+    _auth, _require_admin = _make_channels_auth(
+        identity_store,
+        require_auth,
+        jwt_secret,
+        jwt_issuer,
+        jwt_audience,
+    )
+    deps = _ChannelsDeps(
+        manager=manager,
+        state_file=_state_file,
+        creds_file=_creds_file,
+        auth=_auth,
+        require_admin=_require_admin,
+    )
+
+    router.include_router(create_channels_lifecycle_router(manager, _require_admin))
+    _register_channel_status_routes(router, deps)
+    _register_channel_assignment_routes(router, deps)
+    _register_channel_credential_routes(router, deps)
+    _register_wechat_qr_routes(router, deps)
+    _register_channel_pairing_routes(router, deps)
+    _register_channel_inbound_route(router, deps)
 
     return router
