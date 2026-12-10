@@ -44,17 +44,10 @@ import {
   isReasoningEffort,
   parseReasoningEffort,
 } from "@/core/threads/reasoning-effort";
-import { workbenchActionErrorMessage } from "@/core/workbench/workbench-permissions";
 import { useAuth } from "@/providers/AuthProvider";
 
-import { AutoCompactBudgetControl } from "./auto-compact-budget-control";
-import { CodexContextBudget } from "./codex-context-budget";
 import { ModelPicker, type PickerModel } from "./model-picker";
-import {
-  deduplicatePickerModels,
-  isFreePickerModel,
-  modelMatchesValue,
-} from "./model-picker-selection";
+import { isFreePickerModel, modelMatchesValue } from "./model-picker-selection";
 import {
   CODEBUDDY_BUDGET_OPTIONS,
   belongsToOtherEngine,
@@ -63,10 +56,7 @@ import {
   openModelsSettings,
   pickQuickCustomKeyTarget,
   resolveVisibleSourceTab,
-  routeCustomAcpModels,
-  routedModel,
   routeNativeModels,
-  sharedByokModelsForEngine,
   type ModelEngine,
   type RoutedPickerModel,
 } from "./unified-model-catalog";
@@ -78,8 +68,14 @@ import {
   UnifiedModelRowMeta,
   UnifiedModelTriggerButton,
   engineTabLabel,
-  type EngineTabSummary,
 } from "./unified-model-engine-parts";
+import {
+  UnifiedModelPickerFooter,
+  buildUnifiedEngineTabSummaries,
+  buildUnifiedModelCatalog,
+  resolveUnifiedEmptyCopy,
+  toastEngineActionError,
+} from "./unified-model-picker-footer";
 
 export function UnifiedModelControl({
   models,
@@ -272,171 +268,41 @@ export function UnifiedModelControl({
     }
   }, [buddyCapability, engine, principal, value]);
 
-  const catalog = useMemo(() => {
-    const items: RoutedPickerModel[] = [
-      ...nativeRouted.map((item) =>
-        engine === "opencode" &&
-        item.executionEngine === "opencode" &&
-        item.wireModel === wireValue &&
-        (!item.reasoning_efforts || item.reasoning_efforts.length === 0) &&
-        openCodeVariants.data?.length
-          ? { ...item, reasoning_efforts: openCodeVariants.data }
-          : item,
-      ),
-      ...(codebuddy.data?.models ?? []).map((id) =>
-        routedModel(
-          "codebuddy",
-          `codebuddy/${id}`,
-          {
-            name: id,
-            display_name: id,
-            ...codebuddy.data?.model_capabilities?.[id],
-            reasoning_efforts: codebuddy.data?.controls?.effort
-              ? (
-                  codebuddy.data.model_capabilities?.[id]?.reasoning_efforts ??
-                  []
-                ).filter(isReasoningEffort)
-              : [],
-          },
-          copy.official,
-        ),
-      ),
-      ...(antigravity.data?.models ?? []).map((id) => {
-        const cap = antigravity.data?.model_capabilities?.[id];
-        return routedModel(
-          "antigravity",
-          `antigravity/${id}`,
-          {
-            name: id,
-            display_name: cap?.display_name || id,
-            context_window: cap?.context_window,
-            context_source: cap?.context_source,
-            default_reasoning_effort: cap?.default_reasoning_effort,
-            reasoning_efforts: (cap?.reasoning_efforts ?? []).filter(
-              isReasoningEffort,
-            ),
-          },
-          copy.antigravityOfficial,
-        );
+  const catalog = useMemo(
+    () =>
+      buildUnifiedModelCatalog({
+        nativeRouted,
+        showCustomTab,
+        engine,
+        wireValue,
+        openCodeVariants: openCodeVariants.data,
+        codebuddyData: codebuddy.data,
+        antigravityData: antigravity.data,
+        dshData: dsh.data,
+        acpData: acp.data,
+        codexAccount: account.data?.account,
+        codexModels: codex.data?.models,
+        autoModelLabel: t.modelPicker.autoModelLabel,
+        copy,
+        ux,
       }),
-      ...(dsh.data?.models ?? []).map((id) => {
-        const cap = dsh.data?.model_capabilities?.[id];
-        return routedModel(
-          "dsh",
-          `dsh/${id}`,
-          {
-            name: id,
-            display_name: cap?.display_name || id,
-            context_window: cap?.context_window,
-            context_source: cap?.context_source,
-            default_reasoning_effort: cap?.default_reasoning_effort,
-            reasoning_efforts: (cap?.reasoning_efforts ?? []).filter(
-              isReasoningEffort,
-            ),
-          },
-          copy.dshOfficial,
-        );
-      }),
-      ...(account.data?.account ? (codex.data?.models ?? []) : []).map(
-        (model) =>
-          routedModel(
-            "codex",
-            model.id,
-            {
-              name: model.id,
-              display_name: model.display_name || model.id,
-              context_window: model.context_window,
-              context_source: model.context_source,
-              default_reasoning_effort: model.default_reasoning_effort,
-              reasoning_efforts:
-                model.reasoning_efforts.filter(isReasoningEffort),
-            },
-            account.data?.account?.type === "apiKey"
-              ? copy.api
-              : copy.subscription,
-          ),
-      ),
-    ];
-    if (showCustomTab) {
-      items.unshift(
-        routedModel(
-          "echo",
-          "auto",
-          {
-            name: "echo-auto",
-            display_name: t.modelPicker.autoModelLabel,
-            supports_reasoning_effort: false,
-          },
-          "Echo",
-        ),
-      );
-    }
-    if (codebuddy.data?.models.length) {
-      items.push(
-        routedModel(
-          "codebuddy",
-          "auto",
-          {
-            name: "codebuddy-auto",
-            display_name: copy.default,
-            supports_reasoning_effort: false,
-          },
-          copy.official,
-        ),
-      );
-    }
-    if (antigravity.data?.models.length) {
-      items.push(
-        routedModel(
-          "antigravity",
-          "auto",
-          {
-            name: "antigravity-auto",
-            display_name: copy.default,
-            supports_reasoning_effort: false,
-          },
-          copy.antigravityOfficial,
-        ),
-      );
-    }
-    if (dsh.data?.models.length) {
-      items.push(
-        routedModel(
-          "dsh",
-          "auto",
-          { name: "dsh-auto", display_name: copy.default, supports_reasoning_effort: false },
-          copy.dshOfficial,
-        ),
-      );
-    }
-    items.push(
-      ...routeCustomAcpModels(acp.data, copy.acpOfficial, copy.default),
-      ...sharedByokModelsForEngine("opencode", nativeRouted, ux.byokSharedSource),
-      ...sharedByokModelsForEngine("codex", nativeRouted, ux.byokSharedSource),
-    );
-    return items;
-  }, [
-    nativeRouted,
-    showCustomTab,
-    engine,
-    wireValue,
-    openCodeVariants.data,
-    codebuddy.data,
-    antigravity.data,
-    dsh.data,
-    acp.data,
-    account.data?.account,
-    codex.data?.models,
-    copy.official,
-    copy.antigravityOfficial,
-    copy.dshOfficial,
-    copy.acpOfficial,
-    copy.api,
-    copy.subscription,
-    copy.default,
-    t.modelPicker.autoModelLabel,
-    ux.byokSharedSource,
-  ]);
+    [
+      nativeRouted,
+      showCustomTab,
+      engine,
+      wireValue,
+      openCodeVariants.data,
+      codebuddy.data,
+      antigravity.data,
+      dsh.data,
+      acp.data,
+      account.data?.account,
+      codex.data?.models,
+      copy,
+      t.modelPicker.autoModelLabel,
+      ux,
+    ],
+  );
 
   const expectedCodexSource = codexUsingSharedKey
     ? "follow_system"
@@ -553,77 +419,16 @@ export function UnifiedModelControl({
   const sourceModels = visibleCatalog.filter(
     (model) => model.executionEngine === sourceFilter,
   );
-  const tabSummaries: Record<ModelEngine, EngineTabSummary> = {
-    codebuddy: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter(
-          (m) => m.executionEngine === "codebuddy" && m.wireModel !== "auto",
-        ),
-      ).length,
-      loading: codebuddy.isPending || codebuddy.isFetching,
-      error: codebuddy.isError,
-      storeEngine: storeEngines.find((item) => item.id === "codebuddy"),
-    },
-    antigravity: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter(
-          (m) => m.executionEngine === "antigravity" && m.wireModel !== "auto",
-        ),
-      ).length,
-      loading: antigravity.isPending || antigravity.isFetching,
-      error: antigravity.isError,
-      storeEngine: storeEngines.find((item) => item.id === "antigravity"),
-    },
-    dsh: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter(
-          (m) => m.executionEngine === "dsh" && m.wireModel !== "auto",
-        ),
-      ).length,
-      loading: dsh.isPending || dsh.isFetching,
-      error: dsh.isError,
-      storeEngine: storeEngines.find((item) => item.id === "dsh"),
-    },
-    acp: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter((m) => m.executionEngine === "acp" && m.wireModel !== "auto"),
-      ).length,
-      loading: acp.isPending || acp.isFetching,
-      error: acp.isError,
-    },
-    codex: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter(
-          (m) => m.executionEngine === "codex" && m.wireModel !== "auto",
-        ),
-      ).length,
-      loading:
-        account.isPending ||
-        account.isFetching ||
-        Boolean(account.data?.account && (codex.isPending || codex.isFetching)),
-      error: account.isError || codex.isError,
-      storeEngine: storeEngines.find((item) => item.id === "codex"),
-    },
-    opencode: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter(
-          (m) => m.executionEngine === "opencode" && m.wireModel !== "auto",
-        ),
-      ).length,
-      loading: false,
-      error: false,
-      storeEngine: storeEngines.find((item) => item.id === "opencode"),
-    },
-    echo: {
-      count: deduplicatePickerModels(
-        visibleCatalog.filter(
-          (m) => m.executionEngine === "echo" && m.wireModel !== "auto",
-        ),
-      ).length,
-      loading: false,
-      error: false,
-    },
-  };
+  const tabSummaries = buildUnifiedEngineTabSummaries({
+    visibleCatalog,
+    storeEngines,
+    codebuddy,
+    antigravity,
+    dsh,
+    acp,
+    codex,
+    account,
+  });
   const activeSummary = tabSummaries[sourceFilter];
   const sourceLoading = activeSummary.loading;
   const sourceError = activeSummary.error;
@@ -685,23 +490,12 @@ export function UnifiedModelControl({
     }
   };
 
-  const emptyCopy = sourceLoading
-    ? copy.loading
-    : sourceError
-      ? copy.unavailable
-      : sourceFilter === "codebuddy"
-        ? copy.codebuddyEmpty
-        : sourceFilter === "antigravity"
-          ? copy.antigravityEmpty
-          : sourceFilter === "dsh"
-            ? copy.dshEmpty
-            : sourceFilter === "acp"
-              ? copy.acpEmpty
-              : sourceFilter === "codex"
-              ? copy.codexEmpty
-              : sourceFilter === "opencode"
-                ? copy.opencodeEmpty
-                : copy.noModels;
+  const emptyCopy = resolveUnifiedEmptyCopy({
+    sourceLoading,
+    sourceError,
+    sourceFilter,
+    copy,
+  });
 
   const codebuddyBudgetOptions = CODEBUDDY_BUDGET_OPTIONS.filter(
     (tokens) =>
@@ -807,7 +601,7 @@ export function UnifiedModelControl({
             engineAction.mutate(
               { id, action: "install" },
               {
-                onError: (err) => toast.error(workbenchActionErrorMessage(err)),
+                onError: toastEngineActionError,
               },
             );
           }}
@@ -857,115 +651,35 @@ export function UnifiedModelControl({
       }
       footer={
         hasFooter ? (
-          <div className="mt-1 border-t border-border-subtle pt-1">
-            {showCodexBudget ? (
-              <CodexContextBudget model={wireValue} disabled={pending} />
-            ) : null}
-            {showCodebuddyControls ? (
-              <div className="space-y-1.5">
-                {codebuddy.data?.controls?.autocompact ? (
-                  <AutoCompactBudgetControl
-                    value={buddyPreferences.autocompact}
-                    options={codebuddyBudgetOptions}
-                    disabled={pending}
-                    hint={ux.codebuddyControlsHint}
-                    trailingAction={
-                      buddyPreferences.effort ? (
-                        <button
-                          type="button"
-                          disabled={pending}
-                          className="text-muted-foreground underline hover:text-foreground"
-                          onClick={() =>
-                            saveBuddyPreferences({ effort: undefined })
-                          }
-                        >
-                          {ux.reasoningResetToEngine}
-                        </button>
-                      ) : undefined
-                    }
-                    onChange={(nextBudget) =>
-                      saveBuddyPreferences({ autocompact: nextBudget })
-                    }
-                  />
-                ) : buddyPreferences.effort ? (
-                  <div className="space-y-1.5 px-2 py-2 text-xs">
-                    <button
-                      type="button"
-                      disabled={pending}
-                      className="text-muted-foreground underline hover:text-foreground"
-                      onClick={() =>
-                        saveBuddyPreferences({ effort: undefined })
-                      }
-                    >
-                      {ux.reasoningResetToEngine}
-                    </button>
-                    <p className="leading-relaxed text-muted-foreground">
-                      {ux.codebuddyControlsHint}
-                    </p>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            {showPreviewHint ? (
-              <p className="px-2 py-1 text-xs text-muted-foreground">
-                {ux.previewOtherEngineHint(engineTabLabel(sourceFilter))}
-              </p>
-            ) : null}
-            {updateTarget?.latest_version ? (
-              <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
-                <span className="text-primary">
-                  {ux.engineUpdateAvailable(updateTarget.latest_version)}
-                </span>
-                <button
-                  type="button"
-                  disabled={
-                    updateTarget.state === "installing" ||
-                    engineAction.isPending
-                  }
-                  onClick={() =>
-                    engineAction.mutate(
-                      { id: updateTarget.id, action: "update" },
-                      {
-                        onError: (err) =>
-                          toast.error(workbenchActionErrorMessage(err)),
-                      },
-                    )
-                  }
-                  className="inline-flex h-6 shrink-0 items-center rounded border border-primary/40 bg-primary/10 px-2 text-xs font-medium text-primary transition hover:bg-primary/20 disabled:opacity-50"
-                >
-                  {updateTarget.state === "installing" ||
-                  engineAction.isPending
-                    ? ux.updatingCta
-                    : ux.updateNowCta}
-                </button>
-              </div>
-            ) : null}
-            {showSaveError ? (
-              <p role="alert" className="px-2 py-1 text-xs text-destructive">
-                {copy.failed}
-              </p>
-            ) : null}
-            {showSourceWarn ? (
-              <p
-                role="status"
-                className="px-2 py-1 text-xs text-muted-foreground"
-              >
-                {copy.unavailable}
-              </p>
-            ) : null}
-            {showBottomManage ? (
-              <button
-                type="button"
-                className="w-full rounded-md px-2 py-1.5 text-ui text-muted-foreground hover:bg-accent hover:text-foreground"
-                onClick={() => {
-                  setOpen(false);
-                  openModelsSettings();
-                }}
-              >
-                {copy.manage}
-              </button>
-            ) : null}
-          </div>
+          <UnifiedModelPickerFooter
+            showCodexBudget={showCodexBudget}
+            wireValue={wireValue}
+            pending={pending}
+            showCodebuddyControls={showCodebuddyControls}
+            hasCodebuddyAutocompact={Boolean(codebuddy.data?.controls?.autocompact)}
+            buddyPreferences={buddyPreferences}
+            codebuddyBudgetOptions={codebuddyBudgetOptions}
+            ux={ux}
+            copy={copy}
+            saveBuddyPreferences={saveBuddyPreferences}
+            showPreviewHint={showPreviewHint}
+            sourceFilter={sourceFilter}
+            updateTarget={updateTarget}
+            engineActionPending={engineAction.isPending}
+            onTriggerEngineUpdate={(id) =>
+              engineAction.mutate(
+                { id, action: "update" },
+                { onError: toastEngineActionError },
+              )
+            }
+            showSaveError={showSaveError}
+            showSourceWarn={showSourceWarn}
+            showBottomManage={showBottomManage}
+            onOpenManage={() => {
+              setOpen(false);
+              openModelsSettings();
+            }}
+          />
         ) : undefined
       }
     />
