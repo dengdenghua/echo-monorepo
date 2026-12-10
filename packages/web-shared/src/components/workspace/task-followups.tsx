@@ -1,16 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { objectLike } from "@/core/utils/guards";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Turn } from "@/core/realtime/items";
 import {
   FOLLOWUP_EVENT,
+  FOLLOWUP_ROUTE_COMMIT_EVENT,
+  hasFollowupRouteHandoff,
+  finishFollowupRouteHandoff,
   PAUSE_FOLLOWUPS_EVENT,
   STEER_RECEIPT_EVENT,
 } from "@/core/threads/task-interaction";
+import {
+  findProducer,
+  referencedOutputs,
+  verifyUpstreamOutput,
+  type FollowupEntry as Entry,
+  type FollowupProducer as Producer,
+} from "./followup-dependencies";
 
-type Entry = { id: string; text: string };
+const noTurns: readonly Turn[] = [];
+
 export function TaskFollowups(props: {
   threadId: string;
   running: boolean;
   ready: boolean;
   failed: boolean;
+  upstreamText?: string;
+  turns?: readonly Turn[];
   onSend: (message: { text: string }) => void | boolean;
 }) {
   return <Followups key={props.threadId} {...props} />;
@@ -21,6 +36,8 @@ function Followups({
   running,
   ready,
   failed,
+  upstreamText = "",
+  turns = noTurns,
   onSend,
 }: Parameters<typeof TaskFollowups>[0]) {
   const storageKey = `echo:followups:${threadId}`;
@@ -42,14 +59,31 @@ function Followups({
     }
   });
   // Restoring a page never authorizes an unattended send.
-  const [paused, setPaused] = useState(entries.length > 0);
+  const [handoff] = useState(() => hasFollowupRouteHandoff(threadId));
+  const [paused, setPaused] = useState(entries.length > 0 && !handoff);
+  useEffect(() => {
+    if (handoff) finishFollowupRouteHandoff(threadId);
+  }, [handoff, threadId]);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState("");
   const [editing, setEditing] = useState<string>();
   const [editText, setEditText] = useState("");
+  const [editPaths, setEditPaths] = useState("");
+  const [editProducer, setEditProducer] = useState("");
+  const head = entries[0];
+  const producer = useMemo(
+    () => (head?.prerequisites?.length ? findProducer(head, turns) : undefined),
+    [head, turns],
+  );
   const entriesRef = useRef(entries);
+  const upstreamRef = useRef(upstreamText);
+  upstreamRef.current = upstreamText;
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
+  const sendRef = useRef(onSend);
+  sendRef.current = onSend;
   const previousRunning = useRef(running);
-  const eligible = useRef(false);
+  const eligible = useRef(handoff);
   const resumedAfterFailure = useRef(false);
   const save = (next: Entry[]) => {
     try {
@@ -65,6 +99,21 @@ function Followups({
   };
   const saveRef = useRef(save);
   saveRef.current = save;
+  useEffect(() => {
+    // Bind a queued predecessor once it has a server ID. On a later reload
+    // the previous page of history may no longer contain its ordering anchor.
+    if (
+      producer &&
+      head?.producer &&
+      "text" in head.producer &&
+      entriesRef.current[0] === head
+    ) {
+      saveRef.current([
+        { ...head, producer: { turnId: producer.id } },
+        ...entriesRef.current.slice(1),
+      ]);
+    }
+  }, [head, producer]);
   useEffect(() => {
     if (failed) {
       setPaused(true);
@@ -91,30 +140,60 @@ function Followups({
         setError("最多保留 20 条待执行消息。");
         return;
       }
+      const predecessor = entriesRef.current.at(-1);
+      const prior = predecessor?.text ?? upstreamRef.current;
+      const latest = turnsRef.current.at(-1);
+      const producer: Producer = predecessor
+        ? { queuedId: predecessor.id }
+        : latest?.status === "inProgress"
+          ? { turnId: latest.id }
+          : { text: prior, after: latest?.id };
       request.accepted = saveRef.current([
         ...entriesRef.current,
-        { id: crypto.randomUUID(), text: request.text },
+        {
+          id: crypto.randomUUID(),
+          text: request.text,
+          prerequisites: referencedOutputs(prior, request.text),
+          producer,
+        },
       ]);
+      if (request.accepted && !predecessor && running && !failed)
+        setPaused(false);
     };
     const pause = (event: Event) => {
-      if ((event as CustomEvent).detail?.threadId === threadId) {
+      if (event instanceof CustomEvent && event.detail?.threadId === threadId) {
         setPaused(true);
         eligible.current = false;
       }
     };
+    const prepareRoute = (event: Event) => {
+      const detail =
+        event instanceof CustomEvent ? objectLike(event.detail) : undefined;
+      if (
+        detail?.threadId === threadId &&
+        entriesRef.current.length &&
+        !paused &&
+        !failed &&
+        !editing
+      ) {
+        detail.active = true;
+      }
+    };
     const acknowledge = (event: Event) => {
-      if ((event as CustomEvent).detail?.threadId === threadId)
+      if (event instanceof CustomEvent && event.detail?.threadId === threadId)
         setReceipt("补充要求已被服务端接收，将在安全节点处理。");
     };
+    window.addEventListener(FOLLOWUP_ROUTE_COMMIT_EVENT, prepareRoute);
     window.addEventListener(FOLLOWUP_EVENT, enqueue);
     window.addEventListener(PAUSE_FOLLOWUPS_EVENT, pause);
     window.addEventListener(STEER_RECEIPT_EVENT, acknowledge);
     return () => {
+      window.removeEventListener(FOLLOWUP_ROUTE_COMMIT_EVENT, prepareRoute);
       window.removeEventListener(FOLLOWUP_EVENT, enqueue);
       window.removeEventListener(PAUSE_FOLLOWUPS_EVENT, pause);
       window.removeEventListener(STEER_RECEIPT_EVENT, acknowledge);
     };
-  }, [threadId]);
+  }, [threadId, paused, failed, editing, running]);
   useEffect(() => {
     if (!receipt) return;
     const timer = setTimeout(() => setReceipt(""), 8000);
@@ -134,20 +213,58 @@ function Followups({
     )
       return;
     const entry = entries[0]!;
-    // The existing outbound ledger owns delivery errors and retry after this handoff.
-    eligible.current = false;
-    if (!saveRef.current(entries.slice(1))) {
+    const controller = new AbortController();
+    const dispatch = async () => {
+      try {
+        for (const path of entry.prerequisites ?? []) {
+          await verifyUpstreamOutput(
+            path,
+            threadId,
+            producer,
+            controller.signal,
+          );
+        }
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        setPaused(true);
+        setError(
+          cause instanceof Error ? cause.message : "无法核验上游文件，请重试。",
+        );
+        return;
+      }
+      if (
+        controller.signal.aborted ||
+        !eligible.current ||
+        entriesRef.current !== entries
+      )
+        return;
+      eligible.current = false;
+      const remaining = entries.slice(1).map((next) => {
+        if (
+          next.producer &&
+          "queuedId" in next.producer &&
+          next.producer.queuedId === entry.id
+        ) {
+          return {
+            ...next,
+            producer: { text: entry.text, after: turnsRef.current.at(-1)?.id },
+          };
+        }
+        return next;
+      });
+      if (saveRef.current(remaining)) {
+        try {
+          if (sendRef.current({ text: entry.text }) !== false) return;
+        } catch {
+          /* Preserve a draft if the mutation boundary rejects it. */
+        }
+        saveRef.current(entries);
+      }
       setPaused(true);
-      return;
-    }
-    try {
-      if (onSend({ text: entry.text }) !== false) return;
-    } catch {
-      /* Preserve a draft if the mutation boundary rejects it. */
-    }
-    saveRef.current(entries);
-    setPaused(true);
-  }, [running, ready, failed, paused, entries, editing, onSend]);
+    };
+    void dispatch();
+    return () => controller.abort();
+  }, [running, ready, failed, paused, entries, editing, threadId, producer]);
   if (!entries.length && !error && !receipt) return null;
   return (
     <section
@@ -199,15 +316,78 @@ function Followups({
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
                     />
+                    <label className="block">
+                      依赖文件（每行一个 output/final/ 路径，可留空）
+                      <textarea
+                        className="block w-full rounded border bg-transparent p-2"
+                        value={editPaths}
+                        onChange={(event) => setEditPaths(event.target.value)}
+                      />
+                    </label>
+                    {editPaths.trim() && (
+                      <label className="block">
+                        核验文件所属的上游任务
+                        <select
+                          className="block w-full rounded border bg-background p-2"
+                          value={editProducer}
+                          onChange={(event) =>
+                            setEditProducer(event.target.value)
+                          }
+                        >
+                          <option value="">保留原上游任务</option>
+                          {turns
+                            .filter((turn) => turn.status === "completed")
+                            .map((turn) => (
+                              <option key={turn.id} value={turn.id}>
+                                {new Date(turn.startedAt).toLocaleString()} ·{" "}
+                                {turn.items
+                                  .find((item) => item.type === "userMessage")
+                                  ?.text.slice(0, 80) || turn.id}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
                     <button
                       className="mr-3 underline"
                       disabled={!editText.trim()}
                       onClick={() => {
+                        const prerequisites = [
+                          ...new Set(
+                            editPaths
+                              .split("\n")
+                              .map((line) => line.trim())
+                              .filter(Boolean),
+                          ),
+                        ];
+                        if (
+                          prerequisites.some(
+                            (path) =>
+                              !path.startsWith("output/final/") ||
+                              path.includes("\\") ||
+                              path
+                                .split("/")
+                                .some(
+                                  (part) =>
+                                    !part || part === "." || part === "..",
+                                ),
+                          )
+                        ) {
+                          setError("请填写 output/final/ 下的文件路径。");
+                          return;
+                        }
                         if (
                           save(
                             entries.map((e) =>
                               e.id === entry.id
-                                ? { ...e, text: editText.trim() }
+                                ? {
+                                    ...e,
+                                    text: editText.trim(),
+                                    prerequisites,
+                                    producer: editProducer
+                                      ? { turnId: editProducer }
+                                      : e.producer,
+                                  }
                                 : e,
                             ),
                           )
@@ -228,12 +408,19 @@ function Followups({
                   <>
                     <p className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words">
                       {entry.text}
+                      {Boolean(entry.prerequisites?.length) && (
+                        <small className="block text-muted-foreground">
+                          依赖文件 · {entry.prerequisites!.join("、")}
+                        </small>
+                      )}
                     </p>
                     <button
                       className="underline"
                       onClick={() => {
                         setEditing(entry.id);
                         setEditText(entry.text);
+                        setEditPaths((entry.prerequisites ?? []).join("\n"));
+                        setEditProducer("");
                       }}
                     >
                       修改

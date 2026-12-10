@@ -89,7 +89,9 @@ export function loadArtifactContentFromToolCall({
         (toolCall) => toolCall.id === toolCallId,
       );
       if (toolCall) {
-        return toolCall.args.content as string | undefined;
+        return typeof toolCall.args.content === "string"
+          ? toolCall.args.content
+          : undefined;
       }
     }
   }
@@ -114,10 +116,22 @@ export function loadToolCallInfo({
       if (toolCall) {
         return {
           name: toolCall.name,
-          path: toolCall.args.path as string | undefined,
-          content: toolCall.args.content as string | undefined,
-          oldStr: toolCall.args.old_str as string | undefined,
-          newStr: toolCall.args.new_str as string | undefined,
+          path:
+            typeof toolCall.args.path === "string"
+              ? toolCall.args.path
+              : undefined,
+          content:
+            typeof toolCall.args.content === "string"
+              ? toolCall.args.content
+              : undefined,
+          oldStr:
+            typeof toolCall.args.old_str === "string"
+              ? toolCall.args.old_str
+              : undefined,
+          newStr:
+            typeof toolCall.args.new_str === "string"
+              ? toolCall.args.new_str
+              : undefined,
         };
       }
     }

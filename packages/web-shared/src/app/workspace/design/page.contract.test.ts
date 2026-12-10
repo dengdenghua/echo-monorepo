@@ -1,50 +1,45 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+const WEB_SHARED_SRC = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../..",
+);
+const readShared = (rel: string) =>
+  readFileSync(resolve(WEB_SHARED_SRC, rel), "utf8");
+
 const pageSource = [
-  "src/app/workspace/design/page.tsx",
-  "src/app/workspace/design/design-page-header.tsx",
-  "src/app/workspace/design/design-canvas-types.ts",
-  "src/app/workspace/design/design-canvas-history.ts",
-  "src/app/workspace/design/design-canvas-sync.ts",
-  "src/app/workspace/design/design-canvas-assets-actions.ts",
-  "src/app/workspace/design/design-canvas-actions.ts",
-  "src/app/workspace/design/design-canvas-menus.tsx",
-  "src/app/workspace/design/design-canvas-stage.tsx",
-  "src/app/workspace/design/design-canvas-dialogs.tsx",
-  "src/app/workspace/design/design-canvas-overlays.tsx",
-  "src/app/workspace/design/design-canvas-node.tsx",
-  "src/app/workspace/design/design-canvas-panels.tsx",
-  "src/app/workspace/design/design-home-view.tsx",
-  "src/app/workspace/design/design-assets-view.tsx",
-  "src/app/workspace/design/design-canvas-assets-panel.tsx",
-  "src/app/workspace/design/design-comfyui-hooks.ts",
-  "src/app/workspace/design/design-comfyui-workflows.tsx",
-  "src/app/workspace/design/design-comfyui-view.tsx",
+  "app/workspace/design/page.tsx",
+  "app/workspace/design/design-page-header.tsx",
+  "app/workspace/design/design-canvas-types.ts",
+  "app/workspace/design/design-canvas-history.ts",
+  "app/workspace/design/design-canvas-sync.ts",
+  "app/workspace/design/design-canvas-assets-actions.ts",
+  "app/workspace/design/design-canvas-actions.ts",
+  "app/workspace/design/design-canvas-menus.tsx",
+  "app/workspace/design/design-canvas-stage.tsx",
+  "app/workspace/design/design-canvas-dialogs.tsx",
+  "app/workspace/design/design-canvas-overlays.tsx",
+  "app/workspace/design/design-canvas-node.tsx",
+  "app/workspace/design/design-canvas-panels.tsx",
+  "app/workspace/design/design-home-view.tsx",
+  "app/workspace/design/design-assets-view.tsx",
+  "app/workspace/design/design-canvas-assets-panel.tsx",
+  "app/workspace/design/design-comfyui-hooks.ts",
+  "app/workspace/design/design-comfyui-workflows.tsx",
+  "app/workspace/design/design-comfyui-view.tsx",
 ]
-  .map((file) => readFileSync(join(process.cwd(), file), "utf8"))
+  .map(readShared)
   .join("\n");
-const routerSource = readFileSync(
-  join(process.cwd(), "src/router.tsx"),
-  "utf8",
-);
-const catalogSource = readFileSync(
-  join(process.cwd(), "src/core/modules/catalog.ts"),
-  "utf8",
-);
-const designCatalogSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/design-catalog.ts"),
-  "utf8",
-);
-const directorSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/director-stage.tsx"),
-  "utf8",
-);
-const comfyEditorSource = readFileSync(
-  join(process.cwd(), "src/app/workspace/design/comfy-workflow-editor.tsx"),
-  "utf8",
+const routerSource = readShared("app/workspace/workspace-routes.tsx");
+const catalogSource = readShared("core/modules/catalog.ts");
+const designCatalogSource = readShared("app/workspace/design/design-catalog.ts");
+const directorSource = readShared("app/workspace/design/director-stage.tsx");
+const comfyEditorSource = readShared(
+  "app/workspace/design/comfy-workflow-editor.tsx",
 );
 describe("Echo Design platform contract", () => {
   it("keeps freeform and workflow in one canvas surface", () => {

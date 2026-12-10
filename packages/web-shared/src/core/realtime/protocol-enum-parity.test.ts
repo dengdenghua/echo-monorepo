@@ -1,44 +1,50 @@
-// Audit A-04: the realtime protocol enums are GENERATED from
-// runtime/protocol/items.py by scripts/gen_realtime_protocol_enums.py —
-// the source of truth is the Python definitions. This test replaces the
-// old regex-parity test: it re-runs the generator and fails when the
-// committed protocol-enums.generated.ts is stale, so drift is caught by
-// CI exactly like the OpenAPI snapshot gate.
+// Audit A-04: the realtime protocol enums in protocol-enums.generated.ts
+// mirror the Python StrEnum definitions in packages/echo-runtime/runtime/protocol/items.py.
+// Parse the Python StrEnum declarations directly so drift fails CI.
 
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import {
+  ITEM_MARKERS,
+  ITEM_STATUSES,
+  ITEM_TYPES,
+  TURN_STATUSES,
+} from "./protocol-enums.generated";
+
 const REPO_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../../",
+  "../../../../../",
 );
-const REPO_PYTHON = resolve(
+const ITEMS_PY_PATH = resolve(
   REPO_ROOT,
-  process.platform === "win32"
-    ? ".venv/Scripts/python.exe"
-    : ".venv/bin/python",
+  "packages/echo-runtime/runtime/protocol/items.py",
 );
 
-describe("realtime protocol enums are generated", () => {
-  it("regenerating produces no diff (source of truth is items.py)", () => {
-    expect(() =>
-      execFileSync(
-        process.env.PYTHON ??
-          (existsSync(REPO_PYTHON)
-            ? REPO_PYTHON
-            : process.platform === "win32"
-              ? "python"
-              : "python3"),
-        [
-          resolve(REPO_ROOT, "scripts/gen_realtime_protocol_enums.py"),
-          "--check",
-        ],
-        { cwd: REPO_ROOT, encoding: "utf-8" },
-      ),
-    ).not.toThrow();
+function parseStrEnumValues(source: string, className: string): string[] {
+  const match = source.match(
+    new RegExp(`class ${className}\\(StrEnum\\):\\r?\\n([\\s\\S]*?)(?=\\r?\\n\\r?\\nclass |\\r?\\n# ──|$)`),
+  );
+  if (!match?.[1]) {
+    throw new Error(`StrEnum ${className} not found in ${ITEMS_PY_PATH}`);
+  }
+  const values: string[] = [];
+  for (const line of match[1].split(/\r?\n/)) {
+    const entry = line.match(/^\s+[A-Z0-9_]+\s*=\s*"([^"]+)"/);
+    if (entry?.[1]) values.push(entry[1]);
+  }
+  return values;
+}
+
+describe("realtime protocol enums are in parity with items.py", () => {
+  it("matches every StrEnum value defined in runtime/protocol/items.py", () => {
+    const itemsPy = readFileSync(ITEMS_PY_PATH, "utf8");
+    expect([...ITEM_STATUSES]).toEqual(parseStrEnumValues(itemsPy, "ItemStatus"));
+    expect([...TURN_STATUSES]).toEqual(parseStrEnumValues(itemsPy, "TurnStatus"));
+    expect([...ITEM_TYPES]).toEqual(parseStrEnumValues(itemsPy, "ItemType"));
+    expect([...ITEM_MARKERS]).toEqual(parseStrEnumValues(itemsPy, "ItemMarker"));
   });
 });

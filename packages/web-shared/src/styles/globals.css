@@ -7,6 +7,7 @@
 @import "./liquid-glass.css";
 @import "./desktop-workspace.css";
 @source "../";
+@source "../../node_modules/streamdown/dist/*.js";
 @source "../../../../apps/echo-os-desktop/src";
 @source "../../../../apps/echo-ai-web/src";
 
@@ -1557,9 +1558,18 @@
      contain wheel momentum inside the conversation. Without this, streaming
      height changes can shift the entire text column by a few pixels. */
   .message-list-scroll-viewport {
+    /* Inset the text for the status card while keeping the native scrollbar
+       on the workspace edge. */
+    padding-right: var(--chat-content-right-inset, 0px);
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
     transition: none;
+  }
+
+  [data-composer-placement="docked"]:not([data-workspace-start]) {
+    /* Only the top padding fades. Stickers, approvals and mention chips
+       need an opaque surface at every composer height. */
+    background: linear-gradient(to bottom, transparent, var(--background) 2rem);
   }
 
   /* Streaming and expandable panels must not animate their scroll geometry.
@@ -1645,8 +1655,8 @@
   }
 
   .chat-markdown [data-streamdown="table"] {
-    width: max-content;
-    min-width: 100%;
+    width: 100%;
+    table-layout: fixed;
     max-width: none;
     border-width: 0 !important;
     background: transparent !important;
@@ -1662,7 +1672,7 @@
   }
 
   .chat-markdown [data-streamdown="table-header-cell"] {
-    min-width: 8.5rem;
+    overflow-wrap: anywhere;
     padding: 0.45rem 0.75rem;
     border-bottom: 1px solid
       color-mix(in oklab, var(--foreground) 20%, transparent);
@@ -1671,8 +1681,6 @@
   }
 
   .chat-markdown [data-streamdown="table-cell"] {
-    min-width: 10rem;
-    max-width: min(32rem, 72vw);
     padding: 0.58rem 0.75rem;
     vertical-align: top;
     white-space: normal;
@@ -1698,13 +1706,10 @@
 
   @media (max-width: 640px) {
     .chat-markdown [data-streamdown="table-header-cell"] {
-      min-width: 7.5rem;
       padding-inline: 0.625rem;
     }
 
     .chat-markdown [data-streamdown="table-cell"] {
-      min-width: 9rem;
-      max-width: 82vw;
       padding-inline: 0.625rem;
     }
   }

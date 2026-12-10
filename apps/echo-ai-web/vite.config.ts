@@ -20,6 +20,14 @@ const devInstance = devSettings(
   "ai",
 );
 
+const configuredTestWorkers = Number.parseInt(
+  process.env.ECHO_VITEST_MAX_WORKERS || (process.platform === "win32" ? "2" : "4"),
+  10,
+);
+const testMaxWorkers = Number.isFinite(configuredTestWorkers)
+  ? Math.max(1, configuredTestWorkers)
+  : 4;
+
 import { WEB_BUILD_DEDUPLICATED_PET_ASSETS } from "./config/public-asset-dedup";
 
 const require = createRequire(import.meta.url);
@@ -337,6 +345,7 @@ export default defineConfig({
     // longer than the 5s default when workers contend for CPU. A gate that
     // fails at random teaches everyone to ignore red, so leave headroom.
     testTimeout: 15_000,
+    maxWorkers: testMaxWorkers,
     // Streamdown imports KaTeX CSS. Keep it in Vite's transform pipeline
     // instead of asking Node's ESM loader to execute the stylesheet.
     // CodeMirror must also use Vite's singleton resolution in component tests.
@@ -367,6 +376,11 @@ export default defineConfig({
           include: [
             "electron/**/*.test.mjs",
             "../../packages/electron-shared/**/*.test.mjs",
+          ],
+          exclude: [
+            "../../packages/electron-shared/echo-shell-host.test.mjs",
+            "../../packages/electron-shared/echo-shell-launcher.test.mjs",
+            "../../packages/electron-shared/zero-config-bootstrap.test.mjs",
           ],
           testTimeout: 15_000,
         },

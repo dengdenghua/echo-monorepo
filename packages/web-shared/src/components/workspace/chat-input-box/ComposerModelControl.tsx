@@ -45,6 +45,7 @@ export function ComposerModelControl({
         engineReady={executionEngineReady}
         value={modelName}
         disabled={disabled}
+        includeCustomTab
         onEngineChange={onExecutionEngineChange}
         onChange={onModelChange}
         onModelSwitchNotice={onModelSwitchNotice}

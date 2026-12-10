@@ -309,15 +309,24 @@ async function send(
   return { path, response };
 }
 
+/** Decode successful responses for clients with a declared response type and their own transport. */
+export async function readResponseJson<T>(
+  response: Response,
+  options: { allowNoContent?: boolean; nullOnInvalid?: boolean } = {},
+): Promise<T> {
+  if (options.allowNoContent && response.status === 204) return undefined as T;
+  const json = response.json();
+  return (await (options.nullOnInvalid ? json.catch(() => null) : json)) as T;
+}
+
 async function sendJson<T>(
   method: Uppercase<HttpMethod>,
   template: string,
   options?: InternalOptions,
 ): Promise<T> {
   const { path, response } = await send(method, template, options);
-  if (response.status === 204) return undefined as T;
-  const payload = (await response.json()) as T;
-  warnOnStubResponse(method, path, payload);
+  const payload = await readResponseJson<T>(response, { allowNoContent: true });
+  if (response.status !== 204) warnOnStubResponse(method, path, payload);
   return payload;
 }
 

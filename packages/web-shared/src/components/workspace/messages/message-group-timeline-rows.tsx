@@ -419,8 +419,9 @@ function renderCompactTimelineItems(
           onClick={(event) => {
             if (
               event.target !== event.currentTarget &&
-              (event.target as HTMLElement).closest("button")?.dataset
-                .processAction !== "true"
+              (!(event.target instanceof Element) ||
+                event.target.closest("button")?.dataset.processAction !==
+                  "true")
             )
               return;
             // A multi-step summary expands its steps inline; a single step

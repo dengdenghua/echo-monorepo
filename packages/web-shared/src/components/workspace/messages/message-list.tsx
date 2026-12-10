@@ -366,7 +366,11 @@ export function MessageList({
   });
 
   if (showResumeSkeleton && thread.isThreadLoading && messages.length === 0) {
-    return <MessageListSkeleton />;
+    return (
+      <div className="pr-[var(--chat-content-right-inset,0px)]">
+        <MessageListSkeleton />
+      </div>
+    );
   }
 
   // A terminal/send error and an active pulse must never be visible at the
@@ -641,6 +645,7 @@ export function MessageList({
                       group={group}
                       index={index}
                       groupKey={groupKey}
+                      projectActions={group.type === "human" ? projectMessageActions : undefined}
                       isLatestGroup={isLatestGroup}
                       groupHasStreamingMessage={groupHasStreamingMessage}
                       keepGroupOpen={keepGroupOpen}
@@ -936,6 +941,7 @@ export function MessageList({
           // absolutely-positioned composer. The layout publishes its measured
           // height, including expanded todos, approvals and multiline input.
           bottom: "calc(var(--chat-input-overlay-height, 160px) + 12px)",
+          right: "calc(var(--chat-controls-right-inset, 0px) + 1rem)",
         }}
       >
         {t.message.latest}

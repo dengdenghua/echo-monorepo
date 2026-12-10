@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useId, type ReactNode } from "react";
 import { XIcon } from "lucide-react";
 
 import { AutomationControlDock } from "@/components/workspace/automation-control-dock";
@@ -7,6 +7,8 @@ import { ComposerStepProgress } from "@/components/workspace/composer-step-progr
 import { DesktopTakeoverBar } from "@/components/workspace/computer/desktop-takeover-bar";
 import { GroupQuickTemplates } from "@/components/workspace/collab";
 import { EchoComposerToolbar } from "@/components/workspace/realtime/echo-composer-toolbar";
+import { approvalForTurn, EchoTaskSticker } from "@/components/companion/echo-task-sticker";
+import { EchoTaskRecovery } from "@/components/companion/echo-task-recovery";
 import type {
   TeamMode,
   TeamResponseMode,
@@ -21,6 +23,7 @@ import type { AutomationTarget } from "@/core/computer/api";
 import type { CollaborationSession, CoworkRoomMessage } from "@/core/cowork";
 import { useI18n } from "@/core/i18n/hooks";
 import { realtimeRoomCopy } from "@/core/i18n/locales/realtime-room";
+import { recentHumanMessageTexts } from "./page-utils";
 import type { Team } from "@/core/teams/api";
 import { cn } from "@/lib/utils";
 
@@ -65,6 +68,8 @@ export interface RealtimeComposerAreaProps {
   onTeamModeIntentChange?: (mode: TeamResponseMode) => void;
   isEchoAssistant?: boolean;
   onOpenTeamRoster?: () => void;
+  ownerName?: string;
+  onOpenArtifact?: (path: string) => void;
   /** The composer itself (see RealtimeChatInput). */
   chatInput: ReactNode;
 }
@@ -108,9 +113,16 @@ export function RealtimeComposerArea({
   onTeamModeIntentChange,
   isEchoAssistant,
   onOpenTeamRoster,
+  ownerName,
+  onOpenArtifact,
   chatInput,
 }: RealtimeComposerAreaProps) {
   const { locale } = useI18n();
+  const approvalPrefix = useId();
+  const latestTurn = thread.turns.at(-1);
+  const stickerTurn = isEchoAssistant && realtimeApprovals.pendingApprovals.length
+    ? [...thread.turns].reverse().find(turn => approvalForTurn(turn, realtimeApprovals.pendingApprovals)) ?? latestTurn
+    : latestTurn;
   const nameSeparator = realtimeRoomCopy(locale).nameSeparator;
   const leadMemberName =
     selectedCollaborators[0]?.display_name ||
@@ -161,11 +173,32 @@ export function RealtimeComposerArea({
               className="mt-2"
             />
           ) : null}
+          {isEchoAssistant && !isNewThread && thread.readyForMutations && (
+            <EchoTaskSticker
+              key={stickerTurn?.id}
+              locale={locale}
+              turn={stickerTurn}
+              approvalPrefix={approvalPrefix}
+              approvals={realtimeApprovals.pendingApprovals}
+              completed={hasCompletedAgentOutput && !thread.isLoading}
+              onOpenArtifact={onOpenArtifact}
+              onReviewApproval={({ requestId }) => {
+                const card = document.getElementById(`${approvalPrefix}-${requestId}`);
+                card?.focus({ preventScroll: true });
+                card?.scrollIntoView({ block: "nearest" });
+              }}
+            />
+          )}
           <RealtimeApprovalPrompt
+            anchorPrefix={approvalPrefix}
             approvals={realtimeApprovals.pendingApprovals}
             resolveApproval={realtimeApprovals.resolveApproval}
             className="-mb-1"
           />
+          {isEchoAssistant && !isNewThread && thread.readyForMutations && !realtimeApprovals.pendingApprovals.length &&
+            (!thread.isLoading || hasPausedOrPendingBackgroundTask || latestTurn?.status === "paused") && (
+              <EchoTaskRecovery key={threadId} threadId={threadId} turns={thread.turns} locale={locale} onOpenArtifact={onOpenArtifact} />
+          )}
           {!isNewThread && hasPersistedCollaboration && (
             <CollaborationCoordination
               threadId={threadId}
@@ -190,7 +223,7 @@ export function RealtimeComposerArea({
               />
             ) : null}
             <TaskSideQuestion threadId={threadId} model={modelName} engine={selectedExecutionEngine} />
-            <TaskFollowups threadId={threadId} running={thread.isLoading} ready={thread.readyForMutations} failed={Boolean(thread.error) || isStopping || thread.lastTurnStatus === "interrupted" || thread.lastTurnStatus === "failed"} onSend={handleSubmit} />
+            <TaskFollowups upstreamText={recentHumanMessageTexts(thread.messages)[0]} turns={thread.turns} threadId={threadId} running={thread.isLoading} ready={thread.readyForMutations} failed={Boolean(thread.error) || isStopping || thread.lastTurnStatus === "interrupted" || thread.lastTurnStatus === "cancelled" || thread.lastTurnStatus === "failed"} onSend={handleSubmit} />
             {isNewThread &&
             (selectedCollaborators.length > 0 ||
               hasPersistedCollaboration ||
@@ -229,6 +262,7 @@ export function RealtimeComposerArea({
             ) : null}
             {isEchoAssistant ? (
               <EchoComposerToolbar
+                ownerName={ownerName}
                 isLoading={thread.isLoading}
                 events={agentDisplayEvents}
                 onInsertMention={(text) => {

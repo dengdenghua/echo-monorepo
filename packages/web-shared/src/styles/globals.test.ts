@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(join(process.cwd(), "src/styles/globals.css"), "utf8");
+const css = readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), "globals.css"),
+  "utf8",
+);
 
 describe("global appearance chrome rules", () => {
   it("keeps structural sidebar chrome hard-edged", () => {

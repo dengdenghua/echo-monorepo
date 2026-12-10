@@ -9,6 +9,8 @@ export interface TaskCollaboratorPreset {
   mode?: TaskCollaboratorMode;
   label?: string;
   openPicker?: boolean;
+  initialPrompt?: string;
+  roleSummary?: string;
 }
 
 export const TASK_COLLABORATOR_PRESET_EVENT =
@@ -39,6 +41,8 @@ export function normalizeTaskCollaboratorPreset(
   const mode =
     preset.mode === "swarm" || preset.mode === "chat" ? preset.mode : "cluster";
   const requestedLeaderId = preset.leaderId?.trim() || null;
+  const initialPrompt = preset.initialPrompt?.trim() || undefined;
+  const roleSummary = preset.roleSummary?.trim() || undefined;
   return {
     leaderId: requestedLeaderId
       ? primaryPersonaAgentIdOrDefault(requestedLeaderId)
@@ -47,6 +51,8 @@ export function normalizeTaskCollaboratorPreset(
     mode,
     label: preset.label?.trim() || undefined,
     openPicker: Boolean(preset.openPicker),
+    ...(initialPrompt ? { initialPrompt } : {}),
+    ...(roleSummary ? { roleSummary } : {}),
   };
 }
 
@@ -80,8 +86,11 @@ export function consumeTaskCollaboratorPreset(): TaskCollaboratorPreset | null {
 
 export function taskCollaboratorRouteForLeader(
   leaderId?: string | null,
+  prompt?: string | null,
 ): string {
+  const trimmedPrompt = prompt?.trim() || undefined;
   return taskWorkspaceRoute({
     agentId: leaderId ? primaryPersonaAgentIdOrDefault(leaderId) : null,
+    ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
   });
 }

@@ -290,7 +290,7 @@ export function useRealtimeWorkspaceSetup(args: UseRealtimeWorkspaceSetupArgs) {
     setComposerSeed,
   });
   const { stageRoute: stageThreadRoute, commitRoute: commitThreadRoute } =
-    useDeferredRouteCommit();
+    useDeferredRouteCommit(threadId);
 
   useEffect(() => {
     if (initialPrompt) setComposerSeed(initialPrompt);

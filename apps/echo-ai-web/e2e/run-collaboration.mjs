@@ -19,7 +19,7 @@ const child = spawn(
     env: {
       ...process.env,
       ECHO_E2E_COLLAB: "1",
-      ECHO_E2E_CONFIG: "frontend/e2e/config.collaboration.yaml",
+      ECHO_E2E_CONFIG: "apps/echo-ai-web/e2e/config.collaboration.yaml",
       ECHO_E2E_TEST_MATCH: "group-collaboration.spec.ts",
       ECHO_E2E_STATE_ROOT: "test-results/collaboration-state",
       ECHO_E2E_JSON_REPORT: "../test-results/collaboration-browser.json",

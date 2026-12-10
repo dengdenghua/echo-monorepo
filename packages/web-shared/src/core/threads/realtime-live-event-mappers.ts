@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline";
 import { itemStreamText } from "@/core/realtime/reducer";
 import type {
@@ -176,7 +177,7 @@ function mcpItemToLiveEvent(
   }
   if (item.tool === "__subagent_finished__") {
     const args = item.arguments ?? {};
-    const result = (item.result ?? {}) as Record<string, unknown>;
+    const result = objectLike(item.result) ?? {};
     const codename =
       typeof result.codename === "string" ? result.codename : undefined;
     const avatar =

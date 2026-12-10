@@ -1,3 +1,4 @@
+import { hasOwnKey } from "@/core/utils/guards";
 import {
   BrainIcon,
   CheckCircle2Icon,
@@ -235,9 +236,9 @@ export function WorkingSetPanel({
 }: WorkingSetPanelProps) {
   const { t } = useI18n();
   const PHASE_CONFIG = getPhaseConfig(t);
-  const phaseCfg =
-    PHASE_CONFIG[currentPhase as keyof typeof PHASE_CONFIG] ??
-    PHASE_CONFIG.understand;
+  const phaseCfg = hasOwnKey(PHASE_CONFIG, currentPhase)
+    ? PHASE_CONFIG[currentPhase]
+    : PHASE_CONFIG.understand;
   const PhaseIcon = phaseCfg.icon;
 
   const editingFiles = files.filter((f) => f.relevance === "editing");

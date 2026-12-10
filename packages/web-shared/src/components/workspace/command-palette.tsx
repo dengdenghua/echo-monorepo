@@ -43,7 +43,7 @@ import { creationCopy } from "@/core/i18n/locales/asset-creation";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { desktopCopy } from "@/core/workspace/desktop-navigation";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
-import { WORKBENCH_HOME_ROUTE } from "@/core/workspace/workbench-application";
+import { isWorkbenchApplication, WORKBENCH_HOME_ROUTE } from "@/core/workspace/workbench-application";
 import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
 import { useWorkspaceWindowFocused } from "./embedded-window-bridge";
 
@@ -82,7 +82,7 @@ export function CommandPalette({
 
   const handleOpenSettings = useCallback(() => {
     setOpen(false);
-    if (pathname === "/browser" || pathname === "/workspace/browser") {
+    if (isWorkbenchApplication(pathname) || pathname === "/browser" || pathname === "/workspace/browser") {
       void navigate(
         preserveWorkbenchPresentation("/workspace/settings", search),
       );

@@ -8086,7 +8086,7 @@ export const zhCN: Translations = {
     typeLabelPromptCapability: "商城 · 能力说明",
     typeLabelTwinRole: "商城 · 数字分身岗位模板",
     categoryDigitalTwin: "数字分身",
-    expertsPanelTitle: "专家商城 · WorkBuddy 云端",
+    expertsPanelTitle: "专家商城 · Echo 云端",
     searchExpertsPlaceholder: "搜索专家 / 领域 / 标签",
     expertTypeAgent: "专家",
     expertTypeTeam: "专家团",

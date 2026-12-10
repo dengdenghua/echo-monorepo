@@ -14,6 +14,7 @@
  * added to the catalog in a later release default to visible instead of
  * silently staying hidden for existing users.
  */
+import { objectLike, isRecord } from "@/core/utils/guards";
 import { useSyncExternalStore } from "react";
 import { currentActorId } from "@/core/auth/api";
 
@@ -398,20 +399,13 @@ export function setModuleEnabledGlobally(id: string, enabled: boolean): void {
 function handleStorage(event: StorageEvent): void {
   if (event.key === AVAILABILITY_EVENT_KEY && event.newValue) {
     try {
-      const payload = JSON.parse(event.newValue) as {
-        actor?: unknown;
-        availability?: unknown;
-      };
-      if (payload.actor !== currentActorId() || !payload.availability) return;
-      if (typeof payload.availability !== "object") return;
-      const entries = Object.entries(
-        payload.availability as Record<string, unknown>,
-      )
-        .filter(
-          ([id, value]) =>
-            moduleById(id) !== undefined && typeof value === "boolean",
-        )
-        .map(([id, value]) => [id, value] as [string, boolean]);
+      const payload = objectLike(JSON.parse(event.newValue));
+      if (payload?.actor !== currentActorId() || !payload.availability) return;
+      if (!isRecord(payload.availability)) return;
+      const entries = Object.entries(payload.availability).filter(
+        (entry): entry is [string, boolean] =>
+          moduleById(entry[0]) !== undefined && typeof entry[1] === "boolean",
+      );
       availabilityActor = currentActorId();
       availabilityCache = new Map(entries);
       snapshots.clear();

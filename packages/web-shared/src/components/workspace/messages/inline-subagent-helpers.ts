@@ -45,7 +45,7 @@ export function unwrapMcpToolArgs(
   if (!raw) return {};
   const nested = raw.Arguments ?? raw.arguments;
   if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-    return { ...raw, ...(nested as Record<string, unknown>) };
+    return { ...raw, ...nested };
   }
   return raw;
 }

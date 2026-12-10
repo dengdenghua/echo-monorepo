@@ -1,5 +1,6 @@
 "use client";
 
+import { objectLike } from "@/core/utils/guards";
 import {
   CheckCircle2Icon,
   ClipboardCopyIcon,
@@ -323,7 +324,7 @@ export function VerifyPanel({
 }
 
 function normalizeVerifyResult(data: unknown): VerifyResult {
-  const payload = (data ?? {}) as Partial<VerifyResult>;
+  const payload = objectLike(data) ?? {};
   return {
     kind: typeof payload.kind === "string" ? payload.kind : "unknown",
     passed: Boolean(payload.passed),

@@ -7,24 +7,23 @@ export interface TokenUsage {
 }
 
 /**
- * Extract usage_metadata from an AI message if present.
- * The field is added by the backend (PR #1218) but not typed in the SDK.
+ * Extract token counts from the AI message returned by the runtime.
  */
 function getUsageMetadata(message: Message): TokenUsage | null {
   if (message.type !== "ai") {
     return null;
   }
-  const usage = (message as unknown as Record<string, unknown>)
-    .usage_metadata as
-    | { input_tokens?: number; output_tokens?: number; total_tokens?: number }
-    | undefined;
+  const usage = "usage_metadata" in message ? message.usage_metadata : undefined;
   if (!usage) {
     return null;
   }
   return {
-    inputTokens: usage.input_tokens ?? 0,
-    outputTokens: usage.output_tokens ?? 0,
-    totalTokens: usage.total_tokens ?? 0,
+    inputTokens:
+      typeof usage.input_tokens === "number" ? usage.input_tokens : 0,
+    outputTokens:
+      typeof usage.output_tokens === "number" ? usage.output_tokens : 0,
+    totalTokens:
+      typeof usage.total_tokens === "number" ? usage.total_tokens : 0,
   };
 }
 

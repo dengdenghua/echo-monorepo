@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { userMessageToHuman } from "./realtime-adapter-message-builders";
 import type { HumanMessage, Message } from "@/core/api/types";
 
 import {
@@ -39,6 +40,21 @@ function serverHuman(
 }
 
 describe("optimistic realtime message reconciliation", () => {
+  it("renders attachment names identically before acknowledgement and during replay", () => {
+    const text = "核对表格\n\n<referenced_files>\n- upload=upload/u1/订单.csv workspace=local\n</referenced_files>";
+    const optimistic = pendingOutboundToHumanMessage(pending({ displayText: text }));
+    const replay = userMessageToHuman({
+      id: "user", type: "userMessage", status: "completed", text,
+      createdAt: "2026-12-08T00:00:00Z",
+    });
+    expect(optimistic.content).toBe("核对表格\n\n📎 订单.csv");
+    expect(replay.content).toEqual(optimistic.content);
+    expect(userMessageToHuman({
+      id: "user", type: "userMessage", status: "completed", text: "解释 <referenced_files>",
+      createdAt: "2026-12-08T00:00:00Z",
+    }).content).toBe("解释 <referenced_files>");
+  });
+
   it("keeps a failed send above later replies and a successful retry", () => {
     const failed = pending({
       afterMessageId: "answer-1",

@@ -44,8 +44,10 @@ from runtime.protocol import (
     Turn,
     TurnParams,
     TurnStatus,
+    UserMessageItem,
 )
 from runtime.sensing.gateway.realtime_gateway import EventEmitter, RealtimeRuntime
+from runtime.sensing.gateway.realtime_turn_input_helpers import _input_attachments
 
 
 class EchoRuntime:
@@ -165,7 +167,28 @@ class EchoRuntime:
                 },
             )
 
-            user_text = _join_text(validated.input) or "<empty input>"
+            input_text = _join_text(validated.input)
+            user_text = input_text or "<empty input>"
+            if validated.user_item_id:
+                # Acknowledge the composer's optimistic row with its stable ID.
+                item = UserMessageItem(
+                    id=validated.user_item_id,
+                    text=input_text,
+                    attachments=_input_attachments(validated.input),
+                )
+                turn.items.append(item)
+                started = log.item_started(thread_id, turn.id, item)
+                turn_ref = {"threadId": thread_id, "turnId": turn.id}
+                await emitter.notify(
+                    ServerMethod.ITEM_STARTED,
+                    {**turn_ref, **started.payload, "eventId": started.event_id},
+                )
+                item.status = ItemStatus.COMPLETED
+                finished = log.item_completed(thread_id, turn.id, item)
+                await emitter.notify(
+                    ServerMethod.ITEM_COMPLETED,
+                    {**turn_ref, **finished.payload, "eventId": finished.event_id},
+                )
 
             if not await self._check_interrupt(turn, log, emitter):
                 await self._emit_streaming_reasoning(turn, log, emitter, user_text)

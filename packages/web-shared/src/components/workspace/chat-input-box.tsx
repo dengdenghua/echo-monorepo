@@ -731,7 +731,9 @@ function ChatInputBoxImpl(props: ChatInputBoxProps) {
         executionEngine={props.executionEngine}
         engineReady={props.executionEngineReady}
       />
-      <div className="group/composer">
+      {/* Browser translators can replace text nodes while React switches the
+          composer between running and idle. Its controls use the app locale. */}
+      <div className="group/composer notranslate" translate="no">
         <ChatComposer {...props} />
         {contextStrip}
       </div>

@@ -1,8 +1,18 @@
+import { displayReferencedFiles } from "@/core/messages/referenced-files";
 import type { HumanMessage, Message } from "@/core/api/types";
 import type { PromptInputMessage } from "@/core/uploads";
 
 export const RETRY_PENDING_MESSAGE_EVENT =
   "echo:retry-pending-message" as const;
+
+declare global {
+  interface WindowEventMap {
+    [RETRY_PENDING_MESSAGE_EVENT]: CustomEvent<{
+      threadId?: string | null;
+      clientMessageId?: string | null;
+    }>;
+  }
+}
 
 /** Retry the existing outbound item, including its original attachments. */
 export function retryPendingMessage(
@@ -151,7 +161,7 @@ export function pendingOutboundToHumanMessage(
   return {
     id: pending.clientMessageId,
     type: "human",
-    content: pending.displayText,
+    content: displayReferencedFiles(pending.displayText),
     additional_kwargs: {
       delivery_state: pending.deliveryState,
       retryable: pending.deliveryState === "failed",
@@ -222,7 +232,13 @@ export function mergeOptimisticHumanMessages(
 export function newClientMessageId(candidate?: string): string {
   // Keep the optimistic receipt coordinate only when the backend can accept
   // it as TurnParams.userItemId (8..96 chars in the itm_ namespace).
-  if (candidate && candidate.length >= 8 && candidate.length <= 96 && /^itm_[A-Za-z0-9][A-Za-z0-9_-]*$/.test(candidate)) return candidate;
+  if (
+    candidate &&
+    candidate.length >= 8 &&
+    candidate.length <= 96 &&
+    /^itm_[A-Za-z0-9][A-Za-z0-9_-]*$/.test(candidate)
+  )
+    return candidate;
   const suffix =
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()

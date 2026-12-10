@@ -39,6 +39,13 @@ export function useSessionBackgroundTasks(
           if (request.thread_id !== threadId || seenTaskIds.has(request.task_id)) {
             continue;
           }
+          // Foreground turns already have a dedicated interrupt control in the composer.
+          if (state === "running" && request.task_id.startsWith("trn_")) continue;
+          // Active tasks were visited first. An unacknowledged pause for a
+          // finished executor is a historical request, not queued work.
+          if (state === "waiting" && "reason" in request && request.reason === "user_request") {
+            continue;
+          }
           seenTaskIds.add(request.task_id);
           rows.push({
             id: request.task_id,

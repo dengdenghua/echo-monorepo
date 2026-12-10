@@ -226,6 +226,7 @@ def _drive_turn(
     text: str,
     approval_policy: str = "on-request",
     approve: bool = True,
+    user_item_id: str | None = None,
 ) -> dict[str, Any]:
     """Run one turn, responding to any approval request with ``approve``.
 
@@ -241,6 +242,7 @@ def _drive_turn(
                 "threadId": thread_id,
                 "input": [{"type": "text", "text": text}],
                 "approvalPolicy": approval_policy,
+                "userItemId": user_item_id,
             },
         ),
     )
@@ -263,6 +265,22 @@ def _drive_turn(
             break
     assert final is not None
     return {"response": final, "notifications": notifications}
+
+
+def test_echo_acknowledges_composer_item_before_approval(gateway_client: Any) -> None:
+    client, _ = gateway_client
+    item_id = "itm_user_sticker_check"
+    with client.websocket_connect("/api/realtime") as ws:
+        outcome = _drive_turn(ws, thread_id="ack", text="hello", user_item_id=item_id)
+    items = outcome["response"].result["turn"]["items"]
+    assert [item["id"] for item in items if item["type"] == "userMessage"] == [item_id]
+    started = [n.params["item"] for n in outcome["notifications"] if n.method == "item/started"]
+    assert started[0]["id"] == item_id
+    assert started[0]["text"] == "hello"
+    assert any(
+        n.method == "item/completed" and n.params["item"]["id"] == item_id
+        for n in outcome["notifications"]
+    )
 
 
 def test_turn_lifecycle_with_approval_accept(gateway_client: Any) -> None:

@@ -242,12 +242,12 @@ export function useBrowserCapture() {
         } catch (err) {
           swallow(err);
           stopPolling();
-          setError((err as Error).message);
+          setError(err instanceof Error ? err.message : String(err));
         }
       }, 1000);
     } catch (err) {
-      setError((err as Error).message);
-      toast.error((err as Error).message);
+      setError(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -256,7 +256,7 @@ export function useBrowserCapture() {
     try {
       await cancelBrowserCapture(session.session_id);
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 

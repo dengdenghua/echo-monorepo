@@ -9,7 +9,7 @@ import {
   rememberPhoto,
   useContinueItems,
 } from "./continuity";
-import { progressKey, saveWatchProgress } from "./playback";
+import { progressKey, saveWatchProgress } from "@/core/tv/playback";
 
 const actor = "owner";
 const progress = {

@@ -1,6 +1,7 @@
 import { swallow } from "@/core/utils/log";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ComponentProps } from "react";
+import type { ExtraProps } from "streamdown";
 
 import { Badge } from "@/components/ui/badge";
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
@@ -12,10 +13,11 @@ import {
 import { cn } from "@/lib/utils";
 
 export function CitationLink({
+  node: _node,
   href,
   children,
   ...props
-}: ComponentProps<"a">) {
+}: ComponentProps<"a"> & ExtraProps) {
   const domain = extractDomain(href ?? "");
 
   // Priority: children > domain

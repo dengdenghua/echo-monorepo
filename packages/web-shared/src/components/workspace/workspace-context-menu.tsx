@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isRecord } from "@/core/utils/guards";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
@@ -23,7 +24,7 @@ import {
   type SessionContextStatus,
   type SessionEnvironment,
 } from "./session-status-sections";
-import { SessionEngineQuotaSection } from "./session-engine-quota";
+import { CodeBuddyCreditIndicator, SessionEngineQuotaSection } from "./session-engine-quota";
 import {
   readSessionStatusRailOpen,
   useSessionStatusRail,
@@ -31,6 +32,7 @@ import {
 } from "./session-status-rail-slot";
 import { WorktreeDialog } from "./worktree-dialog";
 import {
+  ChevronDownIcon,
   FileDiffIcon,
   FileTextIcon,
   GitBranchIcon,
@@ -82,14 +84,16 @@ function unwrapToolInputArgs(
 ): Record<string, unknown> | undefined {
   if (!input) return undefined;
   const nested = input.arguments;
-  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as Record<string, unknown>;
+  if (isRecord(nested)) {
+    return nested;
   }
   return input;
 }
 
 /** Collect created/updated file paths from completed tool events. */
-export function extractOutputPathsFromEvents(events: LiveToolEvent[]): string[] {
+export function extractOutputPathsFromEvents(
+  events: LiveToolEvent[],
+): string[] {
   const out: string[] = [];
   for (const event of events) {
     if (event.status !== "done") continue;
@@ -99,10 +103,13 @@ export function extractOutputPathsFromEvents(events: LiveToolEvent[]): string[] 
       : Array.isArray(event.input?.changes)
         ? event.input.changes
         : null;
-    if ((event.name === "file_change" || isFileMutationToolName(event.name)) && changes) {
+    if (
+      (event.name === "file_change" || isFileMutationToolName(event.name)) &&
+      changes
+    ) {
       for (const rawChange of changes) {
-        if (!rawChange || typeof rawChange !== "object") continue;
-        const change = rawChange as { op?: unknown; path?: unknown };
+        if (!isRecord(rawChange)) continue;
+        const change = rawChange;
         if (change.op === "delete") continue;
         if (typeof change.path === "string" && change.path.trim()) {
           out.push(change.path.trim());
@@ -138,7 +145,9 @@ function StatusSectionHeading({
   children: ReactNode;
 }) {
   if (inMenu) {
-    return <DropdownMenuLabel className={className}>{children}</DropdownMenuLabel>;
+    return (
+      <DropdownMenuLabel className={className}>{children}</DropdownMenuLabel>
+    );
   }
   return <div className={className}>{children}</div>;
 }
@@ -150,6 +159,8 @@ function StatusActionRow({
   disabled,
   onAction,
   keepMenuOpen = false,
+  expanded,
+  controls,
   children,
 }: {
   inMenu: boolean;
@@ -158,11 +169,15 @@ function StatusActionRow({
   disabled?: boolean;
   onAction: () => void;
   keepMenuOpen?: boolean;
+  expanded?: boolean;
+  controls?: string;
   children: ReactNode;
 }) {
   if (inMenu) {
     return (
       <DropdownMenuItem
+        aria-expanded={expanded}
+        aria-controls={controls}
         className={menuRowClass}
         title={title}
         disabled={disabled}
@@ -179,6 +194,8 @@ function StatusActionRow({
     <button
       type="button"
       className={DOCKED_ROW_CLASS}
+      aria-expanded={expanded}
+      aria-controls={controls}
       title={title}
       disabled={disabled}
       onClick={onAction}
@@ -283,10 +300,16 @@ export function WorkspaceContextMenu({
   const copy = sessionStatusCopy(locale);
   const rail = useSessionStatusRail();
   const [open, setOpen] = useState(false);
+  const [contextExpanded, setContextExpanded] = useState(false);
+  const contextDetailsId = useId();
   const [dockOpen, setDockOpen] = useState(() => readSessionStatusRailOpen());
   const canDock = Boolean(rail?.canDock && (context || environment));
   const shouldDock = canDock && dockOpen;
   const panelVisible = open || shouldDock;
+  useEffect(() => {
+    if (!panelVisible) setContextExpanded(false);
+  }, [panelVisible]);
+  useEffect(() => setContextExpanded(false), [threadId]);
   // Pin the popover's right edge to the viewport's right edge instead of to
   // the trigger: the trigger sits mid-cluster (share left, workbench right),
   // so plain align="end" leaves the card floating inboard of the window edge.
@@ -324,7 +347,8 @@ export function WorkspaceContextMenu({
       merged.push(trimmed);
     };
     for (const file of contextArtifacts ?? []) append(file);
-    for (const file of extractOutputPathsFromEvents(allEvents ?? events)) append(file);
+    for (const file of extractOutputPathsFromEvents(allEvents ?? events))
+      append(file);
     return merged;
   }, [contextArtifacts, events, allEvents]);
   const backgroundRows = useSessionBackgroundTasks(
@@ -336,6 +360,7 @@ export function WorkspaceContextMenu({
     () =>
       ownsCompression
         ? registerSessionStatusMenu(() => {
+            setContextExpanded(true);
             if (canDock) {
               setDockOpen(true);
               writeSessionStatusRailOpen(true);
@@ -369,21 +394,26 @@ export function WorkspaceContextMenu({
             : { title: source.title, path: source.path },
         ),
       ...buildObservedReferenceTabs(toWorkBlocks(events), t).flatMap((tab) =>
-        tab.items.map((item) => ({ title: item.title, url: item.url, path: item.path })),
+        tab.items.map((item) => ({
+          title: item.title,
+          url: item.url,
+          path: item.path,
+        })),
       ),
     ];
     const seen = new Set<string>();
-    const fileNames = new Set<string>();
+    const resolvedFileNames = new Set(
+      items.filter((item) => item.path && !item.url).map((item) => item.title),
+    );
     return items.filter((item) => {
       const key = item.url || item.path || item.title;
       if (
         !key ||
         seen.has(key) ||
-        (!item.url && !item.path && fileNames.has(item.title))
+        (!item.url && !item.path && resolvedFileNames.has(item.title))
       )
         return false;
       seen.add(key);
-      if (!item.url) fileNames.add(item.title);
       return true;
     });
   }, [panelVisible, userInput, groundingSources, events, t]);
@@ -400,16 +430,26 @@ export function WorkspaceContextMenu({
   const showEnvironmentRows = hasDistinctSessionEnvironment(environment);
   const hasEnvironmentSection = Boolean(showEnvironmentRows || workDir);
   const hasContextOrEnv = Boolean(context || environment);
-  const hasPrecedingBeforeContext = Boolean(hasEnvironmentSection || environment);
-  const hasPrecedingBeforeTasks = Boolean(hasEnvironmentSection || environment || context);
+  const hasPrecedingBeforeContext = Boolean(
+    hasEnvironmentSection || environment,
+  );
+  const hasPrecedingBeforeTasks = Boolean(
+    hasEnvironmentSection || environment || context,
+  );
   const hasPrecedingBeforeSources = Boolean(
     hasPrecedingBeforeTasks || backgroundRows.length > 0,
   );
-  const menuTitle = context || environment ? copy.menuTitle : t.workspaceNote.menuTitle;
+  const menuTitle =
+    context || environment ? copy.menuTitle : t.workspaceNote.menuTitle;
   const usage = contextUsage(
     context?.contextTokens ?? 0,
     context?.maxContextTokens ?? 0,
   );
+  let contextLabel = copy.context;
+  if (context && context.maxContextTokens > 0) {
+    if (usage.percentage < 50) contextLabel = copy.contextRoom;
+    if (usage.percentage >= 75) contextLabel = copy.contextHigh;
+  }
 
   const contextHint = context
     ? `${copy.context} · ${usage.summary}${context.measured ? "" : ` · ${copy.estimated}`} · ${menuTitle}`
@@ -417,10 +457,7 @@ export function WorkspaceContextMenu({
 
   const triggerGlyph = context ? (
     <span
-      className={cn(
-        "flex items-center gap-1",
-        ringColorClass(usage.progress),
-      )}
+      className={cn("flex items-center gap-1", ringColorClass(usage.progress))}
     >
       <SessionStatusGlyph />
     </span>
@@ -454,7 +491,9 @@ export function WorkspaceContextMenu({
           )}
         >
           <span>
-            {environment ? copy.environment : t.workspaceNote.environmentSection}
+            {environment
+              ? copy.environment
+              : t.workspaceNote.environmentSection}
           </span>
           {!inMenu ? floatingCloseButton : null}
         </StatusSectionHeading>
@@ -487,9 +526,7 @@ export function WorkspaceContextMenu({
               <span className="ml-auto flex gap-1 font-mono text-xs tabular-nums">
                 {summary.changedFiles ? (
                   <>
-                    <span className="text-core">
-                      +{format(summary.added)}
-                    </span>
+                    <span className="text-core">+{format(summary.added)}</span>
                     <span className="text-breach">
                       -{format(summary.removed)}
                     </span>
@@ -568,7 +605,9 @@ export function WorkspaceContextMenu({
         </>
       )}
       {environment && (
-        <div className={hasEnvironmentSection ? sectionDividerClass : undefined}>
+        <div
+          className={hasEnvironmentSection ? sectionDividerClass : undefined}
+        >
           <SessionEngineQuotaSection
             engine={environment.engine}
             modelLabel={environment.modelLabel}
@@ -576,87 +615,80 @@ export function WorkspaceContextMenu({
             turnCount={context?.turnCount ?? 0}
             enabled={panelVisible}
             sectionLabelClass={sectionLabelClass}
+            inMenu={inMenu}
           />
         </div>
       )}
       {context && (
-        <div className={hasPrecedingBeforeContext ? sectionDividerClass : undefined}>
-          <StatusSectionHeading
+        <div
+          className={
+            hasPrecedingBeforeContext ? sectionDividerClass : undefined
+          }
+        >
+          <StatusActionRow
             inMenu={inMenu}
-            className={`${sectionLabelClass} flex items-center justify-between gap-2`}
+            menuRowClass={rowClass}
+            controls={contextDetailsId}
+            expanded={contextExpanded}
+            keepMenuOpen
+            onAction={() => setContextExpanded(value => !value)}
           >
-            {copy.context}
-            <span className="flex items-center gap-1.5">
-              {!context.measured && (
-                <HeaderActionTooltip label={copy.estimatedHint}>
-                  <span
-                    title={copy.estimatedHint}
-                    className="cursor-help rounded border border-border-default px-1 text-micro leading-4 text-muted-foreground"
-                  >
-                    {copy.estimated}
-                  </span>
-                </HeaderActionTooltip>
-              )}
-              <span className="font-mono tabular-nums text-foreground/85">
-                {usage.summary}
-              </span>
+            <span className="font-medium">{contextLabel}</span>
+            <span className="ml-auto text-muted-foreground tabular-nums">
+              {context.isCompressingContext ? copy.compactingNow : context.maxContextTokens > 0
+                ? copy.usedPercent(usage.displayPercent, !context.measured) : "—"}
             </span>
-          </StatusSectionHeading>
-          <SessionContextSection status={context} inMenu={inMenu} />
+            <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", contextExpanded && "rotate-180")} />
+          </StatusActionRow>
+          <div id={contextDetailsId} hidden={!contextExpanded}>
+            {contextExpanded && <SessionContextSection status={context} inMenu={inMenu} />}
+          </div>
         </div>
       )}
-      {hasContextOrEnv && (
+      {hasContextOrEnv && outputs.length > 0 && (
         <div className={sectionDividerClass}>
-          {outputs.length === 0 ? (
-            <div className="flex items-center justify-between gap-3 px-1.5 py-0.5 text-xs">
-              <span className="text-xs font-medium text-muted-foreground/85">
-                {copy.outputs}
-              </span>
-              <span className="text-muted-foreground">
-                {copy.emptyOutputsShort}
-              </span>
-            </div>
-          ) : (
-            <>
-              <StatusSectionHeading inMenu={inMenu} className={sectionLabelClass}>
-                {copy.outputs}
-                <span className="ml-1.5 font-mono tabular-nums">
-                  {outputs.length}
+          <StatusSectionHeading
+            inMenu={inMenu}
+            className={sectionLabelClass}
+          >
+            {copy.outputs}
+            <span className="ml-1.5 font-mono tabular-nums">
+              {outputs.length}
+            </span>
+          </StatusSectionHeading>
+          {outputs.slice(0, OUTPUTS_SHOWN).map((file) => {
+            const displayPath = artifactDisplayPath(file);
+            return (
+              <StatusActionRow
+                key={file}
+                inMenu={inMenu}
+                menuRowClass={rowClass}
+                title={displayPath}
+                onAction={() => onOpenFile(file)}
+              >
+                <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+                  {getFileIcon(displayPath, "size-3.5")}
                 </span>
-              </StatusSectionHeading>
-              {outputs.slice(0, OUTPUTS_SHOWN).map((file) => {
-                const displayPath = artifactDisplayPath(file);
-                return (
-                  <StatusActionRow
-                    key={file}
-                    inMenu={inMenu}
-                    menuRowClass={rowClass}
-                    title={displayPath}
-                    onAction={() => onOpenFile(file)}
-                  >
-                    <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
-                      {getFileIcon(displayPath, "size-3.5")}
-                    </span>
-                    <span className="truncate">{getFileName(displayPath)}</span>
-                  </StatusActionRow>
-                );
-              })}
-              {outputs.length > OUTPUTS_SHOWN && onOpenAllOutputs && (
-                <StatusActionRow
-                  inMenu={inMenu}
-                  menuRowClass={`${rowClass} text-muted-foreground`}
-                  onAction={onOpenAllOutputs}
-                >
-                  <span className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{copy.viewAllOutputs(outputs.length)}</span>
-                </StatusActionRow>
-              )}
-            </>
+                <span className="truncate">{getFileName(displayPath)}</span>
+              </StatusActionRow>
+            );
+          })}
+          {outputs.length > OUTPUTS_SHOWN && onOpenAllOutputs && (
+            <StatusActionRow
+              inMenu={inMenu}
+              menuRowClass={`${rowClass} text-muted-foreground`}
+              onAction={onOpenAllOutputs}
+            >
+              <span className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{copy.viewAllOutputs(outputs.length)}</span>
+            </StatusActionRow>
           )}
         </div>
       )}
       {backgroundRows.length > 0 && (
-        <div className={hasPrecedingBeforeTasks ? sectionDividerClass : undefined}>
+        <div
+          className={hasPrecedingBeforeTasks ? sectionDividerClass : undefined}
+        >
           <SessionBackgroundTasks
             rows={backgroundRows}
             labelClassName={sectionLabelClass}
@@ -666,7 +698,11 @@ export function WorkspaceContextMenu({
       )}
       {/* With the status sections above, an empty 来源 is just noise. */}
       {(sources.length > 0 || !hasContextOrEnv) && (
-        <div className={hasPrecedingBeforeSources ? sectionDividerClass : undefined}>
+        <div
+          className={
+            hasPrecedingBeforeSources ? sectionDividerClass : undefined
+          }
+        >
           <StatusSectionHeading inMenu={inMenu} className={sectionLabelClass}>
             {t.workspaceNote.sourcesTitle}
           </StatusSectionHeading>
@@ -743,6 +779,7 @@ export function WorkspaceContextMenu({
               )}
             >
               {triggerGlyph}
+              {environment?.engine === "codebuddy" && <CodeBuddyCreditIndicator />}
             </button>
           </HeaderActionTooltip>
           {shouldDock && rail?.slotEl
@@ -774,6 +811,7 @@ export function WorkspaceContextMenu({
                 className={headerActionClass}
               >
                 {triggerGlyph}
+                {environment?.engine === "codebuddy" && <CodeBuddyCreditIndicator />}
               </button>
             </DropdownMenuTrigger>
           </HeaderActionTooltip>

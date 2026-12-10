@@ -86,21 +86,19 @@ export function makeStarField(count: number): THREE.Points {
   return new THREE.Points(geometry, material);
 }
 
+function canDispose(value: unknown): value is { dispose(): void } {
+  return value !== null && typeof value === "object" && "dispose" in value && typeof value.dispose === "function";
+}
+
 export function disposeObject(object: THREE.Object3D) {
   object.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    mesh.geometry?.dispose?.();
-    const material: THREE.Material | THREE.Material[] | undefined =
-      mesh.material;
-    const materials = Array.isArray(material)
-      ? material
-      : material
-        ? [material]
-        : [];
-    for (const item of materials) {
-      const maybeMap: THREE.Material & { map?: THREE.Texture } = item;
-      maybeMap.map?.dispose?.();
-      item.dispose();
+    if ("geometry" in child && canDispose(child.geometry)) child.geometry.dispose();
+    if (!("material" in child)) return;
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    for (const material of materials) {
+      if (!canDispose(material)) continue;
+      if ("map" in material && canDispose(material.map)) material.map.dispose();
+      material.dispose();
     }
   });
 }

@@ -61,6 +61,7 @@ describe("WorkspaceContextMenu status extras", () => {
   it("says how much room is left before auto-compaction", async () => {
     await userEvent.setup().click(setup());
     // 90% of 100K is the trigger; 20K are used.
+    await userEvent.setup().click(screen.getByRole("menuitem", { name: /Context has room/ }));
     expect(screen.getByTestId("session-status-auto-compact")).toHaveTextContent(
       "Auto-compacts in about 70K",
     );
@@ -70,6 +71,7 @@ describe("WorkspaceContextMenu status extras", () => {
     await userEvent
       .setup()
       .click(setup({ context: { contextTokens: 95_000 } }));
+    await userEvent.setup().click(screen.getByRole("menuitem", { name: /High context usage/ }));
     const line = screen.getByTestId("session-status-auto-compact");
     expect(line).toHaveTextContent("auto-compact");
     expect(line.className).toContain("text-warning");
@@ -161,6 +163,7 @@ describe("WorkspaceContextMenu status extras", () => {
     await userEvent.setup().click(
       setup({ context: { contextTokens: 0, turnCount: 0 } }),
     );
+    await userEvent.setup().click(screen.getByRole("menuitem", { name: /Context has room/ }));
     const context = screen.getByTestId("session-status-context");
     expect(context).toHaveTextContent("Auto-compacts in about 90K");
     expect(screen.queryByTestId("session-status-compress")).toBeNull();

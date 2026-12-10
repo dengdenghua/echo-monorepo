@@ -63,15 +63,17 @@ export function detectVoiceControlCommand(
   return null;
 }
 
-function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
-  if (typeof window === "undefined") return null;
-  const candidate = window as unknown as {
+declare global {
+  interface Window {
     SpeechRecognition?: SpeechRecognitionConstructor;
     webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-  return (
-    candidate.SpeechRecognition ?? candidate.webkitSpeechRecognition ?? null
-  );
+  }
+}
+
+function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
+  if (typeof window === "undefined") return null;
+
+  return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
 }
 
 function mapSpeechError(code?: string): string {

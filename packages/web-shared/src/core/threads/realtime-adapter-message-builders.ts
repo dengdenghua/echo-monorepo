@@ -9,6 +9,7 @@ import type {
   Message,
   ToolCall,
 } from "@/core/api/types";
+import { displayReferencedFiles } from "@/core/messages/referenced-files";
 import { isPrivateAgentGroundingSource } from "@/core/realtime/items";
 import { sanitizeLegacyGuardDiagnostic } from "@/core/messages/utils";
 
@@ -235,7 +236,7 @@ export function userMessageToHuman(item: UserMessageItem): HumanMessage {
   return {
     type: "human",
     id: item.id,
-    content: item.text,
+    content: displayReferencedFiles(item.text),
     additional_kwargs: {
       ...(item.attachments && item.attachments.length > 0
         ? { attachments: item.attachments }

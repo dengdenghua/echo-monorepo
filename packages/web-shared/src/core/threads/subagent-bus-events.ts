@@ -9,6 +9,7 @@
  * sub-agent's full run can be shown in an independent workbench window
  * without relying on the parent conversation stream.
  */
+import { objectLike } from "@/core/utils/guards";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline";
 
 export interface SubAgentBusEvent {
@@ -48,8 +49,8 @@ function num(v: unknown): number | undefined {
 function governanceSnapshot(
   value: unknown,
 ): LiveToolEvent["governance"] | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const raw = value as Record<string, unknown>;
+  const raw = objectLike(value);
+  if (!raw) return undefined;
   const tokensUsed = num(raw.tokens_used);
   const costUsd = num(raw.cost_usd);
   if (tokensUsed === undefined && costUsd === undefined) return undefined;
@@ -128,9 +129,7 @@ export function busEventToLiveEvent(
         status: "running",
         startedAt,
         input:
-          payload.input && typeof payload.input === "object"
-            ? (payload.input as Record<string, unknown>)
-            : undefined,
+          objectLike(payload.input),
         ...common,
       };
     }

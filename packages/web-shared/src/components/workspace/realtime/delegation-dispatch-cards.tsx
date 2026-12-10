@@ -1,3 +1,4 @@
+import { isRecord } from "@/core/utils/guards";
 import { QueryClientContext } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
@@ -24,6 +25,7 @@ export interface DelegationDispatchItem {
   taskSummary: string;
   status: "running" | "completed" | "error";
   outputPreview: string;
+  outputText: string;
   durationMs?: number;
   toolName: string;
 }
@@ -49,16 +51,16 @@ function stripToolPrefix(raw: string): string {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
+  if (isRecord(value)) {
+    return value;
   }
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
+        if (isRecord(parsed)) {
+          return parsed;
         }
       } catch {
         return null;
@@ -81,6 +83,8 @@ function previewText(value: unknown, limit = 160): string {
   if (!rec) return "";
   const candidate =
     asString(rec.output) ||
+    asString(rec.answer) ||
+    asString(rec.result) ||
     asString(rec.summary) ||
     asString(rec.error) ||
     asString(rec.message);
@@ -99,7 +103,9 @@ function normalizeStatus(
   return "completed";
 }
 
-function parseParallelSpecs(input: Record<string, unknown> | null): Record<string, unknown>[] {
+function parseParallelSpecs(
+  input: Record<string, unknown> | null,
+): Record<string, unknown>[] {
   if (!input) return [];
   const rawSpecs = input.specs ?? asRecord(input.arguments)?.specs;
   if (Array.isArray(rawSpecs)) {
@@ -157,6 +163,7 @@ export function extractDelegationDispatches(
       if (specs.length > 0) {
         const outRec = asRecord(event.output);
         const resultsArr = Array.isArray(outRec?.results) ? outRec.results : [];
+        const consumed = new Set<number>();
         specs.forEach((spec, idx) => {
           const agentId =
             asString(spec.agent_id) ||
@@ -170,7 +177,15 @@ export function extractDelegationDispatches(
             asString(spec.objective) ||
             asString(spec.goal) ||
             "并行子任务";
-          const laneOut = resultsArr[idx];
+          const namedIndex = resultsArr.findIndex((result, index) => {
+            const row = asRecord(result);
+            return !consumed.has(index) && (row?.agent_id === agentId || row?.agent_name === agentId);
+          });
+          const indexed = asRecord(resultsArr[idx]);
+          const index = namedIndex >= 0 ? namedIndex : idx;
+          const matches = namedIndex >= 0 || (!indexed?.agent_id && !indexed?.agent_name && !consumed.has(index));
+          const laneOut = matches ? resultsArr[index] : undefined;
+          if (matches) consumed.add(index);
           const laneRec = asRecord(laneOut);
           const laneStatus: DelegationDispatchItem["status"] =
             laneRec?.success === false ? "error" : status;
@@ -181,6 +196,7 @@ export function extractDelegationDispatches(
             status: laneStatus,
             outputPreview:
               previewText(laneOut) || previewText(event.error) || "",
+            outputText: previewText(laneOut, 8000) || previewText(event.error, 8000),
             durationMs,
             toolName,
           });
@@ -210,7 +226,9 @@ export function extractDelegationDispatches(
       agentId,
       taskSummary: previewText(taskSummary, 96) || toolName,
       status,
-      outputPreview: previewText(event.output) || previewText(event.error) || "",
+      outputPreview:
+        previewText(event.output) || previewText(event.error) || "",
+      outputText: previewText(event.output, 8000) || previewText(event.error, 8000),
       durationMs,
       toolName,
     });
@@ -326,7 +344,10 @@ function DispatchCardsInner({
                   )}
                   <Badge
                     variant="outline"
-                    className={cn("h-5 px-1.5 text-[10px] font-medium", statusClass)}
+                    className={cn(
+                      "h-5 px-1.5 text-[10px] font-medium",
+                      statusClass,
+                    )}
                   >
                     {statusLabel}
                   </Badge>
@@ -339,8 +360,12 @@ function DispatchCardsInner({
 
               {item.outputPreview && (
                 <div>
-                  <button
+                  <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-1.5 text-[11px] text-foreground/85">
+                    {expanded ? item.outputText : item.outputPreview}
+                  </p>
+                  {item.outputText !== item.outputPreview && <button
                     type="button"
+                    aria-expanded={expanded}
                     onClick={() =>
                       setExpandedKeys((prev) => ({
                         ...prev,
@@ -355,12 +380,7 @@ function DispatchCardsInner({
                       <ChevronRightIcon className="size-3" />
                     )}
                     <span>{expanded ? "收起摘要" : "查看摘要"}</span>
-                  </button>
-                  {expanded && (
-                    <p className="mt-1 rounded-md bg-muted/50 p-1.5 text-[11px] text-foreground/85">
-                      {item.outputPreview}
-                    </p>
-                  )}
+                  </button>}
                 </div>
               )}
 
@@ -388,7 +408,9 @@ function DispatchCardsInner({
                   variant="ghost"
                   className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                   onClick={() => {
-                    const leaderId = primaryPersonaAgentIdOrDefault(item.agentId);
+                    const leaderId = primaryPersonaAgentIdOrDefault(
+                      item.agentId,
+                    );
                     writeTaskCollaboratorPreset({
                       leaderId,
                       collaboratorIds: [item.agentId],

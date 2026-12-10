@@ -112,6 +112,7 @@ export const MemoizedGroup = memo(
     group: CoreMessageGroup;
     index: number;
     groupKey: string;
+    projectActions?: import("./message-list-item").MessageListProjectActions;
     isLatestGroup: boolean;
     groupHasStreamingMessage: boolean;
     keepGroupOpen: boolean;
@@ -334,6 +335,7 @@ export const MemoizedGroup = memo(
     // Only re-render if the group content changed or it is the active
     // streaming group. For non-streaming groups, shallow-equal the stable props.
     prev.groupKey === next.groupKey &&
+    prev.projectActions === next.projectActions &&
     sameGroupContent(prev.group, next.group) &&
     prev.isLatestGroup === next.isLatestGroup &&
     prev.groupHasStreamingMessage === next.groupHasStreamingMessage &&

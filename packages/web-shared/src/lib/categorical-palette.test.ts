@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -13,7 +14,7 @@ import {
 } from "./categorical-palette";
 
 const globalsCss = readFileSync(
-  join(process.cwd(), "src/styles/globals.css"),
+  resolve(dirname(fileURLToPath(import.meta.url)), "../styles/globals.css"),
   "utf8",
 ).replace(/\r\n/g, "\n");
 

@@ -143,9 +143,9 @@ export const WebviewRenderer = forwardRef<WebviewHandle, Props>(
       wv.addEventListener("did-stop-loading", onStopLoading);
       wv.addEventListener(
         "page-title-updated",
-        onPageTitleUpdated as EventListener,
+        onPageTitleUpdated,
       );
-      wv.addEventListener("did-fail-load", onFailLoad as EventListener);
+      wv.addEventListener("did-fail-load", onFailLoad);
 
       return () => {
         wv.removeEventListener("dom-ready", onDomReady);
@@ -153,9 +153,9 @@ export const WebviewRenderer = forwardRef<WebviewHandle, Props>(
         wv.removeEventListener("did-stop-loading", onStopLoading);
         wv.removeEventListener(
           "page-title-updated",
-          onPageTitleUpdated as EventListener,
+          onPageTitleUpdated,
         );
-        wv.removeEventListener("did-fail-load", onFailLoad as EventListener);
+        wv.removeEventListener("did-fail-load", onFailLoad);
       };
     }, [
       onCanGoBackChange,
@@ -177,7 +177,7 @@ export const WebviewRenderer = forwardRef<WebviewHandle, Props>(
     return (
       <webview
         key={refreshKey}
-        ref={ref as unknown as React.RefObject<HTMLElement>}
+        ref={ref}
         src={url}
         partition="persist:echo-browser"
         className={className}

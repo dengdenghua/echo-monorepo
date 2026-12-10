@@ -1,3 +1,9 @@
+import {
+  objectLike,
+  isRecord,
+  isArrayOf,
+  isStringArray,
+} from "@/core/utils/guards";
 import { jsonAuthHeaders } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
 
@@ -31,11 +37,29 @@ export async function postTranslate(body: {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const data = (await response.json().catch(() => null)) as {
-      detail?: unknown;
-    } | null;
+    const data = objectLike(await response.json().catch(() => null));
     const detail = typeof data?.detail === "string" ? data.detail : "";
     throw new Error(detail || response.statusText || `HTTP ${response.status}`);
   }
-  return (await response.json()) as PageTranslateResponse;
+  const data = objectLike(await response.json());
+  if (
+    !data ||
+    !isArrayOf(
+      data.translations,
+      (item): item is PageTranslationResult =>
+        isRecord(item) &&
+        typeof item.id === "string" &&
+        isStringArray(item.pieces),
+    )
+  ) {
+    throw new Error("Invalid page translation response");
+  }
+  return {
+    translations: data.translations,
+    model:
+      typeof data.model === "string" || data.model === null
+        ? data.model
+        : undefined,
+    cached: typeof data.cached === "number" ? data.cached : undefined,
+  };
 }

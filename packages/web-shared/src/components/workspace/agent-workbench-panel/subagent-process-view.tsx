@@ -1,4 +1,4 @@
-import { useContext, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import {
@@ -135,6 +135,9 @@ function MemberProcessContent({
   const [taskOpen, setTaskOpen] = useState(
     positions.get(scope)?.taskOpen ?? false,
   );
+  useEffect(() => {
+    setTaskOpen(positions.get(scope)?.taskOpen ?? false);
+  }, [positions, scope]);
   const memberName = agent.codename ?? agent.name;
   const isRunning = agent.status === "running";
   const messages = useMemo(

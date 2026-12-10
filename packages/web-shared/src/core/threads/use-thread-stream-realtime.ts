@@ -69,10 +69,11 @@ export interface FileInMessage {
 
 /** Full BaseStream shape consumed by workspace pages. */
 type ExposedRealtimeThread = Omit<BaseStream<AgentThreadState>, "stop"> & {
-  stop: () => Promise<void>;
+  stop: (activeTaskId?: string) => Promise<void>;
   connectionPhase: ThreadConnectionPhase;
   readyForMutations: boolean;
   lastTurnStatus?: Turn["status"];
+  turns: readonly Turn[];
   /** The engine's own usage report (thread/tokenUsage/updated), if any. */
   tokenUsage?: Record<string, unknown> | null;
 };
@@ -400,8 +401,8 @@ export function useThreadStreamRealtime(
     interrupt: typeof interrupt;
     promise: Promise<void>;
   } | null>(null);
-  const stopRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  stopRef.current = () => {
+  const stopRef = useRef<(activeTaskId?: string) => Promise<void>>(() => Promise.resolve());
+  stopRef.current = (activeTaskId) => {
     const current = stopInFlightRef.current;
     if (current?.interrupt === interrupt) return current.promise;
 
@@ -411,7 +412,7 @@ export function useThreadStreamRealtime(
     };
     operation.promise = (async () => {
       try {
-        await interrupt();
+        await interrupt(activeTaskId);
       } finally {
         if (stopInFlightRef.current === operation) {
           stopInFlightRef.current = null;
@@ -421,7 +422,7 @@ export function useThreadStreamRealtime(
     stopInFlightRef.current = operation;
     return operation.promise;
   };
-  const stop = useCallback(() => stopRef.current(), []);
+  const stop = useCallback((activeTaskId?: string) => stopRef.current(activeTaskId), []);
 
   const refresh = useCallback(() => resume(), [resume]);
   const lastTurnStatus = state.turns.at(-1)?.status;
@@ -448,6 +449,7 @@ export function useThreadStreamRealtime(
       connectionPhase,
       readyForMutations,
       lastTurnStatus,
+      turns: state.turns,
       tokenUsage: state.tokenUsage,
     }),
     [
@@ -465,6 +467,7 @@ export function useThreadStreamRealtime(
       connectionPhase,
       readyForMutations,
       lastTurnStatus,
+      state.turns,
       state.tokenUsage,
     ],
   );

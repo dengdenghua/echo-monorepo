@@ -24,7 +24,7 @@ describe("rehypeSplitWordsIntoSpans", () => {
       {
         type: "element",
         tagName: "span",
-        properties: { className: "animate-fade-in inline" },
+        properties: { className: ["animate-fade-in", "inline"] },
         children: [{ type: "text", value: "answer" }],
       },
     ]);
@@ -37,7 +37,7 @@ describe("rehypeSplitWordsIntoSpans", () => {
       {
         type: "element",
         tagName: "span",
-        properties: { className: "animate-fade-in inline" },
+        properties: { className: ["animate-fade-in", "inline"] },
         children: [{ type: "text", value: "Hello" }],
       },
       { type: "text", value: " " },
@@ -102,7 +102,7 @@ describe("rehypeSplitWordsIntoSpans", () => {
     const span = node.children.find((c) => c.type === "element");
     expect(span).toMatchObject({
       tagName: "span",
-      properties: { className: "animate-fade-in inline" },
+      properties: { className: ["animate-fade-in", "inline"] },
       children: [{ type: "text", value: "词" }],
     });
   });

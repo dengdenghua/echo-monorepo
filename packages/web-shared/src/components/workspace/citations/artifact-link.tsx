@@ -1,4 +1,5 @@
 import type { AnchorHTMLAttributes } from "react";
+import type { ExtraProps } from "streamdown";
 
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
 import {
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { CitationLink } from "./citation-link";
 
 /** Link renderer for artifact markdown: citation: prefix → CitationLink, otherwise underlined text. */
-export function ArtifactLink(props: AnchorHTMLAttributes<HTMLAnchorElement>) {
+export function ArtifactLink({ node: _node, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & ExtraProps) {
   if (typeof props.children === "string") {
     const match = /^citation:(.+)$/.exec(props.children);
     if (match) {

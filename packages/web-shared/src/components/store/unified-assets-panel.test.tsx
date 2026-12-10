@@ -86,7 +86,7 @@ describe("UnifiedAssetsPanel", () => {
       expect(screen.getByText("GitHub 连接器")).toBeInTheDocument();
     });
     // 来源徽章
-    expect(screen.getAllByText("WorkBuddy").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Echo 云端").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Codex").length).toBeGreaterThan(0);
     // 调用参数
     expect(mocks.fetchUnifiedAssets).toHaveBeenCalledWith(

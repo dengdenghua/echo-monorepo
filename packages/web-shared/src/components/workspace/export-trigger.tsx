@@ -14,7 +14,6 @@ import {
   exportThreadAsJSON,
   exportThreadAsMarkdown,
 } from "@/core/threads/export";
-import type { AgentThread } from "@/core/threads/types";
 
 import { useThread } from "./messages/context";
 import { Tooltip } from "./tooltip";
@@ -35,7 +34,7 @@ export function ExportTrigger({ threadId }: { threadId: string }) {
         thread_id: threadId,
         updated_at: new Date().toISOString(),
         values: thread.values,
-      } as AgentThread;
+      };
 
       if (format === "markdown") {
         exportThreadAsMarkdown(agentThread, messages);

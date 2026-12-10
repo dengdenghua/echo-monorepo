@@ -31,6 +31,7 @@ import {
   resolveSidebarWidth,
 } from "./chat-page-layout-helpers";
 import {
+  SESSION_STATUS_CARD_INSET_PX,
   SESSION_STATUS_RAIL_MIN_CONTAINER_PX,
   SessionStatusRailAside,
   SessionStatusRailProvider,
@@ -277,12 +278,8 @@ export function ChatPageLayout({
     !fullWorkbench &&
     !secondaryPanel &&
     !sidebarOpen &&
-    (!Number.isFinite(containerWidth) || containerWidth >= SESSION_STATUS_RAIL_MIN_CONTAINER_PX);
+    Number.isFinite(containerWidth) && containerWidth >= SESSION_STATUS_RAIL_MIN_CONTAINER_PX;
   const statusRail = useSessionStatusRailHost({ canDock: canDockStatusRail, containerWidth });
-  const chatReserveStyle: CSSProperties | undefined =
-    !fullWorkbench && statusRail.chatRightReservePx > 0
-      ? { paddingRight: `${statusRail.chatRightReservePx}px` }
-      : undefined;
   const companionRightInsetPx =
     isNarrowViewport || fullWorkbench || (!secondaryPanel && !sidebarOpen)
       ? 0
@@ -635,6 +632,8 @@ export function ChatPageLayout({
           style={
             {
               "--chat-input-overlay-height": `${inputOverlayHeight || 160}px`,
+              "--chat-content-right-inset": `${statusRail.chatRightReservePx}px`,
+              "--chat-controls-right-inset": `${statusRail.dockedOpen ? SESSION_STATUS_CARD_INSET_PX : 0}px`,
             } as CSSProperties
           }
         >
@@ -647,7 +646,6 @@ export function ChatPageLayout({
           <div
             aria-hidden={fullWorkbench || undefined}
             inert={fullWorkbench || undefined}
-            style={chatReserveStyle}
             className={cn(
               "flex size-full min-w-0 flex-col items-center overflow-hidden",
               fullWorkbench && "invisible",
@@ -674,7 +672,7 @@ export function ChatPageLayout({
               "pointer-events-none absolute right-0 bottom-0 left-0 z-30 flex justify-center px-3 pb-3 [&>*]:pointer-events-auto",
               fullWorkbench
                 ? "pointer-events-none mx-auto w-full max-w-[760px] flex-col items-center gap-2 pb-6 pt-3 [&>*]:pointer-events-auto [&_[data-composer-context-strip]]:hidden [&_[data-composer-welcome]]:hidden [&_[data-composer-start]]:!translate-y-0"
-                : "bg-gradient-to-t from-background via-background/92 to-transparent pt-8",
+                : "pt-8",
             )}
           >
             {fullWorkbench && !composerExpanded && (
@@ -698,9 +696,8 @@ export function ChatPageLayout({
               </button>
             )}
             <div
-              style={chatReserveStyle}
               className={cn(
-                "w-full min-w-0",
+                "w-full min-w-0 pr-(--chat-content-right-inset)",
                 fullWorkbench && !composerExpanded && "hidden",
                 fullWorkbench &&
                   "rounded-3xl drop-shadow-[0_4px_16px_rgba(0,0,0,0.04)]",

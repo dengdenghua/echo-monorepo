@@ -6,7 +6,7 @@ import type { BaseStream } from "@/core/api/use-stream-types";
 import type { StreamVitals } from "@/core/realtime/stream-vitals";
 import type { AgentThreadState } from "@/core/threads";
 import { SubtasksProvider } from "@/core/tasks/context";
-import { renderWithProviders } from "@/test/harness";
+import { renderedText, renderWithProviders } from "@/test/harness";
 
 import type { LiveToolEvent } from "../live-tool-timeline";
 import {
@@ -28,14 +28,6 @@ import {
   deriveSubagentsFromMessages,
   InlineSubagentCards,
 } from "./inline-subagent-cards";
-
-// Streaming emphasis wraps the newest text in a span. Match the rendered
-// sentence rather than requiring a single DOM text node.
-function renderedText(text: string) {
-  return (_content: string, element: Element | null) =>
-    element?.textContent === text &&
-    !Array.from(element.children).some((child) => child.textContent === text);
-}
 
 vi.mock("../artifacts", () => ({
   useArtifacts: () => ({
@@ -1851,7 +1843,10 @@ describe("MessageList process trace lifecycle", () => {
 
     const { container } = renderMessageList({ thread });
 
-    expect(container.querySelectorAll(".size-8.rounded-md")).toHaveLength(1);
+    expect(
+      container.querySelectorAll('button[aria-label$="view member profile"]'),
+    ).toHaveLength(1);
+    expect(screen.getAllByAltText("Eve")).toHaveLength(1);
     expect(screen.getByText("我先核对两个文件。")).toBeInTheDocument();
     expect(screen.getByText("两个文件的字段定义一致。")).toBeInTheDocument();
   });

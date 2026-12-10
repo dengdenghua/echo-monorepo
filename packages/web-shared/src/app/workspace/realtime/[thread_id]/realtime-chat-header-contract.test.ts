@@ -93,9 +93,7 @@ describe("realtime compact chat header contract", () => {
   it("keeps REC independent and mounts the explicit share affordance", () => {
     const actions = sourceBetween(headerSource, "const headerActions", "return (");
 
-    expect(actions).toContain(
-      "recording={recorderPluginEnabled ? headerRecorder : null}",
-    );
+    expect(actions).toContain("recording={headerRecorder}");
     expect(actions).toContain("share={");
     expect(actions).toContain("<ShareMenu");
     expect(actions).toContain("iconOnly");

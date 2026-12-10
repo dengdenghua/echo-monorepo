@@ -107,18 +107,21 @@ describe("engine selection failures", () => {
     ).toBe("ECHO_DSH_ALLOW_CREATOR=1 required");
   });
 
-  test("Gemini falls back to setup instructions when detail is empty", () => {
+  test("Antigravity and ACP fall back to setup instructions when detail is empty", () => {
     const copy = executionEngineCopy("zh-CN");
     expect(
-      engineSelectionFailureMessage(copy, "gemini", "not_installed", ""),
-    ).toBe(copy.geminiCheckSetup);
+      engineSelectionFailureMessage(copy, "antigravity", "not_installed", ""),
+    ).toBe(copy.antigravityCheckSetup);
+    expect(
+      engineSelectionFailureMessage(copy, "acp", "not_installed", ""),
+    ).toBe(copy.acpCheckSetup);
     expect(
       engineSelectionFailureMessage(
         copy,
-        "gemini",
+        "antigravity",
         "unavailable",
-        "Gemini login required",
+        "Antigravity login required",
       ),
-    ).toBe("Gemini login required");
+    ).toBe("Antigravity login required");
   });
 });

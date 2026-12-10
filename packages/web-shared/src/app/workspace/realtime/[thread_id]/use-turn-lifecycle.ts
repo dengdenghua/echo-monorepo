@@ -457,10 +457,11 @@ export function useRealtimeStopController({
         .map((task) => task.task_id),
     [tasks.data?.active, threadId],
   );
+  const realtimeTaskId = activeTaskIds.find((id) => id.startsWith("trn_"));
+  const backgroundTaskIds = activeTaskIds.filter((id) => !id.startsWith("trn_"));
   const pauseActiveTasks = useCallback(async () => {
-    if (activeTaskIds.length === 0) return;
-    await Promise.allSettled(
-      activeTaskIds.map((taskId) =>
+    await Promise.all(
+      backgroundTaskIds.map((taskId) =>
         pauseTask.mutateAsync({
           taskId,
           reason: "user_request",
@@ -468,15 +469,15 @@ export function useRealtimeStopController({
         }),
       ),
     );
-  }, [activeTaskIds, pauseTask, t.chatPage.stopNote]);
+  }, [backgroundTaskIds, pauseTask, t.chatPage.stopNote]);
   const reportStopFailure = useCallback(() => {
     toast.error(t.chatPage.stopFailed);
   }, [t.chatPage.stopFailed]);
   return useThreadStopController({
     threadId,
-    stopThread,
-    pauseActiveTask: activeTaskIds.length > 0 ? pauseActiveTasks : undefined,
-    isRunning: isLoading,
+    stopThread: () => stopThread(realtimeTaskId),
+    pauseActiveTask: backgroundTaskIds.length > 0 ? pauseActiveTasks : undefined,
+    isRunning: isLoading || Boolean(realtimeTaskId),
     onFailure: reportStopFailure,
   });
 }

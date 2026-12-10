@@ -107,12 +107,12 @@ export function useTouchGestureEngine(
     type: string;
   } | null>(null);
 
+  const longPressTimer = useRef<number | null>(null);
+
   // 触控状态
   const touchStateRef = useRef({
     // 当前触控点
     touches: new Map<number, { x: number; y: number; startTime: number }>(),
-    // 长按定时器
-    longPressTimer: null as number | null,
     // 是否已触发长按
     longPressTriggered: false,
     // 是否正在拖拽
@@ -178,8 +178,7 @@ export function useTouchGestureEngine(
           emit({ action: "mouse_move", x: firstTouch.x, y: firstTouch.y });
         }
 
-        // 长按定时器
-        state.longPressTimer = window.setTimeout(() => {
+            longPressTimer.current = window.setTimeout(() => {
           if (state.touches.size === 1 && !state.dragging) {
             state.longPressTriggered = true;
             // 长按 → 右键
@@ -198,9 +197,9 @@ export function useTouchGestureEngine(
       // ── 双指：记录初始距离（缩放检测） ──
       if (touchCount === 2) {
         // 取消长按
-        if (state.longPressTimer) {
-          clearTimeout(state.longPressTimer);
-          state.longPressTimer = null;
+        if (longPressTimer.current) {
+          clearTimeout(longPressTimer.current);
+          longPressTimer.current = null;
         }
         const pts = Array.from(state.touches.values());
         state.initialPinchDist = Math.hypot(
@@ -211,9 +210,9 @@ export function useTouchGestureEngine(
 
       // ── 三指：特殊手势 ──
       if (touchCount === 3) {
-        if (state.longPressTimer) {
-          clearTimeout(state.longPressTimer);
-          state.longPressTimer = null;
+        if (longPressTimer.current) {
+          clearTimeout(longPressTimer.current);
+          longPressTimer.current = null;
         }
       }
     },
@@ -325,7 +324,7 @@ export function useTouchGestureEngine(
         }
 
         // 取消长按（移动超过阈值）
-        if (state.longPressTimer) {
+        if (longPressTimer.current) {
           const startDist = Math.hypot(
             firstTouch.x - state.dragStart.x,
             firstTouch.y - state.dragStart.y,
@@ -334,8 +333,8 @@ export function useTouchGestureEngine(
             startDist >
             config.dragThreshold / Math.max(rect.width, rect.height)
           ) {
-            clearTimeout(state.longPressTimer);
-            state.longPressTimer = null;
+            clearTimeout(longPressTimer.current);
+            longPressTimer.current = null;
           }
         }
       }
@@ -414,9 +413,9 @@ export function useTouchGestureEngine(
       }
 
       // 清除长按定时器
-      if (state.longPressTimer) {
-        clearTimeout(state.longPressTimer);
-        state.longPressTimer = null;
+      if (longPressTimer.current) {
+        clearTimeout(longPressTimer.current);
+        longPressTimer.current = null;
       }
 
       const touchCount = state.touches.size;

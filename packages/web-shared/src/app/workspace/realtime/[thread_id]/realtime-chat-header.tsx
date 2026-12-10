@@ -448,11 +448,7 @@ function RealtimeEchoAssistantHeader({
           variant="ghost"
           size="sm"
           data-testid="echo-team-roster-trigger"
-          aria-label={
-            locale.toLowerCase().startsWith("zh")
-              ? "团队值班表"
-              : "Team Duty Roster"
-          }
+          aria-label={petCopy.roster}
           title={
             locale.toLowerCase().startsWith("zh")
               ? "打开团队值班表（查看各角色执勤状态、配置默认派工路由与预算护栏）"
@@ -470,28 +466,20 @@ function RealtimeEchoAssistantHeader({
           )}
         >
           <UsersIcon className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">团队值班</span>
+          <span className="hidden sm:inline">{petCopy.roster}</span>
         </Button>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           data-testid="echo-handoff-trigger"
-          aria-label={
-            locale.toLowerCase().startsWith("zh")
-              ? "转交角色或拉起小组"
-              : "Handoff to role or squad"
-          }
-          title={
-            locale.toLowerCase().startsWith("zh")
-              ? "将当前会话浓缩转交给指定角色或拉起专项小组"
-              : "Hand off to specialist or squad"
-          }
+          aria-label={petCopy.handoffHint}
+          title={petCopy.handoffHint}
           onClick={() => setHandoffOpen(true)}
           className="h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8"
         >
           <ArrowRightLeftIcon className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">转交/拉群</span>
+          <span className="hidden sm:inline">{petCopy.handoff}</span>
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -500,8 +488,8 @@ function RealtimeEchoAssistantHeader({
               variant="ghost"
               size="icon"
               data-testid="echo-header-more-menu"
-              aria-label="更多操作"
-              title="更多操作"
+              aria-label={t.common.more}
+              title={t.common.more}
               className="size-[42px] text-muted-foreground hover:text-foreground sm:size-8"
             >
               <MoreHorizontalIcon className="size-4" aria-hidden="true" />

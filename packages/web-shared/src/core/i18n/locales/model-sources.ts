@@ -255,6 +255,8 @@ export function dshConnectionCopy(locale: string) {
         autoRefreshing: "等待登录中，完成后状态会自动刷新…",
         authEchoStore: (masked?: string | null) =>
           `已保存 Echo 隔离 DeepSeek API Key（${masked || "已配置"}）。`,
+        authEchoCustomModel: (masked?: string | null) =>
+          `已自动复用 Echo 模型目录中的 DeepSeek API Key（${masked || "已配置"}）。`,
         authEnv: (masked?: string | null) =>
           `已检测到环境变量 DEEPSEEK_API_KEY（${masked || "已配置"}）。`,
         authDshYaml: (masked?: string | null) =>
@@ -301,6 +303,8 @@ export function dshConnectionCopy(locale: string) {
           "Waiting for sign-in; status refreshes automatically when you finish…",
         authEchoStore: (masked?: string | null) =>
           `Using saved isolated DeepSeek API key (${masked || "configured"}).`,
+        authEchoCustomModel: (masked?: string | null) =>
+          `Automatically reusing DeepSeek API key from Echo's model catalog (${masked || "configured"}).`,
         authEnv: (masked?: string | null) =>
           `Detected DEEPSEEK_API_KEY in environment (${masked || "configured"}).`,
         authDshYaml: (masked?: string | null) =>

@@ -1,3 +1,4 @@
+import { readResponseJson } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
 import { authHeaders } from "@/core/auth/api";
 import { setSystemAiMode } from "@/core/privacy/api";
@@ -406,8 +407,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const text = await response.text().catch(() => "");
       throw new NASRequestError(path, response.status, text);
     }
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    return await readResponseJson<T>(response, { allowNoContent: true });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new NASRequestTimeoutError(path);
@@ -437,8 +437,7 @@ async function backendRequest<T>(path: string, init?: RequestInit): Promise<T> {
     const text = await response.text().catch(() => "");
     throw new NASRequestError(path, response.status, text);
   }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  return await readResponseJson<T>(response, { allowNoContent: true });
 }
 
 export async function startNASService(options?: {
@@ -459,8 +458,7 @@ export async function startNASService(options?: {
       `Storage start failed: ${response.status}${text ? ` - ${text}` : ""}`,
     );
   }
-  const body = (await response.json()) as NASServiceStartResponse;
-  return body;
+  return readResponseJson<NASServiceStartResponse>(response);
 }
 
 export function getNASManifest(): Promise<NASManifest> {

@@ -241,9 +241,11 @@ test("viewer can read but cannot submit or manage the group", async ({
       }),
     ).toBeVisible();
     await expect(viewer.page.getByTestId("chat-composer-input")).toBeDisabled();
-    await expect(
-      viewer.page.locator('[data-slot="task-collaborator-trigger"]'),
-    ).toHaveCount(0);
+    await viewer.page.locator('[data-slot="task-collaborator-trigger"]').click();
+    await expect(viewer.page.getByRole("menu")).toBeVisible();
+    await expect(viewer.page.locator("button[data-capability-kind]")).toHaveCount(0);
+    await expect(viewer.page.getByRole("button", { name: "Invite people", exact: true })).toHaveCount(0);
+    await viewer.page.keyboard.press("Escape");
     await expect(
       viewer.page.getByRole("button", { name: "添加消息回应", exact: true }),
     ).toBeDisabled();
@@ -322,7 +324,7 @@ test("project membership approval survives applicant refresh", async ({
       .fill("The team approved the launch checklist");
     await bob.page.getByTestId("chat-send-button").click();
     const decision = alice.page
-      .locator("article[data-message-seq]")
+      .locator('article[data-message-seq], [data-testid="human-message"]')
       .filter({ hasText: "The team approved the launch checklist" });
     await expect(decision).toBeVisible({ timeout: 20_000 });
     await expect(decision).toContainText("Bob reviewer");
@@ -337,6 +339,17 @@ test("project membership approval survives applicant refresh", async ({
     await alice.page.getByRole("menuitem", { name: "记录为项目决策" }).click();
     const result = await savedDecision;
     expect(result.ok(), await result.text()).toBeTruthy();
+    const receipt = await result.json();
+    expect(receipt.projection_pending).toBe(false);
+    await alice.page.reload();
+    const savedProject = await alice.context.request.get(`/api/projects/by-thread/${threadId}`);
+    expect(savedProject.ok()).toBeTruthy();
+    expect((await savedProject.json()).decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: receipt.target.id,
+        decision: "The team approved the launch checklist",
+      }),
+    ]));
     await bob.page.screenshot({
       path: info.outputPath("approved-project-member.png"),
       fullPage: true,
@@ -392,6 +405,52 @@ test("AI roster changes are staged, cancelable and durable", async ({
   }
 });
 
+test("simultaneous typed messages and reactions survive reconnect for both members", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  const alice = await person(browser, baseURL!, "alice");
+  const bob = await person(browser, baseURL!, "bob");
+  const pages = [alice.page, bob.page];
+  try {
+    const { threadId, room } = await group(alice);
+    await alice.page.goto(`/#/workspace/realtime/${threadId}`);
+    await join(bob, await invite(alice, room.id), "Bob");
+    const messages = ["Alice verified the checkpoint", "Bob verified the resumed batch"];
+    const messageRow = (page: Page, text: string) =>
+      page.getByTestId("human-message").filter({ hasText: text });
+    await Promise.all(pages.map((page, index) =>
+      page.getByTestId("chat-composer-input").fill(messages[index]!),
+    ));
+    await Promise.all(pages.map(page => page.getByTestId("chat-send-button").click()));
+    for (const page of pages) {
+      for (const text of messages) {
+        await expect(messageRow(page, text)).toHaveCount(1, { timeout: 20_000 });
+      }
+    }
+    const target = messages[1]!;
+    const rows = pages.map(page => messageRow(page, target));
+    await Promise.all(rows.map(async row => {
+      await row.hover();
+      await row.getByRole("button", { name: "添加消息回应" }).click();
+    }));
+    await Promise.all(rows.map(row => row.getByRole("button", { name: "用 👍 回应" }).click()));
+    for (const row of rows) {
+      await expect(row.getByRole("button", { name: "👍 2 人回应" })).toBeVisible();
+    }
+    await Promise.all(pages.map(page => page.reload()));
+    for (const page of pages) {
+      for (const text of messages) {
+        await expect(messageRow(page, text)).toHaveCount(1);
+      }
+      await expect(messageRow(page, target).getByRole("button", { name: "👍 2 人回应" })).toBeVisible();
+    }
+  } finally {
+    await Promise.all([alice.context.close(), bob.context.close()]);
+  }
+});
+
 test("mobile member sends a message visible to the owner and after refresh", async ({
   browser,
   baseURL,
@@ -411,8 +470,10 @@ test("mobile member sends a message visible to the owner and after refresh", asy
       alice.page.getByText(text, { exact: true }).first(),
     ).toBeVisible({ timeout: 20_000 });
     await expect(
-      alice.page.locator("article[data-message-seq]").filter({ hasText: text }),
+      alice.page.locator('article[data-message-seq], [data-testid="human-message"]').filter({ hasText: text }),
     ).toContainText("Mobile Bob");
+    await alice.page.reload();
+    await expect(alice.page.locator('article[data-message-seq], [data-testid="human-message"]').filter({ hasText: text })).toContainText("Mobile Bob");
     await bob.page.reload();
     await expect(
       bob.page.getByText(text, { exact: true }).first(),

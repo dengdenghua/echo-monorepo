@@ -151,12 +151,12 @@ export function useComposerEvents({
     };
     window.addEventListener(
       "echo:start-deep-research",
-      handler as EventListener,
+      handler,
     );
     return () => {
       window.removeEventListener(
         "echo:start-deep-research",
-        handler as EventListener,
+        handler,
       );
     };
   }, [allowAgentModes, onModeChange, setDraft, setResearchConfigOpen, textareaRef, threadId]);
@@ -187,11 +187,11 @@ export function useComposerEvents({
       setDraft((current) => (current.trim() ? current : lostText));
       setTimeout(() => textareaRef.current?.focus(), 0);
     };
-    window.addEventListener("echo:send-failed", handler as EventListener);
+    window.addEventListener("echo:send-failed", handler);
     return () => {
       window.removeEventListener(
         "echo:send-failed",
-        handler as EventListener,
+        handler,
       );
     };
   }, [setDraft, textareaRef, threadId]);

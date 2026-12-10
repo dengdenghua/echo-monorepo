@@ -52,6 +52,7 @@ import {
   useOptionalCollab,
   type CoworkRoomMessageActionsProps,
 } from "../collab";
+import { MessageReactionCounts, MessageReactionPicker } from "../collab/message-reactions";
 import {
   isExecutionPlanMessage,
   getExecutionPlanFromMessage,
@@ -66,6 +67,7 @@ import { ThreadMetaContext } from "./context";
 import { ProjectResultContent } from "./project-result-content";
 import { ProjectCommandContent } from "./project-command-content";
 import {
+  answerPlaybackInterval,
   STREAMING_TYPE_PRESETS,
   useStreamingTextBuffer,
 } from "@/hooks/use-streaming-text-buffer";
@@ -245,6 +247,9 @@ export const MessageListItem = memo(function MessageListItem({
     deliveryState === null &&
     (isHuman ||
       (assistantIsSettledAnswer && clipboardText.length > 0));
+  const reactionMessageId = collab && isHuman && message.id && deliveryState === null
+    ? `thread:${message.id}`
+    : null;
   const params = useParams();
   const threadIdForFeedback =
     explicitThreadId ??
@@ -409,6 +414,7 @@ export const MessageListItem = memo(function MessageListItem({
     <MessageContextMenu actions={menuActions} extra={additionalActions}>
       <AIElementMessage
         className={cn("group/conversation-message relative w-full", className)}
+        data-testid={isHuman ? "human-message" : undefined}
         from={isHuman && !isOtherHuman ? "user" : "assistant"}
       >
         <MessageContent
@@ -440,6 +446,9 @@ export const MessageListItem = memo(function MessageListItem({
             message={message}
             threadId={threadIdForFeedback}
           />
+        ) : null}
+        {reactionMessageId && allowConversationActions ? (
+          <MessageReactionCounts messageId={reactionMessageId} own={!isOtherHuman} />
         ) : null}
         {afterContent}
         {allowConversationActions &&
@@ -485,15 +494,15 @@ export const MessageListItem = memo(function MessageListItem({
                   {action.icon}
                 </button>
               ))}
+            {reactionMessageId && allowConversationActions ? (
+              <MessageReactionPicker messageId={reactionMessageId} alignEnd={!isOtherHuman} />
+            ) : null}
+            {additionalActions}
             <MessageMoreActions
               actions={menuActions}
               label={t.common.more}
               quickActionIds={["copy", "like", "dislike", "edit-or-regenerate"]}
-            >
-              <div className="flex flex-col items-start gap-1">
-                {additionalActions}
-              </div>
-            </MessageMoreActions>
+            />
           </div>
         )}
       </AIElementMessage>
@@ -622,11 +631,16 @@ function MessageContent_({
   // the target text
   // shrinking mid-stream (e.g. a draft being replaced): if the buffer ever
   // exceeds the target, fall back to the source text directly.
+  const targetIntervalMs = useMemo(
+    () => answerPlaybackInterval(visibleContentToDisplay),
+    [visibleContentToDisplay],
+  );
   const bufferedBody = useStreamingTextBuffer({
     targetText: visibleContentToDisplay,
     enabled: isCurrentlyStreaming,
     resetKey: message.id,
     ...STREAMING_TYPE_PRESETS.finalAnswer,
+    targetIntervalMs,
   });
   const renderedBody =
     bufferedBody.length <= visibleContentToDisplay.length

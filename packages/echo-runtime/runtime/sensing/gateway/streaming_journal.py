@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from runtime.adapters.instrumentation import trace_stage
 from runtime.memory.journal import Journal
+from runtime.memory.journal.codebuddy_usage import CodeBuddyUsageStore
 from runtime.memory.journal.journal import (
     JournalEvent,
     JournalEventType,
@@ -22,6 +23,7 @@ Subscriber = Callable[[JournalEvent], None]
 class StreamingJournal(Journal):
     def __init__(self, inner: Journal) -> None:
         self._inner = inner
+        self.codebuddy_usage: CodeBuddyUsageStore | None = None
         self._subscribers: list[Subscriber] = []
         self._lock = threading.RLock()
 

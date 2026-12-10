@@ -48,6 +48,15 @@ describe("CommandPalette", () => {
     );
   });
 
+  it("opens settings from the standalone workbench palette", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<><LocationProbe /><CommandPalette openSignal={1} /></>, {
+      initialRoute: "/workspace/workbench", locale: "zh-CN",
+    });
+    await user.click(await screen.findByRole("option", { name: /设置/ }));
+    expect(screen.getByTestId("palette-location")).toHaveTextContent("/workspace/settings");
+  });
+
   it("ignores global events and shortcuts when WorkspaceWindowFocusContext is false", () => {
     renderWithProviders(
       <WorkspaceWindowFocusContext.Provider value={false}>

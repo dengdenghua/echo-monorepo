@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import {
   useMemo,
   useRef,
@@ -105,7 +106,22 @@ export function useRealtimePageState({
     ...workbenchSurfaceSetters,
   });
 
-  const routeState = (location.state as ThreadRouteState | null) ?? null;
+  const routeState = useMemo<ThreadRouteState | null>(() => {
+    const state = objectLike(location.state);
+    if (!state) return null;
+    return {
+      threadOwnerAgentId:
+        typeof state.threadOwnerAgentId === "string"
+          ? state.threadOwnerAgentId
+          : undefined,
+      workspacePath:
+        typeof state.workspacePath === "string"
+          ? state.workspacePath
+          : undefined,
+      openProjectWorkbench: state.openProjectWorkbench === true,
+      openHumanInviteAfterCreate: state.openHumanInviteAfterCreate === true,
+    };
+  }, [location.state]);
   const isProjectHomeThread = Boolean(
     threadIdentity.threadIdentityQuery.data?.metadata?.["project_home"] ||
       threadIdentity.threadIdentityQuery.data?.values?.["project_home"],

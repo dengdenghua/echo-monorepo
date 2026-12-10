@@ -1,3 +1,10 @@
+import {
+  objectOf,
+  isString,
+  isStringArray,
+  objectLike,
+  isRecord,
+} from "@/core/utils/guards";
 import { useCallback, useEffect, useState } from "react";
 import { UserIcon, Loader2Icon } from "lucide-react";
 import { toast } from "sonner";
@@ -14,6 +21,15 @@ interface Template {
   category: string;
   tags: string[];
 }
+
+const isTemplate = objectOf({
+  name: isString,
+  display_name: isString,
+  description: isString,
+  icon: isString,
+  category: isString,
+  tags: isStringArray,
+});
 
 export function PersonalitySelector({
   agentName,
@@ -61,8 +77,13 @@ export function PersonalitySelector({
         if (!res.ok) {
           throw new Error(`HTTP ${res.status} ${res.statusText}`);
         }
-        const data = (await res.json()) as { templates?: Template[] };
-        if (!cancelled) setTemplates(data.templates ?? []);
+        const data = objectLike(await res.json());
+        if (!cancelled)
+          setTemplates(
+            Array.isArray(data?.templates)
+              ? data.templates.filter(isTemplate)
+              : [],
+          );
       } catch (err) {
         if (!cancelled) {
           console.warn("[personality] failed to load templates:", err);
@@ -92,7 +113,7 @@ export function PersonalitySelector({
         } else {
           const err = await res.json().catch(() => ({}));
           toast.error(
-            (err as { detail?: string }).detail ||
+            (isRecord(err) && typeof err.detail === "string" && err.detail) ||
               t.personality?.applyFailed ||
               "Failed to apply template",
           );

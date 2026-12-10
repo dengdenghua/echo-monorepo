@@ -17,7 +17,7 @@ export function readRecentWorkdirs(actor = currentActorId()): string[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = readActorScopedStorageValue(RECENT_WORKDIRS_KEY, actor);
-    const parsed = JSON.parse(raw ?? "[]") as unknown;
+    const parsed: unknown = JSON.parse(raw ?? "[]");
     return Array.isArray(parsed)
       ? parsed.filter(
           (item): item is string =>

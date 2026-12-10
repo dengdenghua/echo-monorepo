@@ -41,6 +41,9 @@ export interface ModelSelectorUxCopy {
   engineUpdateAvailable: (version: string) => string;
   updateNowCta: string;
   updatingCta: string;
+  byokSharedSource: string;
+  useMyCustomKeyCta: (modelLabel: string) => string;
+  addCustomKeyFallbackCta: string;
 }
 
 const zhCN: ModelSelectorUxCopy = {
@@ -85,6 +88,9 @@ const zhCN: ModelSelectorUxCopy = {
   engineUpdateAvailable: (version) => `有新版本 v${version}`,
   updateNowCta: "立即更新",
   updatingCta: "更新中…",
+  byokSharedSource: "自带 Key",
+  useMyCustomKeyCta: (modelLabel) => `改用自定义 Key（Echo · ${modelLabel}）`,
+  addCustomKeyFallbackCta: "无会员？添加自定义 API Key",
 };
 
 const enUS: ModelSelectorUxCopy = {
@@ -134,6 +140,9 @@ const enUS: ModelSelectorUxCopy = {
   engineUpdateAvailable: (version) => `Update v${version} available`,
   updateNowCta: "Update now",
   updatingCta: "Updating…",
+  byokSharedSource: "Custom Key",
+  useMyCustomKeyCta: (modelLabel) => `Use custom key (Echo · ${modelLabel})`,
+  addCustomKeyFallbackCta: "No subscription? Add custom API key",
 };
 
 const jaJP: ModelSelectorUxCopy = {
@@ -183,6 +192,9 @@ const jaJP: ModelSelectorUxCopy = {
   engineUpdateAvailable: (version) => `新バージョン v${version}`,
   updateNowCta: "今すぐ更新",
   updatingCta: "更新中…",
+  byokSharedSource: "独自 Key",
+  useMyCustomKeyCta: (modelLabel) => `独自 Key に切替（Echo · ${modelLabel}）`,
+  addCustomKeyFallbackCta: "サブスク不要で独自 API Key を追加",
 };
 
 const koKR: ModelSelectorUxCopy = {
@@ -231,6 +243,9 @@ const koKR: ModelSelectorUxCopy = {
   engineUpdateAvailable: (version) => `새 버전 v${version} 있음`,
   updateNowCta: "지금 업데이트",
   updatingCta: "업데이트 중…",
+  byokSharedSource: "직접 입력 Key",
+  useMyCustomKeyCta: (modelLabel) => `직접 입력 Key 사용 (Echo · ${modelLabel})`,
+  addCustomKeyFallbackCta: "구독 없이 API Key 추가",
 };
 
 export function modelSelectorUxCopy(locale: string): ModelSelectorUxCopy {

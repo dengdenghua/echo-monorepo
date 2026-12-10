@@ -1,3 +1,4 @@
+import { readResponseJson } from "@/core/api/request";
 import { authHeaders } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
 
@@ -16,12 +17,13 @@ export async function tvRequest<T>(
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  const data = await response.json().catch(() => null);
-  if (!response.ok)
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
     throw new Error(
       typeof data?.detail === "string"
         ? data.detail
         : `操作失败（${response.status}），请重试`,
     );
-  return data as T;
+  }
+  return readResponseJson<T>(response, { nullOnInvalid: true });
 }

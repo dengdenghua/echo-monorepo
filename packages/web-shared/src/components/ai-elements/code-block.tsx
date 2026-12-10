@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { Button } from "@/components/ui/button";
 import { swallow } from "@/core/utils/log";
 import { copyTextToClipboard } from "@/core/clipboard";
+import { hasOwnKey } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { horizontalScrollKey } from "@/components/ui/horizontal-scroll-region";
@@ -27,11 +28,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { BundledLanguage, ShikiTransformer } from "shiki";
+import type { ShikiTransformer } from "shiki";
 
 type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   code: string;
-  language: BundledLanguage;
+  language: string;
   showLineNumbers?: boolean;
   isStreaming?: boolean;
 };
@@ -100,17 +101,17 @@ function setCachedSanitizedHighlight(key: string, html: string): void {
 
 export async function highlightCode(
   code: string,
-  language: BundledLanguage,
+  language: string,
   showLineNumbers = false,
   theme: "one-light" | "one-dark-pro" = "one-dark-pro",
 ) {
-  const { codeToHtml } = await import("shiki");
+  const { bundledLanguages, codeToHtml } = await import("shiki");
   const transformers: ShikiTransformer[] = showLineNumbers
     ? [lineNumberTransformer]
     : [];
 
   return await codeToHtml(code, {
-    lang: language,
+    lang: language === "ansi" || hasOwnKey(bundledLanguages, language) ? language : "text",
     theme,
     transformers,
   });

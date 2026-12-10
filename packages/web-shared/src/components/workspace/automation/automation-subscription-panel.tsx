@@ -1,13 +1,9 @@
+import { objectLike } from "@/core/utils/guards";
 import { useEffect, useState } from "react";
 import { XIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentAutomationsTab } from "./agent-automations-tab";
 import { AutomationConfiguredTab } from "./automation-configured-tab";
 import { AutomationHistoryTab } from "./automation-history-tab";
@@ -68,12 +64,14 @@ export function AutomationSubscriptionPanel({
     return initial;
   });
   const [createOpen, setCreateOpen] = useState(false);
-  const [presetTemplate, setPresetTemplate] = useState<AutomationTemplate | null>(null);
+  const [presetTemplate, setPresetTemplate] =
+    useState<AutomationTemplate | null>(null);
 
   useEffect(() => {
     const onSetTab = (event: Event) => {
-      const detail = (event as CustomEvent<{ tab?: string }>).detail;
-      if (detail?.tab) {
+      const detail =
+        event instanceof CustomEvent ? objectLike(event.detail) : undefined;
+      if (typeof detail?.tab === "string" && detail.tab) {
         pendingAutomationPanelTab = null;
         setActiveTab(detail.tab);
       }

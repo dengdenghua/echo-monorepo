@@ -8405,7 +8405,7 @@ export const koKR: Translations = {
     typeLabelPromptCapability: "스토어 · 기능 설명",
     typeLabelTwinRole: "스토어 · 디지털 트윈 직무 템플릿",
     categoryDigitalTwin: "디지털 트윈",
-    expertsPanelTitle: "전문가 스토어 · WorkBuddy 클라우드",
+    expertsPanelTitle: "전문가 스토어 · Echo 클라우드",
     searchExpertsPlaceholder: "전문가 / 분야 / 태그 검색",
     expertTypeAgent: "전문가",
     expertTypeTeam: "팀",

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +10,7 @@ import { describe, expect, it } from "vitest";
  * neutralised by one rule in globals.css; hand-written stylesheets may track
  * only selectors whose text is always Latin.
  */
-const SRC = join(process.cwd(), "src");
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const globals = readFileSync(join(SRC, "styles/globals.css"), "utf8");
 
 /** Stylesheet rules allowed to track: their text never comes from a locale. */

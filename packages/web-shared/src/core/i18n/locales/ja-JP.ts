@@ -8511,7 +8511,7 @@ export const jaJP: Translations = {
     typeLabelPromptCapability: "ストア · 機能説明",
     typeLabelTwinRole: "ストア · デジタルツイン職務テンプレート",
     categoryDigitalTwin: "デジタルツイン",
-    expertsPanelTitle: "エキスパートストア · WorkBuddy クラウド",
+    expertsPanelTitle: "エキスパートストア · Echo クラウド",
     searchExpertsPlaceholder: "エキスパート / 分野 / タグを検索",
     expertTypeAgent: "エキスパート",
     expertTypeTeam: "チーム",

@@ -4,6 +4,7 @@
  * the panel always shows the most recent todo_write payload.
  */
 
+import { isRecord } from "@/core/utils/guards";
 import {
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -43,8 +44,8 @@ function coerceTodoItems(value: unknown): unknown[] {
       return [];
     }
   }
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-    const record = value as Record<string, unknown>;
+  if (isRecord(value)) {
+    const record = value;
     return coerceTodoItems(record.items ?? record.todos);
   }
   return [];
@@ -68,8 +69,8 @@ function extractLatestTodos(events: LiveToolEvent[]): TodoItem[] {
   const rawItems = coerceTodoItems(latest.input.items ?? latest.input.todos);
   const cleaned: TodoItem[] = [];
   for (const raw of rawItems) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const record = raw as Record<string, unknown>;
+    if (!isRecord(raw)) continue;
+    const record = raw;
     const content =
       typeof record.content === "string" && record.content.trim()
         ? record.content.trim()

@@ -38,8 +38,7 @@ export function WorkspaceContainer({
       {inElectron() && !embedded && (
         <div
           aria-hidden
-          className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-9"
-          style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+          className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-9 [-webkit-app-region:drag]"
         />
       )}
       {embeddedInWindow && sidebar && (

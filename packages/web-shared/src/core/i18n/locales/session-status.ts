@@ -9,6 +9,26 @@
 export interface SessionStatusCopy {
   /** The header trigger's name; the menu spans all of these sections. */
   menuTitle: string;
+  accountCredits: string;
+  claimCredits: string;
+  claimingCredits: string;
+  creditsClaimed: string;
+  claimUnconfirmed: string;
+  rewardExpired: string;
+  noCreditRewards: string;
+  rewardsUnavailable: string;
+  connectPortal: string;
+  portalPending: string;
+  lastTaskCharge: string;
+  localUsage: string;
+  refreshUsage: string;
+  usageLoading: string;
+  usageUnavailable: string;
+  noUsageRecords: string;
+  contextRoom: string;
+  contextHigh: string;
+  compactingNow: string;
+  usedPercent: (percent: string, estimated: boolean) => string;
   environment: string;
   workspace: string;
   copyPath: string;
@@ -86,6 +106,26 @@ export interface SessionStatusCopy {
 
 const zhCN: SessionStatusCopy = {
   menuTitle: "会话状态",
+  accountCredits: "CodeBuddy 账户积分",
+  claimCredits: "领取积分",
+  claimingCredits: "正在领取…",
+  creditsClaimed: "积分已领取",
+  claimUnconfirmed: "领取结果待确认，请刷新查看",
+  rewardExpired: "这笔奖励已不可领取",
+  noCreditRewards: "当前没有可领取的任务积分",
+  rewardsUnavailable: "暂时无法查询可领积分",
+  connectPortal: "连接官网账户",
+  portalPending: "请在官网窗口用同一 CodeBuddy 账号登录",
+  lastTaskCharge: "上次任务扣分",
+  localUsage: "本地用量",
+  refreshUsage: "刷新本地用量",
+  usageLoading: "正在读取用量…",
+  usageUnavailable: "暂时无法读取",
+  noUsageRecords: "暂无用量记录",
+  contextRoom: "上下文充足",
+  contextHigh: "上下文用量较高",
+  compactingNow: "正在压缩…",
+  usedPercent: (percent, estimated) => `${estimated ? "预计" : ""}已用 ${percent}`,
   environment: "环境",
   workspace: "工作区",
   copyPath: "复制路径",
@@ -155,6 +195,26 @@ const zhCN: SessionStatusCopy = {
 
 const enUS: SessionStatusCopy = {
   menuTitle: "Session status",
+  accountCredits: "CodeBuddy account credits",
+  claimCredits: "Claim credits",
+  claimingCredits: "Claiming credits…",
+  creditsClaimed: "Credits claimed",
+  claimUnconfirmed: "Claim unconfirmed. Refresh to check.",
+  rewardExpired: "This reward is no longer available",
+  noCreditRewards: "No task credits to claim",
+  rewardsUnavailable: "Credit rewards are unavailable",
+  connectPortal: "Connect website account",
+  portalPending: "Sign in with the same CodeBuddy account in the website window",
+  lastTaskCharge: "Last task charge",
+  localUsage: "Local usage",
+  refreshUsage: "Refresh local usage",
+  usageLoading: "Reading usage…",
+  usageUnavailable: "Usage unavailable",
+  noUsageRecords: "No usage recorded",
+  contextRoom: "Context has room",
+  contextHigh: "High context usage",
+  compactingNow: "Compacting…",
+  usedPercent: (percent, estimated) => `${estimated ? "Est. " : ""}${percent} used`,
   environment: "Environment",
   workspace: "Workspace",
   copyPath: "Copy path",
@@ -226,6 +286,26 @@ const enUS: SessionStatusCopy = {
 
 const jaJP: SessionStatusCopy = {
   menuTitle: "セッションの状態",
+  accountCredits: "CodeBuddy アカウントのクレジット",
+  claimCredits: "クレジットを受け取る",
+  claimingCredits: "受け取り中…",
+  creditsClaimed: "クレジットを受け取りました",
+  claimUnconfirmed: "受け取り結果を確認できません。更新してください",
+  rewardExpired: "この報酬は受け取れません",
+  noCreditRewards: "受け取れるタスク報酬はありません",
+  rewardsUnavailable: "報酬を取得できません",
+  connectPortal: "公式アカウントを接続",
+  portalPending: "公式サイトのウィンドウで同じ CodeBuddy アカウントにログインしてください",
+  lastTaskCharge: "前回の消費クレジット",
+  localUsage: "ローカル使用量",
+  refreshUsage: "ローカル使用量を更新",
+  usageLoading: "使用量を取得中…",
+  usageUnavailable: "使用量を取得できません",
+  noUsageRecords: "使用記録なし",
+  contextRoom: "コンテキストに余裕あり",
+  contextHigh: "コンテキスト使用量が高め",
+  compactingNow: "圧縮中…",
+  usedPercent: (percent, estimated) => `${estimated ? "推定 " : ""}${percent} 使用`,
   environment: "環境",
   workspace: "ワークスペース",
   copyPath: "パスをコピー",
@@ -297,6 +377,26 @@ const jaJP: SessionStatusCopy = {
 
 const koKR: SessionStatusCopy = {
   menuTitle: "세션 상태",
+  accountCredits: "CodeBuddy 계정 크레딧",
+  claimCredits: "크레딧 받기",
+  claimingCredits: "크레딧 받는 중…",
+  creditsClaimed: "크레딧을 받았습니다",
+  claimUnconfirmed: "수령 결과를 확인하려면 새로 고침하세요",
+  rewardExpired: "더 이상 받을 수 없는 보상입니다",
+  noCreditRewards: "받을 수 있는 작업 크레딧이 없습니다",
+  rewardsUnavailable: "받을 수 있는 크레딧을 확인할 수 없습니다",
+  connectPortal: "공식 계정 연결",
+  portalPending: "공식 사이트 창에서 동일한 CodeBuddy 계정으로 로그인하세요",
+  lastTaskCharge: "지난 작업 사용 크레딧",
+  localUsage: "로컬 사용량",
+  refreshUsage: "로컬 사용량 새로고침",
+  usageLoading: "사용량을 읽는 중…",
+  usageUnavailable: "사용량을 불러올 수 없음",
+  noUsageRecords: "사용 기록 없음",
+  contextRoom: "컨텍스트 여유 있음",
+  contextHigh: "컨텍스트 사용량 높음",
+  compactingNow: "압축 중…",
+  usedPercent: (percent, estimated) => `${estimated ? "예상 " : ""}${percent} 사용`,
   environment: "환경",
   workspace: "작업 공간",
   copyPath: "경로 복사",

@@ -102,3 +102,10 @@ export function renderWithProviders(
     ...renderOpts,
   });
 }
+
+/** Match a rendered sentence even when streaming emphasis splits its DOM text nodes. */
+export function renderedText(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.textContent === text &&
+    !Array.from(element.children).some((child) => child.textContent === text);
+}

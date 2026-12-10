@@ -259,7 +259,7 @@ export interface UseRealtimeThreadValue {
    * no turn is live. The returned promise resolves once the server has
    * acknowledged the interrupt RPC — not when the turn actually ends;
    * watch ``state.turns[last].status === "interrupted"`` for that. */
-  interrupt: () => Promise<void>;
+  interrupt: (activeTaskId?: string) => Promise<void>;
   /** Persist a compacted summary turn for older history, then refresh. */
   compact: (options?: {
     force?: boolean;

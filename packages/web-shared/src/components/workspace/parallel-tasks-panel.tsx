@@ -1,3 +1,4 @@
+import { hasOwnKey } from "@/core/utils/guards";
 import {
   CheckCircle2Icon,
   CircleAlertIcon,
@@ -29,7 +30,7 @@ const STATUS_ICON: Record<ParallelTaskStatus, typeof CircleIcon> = {
   partial: CircleAlertIcon,
 };
 
-function statusTone(status: ParallelTaskStatus): string {
+function statusTone(status: string): string {
   if (status === "completed") return "text-primary";
   if (status === "failed" || status === "cancelled" || status === "timed_out")
     return "text-destructive";
@@ -57,8 +58,10 @@ export function ParallelTasksPanel({
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       {tasks.map((task) => {
-        const status = task.status as ParallelTaskStatus;
-        const Icon = STATUS_ICON[status] ?? CircleIcon;
+        const status = task.status;
+        const Icon = hasOwnKey(STATUS_ICON, status)
+          ? STATUS_ICON[status]
+          : CircleIcon;
         return (
           <Card
             key={task.task_id}

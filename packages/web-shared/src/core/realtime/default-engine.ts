@@ -92,6 +92,6 @@ export function defaultExecutionEngine({
   if (readiness.codebuddyReady) return "codebuddy";
   if (readiness.antigravityReady) return "antigravity";
   if (readiness.dshReady) return "dsh";
-  if (readiness.echoReady) return "auto";
+  if (readiness.echoReady) return "echo";
   return initial;
 }

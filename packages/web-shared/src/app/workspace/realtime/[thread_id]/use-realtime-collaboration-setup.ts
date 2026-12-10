@@ -270,6 +270,7 @@ export function useRealtimeCollaborationSetup(
       threadId,
       replyTarget,
     });
+    if (isNewThread && collaborationEnabled) return { ...base, initialize_group_draft: true };
     if (!collabSessionQuery.data?.room_id) return base;
     return {
       ...base,
@@ -277,6 +278,7 @@ export function useRealtimeCollaborationSetup(
       speaker_display_name: realtimeParticipantName,
     };
   }, [
+    isNewThread,
     collabSessionQuery.data?.room_id,
     collaborationEnabled,
     collaborationRoster,

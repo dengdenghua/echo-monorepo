@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import {
   Fragment,
   lazy,
@@ -81,9 +82,16 @@ function StubResponseBannerHost() {
   useEffect(() => {
     if (!showStubBanner) return;
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<StubResponseDetail>).detail;
-      if (!detail?.method || !detail.path) return;
-      setLatest(detail);
+      if (!(event instanceof CustomEvent)) return;
+      const detail = objectLike(event.detail);
+      if (
+        typeof detail?.method !== "string" ||
+        !detail.method ||
+        typeof detail.path !== "string" ||
+        !detail.path
+      )
+        return;
+      setLatest({ method: detail.method, path: detail.path });
     };
     window.addEventListener(STUB_RESPONSE_EVENT, handler);
     return () => window.removeEventListener(STUB_RESPONSE_EVENT, handler);

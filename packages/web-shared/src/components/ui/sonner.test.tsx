@@ -35,7 +35,7 @@ it("adapts to #/tv dark surface and dismisses active toasts when crossing routes
   try {
     await waitFor(() => {
       const toaster = document.querySelector("[data-sonner-toaster]");
-      expect(toaster).toHaveAttribute("data-theme", "dark");
+      expect(toaster).toHaveAttribute("data-sonner-theme", "dark");
     });
 
     act(() => {
@@ -46,7 +46,7 @@ it("adapts to #/tv dark surface and dismisses active toasts when crossing routes
     expect(dismissSpy).toHaveBeenCalled();
     await waitFor(() => {
       const toaster = document.querySelector("[data-sonner-toaster]");
-      expect(toaster).toHaveAttribute("data-theme", "light");
+      expect(toaster).toHaveAttribute("data-sonner-theme", "light");
     });
   } finally {
     dismissSpy.mockRestore();

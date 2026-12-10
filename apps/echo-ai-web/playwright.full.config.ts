@@ -12,7 +12,7 @@ const backendHost = process.env.GATEWAY_HOST || "127.0.0.1";
 const backendBase = `http://${backendHost}:${backendPort}`;
 const backendConfig = process.env.ECHO_E2E_CONFIG || "config.e2e.yaml";
 const configDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(configDir, "..");
+const repoRoot = resolve(configDir, "../..");
 const rawE2eStateRoot =
   process.env.ECHO_E2E_STATE_ROOT || "test-results/full-stack-state";
 const e2eStateRoot = isAbsolute(rawE2eStateRoot)
@@ -43,20 +43,17 @@ const testMatch =
   process.env.ECHO_E2E_TEST_MATCH?.split(",")
     .map((entry) => entry.trim())
     .filter(Boolean) || defaultTestMatch;
-const backendEnv = [
-  // UI transport tests do not need a semantic model download on cold hosts.
-  "ECHO_EMBED_URL=http://127.0.0.1:1/v1",
-  "ECHO_FF_REGENERATION_ENABLED=0",
-  "ECHO_FF_CAMOUFLAGE_ENABLED=0",
-  "ECHO_FF_UI_AMBIENT_SUGGESTIONS=0",
-  `GATEWAY_PORT=${backendPort}`,
-  `ECHO_INTERNAL_GATEWAY_BASE_URL=${backendBase}`,
-  `ECHO_HOME=\"${e2eStateRoot}\"`,
-  `ECHO_DATA_DIR=\"${e2eDataDir}\"`,
-  `ECHO_CHANNEL_STATE=\"${join(e2eDataDir, "channel_state.json")}\"`,
-].join(" ");
-const withBackendEnv = (command: string) =>
-  `cross-env ${backendEnv} ${command}`;
+const backendEnv = {
+  ECHO_EMBED_URL: "http://127.0.0.1:1/v1",
+  ECHO_FF_REGENERATION_ENABLED: "0",
+  ECHO_FF_CAMOUFLAGE_ENABLED: "0",
+  ECHO_FF_UI_AMBIENT_SUGGESTIONS: "0",
+  GATEWAY_PORT: backendPort,
+  ECHO_INTERNAL_GATEWAY_BASE_URL: backendBase,
+  ECHO_HOME: e2eStateRoot,
+  ECHO_DATA_DIR: e2eDataDir,
+  ECHO_CHANNEL_STATE: join(e2eDataDir, "channel_state.json"),
+};
 
 const resolvedTestResultsRoot = resolve(repoRoot, "test-results");
 const e2eStateRootRelative = relative(resolvedTestResultsRoot, e2eStateRoot);
@@ -81,10 +78,10 @@ if (!reuseServers && !e2eStateRootIsDisposable) {
 // module side effect can delete SQLite's parent directory after startup.
 const prepareStateCommand = reuseServers
   ? ""
-  : `${withBackendEnv("node frontend/e2e/prepare-full-stack-state.mjs")} && `;
+  : "node apps/echo-ai-web/e2e/prepare-full-stack-state.mjs && ";
 const seedCollaborationCommand =
   process.env.ECHO_E2E_COLLAB === "1" && !reuseServers
-    ? `${withBackendEnv(`${pythonBin} frontend/e2e/seed-collaboration.py`)} && `
+    ? `"${pythonBin}" apps/echo-ai-web/e2e/seed-collaboration.py && `
     : "";
 
 /**
@@ -119,22 +116,23 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...devices["Desktop Chrome"], channel: process.env.ECHO_E2E_BROWSER_CHANNEL },
     },
   ],
 
   webServer: [
     {
-      command: `${prepareStateCommand}${seedCollaborationCommand}${withBackendEnv(
-        `${pythonBin} -m runtime serve --config "${backendConfig}" --host ${backendHost} --port ${backendPort}`,
-      )}`,
-      url: `${backendBase}/api/status`,
+      command: `${prepareStateCommand}${seedCollaborationCommand}"${pythonBin}" -m runtime serve --config "${backendConfig}" --host ${backendHost} --port ${backendPort}`,
+      env: backendEnv,
+      url: `${backendBase}/api/health`,
       cwd: repoRoot,
       reuseExistingServer: reuseServers,
       timeout: 120_000,
     },
     {
-      command: `cross-env GATEWAY_PORT=${backendPort} ECHO_INTERNAL_GATEWAY_BASE_URL=${backendBase} pnpm exec vite --host 0.0.0.0 --port ${frontendPort} --strictPort`,
+      env: { GATEWAY_PORT: backendPort, ECHO_INTERNAL_GATEWAY_BASE_URL: backendBase },
+      cwd: configDir,
+      command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${frontendPort} --strictPort`,
       url: `http://127.0.0.1:${frontendPort}`,
       reuseExistingServer: reuseServers,
       timeout: 90_000,

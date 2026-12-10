@@ -6,6 +6,7 @@
  * by sending the last-seen `seq` as `after_seq` on every (re)connect, so a
  * dropped connection backfills instead of losing history.
  */
+import { isRecord } from "@/core/utils/guards";
 import { useEffect, useRef, useState } from "react";
 
 import { getBackendBaseURL } from "@/core/config";
@@ -52,7 +53,16 @@ export function useSubAgentBusStream(
       onEvent: (msg) => {
         let event: SubAgentBusEvent;
         try {
-          event = JSON.parse(msg.data) as SubAgentBusEvent;
+          const frame: unknown = JSON.parse(msg.data);
+          if (!isRecord(frame) || typeof frame.type !== "string") return;
+          if (!isRecord(frame.payload)) return;
+          event = { type: frame.type, payload: frame.payload,
+            seq: typeof frame.seq === "number" ? frame.seq : undefined,
+            ts: typeof frame.ts === "number" ? frame.ts : undefined,
+            thread_id: typeof frame.thread_id === "string" ? frame.thread_id : undefined,
+            root_thread_id: typeof frame.root_thread_id === "string" ? frame.root_thread_id : undefined,
+            parent_thread_id: typeof frame.parent_thread_id === "string" ? frame.parent_thread_id : undefined,
+          };
         } catch (err) {
           swallow(err);
           return;

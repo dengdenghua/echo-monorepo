@@ -65,6 +65,11 @@ const DesktopWorkspaceShell = lazy(() =>
   })),
 );
 const MediaAppPage = lazy(() => import("@/app/apps/media/page"));
+const AssistantMobileCompanionPage = lazy(() =>
+  import("@/components/workspace/assistant-mobile-companion").then((m) => ({
+    default: m.AssistantMobileCompanion,
+  })),
+);
 const SLOW_PAGE_LOADING_MS = 8_000;
 
 export function PageLoading() {
@@ -139,6 +144,7 @@ export function AppRouter() {
 
             <Route element={<ProtectedRoute />}>
               <Route path="/settings" element={<SettingsRoute />} />
+              <Route path="/assistant-mobile" element={<AssistantMobileCompanionPage />} />
               <Route path="/desktop" element={<DesktopPage />} />
               <Route
                 path="/apps/photos"

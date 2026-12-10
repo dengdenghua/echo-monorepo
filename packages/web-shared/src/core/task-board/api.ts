@@ -1,13 +1,82 @@
 /** API client for the unified Task Board. */
 
+import {
+  isOneOf,
+  objectOf,
+  isNumber,
+  isString,
+  isRecord,
+  nullable,
+  isBoolean,
+  arrayOf,
+} from "@/core/utils/guards";
 import { getBackendBaseURL } from "@/core/config";
 import { authHeaders } from "@/core/auth/api";
 
 import type {
-  TaskBoardAllResponse,
+  TaskType, BoardStatus, TaskBoardAllResponse,
   TaskBoardStats,
   TaskBoardTimelineResponse,
 } from "./types";
+
+const isTaskType = (value: unknown): value is TaskType =>
+  isOneOf(value, ["background", "quest", "scheduled", "intelligence"]);
+const isStatus = (value: unknown): value is BoardStatus =>
+  isOneOf(value, [
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "paused",
+  ]);
+const taskFields = {
+  id: isString,
+  name: isString,
+  type: isTaskType,
+  status: isStatus,
+};
+const isTaskList = objectOf({
+  total: isNumber,
+  tasks: arrayOf(
+    objectOf({
+      ...taskFields,
+      phase: isString,
+      progress_pct: isNumber,
+      created_at: isString,
+      updated_at: isString,
+      started_at: nullable(isString),
+      finished_at: nullable(isString),
+      duration_ms: isNumber,
+      error: nullable(isString),
+      extra: isRecord,
+    }),
+  ),
+});
+const isTimeline = objectOf({
+  earliest_ms: isNumber,
+  latest_ms: isNumber,
+  tasks: arrayOf(
+    objectOf({
+      ...taskFields,
+      start_ms: isNumber,
+      end_ms: isNumber,
+      duration_ms: isNumber,
+      is_running: isBoolean,
+    }),
+  ),
+});
+const isCounts = (value: unknown): value is Record<string, number> =>
+  isRecord(value) && Object.values(value).every(isNumber);
+const isStats = objectOf({
+  total: isNumber,
+  by_status: isCounts,
+  by_type: isCounts,
+  avg_duration_ms: isNumber,
+  success_rate: isNumber,
+  running_count: isNumber,
+  queued_count: isNumber,
+});
 
 const BASE = () => `${getBackendBaseURL()}/api/task-board`;
 
@@ -30,7 +99,9 @@ export async function fetchAllTasks(params?: {
 
   const res = await fetch(url, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch tasks: ${res.statusText}`);
-  return res.json() as Promise<TaskBoardAllResponse>;
+  const data: unknown = await res.json();
+  if (!isTaskList(data)) throw new Error("Invalid task board response");
+  return data;
 }
 
 /**
@@ -39,7 +110,9 @@ export async function fetchAllTasks(params?: {
 export async function fetchStats(): Promise<TaskBoardStats> {
   const res = await fetch(`${BASE()}/stats`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch stats: ${res.statusText}`);
-  return res.json() as Promise<TaskBoardStats>;
+  const data: unknown = await res.json();
+  if (!isStats(data)) throw new Error("Invalid task board response");
+  return data;
 }
 
 /**
@@ -57,5 +130,7 @@ export async function fetchTimeline(params?: {
 
   const res = await fetch(url, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch timeline: ${res.statusText}`);
-  return res.json() as Promise<TaskBoardTimelineResponse>;
+  const data: unknown = await res.json();
+  if (!isTimeline(data)) throw new Error("Invalid task board response");
+  return data;
 }

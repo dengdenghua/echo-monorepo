@@ -19,6 +19,6 @@ export function textOfMessage(message: Message) {
   return null;
 }
 
-export function titleOfThread(thread: AgentThread) {
+export function titleOfThread(thread: Pick<AgentThread, "values">) {
   return thread.values?.title ?? "Untitled";
 }

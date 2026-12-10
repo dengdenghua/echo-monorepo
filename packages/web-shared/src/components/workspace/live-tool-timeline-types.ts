@@ -25,6 +25,23 @@ export interface LiveToolEvent {
   agentName?: string;
   input?: Record<string, unknown>;
   output?: unknown;
+  governance?: {
+    rootId?: string;
+    inputTokens?: number;
+    outputTokens?: number;
+    tokensUsed?: number;
+    costUsd?: number;
+    breaker?: string;
+    tripReason?: string;
+    activeLeases?: number;
+    tokenLimit?: number;
+    costLimitUsd?: number;
+  };
+  metadata?: {
+    supportsCancellation?: boolean;
+    inputStreamId?: string;
+    performanceMetrics?: Record<string, unknown>;
+  };
   parentToolUseId?: string;
   subAgentRole?: string;
   /** Cute codename assigned at spawn time (e.g. "Spark-3a4"). Set on

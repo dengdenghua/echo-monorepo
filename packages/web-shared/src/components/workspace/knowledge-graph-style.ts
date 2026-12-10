@@ -6,6 +6,7 @@
  * only accent and belongs to the focused entity and its edges. Every colour
  * resolves from an --echo-* token so both views follow Snow and Graphite.
  */
+import { hasOwnKey } from "@/core/utils/guards";
 import {
   CircleIcon,
   DiamondIcon,
@@ -179,9 +180,8 @@ export function readGraphPalette(
   const read = (name: string, fallbackValue: string) =>
     computed?.getPropertyValue(`--echo-${name}`).trim() || fallbackValue;
   const palette = { ...fallback };
-  for (const [key, token] of Object.entries(PALETTE_TOKENS) as Array<
-    [PaletteKey, GraphToken]
-  >) {
+  for (const [key, token] of Object.entries(PALETTE_TOKENS)) {
+    if (!hasOwnKey(PALETTE_TOKENS, key)) continue;
     palette[key] = read(token, fallback[key]);
   }
   palette.fontSans = read("font-sans", fallback.fontSans);

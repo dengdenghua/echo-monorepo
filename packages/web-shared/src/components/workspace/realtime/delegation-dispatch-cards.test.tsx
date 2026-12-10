@@ -40,6 +40,17 @@ vi.mock("@/core/agents", () => ({
 }));
 
 describe("DelegationDispatchCards", () => {
+  it("keeps out-of-order named results with the agent that delivered them", () => {
+    const dispatches = extractDelegationDispatches([{
+      id: "parallel", name: "call_agent_parallel", status: "done", startedAt: 1000, iteration: 1,
+      input: {specs: [{agent_id: "zero"}, {agent_id: "luna"}, {agent_id: "zero"}]},
+      output: {results: [{agent_id: "luna", answer: "Presentation draft"}, {agent_id: "zero", answer: "Research notes"}, {agent_id: "zero", answer: "Source links"}]},
+    }]);
+    expect(dispatches.map(d => [d.agentId, d.outputPreview])).toEqual([
+      ["zero", "Research notes"], ["luna", "Presentation draft"], ["zero", "Source links"],
+    ]);
+  });
+
   it("extracts single and parallel dispatches and supports takeover + squad actions", () => {
     mockNav.navigate.mockReset();
 
@@ -90,8 +101,7 @@ describe("DelegationDispatchCards", () => {
     expect(screen.getByText("已完成")).toBeInTheDocument();
     expect(screen.getAllByText("执行中")).toHaveLength(2);
 
-    // Expand summary preview
-    fireEvent.click(screen.getByRole("button", { name: /查看摘要/ }));
+    // A delivered result is visible on its owner's card.
     expect(
       screen.getByText("已定位到 token 解析空指针并修复"),
     ).toBeInTheDocument();

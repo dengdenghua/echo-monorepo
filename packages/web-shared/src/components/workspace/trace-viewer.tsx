@@ -1,4 +1,14 @@
 import {
+  objectOf,
+  objectLike,
+  arrayOf,
+  isString,
+  isNumber,
+  isRecord,
+  optional,
+  nullable,
+} from "@/core/utils/guards";
+import {
   ActivityIcon,
   AlertCircleIcon,
   ArrowLeftIcon,
@@ -24,7 +34,7 @@ import { cn } from "@/lib/utils";
 interface TraceSpan {
   span_id: string;
   name: string;
-  parent_span_id?: string;
+  parent_span_id?: string | null;
   duration_ms: number | null;
   status: string; // "ok" | "error"
   attributes?: Record<string, unknown>;
@@ -41,6 +51,26 @@ interface Trace {
 
 // ---------------------------------------------------------------------------
 // Helpers
+
+const isTrace = objectOf({
+  trace_id: isString,
+  thread_id: nullable(isString),
+  agent_name: nullable(isString),
+  created_at: isString,
+  spans: arrayOf(
+    objectOf({
+      span_id: isString,
+      name: isString,
+      parent_span_id: optional(nullable(isString)),
+      duration_ms: nullable(isNumber),
+      status: isString,
+      attributes: optional(isRecord),
+      events: optional(
+        arrayOf(objectOf({ name: isString, timestamp: isString })),
+      ),
+    }),
+  ),
+});
 // ---------------------------------------------------------------------------
 
 function formatDuration(ms: number | null | undefined): string {
@@ -353,8 +383,8 @@ export function TraceViewer({ className }: { className?: string }) {
         { headers: authHeaders() },
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { traces: Trace[] };
-      setTraces(data.traces ?? []);
+      const data = objectLike(await res.json());
+      setTraces(Array.isArray(data?.traces) ? data.traces.filter(isTrace) : []);
       setError(null);
     } catch (e) {
       swallow(e);
@@ -389,16 +419,14 @@ export function TraceViewer({ className }: { className?: string }) {
     try {
       const res = await fetch(`${getBackendBaseURL()}/api/trace/${traceId}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as {
-        success: boolean;
-        trace?: Trace;
-        error?: string;
-      };
-      if (data.success && data.trace) {
+      const data = objectLike(await res.json()) ?? {};
+      if (data.success && isTrace(data.trace)) {
         setSelectedTrace(data.trace);
         setSelectedSpan(null);
       } else {
-        setError(data.error ?? "Trace not found");
+        setError(
+          typeof data.error === "string" ? data.error : "Trace not found",
+        );
       }
     } catch (e) {
       swallow(e);

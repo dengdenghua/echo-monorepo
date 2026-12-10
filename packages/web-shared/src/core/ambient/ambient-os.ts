@@ -1,3 +1,4 @@
+import { isRecord } from "@/core/utils/guards";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { currentActorId } from "@/core/auth/api";
@@ -166,7 +167,7 @@ export function useTVVisibleThreads(
     () => JSON.stringify(readTVVisibleThreadList(actor)),
     () => "[]",
   );
-  return useMemo(() => new Set(JSON.parse(snapshot) as string[]), [snapshot]);
+  return useMemo(() => new Set<string>(JSON.parse(snapshot)), [snapshot]);
 }
 
 // ───────────────────── 3. 桌面 ↔ 客厅大屏跨端任务接力总线 ─────────────────────
@@ -193,8 +194,8 @@ function readAllHandoffs(actor = currentActorId()): CrossScreenHandoff[] {
     const now = Date.now();
     return parsed
       .filter((item): item is CrossScreenHandoff => {
-        if (!item || typeof item !== "object") return false;
-        const candidate = item as Partial<CrossScreenHandoff>;
+        if (!isRecord(item)) return false;
+        const candidate = item;
         return (
           typeof candidate.id === "string" &&
           (candidate.direction === "desktop-to-tv" ||
@@ -274,10 +275,7 @@ export function useCrossScreenHandoffs(
       ),
     () => "[]",
   );
-  return useMemo(
-    () => JSON.parse(snapshot) as CrossScreenHandoff[],
-    [snapshot],
-  );
+  return useMemo<CrossScreenHandoff[]>(() => JSON.parse(snapshot), [snapshot]);
 }
 
 // ───────────────────── 4. Meta Muse Sentinel 网页污点隔离与高危态势分析 ─────────────────────
@@ -426,8 +424,8 @@ export function readSurrogateHandles(
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((item): item is SurrogateCredentialHandle => {
-      if (!item || typeof item !== "object") return false;
-      const c = item as Partial<SurrogateCredentialHandle>;
+      if (!isRecord(item)) return false;
+      const c = item;
       return (
         typeof c.id === "string" &&
         typeof c.handle === "string" &&
@@ -498,8 +496,8 @@ export function useSurrogateHandles(
     () => JSON.stringify(readSurrogateHandles(actor)),
     () => "[]",
   );
-  return useMemo(
-    () => JSON.parse(snapshot) as SurrogateCredentialHandle[],
+  return useMemo<SurrogateCredentialHandle[]>(
+    () => JSON.parse(snapshot),
     [snapshot],
   );
 }

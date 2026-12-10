@@ -167,6 +167,12 @@ function stripInternalPromptEnvelopes(content: string): string {
   return cleanedContent;
 }
 
+export function normalizeRendererSpacing(line: string): string {
+  return line
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([，。！？；：,.!?;:])/g, "$1");
+}
+
 export function stripLeakedRendererMarkup(
   content: string,
   options: { trim?: boolean } = {},
@@ -183,11 +189,11 @@ export function stripLeakedRendererMarkup(
     lines.push(
       insideFence
         ? line
-        : line
-            .replace(INTERNAL_CONTROL_TAG_INLINE_RE, "")
-            .replace(INTERNAL_RENDERER_COMPONENT_TAG_INLINE_RE, "")
-            .replace(/[ \t]{2,}/g, " ")
-            .replace(/\s+([，。！？；：,.!?;:])/g, "$1"),
+        : normalizeRendererSpacing(
+            line
+              .replace(INTERNAL_CONTROL_TAG_INLINE_RE, "")
+              .replace(INTERNAL_RENDERER_COMPONENT_TAG_INLINE_RE, ""),
+          ),
     );
   }
   const stripped = lines.join("\n").replace(/^\n+/, "");
@@ -201,20 +207,21 @@ export function stripLeakedRendererMarkup(
  */
 export function sanitizeLegacyGuardDiagnostic(content: string): string {
   const text = content.trim();
-  const guardMatch = text.match(
-    /(?:「|\b)([a-z][a-z0-9-]*(?:[ -][a-z0-9-]+)* guard)(?:」|\b)/i,
-  );
   const isFailureDiagnostic =
     /任务未(?:能|完成)|这轮任务没有完成|质量提示|未通过证据门禁|最后一次拦截原因/i.test(
       text,
     ) ||
     (/(?:系统|system).{0,120}(?:拦截|阻止|拒绝|blocked|rejected)/i.test(text) &&
       /(?:我.{0,80}(?:回复|最终答案|收尾)|my final answer)/i.test(text));
+  if (!isFailureDiagnostic) return content;
+  const guardMatch = text.match(
+    /(?:「|\b)([a-z][a-z0-9-]*(?:[ -][a-z0-9-]+)* guard)(?:」|\b)/i,
+  );
   const leakedCompletenessReason =
     /The proposed Final Answer (?:only announces|only promises|is empty)|Execute the stated (?:read|search)|not a completed answer/i.test(
       text,
     );
-  if ((!guardMatch && !leakedCompletenessReason) || !isFailureDiagnostic) {
+  if (!guardMatch && !leakedCompletenessReason) {
     return content;
   }
 

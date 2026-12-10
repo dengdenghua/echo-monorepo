@@ -19,7 +19,7 @@ import {
   usePauseTask,
   useResumeTask,
   useTasks,
-  tasksQueryRootKey,
+  TASKS_KEY,
 } from "@/core/tasks/hooks";
 import type { PauseReason } from "@/core/tasks/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -42,7 +42,7 @@ export function PausedTasksBanner({ className }: Props) {
     external: b.reasonExternal,
     client_disconnect: b.reasonExternal,
     approval_required: t.toolApproval.requiresApproval,
-  } as Record<PauseReason, string>;
+  };
   const tasks = useTasks("all");
   const resume = useResumeTask();
   const remove = useDeleteTask();
@@ -66,7 +66,7 @@ export function PausedTasksBanner({ className }: Props) {
   // Implementation note.
   useEffect(() => {
     const handler = () => {
-      void qc.invalidateQueries({ queryKey: tasksQueryRootKey() });
+      void qc.invalidateQueries({ queryKey: TASKS_KEY });
     };
     window.addEventListener("echo:task_changed", handler);
     return () => window.removeEventListener("echo:task_changed", handler);

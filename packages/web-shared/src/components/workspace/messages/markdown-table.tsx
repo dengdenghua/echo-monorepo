@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect, type HTMLAttributes } from "react";
+import type { Element, ElementContent } from "hast";
 import { CheckIcon, CopyIcon, DownloadIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,20 +31,50 @@ export function serializeTable(rows: string[][], format: "markdown" | "csv") {
   return lines.join("\n");
 }
 
+function headerText(node: ElementContent): string {
+  if (node.type === "text") return node.value;
+  return node.type === "element" ? node.children.map(headerText).join("") : "";
+}
+
+// GFM supplies the complete header before any body rows. Using only the
+// header keeps widths identical during playback, after settlement and reload.
+function columnWidths(table?: Element) {
+  const head = table?.children.find(
+    (n) => n.type === "element" && n.tagName === "thead",
+  );
+  if (head?.type !== "element") return [];
+  const row = head.children.find(
+    (n) => n.type === "element" && n.tagName === "tr",
+  );
+  if (row?.type !== "element") return [];
+  return row.children.flatMap((cell) => {
+    if (cell.type !== "element" || cell.tagName !== "th") return [];
+    const title = headerText(cell).trim();
+    if (
+      /说明|描述|备注|原因|详情|description|details|notes|summary/i.test(title)
+    )
+      return [12];
+    if (cell.properties.align === "right" || title.length <= 3) return [4.5];
+    return [Math.min(10, Math.max(6, title.length * 0.65 + 2))];
+  });
+}
+
 /** Keep table controls outside the scroller and use the app's native/browser
  * clipboard fallback, so copying also works in embedded desktop browsers. */
 export function MarkdownTable({
   children,
   className,
-  node: _node,
+  node,
   isStreaming = false,
   ...props
 }: HTMLAttributes<HTMLTableElement> & {
-  node?: unknown;
+  node?: Element;
   isStreaming?: boolean;
 }) {
   const { t } = useI18n();
   const tableLabel = t.common.tableContents;
+  const widths = columnWidths(node);
+  const totalWidth = widths.reduce((total, width) => total + width, 0);
   const ref = useRef<HTMLTableElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -166,8 +197,23 @@ export function MarkdownTable({
           {...props}
           ref={ref}
           data-streamdown="table"
-          className={cn("w-max min-w-full", className)}
+          className={cn("w-full table-fixed", className)}
+          style={
+            totalWidth
+              ? { ...props.style, minWidth: `${totalWidth}rem` }
+              : props.style
+          }
         >
+          {totalWidth > 0 && (
+            <colgroup>
+              {widths.map((width, index) => (
+                <col
+                  key={index}
+                  style={{ width: `${(width / totalWidth) * 100}%` }}
+                />
+              ))}
+            </colgroup>
+          )}
           {children}
         </table>
       </div>

@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync, readdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { mergeProfessions } from "@/core/agents/profession-catalog";
 import type { Agent } from "@/core/agents/types";
 import { PixelAgentAvatar } from "./pixel-agent-avatar";
 
 describe("occupation portraits", () => {
   it("gives every current occupation distinct visible artwork and keeps it stable", () => {
-    const catalogRoot = "../extensions/echo-agent-catalog/agents";
+    const catalogRoot = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../../extensions/echo-agent-catalog/agents",
+    );
     const agents = readdirSync(catalogRoot).filter(id => id.startsWith("twin_")).map(id => {
       const profile = JSON.parse(readFileSync(`${catalogRoot}/${id}/profile.jsonc`, "utf8"));
       return { name: id, display_name: profile.name, description: profile.description } as Agent;

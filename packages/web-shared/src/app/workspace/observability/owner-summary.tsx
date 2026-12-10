@@ -4,6 +4,7 @@
  * healthy, warning for work waiting on the owner, breach for a real failure or
  * an unreachable backend). The developer dashboard lives behind 开发者详情.
  */
+import { objectLike } from "@/core/utils/guards";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRightIcon, RefreshCwIcon } from "lucide-react";
 import { useMemo } from "react";
@@ -125,7 +126,7 @@ export function ownerRunStatus(
  * budget_commit from an auxiliary model call) as untitled "running" rows
  * that never finish; they are not tasks. */
 function isOwnerTask(run: AgentTraceTaskRun): boolean {
-  return Boolean(run.thread_id || run.title?.trim() || run.goal?.trim());
+  return Boolean(run.thread_id || run.title?.trim() || ("goal" in run && typeof run.goal === "string" && run.goal.trim()));
 }
 
 export function toOwnerRuns(
@@ -229,7 +230,15 @@ async function fetchBackendHealth(): Promise<BackendHealth> {
     headers: authHeaders(),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return (await response.json()) as BackendHealth;
+  const data = objectLike(await response.json());
+  const lifecycle = objectLike(data?.lifecycle);
+  return {
+    status: typeof data?.status === "string" ? data.status : undefined,
+    lifecycle:
+      typeof lifecycle?.restartRequired === "boolean"
+        ? { restartRequired: lifecycle.restartRequired }
+        : undefined,
+  };
 }
 
 export function OwnerHealthSummary() {
@@ -352,7 +361,7 @@ export function OwnerHealthSummary() {
             {updatedAt > 0 ? (
               <span>
                 {copy.updatedAt(
-                  formatRelativeTimestamp(updatedAt, locale as Locale),
+                  formatRelativeTimestamp(updatedAt, locale),
                 )}
               </span>
             ) : null}
@@ -467,7 +476,7 @@ export function OwnerHealthSummary() {
                   <OwnerRunRow
                     run={run}
                     copy={copy}
-                    locale={locale as Locale}
+                    locale={locale}
                     href={run.threadId ? threadHref(run.threadId) : null}
                   />
                 </li>

@@ -1,5 +1,6 @@
 "use client";
 
+import { isRecord } from "@/core/utils/guards";
 import {
   ActivityIcon,
   BrainCircuitIcon,
@@ -36,6 +37,13 @@ interface ThinkingSignalDetail {
   threadId?: string | null;
   type?: string | null;
   iteration?: number | null;
+}
+
+declare global {
+  interface WindowEventMap {
+    "echo:react_step": CustomEvent<ReactStepDetail>;
+    "echo:thinking_signal": CustomEvent<ThinkingSignalDetail>;
+  }
 }
 
 interface FeedbackEntry {
@@ -167,12 +175,8 @@ function contentPreviewFromEvent(event: LiveToolEvent): string | undefined {
     const preview = previewBlock(event.input?.[key]);
     if (preview) return preview;
   }
-  if (
-    typeof event.output === "object" &&
-    event.output !== null &&
-    !Array.isArray(event.output)
-  ) {
-    const output = event.output as Record<string, unknown>;
+  if (isRecord(event.output)) {
+    const output = event.output;
     for (const key of CONTENT_PREVIEW_KEYS) {
       const preview = previewBlock(output[key]);
       if (preview) return preview;
@@ -230,8 +234,8 @@ function outputFeedback(event: LiveToolEvent | null): string | null {
   if (event.output === undefined || event.output === null) return null;
   if (typeof event.output === "string")
     return compactInline(event.output, 220) ?? null;
-  if (typeof event.output === "object" && !Array.isArray(event.output)) {
-    const record = event.output as Record<string, unknown>;
+  if (isRecord(event.output)) {
+    const record = event.output;
     const value = valueAt(record, [
       "error",
       "stderr",
@@ -269,8 +273,8 @@ export function LiveRunFeedbackPanel({
   const lastThinkingAtRef = useRef(0);
 
   useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<ReactStepDetail>).detail;
+    const handler = (event: CustomEvent<ReactStepDetail>) => {
+      const detail = event.detail;
       if (!detail) return;
       if (threadId && detail.threadId && detail.threadId !== threadId) return;
       setPhase(detail.currentPhase ?? null);
@@ -301,8 +305,8 @@ export function LiveRunFeedbackPanel({
   }, [threadId]);
 
   useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<ThinkingSignalDetail>).detail;
+    const handler = (event: CustomEvent<ThinkingSignalDetail>) => {
+      const detail = event.detail;
       if (!detail) return;
       if (threadId && detail.threadId && detail.threadId !== threadId) return;
       const now = Date.now();

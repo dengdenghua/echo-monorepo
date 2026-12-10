@@ -399,6 +399,7 @@ function RealtimePageContent({
         pageState.localStartedThreadIdRef.current = null;
         onLocalThreadStart(null);
         void pageState.qc.invalidateQueries({ queryKey: ["threads", "search"] });
+        void pageState.qc.invalidateQueries({ queryKey: ["engine-usage-summary"] });
         workspace.commitThreadRoute();
       },
     }),
@@ -525,6 +526,7 @@ function RealtimePageContent({
     session,
   });
   const composerProps = buildComposerSectionProps({
+    ownerName: displayAgent?.display_name || (currentTaskAgentName === "echo" ? "Echo" : currentTaskAgentName),
     threadId,
     thread,
     isNewThread,

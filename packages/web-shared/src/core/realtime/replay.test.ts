@@ -9,7 +9,8 @@
 // out which before touching the fixture.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -29,11 +30,9 @@ import {
 
 // ── Fixture loading ───────────────────────────────────────────
 
-// Vitest runs from the frontend root; jsdom rewrites import.meta.url to an
-// http URL, so resolve fixtures from the working directory instead.
-const FIXTURE_DIR = join(
-  process.cwd(),
-  "src/core/realtime/__fixtures__",
+const FIXTURE_DIR = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "__fixtures__",
 );
 
 function loadGoldenEvents(): SequencedLoggedEvent[] {

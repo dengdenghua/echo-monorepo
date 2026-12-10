@@ -8,6 +8,39 @@ from typing import Any
 _logger = logging.getLogger("runtime.sensing.gateway.thread_state_router")
 
 
+def _resolve_title_model(
+    model_router: Any,
+    thread: dict[str, Any],
+    default_model: str,
+) -> str:
+    """Pick a routed model for auto-title instead of hitting an unrouted default."""
+    has_route = getattr(model_router, "has", None)
+    if not callable(has_route):
+        return default_model
+    try:
+        if has_route(default_model):
+            return default_model
+    except Exception:  # noqa: BLE001 — keep optional router checks non-fatal
+        return default_model
+    metadata = thread.get("metadata") if isinstance(thread.get("metadata"), dict) else {}
+    last_model = str(metadata.get("last_model") or "").strip()
+    if last_model:
+        try:
+            if has_route(last_model):
+                return last_model
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        from runtime.platform.models.rescue_policy import next_custom_model_fallback
+
+        candidate = next_custom_model_fallback("", set(), require_tool_use=False)
+        if candidate and has_route(candidate):
+            return candidate
+    except Exception:  # noqa: BLE001
+        pass
+    return default_model
+
+
 def build_auto_title_service(store: Any, *, model_router: Any = None) -> Any:
     """Wire a session-title service for first-turn automatic titles."""
     if store is None:
@@ -45,9 +78,10 @@ def build_auto_title_service(store: Any, *, model_router: Any = None) -> Any:
                 f"{first_human['content'].strip()[:400]}"
             )
             try:
+                title_model = _resolve_title_model(model_router, thread, _TITLE_MODEL)
                 response = model_router.call(
                     ModelRequest(
-                        model=_TITLE_MODEL,
+                        model=title_model,
                         messages=[Message(role="user", content=prompt)],
                         max_tokens=60,
                         temperature=0.2,

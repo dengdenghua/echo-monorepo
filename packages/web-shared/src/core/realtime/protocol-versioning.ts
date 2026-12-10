@@ -23,6 +23,7 @@
  * // 自动适配为内部格式
  */
 
+import { isRecord } from "@/core/utils/guards";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline";
 
 // ============================================================================
@@ -151,21 +152,22 @@ export class EventAdapterV1 implements EventAdapter {
   }
 
   adapt(rawEvent: BaseRealtimeEvent): LiveToolEvent | null {
+    if (!isRecord(rawEvent)) return null;
     const type = rawEvent.type;
 
     if (type === "tool_start" || type === "sub_tool_start") {
-      return this._adaptToolStart(rawEvent as ToolStartEventRaw);
+      return this._adaptToolStart(rawEvent);
     }
 
     if (type === "tool_end" || type === "sub_tool_end") {
-      return this._adaptToolEnd(rawEvent as ToolEndEventRaw);
+      return this._adaptToolEnd(rawEvent);
     }
 
     // 未知类型
     return null;
   }
 
-  private _adaptToolStart(raw: ToolStartEventRaw): LiveToolEvent | null {
+  private _adaptToolStart(raw: BaseRealtimeEvent & Record<string, unknown>): LiveToolEvent | null {
     const name = this._stringValue(raw.tool_name ?? raw.name);
     const id = this._stringValue(raw.tool_call_id);
 
@@ -185,7 +187,7 @@ export class EventAdapterV1 implements EventAdapter {
     };
   }
 
-  private _adaptToolEnd(raw: ToolEndEventRaw): LiveToolEvent | null {
+  private _adaptToolEnd(raw: BaseRealtimeEvent & Record<string, unknown>): LiveToolEvent | null {
     const name = this._stringValue(raw.tool_name ?? raw.name);
     const id = this._stringValue(raw.tool_call_id);
 
@@ -222,10 +224,7 @@ export class EventAdapterV1 implements EventAdapter {
   }
 
   private _recordValue(value: unknown): Record<string, unknown> | undefined {
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      return value as Record<string, unknown>;
-    }
-    return undefined;
+    return isRecord(value) ? value : undefined;
   }
 
   private _terminalStatus(value: unknown): LiveToolEvent["status"] {
@@ -263,29 +262,35 @@ export class EventAdapterV2 implements EventAdapter {
     const v1Adapter = new EventAdapterV1();
     const adapted = v1Adapter.adapt(rawEvent);
 
-    if (!adapted) return null;
+    if (!adapted || !isRecord(rawEvent)) return null;
 
     // 增强 V2 特性
     if (rawEvent.type === "tool_start") {
-      const raw = rawEvent as ToolStartEventRaw;
       return {
         ...adapted,
         // V2 新字段映射到扩展元数据
         metadata: {
-          supportsCancellation: raw.supports_cancellation,
-          inputStreamId: raw.input_stream_id,
+          supportsCancellation:
+            typeof rawEvent.supports_cancellation === "boolean"
+              ? rawEvent.supports_cancellation
+              : undefined,
+          inputStreamId:
+            typeof rawEvent.input_stream_id === "string"
+              ? rawEvent.input_stream_id
+              : undefined,
         },
-      } as LiveToolEvent;
+      };
     }
 
     if (rawEvent.type === "tool_end") {
-      const raw = rawEvent as ToolEndEventRaw;
       return {
         ...adapted,
         metadata: {
-          performanceMetrics: raw.performance_metrics,
+          performanceMetrics: isRecord(rawEvent.performance_metrics)
+            ? rawEvent.performance_metrics
+            : undefined,
         },
-      } as LiveToolEvent;
+      };
     }
 
     return adapted;

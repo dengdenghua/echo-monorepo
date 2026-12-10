@@ -47,6 +47,26 @@ const agents: Agent[] = [
 ];
 
 describe("TaskCollaboratorControl", () => {
+  it("labels online participants independently from the AI member count", () => {
+    renderWithProviders(
+      <TaskCollaboratorControl
+        agents={agents}
+        selectedAgents={[]}
+        selectedAgentIds={[]}
+        teamMode="chat"
+        onSelectedAgentIdsChange={vi.fn()}
+        onTeamModeChange={vi.fn()}
+        roster={[]}
+        onlineCount={2}
+        labelPrefix="AI"
+      />,
+      { locale: "zh-CN" },
+    );
+    const button = screen.getByRole("button", { name: "AI 成员 1 · 2 人在线" });
+    expect(button).toHaveTextContent("2 人在线");
+    expect(button).not.toHaveTextContent("2/1");
+  });
+
   it("discards staged selections on cancel and preserves existing members", async () => {
     const user = userEvent.setup();
     const save = vi.fn();

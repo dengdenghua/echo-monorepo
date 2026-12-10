@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import { useEffect } from "react";
 
 const IGNORED_REASONS = new Set(["annotation", "reaction", "pin"]);
@@ -12,9 +13,8 @@ export function useTeamThreadUpdateRefresh(
       return;
     }
     const handleTeamThreadUpdate = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ threadId?: string; reason?: string }>
-      ).detail;
+      const detail =
+        event instanceof CustomEvent ? objectLike(event.detail) : undefined;
       const targetThreadId =
         typeof detail?.threadId === "string" ? detail.threadId.trim() : "";
       if (targetThreadId && targetThreadId !== threadId) return;

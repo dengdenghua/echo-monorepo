@@ -387,14 +387,16 @@ export function AgentCoreVisual({
         >
           {switchAgents.map((candidate) => {
             const active = candidate.id === agent.id;
-            const avatar = candidate.avatar_url
-              ? withAgentAvatarVersion(candidate.avatar_url)
+            const avatarUrl = active ? agent.avatar_url : candidate.avatar_url;
+            const avatar = avatarUrl
+              ? withAgentAvatarVersion(avatarUrl)
               : null;
             return (
               <button
                 key={candidate.id}
                 ref={active ? activeSwitchAgentRef : undefined}
                 type="button"
+                aria-pressed={active}
                 aria-label={t.agentRoleProfile.switchToAgent(
                   candidate.display_name,
                 )}

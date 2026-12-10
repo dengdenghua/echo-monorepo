@@ -3,7 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 
-import { CodeBlock, CodeBlockCopyButton } from "./code-block";
+import { CodeBlock, CodeBlockCopyButton, highlightCode } from "./code-block";
+
+it("renders an unrecognized fence language as plain text", async () => {
+  const html = await highlightCode("a < b", "echo-custom-format");
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  expect(doc.querySelector("pre code")?.textContent).toBe("a < b");
+});
 
 describe("CodeBlockCopyButton", () => {
   afterEach(() => vi.unstubAllGlobals());

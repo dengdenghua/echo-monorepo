@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import { authHeaders } from "@/core/auth/api";
 import { databaseFileRoute } from "@/core/storage/file-location";
 import { ArtifactLoadError } from "./loader";
@@ -38,11 +39,7 @@ export async function locateArtifactRoute(
   });
   if (!response.ok)
     throw new ArtifactLoadError(response.status, "无法定位文件");
-  const body = (await response.json()) as {
-    path?: unknown;
-    thread_id?: unknown;
-    resource_id?: unknown;
-  };
+  const body = objectLike(await response.json()) ?? {};
   const route =
     typeof body.path === "string" && body.thread_id === threadId
       ? databaseFileRoute(

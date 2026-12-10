@@ -28,6 +28,9 @@ describe("global composer quick actions, expandable editor, and shortcut hint", 
     );
 
     const input = screen.getByTestId("chat-composer-input") as HTMLTextAreaElement;
+    expect(input.closest('[translate="no"]')).toContainElement(
+      screen.getByTestId("chat-send-button"),
+    );
     expect(
       screen.queryByTestId("composer-expand-toggle"),
     ).not.toBeInTheDocument();

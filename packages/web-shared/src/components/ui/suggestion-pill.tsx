@@ -23,7 +23,7 @@ export function SuggestionPill({
       <ArrowRightIcon className="size-3" />
     ) : typeof icon === "function" ? (
       (() => {
-        const Ic = icon as LucideIcon;
+        const Ic = icon;
         return <Ic className="size-3" />;
       })()
     ) : (

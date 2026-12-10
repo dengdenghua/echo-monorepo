@@ -10,6 +10,7 @@
  * - Deployment history list
  */
 
+import { stringAt } from "@/core/utils/guards";
 import { swallow } from "@/core/utils/log";
 import { getBackendBaseURL } from "@/core/config";
 import { copyTextToClipboard } from "@/core/clipboard";
@@ -750,9 +751,7 @@ export function DeployPanel({
                         <p
                           className={cn("text-sm font-medium", stateInfo.color)}
                         >
-                          {((t.deploy as Record<string, unknown>)[
-                            currentDeploy.state
-                          ] as string) ?? stateInfo.label}
+                          {stringAt(t.deploy, currentDeploy.state) ?? stateInfo.label}
                         </p>
                         <p className="text-muted-foreground text-xs">
                           {currentDeploy.project_name} &rarr;{" "}

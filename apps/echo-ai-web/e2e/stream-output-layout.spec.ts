@@ -3,6 +3,150 @@ import { expect, test } from "@playwright/test";
 interface LayoutTestWindow extends Window {
   ready: boolean;
   renderPartial: (value: string) => void;
+  renderMarkdown: (
+    value: string,
+    loading: boolean,
+    nativeControls?: boolean,
+  ) => void;
+}
+
+for (const width of [1200, 390]) {
+  test(`streamed markdown holds column positions at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 760 });
+    await page.route("**/markdown-layout-test", (route) =>
+      route.fulfill({
+        contentType: "text/html;charset=utf-8",
+        body: `<meta name="viewport" content="width=device-width,initial-scale=1">
+      <main id="root" style="max-width:740px;margin:auto;padding:0 16px"></main>
+      <script type="module">import R from '/@react-refresh';R.injectIntoGlobalHook(window);
+      window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>t=>t;
+      window.__vite_plugin_react_preamble_installed__=true;
+      await import('/e2e/fixtures/streamed-markdown.tsx');</script>`,
+      }),
+    );
+    await page.goto("/markdown-layout-test");
+    await page.waitForFunction(
+      () => typeof (window as LayoutTestWindow).renderMarkdown === "function",
+    );
+    const render = (value: string, loading = true) =>
+      page.evaluate(
+        ([text, busy]) =>
+          (window as LayoutTestWindow).renderMarkdown(text, busy),
+        [value, loading] as const,
+      );
+    const initial =
+      "| 班次 | 说明 | 净数 |\n|---|---|---:|\n| 甲 | 常规 | 21 |\n| 乙 | 复核 | 14 |";
+    const description = "月末跨仓调拨待财务复核".repeat(8);
+    const table = page.getByRole("table");
+    const region = page.getByTestId("markdown-table-scroll");
+    const columnPositions = () =>
+      table
+        .getByRole("columnheader")
+        .evaluateAll((cells) =>
+          cells.map((cell) => cell.getBoundingClientRect().left),
+        );
+    await render(initial);
+    await expect(
+      table.getByRole("cell", { name: "14", exact: true }),
+    ).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    const start = await columnPositions();
+    let maxDrift = 0;
+    const measure = async () => {
+      const current = await columnPositions();
+      expect(current).toHaveLength(start.length);
+      current.forEach((x, index) => {
+        maxDrift = Math.max(maxDrift, Math.abs(x - start[index]!));
+      });
+    };
+    for (const n of [1, 12, description.length]) {
+      const part = description.slice(0, n);
+      await render(initial + "\n| 丙 | " + part);
+      await expect(
+        table.getByRole("cell", { name: part, exact: true }),
+      ).toBeVisible();
+      await measure();
+    }
+    const complete = initial + "\n| 丙 | " + description + " | 11 |";
+    await render(complete);
+    await expect(
+      table.getByRole("cell", { name: "11", exact: true }),
+    ).toBeVisible();
+    await measure();
+    await render(complete, false);
+    await expect(
+      region.locator("..").getByRole("button").first(),
+    ).toBeEnabled();
+    await measure();
+    const overflow = await region.evaluate(
+      (el) => el.scrollWidth - el.clientWidth,
+    );
+    console.log(JSON.stringify({ width, maxDrift, overflow }));
+    await page.screenshot({
+      path: info.outputPath("streamed-table-" + width + ".png"),
+    });
+    expect(maxDrift).toBeLessThanOrEqual(1);
+    expect(overflow).toBeLessThanOrEqual(1);
+    const wide = Array.from({ length: 12 }, (_, i) => "指标" + i);
+    await render(
+      [wide.join("|"), wide.map(() => "---").join("|"), wide.join("|")].join(
+        "\n",
+      ),
+      false,
+    );
+    await expect(table.getByRole("columnheader")).toHaveCount(12);
+    expect(
+      await region.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+        return el.scrollLeft;
+      }),
+    ).toBeGreaterThan(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    // Exercise the real parser as well as the custom components: these paths
+    // have different block boundaries while streaming and after settlement.
+    const code = "\n\n```js\nconst subtotal = 40;";
+    await render("交班，已核对。" + code);
+    await expect(page.locator("pre")).toContainText("const subtotal = 40;");
+    await render("交班，已核对。" + code + "\n```", false);
+    await expect(page.locator("pre")).toContainText("const subtotal = 40;");
+    await render(
+      "|字段|值|\n|---|---|\n|筛选|`甲|乙`|\n\n[交班表](output/final/report.csv)\n\n金额 $x^2$。",
+      false,
+    );
+    await expect(table.getByRole("cell")).toHaveCount(2);
+    await expect(table.getByRole("cell", { name: "甲|乙" })).toBeVisible();
+    await page.evaluate(() => {
+      window.addEventListener(
+        "echo:open-artifact",
+        (event) => {
+          document.body.dataset.openedArtifact = (
+            event as CustomEvent<{ path: string }>
+          ).detail.path;
+        },
+        { once: true },
+      );
+    });
+    await page.getByRole("button", { name: "交班表" }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-opened-artifact",
+      "workspace-output:final:report.csv",
+    );
+    await expect(page.locator(".katex").first()).toBeVisible();
+    await page.evaluate(
+      (value) =>
+        (window as LayoutTestWindow).renderMarkdown(value, false, true),
+      initial,
+    );
+    await expect(
+      page.getByRole("button", { name: "复制表格", exact: true }),
+    ).toBeVisible();
+  });
 }
 
 test("failed messages scroll into history after a successful retry", async ({
@@ -90,13 +234,7 @@ test("streamed tool details decode line breaks and fit desktop and narrow window
       RefreshRuntime.injectIntoGlobalHook(window);
       window.$RefreshReg$=()=>{}; window.$RefreshSig$=()=>type=>type;
       window.__vite_plugin_react_preamble_installed__=true;
-      const {default:React}=await import('/node_modules/.vite/deps/react.js');
-      const {default:{createRoot}}=await import('/node_modules/.vite/deps/react-dom_client.js');
-      const {ProcessStepDetail,readableToolOutput}=await import('/src/components/workspace/messages/process-step-detail.tsx');
-      await import('/src/styles/globals.css');
-      const root=createRoot(document.getElementById('root'));
-      window.renderPartial=value=>root.render(React.createElement(ProcessStepDetail,{text:readableToolOutput(value)}));
-      window.ready=true;
+      await import('/e2e/fixtures/streamed-tool-detail.tsx');
     </script></body></html>`,
     }),
   );

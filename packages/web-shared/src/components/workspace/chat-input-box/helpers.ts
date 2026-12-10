@@ -21,6 +21,21 @@ export interface WorkspaceFileInjectionDetail {
   sourceLabel?: string | null;
 }
 
+declare global {
+  interface WindowEventMap {
+    "echo:open-file": CustomEvent<WorkspaceFileInjectionDetail>;
+    "echo:inject-composer-images": CustomEvent<ComposerImageInjectionDetail>;
+    "echo:send-failed": CustomEvent<
+      ComposerImageInjectionDetail & { clientMessageId?: string | null }
+    >;
+    "echo:start-deep-research": CustomEvent<{
+      threadId?: string | null;
+      topic?: string | null;
+      text?: string | null;
+    }>;
+  }
+}
+
 export interface PendingContextFile {
   id: string;
   name: string;

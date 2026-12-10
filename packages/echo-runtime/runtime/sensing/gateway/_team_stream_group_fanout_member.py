@@ -499,7 +499,7 @@ class _GroupFanoutMemberMixin:
                     ),
                 )
             )
-        from runtime.execution.suckers import delegation_skills as _delegation_skills
+        from runtime.execution.subagents import call_subagent
 
         member_plan, current_hashes, continuation_id, context_delivery, planned_context = (
             self._prepare_member_execution(agent_id)
@@ -521,7 +521,7 @@ class _GroupFanoutMemberMixin:
             scoped_context["steering_drain"] = lambda: self._drain_member_steering(agent_id)
             if stream_cb is not None:
                 scoped_context["on_member_event"] = stream_cb
-            result = _delegation_skills._call_agent(
+            result = call_subagent(
                 agent_id=agent_id,
                 prompt=final_prompt,
                 timeout_s=timeout_s,
@@ -758,7 +758,7 @@ class _GroupFanoutMemberMixin:
     def _semantic_reviewer(
         self, verifier_agent_id: str, prompt: str, timeout_s: int = 120
     ) -> dict[str, Any]:
-        from runtime.execution.suckers import delegation_skills as _delegation_skills
+        from runtime.execution.subagents import call_subagent
 
         review_context = dict(self.member_context)
         review_context["direct_conversation_reply"] = False
@@ -766,7 +766,7 @@ class _GroupFanoutMemberMixin:
             self.context_plan.prompt_for(verifier_agent_id) if self.context_plan is not None else ""
         )
         final_prompt = planned_context + "\n\n" + prompt if planned_context else prompt
-        return _delegation_skills._call_agent(
+        return call_subagent(
             agent_id=verifier_agent_id,
             prompt=final_prompt,
             timeout_s=timeout_s,

@@ -8543,7 +8543,7 @@ Strategy:
     typeLabelPromptCapability: "Store · Capability note",
     typeLabelTwinRole: "Store · Digital twin role template",
     categoryDigitalTwin: "Digital Twin",
-    expertsPanelTitle: "Expert Store · WorkBuddy Cloud",
+    expertsPanelTitle: "Expert Store · Echo Cloud",
     searchExpertsPlaceholder: "Search experts / fields / tags",
     expertTypeAgent: "Expert",
     expertTypeTeam: "Team",

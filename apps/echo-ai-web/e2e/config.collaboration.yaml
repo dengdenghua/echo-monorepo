@@ -1,5 +1,4 @@
 # Isolated loopback E2E only. The runner supplies a fresh random JWT secret.
-extends: ../../config.e2e.yaml
 planner:
   type: llm
   model: mock/planner

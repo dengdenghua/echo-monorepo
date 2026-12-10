@@ -150,13 +150,13 @@ function quotedField(preview: string, field: string): string | null {
  *  never the raw JSON arguments. A file write leads with the file name and
  *  adds its size and first line; the full path stays in ``title``. */
 export function approvalArgsSummary(
-  params: { tool?: string; argsPreview?: string; detail?: string },
+  params: { tool?: string; argsPreview?: string; detail?: string; command?: string },
   method: PendingApproval["method"],
   lineCount: (count: number) => string,
 ): { text: string; title: string } {
   const preview = params.argsPreview?.trim();
   if (!preview) {
-    const detail = params.detail?.trim() ?? "";
+    const detail = params.command?.trim() || params.detail?.trim() || "";
     return { text: detail, title: detail };
   }
   const tool = canonicalToolName(params.tool ?? "");
@@ -195,10 +195,12 @@ export function RealtimeApprovalPrompt({
   approvals,
   resolveApproval,
   className,
+  anchorPrefix,
 }: {
   approvals: PendingApproval[];
   resolveApproval: (requestId: string | number, accept: boolean, preparedRoles?: Record<string, string>) => void;
   className?: string;
+  anchorPrefix?: string;
 }) {
   const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith("zh");
@@ -282,14 +284,15 @@ export function RealtimeApprovalPrompt({
           cardCopy.lineCount,
         );
         const label = `${toolLabel} · ${t.toolApproval.requiresApproval}`;
-        const labelId = `approval-${String(approval.requestId)}-label`;
+        const cardId = `${anchorPrefix ?? "approval"}-${approval.requestId}`;
+        const labelId = `${cardId}-label`;
         if (params.tool?.startsWith("project_")) {
           // Queue project dialogs rather than stacking multiple modal overlays.
           if (approvals.find(item => String(item.params.tool ?? "").startsWith("project_")) !== approval) return null;
           const roles = params.tool === "project_initiation" ? params.roleProvisions : undefined;
           return (
             <Dialog key={String(approval.requestId)} open>
-              <DialogContent showCloseButton={false} className="flex max-h-[85dvh] flex-col sm:max-w-2xl" onEscapeKeyDown={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
+              <DialogContent id={cardId} tabIndex={-1} showCloseButton={false} className="flex max-h-[85dvh] flex-col sm:max-w-2xl" onEscapeKeyDown={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
                 <DialogTitle>{label}</DialogTitle>
                 <DialogDescription>{params.tool === "project_acceptance"
                   ? dialogCopy.acceptanceDesc
@@ -340,8 +343,10 @@ export function RealtimeApprovalPrompt({
         return (
           <section
             key={String(approval.requestId)}
+            id={cardId}
+            tabIndex={-1}
             aria-labelledby={labelId}
-            className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-warning/20 bg-background/95 px-3 py-2 shadow-[0_12px_32px_-24px_rgba(15,23,42,0.55)] backdrop-blur-xl"
+            className="group/approval grid min-h-14 grid-cols-1 items-center gap-2 rounded-xl border border-warning/20 bg-background/95 px-3 py-2 shadow-sm focus:ring-2 focus:ring-inset focus:ring-warning sm:grid-cols-[minmax(0,1fr)_auto]"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <ShieldAlertIcon
@@ -370,7 +375,7 @@ export function RealtimeApprovalPrompt({
                 {summary.text ? (
                   <code
                     className={cn("block text-mini leading-4 text-muted-foreground",
-                      params.tool?.startsWith("project_") ? "whitespace-pre-wrap font-sans" : "truncate font-mono")}
+                      "truncate font-mono group-focus-within/approval:whitespace-pre-wrap group-focus-within/approval:break-all")}
                     title={summary.title}
                   >
                     {summary.text}
@@ -384,7 +389,7 @@ export function RealtimeApprovalPrompt({
                 {error?.id === approval.requestId ? <p role="alert" className="text-xs text-destructive">{error.message}</p> : null}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
               <Button
                 type="button"
                 variant="ghost"

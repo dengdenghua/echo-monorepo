@@ -1,31 +1,21 @@
-import {
-  lazy,
-  Suspense,
-  useMemo,
-  memo,
-  createContext,
-  useContext,
-} from "react";
+import { useMemo, memo, useContext } from "react";
 import type {
   AnchorHTMLAttributes,
   HTMLAttributes,
   ImgHTMLAttributes,
-  ReactElement,
 } from "react";
-import type { BundledLanguage } from "shiki";
+import {
+  MarkdownStreamingContext,
+  StreamingCodeRenderer,
+} from "./markdown-code-renderer";
 
 import {
   MessageResponse,
   type MessageResponseProps,
 } from "@/components/ai-elements/message";
-import {
-  CodeBlock,
-  CodeBlockCopyButton,
-} from "@/components/ai-elements/code-block";
 import { LinkedFileReference } from "./linked-file-reference";
 import { MarkdownImage } from "./markdown-image";
 import { ImageGalleryScope } from "./image-gallery";
-import { AudioCard, VideoCard, mediaFromFence } from "./media-cards";
 import { parseFileReference } from "@/core/navigation/file-reference";
 import { remarkFileURLs } from "@/core/navigation/remark-file-urls";
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
@@ -35,39 +25,16 @@ import {
   artifactRefFromMarkdownHref,
   dispatchOpenArtifact,
 } from "@/core/artifacts/open-artifact";
-import {
-  sanitizeLegacyGuardDiagnostic,
-  stripLeakedRendererMarkup,
-} from "@/core/messages/utils";
+import { createMarkdownPreparer, prepareMarkdown } from "./prepare-markdown";
+export {
+  stabilizeMarkdownTableCodePipes,
+  stripLeakedControlMarkup,
+} from "./prepare-markdown";
 import { useLocalSettings } from "@/core/settings";
 import { useStreamdownPlugins } from "@/core/streamdown";
 import { cn } from "@/lib/utils";
 
 import { CitationLink } from "../citations/citation-link";
-
-// MermaidBlock is lazy-loaded so the real ``mermaid`` bundle (pulled in via
-// its internal ``import("mermaid-real")``) is not statically reachable from
-// the chat entry and therefore not modulepreloaded on first paint. The block
-// itself is tiny (~4 KB); the heavy mermaid library only loads when a
-// ``mermaid`` / ``mmd`` code fence is actually rendered.
-const MermaidBlock = lazy(() =>
-  import("./mermaid-block").then((module) => ({
-    default: module.MermaidBlock,
-  })),
-);
-
-/**
- * Streaming-state channel for custom renderer components.
- *
- * Streamdown memoizes parsed blocks by CONTENT, so a components-object
- * change (carrying a new `isStreaming`) never propagates into already-
- * mounted blocks — the old workaround remounted the whole markdown tree on
- * the stream→settled transition, re-running shiki highlight and table
- * layout at the exact moment the user starts reading. Context updates pass
- * THROUGH React.memo, so the custom `pre` (CodeBlock / MermaidBlock) can
- * observe the settle without any remount.
- */
-const MarkdownStreamingContext = createContext(false);
 
 function StreamingTable(props: Parameters<typeof MarkdownTable>[0]) {
   const isStreaming = useContext(MarkdownStreamingContext);
@@ -98,152 +65,10 @@ function isExternalUrl(href: string | undefined): boolean {
   return !!href && /^https?:\/\//.test(href);
 }
 
-/**
- * Hide leaked runtime control tags without changing examples inside fenced
- * code blocks. Historical messages pass through this renderer too, so the
- * display repairs already-persisted replies as well as new streams.
- */
-export function stripLeakedControlMarkup(value: string): string {
-  if (!value) return value;
-  // Cheap bail-out: every pattern below requires at least one of these
-  // first-marks (control tags, the legacy guard boilerplate, markdown
-  // rules). Plain prose skips the whole regex chain unchanged.
-  if (
-    !/[<\-质量]/.test(value) &&
-    !/(?:这轮任务没有完成|任务未能完成|The proposed Final Answer)/i.test(value)
-  ) {
-    return value;
-  }
-  const withoutControlTags = stripLeakedRendererMarkup(value, { trim: false });
-  // Compatibility repair for replies persisted before guard diagnostics were
-  // moved to structured turn state. Match only the exact legacy boilerplate,
-  // not ordinary prose that happens to discuss a guard by name.
-  const withoutLegacyNotice = withoutControlTags
-    .replace(
-      /(?:\n{0,2}---\s*)?\n*\s*质量提示：「[^\n」]+ guard」未通过证据门禁。此前给出的收尾答案未满足要求（该次提交是模型自身发起的，未被系统接受）；为避免继续空转，现将已有结果交付。(?:\n{2,}另：本回合检测到工具执行环境受限[\s\S]*?环境中重试。)?/g,
-      "",
-    )
-    .replace(/\n{3,}/g, "\n\n");
-  return sanitizeLegacyGuardDiagnostic(withoutLegacyNotice);
-}
-
-/**
- * Protect pipes inside inline-code spans that live in Markdown table rows.
- *
- * GFM recognizes ``|`` as a cell separator before it resolves inline code,
- * so model output such as ``| selector | `[data-theme="steel|mint"]` |``
- * is otherwise split into extra columns. Escaping only pipes enclosed by
- * backticks preserves ordinary table delimiters and renders the code text
- * without a visible backslash. Fenced code blocks are deliberately ignored.
- */
-export function stabilizeMarkdownTableCodePipes(value: string): string {
-  if (!value) return value;
-  // Cheap bail-out: the transform only touches lines containing both a
-  // pipe and a backtick. A single O(n) scan saves the per-line
-  // split/map/join allocation on the streaming hot path for the common
-  // case (prose without tables).
-  if (!value.includes("|") || !value.includes("`")) return value;
-  let inFence = false;
-  return value
-    .split("\n")
-    .map((line) => {
-      if (/^\s*(```|~~~)/.test(line)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence || !line.includes("|") || !line.includes("`")) return line;
-      return line.replace(/(`+)([\s\S]*?)\1/g, (span, ticks, code) => {
-        const escaped = String(code).replace(/(^|[^\\])\|/g, "$1\\|");
-        return `${ticks}${escaped}${ticks}`;
-      });
-    })
-    .join("\n");
-}
-
-/**
- * Code-fence renderer for Streamdown's ``pre`` slot.
- *
- * Must be a real component (not a closure): it subscribes to
- * MarkdownStreamingContext so the settle transition reaches code/mermaid
- * blocks even though Streamdown memoizes blocks by content and never
- * re-invokes ``pre`` for unchanged content. Context consumers re-render
- * under React.memo; plain closures would not.
- */
-function StreamingCodeRenderer(
-  props: HTMLAttributes<HTMLPreElement> & {
-    children?: React.ReactNode;
-  },
-) {
-  const isStreaming = useContext(MarkdownStreamingContext);
-  const codeChild = Array.isArray(props.children)
-    ? props.children.find(
-        (
-          c,
-        ): c is ReactElement<{
-          className?: string;
-          children?: React.ReactNode;
-        }> => c?.props?.className?.includes("language-"),
-      )
-    : (props.children as
-        | ReactElement<{
-            className?: string;
-            children?: React.ReactNode;
-          }>
-        | undefined);
-
-  if (codeChild?.props) {
-    const className = codeChild.props.className || "";
-    const langMatch = className.match(/language-([\w-]+)/);
-    const language = langMatch?.[1] ?? "text";
-    const code = codeChild.props.children || "";
-
-    if (typeof code === "string") {
-      const normalizedLanguage = language.toLowerCase();
-      if (normalizedLanguage === "mermaid" || normalizedLanguage === "mmd") {
-        return (
-          <Suspense fallback={null}>
-            <MermaidBlock
-              code={code}
-              isStreaming={isStreaming}
-              className="my-3"
-            />
-          </Suspense>
-        );
-      }
-
-      // Inline media fences (```video / ```audio / bare media URL) render
-      // native players instead of a dead code block.
-      if (!isStreaming) {
-        const media = mediaFromFence(code, language);
-        if (media?.kind === "video") {
-          return <VideoCard src={media.src} filename={media.filename} />;
-        }
-        if (media?.kind === "audio") {
-          return <AudioCard src={media.src} filename={media.filename} />;
-        }
-      }
-
-      return (
-        <CodeBlock
-          code={code}
-          language={language as BundledLanguage}
-          isStreaming={isStreaming}
-          showLineNumbers={code.split("\n").length > 3}
-          className="my-3"
-        >
-          <CodeBlockCopyButton />
-        </CodeBlock>
-      );
-    }
-  }
-
-  return <pre {...props} />;
-}
-
 export type MarkdownContentProps = {
   content: string;
   isLoading: boolean;
-  rehypePlugins: MessageResponseProps["rehypePlugins"];
+  rehypePlugins?: MessageResponseProps["rehypePlugins"];
   className?: string;
   remarkPlugins?: MessageResponseProps["remarkPlugins"];
   components?: MessageResponseProps["components"];
@@ -280,14 +105,11 @@ export const MarkdownContent = memo(
     );
     const proseSizeClass =
       CHAT_PROSE_SIZE[chatFontSizeProp ?? settings.display.chat_font_size];
-    const renderContent = content;
-    const publicContent = useMemo(
-      () =>
-        stabilizeMarkdownTableCodePipes(
-          stripLeakedControlMarkup(renderContent),
-        ),
-      [renderContent],
+    const prepare = useMemo(
+      () => (isLoading ? createMarkdownPreparer() : prepareMarkdown),
+      [isLoading],
     );
+    const publicContent = useMemo(() => prepare(content), [prepare, content]);
     const components = useMemo(() => {
       return {
         table: StreamingTable,
@@ -418,7 +240,7 @@ export const MarkdownContent = memo(
                 className,
               )}
               remarkPlugins={resolvedRemarkPlugins}
-              rehypePlugins={rehypePlugins}
+              rehypePlugins={rehypePlugins ?? streamdownPlugins.rehypePlugins}
               components={components}
               isAnimating={isLoading}
               aria-busy={isLoading || undefined}

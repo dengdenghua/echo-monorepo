@@ -165,9 +165,9 @@ export function useComposerAttachments({
       }
       addPendingWorkspaceFile(detail ?? {});
     };
-    window.addEventListener("echo:open-file", handler as EventListener);
+    window.addEventListener("echo:open-file", handler);
     return () => {
-      window.removeEventListener("echo:open-file", handler as EventListener);
+      window.removeEventListener("echo:open-file", handler);
     };
   }, [addPendingWorkspaceFile, threadId]);
 
@@ -430,19 +430,19 @@ export function useComposerAttachments({
       if (images.length === 0 && !contextText) return;
       setTimeout(() => textareaRef.current?.focus(), 0);
     };
-    window.addEventListener("echo:send-failed", handler as EventListener);
+    window.addEventListener("echo:send-failed", handler);
     window.addEventListener(
       "echo:inject-composer-images",
-      handler as EventListener,
+      handler,
     );
     return () => {
       window.removeEventListener(
         "echo:send-failed",
-        handler as EventListener,
+        handler,
       );
       window.removeEventListener(
         "echo:inject-composer-images",
-        handler as EventListener,
+        handler,
       );
     };
   }, [addPendingImages, locale, setDraft, textareaRef, threadId]);

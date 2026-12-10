@@ -94,7 +94,7 @@ const AboutPage = lazy(() => import("./app/about/page"));
 const TermsPage = lazy(() => import("./app/terms/page"));
 const PrivacyPage = lazy(() => import("./app/privacy/page"));
 const PublicThreadSharePage = lazy(() => import("./app/share/[token]/page"));
-const DesktopPage = lazy(() => import("./app/desktop/page"));
+const DesktopPage = lazy(() => import("@/app/desktop/page"));
 const TopBrowserPage = lazy(() => import("./app/browser/page"));
 const DesktopWorkspaceShell = lazy(() =>
   import("./components/workspace/desktop-workspace-shell").then((m) => ({

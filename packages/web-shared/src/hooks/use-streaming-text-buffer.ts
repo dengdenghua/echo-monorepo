@@ -79,6 +79,15 @@ export const STREAMING_TYPE_PRESETS = {
   },
 } as const satisfies Record<string, Partial<StreamingTextBufferOptions>>;
 
+/** Coalesce updates to long GFM tables, whose growing block is parsed on each reveal. */
+export function answerPlaybackInterval(text: string): number {
+  const tableDivider =
+    /^[ \t]*\|?[ \t]*:?-+:?[ \t]*\|[ \t]*:?-+:?[ \t]*(?=[|\r\n]|$)/m;
+  return text.length >= 2048 && tableDivider.test(text)
+    ? 50
+    : STREAMING_TYPE_PRESETS.finalAnswer.targetIntervalMs;
+}
+
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== "undefined" &&

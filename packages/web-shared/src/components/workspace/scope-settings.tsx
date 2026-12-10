@@ -30,6 +30,7 @@
  *     list stays in its previous state so a failed save doesn't
  *     desync client from server.
  */
+import { objectLike } from "@/core/utils/guards";
 import { useCallback, useEffect, useState } from "react";
 import { FolderIcon, PlusIcon, ShieldIcon, XIcon } from "lucide-react";
 import { swallow } from "@/core/utils/log";
@@ -74,8 +75,7 @@ export function ScopeSettings({
         setLoading(true);
         const data = await apiClient.threads.getState(threadId);
         if (cancelled) return;
-        const raw = (data?.metadata as { extra_workspaces?: unknown })
-          ?.extra_workspaces;
+        const raw = objectLike(data?.metadata)?.extra_workspaces;
         setPaths(
           Array.isArray(raw)
             ? raw.filter((x): x is string => typeof x === "string" && !!x)

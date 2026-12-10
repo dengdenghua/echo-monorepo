@@ -1,7 +1,10 @@
+import { objectLike } from "@/core/utils/guards";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { getAPIClient } from "@/core/api";
+import { ensureCollabRoom, replaceCoworkRoster } from "@/core/cowork/api";
 import { coderQueryKeys, type CoderModelProfile } from "@/core/coder/api";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -236,10 +239,16 @@ export function useThreadStreamDelivery(args: UseThreadStreamDeliveryArgs) {
         clientMessageIds: acknowledgedOutboundIds,
       });
     }
-  }, [acknowledgedOutboundIds, threadEpoch, threadId, updateOptimisticMessages]);
+  }, [
+    acknowledgedOutboundIds,
+    threadEpoch,
+    threadId,
+    updateOptimisticMessages,
+  ]);
 
   const visibleMessages = useMemo(
-    () => mergeOptimisticHumanMessages(mapped.messages, pendingOutboundMessages),
+    () =>
+      mergeOptimisticHumanMessages(mapped.messages, pendingOutboundMessages),
     [mapped.messages, pendingOutboundMessages],
   );
 
@@ -302,10 +311,41 @@ export function useThreadStreamDelivery(args: UseThreadStreamDeliveryArgs) {
                 ? await uploadPromptInputFiles(outbound.threadId, files)
                 : await fallbackFileAttachmentsAsync(files);
             if (!isCurrentThreadEpoch(deliveryEpoch)) return;
-            const rawContext =
-              context && typeof context === "object"
-                ? (context as Record<string, unknown>)
-                : {};
+            const rawContext = objectLike(context) ?? {};
+            if (rawContext.initialize_group_draft === true) {
+              const ids = [
+                rawContext.agent_name,
+                ...(Array.isArray(rawContext.task_agent_refs)
+                  ? rawContext.task_agent_refs
+                  : []),
+              ].filter(
+                (id): id is string =>
+                  typeof id === "string" && Boolean(id.trim()),
+              );
+              const selectedMode = rawContext.response_mode_override;
+              const mode =
+                selectedMode === "chat" || selectedMode === "swarm"
+                  ? selectedMode
+                  : "cluster";
+              const draft = await getAPIClient().threads.create({
+                draft_id: outbound.threadId,
+              });
+              if (draft.thread_id !== outbound.threadId)
+                throw new Error("未能建立当前群聊，请刷新后重试。");
+              if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+              await replaceCoworkRoster(outbound.threadId, {
+                agent_ids: [...new Set(ids)],
+                mode,
+              });
+              if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+              await ensureCollabRoom(outbound.threadId, {
+                name: String(rawContext.team_name || ""),
+                members: ids.map((name) => ({ name })),
+                leaderId: ids[0],
+                mode,
+              });
+              if (!isCurrentThreadEpoch(deliveryEpoch)) return;
+            }
             const currentModelProfile =
               modelControlCache?.getQueryData<CoderModelProfile>(
                 coderQueryKeys(modelControlPrincipal).profile,
@@ -335,9 +375,7 @@ export function useThreadStreamDelivery(args: UseThreadStreamDeliveryArgs) {
               attachments,
               approvalPolicy: effectiveApprovalPolicy,
               sandboxPolicy: effectiveSandboxPolicy,
-              ...(permissionRuntime.planningMode
-                ? { planningMode: true }
-                : {}),
+              ...(permissionRuntime.planningMode ? { planningMode: true } : {}),
               ...(parsedComposerMode.mode === "plan" ||
               parsedComposerMode.mode === "spec"
                 ? { planningMode: true }
@@ -479,15 +517,9 @@ export function useThreadStreamDelivery(args: UseThreadStreamDeliveryArgs) {
       }
       deliverOutbound(pending);
     };
-    window.addEventListener(
-      RETRY_PENDING_MESSAGE_EVENT,
-      handleRetry as EventListener,
-    );
+    window.addEventListener(RETRY_PENDING_MESSAGE_EVENT, handleRetry);
     return () => {
-      window.removeEventListener(
-        RETRY_PENDING_MESSAGE_EVENT,
-        handleRetry as EventListener,
-      );
+      window.removeEventListener(RETRY_PENDING_MESSAGE_EVENT, handleRetry);
     };
   }, [
     deliverOutbound,

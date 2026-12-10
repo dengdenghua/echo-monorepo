@@ -67,6 +67,26 @@ export function isOneOf<const T extends readonly unknown[]>(
   return options.includes(value);
 }
 
+/** Validate a wire object in place, retaining fields from newer protocol versions. */
+export function objectOf<S extends Record<string, Guard<unknown>>>(fields: S) {
+  type Fields = { [K in keyof S]: S[K] extends Guard<infer V> ? V : never };
+  const entries = Object.entries(fields);
+  return (value: unknown): value is Fields =>
+    isRecord(value) && entries.every(([key, check]) => check(value[key]));
+}
+
+export function nullable<T>(check: Guard<T>): Guard<T | null> {
+  return (value): value is T | null => value === null || check(value);
+}
+
+export function optional<T>(check: Guard<T>): Guard<T | undefined> {
+  return (value): value is T | undefined => value === undefined || check(value);
+}
+
+export function hasOwnKey<T extends object>(source: T, key: PropertyKey): key is keyof T {
+  return Object.prototype.hasOwnProperty.call(source, key);
+}
+
 /**
  * ``source[key]`` when it is a string. For dynamic keys into typed tables
  * (e.g. a translation namespace) that have no index signature.

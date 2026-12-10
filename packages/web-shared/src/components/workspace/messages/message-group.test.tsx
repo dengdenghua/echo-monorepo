@@ -2,15 +2,9 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AIMessage, Message } from "@/core/api/types";
-import { renderWithProviders } from "@/test/harness";
+import { renderedText, renderWithProviders } from "@/test/harness";
 
 import { groupMessages } from "@/core/messages/utils";
-
-function renderedText(text: string) {
-  return (_content: string, element: Element | null) =>
-    element?.textContent === text &&
-    !Array.from(element.children).some((child) => child.textContent === text);
-}
 
 // A multi-step summary row expands its steps inline and opens nothing; only
 // an individual step row opens workbench evidence.

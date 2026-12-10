@@ -60,7 +60,6 @@ const CONVERGENCE_DRIFT_TESTS = [
   "../../packages/web-shared/src/core/uploads/hooks.test.ts",
   "../../packages/web-shared/src/providers/AuthProvider.test.tsx",
   "../../packages/web-shared/src/styles/theme-a11y-contract.test.ts",
-  "../../packages/web-shared/src/test/type-assertion-ratchet.test.ts",
 ];
 
 const EXCLUDED_ABS = [

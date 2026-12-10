@@ -1,4 +1,5 @@
 /* Implementation note. */
+import { objectLike, isArrayOf, isRecord, stringAt } from "@/core/utils/guards";
 import { swallow } from "@/core/utils/log";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
@@ -66,7 +67,8 @@ export default function ArchitecturePage() {
       try {
         const r = await fetch(`${getBackendBaseURL()}/api/architecture/docs`);
         if (!r.ok) throw new Error(`list failed: ${r.statusText}`);
-        const data = (await r.json()) as { docs: DocMeta[] };
+        const data = objectLike(await r.json());
+        if (!isArrayOf(data?.docs, (doc): doc is DocMeta => isRecord(doc) && typeof doc.id === "string" && typeof doc.path === "string")) throw new Error("Invalid architecture document list");
         if (!cancelled) setDocs(data.docs);
       } catch (e) {
         swallow(e);
@@ -90,7 +92,8 @@ export default function ArchitecturePage() {
           `${getBackendBaseURL()}/api/architecture/docs/${encodeURIComponent(activeId)}`,
         );
         if (!r.ok) throw new Error(`${r.status}: ${r.statusText}`);
-        const data = (await r.json()) as { content: string };
+        const data = objectLike(await r.json());
+        if (typeof data?.content !== "string") throw new Error("Invalid architecture document");
         if (!cancelled) setContent(data.content);
       } catch (e) {
         swallow(e);
@@ -153,9 +156,7 @@ export default function ArchitecturePage() {
                             )}
                             title={docs.find((d) => d.id === id)?.path ?? id}
                           >
-                            {(t.architecture.docs as Record<string, string>)[
-                              id
-                            ] ?? id}
+                            {stringAt(t.architecture.docs, id) ?? id}
                           </button>
                         </li>
                       ))}

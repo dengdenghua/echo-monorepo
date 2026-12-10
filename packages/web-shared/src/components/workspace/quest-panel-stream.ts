@@ -1,3 +1,14 @@
+import {
+  objectOf,
+  isString,
+  isNumber,
+  isBoolean,
+  isStringArray,
+  arrayOf,
+  isRecord,
+  nullable,
+  hasOwnKey,
+} from "@/core/utils/guards";
 import { useEffect, useState } from "react";
 
 import { getBackendBaseURL } from "@/core/config";
@@ -82,7 +93,57 @@ export interface QuestState {
   error: string | null;
 }
 
-const PHASE_ORDER: Record<string, number> = {
+const isQuestPlan = objectOf({
+  steps: arrayOf(
+    objectOf({
+      step_id: isString,
+      order: isNumber,
+      title: isString,
+      description: isString,
+      tool_hint: isString,
+      status: isString,
+      estimated_complexity: isString,
+    }),
+  ),
+  total_estimated_complexity: isString,
+  strategy_notes: isString,
+});
+const isStepResult = objectOf({
+  step_id: isString,
+  status: isString,
+  output: isString,
+  files_changed: isStringArray,
+  error: nullable(isString),
+  duration_ms: isNumber,
+});
+const isVerification = objectOf({
+  passed: isBoolean,
+  tests_run: isNumber,
+  tests_passed: isNumber,
+  tests_failed: isNumber,
+  lint_errors: isNumber,
+  type_errors: isNumber,
+  issues_found: isStringArray,
+  fix_attempts: isNumber,
+  requirement_checks: arrayOf(
+    objectOf({ description: isString, passed: isBoolean, details: isString }),
+  ),
+});
+const isReport = objectOf({
+  quest_id: isString,
+  requirement: isString,
+  status: isString,
+  summary: isString,
+  steps_completed: isNumber,
+  steps_total: isNumber,
+  files_changed: isStringArray,
+  verification: nullable(isVerification),
+  duration_ms: isNumber,
+  remaining_todos: isStringArray,
+  error: nullable(isString),
+});
+
+const PHASE_ORDER: Record<QuestPhase, number> = {
   pending: -1,
   analyzing: 0,
   planning: 1,
@@ -173,81 +234,52 @@ export function useQuestStream(questId: string | null): QuestState {
           // Quest finished — close cleanly, no reconnect.
           return true;
         }
-        if (msg.event === "phase") {
+        if (["phase", "plan_ready", "step_progress", "verification", "report"].includes(msg.event ?? "")) {
+          let data: Record<string, unknown>;
           try {
-            const data = JSON.parse(msg.data);
-            setState((s) => ({
-              ...s,
-              phase: data.phase as QuestPhase,
-            }));
-          } catch (e) {
-            swallow(e, "quest.phase");
-          }
-          return;
-        }
-        if (msg.event === "plan_ready") {
-          try {
-            const data = JSON.parse(msg.data);
-            setState((s) => ({
-              ...s,
-              phase: "awaiting_approval" as QuestPhase,
-              plan: data.plan as QuestPlan,
-            }));
-          } catch (e) {
-            swallow(e, "quest.plan_ready");
-          }
-          return;
-        }
-        if (msg.event === "step_progress") {
-          let data: { step_index?: number; result?: unknown };
-          try {
-            data = JSON.parse(msg.data);
-          } catch (e) {
-            swallow(e, "quest.step_progress");
+            const payload: unknown = JSON.parse(msg.data);
+            if (!isRecord(payload)) return;
+            data = payload;
+          } catch (error) {
+            swallow(error, `quest.${msg.event}`);
             return;
           }
-          setState((s) => {
-            const updated = {
-              ...s,
-              currentStepIndex: data.step_index ?? s.currentStepIndex,
-            };
-            if (data.result) {
-              // Avoid duplicates by step_id
-              const existing = s.stepResults.find(
-                (r) => r.step_id === (data.result as QuestStepResult).step_id,
-              );
-              if (!existing) {
-                updated.stepResults = [
-                  ...s.stepResults,
-                  data.result as QuestStepResult,
-                ];
-              }
-            }
-            return updated;
-          });
-          return;
-        }
-        if (msg.event === "verification") {
-          try {
-            const data = JSON.parse(msg.data);
-            setState((s) => ({
-              ...s,
-              verification: data.verification as QuestVerification,
-            }));
-          } catch (e) {
-            swallow(e, "quest.verification");
-          }
-          return;
-        }
-        if (msg.event === "report") {
-          try {
-            const data = JSON.parse(msg.data);
-            setState((s) => ({
-              ...s,
-              report: data.report as QuestReport,
-            }));
-          } catch (e) {
-            swallow(e, "quest.report");
+          const {
+            phase,
+            plan,
+            result,
+            step_index: index,
+            verification,
+            report,
+          } = data;
+          switch (msg.event) {
+            case "phase":
+              if (typeof phase === "string" && hasOwnKey(PHASE_ORDER, phase))
+                setState((s) => ({ ...s, phase }));
+              break;
+            case "plan_ready":
+              if (isQuestPlan(plan))
+                setState((s) => ({ ...s, phase: "awaiting_approval", plan }));
+              break;
+            case "step_progress":
+              setState((s) => ({
+                ...s,
+                currentStepIndex:
+                  typeof index === "number" ? index : s.currentStepIndex,
+                stepResults:
+                  isStepResult(result) &&
+                  !s.stepResults.some((step) => step.step_id === result.step_id)
+                    ? [...s.stepResults, result]
+                    : s.stepResults,
+              }));
+              break;
+            case "verification":
+              if (isVerification(verification))
+                setState((s) => ({ ...s, verification }));
+              break;
+            case "report":
+              if (isReport(report)) setState((s) => ({ ...s, report }));
+              break;
           }
           return;
         }
@@ -256,14 +288,14 @@ export function useQuestStream(questId: string | null): QuestState {
             const data = JSON.parse(msg.data);
             setState((s) => ({
               ...s,
-              phase: "failed" as QuestPhase,
+              phase: "failed",
               error: data.error ?? "Unknown error",
             }));
           } catch (e) {
             swallow(e);
             setState((s) => ({
               ...s,
-              phase: "failed" as QuestPhase,
+              phase: "failed",
               error: "Connection lost",
             }));
           }
@@ -274,7 +306,7 @@ export function useQuestStream(questId: string | null): QuestState {
       onError: () => {
         setState((s) => ({
           ...s,
-          phase: "failed" as QuestPhase,
+          phase: "failed",
           error: "Connection lost",
         }));
       },

@@ -8,6 +8,7 @@
  *   C. List View -- sortable table
  */
 
+import { isOneOf } from "@/core/utils/guards";
 import {
   AlertCircleIcon,
   ArrowDownIcon,
@@ -564,7 +565,7 @@ export function TaskBoard({
 
         <Tabs
           value={viewMode}
-          onValueChange={(v) => setViewMode(v as ViewMode)}
+          onValueChange={(v) => isOneOf(v, VIEW_MODES) && setViewMode(v)}
           className="max-w-full overflow-x-auto pb-1"
         >
           <TabsList className="h-8 w-max min-w-full sm:min-w-0">

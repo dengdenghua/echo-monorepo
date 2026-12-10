@@ -577,7 +577,7 @@ export default function CodebaseIndexPanel({
 
       {/* Tab bar */}
       <div className="flex border-b text-xs">
-        {(["search", "status", "stats"] as PanelTab[]).map((t) => (
+        {(["search", "status", "stats"] as const).map((t) => (
           <button
             type="button"
             key={t}

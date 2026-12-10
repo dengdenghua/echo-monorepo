@@ -1,3 +1,4 @@
+import { stringAt } from "@/core/utils/guards";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   DatabaseIcon,
@@ -58,7 +59,7 @@ export function WorkspaceAppMenu({ onManage }: { onManage: () => void }) {
   const [anchor, setAnchor] = useState({ left: 48, top: 80 });
   useEffect(() => setOpen(false), [pathname, search]);
   const label = (key: string) =>
-    (t.sidebar as unknown as Record<string, string>)[key] ?? key;
+    stringAt(t.sidebar, key) ?? key;
   const entries = MODULE_CATALOG.filter((entry) => {
     if (!entry.removable || availability?.get(entry.id) === false) return false;
     const app = WORKBENCH_BUILTIN_APPS.find(

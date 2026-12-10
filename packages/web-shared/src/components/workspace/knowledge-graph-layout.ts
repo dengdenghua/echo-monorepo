@@ -342,13 +342,9 @@ function forceLayout3D(
       target: byId.get(edge.target),
       confidence: edge.confidence,
     }))
-    .filter(
-      (link) => link.source !== undefined && link.target !== undefined,
-    ) as {
-    source: number;
-    target: number;
-    confidence: number;
-  }[];
+    .filter((link): link is { source: number; target: number; confidence: number } =>
+      link.source !== undefined && link.target !== undefined,
+    );
 
   const iterations = clamp(100 + nodes.length * 1.6, 140, 260);
   const repulsion = 16500 * settings.spread;

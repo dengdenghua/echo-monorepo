@@ -595,17 +595,18 @@ export function useRealtimeThread(
 
   const interrupt = useCallback<
     UseRealtimeThreadValue["interrupt"]
-  >(async () => {
+  >(async (activeTaskId) => {
     const client = clientRef.current;
     if (!client) return;
     const turns = stateRef.current.turns;
     const active = turns.length ? turns[turns.length - 1] : null;
-    if (!active || active.status !== "inProgress") return;
+    const turnId = active?.status === "inProgress" ? active.id : activeTaskId;
+    if (!turnId) return;
     const result = await client.request<{ interrupted?: boolean }>(
       "turn/interrupt",
       {
         threadId: args.threadId,
-        turnId: active.id,
+        turnId,
       },
     );
     if (result.interrupted !== true) {
@@ -614,7 +615,7 @@ export function useRealtimeThread(
     }
 
     for (const pending of stateRef.current.pendingApprovals) {
-      if (pending.params.turnId !== active.id) continue;
+      if (pending.params.turnId !== turnId) continue;
       approvalResolvers.current.get(pending.requestId)?.({
         action: "decline",
         reason: "turn interrupted",

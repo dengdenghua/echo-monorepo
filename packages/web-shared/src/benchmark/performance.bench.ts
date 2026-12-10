@@ -116,15 +116,12 @@ describe("React-like Operations", () => {
   });
 
   bench("Group messages by role", () => {
-    messages.reduce(
-      (groups, m) => {
-        const key = m.role;
-        if (!groups[key]) groups[key] = [];
-        groups[key].push(m);
-        return groups;
-      },
-      {} as Record<string, typeof messages>,
-    );
+    messages.reduce<Record<string, typeof messages>>((groups, m) => {
+      const key = m.role;
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(m);
+      return groups;
+    }, {});
   });
 });
 

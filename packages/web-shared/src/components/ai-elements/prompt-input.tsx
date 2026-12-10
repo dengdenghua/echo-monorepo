@@ -413,7 +413,8 @@ export const PromptInput = ({
       const blob = await response.blob();
       return new Promise((resolve) => {
         const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
+        reader.onloadend = () =>
+          resolve(typeof reader.result === "string" ? reader.result : null);
         reader.onerror = () => resolve(null);
         reader.readAsDataURL(blob);
       });
@@ -443,7 +444,8 @@ export const PromptInput = ({
       ? controller.textInput.value
       : (() => {
           const formData = new FormData(form);
-          return (formData.get("message") as string) || "";
+          const message = formData.get("message");
+          return typeof message === "string" ? message : "";
         })();
 
     // Reset form immediately after capturing text to avoid race condition
@@ -566,9 +568,9 @@ export const PromptInputTextarea = ({
 
       // Check if the submit button is disabled before submitting
       const form = e.currentTarget.form;
-      const submitButton = form?.querySelector(
+      const submitButton = form?.querySelector<HTMLButtonElement>(
         'button[type="submit"]',
-      ) as HTMLButtonElement | null;
+      );
       if (submitButton?.disabled) {
         return;
       }

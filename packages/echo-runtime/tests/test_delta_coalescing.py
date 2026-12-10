@@ -11,6 +11,7 @@ finalization. Invariants pinned here:
 """
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -399,26 +400,29 @@ async def test_tool_effect_signal_is_persisted_on_completed_realtime_item() -> N
 
 
 @pytest.mark.asyncio
-async def test_reasoning_duration_ms_filled_on_complete() -> None:
+async def test_reasoning_duration_ms_filled_on_complete(monkeypatch) -> None:
     """ReasoningItem.duration_ms is filled from first append_reasoning to flush."""
+    now = 8.0
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.realtime_event_bridge.time",
+        SimpleNamespace(monotonic=lambda: now),
+    )
     state = _ReactBridgeState()
     turn = _make_turn()
     emitter = _StubEmitter()
     log = _StubLog()
 
     await state.append_reasoning(turn, log, emitter, "think")
-    assert state.reasoning_started_monotonic is not None
-    # Elapse a small amount of real time before finalizing.
-    await asyncio.sleep(0.01)
+    assert state.reasoning_started_monotonic == now
+    now += 0.125
     await state.flush(turn, log, emitter)
 
     completed = [p for m, p in emitter.notified if m.endswith("item/completed")]
     assert completed
     reasoning_item = completed[-1]["item"]
     assert reasoning_item["type"] == "reasoning"
-    # duration_ms should be a non-negative int, roughly >= 10ms we slept.
     assert isinstance(reasoning_item["durationMs"], int)
-    assert reasoning_item["durationMs"] >= 8
+    assert reasoning_item["durationMs"] == 125
     # After completion, the bridge slot is cleared.
     assert state.reasoning is None
     assert state.reasoning_started_monotonic is None

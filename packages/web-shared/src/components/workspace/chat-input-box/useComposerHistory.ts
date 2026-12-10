@@ -14,7 +14,7 @@ function readHistory(key: string): string[] {
   try {
     const raw = window.sessionStorage?.getItem(key);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((item): item is string => typeof item === "string" && item.trim().length > 0)

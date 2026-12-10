@@ -72,8 +72,8 @@ export function RetainedShellRoutes({ children }: { children: ReactNode }) {
   return (
     <WorkbenchSessionActiveContext.Provider value={inWorkbenchSession}>
       <WorkspaceLocationContext.Provider value={next.workbench ?? null}>
-        {["desktop", "workbench"].map((key) => {
-          const retainedLocation = next[key as Shell];
+        {(["desktop", "workbench"] as const).map((key) => {
+          const retainedLocation = next[key];
           if (!retainedLocation) return null;
           return (
             <Activity

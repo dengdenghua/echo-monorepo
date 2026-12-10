@@ -464,6 +464,10 @@ def _snapshot_to_thread_store(
                     metadata["agent"] = v
                 else:
                     metadata[key] = v
+        latest_params = getattr(latest_turn, "params", None) if latest_turn is not None else None
+        latest_model = str(getattr(latest_params, "model", None) or "").strip()
+        if latest_model and latest_model.lower() not in ("auto", "echo-ai"):
+            metadata["last_model"] = latest_model
         # A realtime turn carries client context, so it must not be able to
         # replace the filesystem allocation or owner previously established
         # by the authenticated thread HTTP boundary. Local/user-selected
@@ -543,7 +547,17 @@ def _snapshot_to_thread_store(
             and latest_turn is not None
             and latest_turn.status is TurnStatus.COMPLETED
         ):
-            session_titles.maybe_auto_refresh(thread_id)
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                session_titles.maybe_auto_refresh(thread_id)
+            else:
+                title_task = running_loop.create_task(
+                    asyncio.to_thread(session_titles.maybe_auto_refresh, thread_id)
+                )
+                title_task.add_done_callback(
+                    lambda t: t.exception() if not t.cancelled() else None
+                )
     except Exception as exc:  # noqa: BLE001
         # Not fatal (the realtime event log is the durable record), but a
         # swallowed snapshot write used to silently freeze thread status /

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isString,
   arrayOf,
+  hasOwnKey,
+  nullable,
+  objectOf,
+  optional,
+  isNumber,
   isArrayOf,
   isObjectLike,
   isOneOf,
@@ -44,6 +50,19 @@ describe("guards", () => {
     expect(arrayOf(isRecord)([{}, {}])).toBe(true);
     expect(arrayOf(isRecord)({})).toBe(false);
     expect(isUnknownArray([1, "x"])).toBe(true);
+  });
+
+  it("checks nested wire records, optional fields and nullable values", () => {
+    const check = objectOf({
+      rows: arrayOf(objectOf({ n: isNumber })),
+      title: optional(nullable(isString)),
+    });
+    expect(check({ rows: [{ n: 0, added: true }] })).toBe(true);
+    expect(check({ rows: [], title: null })).toBe(true);
+    expect(check({ rows: [], title: 7 })).toBe(false);
+    expect(check({ rows: [{ n: "0" }] })).toBe(false);
+    expect(check(null)).toBe(false);
+    expect(hasOwnKey({ title: "" }, "toString")).toBe(false);
   });
 
   it("matches literal options", () => {

@@ -301,7 +301,7 @@ export function TimelineView({
         ref={containerRef}
         className="relative overflow-x-auto max-w-full overflow-y-auto rounded-lg border bg-card"
         style={{ maxHeight: "480px" }}
-        onScroll={(e) => setScrollLeft((e.target as HTMLDivElement).scrollLeft)}
+        onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
       >
         <svg
           width={layout.totalWidth}

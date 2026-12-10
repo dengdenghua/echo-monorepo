@@ -1,17 +1,23 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-const readSource = (path: string) =>
-  readFileSync(join(process.cwd(), path), "utf8");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(HERE, "../../../../..");
+const readShared = (rel: string) =>
+  readFileSync(resolve(HERE, "../..", rel), "utf8");
 
-const routerSource = readSource("src/router.tsx");
-const browserSource = readSource("src/app/browser/page.tsx");
-const switchSource = readSource(
-  "src/components/workspace/workspace-surface-switch.tsx",
+const routerSource = [
+  readFileSync(resolve(REPO_ROOT, "apps/echo-ai-web/src/router.tsx"), "utf8"),
+  readShared("app/workspace/workspace-routes.tsx"),
+].join("\n");
+const browserSource = readShared("app/browser/page.tsx");
+const switchSource = readShared(
+  "components/workspace/workspace-surface-switch.tsx",
 );
-const routingSource = readSource("src/core/workspace/sidebar-routing.ts");
+const routingSource = readShared("core/workspace/sidebar-routing.ts");
 
 describe("AI browser mode ownership", () => {
   it("keeps the complete browser at the top level and previews in workbench", () => {
@@ -19,10 +25,11 @@ describe("AI browser mode ownership", () => {
     expect(routerSource).toContain(
       '<Route path="/browser" element={<TopBrowserPage />} />',
     );
-    expect(routerSource).toContain(
-      'element={<Navigate to="/browser" replace />}',
+    expect(routerSource).toContain('return <Navigate to="/browser" replace />');
+    expect(switchSource).toContain("BROWSER_WORKSPACE_ROUTE");
+    expect(switchSource).toMatch(
+      /to:\s+inWorkbenchPresentation[\s\S]*:\s+BROWSER_WORKSPACE_ROUTE/,
     );
-    expect(switchSource).toContain("to: BROWSER_WORKSPACE_ROUTE");
     expect(routingSource).toContain(
       'export const BROWSER_WORKSPACE_ROUTE = "/browser"',
     );

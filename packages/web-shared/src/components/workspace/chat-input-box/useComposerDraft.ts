@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import {
   useCallback,
   useEffect,
@@ -8,7 +9,10 @@ import {
 } from "react";
 
 import { currentActorScope } from "@/core/auth/api";
-import { loadComposerDraft, saveComposerDraft } from "@/core/threads/composer-draft";
+import {
+  loadComposerDraft,
+  saveComposerDraft,
+} from "@/core/threads/composer-draft";
 
 export interface ComposerThreadScope {
   threadId: string | undefined;
@@ -48,21 +52,36 @@ export function useComposerDraft({
   const [draft, setDraft] = useState(
     () =>
       defaultValue ||
-      (loadComposerDraft(draftStorageKey, composerThreadScopeRef.current.actorScope) ?? ""),
+      (loadComposerDraft(
+        draftStorageKey,
+        composerThreadScopeRef.current.actorScope,
+      ) ??
+        ""),
   );
   const quoteStorageKey = `quote:${draftStorageKey ?? "__new__"}`;
   const [quoteState, setQuoteState] = useState(() => ({
     key: quoteStorageKey,
-    text: loadComposerDraft(quoteStorageKey, composerThreadScopeRef.current.actorScope) ?? "",
+    text:
+      loadComposerDraft(
+        quoteStorageKey,
+        composerThreadScopeRef.current.actorScope,
+      ) ?? "",
   }));
   const quoteText =
     quoteState.key === quoteStorageKey
       ? quoteState.text
-      : (loadComposerDraft(quoteStorageKey, composerThreadScopeRef.current.actorScope) ?? "");
+      : (loadComposerDraft(
+          quoteStorageKey,
+          composerThreadScopeRef.current.actorScope,
+        ) ?? "");
 
   const setQuoteText = useCallback(
     (text: string) => {
-      saveComposerDraft(quoteStorageKey, text, composerThreadScopeRef.current.actorScope);
+      saveComposerDraft(
+        quoteStorageKey,
+        text,
+        composerThreadScopeRef.current.actorScope,
+      );
       setQuoteState({ key: quoteStorageKey, text });
     },
     [quoteStorageKey],
@@ -78,13 +97,21 @@ export function useComposerDraft({
     );
     prevDraftThreadRef.current = draftStorageKey;
     setDraft(
-      loadComposerDraft(draftStorageKey, composerThreadScopeRef.current.actorScope) ?? "",
+      loadComposerDraft(
+        draftStorageKey,
+        composerThreadScopeRef.current.actorScope,
+      ) ?? "",
     );
   }, [draft, draftStorageKey]);
 
   useEffect(() => {
     const timer = setTimeout(
-      () => saveComposerDraft(draftStorageKey, draft, composerThreadScopeRef.current.actorScope),
+      () =>
+        saveComposerDraft(
+          draftStorageKey,
+          draft,
+          composerThreadScopeRef.current.actorScope,
+        ),
       300,
     );
     return () => clearTimeout(timer);
@@ -114,9 +141,9 @@ export function useComposerDraft({
   useEffect(() => {
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
     const quote = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      if (!detail || typeof detail !== "object") return;
-      const request = detail as { threadId?: unknown; text?: unknown };
+      const request =
+        event instanceof CustomEvent ? objectLike(event.detail) : undefined;
+      if (!request) return;
       if (
         !threadId ||
         request.threadId !== threadId ||

@@ -1,0 +1,26 @@
+.echo-quick-role-viewport {
+  --before-position: 100%;
+  --after-position: 0%;
+  /* Slide each transparent edge outside the viewport when its end is reached. */
+  mask-image:
+    linear-gradient(to right, transparent 1.25rem, black 2.75rem),
+    linear-gradient(to left, transparent 1.25rem, black 2.75rem);
+  mask-size: calc(100% + 2.75rem) 100%;
+  mask-position: var(--before-position) center, var(--after-position) center;
+  mask-repeat: no-repeat;
+  mask-composite: intersect;
+}
+
+.echo-quick-role-viewport[data-before] {
+  --before-position: 0%;
+}
+
+.echo-quick-role-viewport[data-after] {
+  --after-position: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .echo-quick-role-viewport {
+    transition: mask-position 160ms ease-out;
+  }
+}

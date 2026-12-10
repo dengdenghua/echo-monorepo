@@ -18,6 +18,36 @@ vi.mock("@/core/agents", () => ({
 }));
 
 describe("EchoComposerToolbar", () => {
+  it("shows a navigation control only on edges with more roles", () => {
+    const { container } = renderWithProviders(
+      <EchoComposerToolbar isLoading={false} events={[]} onInsertMention={vi.fn()} />,
+      { locale: "zh-CN" },
+    );
+    const viewport = container.querySelector<HTMLDivElement>(".echo-quick-role-viewport")!;
+    const previous = () => screen.queryByRole("button", { name: "向前浏览角色" });
+    const next = () => screen.queryByRole("button", { name: "向后浏览角色" });
+    expect(previous()).toBeNull();
+    expect(next()).toBeNull();
+
+    Object.defineProperties(viewport, {
+      clientWidth: { value: 320 },
+      scrollWidth: { value: 800 },
+    });
+    fireEvent.scroll(viewport);
+    expect(previous()).toBeNull();
+    expect(next()).toBeEnabled();
+
+    viewport.scrollLeft = 200;
+    fireEvent.scroll(viewport);
+    expect(previous()).toBeEnabled();
+    expect(next()).toBeEnabled();
+
+    viewport.scrollLeft = 480;
+    fireEvent.scroll(viewport);
+    expect(previous()).toBeEnabled();
+    expect(next()).toBeNull();
+  });
+
   it("inserts @role mentions and surfaces live coordination strip while running", () => {
     const onInsertMention = vi.fn();
     const onOpenTeamRoster = vi.fn();

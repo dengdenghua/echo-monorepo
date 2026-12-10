@@ -2,6 +2,7 @@
  * The workbench's 产物 tab: a flat list of the conversation's files and a
  * full-bleed preview of the chosen one (moved out of agent-workbench-panel.tsx).
  */
+import { isRecord } from "@/core/utils/guards";
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -77,17 +78,13 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     const trimmed = value.trim();
     if (!trimmed.startsWith("{")) return null;
     try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null;
+      const parsed: unknown = JSON.parse(trimmed);
+      return isRecord(parsed) ? parsed : null;
     } catch {
       return null;
     }
   }
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+  return isRecord(value) ? value : null;
 }
 
 const WRITE_TOOL_NAME_PATTERN =

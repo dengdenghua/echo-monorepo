@@ -1,6 +1,7 @@
 /**
  * Client for `/api/swarm/*` Control Tower & Shared Board endpoints.
  */
+import { objectLike } from "@/core/utils/guards";
 import { untypedApi } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
 import type { OrchestratorStatus } from "@/core/parallel-agents/api";
@@ -306,8 +307,9 @@ export function openSwarmSessionStream(
     url: `${base}/api/swarm/sessions/${encodeURIComponent(sessionId)}/stream`,
     onEvent: (msg) => {
       try {
-        const data = JSON.parse(msg.data) as { event?: string };
-        onEvent(data.event ?? msg.event ?? "message", data);
+        const data: unknown = JSON.parse(msg.data);
+        const name = objectLike(data)?.event;
+        onEvent(typeof name === "string" ? name : msg.event ?? "message", data);
       } catch {
         // ignore malformed keepalive frame
       }

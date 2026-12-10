@@ -2,15 +2,9 @@ import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AIMessage } from "@/core/api/types";
-import { renderWithProviders } from "@/test/harness";
+import { renderedText, renderWithProviders } from "@/test/harness";
 import { ThreadMetaContext } from "./context";
 import { MessageGroup } from "./message-group";
-
-function renderedText(text: string) {
-  return (_content: string, element: Element | null) =>
-    element?.textContent === text &&
-    !Array.from(element.children).some((child) => child.textContent === text);
-}
 
 // jsdom has no matchMedia. Reduced motion reveals full text immediately.
 beforeEach(() => {

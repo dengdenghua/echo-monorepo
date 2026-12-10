@@ -9,6 +9,8 @@ import {
 import type { AgentThread } from "./types";
 import { titleOfThread } from "./utils";
 
+type ExportableThread = Pick<AgentThread, "thread_id" | "values"> & Partial<Pick<AgentThread, "created_at">>;
+
 function formatMessageContent(message: Message): string {
   const text = extractContentFromMessage(message);
   if (!text) return "";
@@ -16,7 +18,7 @@ function formatMessageContent(message: Message): string {
 }
 
 export function formatThreadAsMarkdown(
-  thread: AgentThread,
+  thread: ExportableThread,
   messages: Message[],
 ): string {
   const title = titleOfThread(thread);
@@ -58,7 +60,7 @@ export function formatThreadAsMarkdown(
 }
 
 export function formatThreadAsJSON(
-  thread: AgentThread,
+  thread: ExportableThread,
   messages: Message[],
 ): string {
   const exportData = {
@@ -101,7 +103,7 @@ export function downloadAsFile(
 }
 
 export function exportThreadAsMarkdown(
-  thread: AgentThread,
+  thread: ExportableThread,
   messages: Message[],
 ) {
   const markdown = formatThreadAsMarkdown(thread, messages);
@@ -109,7 +111,7 @@ export function exportThreadAsMarkdown(
   downloadAsFile(markdown, filename, "text/markdown;charset=utf-8");
 }
 
-export function exportThreadAsJSON(thread: AgentThread, messages: Message[]) {
+export function exportThreadAsJSON(thread: ExportableThread, messages: Message[]) {
   const json = formatThreadAsJSON(thread, messages);
   const filename = `${sanitizeFilename(titleOfThread(thread))}.json`;
   downloadAsFile(json, filename, "application/json;charset=utf-8");

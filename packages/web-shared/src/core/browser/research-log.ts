@@ -1,3 +1,4 @@
+import { isRecord } from "@/core/utils/guards";
 import { currentActorId } from "@/core/auth/api";
 import { actorScopedStorageKey } from "@/core/auth/scoped-storage";
 
@@ -17,8 +18,8 @@ export function browserResearchLogStorageKey(actor = currentActorId()): string {
 }
 
 function isResearchLogEntry(value: unknown): value is BrowserResearchLogEntry {
-  if (!value || typeof value !== "object") return false;
-  const entry = value as Partial<BrowserResearchLogEntry>;
+  if (!isRecord(value)) return false;
+  const entry = value;
   return (
     typeof entry.id === "string" &&
     typeof entry.createdAt === "number" &&

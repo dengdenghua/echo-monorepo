@@ -455,9 +455,7 @@ export function useCollaboratorSelectionHandlers({
             ? "cluster"
             : normalizeTeamResponseMode(savedCollaborationMode);
       setSelectedCollaboratorIds(nextIds);
-      if (nextIds.length === 0) {
-        setTeamModeIntent("chat");
-      }
+      setTeamModeIntent(pendingRosterModeRef.current);
     },
     [
       collaboratorSelectionTouchedRef,
@@ -471,7 +469,8 @@ export function useCollaboratorSelectionHandlers({
   );
   const handleTeamModeIntentChange = useCallback((mode: TeamMode) => {
     responseModeIntentTouchedRef.current = true;
+    pendingRosterModeRef.current = mode;
     setTeamModeIntent(mode);
-  }, [responseModeIntentTouchedRef, setTeamModeIntent]);
+  }, [pendingRosterModeRef, responseModeIntentTouchedRef, setTeamModeIntent]);
   return { handleSelectedCollaboratorIdsChange, handleTeamModeIntentChange };
 }

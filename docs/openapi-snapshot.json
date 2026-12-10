@@ -164,10 +164,28 @@
             "title": "Brief",
             "type": "string"
           },
+          "count": {
+            "default": 1,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
           "fallback_model": {
             "default": "",
             "title": "Fallback Model",
             "type": "string"
+          },
+          "fork_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fork From"
           },
           "model": {
             "default": "",
@@ -182,6 +200,20 @@
             "default": "general",
             "title": "Role",
             "type": "string"
+          },
+          "tasks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tasks"
           },
           "workspace_mode": {
             "default": "inherit",
@@ -1515,6 +1547,40 @@
           "child_thread"
         ],
         "title": "BreakoutBody",
+        "type": "object"
+      },
+      "BriefingResolveBody": {
+        "properties": {
+          "draft_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Override"
+          },
+          "send_now": {
+            "default": true,
+            "title": "Send Now",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "approved",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BriefingResolveBody",
         "type": "object"
       },
       "CancelLoopRunRequest": {
@@ -3016,6 +3082,166 @@
         "title": "ConstitutionProfileResponse",
         "type": "object"
       },
+      "ContinuityAirDropBody": {
+        "properties": {
+          "blob_url": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Blob Url",
+            "type": "string"
+          },
+          "file_name": {
+            "default": "",
+            "maxLength": 260,
+            "title": "File Name",
+            "type": "string"
+          },
+          "payload_kind": {
+            "default": "text",
+            "maxLength": 64,
+            "title": "Payload Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_device": {
+            "default": "desktop",
+            "maxLength": 128,
+            "title": "Source Device",
+            "type": "string"
+          },
+          "target_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Devices",
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "ContinuityAirDropBody",
+        "type": "object"
+      },
+      "ContinuityClipboardBody": {
+        "properties": {
+          "kind": {
+            "default": "text",
+            "maxLength": 32,
+            "title": "Kind",
+            "type": "string"
+          },
+          "source_device": {
+            "default": "desktop",
+            "maxLength": 128,
+            "title": "Source Device",
+            "type": "string"
+          },
+          "target_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Devices",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ContinuityClipboardBody",
+        "type": "object"
+      },
+      "ContinuityDecisionBody": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approved"
+        ],
+        "title": "ContinuityDecisionBody",
+        "type": "object"
+      },
+      "ContinuityHandoffBody": {
+        "properties": {
+          "route": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Route",
+            "type": "string"
+          },
+          "run_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "source_device": {
+            "default": "desktop",
+            "maxLength": 128,
+            "title": "Source Device",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Summary",
+            "type": "string"
+          },
+          "target_device": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Target Device",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "title",
+          "target_device"
+        ],
+        "title": "ContinuityHandoffBody",
+        "type": "object"
+      },
       "ControlActionBody": {
         "properties": {
           "action_id": {
@@ -3530,6 +3756,17 @@
           "goal": {
             "title": "Goal",
             "type": "string"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Id"
           },
           "title": {
             "default": "",
@@ -5075,6 +5312,145 @@
         "title": "DriverBody",
         "type": "object"
       },
+      "DutyPatchBody": {
+        "properties": {
+          "approval_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto_readonly",
+                  "draft_for_approval",
+                  "ask_before_action"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Policy"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "DutyPatchBody",
+        "type": "object"
+      },
+      "DutyUpsertBody": {
+        "properties": {
+          "approval_policy": {
+            "default": "draft_for_approval",
+            "enum": [
+              "auto_readonly",
+              "draft_for_approval",
+              "ask_before_action"
+            ],
+            "title": "Approval Policy",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "instruction": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "paused": {
+            "default": false,
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "schedule": {
+            "default": "0 9 * * *",
+            "maxLength": 64,
+            "title": "Schedule",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "instruction"
+        ],
+        "title": "DutyUpsertBody",
+        "type": "object"
+      },
       "EngineInstallJob": {
         "properties": {
           "engine": {
@@ -5646,6 +6022,38 @@
         "title": "FromGroupBody",
         "type": "object"
       },
+      "FsBrowseDirsResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/FsTreeEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "entries"
+        ],
+        "title": "FsBrowseDirsResponse",
+        "type": "object"
+      },
       "FsImportDirectoryResponse": {
         "properties": {
           "files": {
@@ -6215,6 +6623,18 @@
         "title": "InviteBody",
         "type": "object"
       },
+      "JobDescriptionBody": {
+        "properties": {
+          "job_description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Job Description",
+            "type": "string"
+          }
+        },
+        "title": "JobDescriptionBody",
+        "type": "object"
+      },
       "JoinInviteRequest": {
         "properties": {
           "bring_agents": {
@@ -6249,6 +6669,17 @@
           }
         },
         "title": "JoinInviteRequest",
+        "type": "object"
+      },
+      "KillSwarmWorkerRequest": {
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "title": "KillSwarmWorkerRequest",
         "type": "object"
       },
       "LinkRoomBody": {
@@ -7064,6 +7495,40 @@
         "title": "LspSymbolRequest",
         "type": "object"
       },
+      "MailboxTriageBody": {
+        "properties": {
+          "account_id": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "limit": {
+            "default": 15,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "messages": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Messages"
+          }
+        },
+        "title": "MailboxTriageBody",
+        "type": "object"
+      },
       "ManagedAcpApiKeyBody": {
         "additionalProperties": false,
         "properties": {
@@ -7858,6 +8323,19 @@
           "text": ""
         }
       },
+      "PauseBody": {
+        "properties": {
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ],
+        "title": "PauseBody",
+        "type": "object"
+      },
       "PauseTaskBody": {
         "properties": {
           "note": {
@@ -8528,6 +9006,118 @@
         "title": "PullRequest",
         "type": "object"
       },
+      "PushTargetUpsertBody": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "ntfy",
+              "bark",
+              "webhook",
+              "feishu",
+              "dingtalk",
+              "slack",
+              "telegram"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "quiet_hours": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiet Hours"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "PushTargetUpsertBody",
+        "type": "object"
+      },
+      "PushTestBody": {
+        "properties": {
+          "body": {
+            "default": "多端主动推送通道连接正常。",
+            "maxLength": 500,
+            "title": "Body",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "title": {
+            "default": "Echo 助理测试通知",
+            "maxLength": 120,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "PushTestBody",
+        "type": "object"
+      },
       "QueueRequest": {
         "properties": {
           "client_id": {
@@ -8697,6 +9287,312 @@
           "action"
         ],
         "title": "ReceiptBody",
+        "type": "object"
+      },
+      "RecorderImportRelayBody": {
+        "properties": {
+          "active_tab": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Tab"
+          },
+          "activities": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activities"
+          }
+        },
+        "title": "RecorderImportRelayBody",
+        "type": "object"
+      },
+      "RecorderStartBody": {
+        "properties": {
+          "start_url": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Start Url",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "RecorderStartBody",
+        "type": "object"
+      },
+      "RecorderStepBody": {
+        "properties": {
+          "action": {
+            "enum": [
+              "navigate",
+              "click",
+              "type",
+              "select",
+              "extract",
+              "wait"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "auto_start": {
+            "default": false,
+            "title": "Auto Start",
+            "type": "boolean"
+          },
+          "is_secret": {
+            "default": false,
+            "title": "Is Secret",
+            "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "param_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param Name"
+          },
+          "parameterize": {
+            "default": false,
+            "title": "Parameterize",
+            "type": "boolean"
+          },
+          "secret_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Handle"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selector"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "RecorderStepBody",
+        "type": "object"
+      },
+      "RecorderStepPatchBody": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "navigate",
+                  "click",
+                  "type",
+                  "select",
+                  "extract",
+                  "wait"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "is_secret": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Secret"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "param_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param Name"
+          },
+          "parameterize": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameterize"
+          },
+          "secret_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Handle"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selector"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "RecorderStepPatchBody",
+        "type": "object"
+      },
+      "RecorderStopBody": {
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Description",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "RecorderStopBody",
         "type": "object"
       },
       "RecoverBody": {
@@ -9290,6 +10186,24 @@
         },
         "type": "object"
       },
+      "SentinelPresetBody": {
+        "properties": {
+          "preset": {
+            "enum": [
+              "strict_sentinel",
+              "balanced",
+              "manual_all"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset"
+        ],
+        "title": "SentinelPresetBody",
+        "type": "object"
+      },
       "SkillWire": {
         "properties": {
           "affinity": {
@@ -9483,6 +10397,51 @@
           "commands"
         ],
         "title": "SlashCommandsResponse",
+        "type": "object"
+      },
+      "SmartTeamPlanRequest": {
+        "description": "Request payload for ``POST /api/smart-team/plan``.",
+        "properties": {
+          "candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidates"
+          },
+          "limit": {
+            "default": 4,
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "task": {
+            "default": "",
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "title": "SmartTeamPlanRequest",
         "type": "object"
       },
       "SplitRequest": {
@@ -10807,6 +11766,116 @@
         "title": "TaskResumeExecutionRequest",
         "type": "object"
       },
+      "TaskStartRequest": {
+        "description": "Start one agent task from a one-line intent (the desktop intent box).",
+        "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachments"
+          },
+          "automationTarget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automationtarget"
+          },
+          "computer": {
+            "default": false,
+            "title": "Computer",
+            "type": "boolean"
+          },
+          "execution_engine": {
+            "default": "codex",
+            "enum": [
+              "auto",
+              "echo",
+              "codex",
+              "opencode",
+              "codebuddy",
+              "antigravity",
+              "dsh",
+              "acp"
+            ],
+            "title": "Execution Engine",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "network_access": {
+            "default": "deny",
+            "enum": [
+              "deny",
+              "common",
+              "full"
+            ],
+            "title": "Network Access",
+            "type": "string"
+          },
+          "permission_mode": {
+            "default": "default",
+            "enum": [
+              "default",
+              "acceptEdits",
+              "bypassPermissions",
+              "plan"
+            ],
+            "title": "Permission Mode",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "TaskStartRequest",
+        "type": "object"
+      },
       "TaskTakeoverRequest": {
         "properties": {
           "reason": {
@@ -10822,6 +11891,162 @@
           }
         },
         "title": "TaskTakeoverRequest",
+        "type": "object"
+      },
+      "TeachCompileBody": {
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Description",
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/TeachStepIn"
+            },
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "steps"
+        ],
+        "title": "TeachCompileBody",
+        "type": "object"
+      },
+      "TeachReplayBody": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "title": "TeachReplayBody",
+        "type": "object"
+      },
+      "TeachStepIn": {
+        "properties": {
+          "action": {
+            "enum": [
+              "navigate",
+              "click",
+              "type",
+              "select",
+              "extract",
+              "wait"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "param_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param Name"
+          },
+          "parameterize": {
+            "default": false,
+            "title": "Parameterize",
+            "type": "boolean"
+          },
+          "secret_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Handle"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selector"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "TeachStepIn",
         "type": "object"
       },
       "TeamMemberWire": {
@@ -12192,6 +13417,60 @@
         "title": "_DshApiKeyPayload",
         "type": "object"
       },
+      "_GuardrailsPatchIn": {
+        "properties": {
+          "max_parallel_delegations": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Delegations"
+          },
+          "max_turn_usd": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Usd"
+          },
+          "require_approval_for_high_risk_delegation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Approval For High Risk Delegation"
+          },
+          "require_approval_for_org_mutations": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Approval For Org Mutations"
+          }
+        },
+        "title": "_GuardrailsPatchIn",
+        "type": "object"
+      },
       "_MemoryConfigUpdateBody": {
         "additionalProperties": true,
         "properties": {
@@ -12778,6 +14057,59 @@
         "title": "_PolicyOut",
         "type": "object"
       },
+      "_RoutingRuleIn": {
+        "properties": {
+          "agent_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Note",
+            "type": "string"
+          },
+          "topic": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "agent_id"
+        ],
+        "title": "_RoutingRuleIn",
+        "type": "object"
+      },
       "_RuleIn": {
         "properties": {
           "args_contains": {
@@ -12903,6 +14235,60 @@
           }
         },
         "title": "_SkillInstallBody",
+        "type": "object"
+      },
+      "_VaultUpsertIn": {
+        "properties": {
+          "domain": {
+            "default": "",
+            "title": "Domain",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "default": "login",
+            "enum": [
+              "login",
+              "api_token",
+              "header",
+              "cookie"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "secret": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
+          },
+          "username": {
+            "default": "",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "secret"
+        ],
+        "title": "_VaultUpsertIn",
         "type": "object"
       },
       "_WechatQrPollBody": {
@@ -13859,6 +15245,17 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelTaskRequest"
+              }
+            }
+          },
+          "description": "A2A CancelTaskRequest",
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -14177,6 +15574,38 @@
       }
     },
     "/api/a2a/server/v1/tasks/{id}/pushNotificationConfigs/{push_id}": {
+      "delete": {
+        "description": "partial(func, *args, **keywords) - new function with partial application\nof the given arguments and keywords.",
+        "operationId": "partial_api_a2a_server_v1_tasks__id__pushNotificationConfigs__push_id__delete",
+        "parameters": [
+          {
+            "example": "1.0",
+            "in": "header",
+            "name": "A2A-Version",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1.0"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Partial",
+        "tags": [
+          "A2A: REST"
+        ]
+      },
       "get": {
         "description": "partial(func, *args, **keywords) - new function with partial application\nof the given arguments and keywords.",
         "operationId": "partial_api_a2a_server_v1_tasks__id__pushNotificationConfigs__push_id__get",
@@ -14228,6 +15657,17 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelTaskRequest"
+              }
+            }
+          },
+          "description": "A2A CancelTaskRequest",
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -21532,6 +22972,1241 @@
         ]
       }
     },
+    "/api/assistant/briefings/{item_id}/resolve": {
+      "post": {
+        "operationId": "resolve_briefing_api_assistant_briefings__item_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefingResolveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resolve Briefing Api Assistant Briefings  Item Id  Resolve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Briefing",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/duties": {
+      "get": {
+        "operationId": "get_duties_api_assistant_duties_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Duties Api Assistant Duties Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Duties",
+        "tags": [
+          "assistant"
+        ]
+      },
+      "post": {
+        "operationId": "upsert_duty_api_assistant_duties_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DutyUpsertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upsert Duty Api Assistant Duties Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Duty",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/duties/{duty_id}": {
+      "delete": {
+        "operationId": "delete_duty_api_assistant_duties__duty_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "duty_id",
+            "required": true,
+            "schema": {
+              "title": "Duty Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Duty Api Assistant Duties  Duty Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Duty",
+        "tags": [
+          "assistant"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_duty_api_assistant_duties__duty_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "duty_id",
+            "required": true,
+            "schema": {
+              "title": "Duty Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DutyPatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Patch Duty Api Assistant Duties  Duty Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Duty",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/duties/{duty_id}/run-now": {
+      "post": {
+        "operationId": "trigger_duty_now_api_assistant_duties__duty_id__run_now_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "duty_id",
+            "required": true,
+            "schema": {
+              "title": "Duty Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trigger Duty Now Api Assistant Duties  Duty Id  Run Now Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Duty Now",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/job-description": {
+      "put": {
+        "operationId": "put_job_description_api_assistant_job_description_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobDescriptionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Job Description Api Assistant Job Description Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Job Description",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/mailbox/triage": {
+      "post": {
+        "operationId": "run_mailbox_triage_api_assistant_mailbox_triage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxTriageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Mailbox Triage Api Assistant Mailbox Triage Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Mailbox Triage",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/pause": {
+      "post": {
+        "operationId": "set_pause_api_assistant_pause_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Pause Api Assistant Pause Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Pause",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/privacy": {
+      "get": {
+        "operationId": "get_privacy_api_assistant_privacy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Privacy Api Assistant Privacy Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Privacy",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/privacy/memories/{fact_id}": {
+      "delete": {
+        "operationId": "delete_memory_fact_api_assistant_privacy_memories__fact_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fact_id",
+            "required": true,
+            "schema": {
+              "title": "Fact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Memory Fact Api Assistant Privacy Memories  Fact Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Memory Fact",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/privacy/preferences/{pref_key}": {
+      "delete": {
+        "operationId": "delete_preference_api_assistant_privacy_preferences__pref_key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pref_key",
+            "required": true,
+            "schema": {
+              "title": "Pref Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Preference Api Assistant Privacy Preferences  Pref Key  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Preference",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/privacy/sentinel-preset": {
+      "post": {
+        "operationId": "apply_sentinel_preset_api_assistant_privacy_sentinel_preset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SentinelPresetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Sentinel Preset Api Assistant Privacy Sentinel Preset Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Sentinel Preset",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/push/targets": {
+      "get": {
+        "operationId": "list_push_targets_api_assistant_push_targets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Push Targets Api Assistant Push Targets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Push Targets",
+        "tags": [
+          "assistant"
+        ]
+      },
+      "post": {
+        "operationId": "upsert_push_target_api_assistant_push_targets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushTargetUpsertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upsert Push Target Api Assistant Push Targets Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Push Target",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/push/targets/{target_id}": {
+      "delete": {
+        "operationId": "delete_push_target_api_assistant_push_targets__target_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Push Target Api Assistant Push Targets  Target Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Push Target",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/push/test": {
+      "post": {
+        "operationId": "test_push_target_api_assistant_push_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Push Target Api Assistant Push Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Push Target",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/remote-action/{token}": {
+      "post": {
+        "operationId": "handle_remote_action_api_assistant_remote_action__token__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Handle Remote Action Api Assistant Remote Action  Token  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Handle Remote Action",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/compile": {
+      "post": {
+        "operationId": "compile_taught_skill_api_assistant_teach_compile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeachCompileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Compile Taught Skill Api Assistant Teach Compile Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compile Taught Skill",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/recorder": {
+      "get": {
+        "operationId": "get_recorder_session_api_assistant_teach_recorder_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Recorder Session Api Assistant Teach Recorder Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Recorder Session",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/recorder/import-relay": {
+      "post": {
+        "operationId": "import_relay_recording_api_assistant_teach_recorder_import_relay_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecorderImportRelayBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Relay Recording Api Assistant Teach Recorder Import Relay Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Relay Recording",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/recorder/start": {
+      "post": {
+        "operationId": "start_recorder_session_api_assistant_teach_recorder_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecorderStartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Recorder Session Api Assistant Teach Recorder Start Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Recorder Session",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/recorder/step": {
+      "post": {
+        "operationId": "append_recorder_step_api_assistant_teach_recorder_step_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecorderStepBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Append Recorder Step Api Assistant Teach Recorder Step Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append Recorder Step",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/recorder/step/{index}": {
+      "delete": {
+        "operationId": "remove_recorder_step_api_assistant_teach_recorder_step__index__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Recorder Step Api Assistant Teach Recorder Step  Index  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Recorder Step",
+        "tags": [
+          "assistant"
+        ]
+      },
+      "patch": {
+        "operationId": "update_recorder_step_api_assistant_teach_recorder_step__index__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecorderStepPatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Recorder Step Api Assistant Teach Recorder Step  Index  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Recorder Step",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/recorder/stop": {
+      "post": {
+        "operationId": "stop_recorder_session_api_assistant_teach_recorder_stop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecorderStopBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Stop Recorder Session Api Assistant Teach Recorder Stop Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Recorder Session",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/skills": {
+      "get": {
+        "operationId": "list_taught_skills_api_assistant_teach_skills_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Taught Skills Api Assistant Teach Skills Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Taught Skills",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/skills/{skill_id}": {
+      "delete": {
+        "operationId": "delete_taught_skill_api_assistant_teach_skills__skill_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Taught Skill Api Assistant Teach Skills  Skill Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Taught Skill",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/skills/{skill_id}/approve": {
+      "post": {
+        "operationId": "approve_taught_skill_api_assistant_teach_skills__skill_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Taught Skill Api Assistant Teach Skills  Skill Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Taught Skill",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/teach/skills/{skill_id}/replay": {
+      "post": {
+        "operationId": "replay_skill_api_assistant_teach_skills__skill_id__replay_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeachReplayBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Replay Skill Api Assistant Teach Skills  Skill Id  Replay Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replay Skill",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
     "/api/auth/providers": {
       "get": {
         "description": "Return the list of configured login methods.\n\nThe frontend Login page hides tabs whose id isn't in the\nreturned set — so an empty response means \"no providers\nconfigured, don't show a broken form\".",
@@ -25015,6 +27690,67 @@
         "tags": [
           "orgs"
         ]
+      },
+      "patch": {
+        "operationId": "update_channel_api_channels__channel_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Channel Api Channels  Channel Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Channel",
+        "tags": [
+          "orgs"
+        ]
       }
     },
     "/api/channels/{channel_id}/assistant": {
@@ -25534,6 +28270,69 @@
         "tags": [
           "channels",
           "channels"
+        ]
+      }
+    },
+    "/api/channels/{channel_id}/sync-department": {
+      "post": {
+        "operationId": "sync_department_to_channel_api_channels__channel_id__sync_department_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sync Department To Channel Api Channels  Channel Id  Sync Department Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Department To Channel",
+        "tags": [
+          "orgs"
         ]
       }
     },
@@ -29496,6 +32295,121 @@
         ]
       }
     },
+    "/api/config/codebuddy/credits": {
+      "get": {
+        "operationId": "codebuddy_credits_api_config_codebuddy_credits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Codebuddy Credits Api Config Codebuddy Credits Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Codebuddy Credits",
+        "tags": [
+          "config",
+          "config"
+        ]
+      }
+    },
+    "/api/config/codebuddy/credits/connect": {
+      "post": {
+        "operationId": "connect_codebuddy_credits_api_config_codebuddy_credits_connect_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Connect Codebuddy Credits Api Config Codebuddy Credits Connect Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Connect Codebuddy Credits",
+        "tags": [
+          "config",
+          "config"
+        ]
+      }
+    },
+    "/api/config/codebuddy/credits/rewards/{reward_id}/claim": {
+      "post": {
+        "operationId": "claim_codebuddy_reward_api_config_codebuddy_credits_rewards__reward_id__claim_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reward_id",
+            "required": true,
+            "schema": {
+              "title": "Reward Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Claim Codebuddy Reward Api Config Codebuddy Credits Rewards  Reward Id  Claim Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Codebuddy Reward",
+        "tags": [
+          "config",
+          "config"
+        ]
+      }
+    },
     "/api/config/codebuddy/login": {
       "post": {
         "operationId": "codebuddy_login_api_config_codebuddy_login_post",
@@ -29514,6 +32428,51 @@
           }
         },
         "summary": "Codebuddy Login",
+        "tags": [
+          "config",
+          "config"
+        ]
+      }
+    },
+    "/api/config/codebuddy/login/{login_id}/cancel": {
+      "post": {
+        "operationId": "codebuddy_cancel_login_api_config_codebuddy_login__login_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "login_id",
+            "required": true,
+            "schema": {
+              "title": "Login Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Codebuddy Cancel Login Api Config Codebuddy Login  Login Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Codebuddy Cancel Login",
         "tags": [
           "config",
           "config"
@@ -29547,6 +32506,28 @@
     "/api/config/codebuddy/status": {
       "get": {
         "operationId": "codebuddy_status_api_config_codebuddy_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_account",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Account",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -29559,6 +32540,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Codebuddy Status",
@@ -30748,6 +33739,263 @@
         "summary": "Connector Status",
         "tags": [
           "connectors"
+        ]
+      }
+    },
+    "/api/continuity/airdrop": {
+      "post": {
+        "operationId": "continuity_airdrop_api_continuity_airdrop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinuityAirDropBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Airdrop Api Continuity Airdrop Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continuity Airdrop",
+        "tags": [
+          "continuity"
+        ]
+      }
+    },
+    "/api/continuity/approvals/{approval_id}/decision": {
+      "post": {
+        "operationId": "continuity_decide_api_continuity_approvals__approval_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinuityDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Decide Api Continuity Approvals  Approval Id  Decision Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continuity Decide",
+        "tags": [
+          "continuity"
+        ]
+      }
+    },
+    "/api/continuity/clipboard": {
+      "post": {
+        "operationId": "continuity_clipboard_api_continuity_clipboard_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinuityClipboardBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Clipboard Api Continuity Clipboard Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continuity Clipboard",
+        "tags": [
+          "continuity"
+        ]
+      }
+    },
+    "/api/continuity/discover": {
+      "get": {
+        "operationId": "continuity_discover_api_continuity_discover_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Discover Api Continuity Discover Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Continuity Discover",
+        "tags": [
+          "continuity"
+        ]
+      }
+    },
+    "/api/continuity/handoff": {
+      "post": {
+        "operationId": "continuity_handoff_api_continuity_handoff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinuityHandoffBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Handoff Api Continuity Handoff Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continuity Handoff",
+        "tags": [
+          "continuity"
+        ]
+      }
+    },
+    "/api/continuity/snapshot": {
+      "get": {
+        "operationId": "continuity_snapshot_api_continuity_snapshot_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Device Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Snapshot Api Continuity Snapshot Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continuity Snapshot",
+        "tags": [
+          "continuity"
         ]
       }
     },
@@ -33195,6 +36443,114 @@
         ]
       }
     },
+    "/api/credentials/vault": {
+      "get": {
+        "operationId": "list_vault_entries_api_credentials_vault_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Vault Entries Api Credentials Vault Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Vault Entries",
+        "tags": [
+          "credential-vault"
+        ]
+      },
+      "post": {
+        "operationId": "upsert_vault_entry_api_credentials_vault_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_VaultUpsertIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upsert Vault Entry Api Credentials Vault Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Vault Entry",
+        "tags": [
+          "credential-vault"
+        ]
+      }
+    },
+    "/api/credentials/vault/{entry_id}": {
+      "delete": {
+        "operationId": "delete_vault_entry_api_credentials_vault__entry_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Vault Entry Api Credentials Vault  Entry Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Vault Entry",
+        "tags": [
+          "credential-vault"
+        ]
+      }
+    },
     "/api/cron": {
       "get": {
         "operationId": "api_cron_list_api_cron_get",
@@ -33402,6 +36758,159 @@
           }
         },
         "summary": "Api Cron Delete"
+      }
+    },
+    "/api/delegation/routing": {
+      "get": {
+        "operationId": "get_delegation_routing_api_delegation_routing_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Delegation Routing Api Delegation Routing Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Delegation Routing",
+        "tags": [
+          "delegation-routing"
+        ]
+      }
+    },
+    "/api/delegation/routing/guardrails": {
+      "put": {
+        "operationId": "put_delegation_guardrails_api_delegation_routing_guardrails_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_GuardrailsPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Delegation Guardrails Api Delegation Routing Guardrails Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Delegation Guardrails",
+        "tags": [
+          "delegation-routing"
+        ]
+      }
+    },
+    "/api/delegation/routing/rules": {
+      "post": {
+        "operationId": "save_delegation_rule_api_delegation_routing_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_RoutingRuleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Delegation Rule Api Delegation Routing Rules Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Delegation Rule",
+        "tags": [
+          "delegation-routing"
+        ]
+      }
+    },
+    "/api/delegation/routing/rules/{rule_id}": {
+      "delete": {
+        "operationId": "remove_delegation_rule_api_delegation_routing_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Delegation Rule Api Delegation Routing Rules  Rule Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Delegation Rule",
+        "tags": [
+          "delegation-routing"
+        ]
       }
     },
     "/api/deployments": {
@@ -35664,6 +39173,29 @@
         ]
       }
     },
+    "/api/engines/catalog": {
+      "get": {
+        "operationId": "get_engines_catalog_api_engines_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Engines Catalog Api Engines Catalog Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Engines Catalog",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/api/engines/check-updates": {
       "post": {
         "operationId": "check_engine_updates_api_engines_check_updates_post",
@@ -37052,6 +40584,55 @@
         "summary": "Api Files Stream",
         "tags": [
           "observability"
+        ]
+      }
+    },
+    "/api/fs/browse-dirs": {
+      "get": {
+        "operationId": "api_fs_browse_dirs_api_fs_browse_dirs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsBrowseDirsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Fs Browse Dirs",
+        "tags": [
+          "fs"
         ]
       }
     },
@@ -42788,6 +46369,73 @@
         ]
       }
     },
+    "/api/orgs/blueprints": {
+      "get": {
+        "operationId": "get_org_blueprints_api_orgs_blueprints_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Org Blueprints Api Orgs Blueprints Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Org Blueprints",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/invites/{token}/join": {
+      "post": {
+        "operationId": "join_via_org_invite_api_orgs_invites__token__join_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Join Via Org Invite Api Orgs Invites  Token  Join Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Join Via Org Invite",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
     "/api/orgs/mine": {
       "get": {
         "operationId": "list_my_orgs_api_orgs_mine_get",
@@ -42892,6 +46540,206 @@
           }
         },
         "summary": "Get Org",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "patch": {
+        "operationId": "update_org_api_orgs__org_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Org Api Orgs  Org Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Org",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/apply-blueprint": {
+      "post": {
+        "operationId": "apply_blueprint_to_org_api_orgs__org_id__apply_blueprint_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Blueprint To Org Api Orgs  Org Id  Apply Blueprint Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Blueprint To Org",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/audit": {
+      "get": {
+        "operationId": "get_org_audit_api_orgs__org_id__audit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Event Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Actor",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Org Audit Api Orgs  Org Id  Audit Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Org Audit",
         "tags": [
           "orgs"
         ]
@@ -43158,6 +47006,806 @@
         "tags": [
           "orgs"
         ]
+      },
+      "patch": {
+        "operationId": "update_department_api_orgs__org_id__departments__dept_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "dept_id",
+            "required": true,
+            "schema": {
+              "title": "Dept Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Department Api Orgs  Org Id  Departments  Dept Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Department",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/download": {
+      "get": {
+        "operationId": "download_drive_file_api_orgs__org_id__drive_download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drive_id",
+            "required": false,
+            "schema": {
+              "default": "builtin",
+              "title": "Drive Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "default": "shared",
+              "title": "Space",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Scope Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Drive File",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/files": {
+      "delete": {
+        "operationId": "delete_drive_file_api_orgs__org_id__drive_files_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drive_id",
+            "required": false,
+            "schema": {
+              "default": "builtin",
+              "title": "Drive Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "default": "shared",
+              "title": "Space",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Scope Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Drive File Api Orgs  Org Id  Drive Files Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Drive File",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "get": {
+        "operationId": "list_drive_files_api_orgs__org_id__drive_files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drive_id",
+            "required": false,
+            "schema": {
+              "default": "builtin",
+              "title": "Drive Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "default": "shared",
+              "title": "Space",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Scope Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Drive Files Api Orgs  Org Id  Drive Files Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Drive Files",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/folders": {
+      "post": {
+        "operationId": "create_drive_folder_api_orgs__org_id__drive_folders_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Drive Folder Api Orgs  Org Id  Drive Folders Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Drive Folder",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/mounts": {
+      "get": {
+        "operationId": "list_drive_mounts_api_orgs__org_id__drive_mounts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Drive Mounts Api Orgs  Org Id  Drive Mounts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Drive Mounts",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "post": {
+        "operationId": "create_drive_mount_api_orgs__org_id__drive_mounts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Drive Mount Api Orgs  Org Id  Drive Mounts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Drive Mount",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/mounts/{mount_id}": {
+      "delete": {
+        "operationId": "delete_drive_mount_api_orgs__org_id__drive_mounts__mount_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "mount_id",
+            "required": true,
+            "schema": {
+              "title": "Mount Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Drive Mount Api Orgs  Org Id  Drive Mounts  Mount Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Drive Mount",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/mounts/{mount_id}/test": {
+      "post": {
+        "operationId": "test_drive_mount_api_orgs__org_id__drive_mounts__mount_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "mount_id",
+            "required": true,
+            "schema": {
+              "title": "Mount Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Drive Mount Api Orgs  Org Id  Drive Mounts  Mount Id  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Drive Mount",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/upload": {
+      "post": {
+        "operationId": "upload_drive_file_api_orgs__org_id__drive_upload_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upload Drive File Api Orgs  Org Id  Drive Upload Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Drive File",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/invites": {
+      "get": {
+        "operationId": "list_invites_api_orgs__org_id__invites_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Invites Api Orgs  Org Id  Invites Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Invites",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "post": {
+        "operationId": "create_invite_api_orgs__org_id__invites_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Invite Api Orgs  Org Id  Invites Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Invite",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/invites/{token}": {
+      "delete": {
+        "operationId": "revoke_invite_api_orgs__org_id__invites__token__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revoke Invite Api Orgs  Org Id  Invites  Token  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Invite",
+        "tags": [
+          "orgs"
+        ]
       }
     },
     "/api/orgs/{org_id}/members": {
@@ -43313,6 +47961,340 @@
           }
         },
         "summary": "Remove Org Member",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/ssh-bindings": {
+      "get": {
+        "operationId": "list_ssh_bindings_api_orgs__org_id__ssh_bindings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Ssh Bindings Api Orgs  Org Id  Ssh Bindings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Ssh Bindings",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "post": {
+        "operationId": "create_ssh_binding_api_orgs__org_id__ssh_bindings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Ssh Binding Api Orgs  Org Id  Ssh Bindings Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Ssh Binding",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/ssh-bindings/{binding_id}": {
+      "delete": {
+        "operationId": "delete_ssh_binding_api_orgs__org_id__ssh_bindings__binding_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Ssh Binding Api Orgs  Org Id  Ssh Bindings  Binding Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Ssh Binding",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "patch": {
+        "operationId": "update_ssh_binding_api_orgs__org_id__ssh_bindings__binding_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Ssh Binding Api Orgs  Org Id  Ssh Bindings  Binding Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Ssh Binding",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/ssh-bindings/{binding_id}/register-remote": {
+      "post": {
+        "operationId": "register_ssh_as_remote_api_orgs__org_id__ssh_bindings__binding_id__register_remote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Register Ssh As Remote Api Orgs  Org Id  Ssh Bindings  Binding Id  Register Remote Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Ssh As Remote",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/ssh-bindings/{binding_id}/test": {
+      "post": {
+        "operationId": "test_ssh_binding_api_orgs__org_id__ssh_bindings__binding_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Ssh Binding Api Orgs  Org Id  Ssh Bindings  Binding Id  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Ssh Binding",
         "tags": [
           "orgs"
         ]
@@ -43713,6 +48695,50 @@
         ]
       }
     },
+    "/api/personal-apps/{deployment_id}/package": {
+      "get": {
+        "operationId": "export_personal_app_package_api_personal_apps__deployment_id__package_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Export Personal App Package Api Personal Apps  Deployment Id  Package Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Personal App Package",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
     "/api/plugin-hub/contributions": {
       "get": {
         "description": "List public metadata for active Echo plugin contributions.",
@@ -43772,6 +48798,88 @@
           }
         },
         "summary": "List Contributions",
+        "tags": [
+          "plugin-hub"
+        ]
+      }
+    },
+    "/api/plugin-hub/packs/{pack_id}/install": {
+      "post": {
+        "description": "Install/enable all runtime plugins belonging to one feature pack.",
+        "operationId": "install_pack_api_plugin_hub_packs__pack_id__install_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "title": "Pack Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install Pack",
+        "tags": [
+          "plugin-hub"
+        ]
+      }
+    },
+    "/api/plugin-hub/packs/{pack_id}/uninstall": {
+      "post": {
+        "description": "Uninstall/disable optional runtime plugins belonging to one feature pack.",
+        "operationId": "uninstall_pack_api_plugin_hub_packs__pack_id__uninstall_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "title": "Pack Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Uninstall Pack",
         "tags": [
           "plugin-hub"
         ]
@@ -44433,9 +49541,110 @@
         ]
       }
     },
+    "/api/plugin-hub/presets": {
+      "get": {
+        "description": "Return official host presets and optional feature packs.",
+        "operationId": "list_presets_api_plugin_hub_presets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_pro_engineering",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Pro Engineering",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Presets",
+        "tags": [
+          "plugin-hub"
+        ]
+      }
+    },
+    "/api/plugin-hub/presets/{preset_id}/apply": {
+      "post": {
+        "description": "Install/enable recommended runtime plugins for one host preset.",
+        "operationId": "apply_host_preset_api_plugin_hub_presets__preset_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Host Preset",
+        "tags": [
+          "plugin-hub"
+        ]
+      }
+    },
     "/api/plugins": {
       "get": {
         "operationId": "_plugins_api_plugins_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -44451,6 +49660,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": " Plugins",
@@ -48443,6 +53662,51 @@
         ]
       }
     },
+    "/api/roles/catalog": {
+      "get": {
+        "operationId": "get_roles_catalog_api_roles_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_visuals",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Visuals",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Roles Catalog Api Roles Catalog Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Roles Catalog",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/api/run": {
       "post": {
         "operationId": "api_run_api_run_post",
@@ -49358,6 +54622,72 @@
         "summary": "Api Smart Routing Get",
         "tags": [
           "config"
+        ]
+      }
+    },
+    "/api/smart-team/plan": {
+      "post": {
+        "operationId": "post_smart_team_plan_api_smart_team_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmartTeamPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Smart Team Plan Api Smart Team Plan Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Smart Team Plan",
+        "tags": [
+          "smart-team"
+        ]
+      }
+    },
+    "/api/smart-team/scenarios": {
+      "get": {
+        "operationId": "get_smart_team_scenarios_api_smart_team_scenarios_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Smart Team Scenarios Api Smart Team Scenarios Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Smart Team Scenarios",
+        "tags": [
+          "smart-team"
         ]
       }
     },
@@ -50806,6 +56136,24 @@
     "/api/swarm/sessions": {
       "get": {
         "operationId": "list_sessions_api_swarm_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "thread_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -50818,6 +56166,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Sessions",
@@ -51128,6 +56486,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/KillSwarmWorkerRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -51344,6 +56719,51 @@
         "summary": "Steer Worker",
         "tags": [
           "swarm"
+        ]
+      }
+    },
+    "/api/sync/bootstrap": {
+      "get": {
+        "operationId": "get_sync_bootstrap_api_sync_bootstrap_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_visuals",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Visuals",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Sync Bootstrap Api Sync Bootstrap Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync Bootstrap",
+        "tags": [
+          "sync"
         ]
       }
     },
@@ -51687,6 +57107,50 @@
           }
         },
         "summary": "Api Task Runs Recovery Queue",
+        "tags": [
+          "task-runs"
+        ]
+      }
+    },
+    "/api/task-runs/start": {
+      "post": {
+        "description": "Start an agent task on a new thread with nobody watching it.\n\nThis is the same server-resident ``turn/start`` a workbench sends,\nreusing the recovery bridge above, with one difference: the turn opts\ninto ``approval_delivery: server_hold``. Its ask/confirm approvals then\npark the task as ``waiting_approval`` for the Task Space instead of\ntiming out on a socket nobody watches. Auth, ownership, the risk matrix\nand auto-approve/bypass rules are exactly those of a workbench turn.",
+        "operationId": "api_task_run_start_api_task_runs_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Task Run Start Api Task Runs Start Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Task Run Start",
         "tags": [
           "task-runs"
         ]
@@ -52787,6 +58251,22 @@
               "title": "Token",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "participant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Participant Id"
+            }
           }
         ],
         "responses": {
@@ -52828,6 +58308,22 @@
             "schema": {
               "title": "Token",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "participant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Participant Id"
             }
           }
         ],
@@ -56176,6 +61672,96 @@
         ]
       }
     },
+    "/api/tentacle/task-workspace/continuity/approvals/{approval_id}/decision": {
+      "post": {
+        "operationId": "continuity_decide_api_tentacle_task_workspace_continuity_approvals__approval_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Decide Api Tentacle Task Workspace Continuity Approvals  Approval Id  Decision Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continuity Decide",
+        "tags": [
+          "tentacle"
+        ]
+      }
+    },
+    "/api/tentacle/task-workspace/continuity/handoff": {
+      "post": {
+        "operationId": "continuity_handoff_api_tentacle_task_workspace_continuity_handoff_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Handoff Api Tentacle Task Workspace Continuity Handoff Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Continuity Handoff",
+        "tags": [
+          "tentacle"
+        ]
+      }
+    },
+    "/api/tentacle/task-workspace/continuity/snapshot": {
+      "get": {
+        "operationId": "continuity_snapshot_api_tentacle_task_workspace_continuity_snapshot_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Continuity Snapshot Api Tentacle Task Workspace Continuity Snapshot Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Continuity Snapshot",
+        "tags": [
+          "tentacle"
+        ]
+      }
+    },
     "/api/tentacle/task-workspace/{command}": {
       "post": {
         "operationId": "invoke_api_tentacle_task_workspace__command__post",
@@ -57290,6 +62876,186 @@
         "summary": "Api Tool Effect Authorize Retry",
         "tags": [
           "observability"
+        ]
+      }
+    },
+    "/api/trajectories/{run_id}": {
+      "get": {
+        "operationId": "get_trajectory_api_trajectories__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin_source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plugin Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Trajectory Api Trajectories  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trajectory",
+        "tags": [
+          "trajectories"
+        ]
+      }
+    },
+    "/api/trajectories/{run_id}/fork": {
+      "post": {
+        "operationId": "fork_trajectory_api_trajectories__run_id__fork_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fork Trajectory Api Trajectories  Run Id  Fork Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fork Trajectory",
+        "tags": [
+          "trajectories"
+        ]
+      }
+    },
+    "/api/trajectories/{run_id}/replay-plan": {
+      "get": {
+        "operationId": "trajectory_replay_plan_api_trajectories__run_id__replay_plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_event_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trajectory Replay Plan Api Trajectories  Run Id  Replay Plan Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trajectory Replay Plan",
+        "tags": [
+          "trajectories"
         ]
       }
     },

@@ -19,6 +19,25 @@ export type CompanionLocaleStatusKey =
   | "continuityApproval";
 
 export interface CompanionCopy {
+  previousRoles: string;
+  resultTitle: string;
+  receipts: string;
+  resumeCheckpoint: string;
+  recoveryRequested: string;
+  savedCheckpoint: (id: string) => string;
+  approvalExpired: string;
+  takeOverTask: string;
+  takeOverAndResume: string;
+  recordedSteps: (n: number) => string;
+  nextRoles: string;
+  assignTo: string;
+  roster: string;
+  handoff: string;
+  handoffHint: string;
+  coordinating: (names: string[], count: number) => string;
+  thinking: string;
+  roleTags: Record<"eve" | "kane" | "luna" | "raven" | "zero" | "leon" | "shion" | "noah", string>;
+  taskStickers: Record<"received" | "awaiting-approval" | "done", string>;
   statusLabels: Record<CompanionLocaleStatusKey, string>;
   wakeLabel: (name: string) => string;
   wakeTitle: (name: string) => string;
@@ -51,6 +70,17 @@ export interface CompanionCopy {
 }
 
 const zhCN: CompanionCopy = {
+  takeOverTask: "接手已中断的任务",
+  takeOverAndResume: "接手并从检查点继续",
+  recordedSteps: n => `已记录 ${n} 个执行步骤`,
+  resultTitle: "本次任务结果", receipts: "执行回执", resumeCheckpoint: "从检查点继续", recoveryRequested: "已请求继续",
+  savedCheckpoint: (id) => `已保存检查点 ${id}`, approvalExpired: "审批已过期",
+  previousRoles: "向前浏览角色", nextRoles: "向后浏览角色",
+  handoff: "转交/拉群", handoffHint: "转交角色或拉起小组",
+  assignTo: "派给", roster: "团队值班表", thinking: "Echo 小怪兽正在思考并调配团队资源…",
+  coordinating: (names, count) => `小怪兽正在协调 ${names.join("、")} 并行处理中（${count} 项）…`,
+  roleTags: { eve: "办公", kane: "工程", luna: "内容", raven: "自动化", zero: "科研", leon: "管家", shion: "电商", noah: "战略" },
+  taskStickers: { received: "接住了", "awaiting-approval": "等你拍板", done: "搞定" },
   statusLabels: {
     idle: "我在，点我聊聊",
     pending: "正在排队",
@@ -102,6 +132,17 @@ const zhCN: CompanionCopy = {
 };
 
 const enUS: CompanionCopy = {
+  takeOverTask: "Take over interrupted task",
+  takeOverAndResume: "Take over and resume from checkpoint",
+  recordedSteps: n => `${n} execution steps recorded`,
+  resultTitle: "Task result", receipts: "Execution receipts", resumeCheckpoint: "Resume from checkpoint", recoveryRequested: "Resume requested",
+  savedCheckpoint: (id) => `Saved checkpoint ${id}`, approvalExpired: "Approval expired",
+  previousRoles: "Show previous roles", nextRoles: "Show more roles",
+  handoff: "Handoff", handoffHint: "Hand off to a specialist or team",
+  assignTo: "Assign to", roster: "Team roster", thinking: "Echo is working on your request…",
+  coordinating: (names, count) => `Echo is coordinating ${count} ${count === 1 ? "task" : "tasks"} with ${names.join(", ")}…`,
+  roleTags: { eve: "Office", kane: "Engineering", luna: "Content", raven: "Automation", zero: "Research", leon: "Systems", shion: "Commerce", noah: "Strategy" },
+  taskStickers: { received: "On it!", "awaiting-approval": "Ready for your approval", done: "All done!" },
   statusLabels: {
     idle: "Here with you — click to chat",
     pending: "Queued",
@@ -156,6 +197,17 @@ const enUS: CompanionCopy = {
 };
 
 const jaJP: CompanionCopy = {
+  takeOverTask: "中断したタスクを引き継ぐ",
+  takeOverAndResume: "引き継いでチェックポイントから再開",
+  recordedSteps: n => `実行記録 ${n} 件`,
+  resultTitle: "今回のタスク結果", receipts: "実行記録", resumeCheckpoint: "チェックポイントから再開", recoveryRequested: "再開をリクエストしました",
+  savedCheckpoint: (id) => `保存済みチェックポイント ${id}`, approvalExpired: "承認期限が切れました",
+  previousRoles: "前の担当者を表示", nextRoles: "次の担当者を表示",
+  handoff: "引き継ぎ", handoffHint: "担当者またはチームに引き継ぐ",
+  assignTo: "担当", roster: "チーム一覧", thinking: "Echo が依頼に取り組んでいます…",
+  coordinating: (names, count) => `Echo が ${names.join("・")} と ${count} 件のタスクを進めています…`,
+  roleTags: { eve: "事務", kane: "開発", luna: "制作", raven: "自動化", zero: "研究", leon: "システム", shion: "通販", noah: "戦略" },
+  taskStickers: { received: "任せて！", "awaiting-approval": "承認をお願いします", done: "できたよ！" },
   statusLabels: {
     idle: "ここにいるよ、クリックで会話",
     pending: "待機中",
@@ -210,6 +262,17 @@ const jaJP: CompanionCopy = {
 };
 
 const koKR: CompanionCopy = {
+  takeOverTask: "중단된 작업 인계받기",
+  takeOverAndResume: "작업을 인계받고 체크포인트에서 재개",
+  recordedSteps: n => `실행 단계 ${n}개 기록됨`,
+  resultTitle: "이번 작업 결과", receipts: "실행 기록", resumeCheckpoint: "체크포인트에서 계속", recoveryRequested: "재개 요청 완료",
+  savedCheckpoint: (id) => `저장된 체크포인트 ${id}`, approvalExpired: "승인 기한 만료",
+  previousRoles: "이전 담당자 보기", nextRoles: "다음 담당자 보기",
+  handoff: "인계", handoffHint: "담당자 또는 팀에 인계하기",
+  assignTo: "담당자", roster: "팀 명단", thinking: "Echo가 요청을 처리하고 있어요…",
+  coordinating: (names, count) => `Echo가 ${names.join(", ")} 팀원과 작업 ${count}건을 진행하고 있어요…`,
+  roleTags: { eve: "사무", kane: "엔지니어링", luna: "콘텐츠", raven: "자동화", zero: "연구", leon: "시스템", shion: "커머스", noah: "전략" },
+  taskStickers: { received: "맡겨 주세요!", "awaiting-approval": "승인해 주세요", done: "다 됐어요!" },
   statusLabels: {
     idle: "여기 있어요, 눌러서 대화하기",
     pending: "대기 중",

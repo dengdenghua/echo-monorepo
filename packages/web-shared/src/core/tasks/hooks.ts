@@ -9,7 +9,7 @@ import {
   type TasksListResponse,
 } from "./api";
 
-const TASKS_KEY = ["tasks"] as const;
+export const TASKS_KEY = ["tasks"] as const;
 
 export function getTasksRefetchInterval(
   data?: TasksListResponse,

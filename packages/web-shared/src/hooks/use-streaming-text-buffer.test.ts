@@ -1,7 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useStreamingTextBuffer } from "./use-streaming-text-buffer";
+import {
+  answerPlaybackInterval,
+  useStreamingTextBuffer,
+} from "./use-streaming-text-buffer";
 
 function mockMatchMedia(matches: boolean) {
   window.matchMedia = vi.fn().mockReturnValue({
@@ -12,6 +15,19 @@ function mockMatchMedia(matches: boolean) {
 }
 
 describe("useStreamingTextBuffer", () => {
+  it("batches long table answers while preserving the prose and short-answer cadence", () => {
+    const row = "| 甲 | 100 |\n";
+    const body = row.repeat(250);
+    expect(
+      answerPlaybackInterval("| 班次 | 数量 |\n|:---|---:|\n" + body),
+    ).toBe(50);
+    expect(
+      answerPlaybackInterval("班次 | 数量\r\n :--- | ---: \r\n" + body),
+    ).toBe(50);
+    expect(answerPlaybackInterval("班次 | 数量\n--- | ---\n" + row)).toBe(16);
+    expect(answerPlaybackInterval("普通回答".repeat(600))).toBe(16);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });

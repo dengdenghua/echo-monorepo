@@ -54,7 +54,7 @@ const KIND_TABS: {
 const SOURCE_FILTERS: { key: UnifiedAssetSource | "all"; label: string }[] = [
   { key: "all", label: "全部" },
   { key: "codex", label: "Codex" },
-  { key: "workbuddy", label: "WorkBuddy" },
+  { key: "workbuddy", label: "Echo 云端" },
   { key: "local", label: "本地" },
   { key: "builtin", label: "内置" },
   { key: "imported", label: "迁移" },
@@ -71,7 +71,7 @@ const SOURCE_ICON: Record<UnifiedAssetSource, LucideIcon> = {
 
 const SOURCE_LABEL: Record<UnifiedAssetSource, string> = {
   codex: "Codex",
-  workbuddy: "WorkBuddy",
+  workbuddy: "Echo 云端",
   local: "本地",
   builtin: "内置",
   imported: "迁移",

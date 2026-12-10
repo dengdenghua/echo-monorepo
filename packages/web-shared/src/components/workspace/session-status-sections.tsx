@@ -244,16 +244,10 @@ export function SessionContextSection({
   const untilAutoCompact = Math.max(0, autoCompactTarget - contextTokens);
   const isEmptyThread =
     contextTokens <= 0 && turnCount === 0 && !isCompressingContext;
-  const compressDisabled =
-    isCompressingContext || tooFewTurns || contextTokens <= 0;
-  const compressTitle = tooFewTurns
-    ? copy.compressAfterTurns(keepRecent)
-    : copy.compressHint;
+  const showCompress = isCompressingContext || (!tooFewTurns && contextTokens > 0);
   const compressClass = cn(
     "inline-flex h-6.5 shrink-0 items-center gap-1 rounded-lg border px-1.5 text-xs transition-colors focus:bg-muted",
-    tooFewTurns && !isCompressingContext
-      ? "border-border/60 font-normal text-muted-foreground"
-      : "border-border-default bg-background font-medium text-foreground shadow-2xs hover:bg-muted",
+    "border-border-default bg-background font-medium text-foreground shadow-2xs hover:bg-muted",
     inMenu
       ? "data-[disabled]:opacity-60"
       : "disabled:cursor-not-allowed disabled:opacity-60",
@@ -273,6 +267,10 @@ export function SessionContextSection({
   );
   return (
     <div className="px-1" data-testid="session-status-context">
+      <p className="mb-2 text-xs tabular-nums text-muted-foreground" title={status.measured ? undefined : copy.estimatedHint}>
+        {!status.measured && `${copy.estimated} `}
+        {compactTokenCount(contextTokens)} / {maxContextTokens > 0 ? compactTokenCount(maxContextTokens) : "—"} tokens
+      </p>
       <ContextUsageDetails
         contextTokens={contextTokens}
         maxContextTokens={maxContextTokens}
@@ -295,7 +293,7 @@ export function SessionContextSection({
             ? copy.untilAutoCompact(compactTokenCount(untilAutoCompact))
             : copy.autoCompactSoon}
         </span>
-        {onCompressContext && !isEmptyThread ? (
+        {onCompressContext && showCompress ? (
           inMenu ? (
             // A menu item, so arrow keys reach it; it keeps the menu open so the
             // progress stays in view.
@@ -305,9 +303,9 @@ export function SessionContextSection({
                 event.preventDefault();
                 void onCompressContext();
               }}
-              disabled={compressDisabled}
+              disabled={isCompressingContext}
               aria-busy={isCompressingContext}
-              title={compressTitle}
+              title={copy.compressHint}
               className={compressClass}
             >
               {compressContent}
@@ -317,9 +315,9 @@ export function SessionContextSection({
               type="button"
               data-testid="session-status-compress"
               onClick={() => void onCompressContext()}
-              disabled={compressDisabled}
+              disabled={isCompressingContext}
               aria-busy={isCompressingContext}
-              title={compressTitle}
+              title={copy.compressHint}
               className={compressClass}
             >
               {compressContent}

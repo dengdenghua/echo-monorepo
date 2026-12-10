@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import uuid
+import logging
 from typing import TYPE_CHECKING, Any
 
+from runtime.memory.journal._journal_models import TokenUsageEvent
+from runtime.memory.journal.codebuddy_usage import usage_task_uuid
+from runtime.memory.journal.journal_context import journal_context
 from runtime.memory.threads.event_log import EventLog
 from runtime.protocol import (
     ErrorItem,
@@ -112,16 +115,6 @@ def _usage_int(tokens: Any, *keys: str) -> int:
     return 0
 
 
-def _coerce_task_uuid(raw_id: Any) -> str:
-    candidate = str(raw_id or "").strip()
-    if candidate:
-        try:
-            return str(uuid.UUID(candidate))
-        except ValueError:
-            return str(uuid.uuid5(uuid.NAMESPACE_OID, candidate))
-    return str(uuid.uuid4())
-
-
 def _record_external_engine_usage(
     runtime: CerebrumRuntime,
     turn: Turn,
@@ -154,17 +147,53 @@ def _record_external_engine_usage(
     journal = getattr(getattr(runtime, "_stack", None), "journal", None)
     if journal is None or not hasattr(journal, "write_token_usage"):
         return
-    task_uuid = _coerce_task_uuid(getattr(turn, "task_id", None) or getattr(turn, "id", None))
-    with contextlib.suppress(Exception):
-        journal.write_token_usage(
-            task_id=task_uuid,
-            iteration=1,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cost_usd=cost_usd,
-            model=normalized_model,
-            session_id=str(getattr(turn, "thread_id", "") or ""),
-        )
+    task_uuid = usage_task_uuid(getattr(turn, "task_id", None) or getattr(turn, "id", None))
+    params = getattr(turn, "params", None)
+    thread_id = str(turn.thread_id)
+    try:
+        store = getattr(journal, "codebuddy_usage", None)
+        if engine == "codebuddy" and store is not None:
+            event = TokenUsageEvent(
+                charged_credits=tokens.get("charged_credits"),
+                task_id=task_uuid,
+                iteration=1,
+                model=normalized_model,
+                cost_usd=cost_usd,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                session_id=thread_id,
+                conversation_id=thread_id,
+                agent_id=getattr(turn, "execution_agent_id", None),
+                tenant_id=getattr(params, "tenant_id", None),
+                owner_actor_id=getattr(params, "owner_actor_id", None),
+            )
+            stored = store.record(
+                event,
+                turn_id=turn.id,
+                request_id=receipt.get("request_id"),
+                started=turn.started_at,
+            )
+            if stored is not None:
+                journal.write(stored)
+            return
+        # Account reads are scoped to the authenticated tenant and actor.
+        with journal_context(
+            conversation_id=thread_id,
+            agent_id=getattr(turn, "execution_agent_id", None),
+            tenant_id=getattr(params, "tenant_id", None),
+            owner_actor_id=getattr(params, "owner_actor_id", None),
+        ):
+            journal.write_token_usage(
+                task_id=task_uuid,
+                iteration=1,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=cost_usd,
+                model=normalized_model,
+                session_id=thread_id,
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("Could not record %s turn usage", engine)
 
 
 async def _apply_visibility_event(

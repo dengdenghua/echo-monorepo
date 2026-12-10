@@ -43,11 +43,7 @@ export function normalizeLoopbackOrigin() {
   // Redirecting to a loopback alias there opens the system browser and leaves
   // the trusted window on its startup screen.
   if (typeof window === "undefined") return false;
-  const win = window as unknown as {
-    echo?: { isElectron?: boolean; isEchoShell?: boolean };
-    echoIPC?: unknown;
-  };
-  if (win.echo?.isElectron || win.echo?.isEchoShell || Boolean(win.echoIPC))
+  if (window.echo?.isElectron || window.echo?.isEchoShell || ("echoIPC" in window && Boolean(window.echoIPC)))
     return false;
   const next = loopbackOriginRedirectURL(window.location.href);
   if (!next) return false;

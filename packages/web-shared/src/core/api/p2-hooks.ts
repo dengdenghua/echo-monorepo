@@ -76,7 +76,7 @@ export function useThreadSearch(
         const response = await searchThreadsFTS(params);
         setResults(response.results);
       } catch (e) {
-        setError(e as Error);
+        setError(e instanceof Error ? e : new Error(String(e)));
         setResults([]);
       } finally {
         setLoading(false);
@@ -176,7 +176,7 @@ export function useMessageFeedback(
       setFeedbacks(feedbackData.feedbacks);
       setStats(statsData);
     } catch (e) {
-      setError(e as Error);
+      setError(e instanceof Error ? e : new Error(String(e)));
     } finally {
       setLoading(false);
     }
@@ -206,7 +206,7 @@ export function useMessageFeedback(
         await addMessageFeedback(params);
         await refresh();
       } catch (e) {
-        setError(e as Error);
+        setError(e instanceof Error ? e : new Error(String(e)));
       } finally {
         setLoading(false);
       }
@@ -255,7 +255,7 @@ export function useThreadExport(): UseThreadExportResult {
       try {
         await downloadThreadMarkdown(threadId, filename);
       } catch (e) {
-        setError(e as Error);
+        setError(e instanceof Error ? e : new Error(String(e)));
       } finally {
         setExporting(false);
       }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -27,7 +28,13 @@ describe("narrative workbench integration", () => {
   });
 
   it("keeps the workspace page behind the installed remote surface", () => {
-    const routerSource = readFileSync(resolve("src/router.tsx"), "utf8");
+    const routerSource = readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../app/workspace/workspace-routes.tsx",
+      ),
+      "utf8",
+    );
     expect(routerSource).toContain('remoteWorkbenchApp("narrative")');
     expect(routerSource).toContain(
       "<RemoteWorkbenchSurface app={NARRATIVE_APP}",

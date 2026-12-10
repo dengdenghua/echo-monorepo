@@ -1,28 +1,21 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-const browserSource = readFileSync(
-  join(process.cwd(), "src/app/browser/page.tsx"),
-  "utf8",
+const HERE = dirname(fileURLToPath(import.meta.url));
+const readBrowserSource = (rel: string) => readFileSync(resolve(HERE, rel), "utf8");
+
+const browserSource = readBrowserSource("page.tsx");
+const urlBarSource = readBrowserSource("../../components/browser/url-bar.tsx");
+const assistantSource = readBrowserSource(
+  "../../components/browser/assistant-panel.tsx",
 );
-const urlBarSource = readFileSync(
-  join(process.cwd(), "src/components/browser/url-bar.tsx"),
-  "utf8",
+const surfaceSource = readBrowserSource(
+  "../../components/browser/assistant-surface.tsx",
 );
-const assistantSource = readFileSync(
-  join(process.cwd(), "src/components/browser/assistant-panel.tsx"),
-  "utf8",
-);
-const surfaceSource = readFileSync(
-  join(process.cwd(), "src/components/browser/assistant-surface.tsx"),
-  "utf8",
-);
-const homeSource = readFileSync(
-  join(process.cwd(), "src/components/browser/browser-home.tsx"),
-  "utf8",
-);
+const homeSource = readBrowserSource("../../components/browser/browser-home.tsx");
 
 describe("AI browser layout hierarchy", () => {
   it("places the web stage before the right-side AI workbench", () => {

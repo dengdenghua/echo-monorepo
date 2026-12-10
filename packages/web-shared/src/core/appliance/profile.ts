@@ -1,3 +1,11 @@
+import {
+  objectOf,
+  isOneOf,
+  isString,
+  isNumber,
+  isBoolean,
+  objectLike,
+} from "@/core/utils/guards";
 import { useCallback, useEffect, useState } from "react";
 import type { ShellMode } from "@/core/router/shell-mode";
 
@@ -34,6 +42,24 @@ export interface OSProfileSummary {
   components: OSComponentItem[];
 }
 
+const isComponent = objectOf({
+  id: (value): value is OSComponentId =>
+    isOneOf(value, [
+      "desktop-env",
+      "computer-session",
+      "knowledge-pack",
+      "media-codecs",
+      "ai-engine",
+    ]),
+  status: (value): value is OSComponentStatus =>
+    isOneOf(value, ["not_installed", "installing", "installed", "error"]),
+  name: isString,
+  description: isString,
+  tier: (value): value is 1 | 2 => value === 1 || value === 2,
+  estimatedMb: isNumber,
+  installed: isBoolean,
+});
+
 const DEFAULT_SHELL_CACHE_KEY = "echo:os-default-shell-mode";
 
 export const DEFAULT_OS_PROFILE: OSProfileSummary = {
@@ -66,7 +92,7 @@ export async function fetchOSProfile(): Promise<OSProfileSummary> {
       credentials: "include",
     });
     if (!resp.ok) return DEFAULT_OS_PROFILE;
-    const data = (await resp.json()) as Partial<OSProfileSummary>;
+    const data = objectLike(await resp.json()) ?? {};
     if (data.profile !== "tv-lite" && data.profile !== "full") {
       return DEFAULT_OS_PROFILE;
     }
@@ -76,7 +102,9 @@ export async function fetchOSProfile(): Promise<OSProfileSummary> {
     return {
       profile: data.profile,
       defaultShellMode,
-      components: Array.isArray(data.components) ? data.components : [],
+      components: Array.isArray(data.components)
+        ? data.components.filter(isComponent)
+        : [],
     };
   } catch {
     return DEFAULT_OS_PROFILE;
@@ -93,14 +121,16 @@ export async function installOSComponent(
   if (!resp.ok) {
     let detail = `HTTP ${resp.status}`;
     try {
-      const body = (await resp.json()) as { detail?: string };
-      if (body?.detail) detail = body.detail;
+      const body = objectLike(await resp.json());
+      if (typeof body?.detail === "string" && body.detail) detail = body.detail;
     } catch {
       // keep status text
     }
     throw new Error(detail);
   }
-  const payload = (await resp.json()) as { component: OSComponentItem };
+  const payload = objectLike(await resp.json());
+  if (!isComponent(payload?.component))
+    throw new Error("Invalid appliance component");
   return payload.component;
 }
 
@@ -114,9 +144,15 @@ export async function uninstallOSComponent(
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status}`);
   }
-  return (await resp.json()) as {
-    component: OSComponentItem;
-    userDataPreserved: boolean;
+  const payload = objectLike(await resp.json());
+  if (
+    !isComponent(payload?.component) ||
+    typeof payload.userDataPreserved !== "boolean"
+  )
+    throw new Error("Invalid appliance component");
+  return {
+    component: payload.component,
+    userDataPreserved: payload.userDataPreserved,
   };
 }
 

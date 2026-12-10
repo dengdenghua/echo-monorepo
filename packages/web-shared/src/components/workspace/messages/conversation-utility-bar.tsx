@@ -121,7 +121,7 @@ export function ConversationUtilityBar({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute top-2 right-3 z-20 flex flex-col items-end gap-1.5 transition-opacity duration-150",
+        "pointer-events-none absolute top-2 right-[calc(var(--chat-controls-right-inset,0px)+0.75rem)] z-20 flex flex-col items-end gap-1.5 transition-opacity duration-150",
         searchOpen || vitals?.stalled
           ? "opacity-100"
           : "opacity-0 group-hover/conversation:opacity-100 focus-within:opacity-100",

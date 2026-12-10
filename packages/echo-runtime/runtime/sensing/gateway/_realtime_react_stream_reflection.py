@@ -83,10 +83,32 @@ async def _drive_reflection_fast_path(
         from runtime.memory.journal.journal_context import journal_context
 
         _jagent = getattr(agent, "agent_id", None) if agent is not None else None
+        _uc = intent.user_context if isinstance(intent.user_context, dict) else {}
+        _params = getattr(turn, "params", None)
+        _jtenant = (
+            str(
+                _uc.get("tenant_id")
+                or getattr(_params, "tenant_id", None)
+                or getattr(emitter, "tenant_id", None)
+                or ""
+            ).strip()
+            or None
+        )
+        _jowner = (
+            str(
+                _uc.get("owner_actor_id")
+                or getattr(_params, "owner_actor_id", None)
+                or getattr(emitter, "actor_id", None)
+                or ""
+            ).strip()
+            or None
+        )
         with (
             journal_context(
                 conversation_id=turn.thread_id,
                 agent_id=_jagent,
+                tenant_id=_jtenant,
+                owner_actor_id=_jowner,
             ),
             scoped_cancellation(cancel_source.token),
         ):

@@ -79,6 +79,7 @@ export function RealtimeComposerSection({
 }
 
 export function buildComposerSectionProps(args: {
+  ownerName?: string;
   threadId: string;
   thread: RealtimeThread;
   isNewThread: boolean;
@@ -116,6 +117,7 @@ export function buildComposerSectionProps(args: {
 
   return {
     composerAreaProps: {
+      ownerName: args.ownerName,
       threadId,
       thread,
       isNewThread,
@@ -149,6 +151,7 @@ export function buildComposerSectionProps(args: {
       teamModeIntent: collab.teamModeIntent,
       onTeamModeIntentChange: collab.handleTeamModeIntentChange,
       isEchoAssistant,
+      onOpenArtifact: session.openWorkbenchArtifact,
       onOpenTeamRoster: () => {
         requestAutomationPanelTab("team-roster");
         if (!pageState.utilityPanels.showAutomationPanel) {

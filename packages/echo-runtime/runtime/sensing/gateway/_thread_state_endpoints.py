@@ -9,6 +9,7 @@ the factory still owns the registration order.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 try:
@@ -72,7 +73,26 @@ def _register_create_and_search(router: APIRouter, d: ThreadStateDeps) -> None:
             metadata = strip_client_workspace_metadata(metadata)
         raw_values = payload.get("values")
         values = raw_values if isinstance(raw_values, dict) else {}
-        created = store.create(metadata=metadata, values=values)
+        draft_id = payload.get("draft_id")
+        if draft_id is None:
+            created = store.create(metadata=metadata, values=values)
+        else:
+            # Reserve the browser draft once, before any roster or room writes.
+            # ensure_thread returns the original owner on concurrent reservations.
+            if not isinstance(draft_id, str) or not re.fullmatch(r"t[A-Za-z0-9_-]{21}", draft_id):
+                raise HTTPException(400, "invalid draft id")
+            from runtime.memory.threads._permanent_deletion import ThreadPermanentlyDeletedError
+
+            try:
+                created = store.ensure_thread(draft_id, metadata=metadata, values=values)
+            except ThreadPermanentlyDeletedError as exc:
+                raise HTTPException(409, "draft has been deleted") from exc
+            owner = created.get("metadata") or {}
+            if actor_id is not None and (
+                owner.get("owner_actor_id") != actor_id
+                or (owner.get("tenant_id") or "") != (tenant_id or "")
+            ):
+                raise HTTPException(404, "thread unavailable")
         if managed_workspace_required:
             # ``_auth`` is fail-closed above, so these values are guaranteed in
             # authenticated mode. Keep the guard explicit for type safety and

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from runtime.core.cerebrum.react_explicit_reads import _simple_conversational_goal
 from runtime.platform.models import ParsedIntent
+from runtime.platform.models.llm import model_supports_thinking
 from runtime.protocol import TurnParams
 from runtime.safety.auth.scope import TenantScope
 from runtime.safety.recovery.tenant_scope import (
@@ -282,6 +284,50 @@ def _resolve_audit_intent_context(
     return True, updated
 
 
+_FAST_PREFACE_SKIP_TOKENS = ("flash", "lite", "mini", "haiku", "turbo")
+
+
+def _should_enable_realtime_public_preface(
+    text: str,
+    params: TurnParams,
+    context_payload: dict[str, Any],
+    attachments: list[Any],
+) -> bool:
+    """Enable the extra serial preface call only when waiting on a heavy reasoning model."""
+    if context_payload.get("browser_operation_mode"):
+        return True
+    if _simple_conversational_goal(text) and not attachments:
+        return False
+    selected_model = str(getattr(params, "model", None) or "").strip()
+    if selected_model and selected_model.lower() not in ("auto", "echo-ai"):
+        raw_model = ""
+        if selected_model.startswith("echo-custom-model:v1:"):
+            try:
+                from runtime.platform.models.custom_model_selection import (
+                    resolve_custom_model_selection,
+                )
+                from runtime.sensing.model_router.custom_model_flags import read_custom_models
+
+                data = read_custom_models()
+                selection = (
+                    resolve_custom_model_selection(data, selected_model)
+                    if isinstance(data, dict)
+                    else None
+                )
+                if selection is not None and selection.model:
+                    raw_model = selection.model.strip()
+            except Exception:  # noqa: BLE001 — optional catalog resolution
+                raw_model = ""
+        if not raw_model:
+            raw_model = selected_model.rsplit(":", 1)[-1].strip()
+        lowered = raw_model.lower()
+        if any(token in lowered for token in _FAST_PREFACE_SKIP_TOKENS):
+            return False
+        if not model_supports_thinking(raw_model):
+            return False
+    return True
+
+
 def _build_intent(
     text: str,
     params: TurnParams,
@@ -513,7 +559,17 @@ def _build_intent(
             # lightweight, thinking-disabled narrator for the first public
             # sentence independently so the main conversation never waits on
             # the working model's hidden chain of thought.
-            "realtime_public_preface": True,
+            "realtime_public_preface": _should_enable_realtime_public_preface(
+                text,
+                params,
+                context_payload,
+                attachments,
+            ),
+            "simple_conversational_turn": bool(
+                _simple_conversational_goal(text)
+                and not attachments
+                and not context_payload.get("browser_operation_mode")
+            ),
             # Pass attachments through so images become image_url blocks and
             # documents become a path/metadata manifest with bounded previews.
             "attachments": attachments,

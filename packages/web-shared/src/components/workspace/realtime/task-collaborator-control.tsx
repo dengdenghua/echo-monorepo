@@ -127,7 +127,10 @@ export function TaskCollaboratorControl({
     ? t.collab.roster.aiMemberDefault
     : t.chatInputBox.collaborators;
   const controlTitle = controlLabel;
-  const controlAccessibleLabel = `${controlLabel} ${totalCount}`;
+  const onlineLabel = hasOnlineMembers ? t.collab.onlineCount(onlineCount) : "";
+  const controlAccessibleLabel = [`${controlLabel} ${totalCount}`, onlineLabel]
+    .filter(Boolean)
+    .join(" · ");
   const q = query.trim().toLowerCase();
   const availableAgents = useMemo(
     () =>
@@ -326,7 +329,10 @@ export function TaskCollaboratorControl({
             {hasOnlineMembers && (
               <span className="size-1.5 rounded-full bg-success" />
             )}
-            {hasOnlineMembers ? `${onlineCount}/${totalCount}` : totalCount}
+            {labelPrefix && hasOnlineMembers ? `${labelPrefix} ` : ""}{totalCount}
+            {hasOnlineMembers && (
+              <span className="hidden sm:inline">· {onlineLabel}</span>
+            )}
           </span>
         </button>
       </DropdownMenuTrigger>

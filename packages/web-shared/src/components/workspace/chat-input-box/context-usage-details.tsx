@@ -31,13 +31,15 @@ export function contextUsage(contextTokens: number, maxContextTokens: number) {
       ? Math.min(contextTokens / maxContextTokens, 1)
       : 0;
   const percentage = Math.round(progress * 100);
+  const displayPercent = progress > 0 && progress < 0.01 ? "<1%" : `${percentage}%`;
   return {
     progress,
     percentage,
+    displayPercent,
     remainingTokens: Math.max(0, maxContextTokens - contextTokens),
     summary: `${compactTokenCount(contextTokens)} / ${compactTokenCount(
       maxContextTokens,
-    )} (${percentage}%)`,
+    )} (${displayPercent})`,
   };
 }
 

@@ -23,10 +23,7 @@ import {
 } from "@/components/ui/select";
 import type { DiffEntry } from "@/components/workspace/agent-workbench-utils";
 import type { ComposerImageInjectionDetail } from "@/components/workspace/chat-input-box/helpers";
-import {
-  createAutomation,
-  type ScheduleKind,
-} from "@/core/automation/agent-automations-api";
+import { createAutomation } from "@/core/automation/agent-automations-api";
 import { useI18n } from "@/core/i18n/hooks";
 
 const CADENCE_OPTIONS = [
@@ -34,21 +31,21 @@ const CADENCE_OPTIONS = [
     id: "daily-morning",
     labelZh: "每天 09:00",
     labelEn: "Daily 09:00",
-    scheduleKind: "daily" as ScheduleKind,
+    scheduleKind: "daily",
     cron: "0 9 * * *",
   },
   {
     id: "weekly-monday",
     labelZh: "每周一 09:00",
     labelEn: "Weekly Mon 09:00",
-    scheduleKind: "weekly" as ScheduleKind,
+    scheduleKind: "weekly",
     cron: "0 9 * * 1",
   },
   {
     id: "weekly-friday",
     labelZh: "每周五 17:00",
     labelEn: "Weekly Fri 17:00",
-    scheduleKind: "weekly" as ScheduleKind,
+    scheduleKind: "weekly",
     cron: "0 17 * * 5",
   },
 ] as const;

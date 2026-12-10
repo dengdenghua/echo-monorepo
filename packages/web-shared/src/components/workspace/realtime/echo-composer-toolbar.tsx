@@ -1,21 +1,20 @@
 import { QueryClientContext } from "@tanstack/react-query";
-import { AtSignIcon, RadioIcon, UsersIcon } from "lucide-react";
-import { useContext, useMemo } from "react";
+import { AtSignIcon, ChevronLeftIcon, ChevronRightIcon, RadioIcon, UsersIcon } from "lucide-react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAgents, type Agent } from "@/core/agents";
 import { WHITE_GHOST_AGENT_ORDER } from "@/core/agents/persona-policy";
+import { useI18n } from "@/core/i18n/hooks";
+import { companionCopy, type CompanionCopy } from "@/core/i18n/locales/companion";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline-types";
 import { extractDelegationDispatches } from "@/components/workspace/realtime/delegation-dispatch-cards";
+import { cn } from "@/lib/utils";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import "./echo-composer-toolbar.css";
 
-const QUICK_ROLE_TAGS: Record<string, { label: string; tag: string }> = {
-  eve: { label: "Eve", tag: "办公" },
-  kane: { label: "Kane", tag: "工程" },
-  luna: { label: "Luna", tag: "内容" },
-  raven: { label: "Raven", tag: "自动化" },
-  zero: { label: "Zero", tag: "科研" },
-  leon: { label: "Leon", tag: "管家" },
-  shion: { label: "Shion", tag: "电商" },
-  noah: { label: "Noah", tag: "战略" },
+const ROLE_NAMES: Record<string, string> = {
+  eve: "Eve", kane: "Kane", luna: "Luna", raven: "Raven",
+  zero: "Zero", leon: "Leon", shion: "Shion", noah: "Noah",
 };
 
 const QUICK_ROLE_ORDER = [
@@ -34,18 +33,10 @@ export interface EchoComposerToolbarProps {
   events: readonly LiveToolEvent[];
   onInsertMention: (text: string) => void;
   onOpenTeamRoster?: () => void;
+  ownerName?: string;
 }
 
-function resolveQuickRoles(agents: Agent[]): { id: string; chipLabel: string }[] {
-  if (agents.length === 0) {
-    return QUICK_ROLE_ORDER.map((id) => {
-      const meta = QUICK_ROLE_TAGS[id];
-      return {
-        id,
-        chipLabel: meta ? `${meta.label} ${meta.tag}` : id,
-      };
-    });
-  }
+function resolveQuickRoles(agents: Agent[], tags: CompanionCopy["roleTags"]): { id: string; chipLabel: string }[] {
   const byId = new Map<string, Agent>();
   for (const agent of agents) {
     if (agent.name === "echo" || agent.name.startsWith("nonexistent_")) continue;
@@ -54,17 +45,9 @@ function resolveQuickRoles(agents: Agent[]): { id: string; chipLabel: string }[]
   const out: { id: string; chipLabel: string }[] = [];
   for (const id of QUICK_ROLE_ORDER) {
     const found = byId.get(id);
-    const meta = QUICK_ROLE_TAGS[id];
-    if (found) {
-      const display = (found.display_name?.trim() || meta?.label || id).split("/")[0]?.trim() || id;
-      out.push({
-        id,
-        chipLabel: meta ? `${display} ${meta.tag}` : display,
-      });
-      byId.delete(id);
-    } else if (meta) {
-      out.push({ id, chipLabel: `${meta.label} ${meta.tag}` });
-    }
+    const display = found?.display_name?.split("/")[0]?.trim() || ROLE_NAMES[id];
+    out.push({ id, chipLabel: `${display} ${tags[id]}` });
+    byId.delete(id);
   }
   for (const extra of Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name))) {
     const display = extra.display_name?.trim() || extra.name;
@@ -78,9 +61,39 @@ function EchoComposerToolbarInner({
   events,
   onInsertMention,
   onOpenTeamRoster,
+  ownerName = "Echo",
   agents,
 }: EchoComposerToolbarProps & { agents: Agent[] }) {
-  const roles = useMemo(() => resolveQuickRoles(agents), [agents]);
+  const copy = companionCopy(useI18n().locale);
+  const roles = useMemo(() => resolveQuickRoles(agents, copy.roleTags), [agents, copy]);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const chips = chipsRef.current;
+    if (!viewport || !chips) return;
+    const measure = () => {
+      const left = viewport.scrollLeft > 1;
+      const right = viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1;
+      setEdges((old) => old.left === left && old.right === right ? old : { left, right });
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(viewport);
+    observer?.observe(chips);
+    viewport.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer?.disconnect();
+      viewport.removeEventListener("scroll", measure);
+    };
+  }, []);
+
+  function scrollRoles(direction: number) {
+    const viewport = viewportRef.current;
+    if (viewport) viewport.scrollBy({ left: direction * Math.max(1, viewport.clientWidth - 80) });
+  }
 
   const runningDispatches = useMemo(
     () => extractDelegationDispatches(events).filter((d) => d.status === "running"),
@@ -98,7 +111,7 @@ function EchoComposerToolbarInner({
       const key = d.agentId.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      names.push(map.get(key) ?? QUICK_ROLE_TAGS[key]?.label ?? d.agentId);
+      names.push(map.get(key) ?? ROLE_NAMES[key] ?? d.agentId);
     }
     return names;
   }, [agents, runningDispatches]);
@@ -117,8 +130,8 @@ function EchoComposerToolbarInner({
             />
             <span className="truncate">
               {runningLabels.length > 0
-                ? `小怪兽正在协调 ${runningLabels.join("、")} 并行处理中（${runningDispatches.length} 项）…`
-                : "Echo 小怪兽正在思考并调配团队资源…"}
+                ? copy.coordinating(runningLabels, runningDispatches.length)
+                : copy.thinking}
             </span>
           </div>
           {onOpenTeamRoster && (
@@ -128,30 +141,74 @@ function EchoComposerToolbarInner({
               className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10"
             >
               <UsersIcon className="size-3" aria-hidden="true" />
-              <span>团队值班表</span>
+              <span>{copy.roster}</span>
             </button>
           )}
         </div>
       )}
 
+      <div className="flex min-w-0 items-center gap-2 sm:hidden">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border-subtle px-2.5 text-xs">
+              <AtSignIcon className="size-3" aria-hidden="true" />{copy.assignTo}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="top" className="max-h-[45dvh] overflow-y-auto">
+            {roles.map(role => <DropdownMenuItem key={role.id} onSelect={() => onInsertMention(`@${role.id} `)}>@{role.chipLabel}</DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <span className="truncate text-xs text-muted-foreground">{ownerName}</span>
+      </div>
       <div
         data-testid="echo-quick-mention-bar"
-        className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]"
+        className="hidden min-w-0 items-center gap-1.5 pb-0.5 sm:flex"
       >
         <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
           <AtSignIcon className="size-3" aria-hidden="true" />
-          <span>派给</span>
+          <span>{copy.assignTo}</span>
         </span>
-        {roles.map((role) => (
-          <button
-            key={role.id}
-            type="button"
-            onClick={() => onInsertMention(`@${role.id} `)}
-            className="inline-flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-card/80 px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/70 hover:text-foreground"
+        <div className="relative min-w-0 flex-1">
+          <div
+            ref={viewportRef}
+            data-before={edges.left || undefined}
+            data-after={edges.right || undefined}
+            className="echo-quick-role-viewport overflow-x-auto overscroll-x-contain scroll-px-11 motion-safe:scroll-smooth [scrollbar-width:none]"
           >
-            @{role.chipLabel}
-          </button>
-        ))}
+            <div ref={chipsRef} className="flex w-max items-center gap-1.5">
+              {roles.map((role) => (
+                <button
+                  key={role.id}
+                  type="button"
+                  onClick={() => onInsertMention(`@${role.id} `)}
+                  className="inline-flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-card/80 px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/70 hover:text-foreground focus-visible:outline-offset-[-2px]"
+                >
+                  @{role.chipLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+          {(["left", "right"] as const).map((side) => {
+            const before = side === "left";
+            const Icon = before ? ChevronLeftIcon : ChevronRightIcon;
+            return (
+              <button
+                key={side}
+                type="button"
+                aria-label={before ? copy.previousRoles : copy.nextRoles}
+                aria-hidden={!edges[side]}
+                disabled={!edges[side]}
+                onClick={() => scrollRoles(before ? -1 : 1)}
+                className={cn(
+                  "absolute inset-y-0 flex w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground motion-safe:transition-opacity disabled:pointer-events-none disabled:opacity-0",
+                  before ? "left-0" : "right-0",
+                )}
+              >
+                <Icon className="size-3.5" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -170,7 +227,7 @@ export function EchoComposerToolbar(props: EchoComposerToolbarProps) {
         {...props}
         agents={WHITE_GHOST_AGENT_ORDER.map((id) => ({
           name: id,
-          display_name: QUICK_ROLE_TAGS[id]?.label ?? id,
+          display_name: ROLE_NAMES[id] ?? id,
           description: "",
           model: "auto",
           tool_groups: null,

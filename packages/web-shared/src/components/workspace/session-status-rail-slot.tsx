@@ -11,8 +11,11 @@ import { sessionStatusCopy } from "@/core/i18n/locales/session-status";
 export const SESSION_STATUS_RAIL_WIDTH_PX = 268;
 export const SESSION_STATUS_FLOATING_RIGHT_OFFSET_PX = 16;
 export const SESSION_STATUS_FLOATING_GAP_PX = 16;
+export const SESSION_STATUS_CARD_INSET_PX =
+  SESSION_STATUS_RAIL_WIDTH_PX + SESSION_STATUS_FLOATING_RIGHT_OFFSET_PX;
 export const SESSION_STATUS_CONVERSATION_COLUMN_PX = 780;
-export const SESSION_STATUS_RAIL_MIN_CONTAINER_PX = 720;
+export const SESSION_STATUS_RAIL_MIN_CONTAINER_PX =
+  SESSION_STATUS_CONVERSATION_COLUMN_PX + SESSION_STATUS_CARD_INSET_PX + SESSION_STATUS_FLOATING_GAP_PX;
 export const SESSION_STATUS_RAIL_STORAGE_KEY = "echo:session-status-rail-open";
 
 /**
@@ -25,9 +28,7 @@ export function computeSessionStatusChatReservePx(
 ): number {
   if (!Number.isFinite(containerWidth)) return 0;
   const clearance =
-    SESSION_STATUS_RAIL_WIDTH_PX +
-    SESSION_STATUS_FLOATING_RIGHT_OFFSET_PX +
-    SESSION_STATUS_FLOATING_GAP_PX;
+    SESSION_STATUS_CARD_INSET_PX + SESSION_STATUS_FLOATING_GAP_PX;
   return Math.min(
     clearance,
     Math.max(
