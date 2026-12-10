@@ -344,14 +344,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               .catch((error: unknown) => ({ currentUser: null, error }))
           : { currentUser: null, error: null };
       if (controller.signal.aborted) return;
-      if (!current.currentUser && status.enabled) {
-        const owner = await desktopOwnerLogin();
-        if (controller.signal.aborted) return;
-        if (owner) {
-          setUser(normalizeUserIdentity(owner));
-          return;
-        }
-      }
       if (current.currentUser) {
         if (needsDesktopSignIn(current.currentUser)) {
           setUser(null);

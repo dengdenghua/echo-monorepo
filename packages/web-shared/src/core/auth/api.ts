@@ -1,14 +1,14 @@
-import { swallow } from "@/core/utils/log";
-import { getBackendBaseURL } from "@/core/config";
-import { looseBody } from "@/core/api/response";
 import {
+  objectLike,
   arrayOf,
   isObjectLike,
   isRecord,
   isStringArray,
   isUnknownArray,
 } from "@/core/utils/guards";
-
+import { swallow } from "@/core/utils/log";
+import { getBackendBaseURL } from "@/core/config";
+import { looseBody } from "@/core/api/response";
 import {
   hasDetailMessage,
   isAuthStatus,
@@ -264,15 +264,12 @@ export async function getAuthStatus(options?: {
   });
   if (!res.ok) {
     if (res.status === 503) {
-      const payload = (await res.json().catch(() => null)) as {
-        detail?: { code?: unknown; message?: unknown };
-      } | null;
-      if (payload?.detail?.code === "appliance_starting") {
+      const payload = objectLike(await res.json().catch(() => null));
+      const detail = objectLike(payload?.detail);
+      if (detail?.code === "appliance_starting") {
         throw new BackendStartingError(
           startupRetryDelay(res),
-          typeof payload.detail.message === "string"
-            ? payload.detail.message
-            : undefined,
+          typeof detail.message === "string" ? detail.message : undefined,
         );
       }
     }
@@ -396,11 +393,8 @@ export async function register(request: RegisterRequest): Promise<User> {
     const err = looseBody(await res.json().catch(() => ({})), hasDetailMessage);
     throw new Error(err.detail ?? `Registration failed: ${res.statusText}`);
   }
-  const body = (await res.json()) as Record<string, unknown>;
-  const user = looseBody(
-    (body.user ?? body) as Record<string, unknown>,
-    isUser,
-  );
+  const body = objectLike(await res.json()) ?? {};
+  const user = looseBody(body.user ?? body, isUser);
   if (typeof body.access_token === "string" && body.access_token) {
     _writeToken(body.access_token, user);
   }

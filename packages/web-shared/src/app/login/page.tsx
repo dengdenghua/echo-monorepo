@@ -40,9 +40,12 @@ import { useAuth } from "@/providers/AuthProvider";
 import { toast } from "sonner";
 
 import "./login.css";
-import { EchoAgeField } from "./components/EchoAgeField";
-import { DesktopOwnerLogin, OwnerAccountForm } from "./local-account-login";
-import { LoginServiceStatus } from "./login-service-status";
+import { EchoAgeField } from "@/app/login/components/EchoAgeField";
+import {
+  DesktopOwnerLogin,
+  OwnerAccountForm,
+} from "@/app/login/local-account-login";
+import { LoginServiceStatus } from "@/app/login/login-service-status";
 import {
   loginErrorMessage,
   normalizeEmailVerificationCode,

@@ -71,7 +71,8 @@ export function subscribeAuthenticatedUpdates(
     current.onclose = (event) => {
       if (disposed || socket !== current) return;
       socket = null;
-      if (event.code === 4401 || event.code === 4403 || event.code === 1008) {
+      const code = event?.code;
+      if (code === 4401 || code === 4403 || code === 1008) {
         disposed = true;
         if (
           typeof window !== "undefined" &&

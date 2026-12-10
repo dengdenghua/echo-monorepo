@@ -68,6 +68,8 @@ config.local.*.yaml
 # covered at all.
 **/agent-core/.scores.jsonl
 **/agent-core/.scores.jsonl.transaction.lock
+**/agent-core/**/.scores.jsonl
+**/agent-core/**/.scores.jsonl.transaction.lock
 .runtime-logs/
 .echo/*.bak
 .echo/*.lock
