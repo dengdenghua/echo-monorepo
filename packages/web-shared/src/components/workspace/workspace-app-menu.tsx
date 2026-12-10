@@ -36,7 +36,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { WORKBENCH_APP_ICONS } from "./module-icons";
+import { MODULE_ICONS, WORKBENCH_APP_ICONS } from "./module-icons";
 import { AppShortcutRow } from "./app-shortcut-row";
 
 function moduleIcon(id: string) {
@@ -44,6 +44,7 @@ function moduleIcon(id: string) {
   if (app) return WORKBENCH_APP_ICONS[app.icon];
   if (id === "knowledge") return DatabaseIcon;
   if (id === "assistant") return UserRoundPenIcon;
+  if (id === "intelligence") return MODULE_ICONS.intelligence;
   return StoreIcon;
 }
 

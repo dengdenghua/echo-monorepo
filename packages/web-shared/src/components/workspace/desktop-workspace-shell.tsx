@@ -32,6 +32,7 @@ import {
   PanelLeftOpenIcon,
   SearchIcon,
   UsersRoundIcon,
+  ZapIcon,
 } from "lucide-react";
 import {
   BrowserStoreProvider,
@@ -341,6 +342,19 @@ function DesktopFrame({
         group: "shortcut",
         active: pathname === "/workspace/observability",
       },
+      {
+        id: "automation",
+        to: preserveWorkbenchPresentation(
+          "/workspace/intelligence?surface=chat",
+          search,
+        ),
+        label: t.sidebar.navIntelligence,
+        icon: ZapIcon,
+        group: "shortcut",
+        active:
+          pathname === "/workspace/intelligence" ||
+          pathname.startsWith("/workspace/intelligence/"),
+      },
     ];
 
     const workbenchItems: DockShortcutEntry[] = WORKBENCH_BUILTIN_APPS.filter(
@@ -374,6 +388,7 @@ function DesktopFrame({
     packages.installedSet,
     pathname,
     search,
+    t.sidebar.navIntelligence,
     wbCopy.localizedApps,
     webShortcuts,
   ]);

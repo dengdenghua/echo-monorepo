@@ -11,9 +11,9 @@ import {
   FilmIcon,
   HardDriveIcon,
   MailIcon,
-  RssIcon,
   SquareKanbanIcon,
   WorkflowIcon,
+  ZapIcon,
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
@@ -29,7 +29,6 @@ export const WORKBENCH_APP_ICONS = {
   projects: SquareKanbanIcon,
   design: WorkflowIcon,
   narrative: BookOpenIcon,
-  intelligence: RssIcon,
   community: CompassIcon,
   mail: MailIcon,
 } satisfies Record<WorkbenchBuiltinIcon, LucideIcon>;
@@ -43,7 +42,7 @@ export const MODULE_ICONS: Record<
 > = {
   hr: BlocksIcon,
   assistant: BotMessageSquareIcon,
-  intelligence: WORKBENCH_APP_ICONS.intelligence,
+  intelligence: ZapIcon,
   projects: WORKBENCH_APP_ICONS.projects,
   design: WORKBENCH_APP_ICONS.design,
   narrative: WORKBENCH_APP_ICONS.narrative,
@@ -86,9 +85,11 @@ export const DOCK_ICON_TONES: Record<string, string> = {
   narrative:
     "bg-orange-500/12 text-orange-700 ring-1 ring-inset ring-orange-500/20 dark:bg-orange-400/15 dark:text-orange-300 dark:ring-orange-400/25",
   "wb:intelligence":
-    "bg-cyan-500/12 text-cyan-700 ring-1 ring-inset ring-cyan-500/20 dark:bg-cyan-400/15 dark:text-cyan-300 dark:ring-cyan-400/25",
+    "bg-amber-500/12 text-amber-700 ring-1 ring-inset ring-amber-500/20 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/25",
+  automation:
+    "bg-amber-500/12 text-amber-700 ring-1 ring-inset ring-amber-500/20 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/25",
   intelligence:
-    "bg-cyan-500/12 text-cyan-700 ring-1 ring-inset ring-cyan-500/20 dark:bg-cyan-400/15 dark:text-cyan-300 dark:ring-cyan-400/25",
+    "bg-amber-500/12 text-amber-700 ring-1 ring-inset ring-amber-500/20 dark:bg-amber-400/15 dark:text-amber-300 dark:ring-amber-400/25",
 };
 
 const DEFAULT_DOCK_ICON_TONE =

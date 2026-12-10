@@ -64,8 +64,18 @@ interface Props {
 
 const BROWSER_CORE_COMPONENTS: Record<string, ComponentType> = {
   mail: lazy(() => import("@/app/workspace/mail/page")),
-  intelligence: lazy(() => import("@/app/workspace/intelligence/page")),
   community: lazy(() => import("@/app/workspace/community/page")),
+};
+
+const BROWSER_NATIVE_ROUTES: Record<
+  string,
+  { id: string; name: string; Component: ComponentType }
+> = {
+  "echo://workspace/intelligence": {
+    id: "intelligence",
+    name: "自动化",
+    Component: lazy(() => import("@/app/workspace/intelligence/page")),
+  },
 };
 
 type CrashInfo = NonNullable<BrowserTab["crash"]>;
@@ -600,14 +610,39 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
               const builtin = WORKBENCH_BUILTIN_APPS.find(
                 (app) => app.launchUrl === url,
               );
+              const nativeRoute = BROWSER_NATIVE_ROUTES[url];
               onPatch({
                 url,
-                title: builtin?.name ?? url,
-                isLoading: !builtin,
+                title: builtin?.name ?? nativeRoute?.name ?? url,
+                isLoading: !(builtin || nativeRoute),
               });
             }}
           />
         </Suspense>
+      );
+    }
+
+    const nativeRoute = BROWSER_NATIVE_ROUTES[tab.url];
+    if (nativeRoute) {
+      const NativeComponent = nativeRoute.Component;
+      return (
+        <div
+          style={style}
+          className="relative min-h-0 flex-col overflow-hidden bg-background"
+          data-browser-native-app={nativeRoute.id}
+        >
+          <WorkbenchSurfaceProvider surface="browser">
+            <Suspense
+              fallback={
+                <div className="grid h-full place-items-center text-sm text-muted-foreground">
+                  正在打开{nativeRoute.name}…
+                </div>
+              }
+            >
+              <NativeComponent />
+            </Suspense>
+          </WorkbenchSurfaceProvider>
+        </div>
       );
     }
 

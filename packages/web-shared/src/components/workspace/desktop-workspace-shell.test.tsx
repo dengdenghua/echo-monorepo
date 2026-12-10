@@ -172,6 +172,7 @@ describe("DesktopWorkspaceShell", () => {
     // Popover shows lower-zone customizable items & quick open triggers without top-5 duplicates
     expect(dialog).toHaveTextContent("知识库");
     expect(dialog).toHaveTextContent("任务与运行记录");
+    expect(dialog).toHaveTextContent("自动化");
     expect(dialog).toHaveTextContent("邮箱");
     expect(dialog).toHaveTextContent("项目管理");
     expect(dialog).toHaveTextContent("+ 网页标签");

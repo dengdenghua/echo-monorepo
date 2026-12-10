@@ -26,7 +26,6 @@ describe("isWorkbenchApplication", () => {
     expect(isWorkbenchApplication("/workspace/securities")).toBe(false);
     expect(isWorkbenchApplication("/workspace/design")).toBe(true);
     expect(isWorkbenchApplication("/workspace/narrative")).toBe(true);
-    expect(isWorkbenchApplication("/workspace/intelligence")).toBe(true);
     expect(isWorkbenchApplication("/workspace/community")).toBe(true);
     expect(isWorkbenchApplication("/workspace/mail")).toBe(true);
     expect(isWorkbenchApplication("/workspace/web-app")).toBe(true);
@@ -36,6 +35,7 @@ describe("isWorkbenchApplication", () => {
     expect(isWorkbenchApplication("/workspace/realtime/new")).toBe(false);
     expect(isWorkbenchApplication("/workspace/storage")).toBe(false);
     expect(isWorkbenchApplication("/workspace/knowledge")).toBe(false);
+    expect(isWorkbenchApplication("/workspace/intelligence")).toBe(false);
     expect(isWorkbenchApplication("/workspace/agents")).toBe(false);
     expect(isWorkbenchApplication("/workspace/organizations")).toBe(false);
   });

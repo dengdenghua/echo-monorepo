@@ -15,7 +15,6 @@ export const WORKBENCH_MANAGED_PREFIXES: readonly string[] = [
   "/workspace/projects",
   "/workspace/design",
   "/workspace/narrative",
-  "/workspace/intelligence",
   "/workspace/community",
   "/workspace/web-app",
 ];

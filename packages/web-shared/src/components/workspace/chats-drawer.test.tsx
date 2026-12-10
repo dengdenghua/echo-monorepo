@@ -145,7 +145,11 @@ describe("ChatsDrawer", () => {
       "href",
       "/workspace/projects",
     );
-    for (const name of ["设计画布", "叙事工坊", "自动化", "广场"]) {
+    expect(screen.getByRole("link", { name: "自动化" })).toHaveAttribute(
+      "href",
+      "/workspace/intelligence?surface=chat",
+    );
+    for (const name of ["设计画布", "叙事工坊", "广场"]) {
       expect(screen.queryByRole("link", { name })).toBeNull();
     }
     expect(screen.getByRole("link", { name: "HUB" })).toBeInTheDocument();

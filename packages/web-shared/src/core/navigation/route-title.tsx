@@ -30,6 +30,10 @@ export function RouteTitle() {
         ? desktopCopy(locale).workbench
         : undefined) ??
       workbench?.name ??
+      (pathname === "/workspace/intelligence" ||
+      pathname.startsWith("/workspace/intelligence/")
+        ? t.sidebar.navIntelligence
+        : undefined) ??
       (pathname.startsWith("/workspace/organizations") ||
       pathname.startsWith("/workspace/team")
         ? ORG_COPY[locale].title

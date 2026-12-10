@@ -16,6 +16,7 @@ import {
   SparklesIcon,
   StoreIcon,
   UsersIcon,
+  ZapIcon,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -195,6 +196,14 @@ export function CommandPalette({
         icon: MonitorSmartphoneIcon,
         keywords:
           "devices phone mobile mirror transfer remote control 设备互联 设备与远控 手机 同屏 文件 电脑 虚拟",
+      },
+      {
+        id: "intelligence",
+        to: "/workspace/intelligence?surface=chat",
+        label: t.sidebar.navIntelligence,
+        icon: ZapIcon,
+        keywords:
+          "automation cron schedule intelligence inbox feeds 自动化 定时任务 运行收件箱 情报 订阅",
       },
       ...WORKBENCH_BUILTIN_APPS.map((app) => ({
         id: app.id,

@@ -21,6 +21,7 @@ import {
   StoreIcon,
   UserRoundPenIcon,
   Trash2Icon,
+  ZapIcon,
 } from "lucide-react";
 
 import {
@@ -203,6 +204,14 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
       to: "/workspace/realtime/echo-assistant?agent=echo",
       icon: UserRoundPenIcon,
       active: pathname.includes("echo-assistant"),
+    },
+    {
+      label: t.sidebar.navIntelligence,
+      to: "/workspace/intelligence?surface=chat",
+      icon: MODULE_ICONS.intelligence ?? ZapIcon,
+      active:
+        pathname === "/workspace/intelligence" ||
+        pathname.startsWith("/workspace/intelligence/"),
     },
 
     {

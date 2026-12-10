@@ -10,7 +10,6 @@ export type WorkbenchBuiltinIcon =
   | "projects"
   | "design"
   | "narrative"
-  | "intelligence"
   | "community";
 
 export interface WorkbenchBuiltinApp {
@@ -122,18 +121,6 @@ export const WORKBENCH_BUILTIN_APPS: readonly WorkbenchBuiltinApp[] = [
     cloudId: "workbench_narrative",
     packageId: "narrative_studio",
     runtimePlugin: "narrative_studio",
-    presentation: "workbench",
-  },
-  {
-    id: "intelligence",
-    supportedPresentations: ["standalone", "workbench"],
-    moduleId: "intelligence",
-    name: "自动化",
-    description: "定时 Agent 任务、运行收件箱与情报订阅",
-    workspaceRoute: "/workspace/intelligence?surface=chat",
-    launchUrl: "echo://workspace/intelligence",
-    icon: "intelligence",
-    delivery: "core",
     presentation: "workbench",
   },
   {

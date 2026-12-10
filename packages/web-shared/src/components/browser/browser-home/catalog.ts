@@ -336,7 +336,6 @@ export const FOLDERS_KEY = "echo:browser:folders";
 export const WIDGETS_KEY = "echo:browser:widgets";
 export const DEFAULT_DOCK_APP_URLS = [
   "echo://workspace/projects",
-  "echo://workspace/intelligence",
   "echo://workspace/community",
   "https://gemini.google.com/app",
   "https://chat.deepseek.com/",
