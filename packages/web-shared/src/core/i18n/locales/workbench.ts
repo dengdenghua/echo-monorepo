@@ -151,7 +151,7 @@ const zhCN: WorkbenchCopy = {
     projects: { name: "项目管理", description: "里程碑、风险与项目协作" },
     design: { name: "设计画布", description: "视觉创作、素材编排与设计工作流" },
     narrative: { name: "叙事工坊", description: "角色、世界观、剧情分支与正典协作" },
-    intelligence: { name: "自动化", description: "持续跟踪主题与情报" },
+    intelligence: { name: "自动化", description: "定时 Agent 任务、运行收件箱与情报订阅" },
     community: { name: "广场", description: "大家分享的玩法、技能与应用" },
   },
   status: {
@@ -283,7 +283,7 @@ const enUS: WorkbenchCopy = {
     projects: { name: "Projects", description: "Milestones, risks, and project collaboration" },
     design: { name: "Design Canvas", description: "Visual creation, assets, and design workflows" },
     narrative: { name: "Narrative Studio", description: "Characters, worldbuilding, plot branches, and canon" },
-    intelligence: { name: "Automation", description: "Continuous topic and intelligence tracking" },
+    intelligence: { name: "Automation", description: "Scheduled agent tasks, run inbox, and intelligence feeds" },
     community: { name: "Square", description: "Playbooks, skills, and apps shared by the community" },
   },
   status: {

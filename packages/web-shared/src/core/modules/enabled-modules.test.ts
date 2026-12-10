@@ -135,6 +135,7 @@ describe("enabled modules", () => {
   it("treats only separately delivered apps as installable", () => {
     expect(isInstallableModule("narrative")).toBe(true);
     expect(isInstallableModule("mail")).toBe(false);
+    expect(isInstallableModule("intelligence")).toBe(false);
   });
 
   it("restores the last known install state on the next launch", () => {

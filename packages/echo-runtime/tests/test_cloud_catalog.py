@@ -373,9 +373,9 @@ class TestInstalledPlugins:
         assert {
             "workbench_narrative",
             "workbench_design",
-            "workbench_intelligence",
             "workbench_community",
         }.issubset(ids)
+        assert "workbench_intelligence" not in ids
 
     def test_catalog_adds_honest_distribution_notes_without_claiming_original_authorship(self):
         cat = CloudCatalog("plugins", use_remote=False, use_cache=False)

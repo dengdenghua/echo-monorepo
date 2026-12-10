@@ -64,6 +64,32 @@ describe("built-in workbench apps", () => {
       'import("@/app/workspace/narrative/page")',
     );
   });
+
+  it("ships Automation (intelligence) as a built-in core app with native browser mount", () => {
+    expect(
+      WORKBENCH_BUILTIN_APPS.find((app) => app.id === "intelligence"),
+    ).toEqual({
+      id: "intelligence",
+      moduleId: "intelligence",
+      name: "自动化",
+      description: "定时 Agent 任务、运行收件箱与情报订阅",
+      workspaceRoute: "/workspace/intelligence?surface=chat",
+      launchUrl: "echo://workspace/intelligence",
+      icon: "intelligence",
+      delivery: "core",
+      presentation: "workbench",
+      supportedPresentations: ["standalone", "workbench"],
+    });
+
+    const sharedSrc = resolve(__dirname, "../..");
+    const browserTab = readFileSync(
+      resolve(sharedSrc, "components/browser/webview-tab.tsx"),
+      "utf8",
+    );
+    expect(browserTab).toContain(
+      'intelligence: lazy(() => import("@/app/workspace/intelligence/page"))',
+    );
+  });
 });
 
 describe("workspace web shortcuts", () => {

@@ -1,10 +1,10 @@
 {
   "meta": {
     "title": "Echo 插件/连接器商城",
-    "count": 143,
+    "count": 142,
     "codex_plugins": 31,
     "workbuddy_connectors": 109,
-    "workbench_apps": 4,
+    "workbench_apps": 3,
     "sources": [
       "codex(OpenAI/Codex 生态)",
       "workbuddy(腾讯连接器)",
@@ -5762,37 +5762,6 @@
         "app_id": "design"
       },
       "icon": "icons/workbench_design.svg"
-    },
-    {
-      "id": "workbench_intelligence",
-      "plugin": "intelligence",
-      "source": "echo",
-      "kind": "workbench",
-      "name": "订阅",
-      "name_zh": "订阅",
-      "description": "持续跟踪主题与情报",
-      "category": "workbench",
-      "author": "Echo",
-      "version": "1.0.0",
-      "release_summary": "1.0.0：提供主题订阅、持续跟踪与情报汇总入口。",
-      "route": "/workspace/intelligence?surface=chat",
-      "module_id": "intelligence",
-      "host_api": ">=0.2,<0.3",
-      "permissions": [
-        "host.same_origin",
-        "host.navigation",
-        "backend.api",
-        "workspace.storage"
-      ],
-      "auth_modes": [],
-      "dependencies": [],
-      "runtime_dependencies": [],
-      "download_url": "https://github.com/dengdenghua/workbuddy-expert-market/releases/download/echo-content/echo-plugins.tar.gz",
-      "install": {
-        "kind": "workbench",
-        "app_id": "intelligence"
-      },
-      "icon": "icons/workbench_intelligence.svg"
     },
     {
       "id": "workbench_narrative_studio",

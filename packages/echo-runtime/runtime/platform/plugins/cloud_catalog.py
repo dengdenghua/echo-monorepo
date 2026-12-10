@@ -23,6 +23,12 @@ from runtime.platform.io import atomic_write_json
 from runtime.platform.io.transactional import path_transaction
 from runtime.platform.plugins import _cloud_catalog_support as _support
 from runtime.platform.plugins._cloud_catalog_entries import (
+    _CORE_BUILTIN_WORKBENCH_IDS as _CORE_BUILTIN_WORKBENCH_IDS,
+)
+from runtime.platform.plugins._cloud_catalog_entries import (
+    _CORE_BUILTIN_WORKBENCH_PLUGINS as _CORE_BUILTIN_WORKBENCH_PLUGINS,
+)
+from runtime.platform.plugins._cloud_catalog_entries import (
     _FACTORY_WORKBENCH_APPS_BY_ID as _FACTORY_WORKBENCH_APPS_BY_ID,
 )
 from runtime.platform.plugins._cloud_catalog_entries import (
@@ -260,6 +266,11 @@ class CloudCatalog(
             catalog_items: list[dict[str, Any]] = []
             for raw_item in items:
                 if not isinstance(raw_item, dict):
+                    continue
+                if raw_item.get("kind") == "workbench" and (
+                    str(raw_item.get("id") or "") in _CORE_BUILTIN_WORKBENCH_IDS
+                    or str(raw_item.get("plugin") or "") in _CORE_BUILTIN_WORKBENCH_PLUGINS
+                ):
                     continue
                 if raw_item.get("source") == "codex" and (
                     is_host_exclusive_codex_plugin(raw_item.get("plugin"))

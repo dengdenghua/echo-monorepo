@@ -81,19 +81,6 @@ _WORKBENCH_APPS: tuple[dict[str, Any], ...] = (
         "data_policies": ["keep", "trash"],
     },
     {
-        "id": "workbench_intelligence",
-        "plugin": "intelligence",
-        "source": "echo",
-        "kind": "workbench",
-        "name": "Intelligence",
-        "name_zh": "自动化",
-        "description": "持续跟踪主题与情报",
-        "category": "workbench",
-        "author": "Echo",
-        "version": "1.1.0",
-        "release_summary": "1.1.0：ECHO 新视觉：统一配色、字号与加载样式。",
-    },
-    {
         "id": "workbench_community",
         "plugin": "community",
         "source": "echo",
@@ -115,3 +102,8 @@ _FACTORY_WORKBENCH_APPS_BY_ID = {
 _FACTORY_WORKBENCH_PLUGINS = frozenset(
     str(item["plugin"]) for item in _FACTORY_WORKBENCH_APPS_BY_ID.values()
 )
+
+# Workbench surfaces promoted into the built-in shell core must no longer
+# appear as installable cloud workbench plugins, even in cached/remote mirrors.
+_CORE_BUILTIN_WORKBENCH_IDS = frozenset({"workbench_intelligence"})
+_CORE_BUILTIN_WORKBENCH_PLUGINS = frozenset({"intelligence"})

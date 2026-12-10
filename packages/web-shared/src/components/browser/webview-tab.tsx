@@ -64,6 +64,7 @@ interface Props {
 
 const BROWSER_CORE_COMPONENTS: Record<string, ComponentType> = {
   mail: lazy(() => import("@/app/workspace/mail/page")),
+  intelligence: lazy(() => import("@/app/workspace/intelligence/page")),
   community: lazy(() => import("@/app/workspace/community/page")),
 };
 
