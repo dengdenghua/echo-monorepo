@@ -12,9 +12,15 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable, Generator
 from typing import Any
 
-from runtime.core.cerebrum.react_context import context_budget_tokens_for_model
+from runtime.core.cerebrum.react_context import (
+    _compress_context,
+    _estimate_messages_tokens,
+    context_budget_tokens_for_model,
+)
+from runtime.core.cerebrum.react_loop_state import _LoopControl, _LoopState
 from runtime.core.cerebrum.react_parsing import (
     _FINAL_RE,
     _has_code_write,
@@ -22,6 +28,15 @@ from runtime.core.cerebrum.react_parsing import (
     _has_successful_verification_observation,
     _latest_verification_observation_is_red,
     _looks_like_protocol_leak,
+)
+from runtime.core.cerebrum.react_types import _safe_react_error_message
+from runtime.platform.models.llm import Message
+from runtime.platform.models.rescue_policy import (
+    is_retryable_model_error,
+    is_transient_rate_limit_error,
+    is_zero_quota_error,
+    note_model_zero_quota,
+    parse_retry_after_seconds,
 )
 
 _logger = logging.getLogger("runtime.core.cerebrum.react_model_stream")
@@ -449,3 +464,177 @@ def _code_turn_needs_verification_buffer(steps: list[Any]) -> bool:
     if _latest_verification_observation_is_red(steps):
         return True
     return not _has_successful_verification_observation(steps)
+
+
+def _handle_model_stream_exception(
+    exc: BaseException,
+    *,
+    state: _LoopState,
+    i: int,
+    messages: list[Any],
+    router: Any,
+    effective_model: str,
+    is_code_mode: bool,
+    consecutive_llm_errors: int,
+    steps: list[Any],
+    react_task_id: Any,
+    pause_controller: Any,
+    try_react_model_failover: Callable[[str], str | None],
+    error_text_was_exposed: bool,
+    auth_failure: bool,
+) -> Generator[dict[str, Any], None, _LoopControl]:
+    """Handle LLM streaming exceptions with compaction, backoff, failover, or fatal emit."""
+    if not error_text_was_exposed and _is_context_limit_error(exc) and consecutive_llm_errors < 2:
+        _before_tokens = _estimate_messages_tokens(messages)
+        _capacity_tokens = context_budget_tokens_for_model(effective_model)
+        _target_tokens = max(
+            8_000,
+            min(int(_before_tokens * 0.60), int(_capacity_tokens * 0.30)),
+        )
+        _compacted = _compress_context(
+            messages,
+            max_tokens=_target_tokens,
+            router=router,
+            model=effective_model,
+            is_code_mode=is_code_mode,
+        )
+        messages[:] = _compacted
+        consecutive_llm_errors = state.iteration.consecutive_llm_errors = consecutive_llm_errors + 1
+        messages.append(
+            Message(
+                role="user",
+                content=(
+                    "[SYSTEM CHECK - context recovery]\n"
+                    "The provider rejected the previous request for context size. "
+                    "The conversation has been compacted while preserving successful "
+                    "tool results and workspace state. Continue from the next unfinished "
+                    "action; do not repeat completed writes."
+                ),
+            )
+        )
+        yield {
+            "type": "commentary_delta",
+            "delta": "模型上下文已接近上限，已保留工作状态并压缩后继续。",
+            "progress_source": "runtime",
+            "iteration": i + 1,
+        }
+        yield {
+            "type": "react_retry",
+            "kind": "context_compaction",
+            "iteration": i + 1,
+            "attempt": consecutive_llm_errors,
+        }
+        return _LoopControl.NEXT_ITERATION
+    _zero_quota_error = is_zero_quota_error(exc)
+    if _zero_quota_error:
+        note_model_zero_quota(str(effective_model or ""))
+    _pinned_zero_quota_fail_fast = (
+        _zero_quota_error
+        and str(effective_model or "").startswith("echo-custom-model:v1:")
+        and i == 0
+        and not steps
+    )
+    if (
+        not error_text_was_exposed
+        and is_transient_rate_limit_error(exc)
+        and consecutive_llm_errors < 2
+    ):
+        _delay_s = parse_retry_after_seconds(
+            exc,
+            default_s=(5.0 if consecutive_llm_errors == 0 else 12.0),
+            max_s=15.0,
+        )
+        yield {
+            "type": "commentary_delta",
+            "delta": f"触发模型速率限制，等待 {_delay_s:.0f}s 后自动重试…",
+            "progress_source": "runtime",
+            "iteration": i + 1,
+        }
+        if not _wait_rate_limit_backoff(_delay_s):
+            state.emit.terminated_reason = "cancelled"
+            return _LoopControl.BREAK
+        consecutive_llm_errors = state.iteration.consecutive_llm_errors = consecutive_llm_errors + 1
+        yield {
+            "type": "react_retry",
+            "kind": "rate_limit_backoff",
+            "iteration": i + 1,
+            "attempt": consecutive_llm_errors,
+        }
+        return _LoopControl.NEXT_ITERATION
+    if (
+        not error_text_was_exposed
+        and not _pinned_zero_quota_fail_fast
+        and is_retryable_model_error(exc)
+    ):
+        _fallback_model = try_react_model_failover(type(exc).__name__)
+        if _fallback_model:
+            messages.append(
+                Message(
+                    role="user",
+                    content=(
+                        "[SYSTEM CHECK - model failover]\n"
+                        "The previous provider failed before exposing an answer. "
+                        "Every prior tool result and message remains authoritative. "
+                        "Continue from the exact unfinished point without repeating "
+                        "successful reads, writes, or verification."
+                    ),
+                )
+            )
+            yield {
+                "type": "commentary_delta",
+                "delta": "当前模型响应异常，已保留上下文并切换备用模型继续。",
+                "progress_source": "runtime",
+                "iteration": i + 1,
+            }
+            yield {
+                "type": "react_retry",
+                "kind": "model_failover",
+                "model": _fallback_model,
+                "iteration": i + 1,
+                "attempt": state.iteration.model_failovers,
+            }
+            state.iteration.force_convergence_next = False
+            return _LoopControl.NEXT_ITERATION
+    if (
+        not error_text_was_exposed
+        and not auth_failure
+        and not _zero_quota_error
+        and consecutive_llm_errors < 2
+        and (bool(steps) or is_retryable_model_error(exc))
+    ):
+        consecutive_llm_errors = state.iteration.consecutive_llm_errors = consecutive_llm_errors + 1
+        messages.append(
+            Message(
+                role="user",
+                content=(
+                    "[SYSTEM CHECK - transient model-call recovery]\n"
+                    "The previous model call failed before producing a "
+                    f"user-visible answer ({type(exc).__name__}). Keep every "
+                    "successful tool result already recorded, inspect current "
+                    "workspace state when needed, and continue from the next "
+                    "unfinished todo. Do not repeat successful writes or claim "
+                    "the task is complete."
+                ),
+            )
+        )
+        yield {
+            "type": "react_retry",
+            "kind": "model_call",
+            "iteration": i + 1,
+            "attempt": consecutive_llm_errors,
+        }
+        return _LoopControl.NEXT_ITERATION
+    if not steps:
+        _err_msg = _safe_react_error_message(exc)
+        _err_kind = "auth" if "current_actor" in _err_msg or "登录" in _err_msg else "router"
+        yield {
+            "type": "react_error",
+            "kind": _err_kind,
+            "message": _err_msg,
+            "iteration": i,
+            "task_id": str(react_task_id) if react_task_id else None,
+        }
+        pause_controller.unregister_active(str(react_task_id))
+        return _LoopControl.RETURN_NONE
+    state.emit.terminated_reason = "error"
+    return _LoopControl.BREAK
