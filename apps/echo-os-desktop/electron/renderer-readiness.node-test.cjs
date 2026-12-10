@@ -37,6 +37,24 @@ function publish(paths, overrides = {}) {
 }
 
 {
+  const nonLinux = publishRendererReadyFile({
+    desktopSession: true,
+    platform: "win32",
+    environment: {},
+    logger: silentLogger,
+  });
+  assert.deepEqual(nonLinux, { ok: false, skipped: true });
+  console.log("  ✓ non-linux desktop session skips linux readiness file");
+}
+
+if (process.platform !== "linux") {
+  console.log(
+    "Renderer readiness POSIX permission tests skipped (Linux only)",
+  );
+  process.exit(0);
+}
+
+{
   const paths = fixture();
   try {
     const result = publish(paths);

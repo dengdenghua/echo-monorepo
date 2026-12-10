@@ -4,9 +4,17 @@
   "description": "Connect the active browser tab to EchoOS automation.",
   "version": "0.2.3",
   "permissions": ["tabs", "activeTab", "scripting", "sidePanel", "storage"],
-  "host_permissions": ["<all_urls>", "http://127.0.0.1:8000/*", "http://localhost:8000/*", "http://127.0.0.1:8310/*", "http://localhost:8310/*"],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8310/*",
+    "http://localhost:8310/*",
+    "http://127.0.0.1:18310/*",
+    "http://localhost:18310/*"
+  ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000 ws://127.0.0.1:8000 ws://localhost:8000 http://127.0.0.1:8310 http://localhost:8310 ws://127.0.0.1:8310 ws://localhost:8310;"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000 ws://127.0.0.1:8000 ws://localhost:8000 http://127.0.0.1:8310 http://localhost:8310 ws://127.0.0.1:8310 ws://localhost:8310 http://127.0.0.1:18310 http://localhost:18310 ws://127.0.0.1:18310 ws://localhost:18310;"
   },
   "background": {
     "service_worker": "background.js",

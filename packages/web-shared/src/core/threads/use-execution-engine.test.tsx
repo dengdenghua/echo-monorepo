@@ -222,7 +222,7 @@ describe("per-task engine preference", () => {
     },
   );
 
-  it("runs Auto on Echo's own models when no external engine is available", async () => {
+  it("runs Echo on Echo's own models when no external engine is available", async () => {
     vi.mocked(getCoderModelProfile).mockResolvedValue({
       execution_available: false,
     } as never);
@@ -257,9 +257,9 @@ describe("per-task engine preference", () => {
         ),
       },
     );
-    await waitFor(() => expect(result.current.preference).toBe("auto"));
+    await waitFor(() => expect(result.current.preference).toBe("echo"));
     await settled(result);
-    expect(result.current.preference).toBe("auto");
+    expect(result.current.preference).toBe("echo");
     expect(result.current.engine).toBe("echo");
     expect(result.current.engineReady).toBe(true);
     // A choice the person made stays theirs.
@@ -473,7 +473,7 @@ describe("a new conversation starts on an engine that can answer", () => {
     expect(result.current.engineReady).toBe(true);
     // Auto needs a Zen connection; Echo's own engine runs the custom model when no external engine is available.
     rerender({ modelName: "auto" });
-    expect(result.current.preference).toBe("auto");
+    expect(result.current.preference).toBe("echo");
     expect(result.current.engine).toBe("echo");
   });
 

@@ -4,7 +4,7 @@
  * A pick saved for the conversation (or inherited from the one it was forked
  * from) always wins and never reaches this module. Otherwise the person's
  * last explicit pick holds while it can still answer, then an engine that can
- * answer right now: OpenCode with a model, Auto on Echo's own models, or a
+ * answer right now: OpenCode with a model, Echo on Echo's own models, or a
  * signed-in Codex. With none of them it stays where it always started, and
  * the composer shows the first-run setup line.
  */

@@ -285,6 +285,7 @@ CHECKS: tuple[BrowserDesktopCheck, ...] = (
         paths=(
             "frontend/src/components/workspace/agent-operator-panel.tsx",
             "frontend/src/components/workspace/agent-operator-panel.test.tsx",
+            "frontend/src/components/workspace/agent-operator-panel.replay-mocks.test-helpers.ts",
             "frontend/src/components/workspace/browser-preview-panel.tsx",
             "frontend/src/components/workspace/agent-operator/cards/PluginHealthCard.tsx",
         ),

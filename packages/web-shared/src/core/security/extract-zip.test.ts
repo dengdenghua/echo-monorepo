@@ -11,15 +11,38 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-// Test the exact maintained extractor used by Electron's installer.
-const require = createRequire(import.meta.url);
-const electronRequire = createRequire(require.resolve("electron/package.json"));
-const extract = electronRequire("@electron-internal/extract-zip").extract as (
-  file: string,
-  options: { dir: string },
-) => Promise<void>;
+type ExtractFn = (file: string, options: { dir: string }) => Promise<void>;
+
+// Test the exact maintained extractor used by Electron's installer when the
+// host environment provides `electron` (monorepo builds omit it via zeroElectron).
+function resolveExtractZip(): ExtractFn | null {
+  const candidates = [
+    path.join(process.cwd(), "package.json"),
+    import.meta.url,
+  ];
+  for (const base of candidates) {
+    try {
+      const electronPkg = createRequire(base).resolve("electron/package.json");
+      const mod = createRequire(electronPkg)("@electron-internal/extract-zip");
+      if (mod && typeof mod.extract === "function") {
+        return mod.extract;
+      }
+    } catch {
+      // Electron package is optional in converged zero-Electron workspaces.
+    }
+  }
+  return null;
+}
+
+const resolvedExtract = resolveExtractZip();
+const extract: ExtractFn = (file, options) => {
+  if (!resolvedExtract) {
+    throw new Error("@electron-internal/extract-zip is unavailable");
+  }
+  return resolvedExtract(file, options);
+};
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(
@@ -87,6 +110,8 @@ const escapingLinkTargets = [
   "/tmp/outside.txt",
   ...(process.platform === "win32" ? ["C:\\outside.txt"] : []),
 ];
+
+describe.skipIf(!resolvedExtract)("electron extract-zip symlink safety", () => {
 it.each(escapingLinkTargets)(
   "blocks symlink target %s before creating it",
   async (target) => {
@@ -210,3 +235,4 @@ it.skipIf(process.platform === "win32")(
     );
   },
 );
+});
