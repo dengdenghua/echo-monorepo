@@ -1,3 +1,4 @@
+import { isRecord } from "@/core/utils/guards";
 import { useQuery } from "@tanstack/react-query";
 import { CheckIcon, CopyIcon, SmartphoneIcon } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -34,7 +35,23 @@ export function MobileJoinSection() {
           },
         );
         if (!res.ok) return null;
-        return (await res.json()) as JoinInfo;
+        const info: unknown = await res.json();
+        if (
+          !isRecord(info) ||
+          typeof info.lan_ip !== "string" ||
+          typeof info.ws_port !== "number" ||
+          typeof info.ws_url !== "string" ||
+          typeof info.token !== "string" ||
+          typeof info.connect_string !== "string"
+        )
+          return null;
+        return {
+          lan_ip: info.lan_ip,
+          ws_port: info.ws_port,
+          ws_url: info.ws_url,
+          token: info.token,
+          connect_string: info.connect_string,
+        };
       } catch {
         return null;
       }

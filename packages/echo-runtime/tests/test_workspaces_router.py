@@ -77,6 +77,10 @@ def test_workspace_outputs_list_and_serve_final_files(tmp_path: Path) -> None:
     content = client.get("/api/workspaces/th-out/outputs/report.md?area=final")
     assert content.status_code == 200
     assert content.content == b"# report\n"
+    head = client.head("/api/threads/th-out/outputs/report.md?area=final")
+    assert head.status_code == 200
+    assert head.headers["x-echo-modified-us"] == str(final.stat().st_mtime_ns // 1000)
+    assert head.content == b""
 
 
 def test_workspace_outputs_reject_path_traversal(tmp_path: Path) -> None:

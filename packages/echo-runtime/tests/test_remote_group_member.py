@@ -228,7 +228,7 @@ def test_single_remote_fanout_has_attributed_reply_and_no_local_fallback(
         local_calls.append(kwargs["agent_id"])
         return {"success": True, "output": "LOCAL_REPLY"}
 
-    monkeypatch.setattr("runtime.execution.suckers.delegation_skills._call_agent", local_call)
+    monkeypatch.setattr("runtime.execution.subagents.call_subagent", local_call)
     if mixed:
         runtime._cowork_group_store.append(
             turn.thread_id, MemberEvent(action="invite", actor="user", target_id="local")

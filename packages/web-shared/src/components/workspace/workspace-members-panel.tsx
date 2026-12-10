@@ -10,6 +10,7 @@
  * inline dialog that takes a free-form member id.
  */
 
+import { isOneOf } from "@/core/utils/guards";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -123,7 +124,7 @@ export function WorkspaceMembersPanel({
     try {
       const [memberList, leaseList] = await Promise.all([
         listMembers(workspaceId),
-        listLeases(workspaceId).catch(() => [] as FileLease[]),
+        listLeases(workspaceId).catch(() => []),
       ]);
       setMembers(memberList);
       setLeases(leaseList);
@@ -262,7 +263,7 @@ export function WorkspaceMembersPanel({
                         <Select
                           value={member.role}
                           onValueChange={(value) =>
-                            handleChangeRole(member, value as MemberRole)
+                            isOneOf(value, ROLE_OPTIONS) && handleChangeRole(member, value)
                           }
                         >
                           <SelectTrigger
@@ -356,7 +357,7 @@ export function WorkspaceMembersPanel({
               </Label>
               <Select
                 value={newMemberRole}
-                onValueChange={(value) => setNewMemberRole(value as MemberRole)}
+                onValueChange={(value) => isOneOf(value, ROLE_OPTIONS) && setNewMemberRole(value)}
               >
                 <SelectTrigger
                   id="new-member-role"

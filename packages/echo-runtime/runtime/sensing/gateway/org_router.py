@@ -36,6 +36,7 @@ except ImportError:  # pragma: no cover
     Request = object  # type: ignore[assignment, misc]
 
 from runtime.sensing._fastapi_guard import require_fastapi
+from runtime.sensing.gateway._org_extra_routes import register_org_extra_routes
 from runtime.workspace import (
     OrgStore,
     append_org_audit_event,
@@ -247,6 +248,15 @@ def create_org_router(
         orgs = store.list_organizations_for_user(actor)
         return {"count": len(orgs), "organizations": [o.to_dict() for o in orgs]}
 
+    register_org_extra_routes(
+        router,
+        store=store,
+        access=access,
+        audit_fn=_audit,
+        audit_chain_path=audit_chain_path,
+        audit_chain_secret=audit_chain_secret,
+    )
+
     @router.get("/api/orgs/{org_id}")
     def get_org(org_id: str, request: Request) -> dict[str, Any]:
         _require_org_reader(request, org_id)
@@ -286,12 +296,15 @@ def create_org_router(
         if actor_role != "owner" and "owner" in (role, previous_role):
             raise HTTPException(403, "org owner required")
         try:
+            raw_dept = payload.get("department_id")
             member = store.add_org_member(
                 org_id,
                 member_id,
                 kind=str(payload.get("kind") or "agent"),
                 role=role,
                 display_name=str(payload.get("display_name") or ""),
+                department_id=str(raw_dept) if raw_dept else None,
+                title=str(payload.get("title") or ""),
             )
         except LastOwnerError as exc:
             raise HTTPException(409, str(exc)) from exc

@@ -169,6 +169,30 @@ def _mount_assistant_activity_router(ctx: AppContext, collaboration_store: Any) 
             jwt_audience=ctx.jwt_audience,
         )
     )
+    from runtime.sensing.gateway.assistant_control_router import (
+        create_assistant_control_router,
+    )
+
+    ctx.app.include_router(
+        create_assistant_control_router(
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
+    from runtime.sensing.gateway.smart_team_router import create_smart_team_router
+
+    ctx.app.include_router(
+        create_smart_team_router(
+            identity_store=ctx.identity_store,
+            require_auth=ctx.require_auth,
+            jwt_secret=ctx.jwt_secret,
+            jwt_issuer=ctx.jwt_issuer,
+            jwt_audience=ctx.jwt_audience,
+        )
+    )
 
 
 def _mount_fs_router(ctx: AppContext) -> None:

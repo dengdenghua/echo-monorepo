@@ -75,17 +75,19 @@ export function CollaborationRealtimeBridge({
   canWrite?: boolean;
   children?: ReactNode;
 }) {
-  if (!roomId || !threadId || threadId === "new") return children ?? null;
+  // Keep the composer mounted when the room lookup resolves after first paint.
+  const linked = Boolean(roomId && threadId && threadId !== "new");
   return (
     <CollabProvider
+      enabled={linked}
       canWrite={canWrite}
-      teamId={roomId}
-      threadId={threadId}
+      teamId={linked ? roomId : null}
+      threadId={linked ? threadId : null}
       participantId={participantId}
       displayName={displayName}
       avatar={avatar}
     >
-      <CollaborationRealtimeSync threadId={threadId} />
+      {linked && threadId ? <CollaborationRealtimeSync threadId={threadId} /> : null}
       {children}
     </CollabProvider>
   );

@@ -44,10 +44,13 @@ _ORG_AUDIT_CHAIN_SECRET_ENV = "ECHO_ORG_AUDIT_SECRET"
 EVENT_TYPES = frozenset(
     {
         "org_create",
+        "org_update",
         "org_delete",
         "org_department_create",
+        "org_department_update",
         "org_department_delete",
         "org_channel_create",
+        "org_channel_update",
         "org_channel_delete",
         "org_member_add",
         "org_member_remove",
@@ -55,6 +58,21 @@ EVENT_TYPES = frozenset(
         "channel_member_add",
         "channel_member_remove",
         "channel_member_role_change",
+        "org_invite_create",
+        "org_invite_revoke",
+        "org_invite_redeem",
+        "org_blueprint_apply",
+        "org_ssh_create",
+        "org_ssh_update",
+        "org_ssh_delete",
+        "org_ssh_test",
+        "org_ssh_register_remote",
+        "org_drive_mount_create",
+        "org_drive_mount_delete",
+        "org_drive_mount_test",
+        "org_drive_mkdir",
+        "org_drive_upload",
+        "org_drive_delete",
     }
 )
 

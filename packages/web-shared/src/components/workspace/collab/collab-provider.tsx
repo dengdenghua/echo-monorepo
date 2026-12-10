@@ -84,6 +84,7 @@ export type {
 import { useCollabAnnotationActions } from "./use-collab-annotation-actions";
 
 interface CollabProviderProps {
+  enabled?: boolean;
   canWrite?: boolean;
   children: ReactNode;
   teamId?: string | null;
@@ -97,6 +98,7 @@ interface CollabProviderProps {
 const CollabContext = createContext<CollabContextType | null>(null);
 
 export function CollabProvider({
+  enabled = true,
   canWrite = true,
   children,
   teamId,
@@ -107,8 +109,8 @@ export function CollabProvider({
   autoConnect = true,
 }: CollabProviderProps) {
   const resolvedParticipantId = useMemo(
-    () => participantId || readOrCreateTeamParticipantId(),
-    [participantId],
+    () => participantId || (enabled ? readOrCreateTeamParticipantId() : ""),
+    [enabled, participantId],
   );
   const resolvedDisplayName = displayName?.trim() || "You";
   const normalizedThreadId = useMemo(() => {
@@ -298,11 +300,15 @@ export function CollabProvider({
               markRoomMessageFailed(prev, clientMessageId, message),
             );
             if (msg.retryable !== true) {
-              removeRoomOutboxMessage(
-                teamId,
-                getParticipantId(),
-                clientMessageId,
-              );
+              const activeId = getParticipantId();
+              removeRoomOutboxMessage(teamId, activeId, clientMessageId);
+              if (resolvedParticipantId !== activeId) {
+                removeRoomOutboxMessage(
+                  teamId,
+                  resolvedParticipantId,
+                  clientMessageId,
+                );
+              }
             }
           }
           if (message.includes("participant removed")) {
@@ -329,11 +335,15 @@ export function CollabProvider({
               ),
             );
             if (msg.retryable !== true) {
-              removeRoomOutboxMessage(
-                teamId,
-                getParticipantId(),
-                clientMessageId,
-              );
+              const activeId = getParticipantId();
+              removeRoomOutboxMessage(teamId, activeId, clientMessageId);
+              if (resolvedParticipantId !== activeId) {
+                removeRoomOutboxMessage(
+                  teamId,
+                  resolvedParticipantId,
+                  clientMessageId,
+                );
+              }
             }
           }
         } else if (msg.type === "floor") {
@@ -377,20 +387,23 @@ export function CollabProvider({
           const text = msg.text;
           const clientMessageId = String(msg.client_message_id ?? "");
           const activeParticipantId = getParticipantId();
-          if (
-            clientMessageId &&
-            readRoomOutbox(teamId, activeParticipantId).some(
-              (item) =>
-                item.client_message_id === clientMessageId &&
-                (item.on_behalf_of || activeParticipantId) ===
-                  String(msg.participant_id ?? ""),
-            )
-          ) {
-            removeRoomOutboxMessage(
-              teamId,
-              activeParticipantId,
-              clientMessageId,
-            );
+          const outboxIds =
+            activeParticipantId === resolvedParticipantId
+              ? [activeParticipantId]
+              : [activeParticipantId, resolvedParticipantId];
+          if (clientMessageId) {
+            for (const outboxId of outboxIds) {
+              if (
+                readRoomOutbox(teamId, outboxId).some(
+                  (item) =>
+                    item.client_message_id === clientMessageId &&
+                    (item.on_behalf_of || activeParticipantId) ===
+                      String(msg.participant_id ?? ""),
+                )
+              ) {
+                removeRoomOutboxMessage(teamId, outboxId, clientMessageId);
+              }
+            }
           }
           setRoomMessages((prev) =>
             upsertRoomMessage(prev, {
@@ -822,7 +835,7 @@ export function CollabProvider({
 
   return (
     <CollabContext.Provider
-      value={{
+      value={enabled ? {
         canWrite,
         users,
         currentUser,
@@ -851,7 +864,7 @@ export function CollabProvider({
         unresolveAnnotation,
         deleteAnnotation,
         replyToAnnotation,
-      }}
+      } : null}
     >
       {children}
     </CollabContext.Provider>

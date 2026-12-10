@@ -76,7 +76,7 @@ def _fake_member_calls(monkeypatch) -> list[dict[str, str]]:
             "output": f"结论：{agent_id} 建议先在预发环境演练一次，主要风险是回填期间主库负载升高。",
         }
 
-    monkeypatch.setattr("runtime.execution.suckers.delegation_skills._call_agent", fake_call_agent)
+    monkeypatch.setattr("runtime.execution.subagents.call_subagent", fake_call_agent)
     return calls
 
 
@@ -133,7 +133,7 @@ def test_gateway_persists_and_announces_fast_member_before_slow_member_finishes(
             "output": f"结论：{agent_id} 建议先在预发环境演练一次，主要风险是回填期间主库负载升高。",
         }
 
-    monkeypatch.setattr("runtime.execution.suckers.delegation_skills._call_agent", call_agent)
+    monkeypatch.setattr("runtime.execution.subagents.call_subagent", call_agent)
     runtime = _runtime(_group(tmp_path, mode="swarm"))
     turn = Turn(threadId=THREAD, params=TurnParams(threadId=THREAD))
     log = EventLog(tmp_path / "live-events.jsonl")

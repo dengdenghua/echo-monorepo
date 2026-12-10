@@ -1,12 +1,15 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { BotIcon, UserIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { listAgents } from "@/core/agents/api";
 import {
   isOrgRole,
   type ChannelMember,
+  type OrgDepartment,
   type OrgMember,
   type OrgRole,
 } from "@/core/organizations/api";
@@ -41,6 +44,7 @@ export function RoleOptions({
 export function MembershipList({
   entries,
   details,
+  departments = [],
   actor,
   eligible,
   copy,
@@ -50,6 +54,7 @@ export function MembershipList({
 }: {
   entries: ChannelMember[];
   details?: readonly OrgMember[];
+  departments?: readonly OrgDepartment[];
   actor: string;
   eligible: boolean;
   copy: OrgCopy;
@@ -62,6 +67,9 @@ export function MembershipList({
     <ul className="divide-y rounded-xl border border-border bg-card">
       {entries.map((entry) => {
         const meta = details?.find((item) => item.member_id === entry.member_id);
+        const deptName = meta?.department_id
+          ? departments.find((d) => d.id === meta.department_id)?.name
+          : undefined;
         const isAgent = meta?.kind === "agent";
         return (
           <li
@@ -96,6 +104,16 @@ export function MembershipList({
                   {meta && (
                     <Badge variant="outline" className="text-xs font-normal">
                       {meta.kind === "human" ? copy.human : copy.agent}
+                    </Badge>
+                  )}
+                  {deptName && (
+                    <Badge variant="secondary" className="text-xs font-normal">
+                      {deptName}
+                    </Badge>
+                  )}
+                  {meta?.title && (
+                    <Badge variant="secondary" className="text-xs font-normal">
+                      {meta.title}
                     </Badge>
                   )}
                 </div>
@@ -161,12 +179,14 @@ export function MembershipList({
 
 export function OrgMemberForm({
   orgMembers,
+  departments = [],
   actor,
   copy,
   action,
   save,
 }: {
   orgMembers: OrgMember[];
+  departments?: readonly OrgDepartment[];
   actor: string;
   copy: OrgCopy;
   action: OrgAction;
@@ -176,6 +196,21 @@ export function OrgMemberForm({
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"human" | "agent">("human");
   const [role, setRole] = useState<OrgRole>("member");
+  const [departmentId, setDepartmentId] = useState("");
+  const [title, setTitle] = useState("");
+  const agentsQuery = useQuery({
+    queryKey: ["org-agent-picker"],
+    queryFn: async () => {
+      try {
+        return await listAgents();
+      } catch {
+        return [];
+      }
+    },
+    enabled: kind === "agent",
+    retry: false,
+    staleTime: 30_000,
+  });
   const permissions = membershipPermissions(orgMembers, actor);
   const existing = orgMembers.find((member) => member.member_id === id.trim());
   const allowed =
@@ -193,6 +228,8 @@ export function OrgMemberForm({
           display_name: name.trim(),
           kind,
           role,
+          department_id: departmentId || null,
+          title: title.trim(),
         };
         if (existing)
           action.request({
@@ -206,9 +243,40 @@ export function OrgMemberForm({
             await save(entry);
             setId("");
             setName("");
+            setTitle("");
           });
       }}
     >
+      {kind === "agent" && (agentsQuery.data?.length ?? 0) > 0 && (
+        <label className="grid w-full gap-1 text-sm">
+          <span className="font-medium">{copy.selectAiEmployee}</span>
+          <select
+            aria-label={copy.selectAiEmployee}
+            className={selectClass}
+            value={id}
+            onChange={(event) => {
+              const pickedId = event.target.value;
+              setId(pickedId);
+              const found = (agentsQuery.data ?? []).find(
+                (a) => a.name === pickedId,
+              );
+              if (found) {
+                setName(found.display_name || found.name);
+                if (!title && found.description) {
+                  setTitle(found.description.slice(0, 24));
+                }
+              }
+            }}
+          >
+            <option value="">{copy.selectAiEmployee}…</option>
+            {(agentsQuery.data ?? []).map((agent) => (
+              <option key={agent.name} value={agent.name}>
+                {agent.display_name || agent.name} ({agent.name})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="min-w-0 flex-1 basis-40 space-y-1 text-sm">
         <span className="block font-medium">{copy.memberId}</span>
         <Input required value={id} onChange={(e) => setId(e.target.value)} />
@@ -216,6 +284,32 @@ export function OrgMemberForm({
       <label className="min-w-0 flex-1 basis-40 space-y-1 text-sm">
         <span className="block font-medium">{copy.displayName}</span>
         <Input value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      {departments.length > 0 && (
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">{copy.department}</span>
+          <select
+            aria-label={copy.department}
+            className={selectClass}
+            value={departmentId}
+            onChange={(e) => setDepartmentId(e.target.value)}
+          >
+            <option value="">{copy.unassigned}</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="min-w-0 flex-1 basis-32 space-y-1 text-sm">
+        <span className="block font-medium">{copy.jobTitle}</span>
+        <Input
+          aria-label={copy.jobTitle}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
       </label>
       <label className="grid gap-1 text-sm">
         <span className="font-medium">{copy.kind}</span>

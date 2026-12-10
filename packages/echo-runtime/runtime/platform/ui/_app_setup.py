@@ -8,6 +8,7 @@ installs the legacy control-plane auth middleware.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -97,6 +98,8 @@ def setup_app(
     kernel: Any = None,
 ) -> AppContext:
     """Build the app shell + auth config; return the shared context."""
+    from runtime import __version__
+    from runtime.memory.journal.codebuddy_usage import CodeBuddyUsageStore
     from runtime.platform.process.paths import app_paths, project_root, resources_root
 
     _paths = app_paths()
@@ -109,9 +112,20 @@ def setup_app(
         registry=registry,
         trace_store_path=trace_store_path,
     )
-    from runtime import __version__
-
+    state.journal.codebuddy_usage = CodeBuddyUsageStore(_paths.data_dir)
     app = FastAPI(title="Echo", version=__version__)
+    if stack is not None and allow_local_workspace_access:
+
+        async def _recover_local_usage() -> None:
+            from runtime.execution.codebuddy_usage_recovery import recover_on_upgrade
+
+            try:
+                await asyncio.to_thread(recover_on_upgrade, _paths.data_dir)
+            except Exception:
+                # Retry an interrupted migration on next start; chat remains available.
+                logging.getLogger(__name__).exception("CodeBuddy receipt recovery interrupted")
+
+        app.router.add_event_handler("startup", _recover_local_usage)
     app.state.echo_state = state
     # Plugins are process-wide today.  Expose the host auth posture before
     # PluginHub loads so plugins with singleton account/state cannot

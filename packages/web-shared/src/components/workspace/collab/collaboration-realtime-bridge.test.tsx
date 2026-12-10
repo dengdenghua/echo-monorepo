@@ -225,6 +225,27 @@ describe("countOnlineRoomParticipants", () => {
     expect(screen.getByRole("status")).toHaveTextContent("1");
     view.unmount();
   });
+  it("keeps an early draft and its focus while the room link loads", () => {
+    const queryClient = new QueryClient();
+    const workspace = (roomId?: string) => (
+      <QueryClientProvider client={queryClient}>
+        <CollaborationRealtimeBridge roomId={roomId} threadId="thread" participantId="alice">
+          <textarea aria-label="Draft" />
+        </CollaborationRealtimeBridge>
+      </QueryClientProvider>
+    );
+    const view = render(workspace());
+    const input = screen.getByRole("textbox");
+    input.focus();
+    fireEvent.change(input, { target: { value: "Review batch 3" } });
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    view.rerender(workspace("room"));
+    expect(screen.getByRole("textbox")).toBe(input);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Review batch 3");
+    view.unmount();
+  });
+
   it("counts unique active room members", () => {
     expect(
       countOnlineRoomParticipants([

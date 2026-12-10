@@ -42,6 +42,8 @@ from uuid import uuid4
 
 from runtime.platform.io.sqlite import connect_closing
 from runtime.platform.io.sqlite_schema import Migration, migrate
+from runtime.workspace._org_store_invites import _OrgInviteMixin
+from runtime.workspace._org_store_ssh import _OrgSshMixin
 from runtime.workspace.org import (
     VALID_CHANNEL_KINDS,
     VALID_CHANNEL_ROLES,
@@ -106,7 +108,50 @@ CREATE INDEX IF NOT EXISTS idx_channels_org ON channels(org_id);
 CREATE INDEX IF NOT EXISTS idx_channel_members_member ON channel_members(member_id);
 """
 
-_MIGRATIONS = (Migration(1, _SCHEMA),)
+_SCHEMA_V2 = """
+ALTER TABLE org_members ADD COLUMN department_id TEXT;
+ALTER TABLE org_members ADD COLUMN title TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS org_invites (
+    token         TEXT PRIMARY KEY,
+    org_id        TEXT NOT NULL,
+    department_id TEXT,
+    role          TEXT NOT NULL,
+    created_by    TEXT NOT NULL,
+    max_uses      INTEGER NOT NULL DEFAULT 5,
+    uses          INTEGER NOT NULL DEFAULT 0,
+    expires_at    REAL NOT NULL,
+    revoked       INTEGER NOT NULL DEFAULT 0,
+    created_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_invites_org ON org_invites(org_id);
+"""
+
+_SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS org_ssh_bindings (
+    id              TEXT PRIMARY KEY,
+    org_id          TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    host            TEXT NOT NULL,
+    port            INTEGER NOT NULL DEFAULT 22,
+    username        TEXT NOT NULL DEFAULT '',
+    identity_file   TEXT NOT NULL DEFAULT '',
+    workspace_path  TEXT NOT NULL DEFAULT '',
+    department_id   TEXT,
+    channel_id      TEXT,
+    is_default      INTEGER NOT NULL DEFAULT 0,
+    echo_port       INTEGER,
+    last_status     TEXT NOT NULL DEFAULT '',
+    last_detail     TEXT NOT NULL DEFAULT '',
+    last_checked_at REAL NOT NULL DEFAULT 0.0,
+    created_by      TEXT NOT NULL DEFAULT '',
+    created_at      REAL NOT NULL,
+    updated_at      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_ssh_bindings_org ON org_ssh_bindings(org_id);
+"""
+
+_UNSET: Any = object()
+_MIGRATIONS = (Migration(1, _SCHEMA), Migration(2, _SCHEMA_V2), Migration(3, _SCHEMA_V3))
 
 
 class LastOwnerError(ValueError):
@@ -141,6 +186,8 @@ def _dept_from_row(row: tuple[Any, ...]) -> Department:
 
 
 def _org_member_from_row(row: tuple[Any, ...]) -> OrgMember:
+    dept = row[6] if len(row) > 6 else None
+    title = str(row[7]) if len(row) > 7 and row[7] is not None else ""
     return OrgMember(
         org_id=str(row[0]),
         member_id=str(row[1]),
@@ -148,6 +195,8 @@ def _org_member_from_row(row: tuple[Any, ...]) -> OrgMember:
         role=str(row[3]) if str(row[3]) in VALID_ORG_ROLES else "member",
         display_name=str(row[4]),
         added_at=float(row[5]),
+        department_id=str(dept) if dept else None,
+        title=title,
     )
 
 
@@ -201,7 +250,7 @@ def _is_last_channel_owner(conn: sqlite3.Connection, channel_id: str, member_id:
     return int(count[0]) <= 1
 
 
-class OrgStore:
+class OrgStore(_OrgInviteMixin, _OrgSshMixin):
     """SQLite-backed persistence for the enterprise organization tree.
 
     The constructor accepts a full DB file path (``db_path``) so tests can point
@@ -303,6 +352,23 @@ class OrgStore:
             ).fetchall()
         return [_org_from_row(r) for r in rows]
 
+    def update_organization(self, organization_id: str, *, name: str) -> Organization | None:
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ValueError("name is required")
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE organizations SET name=? WHERE id=?",
+                (clean_name, organization_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT id, name, owner_id, created_at FROM organizations WHERE id=?",
+                (organization_id,),
+            ).fetchone()
+        return _org_from_row(row) if row else None
+
     def delete_organization(self, organization_id: str) -> bool:
         """Remove an org and all its departments/channels/members in one
         transaction. Returns True if it existed and was removed (idempotent)."""
@@ -332,6 +398,8 @@ class OrgStore:
                 conn.execute("DELETE FROM channels WHERE department_id=?", (did,))
             conn.execute("DELETE FROM channels WHERE org_id=?", (organization_id,))
             conn.execute("DELETE FROM departments WHERE org_id=?", (organization_id,))
+            conn.execute("DELETE FROM org_invites WHERE org_id=?", (organization_id,))
+            conn.execute("DELETE FROM org_ssh_bindings WHERE org_id=?", (organization_id,))
             conn.execute("DELETE FROM org_members WHERE org_id=?", (organization_id,))
             conn.execute("DELETE FROM organizations WHERE id=?", (organization_id,))
         return True
@@ -346,6 +414,8 @@ class OrgStore:
         kind: str = "agent",
         role: str = "member",
         display_name: str = "",
+        department_id: str | None = None,
+        title: str = "",
         added_at: float | None = None,
     ) -> OrgMember:
         """Add or upsert an org membership. ``kind`` is ``human`` or ``agent``
@@ -357,6 +427,8 @@ class OrgStore:
             raise ValueError(f"invalid role {role!r}; expected one of {sorted(VALID_ORG_ROLES)}")
         if not member_id:
             raise ValueError("member_id is required")
+        clean_dept = (department_id or "").strip() or None
+        clean_title = (title or "").strip()[:120]
         member = OrgMember(
             org_id=org_id,
             member_id=member_id,
@@ -364,17 +436,28 @@ class OrgStore:
             role=role,  # type: ignore[arg-type]
             display_name=display_name,
             added_at=float(added_at if added_at is not None else time.time()),
+            department_id=clean_dept,
+            title=clean_title,
         )
         with self._lock, self._connect() as conn:
             self._require_exists(conn, "organizations", "id", org_id)
+            if clean_dept:
+                dept_row = conn.execute(
+                    "SELECT 1 FROM departments WHERE id=? AND org_id=?",
+                    (clean_dept, org_id),
+                ).fetchone()
+                if not dept_row:
+                    raise ValueError(f"department {clean_dept!r} not in org {org_id!r}")
             if member.role != "owner" and _is_last_org_owner(conn, org_id, member_id):
                 raise LastOwnerError(f"cannot demote the last owner of org {org_id!r}")
             conn.execute(
-                "INSERT INTO org_members(org_id, member_id, kind, role, display_name, added_at) "
-                "VALUES (?, ?, ?, ?, ?, ?) "
+                "INSERT INTO org_members("
+                "org_id, member_id, kind, role, display_name, added_at, department_id, title"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(org_id, member_id) DO UPDATE SET "
                 "kind=excluded.kind, role=excluded.role, "
-                "display_name=excluded.display_name",
+                "display_name=excluded.display_name, "
+                "department_id=excluded.department_id, title=excluded.title",
                 (
                     member.org_id,
                     member.member_id,
@@ -382,6 +465,8 @@ class OrgStore:
                     member.role,
                     member.display_name,
                     member.added_at,
+                    member.department_id,
+                    member.title,
                 ),
             )
         return member
@@ -425,7 +510,8 @@ class OrgStore:
             return []
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT org_id, member_id, kind, role, display_name, added_at "
+                "SELECT org_id, member_id, kind, role, display_name, added_at, "
+                "department_id, title "
                 "FROM org_members WHERE org_id=? ORDER BY added_at, member_id",
                 (org_id,),
             ).fetchall()
@@ -501,6 +587,64 @@ class OrgStore:
             ).fetchall()
         return [_dept_from_row(r) for r in rows]
 
+    def update_department(
+        self,
+        department_id: str,
+        *,
+        org_id: str,
+        name: str | None = None,
+        parent_id: str | None = _UNSET,
+    ) -> Department | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, org_id, parent_id, name, created_at "
+                "FROM departments WHERE id=? AND org_id=?",
+                (department_id, org_id),
+            ).fetchone()
+            if not row:
+                return None
+            next_name = str(row[3])
+            if name is not None:
+                clean = name.strip()
+                if not clean:
+                    raise ValueError("name is required")
+                next_name = clean
+            next_parent = row[2]
+            if parent_id is not _UNSET:
+                cand = (parent_id or "").strip() or None
+                if cand == department_id:
+                    raise ValueError("department cannot be its own parent")
+                if cand is not None:
+                    exists = conn.execute(
+                        "SELECT 1 FROM departments WHERE id=? AND org_id=?",
+                        (cand, org_id),
+                    ).fetchone()
+                    if not exists:
+                        raise ValueError(f"parent department {cand!r} not in org {org_id!r}")
+                    # Reject ancestor cycles: walk upward from cand checking for department_id.
+                    cursor: str | None = cand
+                    seen: set[str] = set()
+                    while cursor and cursor not in seen:
+                        if cursor == department_id:
+                            raise ValueError("department hierarchy cycle detected")
+                        seen.add(cursor)
+                        prow = conn.execute(
+                            "SELECT parent_id FROM departments WHERE id=? AND org_id=?",
+                            (cursor, org_id),
+                        ).fetchone()
+                        cursor = str(prow[0]) if prow and prow[0] else None
+                next_parent = cand
+            conn.execute(
+                "UPDATE departments SET name=?, parent_id=? WHERE id=? AND org_id=?",
+                (next_name, next_parent, department_id, org_id),
+            )
+            updated = conn.execute(
+                "SELECT id, org_id, parent_id, name, created_at "
+                "FROM departments WHERE id=? AND org_id=?",
+                (department_id, org_id),
+            ).fetchone()
+        return _dept_from_row(updated) if updated else None
+
     def delete_department(self, department_id: str, *, org_id: str) -> bool:
         """Remove a department of ``org_id`` and any channels attached to it.
         Returns True if a row was deleted; a department that belongs to another
@@ -529,8 +673,17 @@ class OrgStore:
             ]
             for cid in channels:
                 conn.execute("DELETE FROM channel_members WHERE channel_id=?", (cid,))
+                conn.execute("UPDATE org_ssh_bindings SET channel_id=NULL WHERE channel_id=?", (cid,))
             conn.execute(
                 "DELETE FROM channels WHERE department_id=? AND org_id=?", (department_id, org_id)
+            )
+            conn.execute(
+                "UPDATE org_members SET department_id=NULL WHERE org_id=? AND department_id=?",
+                (org_id, department_id),
+            )
+            conn.execute(
+                "UPDATE org_ssh_bindings SET department_id=NULL WHERE org_id=? AND department_id=?",
+                (org_id, department_id),
             )
             conn.execute("DELETE FROM departments WHERE id=? AND org_id=?", (department_id, org_id))
         return True
@@ -604,6 +757,50 @@ class OrgStore:
             ).fetchall()
         return [_channel_from_row(r) for r in rows]
 
+    def update_channel(
+        self,
+        channel_id: str,
+        *,
+        name: str | None = None,
+        department_id: str | None = _UNSET,
+    ) -> Channel | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, org_id, department_id, name, kind, created_at "
+                "FROM channels WHERE id=?",
+                (channel_id,),
+            ).fetchone()
+            if not row:
+                return None
+            org_id = str(row[1])
+            next_name = str(row[3])
+            if name is not None:
+                clean = name.strip()
+                if not clean:
+                    raise ValueError("name is required")
+                next_name = clean
+            next_dept = row[2]
+            if department_id is not _UNSET:
+                cand = (department_id or "").strip() or None
+                if cand is not None:
+                    dept_row = conn.execute(
+                        "SELECT 1 FROM departments WHERE id=? AND org_id=?",
+                        (cand, org_id),
+                    ).fetchone()
+                    if not dept_row:
+                        raise ValueError(f"department {cand!r} not in org {org_id!r}")
+                next_dept = cand
+            conn.execute(
+                "UPDATE channels SET name=?, department_id=? WHERE id=?",
+                (next_name, next_dept, channel_id),
+            )
+            updated = conn.execute(
+                "SELECT id, org_id, department_id, name, kind, created_at "
+                "FROM channels WHERE id=?",
+                (channel_id,),
+            ).fetchone()
+        return _channel_from_row(updated) if updated else None
+
     def delete_channel(self, channel_id: str) -> bool:
         """Remove a channel and its ACL rows in one transaction."""
         if not channel_id:
@@ -613,6 +810,7 @@ class OrgStore:
             if not exists:
                 return False
             conn.execute("DELETE FROM channel_members WHERE channel_id=?", (channel_id,))
+            conn.execute("UPDATE org_ssh_bindings SET channel_id=NULL WHERE channel_id=?", (channel_id,))
             conn.execute("DELETE FROM channels WHERE id=?", (channel_id,))
         return True
 

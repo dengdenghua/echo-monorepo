@@ -177,7 +177,9 @@ def wire_stack(
         try:
             from runtime.core.cerebrum.pause_control import get_pause_controller
 
-            _recovered = get_pause_controller().recover_from_journal(state.journal)
+            pause_controller = get_pause_controller()
+            pause_controller.reconcile_realtime_stops(_paths.data_dir / "threads")
+            _recovered = pause_controller.recover_from_journal(state.journal)
             if _recovered:
                 logging.getLogger(__name__).info(
                     "pause_control: %d stale task(s) recovered from journal",

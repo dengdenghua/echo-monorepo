@@ -98,12 +98,15 @@ class OrgMember:
     role: OrgRole = "member"
     display_name: str = ""
     added_at: float = 0.0
+    department_id: str | None = None
+    title: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> OrgMember:
+        dept = raw.get("department_id")
         return cls(
             org_id=str(raw["org_id"]),
             member_id=str(raw["member_id"]),
@@ -111,6 +114,43 @@ class OrgMember:
             role=_coerce_role(raw.get("role"), VALID_ORG_ROLES, "member"),
             display_name=str(raw.get("display_name") or ""),
             added_at=float(raw.get("added_at") or 0.0),
+            department_id=str(dept) if dept else None,
+            title=str(raw.get("title") or ""),
+        )
+
+
+@dataclass
+class OrgInvite:
+    """Scoped invitation token for joining an organization."""
+
+    token: str
+    org_id: str
+    department_id: str | None = None
+    role: OrgRole = "member"
+    created_by: str = ""
+    max_uses: int = 5
+    uses: int = 0
+    expires_at: float = 0.0
+    revoked: bool = False
+    created_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> OrgInvite:
+        dept = raw.get("department_id")
+        return cls(
+            token=str(raw["token"]),
+            org_id=str(raw["org_id"]),
+            department_id=str(dept) if dept else None,
+            role=_coerce_role(raw.get("role"), VALID_ORG_ROLES, "member"),
+            created_by=str(raw.get("created_by") or ""),
+            max_uses=int(raw.get("max_uses") or 1),
+            uses=int(raw.get("uses") or 0),
+            expires_at=float(raw.get("expires_at") or 0.0),
+            revoked=bool(raw.get("revoked", False)),
+            created_at=float(raw.get("created_at") or 0.0),
         )
 
 
@@ -163,6 +203,59 @@ class ChannelMember:
         )
 
 
+@dataclass
+class OrgSshBinding:
+    """An SSH remote host / workspace binding owned by an organization."""
+
+    id: str
+    org_id: str
+    name: str
+    host: str
+    port: int = 22
+    username: str = ""
+    identity_file: str = ""
+    workspace_path: str = ""
+    department_id: str | None = None
+    channel_id: str | None = None
+    is_default: bool = False
+    echo_port: int | None = None
+    last_status: str = ""
+    last_detail: str = ""
+    last_checked_at: float = 0.0
+    created_by: str = ""
+    created_at: float = 0.0
+    updated_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> OrgSshBinding:
+        dept = raw.get("department_id")
+        chan = raw.get("channel_id")
+        raw_echo_port = raw.get("echo_port")
+        return cls(
+            id=str(raw["id"]),
+            org_id=str(raw["org_id"]),
+            name=str(raw.get("name") or raw["id"]),
+            host=str(raw["host"]),
+            port=int(raw.get("port") or 22),
+            username=str(raw.get("username") or ""),
+            identity_file=str(raw.get("identity_file") or ""),
+            workspace_path=str(raw.get("workspace_path") or ""),
+            department_id=str(dept) if dept else None,
+            channel_id=str(chan) if chan else None,
+            is_default=bool(raw.get("is_default", False)),
+            echo_port=int(raw_echo_port) if raw_echo_port is not None else None,
+            last_status=str(raw.get("last_status") or ""),
+            last_detail=str(raw.get("last_detail") or ""),
+            last_checked_at=float(raw.get("last_checked_at") or 0.0),
+            created_by=str(raw.get("created_by") or ""),
+            created_at=float(raw.get("created_at") or 0.0),
+            updated_at=float(raw.get("updated_at") or 0.0),
+        )
+
+
 def _coerce_role(raw: Any, valid: frozenset[str], default: str) -> str:
     value = raw
     if isinstance(value, str) and value in valid:
@@ -198,8 +291,10 @@ __all__ = [
     "Department",
     "MemberKind",
     "Organization",
+    "OrgInvite",
     "OrgMember",
     "OrgRole",
+    "OrgSshBinding",
     "role_has_channel_admin",
     "role_has_org_admin",
 ]

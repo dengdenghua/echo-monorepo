@@ -1,15 +1,19 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { HashIcon } from "lucide-react";
+import { FolderOpenIcon, HashIcon, MessageSquareIcon } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { listAgents } from "@/core/agents/api";
 import {
   createOrgChannel,
   deleteOrgChannel,
   listChannelMembers,
   removeChannelMember,
   saveChannelMember,
+  syncDepartmentToChannel,
+  updateOrgChannel,
   isOrgRole,
   type OrgChannel,
   type OrgDepartment,
@@ -18,6 +22,11 @@ import {
 } from "@/core/organizations/api";
 import type { OrgCopy } from "@/core/organizations/copy";
 import { membershipPermissions } from "@/core/organizations/permissions";
+import {
+  createTeam,
+  dispatchTeamUpdated,
+  writePreferredTeam,
+} from "@/core/teams";
 import { DepartmentOptions, departmentPath } from "./department-panel";
 import { MembershipList, RoleOptions, selectClass } from "./member-controls";
 import { orgError, useOrgAction, type OrgAction } from "./use-org-action";
@@ -26,15 +35,18 @@ function ChannelAccess({
   channel,
   actor,
   orgMembers,
+  departments,
   copy,
   reload,
 }: {
   channel: OrgChannel;
   actor: string;
   orgMembers: OrgMember[];
+  departments: OrgDepartment[];
   copy: OrgCopy;
   reload: () => Promise<unknown>;
 }) {
+  const navigate = useNavigate();
   const query = useQuery({
     queryKey: ["org-channel-members", actor, channel.id],
     queryFn: ({ signal }) => listChannelMembers(channel.id, signal),
@@ -46,6 +58,11 @@ function ChannelAccess({
   });
   const [id, setId] = useState("");
   const [role, setRole] = useState<OrgRole>("member");
+  const [editName, setEditName] = useState(channel.name);
+  const [editDept, setEditDept] = useState(channel.department_id ?? "");
+  const [syncDeptId, setSyncDeptId] = useState(channel.department_id ?? "");
+  const [launching, setLaunching] = useState(false);
+
   const entries = query.data ?? [];
   const eligible =
     !!actor && orgMembers.some((entry) => entry.member_id === actor);
@@ -57,14 +74,57 @@ function ChannelAccess({
     orgMembers.some((entry) => entry.member_id === id) &&
     (role !== "owner" || permissions.owner) &&
     (!existing || permissions.canSave(existing, role));
+
+  const handleLaunchCollab = async () => {
+    if (launching) return;
+    setLaunching(true);
+    try {
+      const channelMemberIds = new Set(entries.map((e) => e.member_id));
+      const candidateAgentIds = orgMembers
+        .filter(
+          (m) =>
+            m.kind === "agent" &&
+            (channelMemberIds.size === 0 || channelMemberIds.has(m.member_id)),
+        )
+        .map((m) => m.member_id);
+      const allAgents = await listAgents().catch(() => []);
+      const picked = allAgents.filter((a) => candidateAgentIds.includes(a.name));
+      const team = await createTeam({
+        name: channel.name,
+        members: picked,
+        leaderId: picked[0]?.name ?? null,
+      });
+      writePreferredTeam(team);
+      dispatchTeamUpdated(team);
+      window.dispatchEvent(new Event("echo:teams-refresh"));
+      const target = team.thread_id?.trim()
+        ? `/workspace/realtime/${encodeURIComponent(team.thread_id.trim())}`
+        : "/workspace/realtime/new";
+      void navigate(target);
+    } finally {
+      setLaunching(false);
+    }
+  };
+
   return (
     <section
       aria-label={`${copy.access}: ${channel.name}`}
       className="space-y-3 rounded-xl border border-border bg-card p-4"
     >
-      <h3 className="font-semibold">
-        {copy.access}: {channel.name}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">
+          {copy.access}: {channel.name}
+        </h3>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={launching}
+          onClick={() => void handleLaunchCollab()}
+        >
+          <MessageSquareIcon className="size-3.5" aria-hidden="true" />
+          {copy.launchCollabRoom}
+        </Button>
+      </div>
       <p className="text-xs text-muted-foreground">{copy.accessHint}</p>
       {query.isPending && <p role="status">{copy.loading}</p>}
       {query.error && (
@@ -89,6 +149,68 @@ function ChannelAccess({
       )}
       {permissions.manage && !query.error && (
         <>
+          <form
+            className="flex flex-wrap items-end gap-2 rounded-lg border border-border/70 bg-muted/20 p-2.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!editName.trim() || action.busy) return;
+              void action.run(() =>
+                updateOrgChannel(channel.id, {
+                  name: editName.trim(),
+                  department_id: editDept || null,
+                }),
+              );
+            }}
+          >
+            <Input
+              aria-label={`${copy.edit}: ${channel.name}`}
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="h-8 min-w-0 flex-1 basis-36 text-xs"
+            />
+            <select
+              aria-label={`${copy.department}: ${channel.name}`}
+              className={selectClass}
+              value={editDept}
+              onChange={(e) => setEditDept(e.target.value)}
+            >
+              <DepartmentOptions departments={departments} copy={copy} />
+            </select>
+            <Button size="sm" variant="outline" disabled={action.busy || !editName.trim()}>
+              {copy.save}
+            </Button>
+          </form>
+
+          {departments.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/20 p-2.5">
+              <select
+                aria-label={`${copy.syncDeptAccess}: ${channel.name}`}
+                className={selectClass}
+                value={syncDeptId}
+                onChange={(e) => setSyncDeptId(e.target.value)}
+              >
+                <option value="">{copy.department}…</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={action.busy || !syncDeptId}
+                onClick={() =>
+                  syncDeptId &&
+                  void action.run(() => syncDepartmentToChannel(channel.id, syncDeptId))
+                }
+              >
+                {copy.syncDeptAccess}
+              </Button>
+            </div>
+          )}
+
           <form
             className="flex flex-wrap items-end gap-3"
             onSubmit={(event) => {
@@ -170,6 +292,7 @@ export function ChannelPanel({
   copy,
   action,
   reload,
+  onOpenChannelFiles,
 }: {
   orgId: string;
   channels: OrgChannel[];
@@ -180,6 +303,7 @@ export function ChannelPanel({
   copy: OrgCopy;
   action: OrgAction;
   reload: () => Promise<unknown>;
+  onOpenChannelFiles?: (channelId: string) => void;
 }) {
   const [name, setName] = useState("");
   const [department, setDepartment] = useState("");
@@ -208,11 +332,11 @@ export function ChannelPanel({
                 (item) => item.id === entry.department_id,
               );
               return (
-                <li key={entry.id}>
+                <li key={entry.id} className="flex items-center gap-1.5">
                   <button
                     type="button"
                     aria-pressed={selected === entry.id}
-                    className="flex w-full items-center gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm transition-colors hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-muted"
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm transition-colors hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-muted"
                     onClick={() => setSelected(entry.id)}
                   >
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -228,6 +352,18 @@ export function ChannelPanel({
                       </span>
                     </span>
                   </button>
+                  {onOpenChannelFiles ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onOpenChannelFiles(entry.id)}
+                      className="h-9 shrink-0 px-2.5 text-xs"
+                    >
+                      <FolderOpenIcon className="mr-1 size-3.5" />
+                      群文件
+                    </Button>
+                  ) : null}
                 </li>
               );
             })}
@@ -239,6 +375,7 @@ export function ChannelPanel({
             channel={channel}
             actor={actor}
             orgMembers={orgMembers}
+            departments={departments}
             copy={copy}
             reload={reload}
           />

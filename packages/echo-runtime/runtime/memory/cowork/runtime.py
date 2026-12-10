@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from runtime.memory.cowork.async_runner import DEFAULT_MAX_CONCURRENCY, AsyncWorkRunner
@@ -437,6 +438,14 @@ def _execute_subagent_task(
 
         from .coordination_policy import restore_scope
 
+        permissions = restore_scope(policy)
+        workspace_path = metadata.get("workspace_path")
+        if isinstance(workspace_path, str) and Path(workspace_path).is_absolute():
+            workspace = Path(workspace_path).resolve()
+            if permissions.allows_read(workspace):
+                # Restore the host-only Path lost in JSON persistence. The child
+                # still intersects all derived grants with the saved ceiling.
+                host_session.metadata["_host_workspace_read_root"] = workspace
         boundary_task = host_session.metadata["_execution_task"]
         resources = boundary_task.resources
         if policy.get("expires_at"):
@@ -444,11 +453,16 @@ def _execute_subagent_task(
             if remaining <= 0:
                 raise PermissionError("initiating task deadline expired")
             resources = replace(resources, deadline=time.monotonic() + min(900, remaining))
-        host_session.metadata["_execution_task"] = replace(
+        restored_task = replace(
             boundary_task,
-            permissions=restore_scope(policy),
+            permissions=permissions,
             resources=resources,
             server_auto_approve=bool(policy.get("server_auto_approve", False)),
+        )
+        host_session.metadata["_execution_task"] = restored_task
+        host_session = replace(
+            host_session,
+            execution_request=replace(host_session.execution_request, task=restored_task),
         )
     binding = (
         collaboration_store.collaboration_collector_retry_task(task.task_id)

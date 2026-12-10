@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
-import { Link2Icon, PinIcon, SmilePlusIcon } from "lucide-react";
+import { Link2Icon, PinIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -22,6 +22,7 @@ import {
   type CoworkRoomMessageActionsProps,
 } from "./cowork-room-message-actions";
 import { AddAnnotationButton, AnnotationThread } from "./annotations";
+import { MessageReactionCounts, MessageReactionPicker } from "./message-reactions";
 import { useOptionalCollab } from "./collab-provider";
 import {
   CoworkRoomSystemCard,
@@ -294,7 +295,6 @@ function CoworkRoomTimelineEntryContent({
 }) {
   const collab = useOptionalCollab();
   const [showAnnotations, setShowAnnotations] = useState(false);
-  const [showReactionPicker, setShowReactionPicker] = useState(false);
   // Must run before the system-message early return below: a hook called after
   // a conditional return breaks the fixed hook order the renderer relies on.
   const setDriverMutation = useSetCoworkMemberDriver();
@@ -337,11 +337,6 @@ function CoworkRoomTimelineEntryContent({
       (annotation) => annotation.message_id === annotationMessageId,
     ) ?? [];
   const annotationCount = messageAnnotations.length;
-  const messageReactions =
-    collab?.messageReactions.filter(
-      (reaction) => reaction.message_id === annotationMessageId,
-    ) ?? [];
-  const reactingParticipantId = collab?.currentUser?.id;
   const isPinned = Boolean(
     collab?.pinnedMessages.some(
       (pin) => pin.message_id === annotationMessageId,
@@ -530,42 +525,7 @@ function CoworkRoomTimelineEntryContent({
             <span>已置顶</span>
           </div>
         ) : null}
-        {messageReactions.length > 0 ? (
-          <div
-            className={cn("mt-1 flex flex-wrap gap-1", own && "justify-end")}
-          >
-            {messageReactions.map((reaction) => {
-              const active = Boolean(
-                reactingParticipantId &&
-                reaction.participant_ids.includes(reactingParticipantId),
-              );
-              return (
-                <button
-                  key={`${reaction.message_id}:${reaction.emoji}`}
-                  type="button"
-                  aria-label={`${reaction.emoji} ${reaction.count} 人回应`}
-                  disabled={collab?.canWrite === false}
-                  onClick={() =>
-                    void collab
-                      ?.toggleMessageReaction(
-                        annotationMessageId,
-                        reaction.emoji,
-                      )
-                      .catch((error) =>
-                        swallow(error, "toggle-collaboration-message-reaction"),
-                      )
-                  }
-                  className={cn(
-                    "rounded-full border border-border-subtle bg-muted/50 px-1.5 py-0.5 text-xs transition-colors hover:bg-muted",
-                    active && "border-primary/30 bg-primary/10 text-primary",
-                  )}
-                >
-                  {reaction.emoji} {reaction.count}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+        <MessageReactionCounts messageId={annotationMessageId} own={own} />
         {messageActions !== false && messageActions ? (
           <CoworkRoomMessageActions
             {...messageActions}
@@ -575,16 +535,7 @@ function CoworkRoomTimelineEntryContent({
         ) : null}
         {collab ? (
           <div className="relative flex items-center gap-0.5">
-            <button
-              type="button"
-              aria-label="添加消息回应"
-              disabled={collab.canWrite === false}
-              aria-expanded={showReactionPicker}
-              onClick={() => setShowReactionPicker((current) => !current)}
-              className="rounded p-1 text-muted-foreground opacity-0 transition hover:bg-muted hover:text-foreground group-hover/msg:opacity-100 focus-visible:opacity-100"
-            >
-              <SmilePlusIcon className="size-3.5" />
-            </button>
+            <MessageReactionPicker messageId={annotationMessageId} />
             <button
               type="button"
               aria-label={isPinned ? "取消置顶消息" : "置顶消息"}
@@ -603,31 +554,6 @@ function CoworkRoomTimelineEntryContent({
             >
               <PinIcon className="size-3.5" />
             </button>
-            {showReactionPicker ? (
-              <div className="absolute left-0 top-7 z-10 flex gap-0.5 rounded-lg border border-border-subtle bg-popover p-1 shadow-md">
-                {["👍", "✅", "👀", "🎉"].map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    aria-label={`用 ${emoji} 回应`}
-                    onClick={() => {
-                      setShowReactionPicker(false);
-                      void collab
-                        .toggleMessageReaction(annotationMessageId, emoji)
-                        .catch((error) =>
-                          swallow(
-                            error,
-                            "toggle-collaboration-message-reaction",
-                          ),
-                        );
-                    }}
-                    className="rounded p-1 text-sm hover:bg-muted"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-            ) : null}
             <AddAnnotationButton
               messageId={annotationMessageId}
               className={annotationCount > 0 ? "opacity-100 text-primary" : ""}

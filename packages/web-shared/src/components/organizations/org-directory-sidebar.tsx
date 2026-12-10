@@ -2,10 +2,13 @@ import {
   BookUserIcon,
   BotIcon,
   Building2Icon,
+  HardDriveIcon,
   HashIcon,
+  LinkIcon,
   NetworkIcon,
   PlusCircleIcon,
   RefreshCwIcon,
+  ShieldCheckIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
@@ -23,7 +26,14 @@ export type OrgHubView =
   | "agents"
   | "teams";
 
-export type OrgSection = "all" | "departments" | "members" | "channels";
+export type OrgSection =
+  | "all"
+  | "departments"
+  | "members"
+  | "channels"
+  | "drive"
+  | "invites"
+  | "audit";
 
 const QUICK_VIEWS = [
   {
@@ -67,6 +77,21 @@ const ORG_SUB_ITEMS = [
     id: "channels",
     icon: HashIcon,
     labelKey: "channels",
+  },
+  {
+    id: "drive",
+    icon: HardDriveIcon,
+    labelKey: "orgDrive",
+  },
+  {
+    id: "invites",
+    icon: LinkIcon,
+    labelKey: "orgInvites",
+  },
+  {
+    id: "audit",
+    icon: ShieldCheckIcon,
+    labelKey: "auditLog",
   },
 ] as const;
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Building2Icon,
   LinkIcon,
@@ -18,7 +18,10 @@ import { InviteDialog } from "@/components/workspace/collab/invite-dialog";
 import { TeamMembersDialog } from "@/components/workspace/collab/team-members-dialog";
 import { listAgents } from "@/core/agents/api";
 import {
+  applyOrgBlueprint,
   createOrganization,
+  listOrgBlueprints,
+  redeemOrgInvite,
   type Organization,
 } from "@/core/organizations/api";
 import type { OrgCopy } from "@/core/organizations/copy";
@@ -38,21 +41,21 @@ export function extractInviteToken(raw: string): string {
 
   const queryIndex = trimmed.indexOf("?");
   if (queryIndex >= 0) {
-    const token = new URLSearchParams(trimmed.slice(queryIndex + 1)).get(
-      "token",
-    );
+    const params = new URLSearchParams(trimmed.slice(queryIndex + 1));
+    const token = params.get("token") ?? params.get("org_invite");
     return token?.trim() ?? "";
   }
 
   try {
     const parsed = new URL(trimmed);
-    const direct = parsed.searchParams.get("token")?.trim();
+    const direct =
+      parsed.searchParams.get("token")?.trim() ??
+      parsed.searchParams.get("org_invite")?.trim();
     if (direct) return direct;
     const hashQuery = parsed.hash.indexOf("?");
     if (hashQuery >= 0) {
-      const fromHash = new URLSearchParams(
-        parsed.hash.slice(hashQuery + 1),
-      ).get("token");
+      const hParams = new URLSearchParams(parsed.hash.slice(hashQuery + 1));
+      const fromHash = hParams.get("token") ?? hParams.get("org_invite");
       return fromHash?.trim() ?? "";
     }
     return "";
@@ -70,8 +73,10 @@ export function OrgInvitesPanel({
   copy: OrgCopy;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [inviteInput, setInviteInput] = useState("");
   const [linkError, setLinkError] = useState("");
+  const [joinNotice, setJoinNotice] = useState("");
   const [inviteTarget, setInviteTarget] = useState<Team | null>(null);
 
   const teamsQuery = useQuery({
@@ -80,7 +85,7 @@ export function OrgInvitesPanel({
     retry: false,
   });
 
-  const handleJoinSubmit = (event: React.FormEvent) => {
+  const handleJoinSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const token = extractInviteToken(inviteInput);
     if (!token) {
@@ -88,6 +93,18 @@ export function OrgInvitesPanel({
       return;
     }
     setLinkError("");
+    setJoinNotice("");
+    if (token.startsWith("org_inv_")) {
+      try {
+        const res = await redeemOrgInvite(token);
+        void queryClient.invalidateQueries({ queryKey: ["organizations"] });
+        setJoinNotice(`${copy.joinedOrgSuccess}: ${res.organization.name}`);
+        setInviteInput("");
+      } catch (err) {
+        setLinkError(err instanceof Error ? err.message : copy.failed);
+      }
+      return;
+    }
     void navigate(`/workspace/team/join?token=${encodeURIComponent(token)}`);
   };
 
@@ -119,7 +136,7 @@ export function OrgInvitesPanel({
         </div>
         <form
           className="flex flex-wrap items-center gap-2.5"
-          onSubmit={handleJoinSubmit}
+          onSubmit={(e) => void handleJoinSubmit(e)}
         >
           <Input
             aria-label={copy.joinByLinkTitle}
@@ -133,6 +150,11 @@ export function OrgInvitesPanel({
           />
           <Button type="submit">{copy.joinNow}</Button>
         </form>
+        {joinNotice && (
+          <p className="text-xs text-emerald-600 dark:text-emerald-400">
+            {joinNotice}
+          </p>
+        )}
         {linkError && (
           <p role="alert" className="text-xs text-destructive">
             {linkError}
@@ -226,7 +248,9 @@ export function OrgCreateJoinPanel({
   onOrgCreated: (org: Organization) => void;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [orgName, setOrgName] = useState("");
+  const [blueprintId, setBlueprintId] = useState("");
   const [orgBusy, setOrgBusy] = useState(false);
   const [orgErr, setOrgErr] = useState("");
 
@@ -237,6 +261,21 @@ export function OrgCreateJoinPanel({
 
   const [joinInput, setJoinInput] = useState("");
   const [joinErr, setJoinErr] = useState("");
+  const [joinSuccess, setJoinSuccess] = useState("");
+
+  const blueprintsQuery = useQuery({
+    queryKey: ["org-hub-blueprints"],
+    queryFn: async () => {
+      try {
+        const res = await listOrgBlueprints();
+        return res.blueprints;
+      } catch {
+        return [];
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
 
   const agentsQuery = useQuery({
     queryKey: ["org-hub-agents"],
@@ -261,7 +300,11 @@ export function OrgCreateJoinPanel({
     setOrgErr("");
     try {
       const created = await createOrganization(orgName.trim(), actor);
+      if (blueprintId) {
+        await applyOrgBlueprint(created.id, blueprintId);
+      }
       setOrgName("");
+      setBlueprintId("");
       onOrgCreated(created);
     } catch (failure) {
       setOrgErr(failure instanceof Error ? failure.message : copy.failed);
@@ -301,7 +344,7 @@ export function OrgCreateJoinPanel({
     }
   };
 
-  const handleJoin = (event: React.FormEvent) => {
+  const handleJoin = async (event: React.FormEvent) => {
     event.preventDefault();
     const token = extractInviteToken(joinInput);
     if (!token) {
@@ -309,6 +352,19 @@ export function OrgCreateJoinPanel({
       return;
     }
     setJoinErr("");
+    setJoinSuccess("");
+    if (token.startsWith("org_inv_")) {
+      try {
+        const res = await redeemOrgInvite(token);
+        void queryClient.invalidateQueries({ queryKey: ["organizations"] });
+        setJoinSuccess(`${copy.joinedOrgSuccess}: ${res.organization.name}`);
+        setJoinInput("");
+        onOrgCreated(res.organization);
+      } catch (err) {
+        setJoinErr(err instanceof Error ? err.message : copy.failed);
+      }
+      return;
+    }
     void navigate(`/workspace/team/join?token=${encodeURIComponent(token)}`);
   };
 
@@ -347,6 +403,24 @@ export function OrgCreateJoinPanel({
                   onChange={(event) => setOrgName(event.target.value)}
                 />
               </label>
+              {(blueprintsQuery.data?.length ?? 0) > 0 && (
+                <label className="block space-y-1.5 text-sm">
+                  <span className="font-medium">{copy.blueprintLabel}</span>
+                  <select
+                    aria-label={copy.blueprintLabel}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+                    value={blueprintId}
+                    onChange={(event) => setBlueprintId(event.target.value)}
+                  >
+                    <option value="">{copy.blankOrg}</option>
+                    {(blueprintsQuery.data ?? []).map((bp) => (
+                      <option key={bp.id} value={bp.id}>
+                        {bp.name} ({bp.department_count} {copy.deptCountLabel} · {bp.channel_count} {copy.channelCountLabel})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {orgErr && (
                 <p role="alert" className="text-xs text-destructive">
                   {orgErr}
@@ -440,7 +514,7 @@ export function OrgCreateJoinPanel({
         <h3 className="text-sm font-semibold">{copy.joinByLinkTitle}</h3>
         <form
           className="flex flex-wrap items-center gap-2.5"
-          onSubmit={handleJoin}
+          onSubmit={(e) => void handleJoin(e)}
         >
           <Input
             aria-label={copy.joinByLinkTitle}
@@ -456,6 +530,11 @@ export function OrgCreateJoinPanel({
             {copy.joinNow}
           </Button>
         </form>
+        {joinSuccess && (
+          <p className="text-xs text-emerald-600 dark:text-emerald-400">
+            {joinSuccess}
+          </p>
+        )}
         {joinErr && (
           <p role="alert" className="text-xs text-destructive">
             {joinErr}

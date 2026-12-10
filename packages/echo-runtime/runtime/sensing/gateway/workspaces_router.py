@@ -16,6 +16,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any, Literal
 
 try:
@@ -386,7 +387,11 @@ def create_workspaces_router(
         _require_thread_access(request, thread_id)
         _, root = _area_root(thread_id, area)
         target = _safe_child(root, artifact_path)
-        if not target.is_file():
+        try:
+            stat = target.stat()
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            raise HTTPException(404, f"output not found: {artifact_path}") from exc
+        if not S_ISREG(stat.st_mode):
             raise HTTPException(404, f"output not found: {artifact_path}")
         if office_fidelity_preview:
             fidelity_html = render_office_fidelity_preview(target)
@@ -429,8 +434,11 @@ def create_workspaces_router(
             filename=target.name if download else None,
             download=download,
             allow_scripts=True,
+            stat_result=stat,
+            headers={"X-Echo-Modified-Us": str(stat.st_mtime_ns // 1000)},
         )
 
+    @router.head("/api/threads/{thread_id}/outputs/{artifact_path:path}", include_in_schema=False)
     @router.get("/api/threads/{thread_id}/outputs/{artifact_path:path}")
     def api_thread_workspace_output_file(
         request: Request,

@@ -1,3 +1,4 @@
+import { isOneOf } from "@/core/utils/guards";
 import {
   LinkIcon,
   ListTodoIcon,
@@ -11,7 +12,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
 import { PresenceDots } from "./cowork-collab-bar";
-import { getTeamModeMeta, type TeamMode } from "./team-mode-picker";
+import { getTeamModeMeta, TEAM_MODES } from "./team-mode-picker";
 
 type T = ReturnType<typeof useI18n>["t"];
 
@@ -45,7 +46,9 @@ export function CollaborationSessionView({
   t: T;
 }) {
   const teamModeMeta = getTeamModeMeta(t);
-  const modeMeta = teamModeMeta[session.mode as TeamMode] ?? teamModeMeta.chat;
+  const modeMeta = isOneOf(session.mode, TEAM_MODES)
+    ? teamModeMeta[session.mode]
+    : teamModeMeta.chat;
   const ModeIcon = modeMeta.icon;
   const hasTasks = session.tasks.length > 0;
   const hasOnlinePresence = session.presence.some((m) => m.online);

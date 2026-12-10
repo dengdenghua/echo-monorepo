@@ -1,15 +1,18 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { SearchIcon } from "lucide-react";
+import { PencilIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  applyOrgBlueprint,
   deleteOrganization,
   getOrgDetails,
+  listOrgBlueprints,
   removeOrgMember,
   saveOrgMember,
+  updateOrganization,
   type Organization,
 } from "@/core/organizations/api";
 import type { OrgCopy } from "@/core/organizations/copy";
@@ -17,7 +20,10 @@ import { membershipPermissions } from "@/core/organizations/permissions";
 import { ChannelPanel } from "./channel-panel";
 import { DepartmentPanel } from "./department-panel";
 import { MembershipList, OrgMemberForm } from "./member-controls";
+import { OrgAuditPanel } from "./org-audit-panel";
 import type { OrgSection } from "./org-directory-sidebar";
+import { OrgDrivePanel } from "./org-drive-panel";
+import { OrgInvitesManager } from "./org-invites-manager";
 import { orgError, useOrgAction } from "./use-org-action";
 
 export function OrganizationDetail({
@@ -44,6 +50,25 @@ export function OrganizationDetail({
   const [kindFilter, setKindFilter] = useState<"all" | "human" | "agent">(
     "all",
   );
+  const [departmentFilter, setDepartmentFilter] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [nextOrgName, setNextOrgName] = useState(organization.name);
+  const [driveChannelId, setDriveChannelId] = useState("");
+
+  const blueprintsQuery = useQuery({
+    queryKey: ["org-blueprints"],
+    queryFn: async () => {
+      try {
+        const res = await listOrgBlueprints();
+        return res.blueprints;
+      } catch {
+        return [];
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
   const reload = async () => {
     await query.refetch();
     await reloadOrganizations();
@@ -54,13 +79,17 @@ export function OrganizationDetail({
     const q = memberSearch.trim().toLowerCase();
     return members.filter((entry) => {
       if (kindFilter !== "all" && entry.kind !== kindFilter) return false;
+      if (departmentFilter && entry.department_id !== departmentFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         entry.member_id.toLowerCase().includes(q) ||
-        entry.display_name.toLowerCase().includes(q)
+        entry.display_name.toLowerCase().includes(q) ||
+        (entry.title ?? "").toLowerCase().includes(q)
       );
     });
-  }, [kindFilter, memberSearch, members]);
+  }, [departmentFilter, kindFilter, memberSearch, members]);
 
   if (query.isPending) return <p role="status">{copy.loading}</p>;
   if (query.error || !query.data)
@@ -77,12 +106,18 @@ export function OrganizationDetail({
   const showMembers = section === "all" || section === "members";
   const showDepartments = section === "all" || section === "departments";
   const showChannels = section === "all" || section === "channels";
+  const showDrive = section === "drive";
+  const showInvites = section === "invites";
+  const showAudit = section === "audit";
 
   const tabs: Array<{ id: OrgSection; label: string }> = [
     { id: "all", label: copy.overview },
     { id: "departments", label: copy.orgStructure },
     { id: "members", label: copy.members },
     { id: "channels", label: copy.channels },
+    { id: "drive", label: copy.orgDrive },
+    { id: "invites", label: copy.orgInvites },
+    { id: "audit", label: copy.auditLog },
   ];
 
   return (
@@ -119,6 +154,21 @@ export function OrganizationDetail({
           >
             {copy.refresh}
           </Button>
+          {permissions.manage && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={copy.renameOrg}
+              disabled={action.busy}
+              onClick={() => {
+                setNextOrgName(organization.name);
+                setRenaming((v) => !v);
+              }}
+            >
+              <PencilIcon className="size-3.5" aria-hidden="true" />
+              {copy.edit}
+            </Button>
+          )}
           {permissions.owner && (
             <Button
               variant="destructive"
@@ -139,6 +189,29 @@ export function OrganizationDetail({
 
         {onSectionChange && (
           <div className="flex flex-wrap items-center gap-1 border-t border-border pt-3">
+            {renaming && permissions.manage && (
+              <form
+                className="mb-2 flex w-full flex-wrap items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!nextOrgName.trim() || action.busy) return;
+                  void action.run(async () => {
+                    await updateOrganization(organization.id, nextOrgName.trim());
+                    setRenaming(false);
+                  });
+                }}
+              >
+                <Input
+                  aria-label={copy.renameOrg}
+                  value={nextOrgName}
+                  onChange={(e) => setNextOrgName(e.target.value)}
+                  className="h-8 max-w-xs text-xs"
+                />
+                <Button size="sm" disabled={action.busy || !nextOrgName.trim()}>
+                  {copy.save}
+                </Button>
+              </form>
+            )}
             {tabs.map((tab) => {
               const active = section === tab.id;
               return (
@@ -212,21 +285,37 @@ export function OrganizationDetail({
           </div>
 
           {members.length > 0 && (
-            <div className="relative max-w-xs">
-              <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                aria-label={copy.searchPlaceholder}
-                placeholder={copy.searchPlaceholder}
-                value={memberSearch}
-                onChange={(event) => setMemberSearch(event.target.value)}
-                className="h-8 pl-8 text-xs"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative max-w-xs flex-1">
+                <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  aria-label={copy.searchPlaceholder}
+                  placeholder={copy.searchPlaceholder}
+                  value={memberSearch}
+                  onChange={(event) => setMemberSearch(event.target.value)}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              {departmentFilter && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 gap-1 text-xs"
+                  onClick={() => setDepartmentFilter("")}
+                >
+                  {departments.find((d) => d.id === departmentFilter)?.name ??
+                    departmentFilter}
+                  <XIcon className="size-3" />
+                </Button>
+              )}
             </div>
           )}
 
           <MembershipList
             entries={filteredMembers}
             details={members}
+            departments={departments}
             actor={actor}
             eligible={!!actor}
             copy={copy}
@@ -244,6 +333,7 @@ export function OrganizationDetail({
           {permissions.manage && (
             <OrgMemberForm
               orgMembers={members}
+              departments={departments}
               actor={actor}
               copy={copy}
               action={action}
@@ -253,14 +343,54 @@ export function OrganizationDetail({
         </section>
       )}
 
+      {showDepartments &&
+        permissions.manage &&
+        departments.length === 0 &&
+        (blueprintsQuery.data?.length ?? 0) > 0 && (
+          <section
+            aria-label={copy.blueprintLabel}
+            className="space-y-2 rounded-xl border border-dashed border-border bg-muted/20 p-4"
+          >
+            <div className="flex items-center gap-1.5 text-sm font-medium">
+              <SparklesIcon className="size-4 text-primary" />
+              {copy.blueprintLabel}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {(blueprintsQuery.data ?? []).map((bp) => (
+                <button
+                  key={bp.id}
+                  type="button"
+                  disabled={action.busy}
+                  onClick={() =>
+                    void action.run(() =>
+                      applyOrgBlueprint(organization.id, bp.id),
+                    )
+                  }
+                  className="space-y-1 rounded-lg border border-border bg-card p-3 text-left text-xs transition-colors hover:bg-muted"
+                >
+                  <div className="font-semibold">{bp.name}</div>
+                  <p className="line-clamp-2 text-[11px] text-muted-foreground">
+                    {bp.description}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
       {showDepartments && (
         <DepartmentPanel
           orgId={organization.id}
           departments={departments}
           channels={channels}
+          members={members}
           manage={permissions.manage}
           copy={copy}
           action={action}
+          onFilterByDepartment={(deptId) => {
+            setDepartmentFilter(deptId);
+            onSectionChange?.("members");
+          }}
         />
       )}
 
@@ -275,8 +405,37 @@ export function OrganizationDetail({
           copy={copy}
           action={action}
           reload={reload}
+          onOpenChannelFiles={(channelId) => {
+            setDriveChannelId(channelId);
+            onSectionChange?.("drive");
+          }}
         />
       )}
+
+      {showDrive && (
+        <OrgDrivePanel
+          orgId={organization.id}
+          departments={departments}
+          channels={channels}
+          manage={permissions.manage}
+          copy={copy}
+          action={action}
+          initialChannelId={driveChannelId}
+        />
+      )}
+
+      {showInvites && (
+        <OrgInvitesManager
+          orgId={organization.id}
+          departments={departments}
+          owner={permissions.owner}
+          manage={permissions.manage}
+          copy={copy}
+          action={action}
+        />
+      )}
+
+      {showAudit && <OrgAuditPanel orgId={organization.id} copy={copy} />}
 
       {action.dialog}
     </article>
