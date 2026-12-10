@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
@@ -104,6 +105,13 @@ def _register_codebuddy(router: Any, ctx: _ConfigCtx) -> None:
             raise HTTPException(400, "Invalid credit reward")
         try:
             return portal_status(request, claim_id=reward_id)
+        except CodeBuddyCreditsBusy as exc:
+            raise HTTPException(409, "Another credit operation is in progress") from exc
+
+    @router.post("/api/config/codebuddy/credits/daily-checkin/{day}", tags=["config"])
+    async def claim_workbuddy_daily(request: Request, day: date) -> dict:
+        try:
+            return portal_status(request, claim_id=f"daily:{day.isoformat()}")
         except CodeBuddyCreditsBusy as exc:
             raise HTTPException(409, "Another credit operation is in progress") from exc
 

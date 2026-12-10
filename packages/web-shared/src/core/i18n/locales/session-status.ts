@@ -11,6 +11,14 @@ export interface SessionStatusCopy {
   menuTitle: string;
   accountCredits: string;
   claimCredits: string;
+  buddyStation: string;
+  dailyCredits: (amount: string) => string;
+  claimedToday: string;
+  claimToday: string;
+  openWorkBuddy: string;
+  stationPath: string;
+  stationInactive: string;
+  growthRewards: string;
   claimingCredits: string;
   creditsClaimed: string;
   claimUnconfirmed: string;
@@ -108,6 +116,14 @@ const zhCN: SessionStatusCopy = {
   menuTitle: "会话状态",
   accountCredits: "CodeBuddy 账户积分",
   claimCredits: "领取积分",
+  buddyStation: "Buddy 加油站",
+  dailyCredits: (amount) => `每日可领 ${amount} 积分`,
+  claimedToday: "今日已领取",
+  claimToday: "领取今日礼包",
+  openWorkBuddy: "打开 WorkBuddy",
+  stationPath: "在 WorkBuddy 左下角头像菜单中打开「Buddy 加油站」",
+  stationInactive: "本期活动未开放",
+  growthRewards: "成长任务奖励",
   claimingCredits: "正在领取…",
   creditsClaimed: "积分已领取",
   claimUnconfirmed: "领取结果待确认，请刷新查看",
@@ -197,6 +213,14 @@ const enUS: SessionStatusCopy = {
   menuTitle: "Session status",
   accountCredits: "CodeBuddy account credits",
   claimCredits: "Claim credits",
+  buddyStation: "Buddy Station",
+  dailyCredits: (amount) => `${amount} credits per day`,
+  claimedToday: "Claimed today",
+  claimToday: "Claim today’s gift",
+  openWorkBuddy: "Open WorkBuddy",
+  stationPath: "Open Buddy Station from the profile menu in WorkBuddy",
+  stationInactive: "No active check-in campaign",
+  growthRewards: "Growth task rewards",
   claimingCredits: "Claiming credits…",
   creditsClaimed: "Credits claimed",
   claimUnconfirmed: "Claim unconfirmed. Refresh to check.",
@@ -288,6 +312,14 @@ const jaJP: SessionStatusCopy = {
   menuTitle: "セッションの状態",
   accountCredits: "CodeBuddy アカウントのクレジット",
   claimCredits: "クレジットを受け取る",
+  buddyStation: "Buddy ステーション",
+  dailyCredits: (amount) => `毎日 ${amount} クレジット`,
+  claimedToday: "本日受け取り済み",
+  claimToday: "本日のギフトを受け取る",
+  openWorkBuddy: "WorkBuddy を開く",
+  stationPath: "WorkBuddy のプロフィールから Buddy ステーションを開いてください",
+  stationInactive: "現在開催されていません",
+  growthRewards: "成長タスクの報酬",
   claimingCredits: "受け取り中…",
   creditsClaimed: "クレジットを受け取りました",
   claimUnconfirmed: "受け取り結果を確認できません。更新してください",
@@ -379,6 +411,14 @@ const koKR: SessionStatusCopy = {
   menuTitle: "세션 상태",
   accountCredits: "CodeBuddy 계정 크레딧",
   claimCredits: "크레딧 받기",
+  buddyStation: "Buddy 충전소",
+  dailyCredits: (amount) => `매일 ${amount} 크레딧`,
+  claimedToday: "오늘 수령 완료",
+  claimToday: "오늘의 선물 받기",
+  openWorkBuddy: "WorkBuddy 열기",
+  stationPath: "WorkBuddy 프로필 메뉴에서 Buddy 충전소를 여세요",
+  stationInactive: "진행 중인 출석 이벤트가 없습니다",
+  growthRewards: "성장 과제 보상",
   claimingCredits: "크레딧 받는 중…",
   creditsClaimed: "크레딧을 받았습니다",
   claimUnconfirmed: "수령 결과를 확인하려면 새로 고침하세요",

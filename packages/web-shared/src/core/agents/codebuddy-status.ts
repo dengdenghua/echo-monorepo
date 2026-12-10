@@ -11,6 +11,7 @@ const CODEBUDDY_ACCOUNT_REASON =
 export interface CodeBuddyCredits {
   status: "sign_in" | "connecting" | "loading" | "claiming" | "ready" | "unavailable" | "unsupported";
   balance: number | null;
+  daily?: { state: "claimed" | "available"; amount: number; date: string } | { state: "inactive"; date: string } | null;
   rewards?: { id: string; title: string; credits: number }[] | null;
   claim_result?: "claimed" | "unconfirmed" | "no_longer_available" | null;
   rewards_login_required?: boolean;
@@ -31,6 +32,13 @@ export function connectCodeBuddyCredits() {
 export function claimCodeBuddyCredits(rewardId: string) {
   return untypedApi.post<CodeBuddyCredits>(
     `/api/config/codebuddy/credits/rewards/${encodeURIComponent(rewardId)}/claim`,
+    { reason: CODEBUDDY_ACCOUNT_REASON },
+  );
+}
+
+export function claimWorkBuddyDaily(day: string) {
+  return untypedApi.post<CodeBuddyCredits>(
+    `/api/config/codebuddy/credits/daily-checkin/${encodeURIComponent(day)}`,
     { reason: CODEBUDDY_ACCOUNT_REASON },
   );
 }

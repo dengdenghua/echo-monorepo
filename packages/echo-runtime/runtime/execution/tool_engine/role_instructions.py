@@ -169,7 +169,7 @@ def compose_role_instructions(
     nested = ctx.get("metadata")
     metadata = dict(nested) if isinstance(nested, Mapping) else {}
     metadata.update(ctx)
-    from runtime.projectos.sizing_policy import PROJECT_SIZING_POLICY
+    from runtime.platform.models.sizing_policy import PROJECT_SIZING_POLICY
 
     from .visual_review import VISUAL_REVIEW_CONTRACT
 

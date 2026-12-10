@@ -266,9 +266,9 @@ def build_role_catalog(
         avatar_url = f"/api/agents/{agent_id}/avatar"
         if include_visuals:
             try:
-                from runtime.sensing.gateway._agents_helpers import _avatar_url_for
+                from runtime.execution.agents.avatar_url import avatar_url_for
 
-                avatar_url = _avatar_url_for(agent_id) or avatar_url
+                avatar_url = avatar_url_for(agent_id) or avatar_url
             except Exception:  # noqa: BLE001
                 pass
         roles.append(

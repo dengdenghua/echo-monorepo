@@ -8,14 +8,14 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from runtime.execution.codebuddy_rewards import HOST, portal_rewards
-from runtime.execution.workbuddy_checkin import claim_daily, daily_status, station_day
 from runtime.execution.suckers.browser_launch import launch_persistent_chromium
+from runtime.execution.workbuddy_checkin import claim_daily, daily_status, station_day
 from runtime.platform.process.paths import app_paths
 from runtime.platform.ui._browser_helper_profile import secure_profile_dir
 from runtime.safety.auth.scope import TenantScope, tenant_scoped_path
@@ -43,7 +43,7 @@ def _balance(payload: Any) -> float | None:
                 return None
             remaining += max(Decimal(0), capacity)
         number = float(remaining)
-    except (ArithmeticError, InvalidOperation, ValueError):
+    except (ArithmeticError, ValueError):
         return None
     return number if math.isfinite(number) and number >= 0 else None
 
@@ -142,7 +142,9 @@ def _read_portal(
             if result["status"] == "ready":
                 origin = f"https://{urlsplit(url).netloc}"
                 if claim_id:
-                    daily, outcome = claim_daily(context.request, origin, claim_id.removeprefix("daily:"))
+                    daily, outcome = claim_daily(
+                        context.request, origin, claim_id.removeprefix("daily:")
+                    )
                     try:
                         result = _read_balance(page, url, False, stop)
                     except Error:
@@ -196,17 +198,28 @@ class CodeBuddyCredits:
             raise CodeBuddyCreditsBusy
         if session.task is None:
             is_daily = bool(
-                session.daily and session.daily["state"] == "available" and
-                session.daily["date"] == station_day() and claim_id == f"daily:{session.daily['date']}"
+                session.daily
+                and session.daily["state"] == "available"
+                and session.daily["date"] == station_day()
+                and claim_id == f"daily:{session.daily['date']}"
             )
-            if claim_id is not None and not is_daily and not any(r["id"] == claim_id for r in session.rewards or []):
+            if (
+                claim_id is not None
+                and not is_daily
+                and not any(r["id"] == claim_id for r in session.rewards or [])
+            ):
                 session.claim_result = "no_longer_available"
             elif (
                 claim_id
                 or connect
                 or (
                     linked.is_file()
-                    and (refresh or not session.checked or time.monotonic() - session.checked > 60)
+                    and (
+                        refresh
+                        or not session.checked
+                        or time.monotonic() - session.checked > 60
+                        or (session.daily and session.daily["date"] != station_day())
+                    )
                 )
             ):
                 session.status = "claiming" if claim_id else "connecting" if connect else "loading"
@@ -221,7 +234,9 @@ class CodeBuddyCredits:
             "status": session.status,
             "balance": session.balance,
             "rewards": session.rewards,
-            "daily": session.daily if session.daily and session.daily["date"] == station_day() else None,
+            "daily": session.daily
+            if session.daily and session.daily["date"] == station_day()
+            else None,
             "claim_result": session.claim_result,
             "rewards_login_required": session.rewards_login_required,
         }

@@ -244,7 +244,7 @@ def _ephemeral_ui_supported(state: _AssemblyState) -> bool:
 
 def _assemble_core_guidance(state: _AssemblyState) -> None:
     """Approval gate + workspace / project / code-mode / cadence sections."""
-    from runtime.projectos.sizing_policy import PROJECT_SIZING_POLICY
+    from runtime.platform.models.sizing_policy import PROJECT_SIZING_POLICY
 
     state.system_parts.append(PROJECT_SIZING_POLICY)
     if state.approval_provider is not None:

@@ -17,7 +17,7 @@ import {
   type AntigravityQuotaGroup,
 } from "@/core/agents/antigravity-status";
 import { fetchDshQuota } from "@/core/agents/dsh-status";
-import { claimCodeBuddyCredits, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
+import { claimCodeBuddyCredits, claimWorkBuddyDaily, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
 import {
   getCoderAccount,
   getCoderRateLimits,
@@ -268,8 +268,13 @@ function useCodeBuddyCredits(principal: string, enabled: boolean) {
     enabled,
     retry: false,
     staleTime: 0,
-    refetchInterval: ({ state }) =>
-      enabled && ["connecting", "loading", "claiming"].includes(state.data?.status ?? "") ? 1500 : false,
+    refetchInterval: ({ state }) => {
+      if (!enabled) return false;
+      if (["connecting", "loading", "claiming"].includes(state.data?.status ?? "")) return 1500;
+      const day = state.data?.daily?.date;
+      if (!day) return false;
+      return Math.max(1000, Date.parse(`${day}T00:00:00+08:00`) + 86_400_000 - Date.now());
+    },
   });
 }
 
@@ -292,8 +297,10 @@ function CodeBuddyBalance({ enabled, principal, copy, locale, inMenu }: {
   const queryKey = ["session-quota", "codebuddy-portal", principal];
   const query = useCodeBuddyCredits(principal, enabled);
   const update = useMutation({
-    mutationFn: (action: "connect" | "refresh" | { rewardId: string }) => {
-      if (typeof action === "object") return claimCodeBuddyCredits(action.rewardId);
+    mutationFn: (action: "connect" | "refresh" | { rewardId: string } | { day: string }) => {
+      if (typeof action === "object") {
+        return "day" in action ? claimWorkBuddyDaily(action.day) : claimCodeBuddyCredits(action.rewardId);
+      }
       return action === "connect" ? connectCodeBuddyCredits() : fetchCodeBuddyCredits(undefined, true);
     },
     retry: false,
@@ -305,6 +312,7 @@ function CodeBuddyBalance({ enabled, principal, copy, locale, inMenu }: {
   const ready = status === "ready" && typeof balance === "number" && Number.isFinite(balance);
   const needsLogin = status === "sign_in" || status === "unavailable" || query.data?.rewards_login_required;
   const rewards = ready ? query.data?.rewards : null;
+  const daily = ready ? query.data?.daily : null;
   const outcome = query.data?.claim_result;
   const feedback = status === "claiming" ? copy.claimingCredits
     : status === "connecting" ? copy.portalPending
@@ -313,7 +321,7 @@ function CodeBuddyBalance({ enabled, principal, copy, locale, inMenu }: {
     : outcome === "no_longer_available" ? copy.rewardExpired
     : status === "unavailable" ? copy.usageUnavailable
     : ready && !needsLogin && !rewards ? copy.rewardsUnavailable
-    : rewards?.length === 0 ? copy.noCreditRewards : null;
+    : null;
   function control(button: React.ReactElement) {
     return inMenu ? (
       <DropdownMenuItem asChild disabled={update.isPending} onSelect={(event) => event.preventDefault()}>
@@ -340,6 +348,28 @@ function CodeBuddyBalance({ enabled, principal, copy, locale, inMenu }: {
           </button>
         ) : null}
       </div>
+      <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
+        <div className="min-w-0">
+          <div className="font-medium">{copy.buddyStation}</div>
+          {daily && daily.state !== "inactive" && (
+            <div className="text-muted-foreground">{copy.dailyCredits(daily.amount.toLocaleString(locale))}</div>
+          )}
+        </div>
+        {daily?.state === "claimed" ? (
+          <span className="text-muted-foreground">{copy.claimedToday}</span>
+        ) : daily?.state === "inactive" ? (
+          <span className="text-muted-foreground">{copy.stationInactive}</span>
+        ) : daily?.state === "available" ? control(
+          <button type="button" disabled={update.isPending}
+            className="shrink-0 rounded-md bg-primary px-2 py-1.5 text-primary-foreground"
+            onClick={() => update.mutate({ day: daily.date })}>{copy.claimToday}</button>
+        ) : control(
+          <a href="workbuddy://home" title={copy.stationPath} className="shrink-0 rounded-md px-1.5 py-1.5 hover:underline">
+            {copy.openWorkBuddy}
+          </a>
+        )}
+      </div>
+      {Boolean(rewards?.length) && <div className="mt-2 text-muted-foreground">{copy.growthRewards}</div>}
       {rewards?.map((reward) => (
         <div key={reward.id} className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
           <span className="min-w-0 break-words">{reward.title}</span>

@@ -62,25 +62,12 @@ _SAFE_AGENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
 def _require_safe_agent_id(agent_id: str) -> str:
-    value = str(agent_id or "").strip()
-    if not _SAFE_AGENT_ID_RE.fullmatch(value):
-        raise HTTPException(
-            400,
-            "invalid agent_id: only alphanumeric characters, hyphens, and underscores are allowed",
-        )
-    from runtime.execution.agents.aliases import canonical_agent_id
-    from runtime.execution.agents.loader import default_agents_root
+    from runtime.execution.agents.avatar_url import normalize_safe_agent_id
 
-    canonical = canonical_agent_id(value)
-    if canonical != value:
-        root = default_agents_root()
-        # Existing installations may still store their role under the old ID.
-        # Prefer the migrated role, but do not strand an unmigrated profile.
-        if (root / value / "profile.jsonc").is_file() and not (
-            root / canonical / "profile.jsonc"
-        ).is_file():
-            return value
-    return canonical
+    try:
+        return normalize_safe_agent_id(agent_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _agent_dir_for(root: Path, agent_id: str) -> Path:
@@ -142,41 +129,12 @@ def _soul_for_display(soul: str | None) -> str | None:
 def _avatar_url_for(agent_id: str) -> str | None:
     """Return a URL the UI can <img> load, or None if no avatar on disk.
 
-    Convention: ``agents/<id>/avatar.{png,webp,jpg,svg}`` · served by the
-    ``GET /api/agents/{id}/avatar`` route below. Keeping the check
-    cheap (Path.is_file, no read) so every list-agents response
-    doesn't hit the disk hard. If the file appears/disappears at
-    runtime the next list call reflects it · no caching.
+    Delegates to ``runtime.execution.agents.avatar_url`` after HTTP validation.
     """
-    from runtime.execution.agents.loader import default_agents_root
+    from runtime.execution.agents.avatar_url import avatar_url_for
 
-    agent_id = _require_safe_agent_id(agent_id)
-
-    try:
-        root = default_agents_root()
-    except (OSError, ImportError):
-        return None
-    agent_dir = root / agent_id
-    profile_path = agent_dir / "profile.jsonc"
-    profile_data: dict[str, Any] = {}
-    if profile_path.is_file():
-        try:
-            from runtime.platform.process.utils import parse_jsonc
-
-            parsed_profile = parse_jsonc(profile_path.read_text(encoding="utf-8"))
-            if isinstance(parsed_profile, dict):
-                profile_data = parsed_profile
-            if "avatar" in profile_data and (
-                profile_data.get("avatar") is None or profile_data.get("avatar") is False
-            ):
-                return None
-        except (OSError, ValueError, TypeError):  # noqa: BLE001 — best-effort profile parse; fall through to file-extension detection
-            pass
-    for ext in ("png", "webp", "jpg", "jpeg", "svg"):
-        path = agent_dir / f"avatar.{ext}"
-        if path.is_file():
-            return f"/api/agents/{agent_id}/avatar?v={int(path.stat().st_mtime)}"
-    return None
+    safe_id = _require_safe_agent_id(agent_id)
+    return avatar_url_for(safe_id)
 
 
 def _agent_visual_urls_for(agent_id: str) -> dict[str, str]:

@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from runtime.memory.cowork.session import link_room
 from runtime.projectos.group_execution import full_project_state
-from runtime.sensing.gateway.thread_workspace import ensure_managed_thread_workspace
+from runtime.workspace.thread_workspace import ensure_managed_thread_workspace
 
 _LOG = logging.getLogger(__name__)
 
