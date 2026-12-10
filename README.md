@@ -65,7 +65,7 @@ uv run python -m tools.lint.run_ci_gates    # 本地跑齐 CI 跑的全部 Pytho
 | 子域 | py 文件数 | 说明 |
 |---|---|---|
 | `sensing/` | 443 | 感知与网关；其中 `sensing/gateway/` 单目录 376 个文件 |
-| `execution/` | 414 | 执行引擎，7 个后端适配器（codex / codebuddy / acp / dsh / gemini / antigravity / opencode） |
+| `execution/` | 414 | 执行引擎，6 个外部后端适配器（codex / codebuddy / acp / dsh / antigravity / opencode；legacy gemini 已下线） |
 | `platform/` | 304 | FastAPI 组装根、进程路径、UI 挂载 |
 | `safety/` | 217 | 沙箱、权限、审计 |
 | `memory/` | 182 | 记忆与 cowork 协调 |
@@ -106,14 +106,14 @@ uv run python -m tools.lint.run_ci_gates    # 本地跑齐 CI 跑的全部 Pytho
 
 | 门禁 | 当前债务条目 | 拦什么 |
 |---|---|---|
-| `god_file_check` | 前端 24 / 后端 0 | 超 1000 行的大文件继续增长 |
-| `function_length_check` | 149 | 超长函数（**未进 CI**） |
-| `raw_fetch_check` | 13 | 绕过统一 HTTP 客户端的裸 fetch（**未进 CI**） |
-| `exception_audit` | 10 | 无理由的宽泛异常吞掉 |
-| `orphan_module_baseline` | 6 | 无人引用的死模块 |
-| `import_direction_check` | 1 | 跨包反向 import |
+| `god_file_check` | 前端 0 / 后端 0（仅禁 ≥1000 行新增） | 超 1000 行的大文件 |
+| `function_length_check` | 按重构清零收紧中 | 超长函数（≥200 行） |
+| `raw_fetch_check` | 前端 Monorepo 全扫描基线受控 | 绕过统一 HTTP 客户端的裸 fetch |
+| `exception_audit` | 0 | 无理由的宽泛异常吞掉 |
+| `orphan_module_baseline` | 6（含 3 运行时/子进程入口与 3 待定模块） | 无人引用的死模块 |
+| `import_direction_check` | 0（已覆盖 `protocol`/`workspace`/`projectos` 分层规则） | 跨包反向 import |
 | `async_lock_check` / `feature_flag_consumption_check` / `sqlite_schema_check` | 各 1 | 异步锁、特性开关、SQLite schema |
-| `async_blocking_check` / `inline_locale_check` / `mypy_baseline` | 0 | 异步阻塞调用、内联文案、类型错误 |
+| `async_blocking_check` / `inline_locale_check` / `mypy_ratchet` | 0 | 异步阻塞调用、内联文案、类型错误 |
 
 **其余门禁**：`untracked_source_check`、`root_hygiene`、`repo_url_check`、`invariant_check`、`fixture_visibility_check`、`skill_dedup_check`、`skill_cross_dir_check`、`protocol_method_drift`、`desktop_core_sync_check`、`count_tests`、`doc_claims_check`、`auth_actor_check`、`hardcoded_path_check`、`async_blocking_check`、`inline_locale_check`、`mypy_ratchet`。
 
@@ -168,16 +168,14 @@ bash tools/run_tests_isolated.sh /tmp/perfile.log /tmp/perfile_errors.log
 
 **债务**
 
-- `sensing/gateway/` 单目录 376 个 py 文件；全仓 595 个 `_` 前缀私有模块，多数是拆分残留而非设计。
-- `import_direction_check` 的 docstring 明确写着"八个 runtime 子包近乎全连通，'分层'只存在于目录名，解开需要多人日"——所以策略是只阻止增长，不是假装干净。
-- `except Exception` 全仓 2,021 处，bare `except` 6 处；`exception_audit` baseline 只 10 条，说明现有规则覆盖不到"宽泛捕获"这一类。
-- `docs/openapi-snapshot.json` 已落后于实现（实测漂移 32 个新增端点，均有实现）。`openapi-types.ts`（57,910 行）是生成物，由 `pnpm generate-types` 从 snapshot 生成。
+- `sensing/gateway/` 单目录仍承载 360+ 个 py 文件与大量路由实现（已清除跨子包反向 import 与 `exception_audit`/`mypy` 债务，结构收敛仍在持续推进）。
+- `import_direction_check` 已将基线清空至 **0 条**，并在 `core`/`safety`/`memory`/`execution`/`adapters`/`tentacle` 基础上补充了 `protocol`、`workspace` 与 `projectos` 的分层边界。
+- 全仓历史上留存较多宽泛捕获；`exception_audit` 核心路径静态基线已降至 **0 条**，新增沉默吞异常会被严格拦截。
+- `docs/openapi-snapshot.json` 已与当前 FastAPI 路由同步（`openapi-types.ts` 由 `pnpm --filter @echo/ai-web run generate-types` 从 snapshot 生成）。
 
-**文档死链（实测 MISS）**
+**子包文档**
 
-- `packages/echo-runtime/README.md` 引用的 9 个路径全部不存在：`frontend/`、`docs/`、`QUICKSTART.md`、`docs/GOLDEN_PATH.md`、`docs/CONCEPTS.md`、`docs/guide/architecture.md`、`docs/RELEASING.md`、`README.en.md`、`scripts/`。它描述的还是合并前的独立仓库结构。
-- `apps/echo-os-desktop/README.md` 引用的 `docs/ECHO_AGENT_INTEGRATION.md` 不存在，并要求"从 `frontend/` 执行"，实际目录是 `apps/echo-os-desktop/`。
-- `apps/echo-ai-web/README.md` 写着 `frontend/`、`make frontend-*`、端口 3000/8000，均已不适用。
+- 各子包 README（[`packages/echo-runtime/README.md`](packages/echo-runtime/README.md)、[`apps/echo-ai-web/README.md`](apps/echo-ai-web/README.md)、[`apps/echo-os-desktop/README.md`](apps/echo-os-desktop/README.md)）已按当前 Monorepo 实际目录、端口与启动命令同步。
 
 **仓库卫生**
 

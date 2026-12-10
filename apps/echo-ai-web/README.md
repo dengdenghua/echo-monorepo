@@ -1,81 +1,44 @@
-# echo-ai · Web UI
+# Echo AI · Web & Desktop UI (`apps/echo-ai-web`)
 
-Vite + React 19 + TypeScript + Tailwind。支持浏览器开发与 Electron 打包，生产产物由 FastAPI 挂载到 `/ui/`。
+Vite + React 19 + TypeScript + Tailwind 的 Echo AI 前端与 Electron 桌面应用，核心共享 UI 与客户端状态位于 `../../packages/web-shared/` 与 `../../packages/electron-shared/`，生产构建产物默认输出至 `apps/echo-ai-web/dist/` 并由 FastAPI 运行时挂载到 `/ui/`（或通过 `ECHO_WEBUI_DIST` 指定）。
 
-## 开发
+完整仓库说明见 [根目录 README](../../README.md) 与 [AGENTS.md](../../AGENTS.md)。
 
-```bash
-corepack enable
-make frontend-install   # 或 cd frontend && pnpm install --frozen-lockfile
-make frontend-dev       # vite dev server · localhost:3000
-# 另开终端起后端：
-#   echo-ai serve --port 8000
-# /api/* 和 /v1/* 自动代理到 8000
+## 开发（在仓库根目录执行）
+
+```powershell
+corepack pnpm install --frozen-lockfile
+
+# 全栈开发（E:\AGENT\ 路径下默认前端 http://127.0.0.1:13310，后端 18310；其余路径为 3310 / 8310）
+pnpm.cmd dev:ai:full
 ```
 
-## 生产 build
+仅运行前端开发 / Electron（确保后端已另行启动）：
 
-```bash
-make frontend-build
-# 产出 frontend/dist/
-# 后端 create_app 会自动探测并挂到 /ui/
-# 或设环境变量 ECHO_WEBUI_DIST 指定路径
+```powershell
+pnpm.cmd dev:ai
+pnpm.cmd --filter @echo/ai-web run electron:dev
 ```
 
-## Docker
+## 类型检查、测试与构建
 
-`Dockerfile` 是三阶段 · 自动：
-
-1. `node:20-alpine` build frontend → /webui/dist
-2. `python:3.12-slim` pip install
-3. runtime · COPY --from=webui-builder → /app/webui
-   · 设 `ECHO_WEBUI_DIST=/app/webui` · WebUI 自动挂载
+```powershell
+pnpm.cmd typecheck:ai
+pnpm.cmd test:ai:ci
+pnpm.cmd test:ai:electron
+pnpm.cmd build:ai          # 产出 apps/echo-ai-web/dist/
+```
 
 ## 路由
 
-所有业务页面在 `/workspace` layout 下，由 `src/router.tsx` 统一注册。
-当前产品入口已经收敛到 realtime-first workspace：
+主要业务页面在 `/workspace` layout 下，由 `apps/echo-ai-web/src/router.tsx` 与共享 `packages/web-shared/src/router.tsx` 共同注册：
 
-- `/workspace` 默认进入 `/workspace/realtime/new`。
-- `/workspace/realtime/:threadId` 是单人对话 / 任务执行主界面，使用 `/api/realtime` WebSocket JSON-RPC item protocol。
-- `/workspace/chats/:threadId` 保留为旧链接兼容入口，但渲染同一个 `ChatPage`，不再代表独立 SSE chat transport。
-- `/workspace/code*` 保留为旧链接兼容入口，并重定向到 realtime；coding 是 thread/runtime 内的工作模式，不是独立页面产品面。
-- `/workspace/team*` 是团队模式，独立于单人 realtime 对话。
+- `/workspace` 默认进入 `/workspace/realtime/new`（WebSocket `/api/realtime` JSON-RPC 协议）。
+- `/workspace/chats/:threadId`、`/workspace/code*` 保留为兼容入口并收敛至 realtime 主面板。
+- `/workspace/agents`、`/workspace/skills`、`/workspace/organizations`、`/workspace/assistant` 等分别挂载智能体、技能、组织与个人助理控制面。
 
-| 页面                  | 路径                            | 后端 API                                              |
-| --------------------- | ------------------------------- | ----------------------------------------------------- |
-| Landing               | `/`                             | —                                                     |
-| Login / Register      | `/login`, `/register`           | `/api/auth/*`                                         |
-| Realtime conversation | `/workspace/realtime/:threadId` | `/api/realtime` WebSocket                             |
-| Legacy chat link      | `/workspace/chats/:threadId`    | 同 `Realtime conversation`                            |
-| Legacy code link      | `/workspace/code*`              | 重定向到 `/workspace/realtime/*`                      |
-| Team                  | `/workspace/team*`              | `/api/teams/*`                                        |
-| Agents                | `/workspace/agents`             | `/api/agents`                                         |
-| Skills                | `/workspace/skills`             | `/api/skills`                                         |
-| Channels              | `/workspace/channels`           | `/api/channels`                                       |
-| MCP                   | `/workspace/mcp`                | `/api/mcp/*`                                          |
-| Browser               | `/workspace/browser`            | `/api/browser/*`                                      |
-| Computer              | `/workspace/computer`           | `/api/computer/*`                                     |
-| Observability         | `/workspace/observability`      | `/api/stream` `/api/journal` `/api/kg` `/api/reflect` |
-| Workflows             | `/workspace/workflows`          | `/api/workflows/*`                                    |
-| Intelligence          | `/workspace/intelligence`       | `/api/intel/*`                                        |
-| Swarm                 | `/workspace/swarm`              | `/api/swarm/*`                                        |
-| Knowledge             | `/workspace/knowledge`          | `/api/kg/*`                                           |
-| Evolution             | `/workspace/evolution`          | `/api/evolution/*`                                    |
-| Reflex                | `/workspace/reflex`             | `/api/reflex/*`                                       |
-| Architecture          | `/workspace/architecture`       | — (纯前端可视化)                                      |
-| Realtime dev index    | `/realtime`                     | `/api/realtime` WebSocket                             |
-| Desktop               | `/desktop`                      | — (Electron 专用)                                     |
+## 设计与契约
 
-## 设计
-
-- **Dark only**（短期）· 配色 ink（深蓝灰）+ cephalo（紫）+ sucker（cyan）
-- **Radix 原语 + Tailwind 组合**（无 MUI / antd）· 轻量 headless 基础 + 自定义样式
-- **TypeScript 严格**（`strict: true`）
-- **后端契约** → `src/core/api/openapi-types.ts`（openapi-typescript 自动生成）· 后端改请同步 `npm run generate-types`
-
-## Size 预算
-
-使用 `vite build --reportCompressedSize` 查看最新产物体积。
-构建配置中 `chunkSizeWarningLimit: 1400 KB`，超出会告警。
-主要 vendor chunk 按 react / radix / codemirror / tanstack-query 拆分。
+- **Tailwind + Radix 原语**：轻量无头组件 + 自定义深浅色主题样式。
+- **TypeScript 严格检查**：`tsc --noEmit`（`pnpm.cmd typecheck:ai`）。
+- **OpenAPI 类型**：[`packages/web-shared/src/core/api/openapi-types.ts`](../../packages/web-shared/src/core/api/openapi-types.ts) 由 [`docs/openapi-snapshot.json`](../../docs/openapi-snapshot.json) 自动生成；修改后端路由后请先同步 snapshot，再运行对应生成脚本。
