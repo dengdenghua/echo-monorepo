@@ -14,6 +14,8 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   RocketIcon,
+  Settings2Icon,
+  SparklesIcon,
 } from "lucide-react";
 
 import {
@@ -23,6 +25,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { emitOpenSettings } from "@/core/events/event-bus";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   actorScopedStorageKey,
@@ -63,6 +66,38 @@ export function OnboardingGuide() {
   const handlePrev = useCallback(() => {
     setStep((s) => Math.max(0, s - 1));
   }, []);
+
+  const handleOpenModelSettings = useCallback(() => {
+    handleDismiss();
+    emitOpenSettings("models");
+  }, [handleDismiss]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setStep((s) => Math.min(TOTAL_STEPS - 1, s + 1));
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setStep((s) => Math.max(0, s - 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && handleDismiss()}>
@@ -123,6 +158,17 @@ export function OnboardingGuide() {
                 {t.onboarding.previous}
               </Button>
             )}
+            {step === TOTAL_STEPS - 1 && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="onboarding-open-model-settings"
+                onClick={handleOpenModelSettings}
+              >
+                <Settings2Icon className="size-4" />
+                {t.streaming.openModelSettings}
+              </Button>
+            )}
             <Button size="sm" onClick={handleNext}>
               {step < TOTAL_STEPS - 1 ? (
                 <>
@@ -152,7 +198,12 @@ function WelcomeStep() {
       description={t.onboarding.yourAIPlatform}
     >
       <div className="flex flex-col items-center gap-4">
-        <div className="text-6xl">&#128025;</div>
+        <div
+          aria-hidden="true"
+          className="rounded-2xl border border-primary/20 bg-primary/10 p-4 text-primary"
+        >
+          <SparklesIcon className="size-10" />
+        </div>
         <p className="text-muted-foreground text-sm max-w-sm">
           {t.onboarding.welcomeDesc}
         </p>
@@ -267,18 +318,26 @@ function KeyFeaturesStep() {
   );
 }
 
+function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /mac|iphone|ipad|ipod/i.test(
+    navigator.platform || navigator.userAgent || "",
+  );
+}
+
 /* ---------- Step 4: Quick Tips ---------- */
 function QuickTipsStep() {
   const { t } = useI18n();
+  const modKey = isMacPlatform() ? "⌘" : "Ctrl";
   const shortcuts = [
     {
       icon: SearchIcon,
-      keys: "Ctrl + K",
+      keys: `${modKey} + K`,
       label: t.onboarding.tipSearch,
     },
     {
       icon: PanelLeftIcon,
-      keys: "Ctrl + B",
+      keys: `${modKey} + B`,
       label: t.onboarding.tipToggleSidebar,
     },
     {

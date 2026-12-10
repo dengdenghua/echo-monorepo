@@ -96,7 +96,7 @@ export function ModelSetupButtons({
   const { locale } = useI18n();
   const copy = turnFailureCopy(locale).setup;
   const ghost =
-    "border-transparent text-foreground/85 hover:bg-muted/60 hover:text-foreground";
+    "border-border-default/80 bg-background/85 text-foreground hover:border-border hover:bg-muted/70";
   return (
     <span className={cn("inline-flex flex-wrap items-center gap-1", className)}>
       <button

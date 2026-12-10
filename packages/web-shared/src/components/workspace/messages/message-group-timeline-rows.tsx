@@ -285,7 +285,7 @@ function renderCompactTimelineItems(
         <button
           key={`${keyPrefix}-phase-${collapsedPhaseId}`}
           type="button"
-          className="flex min-w-0 items-center gap-1.5 py-0.5 text-left text-xs leading-[18px] text-muted-foreground transition-colors hover:text-muted-foreground"
+          className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-xs leading-[18px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/50"
           onClick={() => {
             if (!collapsedPhaseId) return;
             if (isLiveTimeline) {
@@ -309,6 +309,12 @@ function renderCompactTimelineItems(
         >
           <span className="size-1 shrink-0 rounded-full bg-success/70" />
           <span className="truncate">{completedSummary}</span>
+          <span
+            data-testid="collapsed-history-phase-count"
+            className="shrink-0 rounded-full bg-muted/70 px-1.5 py-px text-[10px] font-medium tabular-nums text-muted-foreground"
+          >
+            {collapsiblePhaseItems.length}
+          </span>
           <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
         </button>
       );

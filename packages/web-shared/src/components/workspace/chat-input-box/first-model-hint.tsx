@@ -36,13 +36,13 @@ export function FirstModelHint({
       role="status"
       data-testid="first-model-hint"
       className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 pb-1.5 text-xs text-muted-foreground",
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-warning/25 bg-warning/[0.06] px-2.5 py-1.5 text-xs text-muted-foreground",
         className,
       )}
     >
       <span
         aria-hidden="true"
-        className="size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
+        className="size-1.5 shrink-0 rounded-full bg-warning"
       />
       <span className="min-w-0">
         <span className="font-medium text-foreground/85">

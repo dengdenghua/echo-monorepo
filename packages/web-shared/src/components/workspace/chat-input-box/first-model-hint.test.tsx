@@ -94,8 +94,14 @@ describe("FirstModelHint", () => {
     checking.unmount();
     renderWithProviders(
       <FirstModelHint executionEngine="opencode" engineReady={false} />,
+      { locale: "zh-CN" },
     );
-    expect(screen.getByTestId("first-model-hint")).toBeInTheDocument();
+    const hint = screen.getByTestId("first-model-hint");
+    expect(hint).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "连接 OpenCode" }));
+    expect(connectOpencode).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
+    expect(addModel).toHaveBeenCalledTimes(1);
   });
 
   it("knows which picks OpenCode can serve", () => {
