@@ -252,17 +252,45 @@ def _direct_llm_fallback_impl(
         return None, {}
 
 
-def _stream_direct_llm_fallback(
+def _normalize_stream_markdown(text: str) -> str:
+    import re as _re
+
+    out = text.strip()
+    out = _re.sub(r"(?<!^)(?<!\n)(#{1,4}\s+)", r"\n\n\1", out)
+    out = _re.sub(r"(?<!\n)(\n?---\n?)", "\n\n---\n\n", out)
+    out = _re.sub(r"(?<!\n)(\n?```)", r"\n\1", out)
+    out = _re.sub(r"([^\n])(\s+\|[^|\n]+\|)", r"\1\n\n\2", out)
+    out = _re.sub(r"([^\n])(\s+[-*]\s+)", r"\1\n\2", out)
+    out = _re.sub(r"([^\n])(\s+\d+\.\s+)", r"\1\n\2", out)
+    out = _re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+def _clean_stream_final_text(text: str, intent: ParsedIntent, agent: Any) -> str:
+    from runtime.platform.process.session import current_session
+    from runtime.platform.runtime_policy.identity_filter import filter_text
+
+    return (
+        filter_text(
+            _strip_inline_thinking_markup(text),
+            session=current_session(),
+            user_message=intent.normalized_goal,
+            agent=agent,
+        )
+        or ""
+    )
+
+
+def _prepare_direct_llm_stream_request(
     stack: Any,
     intent: ParsedIntent,
     agent: Any,
-    *,
-    model: str | None = None,
-    reasoning_effort: Any = None,
-):
+    model: str | None,
+    reasoning_effort: Any,
+) -> tuple[Any, Any, str, str] | None:
     router = getattr(stack.planner, "router", None)
     if router is None:
-        return
+        return None
     from runtime.sensing.model_router.models import (
         ModelRequest,
         normalize_reasoning_effort,
@@ -270,7 +298,6 @@ def _stream_direct_llm_fallback(
     )
 
     messages = _build_messages_for_llm(intent, agent)
-
     # "auto" / "echo-ai" / "" are non-pin sentinels — defer to
     # the planner default + smart routing. Anything else is a user
     # pick from model_picker and should pass through verbatim.
@@ -278,12 +305,6 @@ def _stream_direct_llm_fallback(
     effective_model = (
         getattr(stack.planner, "planner_model", None) or "echo-ai" if _is_auto_or_default else model
     )
-    # Smart routing: in the chat fast-path, classify the prompt and
-    # let select_model_for_complexity pick the configured tier
-    # model (ECHO_MODEL_LOCAL / smart_routing.local etc.) if
-    # one is set. Falls through unchanged when the user pinned a
-    # model, when smart_routing is disabled, or when no tier is
-    # configured.
     try:
         from runtime.core.cerebrum.turn_complexity import (
             estimate_turn_complexity,
@@ -294,32 +315,20 @@ def _stream_direct_llm_fallback(
             getattr(intent, "normalized_goal", "") or "",
             has_explicit_model=not _is_auto_or_default,
         )
-        # ``user_model`` is what select_model_for_complexity uses
-        # to detect a pin; pass the sentinel through so it sees
-        # "auto" / "echo-ai" as "no pin" via its existing
-        # check at turn_complexity.py:395.
-        _smart_model, _ = select_model_for_complexity(
-            _verdict,
-            user_model=model,
-        )
+        _smart_model, _ = select_model_for_complexity(_verdict, user_model=model)
         if _smart_model:
             effective_model = _smart_model
-    except (ImportError, AttributeError):  # noqa: BLE001 — EchoRouter/turn_complexity is optional; fall back to user-supplied model
+    except (ImportError, AttributeError):  # noqa: BLE001 — EchoRouter/turn_complexity is optional
         pass
-    # _resolve_custom_model_router needs a concrete name — never
-    # the "auto" sentinel (which has no custom_models.json entry).
     requested_model = cast(str, effective_model)
-    router, effective_model = _resolve_custom_model_router(
-        requested_model,
-        router,
-    )
+    router, effective_model = _resolve_custom_model_router(requested_model, router)
     resolved_model = effective_model
     if hasattr(router, "_resolve"):
         try:
             _sub = router._resolve(effective_model)
             if _sub is not router:
                 resolved_model = getattr(_sub, "default_model", None) or effective_model
-        except (AttributeError, TypeError):  # noqa: BLE001 — subrouter doesn't expose default_model; fall back to effective_model
+        except (AttributeError, TypeError):  # noqa: BLE001 — subrouter doesn't expose default_model
             pass
     wants_thinking, max_tokens = _model_runtime_options(requested_model, resolved_model)
     normalized_effort = normalize_reasoning_effort(
@@ -334,9 +343,60 @@ def _stream_direct_llm_fallback(
         reasoning_effort=normalized_effort,
         thinking_budget=thinking_budget_for_effort(normalized_effort, max_tokens),
     )
+    with contextlib.suppress(Exception):
+        from runtime.memory.journal.journal_context import current_conversation_id
+        from runtime.platform.models.context_snapshot import record_request_context
+
+        _conv_id = current_conversation_id()
+        if _conv_id:
+            record_request_context(_conv_id, req.messages, [], model=requested_model or req.model)
+    return router, req, effective_model, resolved_model
+
+
+def _sync_direct_llm_as_stream(
+    router: Any,
+    req: Any,
+    stack: Any,
+    agent: Any,
+    intent: ParsedIntent,
+    effective_model: str,
+    reason: str,
+):
+    resp = router.call(req)
+    raw_text = getattr(resp, "text", "") or ""
+    final_text = _normalize_stream_markdown(_clean_stream_final_text(raw_text, intent, agent))
+    if final_text:
+        yield ("text", final_text, None)
+    _usage_dict = {
+        "input_tokens": int(getattr(resp, "input_tokens", 0) or 0),
+        "output_tokens": int(getattr(resp, "output_tokens", 0) or 0),
+    }
+    _cost_usd = float(getattr(getattr(resp, "cost", None), "usd", 0.0) or 0.0)
+    _commit_direct_llm_cost(
+        stack,
+        _usage_dict,
+        agent,
+        reason=reason,
+        model=getattr(resp, "model", None) or effective_model,
+        cost_usd=_cost_usd,
+    )
+    yield ("done", json.dumps(_usage_dict), final_text)
+
+
+def _stream_direct_llm_fallback(
+    stack: Any,
+    intent: ParsedIntent,
+    agent: Any,
+    *,
+    model: str | None = None,
+    reasoning_effort: Any = None,
+):
+    prepared = _prepare_direct_llm_stream_request(stack, intent, agent, model, reasoning_effort)
+    if prepared is None:
+        return
+    router, req, effective_model, resolved_model = prepared
 
     from runtime.platform.process.session import current_session
-    from runtime.platform.runtime_policy.identity_filter import filter_text
 
     text_buf: list[str] = []
     thinking_buf: list[str] = []
@@ -347,63 +407,15 @@ def _stream_direct_llm_fallback(
     )
     emitted_text = False
 
-    def _clean_final_text(text: str) -> str:
-        return (
-            filter_text(
-                _strip_inline_thinking_markup(text),
-                session=current_session(),
-                user_message=intent.normalized_goal,
-                agent=agent,
-            )
-            or ""
+    def _sync(reason: str):
+        return _sync_direct_llm_as_stream(
+            router, req, stack, agent, intent, effective_model, reason
         )
-
-    def _normalize_markdown(text: str) -> str:
-        import re as _re
-
-        out = text.strip()
-        out = _re.sub(r"(?<!^)(?<!\n)(#{1,4}\s+)", r"\n\n\1", out)
-        out = _re.sub(r"(?<!\n)(\n?---\n?)", "\n\n---\n\n", out)
-        out = _re.sub(r"(?<!\n)(\n?```)", r"\n\1", out)
-        out = _re.sub(r"([^\n])(\s+\|[^|\n]+\|)", r"\1\n\n\2", out)
-        out = _re.sub(r"([^\n])(\s+[-*]\s+)", r"\1\n\2", out)
-        out = _re.sub(r"([^\n])(\s+\d+\.\s+)", r"\1\n\2", out)
-        out = _re.sub(r"\n{3,}", "\n\n", out)
-        return out.strip()
-
-    def _sync_call_as_stream(reason: str):
-        resp = router.call(req)
-        raw_text = getattr(resp, "text", "") or ""
-        final_text = _normalize_markdown(_clean_final_text(raw_text))
-        if final_text:
-            yield ("text", final_text, None)
-        _usage_dict = {
-            "input_tokens": int(getattr(resp, "input_tokens", 0) or 0),
-            "output_tokens": int(getattr(resp, "output_tokens", 0) or 0),
-        }
-        _cost_usd = float(getattr(getattr(resp, "cost", None), "usd", 0.0) or 0.0)
-        _commit_direct_llm_cost(
-            stack,
-            _usage_dict,
-            agent,
-            reason=reason,
-            model=getattr(resp, "model", None) or effective_model,
-            cost_usd=_cost_usd,
-        )
-        yield ("done", json.dumps(_usage_dict), final_text)
-
-    with contextlib.suppress(Exception):
-        from runtime.memory.journal.journal_context import current_conversation_id
-        from runtime.platform.models.context_snapshot import record_request_context
-
-        _conv_id = current_conversation_id()
-        if _conv_id:
-            record_request_context(_conv_id, req.messages, [], model=requested_model or req.model)
 
     try:
         _pseudo_stream_models: set[str] = set()
         if str(resolved_model or effective_model).lower() in _pseudo_stream_models:
-            yield from _sync_call_as_stream("pseudo_stream_direct_llm_fallback")
+            yield from _sync("pseudo_stream_direct_llm_fallback")
             return
 
         for event in router.call_stream(req):
@@ -424,19 +436,13 @@ def _stream_direct_llm_fallback(
                     yield ("text", tail_delta, None)
                 final = event.final
                 raw_text = (final.text if final else "".join(text_buf)) or ""
-                final_text = _clean_final_text(raw_text)
+                final_text = _clean_stream_final_text(raw_text, intent, agent)
                 if not final_text.strip() and not emitted_text:
-                    yield from _sync_call_as_stream(
-                        "empty_stream_direct_llm_fallback",
-                    )
+                    yield from _sync("empty_stream_direct_llm_fallback")
                     return
                 _usage_dict = {
-                    "input_tokens": int(
-                        getattr(final, "input_tokens", 0) or 0,
-                    ),
-                    "output_tokens": int(
-                        getattr(final, "output_tokens", 0) or 0,
-                    ),
+                    "input_tokens": int(getattr(final, "input_tokens", 0) or 0),
+                    "output_tokens": int(getattr(final, "output_tokens", 0) or 0),
                 }
                 _usage_json = json.dumps(_usage_dict)
                 _cost_usd = float(getattr(getattr(final, "cost", None), "usd", 0.0) or 0.0)
@@ -458,7 +464,7 @@ def _stream_direct_llm_fallback(
             _exc,
         )
         try:
-            yield from _sync_call_as_stream("stream_error_direct_llm_fallback")
+            yield from _sync("stream_error_direct_llm_fallback")
         except (ConnectionError, TimeoutError) as _fallback_exc:
             _lg.getLogger("echo.thinking").warning(
                 "stream_direct_llm_fallback sync fallback failed model=%s err=%s",
@@ -665,6 +671,98 @@ def _poll_stream_journal_events(
         enqueue_fn(event)
 
 
+def _plan_stream_chat_graph(
+    stack: Any,
+    intent: ParsedIntent,
+    agent: Any,
+    turn_session: Any,
+    model: str,
+    workbench_agent: bool,
+) -> Any:
+    from runtime.platform.process.session import session_scope
+
+    plan_kwargs: dict[str, Any] = {}
+    if agent is not None:
+        plan_kwargs["allowed_skills"] = agent.allowed_skill_union()
+        runtime_soul = _runtime_soul_for_agent(agent)
+        if runtime_soul:
+            plan_kwargs["soul"] = runtime_soul
+    if not workbench_agent and model and model not in ("echo-ai", "", None):
+        plan_kwargs["model"] = model
+    with session_scope(turn_session):
+        try:
+            return stack.planner.plan(intent, **plan_kwargs)
+        except TypeError:
+            if workbench_agent:
+                raise
+            return stack.planner.plan(intent)
+
+
+def _run_stream_chat_worker(
+    stack: Any,
+    graph: Any,
+    intent: ParsedIntent,
+    arm_id_str: str,
+    actor: str | None,
+    agent: Any,
+    workbench_agent: bool,
+    turn_session: Any,
+    stream_cancel: Any,
+    event_queue: queue.Queue[Any],
+    done: threading.Event,
+    result_holder: dict[str, Any],
+) -> None:
+    from runtime.platform.process.session import session_scope
+    from runtime.safety.approval.cancellation import scoped_cancellation
+
+    budget = Budget(task_id=graph.task_id, limits=BudgetLimits(tokens=50_000, usd=0.50))
+    try:
+        with (
+            scoped_cancellation(stream_cancel.token),
+            # ContextVars do not cross into this worker thread. Rebind the
+            # exact Session used by planning, including its managed
+            # workspace and authoritative owner scope.
+            session_scope(turn_session),
+        ):
+            traj = stack.runtime.run(
+                graph,
+                budget=budget,
+                caller=f"arms/{arm_id_str}",
+                arm_id=ArmId(arm_id_str),
+                actor=actor,
+            )
+            if workbench_agent:
+                from .._openai_gateway_router_synthesize import synthesize_reply
+                from .context_manager import _conversation_messages_payload
+
+                stream_cancel.token.throw_if_cancelled()
+                result_holder["answer"] = synthesize_reply(
+                    stack,
+                    goal=intent.normalized_goal,
+                    trajectory=traj,
+                    model="echo-ai",
+                    agent=agent,
+                    conversation_messages=_conversation_messages_payload(intent),
+                    user_context=intent.user_context,
+                    workbench_agent=True,
+                )
+                stream_cancel.token.throw_if_cancelled()
+        result_holder["trajectory"] = traj
+    except Exception as exc:  # noqa: BLE001
+        result_holder["error"] = exc
+    finally:
+        done.set()
+        while True:
+            try:
+                event_queue.put_nowait(None)
+                break
+            except queue.Full:
+                try:
+                    event_queue.get_nowait()
+                except queue.Empty:
+                    break
+
+
 def _stream_chat(
     stack: Any,
     intent: ParsedIntent,
@@ -680,12 +778,10 @@ def _stream_chat(
     owner_actor_id: str | None = None,
     response_id: str | None = None,
 ):
-    from runtime.platform.process.session import session_scope
     from runtime.safety.approval.cancellation import (
         CancellationSource,
         OperationCancelled,
         current_cancellation_token,
-        scoped_cancellation,
     )
 
     from .turn_context import (
@@ -724,23 +820,8 @@ def _stream_chat(
 
     yield _frame({"role": "assistant", "content": ""})
 
-    plan_kwargs: dict[str, Any] = {}
-    if agent is not None:
-        plan_kwargs["allowed_skills"] = agent.allowed_skill_union()
-        runtime_soul = _runtime_soul_for_agent(agent)
-        if runtime_soul:
-            plan_kwargs["soul"] = runtime_soul
-    if not workbench_agent and model and model not in ("echo-ai", "", None):
-        plan_kwargs["model"] = model
-
     try:
-        with session_scope(turn_session):
-            try:
-                graph = stack.planner.plan(intent, **plan_kwargs)
-            except TypeError:
-                if workbench_agent:
-                    raise
-                graph = stack.planner.plan(intent)
+        graph = _plan_stream_chat_graph(stack, intent, agent, turn_session, model, workbench_agent)
     except OperationCancelled as e:
         _settle_once(None)
         yield _frame({"content": _failure_content("planning", e)}, "failed")
@@ -757,10 +838,6 @@ def _stream_chat(
         first = next(iter(agent.arms))
         arm_id_str = str(first.arm_id)
 
-    budget = Budget(
-        task_id=graph.task_id,
-        limits=BudgetLimits(tokens=50_000, usd=0.50),
-    )
     event_queue: queue.Queue[Any] = queue.Queue(maxsize=1000)
     done = threading.Event()
     result_holder: dict[str, Any] = {}
@@ -772,80 +849,48 @@ def _stream_chat(
     stream_cancel = CancellationSource()
     parent_cancel = current_cancellation_token()
 
-    def _cancel_from_parent(reason: str) -> None:
+    def _on_parent_cancelled(reason: str) -> None:
         stream_cancel.cancel(reason=reason or "parent cancelled")
 
-    unlink_parent_cancel = parent_cancel.on_cancelled(_cancel_from_parent)
+    unlink_parent_cancel = parent_cancel.on_cancelled(_on_parent_cancelled)
 
     def _enqueue_event(event: Any) -> None:
         with contextlib.suppress(queue.Full):
             event_queue.put_nowait(event)
 
-    def _matches(event: Any) -> bool:
-        return getattr(event, "task_id", None) == graph.task_id
-
     unsubscribe = None
     if not workbench_agent and _has_live_subscribe(stack.journal):
         unsubscribe = stack.journal.subscribe(
-            lambda event: _enqueue_event(event) if _matches(event) else None,
+            lambda event: (
+                _enqueue_event(event) if getattr(event, "task_id", None) == graph.task_id else None
+            ),
         )
-
-    def _worker() -> None:
-        try:
-            with (
-                scoped_cancellation(stream_cancel.token),
-                # ContextVars do not cross into this worker thread. Rebind the
-                # exact Session used by planning, including its managed
-                # workspace and authoritative owner scope.
-                session_scope(turn_session),
-            ):
-                traj = stack.runtime.run(
-                    graph,
-                    budget=budget,
-                    caller=f"arms/{arm_id_str}",
-                    arm_id=ArmId(arm_id_str),
-                    actor=actor,
-                )
-                if workbench_agent:
-                    from .._openai_gateway_router_synthesize import synthesize_reply
-                    from .context_manager import _conversation_messages_payload
-
-                    stream_cancel.token.throw_if_cancelled()
-                    result_holder["answer"] = synthesize_reply(
-                        stack,
-                        goal=intent.normalized_goal,
-                        trajectory=traj,
-                        model="echo-ai",
-                        agent=agent,
-                        conversation_messages=_conversation_messages_payload(intent),
-                        user_context=intent.user_context,
-                        workbench_agent=True,
-                    )
-                    stream_cancel.token.throw_if_cancelled()
-            result_holder["trajectory"] = traj
-        except Exception as exc:  # noqa: BLE001
-            result_holder["error"] = exc
-        finally:
-            done.set()
-            while True:
-                try:
-                    event_queue.put_nowait(None)
-                    break
-                except queue.Full:
-                    try:
-                        event_queue.get_nowait()
-                    except queue.Empty:
-                        break
 
     def _poll_journal_events() -> None:
         if workbench_agent or unsubscribe is not None:
             return
         _poll_stream_journal_events(stack.journal, graph.task_id, seen_event_ids, _enqueue_event)
 
+    worker_args = (
+        stack,
+        graph,
+        intent,
+        arm_id_str,
+        actor,
+        agent,
+        workbench_agent,
+        turn_session,
+        stream_cancel,
+        event_queue,
+        done,
+        result_holder,
+    )
     if workbench_agent:
-        worker = threading.Thread(target=copy_context().run, args=(_worker,), daemon=True)
+        worker = threading.Thread(
+            target=copy_context().run, args=(_run_stream_chat_worker, *worker_args), daemon=True
+        )
     else:
-        worker = threading.Thread(target=_worker, daemon=True)
+        worker = threading.Thread(target=_run_stream_chat_worker, args=worker_args, daemon=True)
     worker.start()
 
     try:

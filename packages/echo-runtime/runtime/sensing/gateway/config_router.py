@@ -175,92 +175,16 @@ def _resolve_identity_from_request(
         return None
 
 
-def create_config_router(
+def _build_codex_services(
     *,
-    stack: Any = None,
-    custom_models_path: Path | str | None = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    codex_account_service: CodexAccountService | None = None,
-    codex_preference_store: CodexModelPreferenceStore | None = None,
-    codex_update_service: CodexUpstreamUpdateService | None = None,
-    codex_state_root: Path | str | None = None,
-    codex_preferences_path: Path | str | None = None,
-    codex_legacy_source_home: Path | str | None = None,
-    deployment_mode: str | None = None,
-    credential_store: Any = None,
-) -> ConfigRouter:
-    """Build the FastAPI router + state bundle.
-
-    Parameters
-    ----------
-    stack :
-        Execution stack exposing ``.planner.router`` (a
-        ``ModelDispatchRouter``). When absent, custom-model
-        register/unregister become no-ops (still persisted to disk
-        so a later start can register them once the stack is live).
-    custom_models_path :
-        Where to persist user-added models. Default preserves the
-        pre-split location. Tests override with a tmp_path.
-    """
-    require_fastapi(__name__)
-
-    def _auth_dep(request: Request) -> None:
-        # Router-level gate keeps the whole config surface aligned with
-        # the rest of the auth-aware control plane. require_auth=False
-        # stays a no-op for single-user dev; auth-on deployments get a
-        # consistent 401 before any config state is exposed or mutated.
-        from runtime.adapters.web_auth import _resolve_actor
-
-        _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )  # AUTH-OK: actor-agnostic; dependency authenticates; endpoint handlers enforce scope and roles
-
-    def _resolve_identity(request: Request) -> Any:
-        """Resolve the full Identity (with roles) for admin checks. ``None``
-        when auth is disabled or no valid bearer is present."""
-        return _resolve_identity_from_request(
-            request,
-            require_auth=require_auth,
-            identity_store=identity_store,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-
-    def _require_admin(request: Request) -> None:
-        """Mutating config endpoints that are themselves security controls (the
-        path-denylist is one) need the ``admin`` role when auth is on. The
-        router-level ``_auth_dep`` already enforced authentication; this adds
-        the role gate on top. Dev mode (require_auth=False) stays a no-op for
-        single-user local use."""
-        if not require_auth:
-            return
-        identity = _resolve_identity(request)
-        roles = getattr(identity, "roles", ()) or ()
-        if "admin" not in {str(r).lower() for r in roles}:
-            raise HTTPException(403, "admin role required")
-
-    path = (
-        Path(custom_models_path)
-        if custom_models_path is not None
-        else app_paths().custom_models_path
-    )
-    custom_models_state: dict[str, dict[str, Any]] = {}
-    # FastAPI executes these synchronous handlers in a shared thread pool.
-    # Serialize custom-model reads and mutations so concurrent PUT/DELETE/import
-    # requests cannot race the read-modify-write persistence cycle or expose a
-    # partially rebuilt dispatch table to listing endpoints.
-    custom_models_lock = threading.RLock()
-
+    codex_account_service: CodexAccountService | None,
+    codex_preference_store: CodexModelPreferenceStore | None,
+    codex_update_service: CodexUpstreamUpdateService | None,
+    codex_state_root: Path | str | None,
+    codex_preferences_path: Path | str | None,
+    codex_legacy_source_home: Path | str | None,
+    deployment_mode: str | None,
+) -> tuple[CodexAccountService, CodexModelPreferenceStore, CodexUpstreamUpdateService]:
     resolved_codex_root = resolve_codex_state_root(codex_state_root)
     resolved_deployment = (
         str(deployment_mode or os.environ.get("ECHO_DEPLOYMENT_MODE") or "local").strip().casefold()
@@ -275,9 +199,6 @@ def create_config_router(
     codex_accounts = codex_account_service or CodexAccountService(
         resolved_codex_root,
         legacy_source_home=legacy_codex_home,
-        # Local desktop is one OS-user trust boundary even when Echo login
-        # supplies a non-null principal. Shared/server modes keep strict
-        # principal-scoped ChatGPT credentials and never inherit host auth.
         allow_local_principal_inheritance=resolved_deployment == "local",
         cooperative_lease_timeout_s=(
             8.0 if resolved_deployment == "local" and os.environ.get("ECHO_DESKTOP") == "1" else 0
@@ -296,10 +217,403 @@ def create_config_router(
         initial_check_delay_seconds=float(
             os.environ.get("ECHO_CODEX_UPDATE_INITIAL_DELAY_SECONDS") or 15
         ),
-        # Backend-only distributions intentionally do not bundle the desktop
-        # Codex runtime.  The update radar is optional and must not prevent the
-        # control plane from starting in those images.
         allow_unavailable=True,
+    )
+    return codex_accounts, codex_preferences, codex_updates
+
+
+def _disk_custom_models(path: Path) -> dict[str, dict[str, Any]]:
+    """Entries currently on disk, or an empty mapping if unreadable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+def _save_custom_models(
+    path: Path,
+    lock: threading.RLock,
+    state: dict[str, dict[str, Any]],
+    *touched: str,
+) -> None:
+    """Persist, writing through only the ids this request changed."""
+    with lock:
+        merged = _disk_custom_models(path)
+        for model_id in touched:
+            entry = state.get(model_id)
+            if entry is None:
+                merged.pop(model_id, None)
+            else:
+                merged[model_id] = entry
+        temp_path: Path | None = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=path.parent,
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temp_path = Path(handle.name)
+                json.dump(merged, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, path)
+            temp_path = None
+        except OSError as exc:  # noqa: BLE001 — in-memory mutation already succeeded
+            logging.getLogger(__name__).error(
+                "failed to persist custom model config to %s: %s",
+                path,
+                exc,
+            )
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    logging.getLogger(__name__).debug(
+                        "failed to remove temporary custom model config %s",
+                        temp_path,
+                        exc_info=True,
+                    )
+
+
+def _load_custom_models(
+    path: Path,
+    lock: threading.RLock,
+    state: dict[str, dict[str, Any]],
+) -> None:
+    with lock:
+        try:
+            raw = path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                for entry in data.values():
+                    if isinstance(entry, dict):
+                        entry.pop("max_tokens", None)
+                state.update({k: v for k, v in data.items() if isinstance(v, dict)})
+                _save_custom_models(path, lock, state, *state)
+        except (OSError, json.JSONDecodeError):  # noqa: BLE001
+            pass
+
+
+def _build_provider_routers(
+    *,
+    provider: str,
+    model_id: str,
+    entry: dict[str, Any],
+    primary_model: str,
+    api_key: str,
+    base_url: str,
+    default_headers: dict[str, Any],
+    responses_models: set[str],
+) -> tuple[Any, Any | None]:
+    responses_router: Any | None = None
+    if provider in ("anthropic", "claude"):
+        from runtime.sensing.model_router.anthropic_router import AnthropicModelRouter
+
+        sub_router: Any = AnthropicModelRouter(
+            api_key=api_key,
+            default_model=primary_model,
+            base_url=(base_url or None),
+        )
+    elif provider in ("gemini", "google"):
+        from runtime.sensing.model_router.gemini_router import GeminiModelRouter
+
+        sub_router = GeminiModelRouter(
+            api_key=api_key,
+            default_model=primary_model,
+            base_url=(base_url or "https://generativelanguage.googleapis.com/v1beta"),
+            extra_headers=default_headers,
+        )
+    else:
+        from runtime.sensing.model_router.openai_router import OpenAIModelRouter
+
+        if not base_url:
+            raise ValueError("base_url required for openai-compat")
+        sub_router = OpenAIModelRouter(
+            base_url=base_url,
+            api_key=api_key or "dummy",
+            default_model=primary_model,
+            extra_headers=default_headers,
+            custom_model_entry=entry,
+        )
+        if responses_models:
+            from runtime.sensing.model_router.openai_responses_router import (
+                OpenAIResponsesModelRouter,
+            )
+
+            responses_router = OpenAIResponsesModelRouter(
+                base_url=base_url,
+                api_key=api_key or "dummy",
+                default_model=next(iter(responses_models)),
+                extra_headers=default_headers,
+                provider_name=str(entry.get("compat_profile") or model_id),
+            )
+    return sub_router, responses_router
+
+
+def _build_upstream_rewrite_wrapper(
+    *,
+    sub_router: Any,
+    upstreams: list[str],
+    selection_models: dict[str, str],
+    responses_router: Any | None,
+    responses_models: set[str],
+    entry: dict[str, Any],
+    deferred_credentials: bool,
+    credential_store: Any,
+    build_routers_fn: Any,
+) -> Any:
+    from runtime.sensing.model_router.models import (
+        ModelRequest as _MR,  # noqa: N814
+    )
+    from runtime.sensing.model_router.models import (
+        ModelRouter as _MRR,  # noqa: N814
+    )
+
+    class _UpstreamModelRewrite(_MRR):
+        """Dispatch wrapper mapping request models to upstream slots."""
+
+        def __init__(self) -> None:
+            self._inner = sub_router
+            self._responses_inner = responses_router
+            self._responses_models = set(responses_models)
+            self._upstreams = list(upstreams)
+            self._selection_models = dict(selection_models)
+            self._default = self._upstreams[0] if self._upstreams else ""
+
+        def _resolve(self, request: _MR) -> str:
+            selected = self._selection_models.get(request.model)
+            if selected is not None:
+                return selected
+            requested = request.model.removesuffix("::1m")
+            if requested in self._upstreams:
+                return requested
+            return self._default
+
+        def call(self, request: _MR):
+            resolved = self._resolve(request)
+            rewritten = request.model_copy(update={"model": resolved})
+            inner = self._request_router(resolved)
+            return inner.call(rewritten)
+
+        def _request_router(self, resolved: str) -> _MRR:
+            inner, responses = self._inner, self._responses_inner
+            if deferred_credentials:
+                from runtime.platform.models.model_provider_plugin import (
+                    resolve_model_provider_api_key,
+                )
+                from runtime.sensing.model_router.models import LLMResponseFormatError
+
+                key = resolve_model_provider_api_key(entry, credential_store=credential_store)
+                if not key:
+                    raise LLMResponseFormatError("当前用户尚未连接模型插件，请在插件设置中连接。")
+                inner, responses = build_routers_fn(key)
+            return (
+                responses if responses is not None and resolved in self._responses_models else inner
+            )
+
+        def call_stream(self, request: _MR):
+            resolved = self._resolve(request)
+            rewritten = request.model_copy(update={"model": resolved})
+            inner = self._request_router(resolved)
+            yield from inner.call_stream(rewritten)
+
+        @property
+        def default_model(self) -> str:
+            return self._default
+
+        @property
+        def capabilities(self):
+            from dataclasses import replace
+
+            caps = getattr(self._inner, "capabilities", None) or getattr(
+                self._responses_inner, "capabilities", None
+            )
+            if caps is None:
+                return None
+            if entry.get("supports_tool_use") is False:
+                return replace(caps, supports_tool_use=False)
+            return caps
+
+    return _UpstreamModelRewrite()
+
+
+def _register_custom_model_entry(
+    dispatcher: Any,
+    entry: dict[str, Any],
+    *,
+    credential_store: Any,
+) -> dict[str, Any]:
+    if dispatcher is None or not hasattr(dispatcher, "register"):
+        return {"ok": False, "error": "planner has no ModelDispatchRouter"}
+    model_id = _entry_model_id(entry)
+    if not model_id:
+        return {"ok": False, "error": "id required"}
+    provider = (entry.get("provider") or "openai").lower()
+    base_url = entry.get("base_url") or ""
+    api_key = entry.get("api_key") or ""
+    deferred_credentials = not api_key and bool(entry.get("credential_ref"))
+    upstreams = _entry_upstreams(entry, model_id)
+    if not upstreams:
+        return {"ok": False, "error": "models list is empty"}
+    primary_model = upstreams[0]
+    from runtime.platform.models.model_provider_plugin import model_provider_responses_models
+
+    responses_models = set(model_provider_responses_models(entry, upstreams))
+    default_headers = entry.get("default_headers") or {}
+    if not isinstance(default_headers, dict):
+        default_headers = {}
+
+    def _build(key: str) -> tuple[Any, Any | None]:
+        return _build_provider_routers(
+            provider=provider,
+            model_id=model_id,
+            entry=entry,
+            primary_model=primary_model,
+            api_key=key,
+            base_url=base_url,
+            default_headers=default_headers,
+            responses_models=responses_models,
+        )
+
+    try:
+        sub_router, responses_router = _build(api_key)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"router init failed: {e}"}
+
+    selection_models = {
+        selection.selection_id: selection.model
+        for selection in selections_for_entry(model_id, entry)
+    }
+    wrapper = _build_upstream_rewrite_wrapper(
+        sub_router=sub_router,
+        upstreams=upstreams,
+        selection_models=selection_models,
+        responses_router=responses_router,
+        responses_models=responses_models,
+        entry=entry,
+        deferred_credentials=deferred_credentials,
+        credential_store=credential_store,
+        build_routers_fn=_build,
+    )
+    for route_id in _entry_route_ids(entry, model_id):
+        dispatcher.register(route_id, wrapper)
+    return {"ok": True, "model_id": model_id}
+
+
+def _apply_team_catalog_entries(
+    connection: dict[str, Any],
+    models: list[dict[str, Any]],
+    *,
+    lock: threading.RLock,
+    state: dict[str, dict[str, Any]],
+    load_fn: Any,
+    save_fn: Any,
+    unregister_fn: Any,
+    rebuild_routes_fn: Any,
+) -> None:
+    prefix = "echo_team_" + connection["id"] + "_"
+    entries = {}
+    for model in models:
+        entry_id = prefix + model["id"]
+        entries[entry_id] = {
+            "id": entry_id,
+            "name": "团队 · " + model["display_name"],
+            "display_name": "团队 · " + model["display_name"],
+            "provider": "openai",
+            "base_url": connection["base_url"],
+            "api_key": connection["token"],
+            "models": [model["id"]],
+            "wire_api": "responses" if model["wire_api"] == "responses" else None,
+            "codex_wire_api": "responses" if model["wire_api"] == "responses" else None,
+            "compat_profile": "echo_team",
+            "supports_tool_use": True,
+        }
+    with lock:
+        load_fn()
+        existing = {key: value for key, value in state.items() if key.startswith(prefix)}
+        if existing == entries:
+            return
+        for key, value in existing.items():
+            unregister_fn(value, fallback_id=key)
+            state.pop(key, None)
+        state.update(entries)
+        save_fn(*set(existing).union(entries))
+        statuses = rebuild_routes_fn()
+        if any(not statuses[key].get("ok") for key in entries):
+            raise ValueError("团队模型路由未生效")
+
+
+def create_config_router(
+    *,
+    stack: Any = None,
+    custom_models_path: Path | str | None = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    codex_account_service: CodexAccountService | None = None,
+    codex_preference_store: CodexModelPreferenceStore | None = None,
+    codex_update_service: CodexUpstreamUpdateService | None = None,
+    codex_state_root: Path | str | None = None,
+    codex_preferences_path: Path | str | None = None,
+    codex_legacy_source_home: Path | str | None = None,
+    deployment_mode: str | None = None,
+    credential_store: Any = None,
+) -> ConfigRouter:
+    """Build the FastAPI router + state bundle."""
+    require_fastapi(__name__)
+
+    def _auth_dep(request: Request) -> None:
+        from runtime.adapters.web_auth import _resolve_actor
+
+        _resolve_actor(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )  # AUTH-OK: actor-agnostic; dependency authenticates; endpoint handlers enforce scope and roles
+
+    def _require_admin(request: Request) -> None:
+        if not require_auth:
+            return
+        identity = _resolve_identity_from_request(
+            request,
+            require_auth=require_auth,
+            identity_store=identity_store,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+        roles = getattr(identity, "roles", ()) or ()
+        if "admin" not in {str(r).lower() for r in roles}:
+            raise HTTPException(403, "admin role required")
+
+    path = (
+        Path(custom_models_path)
+        if custom_models_path is not None
+        else app_paths().custom_models_path
+    )
+    custom_models_state: dict[str, dict[str, Any]] = {}
+    custom_models_lock = threading.RLock()
+    codex_accounts, codex_preferences, codex_updates = _build_codex_services(
+        codex_account_service=codex_account_service,
+        codex_preference_store=codex_preference_store,
+        codex_update_service=codex_update_service,
+        codex_state_root=codex_state_root,
+        codex_preferences_path=codex_preferences_path,
+        codex_legacy_source_home=codex_legacy_source_home,
+        deployment_mode=deployment_mode,
     )
     codebuddy_accounts = CodeBuddyAccountService()
     codebuddy_credits = CodeBuddyCredits()
@@ -334,127 +648,16 @@ def create_config_router(
         with custom_models_lock:
             return {model_id: dict(entry) for model_id, entry in custom_models_state.items()}
 
-    # ─── Persistence helpers ────────────────────────────────
-    # These used to be nested inside create_app; moving them here
-    # keeps the "own your state" principle — same file, one level of
-    # scoping instead of two.
-
-    def _disk_state() -> dict[str, dict[str, Any]]:
-        """Entries currently on disk, or an empty mapping if unreadable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        return {k: v for k, v in data.items() if isinstance(v, dict)}
-
     def _save(*touched: str) -> None:
-        """Persist, writing through only the ids this request changed.
-
-        This file is routinely hand-edited — it is where an operator sets
-        base urls and api keys — while our in-memory copy is refreshed
-        only at startup. Writing that snapshot wholesale therefore
-        silently reverted every edit made since boot, and could bring
-        back an entry the operator had removed.
-
-        So disk is the source of truth and each caller names the ids it
-        actually mutated: those are applied (or removed, when the caller
-        dropped them from memory) and nothing else is touched. Passing no
-        ids makes this a no-op write, which keeps a bare ``save()`` from
-        clobbering anything.
-        """
-        with custom_models_lock:
-            merged = _disk_state()
-            for model_id in touched:
-                entry = custom_models_state.get(model_id)
-                if entry is None:
-                    merged.pop(model_id, None)
-                else:
-                    merged[model_id] = entry
-            temp_path: Path | None = None
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                # Same-directory replace keeps readers from observing a
-                # partially-written JSON document after a crash or concurrent
-                # request. NamedTemporaryFile is closed before os.replace for
-                # Windows compatibility.
-                with tempfile.NamedTemporaryFile(
-                    mode="w",
-                    encoding="utf-8",
-                    dir=path.parent,
-                    prefix=f".{path.name}.",
-                    suffix=".tmp",
-                    delete=False,
-                ) as handle:
-                    temp_path = Path(handle.name)
-                    json.dump(merged, handle, ensure_ascii=False, indent=2)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(temp_path, path)
-                temp_path = None
-            except OSError as exc:  # noqa: BLE001 — in-memory mutation already succeeded
-                # Preserve the historical best-effort API contract, but make
-                # restart data-loss risk visible to operators.
-                logging.getLogger(__name__).error(
-                    "failed to persist custom model config to %s: %s",
-                    path,
-                    exc,
-                )
-            finally:
-                if temp_path is not None:
-                    try:
-                        temp_path.unlink(missing_ok=True)
-                    except OSError:
-                        logging.getLogger(__name__).debug(
-                            "failed to remove temporary custom model config %s",
-                            temp_path,
-                            exc_info=True,
-                        )
+        _save_custom_models(path, custom_models_lock, custom_models_state, *touched)
 
     def _load() -> None:
-        with custom_models_lock:
-            try:
-                raw = path.read_text(encoding="utf-8")
-                data = json.loads(raw)
-                if isinstance(data, dict):
-                    for entry in data.values():
-                        if isinstance(entry, dict):
-                            entry.pop("max_tokens", None)
-                    custom_models_state.update(
-                        {k: v for k, v in data.items() if isinstance(v, dict)}
-                    )
-                    # Boot-time rewrite: the loop above stripped the retired
-                    # ``max_tokens`` field, so every id we just read is one
-                    # we changed and has to be written back.
-                    _save(*custom_models_state)
-            except (OSError, json.JSONDecodeError):  # noqa: BLE001 — fresh install or corrupt file; start empty rather than crash boot
-                # Fresh install (no file) or corrupted file — start empty
-                # rather than crashing app boot. Corrupt files should be
-                # inspected by ops, not auto-wiped.
-                pass
-
-    # ─── Dispatcher registration · sub-router builder ─────────
-    # Given a user-supplied provider config, construct the right
-    # ``ModelRouter`` subclass and register it under the user's
-    # chosen model_id on the live dispatcher. Wrapped so the request
-    # carrying our dispatch alias ("claude-mirror") gets the
-    # upstream real model name ("claude-sonnet-4-6") substituted
-    # before the sub-router sees it — without that wrap mirrors
-    # reject the alias as an unknown model.
+        _load_custom_models(path, custom_models_lock, custom_models_state)
 
     def _dispatcher() -> Any:
-        return getattr(
-            getattr(stack, "planner", None) if stack else None,
-            "router",
-            None,
-        )
+        return getattr(getattr(stack, "planner", None) if stack else None, "router", None)
 
-    def _unregister_entry(
-        entry: dict[str, Any] | None,
-        *,
-        fallback_id: str = "",
-    ) -> bool:
+    def _unregister_entry(entry: dict[str, Any] | None, *, fallback_id: str = "") -> bool:
         dispatcher = _dispatcher()
         if dispatcher is None or not hasattr(dispatcher, "unregister"):
             return False
@@ -469,227 +672,12 @@ def create_config_router(
         return removed
 
     def _register(entry: dict[str, Any]) -> dict[str, Any]:
-        dispatcher = _dispatcher()
-        if dispatcher is None or not hasattr(dispatcher, "register"):
-            return {"ok": False, "error": "planner has no ModelDispatchRouter"}
-        model_id = _entry_model_id(entry)
-        if not model_id:
-            return {"ok": False, "error": "id required"}
-        provider = (entry.get("provider") or "openai").lower()
-        base_url = entry.get("base_url") or ""
-        api_key = entry.get("api_key") or ""
-        deferred_credentials = not api_key and bool(entry.get("credential_ref"))
-        upstreams = _entry_upstreams(entry, model_id)
-        if not upstreams:
-            return {"ok": False, "error": "models list is empty"}
-        primary_model = upstreams[0]
-        from runtime.platform.models.model_provider_plugin import model_provider_responses_models
-
-        responses_models = set(model_provider_responses_models(entry, upstreams))
-        default_headers = entry.get("default_headers") or {}
-        if not isinstance(default_headers, dict):
-            default_headers = {}
-
-        def _build_provider_routers(api_key: str) -> tuple[Any, Any | None]:
-            responses_router: Any | None = None
-            if provider in ("anthropic", "claude"):
-                from runtime.sensing.model_router.anthropic_router import (
-                    AnthropicModelRouter,
-                )
-
-                sub_router: Any = AnthropicModelRouter(
-                    api_key=api_key,
-                    default_model=primary_model,
-                    base_url=(base_url or None),
-                )
-            elif provider in ("gemini", "google"):
-                from runtime.sensing.model_router.gemini_router import (
-                    GeminiModelRouter,
-                )
-
-                sub_router = GeminiModelRouter(
-                    api_key=api_key,
-                    default_model=primary_model,
-                    base_url=(base_url or "https://generativelanguage.googleapis.com/v1beta"),
-                    extra_headers=default_headers,
-                )
-            else:
-                from runtime.sensing.model_router.openai_router import (
-                    OpenAIModelRouter,
-                )
-
-                if not base_url:
-                    raise ValueError("base_url required for openai-compat")
-                sub_router = OpenAIModelRouter(
-                    base_url=base_url,
-                    api_key=api_key or "dummy",
-                    default_model=primary_model,
-                    extra_headers=default_headers,
-                    custom_model_entry=entry,
-                )
-                if responses_models:
-                    from runtime.sensing.model_router.openai_responses_router import (
-                        OpenAIResponsesModelRouter,
-                    )
-
-                    responses_router = OpenAIResponsesModelRouter(
-                        base_url=base_url,
-                        api_key=api_key or "dummy",
-                        default_model=next(iter(responses_models)),
-                        extra_headers=default_headers,
-                        provider_name=str(entry.get("compat_profile") or model_id),
-                    )
-            return sub_router, responses_router
-
-        try:
-            sub_router, responses_router = _build_provider_routers(api_key)
-        except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": f"router init failed: {e}"}
-
-        from runtime.sensing.model_router.models import (
-            ModelRequest as _MR,  # noqa: N814
-        )
-        from runtime.sensing.model_router.models import (
-            ModelRouter as _MRR,  # noqa: N814
-        )
-
-        class _UpstreamModelRewrite(_MRR):
-            """Dispatch wrapper that maps a request to one of the
-            entry's ``upstreams`` slots, then delegates to the inner
-            provider-specific router.
-
-            Behavior:
-              * If ``request.model`` is one of the entry's
-                ``upstreams``, use it as the real upstream id. This
-                is the path Auto mode takes after
-                ``turn_complexity`` picks ``entry.models[0]`` (cheap
-                tier) or ``entry.models[-1]`` (performance tier) and
-                rewrites ``request.model`` to that concrete value.
-              * Otherwise fall back to ``upstreams[0]``. This covers
-                the user-pinned path in ModelPicker — when the user
-                picks the entry id (e.g. ``openai-prod``) rather than
-                a specific model name, we still want the cheap slot
-                by default and let the user re-pick via Auto mode for
-                a stronger tier.
-            """
-
-            def __init__(
-                self,
-                inner: _MRR,
-                upstreams: list[str],
-                selection_models: dict[str, str],
-                responses_inner: _MRR | None = None,
-                responses_models: set[str] | None = None,
-            ) -> None:
-                self._inner = inner
-                self._responses_inner = responses_inner
-                self._responses_models = set(responses_models or ())
-                self._upstreams = list(upstreams)
-                self._selection_models = dict(selection_models)
-                self._default = self._upstreams[0] if self._upstreams else ""
-
-            def _resolve(self, request: _MR) -> str:
-                selected = self._selection_models.get(request.model)
-                if selected is not None:
-                    return selected
-                requested = request.model.removesuffix("::1m")
-                if requested in self._upstreams:
-                    return requested
-                return self._default
-
-            def call(self, request: _MR):
-                resolved = self._resolve(request)
-                rewritten = request.model_copy(update={"model": resolved})
-                inner = self._request_router(resolved)
-                return inner.call(rewritten)
-
-            def _request_router(self, resolved: str) -> _MRR:
-                inner, responses = self._inner, self._responses_inner
-                if deferred_credentials:
-                    from runtime.platform.models.model_provider_plugin import (
-                        resolve_model_provider_api_key,
-                    )
-                    from runtime.sensing.model_router.models import LLMResponseFormatError
-
-                    # Resolve within the active HTTP/turn tenant context. Never
-                    # capture one user's secret in the shared dispatcher at
-                    # startup/connect time or mutate its shared router instance.
-                    key = resolve_model_provider_api_key(entry, credential_store=credential_store)
-                    if not key:
-                        raise LLMResponseFormatError(
-                            "当前用户尚未连接模型插件，请在插件设置中连接。"
-                        )
-                    inner, responses = _build_provider_routers(key)
-                return (
-                    responses
-                    if responses is not None and resolved in self._responses_models
-                    else inner
-                )
-
-            def call_stream(self, request: _MR):
-                # Mirror ``call`` · route to the right upstream slot,
-                # then delegate to the inner router's streaming path.
-                # Required for multi-model entries (e.g. ``openai-prod``
-                # with ``[gpt-4o-mini, gpt-4o]``) to emit real deltas
-                # from the chosen slot instead of always-defaulting
-                # to the cheap one.
-                resolved = self._resolve(request)
-                rewritten = request.model_copy(update={"model": resolved})
-                inner = self._request_router(resolved)
-                yield from inner.call_stream(rewritten)
-
-            @property
-            def default_model(self) -> str:
-                return self._default
-
-            @property
-            def capabilities(self):
-                from dataclasses import replace
-
-                caps = getattr(self._inner, "capabilities", None) or getattr(
-                    self._responses_inner, "capabilities", None
-                )
-                if caps is None:
-                    return None
-                if entry.get("supports_tool_use") is False:
-                    return replace(caps, supports_tool_use=False)
-                return caps
-
-        selection_models = {
-            selection.selection_id: selection.model
-            for selection in selections_for_entry(model_id, entry)
-        }
-        wrapper = _UpstreamModelRewrite(
-            sub_router,
-            upstreams,
-            selection_models,
-            responses_inner=responses_router,
-            responses_models=responses_models,
-        )
-        for route_id in _entry_route_ids(entry, model_id):
-            dispatcher.register(route_id, wrapper)
-        return {"ok": True, "model_id": model_id}
-
-    def _unregister(model_id: str) -> bool:
-        return _unregister_entry(
-            custom_models_state.get(model_id),
-            fallback_id=model_id,
-        )
+        return _register_custom_model_entry(_dispatcher(), entry, credential_store=credential_store)
 
     def _rebuild_routes() -> dict[str, dict[str, Any]]:
-        """Re-register all live entries in stable insertion order.
-
-        Legacy model aliases can intentionally overlap across entries. Removing
-        or updating the entry that currently owns such an alias first removes
-        its old routes; replaying the remaining entries restores the alias to
-        the last still-configured owner while row-level selection ids stay
-        unambiguous.
-        """
         return {model_id: _register(entry) for model_id, entry in custom_models_state.items()}
 
-    from runtime.platform.models.model_provider_plugin import (
-        ModelProviderPluginManager,
-    )
+    from runtime.platform.models.model_provider_plugin import ModelProviderPluginManager
 
     model_provider_plugins = ModelProviderPluginManager(
         custom_models=custom_models_state,
@@ -700,8 +688,6 @@ def create_config_router(
         credential_store=credential_store,
     )
 
-    # Hydrate from disk + re-register each entry so the dispatcher
-    # sees them on the first request.
     _load()
     for _entry in custom_models_state.values():
         _register(_entry)
@@ -731,38 +717,16 @@ def create_config_router(
     from runtime.sensing.gateway.team_control import mount_team_control
 
     def apply_team_catalog(connection, models):
-        prefix = "echo_team_" + connection["id"] + "_"
-        entries = {}
-        for model in models:
-            entry_id = prefix + model["id"]
-            entries[entry_id] = {
-                "id": entry_id,
-                "name": "团队 · " + model["display_name"],
-                "display_name": "团队 · " + model["display_name"],
-                "provider": "openai",
-                "base_url": connection["base_url"],
-                "api_key": connection["token"],
-                "models": [model["id"]],
-                "wire_api": "responses" if model["wire_api"] == "responses" else None,
-                "codex_wire_api": "responses" if model["wire_api"] == "responses" else None,
-                "compat_profile": "echo_team",
-                "supports_tool_use": True,
-            }
-        with custom_models_lock:
-            _load()
-            existing = {
-                key: value for key, value in custom_models_state.items() if key.startswith(prefix)
-            }
-            if existing == entries:
-                return
-            for key, value in existing.items():
-                _unregister_entry(value, fallback_id=key)
-                custom_models_state.pop(key, None)
-            custom_models_state.update(entries)
-            _save(*set(existing).union(entries))
-            statuses = _rebuild_routes()
-            if any(not statuses[key].get("ok") for key in entries):
-                raise ValueError("团队模型路由未生效")
+        _apply_team_catalog_entries(
+            connection,
+            models,
+            lock=custom_models_lock,
+            state=custom_models_state,
+            load_fn=_load,
+            save_fn=_save,
+            unregister_fn=_unregister_entry,
+            rebuild_routes_fn=_rebuild_routes,
+        )
 
     team_connections = TeamConnections(
         path.with_name(path.stem + ".team-connections.db"), apply_team_catalog

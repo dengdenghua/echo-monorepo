@@ -336,6 +336,91 @@ def _require_trusted_production_session(parent: Session | None, parent_meta: dic
     return mode
 
 
+def _resolve_role_approval(
+    stack: Any,
+    goal: str,
+    ctx: Mapping[str, Any],
+    parent: Session | None,
+    *,
+    tool_free: bool,
+    approval_provider: ApprovalProvider | None,
+    server_auto_approve: bool,
+) -> tuple[ApprovalProvider, str, ApprovalProvider]:
+    provider = (
+        AutoDenyProvider() if tool_free else (approval_provider or _approval_provider(ctx, parent))
+    )
+    from runtime.safety.approval.permission_modes import approval_reviewer_for_mode
+
+    approval_reviewer = (
+        "user"
+        if server_auto_approve is True or tool_free
+        else approval_reviewer_for_mode(ctx.get("permission_mode"))
+    )
+    dynamic_approval_provider = provider
+    if approval_reviewer == "auto_review":
+        from runtime.safety.approval.guardian_review import (
+            AutoReviewApprovalProvider,
+            approval_router_for_stack,
+        )
+
+        reviewer_router = approval_router_for_stack(stack)
+        if reviewer_router is None:
+            raise CodexSecurityError("automatic approval review requires a model router")
+        dynamic_approval_provider = AutoReviewApprovalProvider(
+            reviewer_router,
+            user_intent=goal,
+            default_model=str(ctx.get("model_name") or "").strip() or None,
+        )
+    return provider, approval_reviewer, dynamic_approval_provider
+
+
+def _append_broker_instruction_hints(
+    instructions: str,
+    broker: CodexDynamicToolBroker | None,
+    *,
+    requested_app_id: str,
+) -> tuple[str, bool]:
+    # Windows cannot reliably run native Codex shell tools with our named
+    # profile's non-escalatable state-directory deny. Keep execution inside
+    # the Echo broker, which owns the same grants as the OpenCode integration.
+    # Do not expose native tools as an alternative when the host catalog is empty.
+    host_tools_only = os.name == "nt" and broker is not None and not requested_app_id
+    if host_tools_only:
+        instructions += (
+            "\n<echo-host-execution>Local execution is provided exclusively by the "
+            "advertised Echo dynamic tools. Use exec_shell for terminal commands "
+            "and the advertised file tools for reads and edits. Native exec_command, "
+            "shell_command and apply_patch are not execution surfaces for this turn. "
+            "A historical native-shell rejection does not describe the current Echo "
+            "tool permissions. For a request to continue, inspect current state with "
+            "an advertised, authorized read-only tool before repeating a historical "
+            "blocker. Honor current Echo tool denials; do not route around a denial "
+            "or claim successful execution without a tool result.</echo-host-execution>"
+        )
+    if broker is not None and not requested_app_id:
+        catalog_names = getattr(getattr(broker, "catalog", None), "names", ()) or ()
+        delegation_tools = [
+            name for name in ("call_agent_parallel", "call_agent") if name in catalog_names
+        ]
+        if delegation_tools:
+            parallel_hint = (
+                '`call_agent_parallel` (pass specs=[{"agent_id": "<virtual-role>", "prompt": "<task>"}, ...])'
+                if "call_agent_parallel" in delegation_tools
+                else ""
+            )
+            single_hint = "`call_agent`" if "call_agent" in delegation_tools else ""
+            joined_tools = " or ".join(part for part in (parallel_hint, single_hint) if part)
+            instructions += (
+                "\n<echo-subagents>When spawning subagents or splitting parallel research, review, "
+                f"or audit work, call the advertised Echo dynamic tools {joined_tools}. "
+                "In solo conversations, subagents must use concise task-aligned virtual role names "
+                "matching the conversation language (e.g. '依赖审计', '文档调研', 'deps-auditor', 'docs-analyst', or "
+                "explorer/researcher/reviewer/debugger), never registered team personas "
+                "(eve, kane, zero, luna, raven, shion, noah, leon).</echo-subagents>"
+            )
+    return instructions, host_tools_only
+
+
 def build_codex_role_request(
     stack: Any,
     agent: Any,
@@ -373,31 +458,15 @@ def build_codex_role_request(
         or "local"
     ).strip()
     tenant = str(parent_meta.get("tenant_id") or ctx.get("tenant_id") or "local").strip()
-    provider = (
-        AutoDenyProvider() if tool_free else (approval_provider or _approval_provider(ctx, parent))
+    provider, approval_reviewer, dynamic_approval_provider = _resolve_role_approval(
+        stack,
+        goal,
+        ctx,
+        parent,
+        tool_free=tool_free,
+        approval_provider=approval_provider,
+        server_auto_approve=server_auto_approve,
     )
-    from runtime.safety.approval.permission_modes import approval_reviewer_for_mode
-
-    approval_reviewer = (
-        "user"
-        if server_auto_approve is True or tool_free
-        else approval_reviewer_for_mode(ctx.get("permission_mode"))
-    )
-    dynamic_approval_provider = provider
-    if approval_reviewer == "auto_review":
-        from runtime.safety.approval.guardian_review import (
-            AutoReviewApprovalProvider,
-            approval_router_for_stack,
-        )
-
-        reviewer_router = approval_router_for_stack(stack)
-        if reviewer_router is None:
-            raise CodexSecurityError("automatic approval review requires a model router")
-        dynamic_approval_provider = AutoReviewApprovalProvider(
-            reviewer_router,
-            user_intent=goal,
-            default_model=str(ctx.get("model_name") or "").strip() or None,
-        )
     interrupted = is_interrupted or (lambda: False)
     registry = getattr(getattr(stack, "executor", None), "registry", None)
     if registry is None:
@@ -458,44 +527,11 @@ def build_codex_role_request(
         parent_meta,
         server_auto_approve,
     )
-    # Windows cannot reliably run native Codex shell tools with our named
-    # profile's non-escalatable state-directory deny. Keep execution inside
-    # the Echo broker, which owns the same grants as the OpenCode integration.
-    # Do not expose native tools as an alternative when the host catalog is empty.
-    host_tools_only = os.name == "nt" and broker is not None and not requested_app_id
-    if host_tools_only:
-        instructions += (
-            "\n<echo-host-execution>Local execution is provided exclusively by the "
-            "advertised Echo dynamic tools. Use exec_shell for terminal commands "
-            "and the advertised file tools for reads and edits. Native exec_command, "
-            "shell_command and apply_patch are not execution surfaces for this turn. "
-            "A historical native-shell rejection does not describe the current Echo "
-            "tool permissions. For a request to continue, inspect current state with "
-            "an advertised, authorized read-only tool before repeating a historical "
-            "blocker. Honor current Echo tool denials; do not route around a denial "
-            "or claim successful execution without a tool result.</echo-host-execution>"
-        )
-    if broker is not None and not requested_app_id:
-        catalog_names = getattr(getattr(broker, "catalog", None), "names", ()) or ()
-        delegation_tools = [
-            name for name in ("call_agent_parallel", "call_agent") if name in catalog_names
-        ]
-        if delegation_tools:
-            parallel_hint = (
-                '`call_agent_parallel` (pass specs=[{"agent_id": "<virtual-role>", "prompt": "<task>"}, ...])'
-                if "call_agent_parallel" in delegation_tools
-                else ""
-            )
-            single_hint = "`call_agent`" if "call_agent" in delegation_tools else ""
-            joined_tools = " or ".join(part for part in (parallel_hint, single_hint) if part)
-            instructions += (
-                "\n<echo-subagents>When spawning subagents or splitting parallel research, review, "
-                f"or audit work, call the advertised Echo dynamic tools {joined_tools}. "
-                "In solo conversations, subagents must use concise task-aligned virtual role names "
-                "matching the conversation language (e.g. '依赖审计', '文档调研', 'deps-auditor', 'docs-analyst', or "
-                "explorer/researcher/reviewer/debugger), never registered team personas "
-                "(eve, kane, zero, luna, raven, shion, noah, leon).</echo-subagents>"
-            )
+    instructions, host_tools_only = _append_broker_instruction_hints(
+        instructions,
+        broker,
+        requested_app_id=requested_app_id,
+    )
     from runtime.platform.models.custom_model_flags import model_context_window
 
     # Only the trusted provider registry may override a proxy model's window.

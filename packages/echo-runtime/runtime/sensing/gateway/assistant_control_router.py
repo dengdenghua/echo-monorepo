@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections.abc import Callable
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -239,16 +240,14 @@ def _delete_preference_key(actor: str | None, key: str) -> bool:
     return removed
 
 
-def create_assistant_control_router(
+def _make_scope_resolver(
     *,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> APIRouter:
-    router = APIRouter(prefix="/api/assistant", tags=["assistant"])
-
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
+) -> Callable[[Request, Response], TenantScope | None]:
     def _scope(request: Request, response: Response) -> TenantScope | None:
         response.headers["Cache-Control"] = "no-store"
         principal = resolve_principal(
@@ -261,6 +260,13 @@ def create_assistant_control_router(
         )
         return scope_from_principal(principal)
 
+    return _scope
+
+
+def _register_duty_routes(
+    router: APIRouter,
+    _scope: Callable[[Request, Response], TenantScope | None],
+) -> None:
     @router.get("/duties")
     def get_duties(request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
@@ -362,6 +368,11 @@ def create_assistant_control_router(
         except KeyError:
             raise HTTPException(404, f"briefing item not found: {item_id}") from None
 
+
+def _register_privacy_routes(
+    router: APIRouter,
+    _scope: Callable[[Request, Response], TenantScope | None],
+) -> None:
     @router.get("/privacy")
     def get_privacy(request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
@@ -445,6 +456,11 @@ def create_assistant_control_router(
             "rules": [{"effect": r.effect, "tool": r.tool, "reason": r.reason} for r in rules],
         }
 
+
+def _register_teach_routes(
+    router: APIRouter,
+    _scope: Callable[[Request, Response], TenantScope | None],
+) -> None:
     @router.get("/teach/skills")
     def list_taught_skills(request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
@@ -498,6 +514,17 @@ def create_assistant_control_router(
             raise HTTPException(404, f"taught skill not found: {skill_id}")
         return {"ok": True, "id": skill_id}
 
+
+def _register_push_routes(
+    router: APIRouter,
+    _scope: Callable[[Request, Response], TenantScope | None],
+    *,
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
+) -> None:
     @router.post("/mailbox/triage")
     def run_mailbox_triage(
         body: MailboxTriageBody, request: Request, response: Response
@@ -603,6 +630,11 @@ def create_assistant_control_router(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
+
+def _register_recorder_routes(
+    router: APIRouter,
+    _scope: Callable[[Request, Response], TenantScope | None],
+) -> None:
     @router.get("/teach/recorder")
     def get_recorder_session(request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
@@ -684,6 +716,36 @@ def create_assistant_control_router(
             active_tab=active_tab,
         )
 
+
+def create_assistant_control_router(
+    *,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/assistant", tags=["assistant"])
+    scope_fn = _make_scope_resolver(
+        identity_store=identity_store,
+        require_auth=require_auth,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+    )
+    _register_duty_routes(router, scope_fn)
+    _register_privacy_routes(router, scope_fn)
+    _register_teach_routes(router, scope_fn)
+    _register_push_routes(
+        router,
+        scope_fn,
+        identity_store=identity_store,
+        require_auth=require_auth,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+    )
+    _register_recorder_routes(router, scope_fn)
     return router
 
 

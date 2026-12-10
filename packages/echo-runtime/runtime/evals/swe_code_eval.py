@@ -76,11 +76,8 @@ def _run_pytest_in_repo(repo_dir: Path, test_rel: str = "tests") -> tuple[bool, 
     return proc.returncode == 0, out
 
 
-def run_deterministic_suite() -> list[SweTaskResult]:
-    """Run all 10 multi-file and harness-level fixtures offline."""
-    results: list[SweTaskResult] = []
-
-    # 1. cross_file_signature_refactor
+def _case_cross_file_signature_refactor() -> SweTaskResult:
+    """1. cross_file_signature_refactor."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
@@ -120,20 +117,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         res = _apply_patch(patch=patch1, sandbox_dir=str(repo))
         ok_pytest, pytest_out = _run_pytest_in_repo(repo)
         ok = bool(res.get("ok") and ok_pytest)
-        results.append(
-            SweTaskResult(
-                name="cross_file_signature_refactor",
-                passed=ok,
-                detail="4-file patch applied + pytest verified"
-                if ok
-                else f"patch={res} pytest={pytest_out}",
-                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-                pytest_ok=ok_pytest,
-                extra={"hunks_applied": res.get("hunks_applied", 0)},
-            )
+        return SweTaskResult(
+            name="cross_file_signature_refactor",
+            passed=ok,
+            detail="4-file patch applied + pytest verified"
+            if ok
+            else f"patch={res} pytest={pytest_out}",
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            pytest_ok=ok_pytest,
+            extra={"hunks_applied": res.get("hunks_applied", 0)},
         )
 
-    # 2. multi_file_bug_fix
+
+def _case_multi_file_bug_fix() -> SweTaskResult:
+    """2. multi_file_bug_fix."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
@@ -163,20 +160,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         res = _apply_patch(patch=patch2, sandbox_dir=str(repo))
         post_ok, pytest_out = _run_pytest_in_repo(repo)
         ok = bool((not pre_ok) and res.get("ok") and post_ok)
-        results.append(
-            SweTaskResult(
-                name="multi_file_bug_fix",
-                passed=ok,
-                detail="red->green via unified diff"
-                if ok
-                else f"pre={pre_ok} patch={res} out={pytest_out}",
-                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-                pytest_ok=post_ok,
-                extra={"pre_failed": not pre_ok},
-            )
+        return SweTaskResult(
+            name="multi_file_bug_fix",
+            passed=ok,
+            detail="red->green via unified diff"
+            if ok
+            else f"pre={pre_ok} patch={res} out={pytest_out}",
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            pytest_ok=post_ok,
+            extra={"pre_failed": not pre_ok},
         )
 
-    # 3. repo_map_config_fix
+
+def _case_repo_map_config_fix() -> SweTaskResult:
+    """3. repo_map_config_fix."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
@@ -211,20 +208,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         res = _apply_patch(patch=patch3, sandbox_dir=str(repo))
         post_ok, pytest_out = _run_pytest_in_repo(repo)
         ok = bool(map_ok and (not pre_ok) and res.get("ok") and post_ok)
-        results.append(
-            SweTaskResult(
-                name="repo_map_config_fix",
-                passed=ok,
-                detail="repo_map + red->green verified"
-                if ok
-                else f"map={map_ok} res={res} out={pytest_out}",
-                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-                pytest_ok=post_ok,
-                extra={"repo_map_chars": len(rmap)},
-            )
+        return SweTaskResult(
+            name="repo_map_config_fix",
+            passed=ok,
+            detail="repo_map + red->green verified"
+            if ok
+            else f"map={map_ok} res={res} out={pytest_out}",
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            pytest_ok=post_ok,
+            extra={"repo_map_chars": len(rmap)},
         )
 
-    # 4. parallel_disjoint_and_rollback (+ stale-read eviction check)
+
+def _case_parallel_disjoint_and_rollback() -> SweTaskResult:
+    """4. parallel_disjoint_and_rollback (+ stale-read eviction check)."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
@@ -288,20 +285,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         evicted, saved = evict_superseded_file_reads(msgs, protect_tail=4)
         evict_ok = saved > 250 and "Superseded read" in evicted[2]["content"][0]["content"]
         ok = bool(bad_res.get("applied") is False and untouched and evict_ok)
-        results.append(
-            SweTaskResult(
-                name="parallel_disjoint_and_rollback",
-                passed=ok,
-                detail="atomic no-op rollback + stale read eviction verified"
-                if ok
-                else f"bad={bad_res} untouched={untouched} evict={evict_ok}",
-                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-                pytest_ok=True,
-                extra={"evicted_chars": saved},
-            )
+        return SweTaskResult(
+            name="parallel_disjoint_and_rollback",
+            passed=ok,
+            detail="atomic no-op rollback + stale read eviction verified"
+            if ok
+            else f"bad={bad_res} untouched={untouched} evict={evict_ok}",
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            pytest_ok=True,
+            extra={"evicted_chars": saved},
         )
 
-    # 5. edit_file_mismatch_snippet_recovery
+
+def _case_edit_file_mismatch_snippet_recovery() -> SweTaskResult:
+    """5. edit_file_mismatch_snippet_recovery."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         from runtime.execution.suckers._write_skills_file import _edit_file
@@ -336,18 +333,18 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             is True
         )
         ok = bool(snippet_ok and recovered_ok and isinstance(recovered, dict))
-        results.append(
-            SweTaskResult(
-                name="edit_file_mismatch_snippet_recovery",
-                passed=ok,
-                detail="closest-line snippet guided recovery" if ok else f"miss={miss}",
-                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-                pytest_ok=True,
-                extra={"closest_line": miss.get("closest_match_line")},
-            )
+        return SweTaskResult(
+            name="edit_file_mismatch_snippet_recovery",
+            passed=ok,
+            detail="closest-line snippet guided recovery" if ok else f"miss={miss}",
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            pytest_ok=True,
+            extra={"closest_line": miss.get("closest_match_line")},
         )
 
-    # 6. red_verification_auto_salvage
+
+def _case_red_verification_auto_salvage() -> SweTaskResult:
+    """6. red_verification_auto_salvage."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         from runtime.core.cerebrum.react_auto_verify import _try_auto_verification_salvage
@@ -397,20 +394,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             and "run_tests" in salvage.action
             and refused_unsafe is None
         )
-        results.append(
-            SweTaskResult(
-                name="red_verification_auto_salvage",
-                passed=ok,
-                detail="red-guard salvage verified + unsafe shell rejected"
-                if ok
-                else f"salvage={salvage}",
-                duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-                pytest_ok=True,
-                extra={"salvage_action": getattr(salvage, "action", None)},
-            )
+        return SweTaskResult(
+            name="red_verification_auto_salvage",
+            passed=ok,
+            detail="red-guard salvage verified + unsafe shell rejected"
+            if ok
+            else f"salvage={salvage}",
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+            pytest_ok=True,
+            extra={"salvage_action": getattr(salvage, "action", None)},
         )
 
-    # 7. custom_model_native_tooluse_and_gemini_schema
+
+def _case_custom_model_native_tooluse_and_gemini_schema() -> SweTaskResult:
+    """7. custom_model_native_tooluse_and_gemini_schema."""
     t0 = time.perf_counter()
     from runtime.core.cerebrum.react_native import model_supports_tool_use
     from runtime.sensing.model_router.gemini_router import _sanitize_gemini_schema
@@ -458,20 +455,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         and empty_obj is None
     )
     ok = bool(native_ok and schema_ok)
-    results.append(
-        SweTaskResult(
-            name="custom_model_native_tooluse_and_gemini_schema",
-            passed=ok,
-            detail="wrapper native unwrap + Gemini schema sanitization verified"
-            if ok
-            else f"native={native_ok} san={san_obj}",
-            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-            pytest_ok=True,
-            extra={"native_ok": native_ok, "schema_ok": schema_ok},
-        )
+    return SweTaskResult(
+        name="custom_model_native_tooluse_and_gemini_schema",
+        passed=ok,
+        detail="wrapper native unwrap + Gemini schema sanitization verified"
+        if ok
+        else f"native={native_ok} san={san_obj}",
+        duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+        pytest_ok=True,
+        extra={"native_ok": native_ok, "schema_ok": schema_ok},
     )
 
-    # 8. rate_limit_429_vs_zero_quota_policy
+
+def _case_rate_limit_429_vs_zero_quota_policy() -> SweTaskResult:
+    """8. rate_limit_429_vs_zero_quota_policy."""
     t0 = time.perf_counter()
     from runtime.platform.models.rescue_policy import (
         _recent_stall_expiry,
@@ -500,18 +497,18 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         and abs(parse_retry_after_seconds(tpm_exc) - 6.5) < 1e-6
         and zero_blacklisted
     )
-    results.append(
-        SweTaskResult(
-            name="rate_limit_429_vs_zero_quota_policy",
-            passed=policy_ok,
-            detail="429 transient vs limit:0 blacklist verified",
-            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-            pytest_ok=True,
-            extra={"policy_ok": policy_ok},
-        )
+    return SweTaskResult(
+        name="rate_limit_429_vs_zero_quota_policy",
+        passed=policy_ok,
+        detail="429 transient vs limit:0 blacklist verified",
+        duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+        pytest_ok=True,
+        extra={"policy_ok": policy_ok},
     )
 
-    # 9. interactive_shell_repl_session
+
+def _case_interactive_shell_repl_session() -> SweTaskResult:
+    """9. interactive_shell_repl_session."""
     t0 = time.perf_counter()
     from runtime.execution.suckers._write_skills_interactive import (
         _close_shell_session,
@@ -539,20 +536,20 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         and "42" in str(step2.get("output") or "")
         and closed.get("status") == "closed"
     )
-    results.append(
-        SweTaskResult(
-            name="interactive_shell_repl_session",
-            passed=repl_ok,
-            detail="stateful multi-turn Python REPL verified"
-            if repl_ok
-            else f"open={opened} s2={step2}",
-            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-            pytest_ok=True,
-            extra={"sid": sid, "output": step2.get("output")},
-        )
+    return SweTaskResult(
+        name="interactive_shell_repl_session",
+        passed=repl_ok,
+        detail="stateful multi-turn Python REPL verified"
+        if repl_ok
+        else f"open={opened} s2={step2}",
+        duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+        pytest_ok=True,
+        extra={"sid": sid, "output": step2.get("output")},
     )
 
-    # 10. native_tool_schema_budget_diet
+
+def _case_native_tool_schema_budget_diet() -> SweTaskResult:
+    """10. native_tool_schema_budget_diet."""
     t0 = time.perf_counter()
     from runtime.core.cerebrum.react_native import require_public_update_on_tool_specs
     from runtime.execution.suckers import SkillRegistry
@@ -582,18 +579,30 @@ def run_deterministic_suite() -> list[SweTaskResult]:
     )
     schema_tokens_est = max(1, schema_chars // 4)
     budget_ok = bool(len(specs) <= 22 and schema_tokens_est <= 4000)
-    results.append(
-        SweTaskResult(
-            name="native_tool_schema_budget_diet",
-            passed=budget_ok,
-            detail=f"{len(specs)} specs, ~{schema_tokens_est} tok",
-            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
-            pytest_ok=True,
-            extra={"spec_count": len(specs), "schema_tokens_est": schema_tokens_est},
-        )
+    return SweTaskResult(
+        name="native_tool_schema_budget_diet",
+        passed=budget_ok,
+        detail=f"{len(specs)} specs, ~{schema_tokens_est} tok",
+        duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+        pytest_ok=True,
+        extra={"spec_count": len(specs), "schema_tokens_est": schema_tokens_est},
     )
 
-    return results
+
+def run_deterministic_suite() -> list[SweTaskResult]:
+    """Run all 10 multi-file and harness-level fixtures offline."""
+    return [
+        _case_cross_file_signature_refactor(),
+        _case_multi_file_bug_fix(),
+        _case_repo_map_config_fix(),
+        _case_parallel_disjoint_and_rollback(),
+        _case_edit_file_mismatch_snippet_recovery(),
+        _case_red_verification_auto_salvage(),
+        _case_custom_model_native_tooluse_and_gemini_schema(),
+        _case_rate_limit_429_vs_zero_quota_policy(),
+        _case_interactive_shell_repl_session(),
+        _case_native_tool_schema_budget_diet(),
+    ]
 
 
 def _http_json(

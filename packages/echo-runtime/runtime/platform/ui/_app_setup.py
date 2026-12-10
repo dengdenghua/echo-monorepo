@@ -83,6 +83,130 @@ def _publish_websocket_auth(
     setattr(app.state, APP_STATE_ATTR, config)
 
 
+def _configure_app_middleware_and_state(
+    app: FastAPI,
+    *,
+    state: AppState,
+    paths: Any,
+    stack: Any,
+    cocoloop_require_auth: bool,
+    allow_local_workspace_access: bool,
+) -> None:
+    if stack is not None and allow_local_workspace_access:
+
+        async def _recover_local_usage() -> None:
+            from runtime.execution.codebuddy_usage_recovery import recover_on_upgrade
+
+            try:
+                await asyncio.to_thread(recover_on_upgrade, paths.data_dir)
+            except Exception:
+                # Retry an interrupted migration on next start; chat remains available.
+                logging.getLogger(__name__).exception("CodeBuddy receipt recovery interrupted")
+
+        app.router.add_event_handler("startup", _recover_local_usage)
+    app.state.echo_state = state
+    app.state.echo_require_auth = bool(cocoloop_require_auth)
+    app.state.echo_allow_local_workspace_access = bool(allow_local_workspace_access)
+
+    app.add_middleware(GzipStaticMiddleware)
+
+    from runtime.platform.ui.request_limits import (
+        DEFAULT_MAX_CONCURRENCY,
+        DEFAULT_TIMEOUT_S,
+        ConcurrencyCapMiddleware,
+        RequestTimeoutMiddleware,
+        _env_float,
+        _env_int,
+    )
+
+    app.add_middleware(
+        RequestTimeoutMiddleware,
+        timeout_s=_env_float("ECHO_HTTP_REQUEST_TIMEOUT_S", DEFAULT_TIMEOUT_S),
+    )
+    app.add_middleware(
+        ConcurrencyCapMiddleware,
+        max_concurrency=_env_int("ECHO_HTTP_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY),
+    )
+
+
+def _resolve_auth_settings(
+    *,
+    oct_config: Any,
+    oct_jwt_secret: str | None,
+    local_auth_config: Any,
+    cocoloop_identity_store: Any,
+) -> tuple[Any, str | None, str | None, str | None, Any]:
+    if oct_jwt_secret is None and oct_config is not None:
+        oct_jwt_secret = getattr(oct_config, "jwt_secret", None)
+    oct_enabled = bool(oct_config is not None and getattr(oct_config, "enabled", False))
+
+    auth_enabled = oct_enabled or bool(
+        local_auth_config is not None and getattr(local_auth_config, "enabled", False)
+    )
+    cocoloop_jwt_secret = (oct_jwt_secret if oct_enabled else None) or (
+        getattr(local_auth_config, "jwt_secret", None) if local_auth_config else None
+    )
+    cocoloop_jwt_issuer = (
+        getattr(oct_config, "jwt_issuer", None)
+        if (oct_enabled and oct_jwt_secret)
+        else getattr(local_auth_config, "jwt_issuer", None)
+        if local_auth_config
+        else None
+    )
+    cocoloop_jwt_audience = (
+        getattr(oct_config, "jwt_audience", None)
+        if (oct_enabled and oct_jwt_secret)
+        else getattr(local_auth_config, "jwt_audience", None)
+        if local_auth_config
+        else None
+    )
+    _known_test_jwt_secrets = ("test-secret-key-for-local-development-only-1234567890",)
+    if cocoloop_jwt_secret and cocoloop_jwt_secret in _known_test_jwt_secrets:
+        logging.getLogger(__name__).warning(
+            "jwt_secret is the well-known development/test secret; anyone who "
+            "knows it can forge auth tokens. Set a strong random value before "
+            "exposing this instance to a network."
+        )
+
+    local_auth_runtime_config = local_auth_config
+    if (
+        local_auth_config is not None
+        and getattr(local_auth_config, "enabled", False)
+        and cocoloop_jwt_secret
+        and getattr(local_auth_config, "jwt_secret", None) != cocoloop_jwt_secret
+    ):
+        try:
+            local_auth_runtime_config = local_auth_config.model_copy(
+                update={
+                    "jwt_secret": cocoloop_jwt_secret,
+                    "jwt_issuer": cocoloop_jwt_issuer,
+                    "jwt_audience": cocoloop_jwt_audience,
+                }
+            )
+        except AttributeError:
+            local_auth_runtime_config = local_auth_config
+    if cocoloop_identity_store is None and auth_enabled:
+        from runtime.platform.process.paths import app_paths
+        from runtime.safety.auth.identity import DurableIdentityStore
+
+        cocoloop_identity_store = DurableIdentityStore(app_paths().identity_store_path)
+
+    from runtime.adapters.integrations.local_auth.config import development_login_enabled
+
+    if development_login_enabled(local_auth_config) and local_auth_config.allow_any_username:
+        logging.getLogger(__name__).warning(
+            "local auth allow_any_username=true accepts arbitrary usernames; "
+            "use only for trusted local development"
+        )
+    return (
+        cocoloop_identity_store,
+        cocoloop_jwt_secret,
+        cocoloop_jwt_issuer,
+        cocoloop_jwt_audience,
+        local_auth_runtime_config,
+    )
+
+
 def setup_app(
     *,
     journal_path: Any,
@@ -114,134 +238,27 @@ def setup_app(
     )
     state.journal.codebuddy_usage = CodeBuddyUsageStore(_paths.data_dir)
     app = FastAPI(title="Echo", version=__version__)
-    if stack is not None and allow_local_workspace_access:
-
-        async def _recover_local_usage() -> None:
-            from runtime.execution.codebuddy_usage_recovery import recover_on_upgrade
-
-            try:
-                await asyncio.to_thread(recover_on_upgrade, _paths.data_dir)
-            except Exception:
-                # Retry an interrupted migration on next start; chat remains available.
-                logging.getLogger(__name__).exception("CodeBuddy receipt recovery interrupted")
-
-        app.router.add_event_handler("startup", _recover_local_usage)
-    app.state.echo_state = state
-    # Plugins are process-wide today.  Expose the host auth posture before
-    # PluginHub loads so plugins with singleton account/state cannot
-    # accidentally mount multi-user APIs or unauthenticated WebSockets.
-    app.state.echo_require_auth = bool(cocoloop_require_auth)
-    # ``allow_local_workspace_access`` is true only for the explicit local
-    # deployment contract on a loopback listener (computed by ``cli_serve``).
-    # Publish that already-validated posture before PluginHub loads so a
-    # plugin can require both conditions instead of inferring "single user"
-    # merely from an auth toggle or a manifest flag.
-    app.state.echo_allow_local_workspace_access = bool(allow_local_workspace_access)
-
-    # Gzip the static Vite UI bundle (~18 MB raw) and JSON API responses while
-    # leaving SSE / streaming endpoints untouched. See GzipStaticMiddleware.
-    app.add_middleware(GzipStaticMiddleware)
-
-    # Audit P-06: HTTP backstops — a bounded request timeout and a bounded
-    # concurrency cap so a hung endpoint or a burst of requests cannot hold
-    # threads forever or exhaust the worker pool. Streaming/SSE/websocket and
-    # the OpenAI-compat /v1 surface are skipped (the model deadlines govern
-    # those). Env overrides: ECHO_HTTP_REQUEST_TIMEOUT_S (0 disables),
-    # ECHO_HTTP_MAX_CONCURRENCY (0 disables).
-    from runtime.platform.ui.request_limits import (
-        DEFAULT_MAX_CONCURRENCY,
-        DEFAULT_TIMEOUT_S,
-        ConcurrencyCapMiddleware,
-        RequestTimeoutMiddleware,
-        _env_float,
-        _env_int,
+    _configure_app_middleware_and_state(
+        app,
+        state=state,
+        paths=_paths,
+        stack=stack,
+        cocoloop_require_auth=cocoloop_require_auth,
+        allow_local_workspace_access=allow_local_workspace_access,
+    )
+    (
+        cocoloop_identity_store,
+        cocoloop_jwt_secret,
+        cocoloop_jwt_issuer,
+        cocoloop_jwt_audience,
+        local_auth_runtime_config,
+    ) = _resolve_auth_settings(
+        oct_config=oct_config,
+        oct_jwt_secret=oct_jwt_secret,
+        local_auth_config=local_auth_config,
+        cocoloop_identity_store=cocoloop_identity_store,
     )
 
-    app.add_middleware(
-        RequestTimeoutMiddleware,
-        timeout_s=_env_float("ECHO_HTTP_REQUEST_TIMEOUT_S", DEFAULT_TIMEOUT_S),
-    )
-    app.add_middleware(
-        ConcurrencyCapMiddleware,
-        max_concurrency=_env_int("ECHO_HTTP_MAX_CONCURRENCY", DEFAULT_MAX_CONCURRENCY),
-    )
-
-    if oct_jwt_secret is None and oct_config is not None:
-        oct_jwt_secret = getattr(oct_config, "jwt_secret", None)
-    oct_enabled = bool(oct_config is not None and getattr(oct_config, "enabled", False))
-
-    auth_enabled = oct_enabled or bool(
-        local_auth_config is not None and getattr(local_auth_config, "enabled", False)
-    )
-    # oct 网关优先，其次 local_auth。
-    cocoloop_jwt_secret = (oct_jwt_secret if oct_enabled else None) or (
-        getattr(local_auth_config, "jwt_secret", None) if local_auth_config else None
-    )
-    cocoloop_jwt_issuer = (
-        getattr(oct_config, "jwt_issuer", None)
-        if (oct_enabled and oct_jwt_secret)
-        else getattr(local_auth_config, "jwt_issuer", None)
-        if local_auth_config
-        else None
-    )
-    cocoloop_jwt_audience = (
-        getattr(oct_config, "jwt_audience", None)
-        if (oct_enabled and oct_jwt_secret)
-        else getattr(local_auth_config, "jwt_audience", None)
-        if local_auth_config
-        else None
-    )
-    # Audit H1: never silently run auth with a well-known dev/test secret —
-    # anyone who knows it can forge tokens. Warn loudly so local configs that
-    # shipped with the placeholder value are caught before exposure.
-    _known_test_jwt_secrets = ("test-secret-key-for-local-development-only-1234567890",)
-    if cocoloop_jwt_secret and cocoloop_jwt_secret in _known_test_jwt_secrets:
-        logging.getLogger(__name__).warning(
-            "jwt_secret is the well-known development/test secret; anyone who "
-            "knows it can forge auth tokens. Set a strong random value before "
-            "exposing this instance to a network."
-        )
-
-    local_auth_runtime_config = local_auth_config
-    if (
-        local_auth_config is not None
-        and getattr(local_auth_config, "enabled", False)
-        and cocoloop_jwt_secret
-        and getattr(local_auth_config, "jwt_secret", None) != cocoloop_jwt_secret
-    ):
-        try:
-            local_auth_runtime_config = local_auth_config.model_copy(
-                update={
-                    "jwt_secret": cocoloop_jwt_secret,
-                    "jwt_issuer": cocoloop_jwt_issuer,
-                    "jwt_audience": cocoloop_jwt_audience,
-                }
-            )
-        except AttributeError:
-            local_auth_runtime_config = local_auth_config
-    if cocoloop_identity_store is None and auth_enabled:
-        # Durable on purpose: an in-memory store made every backend restart
-        # invalidate all outstanding JWTs (verify_jwt requires the subject to
-        # be registered), leaving open clients stuck in an endless realtime
-        # reconnect loop. The durable mirror keeps pre-restart tokens valid
-        # until they actually expire.
-        from runtime.platform.process.paths import app_paths
-        from runtime.safety.auth.identity import DurableIdentityStore
-
-        cocoloop_identity_store = DurableIdentityStore(app_paths().identity_store_path)
-    from runtime.adapters.integrations.local_auth.config import development_login_enabled
-
-    # Outside development any-username is ignored (owner account / desktop).
-    if development_login_enabled(local_auth_config) and local_auth_config.allow_any_username:
-        logging.getLogger(__name__).warning(
-            "local auth allow_any_username=true accepts arbitrary usernames; "
-            "use only for trusted local development"
-        )
-
-    # Internal loopback callers (e.g. the computer-automation bridge skill)
-    # call the local gateway back over 127.0.0.1 and must carry a valid token
-    # when require_auth is on. Install the same signer the gateway uses so
-    # those self-calls authenticate as the authenticated session actor.
     from runtime.safety.auth.internal_token import configure_internal_token_signer
 
     configure_internal_token_signer(
@@ -264,13 +281,9 @@ def setup_app(
         jwt_issuer=cocoloop_jwt_issuer,
         jwt_audience=cocoloop_jwt_audience,
     )
-    # Browser cookies authenticate some HTTP and WebSocket routes too: Origin
-    # checks must remain active after login, not just in no-auth local mode.
     from runtime.platform.ui.local_origin_guard import LocalOriginGuardMiddleware
 
     app.add_middleware(LocalOriginGuardMiddleware, require_local_host=not cocoloop_require_auth)
-    # Install last so these headers also wrap early 401/403 responses emitted
-    # by the legacy control-plane auth middleware and the local origin guard.
     app.add_middleware(_SecurityHeadersMiddleware)
 
     return AppContext(

@@ -32,19 +32,19 @@ _CODE_TEXT_EXTENDED_INTENT_RE = re.compile(
 )
 
 
-def _format_skill_catalog(
+def _filter_visible_skills(
     registry: Any,
     *,
-    max_skills: int = 100,
-    user_context: dict | None = None,
-    agent: Any = None,
-    goal: str = "",
-    include_names: Collection[str] | None = None,
-) -> str:
+    user_context: dict | None,
+    agent: Any,
+    goal: str,
+    include_names: Collection[str] | None,
+) -> list[str]:
+    """Filter registry skills by enablement, surface, include list, and agent policy."""
     try:
         names = list(registry.all_names())
     except (AttributeError, TypeError, ValueError):  # noqa: BLE001
-        return ""
+        return []
 
     hidden_in_react: set[str] = {
         "exit_plan_mode",
@@ -109,29 +109,131 @@ def _format_skill_catalog(
 
             names = [n for n in names if _visible(n)]
 
-    if not names:
-        return ""
-    activation = activate_capabilities(
-        goal,
-        user_context=user_context,
-        registry=registry,
-    )
-    _visibility_token = None
-    if active_trace() is None and getattr(activation, "trace", None) is not None:
-        _visibility_token = set_active_trace(activation.trace)
+    return names
 
+
+def _build_priority_skills(
+    *,
+    media_cap: bool,
+    slim_code_text_catalog: bool,
+    git_cap: bool,
+    delegation_cap: bool,
+    is_deep_mode: bool,
+    browser_cap: bool,
+    research_cap: bool,
+) -> list[str]:
+    """Return the ordered priority skill list for the current capability flags."""
+    return [
+        *(["generate_image", "generate_video"] if media_cap else []),
+        "todo_write",
+        "search_capabilities",
+        "find_capability",
+        *([] if slim_code_text_catalog else ["visual_guidelines", "show_visual", "visual_status"]),
+        "query_capability",
+        "use_capability",
+        "search_skills",
+        "query_skill",
+        "execute_skill",
+        "list_cwd",
+        "read_file",
+        *(["read_file_range", "read_files"] if slim_code_text_catalog else []),
+        "glob_files",
+        "grep_text",
+        "lsp_definition",
+        "lsp_references",
+        "lsp_document_symbols",
+        "file_stats",
+        "code_search",
+        "code_find_symbol",
+        "code_analyze",
+        "write_text_file",
+        "edit_file",
+        "multi_edit_file",
+        "apply_patch",
+        "append_text_file",
+        "edit_text_file",
+        *([] if slim_code_text_catalog else ["web_search", "web_fetch", "fetch_url"]),
+        "exec_shell",
+        *(["run_tests", "run_checks", "lint_check"] if slim_code_text_catalog else []),
+        "ipython",
+        "background_exec",
+        "read_background_output",
+        "kill_background_exec",
+        *(
+            [
+                "git_status",
+                "git_diff",
+                "git_log",
+                "git_add",
+                "git_commit",
+                "git_branch",
+            ]
+            if git_cap
+            else []
+        ),
+        *(
+            [
+                "call_agent_parallel",
+                "bb_write",
+                "bb_read",
+                "bb_keys",
+                *(["run_orchestration"] if is_deep_mode else []),
+            ]
+            if (delegation_cap and not slim_code_text_catalog)
+            else []
+        ),
+        *(
+            [
+                "browser_navigate",
+                "live_browser_state",
+                "live_browser_current_url",
+                "live_browser_navigate",
+                "live_browser_extract",
+                "live_browser_find",
+                "live_browser_click",
+                "live_browser_type",
+                "live_browser_wait",
+                "live_browser_scroll",
+                "live_browser_screenshot",
+                "browser_get",
+                "browser_extract",
+                "browser_screenshot",
+                "browser_click",
+                "browser_type",
+                "browser_upload",
+                "screen_capture",
+                "screen_info",
+            ]
+            if browser_cap
+            else []
+        ),
+        *(["deep-research", "report-writing", "docx"] if research_cap else []),
+    ]
+
+
+def _select_ranked_skills(
+    registry: Any,
+    names: list[str],
+    *,
+    max_skills: int,
+    user_context: dict | None,
+    goal: str,
+    include_names: Collection[str] | None,
+    activation: Any,
+) -> tuple[list[str], int, int]:
+    """Rank, slim, and budget visible skills for catalog rendering."""
     _labels = set(activation.labels)
-    _browser_cap = bool(_labels & {"browser-ui", "external-chrome", "code-ui-regression"})
-    _uc_for_browser = user_context if isinstance(user_context, dict) else {}
-    _browser_surface = str(_uc_for_browser.get("browser_surface") or "").strip().lower()
-    _browser_cap = _browser_cap or _browser_surface in {"browser", "chrome"}
+    _uc = user_context if isinstance(user_context, dict) else {}
+    _browser_surface = str(_uc.get("browser_surface") or "").strip().lower()
+    _browser_cap = bool(_labels & {"browser-ui", "external-chrome", "code-ui-regression"}) or (
+        _browser_surface in {"browser", "chrome"}
+    )
     _git_cap = bool(_labels & {"code", "files"})
 
-    _uc_for_delegation = _uc_for_browser
-    _delegation_mode = str(_uc_for_delegation.get("mode") or "").strip().lower()
-    _delegation_agent_mode = str(_uc_for_delegation.get("agent_mode") or "").strip().lower()
-    _workflow_preset = str(_uc_for_delegation.get("workflow_preset") or "").strip().lower()
-    _personal_mode = str(_uc_for_delegation.get("personal_mode") or "").strip().lower()
+    _delegation_mode = str(_uc.get("mode") or "").strip().lower()
+    _delegation_agent_mode = str(_uc.get("agent_mode") or "").strip().lower()
+    _workflow_preset = str(_uc.get("workflow_preset") or "").strip().lower()
+    _personal_mode = str(_uc.get("personal_mode") or "").strip().lower()
     _is_deep_mode = _workflow_preset in ("audit.deep", "audit.ultracode", "ultracode")
     _delegation_cap = bool(
         (_labels & {"delegation", "swarm"})
@@ -193,92 +295,15 @@ def _format_skill_catalog(
         min(max_skills, 36) if (_slim_code_text_catalog and max_skills >= 50) else max_skills
     )
 
-    priority = [
-        *(["generate_image", "generate_video"] if _media_cap else []),
-        "todo_write",
-        "search_capabilities",
-        "find_capability",
-        *([] if _slim_code_text_catalog else ["visual_guidelines", "show_visual", "visual_status"]),
-        "query_capability",
-        "use_capability",
-        "search_skills",
-        "query_skill",
-        "execute_skill",
-        "list_cwd",
-        "read_file",
-        *(["read_file_range", "read_files"] if _slim_code_text_catalog else []),
-        "glob_files",
-        "grep_text",
-        "lsp_definition",
-        "lsp_references",
-        "lsp_document_symbols",
-        "file_stats",
-        "code_search",
-        "code_find_symbol",
-        "code_analyze",
-        "write_text_file",
-        "edit_file",
-        "multi_edit_file",
-        "apply_patch",
-        "append_text_file",
-        "edit_text_file",
-        *([] if _slim_code_text_catalog else ["web_search", "web_fetch", "fetch_url"]),
-        "exec_shell",
-        *(["run_tests", "run_checks", "lint_check"] if _slim_code_text_catalog else []),
-        "ipython",
-        "background_exec",
-        "read_background_output",
-        "kill_background_exec",
-        *(
-            [
-                "git_status",
-                "git_diff",
-                "git_log",
-                "git_add",
-                "git_commit",
-                "git_branch",
-            ]
-            if _git_cap
-            else []
-        ),
-        *(
-            [
-                "call_agent_parallel",
-                "bb_write",
-                "bb_read",
-                "bb_keys",
-                *(["run_orchestration"] if _is_deep_mode else []),
-            ]
-            if (_delegation_cap and not _slim_code_text_catalog)
-            else []
-        ),
-        *(
-            [
-                "browser_navigate",
-                "live_browser_state",
-                "live_browser_current_url",
-                "live_browser_navigate",
-                "live_browser_extract",
-                "live_browser_find",
-                "live_browser_click",
-                "live_browser_type",
-                "live_browser_wait",
-                "live_browser_scroll",
-                "live_browser_screenshot",
-                "browser_get",
-                "browser_extract",
-                "browser_screenshot",
-                "browser_click",
-                "browser_type",
-                "browser_upload",
-                "screen_capture",
-                "screen_info",
-            ]
-            if _browser_cap
-            else []
-        ),
-        *(["deep-research", "report-writing", "docx"] if _research_cap else []),
-    ]
+    priority = _build_priority_skills(
+        media_cap=_media_cap,
+        slim_code_text_catalog=_slim_code_text_catalog,
+        git_cap=_git_cap,
+        delegation_cap=_delegation_cap,
+        is_deep_mode=_is_deep_mode,
+        browser_cap=_browser_cap,
+        research_cap=_research_cap,
+    )
     priority_set = set(priority)
     priority_set.update(activation.priority_skills)
     names = [n for n in priority if n in names] + [n for n in names if n not in priority_set]
@@ -319,28 +344,44 @@ def _format_skill_catalog(
         truncated=max(0, _catalog_total - min(len(names), effective_max_skills)),
         max_skills=effective_max_skills,
     )
+    return names, _catalog_total, effective_max_skills
+
+
+def _short_skill_description(registry: Any, name: str) -> str:
+    """Return a compact one-line summary for a catalog entry."""
+    try:
+        skill = registry.get(name)
+        short = (getattr(skill, "summary", "") or "").strip() or (
+            getattr(skill, "effective_summary", "") or ""
+        ).strip()
+        if not short:
+            full = (getattr(skill, "description", "") or "").strip()
+            if full:
+                cut = len(full)
+                for sep in ("。", ".", "\n", "·", ";", "；"):
+                    idx = full.find(sep)
+                    if 0 < idx < cut:
+                        cut = idx
+                short = full[: min(cut, 30)].strip()
+        return short or "(无描述)"
+    except (AttributeError, TypeError, KeyError, ValueError):  # noqa: BLE001
+        return "(无描述)"
+
+
+def _render_catalog_lines(
+    registry: Any,
+    names: list[str],
+    *,
+    total: int,
+    effective_max_skills: int,
+    activation: Any,
+    include_names: Collection[str] | None,
+) -> list[str]:
+    """Render catalog lines, usage hints, and optional capability index."""
     lines: list[str] = ["可用工具 (skill):"]
     for name in names[:effective_max_skills]:
-        try:
-            skill = registry.get(name)
-            short = (getattr(skill, "summary", "") or "").strip() or (
-                getattr(skill, "effective_summary", "") or ""
-            ).strip()
-            if not short:
-                full = (getattr(skill, "description", "") or "").strip()
-                if full:
-                    cut = len(full)
-                    for sep in ("。", ".", "\n", "·", ";", "；"):
-                        idx = full.find(sep)
-                        if 0 < idx < cut:
-                            cut = idx
-                    short = full[: min(cut, 30)].strip()
-            if not short:
-                short = "(无描述)"
-        except (AttributeError, TypeError, KeyError, ValueError):  # noqa: BLE001
-            short = "(无描述)"
-        lines.append(f"  - {name}: {short}")
-    _catalog_omitted = max(0, _catalog_total - min(len(names), effective_max_skills))
+        lines.append(f"  - {name}: {_short_skill_description(registry, name)}")
+    _catalog_omitted = max(0, total - min(len(names), effective_max_skills))
     if _catalog_omitted:
         lines.append(f"  ... (还有 {_catalog_omitted} 个,可搜索发现)")
     lines.append(
@@ -369,6 +410,53 @@ def _format_skill_catalog(
                 lines.append("</capability-index>")
         except (ImportError, AttributeError):  # noqa: BLE001 — best-effort hint
             pass
+    return lines
+
+
+def _format_skill_catalog(
+    registry: Any,
+    *,
+    max_skills: int = 100,
+    user_context: dict | None = None,
+    agent: Any = None,
+    goal: str = "",
+    include_names: Collection[str] | None = None,
+) -> str:
+    names = _filter_visible_skills(
+        registry,
+        user_context=user_context,
+        agent=agent,
+        goal=goal,
+        include_names=include_names,
+    )
+    if not names:
+        return ""
+    activation = activate_capabilities(
+        goal,
+        user_context=user_context,
+        registry=registry,
+    )
+    _visibility_token = None
+    if active_trace() is None and getattr(activation, "trace", None) is not None:
+        _visibility_token = set_active_trace(activation.trace)
+
+    names, _catalog_total, effective_max_skills = _select_ranked_skills(
+        registry,
+        names,
+        max_skills=max_skills,
+        user_context=user_context,
+        goal=goal,
+        include_names=include_names,
+        activation=activation,
+    )
+    lines = _render_catalog_lines(
+        registry,
+        names,
+        total=_catalog_total,
+        effective_max_skills=effective_max_skills,
+        activation=activation,
+        include_names=include_names,
+    )
     if _visibility_token is not None:
         reset_active_trace(_visibility_token)
     return "\n".join(lines)

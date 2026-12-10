@@ -41,17 +41,14 @@ class ThreadExistsResponse(BaseModel):
 _logger = logging.getLogger("runtime.sensing.gateway.thread_state_router")
 
 
-def _register_create_and_search(router: APIRouter, d: ThreadStateDeps) -> None:
-    """Create a thread; list search, error diagnostics, and full-text search."""
+def _register_create_thread(router: APIRouter, d: ThreadStateDeps) -> None:
+    """Register POST /api/threads."""
     store = d.store
     _auth = d.auth
     _tenant = d.tenant
     _require_store = d.require_store
     managed_workspace_required = d.managed_workspace_required
     _assign_managed_workspace = d.assign_managed_workspace
-    _can_read = d.can_read
-    _is_archived = d.is_archived
-    _visible_thread = d.visible_thread
 
     @router.post("/api/threads")
     def create_thread(request: Request, body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -105,6 +102,17 @@ def _register_create_and_search(router: APIRouter, d: ThreadStateDeps) -> None:
                 tenant_id=tenant_id or f"legacy:{actor_id}",
             )
         return created
+
+
+def _register_search_routes(router: APIRouter, d: ThreadStateDeps) -> None:
+    """Register GET search, error diagnostics, and full-text search endpoints."""
+    store = d.store
+    _auth = d.auth
+    _tenant = d.tenant
+    _require_store = d.require_store
+    _can_read = d.can_read
+    _is_archived = d.is_archived
+    _visible_thread = d.visible_thread
 
     @router.get("/api/threads/search")
     def search_threads_get(
@@ -243,6 +251,12 @@ def _register_create_and_search(router: APIRouter, d: ThreadStateDeps) -> None:
             if _can_read(_visible_thread(r.thread_id), actor_id, tenant_id)
         ]
         return {"results": filtered, "count": len(filtered)}
+
+
+def _register_create_and_search(router: APIRouter, d: ThreadStateDeps) -> None:
+    """Create a thread; list search, error diagnostics, and full-text search."""
+    _register_create_thread(router, d)
+    _register_search_routes(router, d)
 
 
 def _register_export_and_feedback(router: APIRouter, d: ThreadStateDeps) -> None:

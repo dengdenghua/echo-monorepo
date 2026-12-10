@@ -40,6 +40,7 @@ from runtime.core.cerebrum._react_model_stream_helpers import (
     _record_model_stream_usage,
     _safe_stream_end,
     _stream_answer_lane,
+    _wait_rate_limit_backoff,
 )
 from runtime.core.cerebrum._react_model_stream_helpers import (
     _is_context_limit_error as _is_context_limit_error,
@@ -793,6 +794,7 @@ def _phase_6b_model_stream(
                 try_react_model_failover=_try_react_model_failover,
                 error_text_was_exposed=_error_text_was_exposed,
                 auth_failure=_is_auth_failure_error(exc),
+                wait_rate_limit_backoff=_wait_rate_limit_backoff,
             )
             consecutive_llm_errors = state.iteration.consecutive_llm_errors
             _force_convergence_next = state.iteration.force_convergence_next

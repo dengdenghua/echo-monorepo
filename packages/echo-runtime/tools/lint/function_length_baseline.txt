@@ -3,7 +3,7 @@
 
 runtime/core/cerebrum/react_loop_impl.py::_stream_react_loop_impl	894
 runtime/sensing/gateway/team_rooms_router.py::create_team_rooms_router	806
-runtime/core/cerebrum/react_model_stream.py::_phase_6b_model_stream	799
+runtime/core/cerebrum/react_model_stream.py::_phase_6b_model_stream	736
 runtime/sensing/gateway/_team_stream_topology.py::_drive_team_topology	779
 runtime/_cli_parser.py::_build_parser	778
 runtime/core/cerebrum/_react_execution_phase6d.py::_phase_6d_dispatch_and_observe	769
@@ -23,7 +23,6 @@ runtime/sensing/gateway/team_invitations_router.py::register_team_invitation_rou
 runtime/sensing/gateway/_observability_rollback_panels.py::register_rollback_panels_endpoints	601
 runtime/platform/ui/_app_routers_extra.py::mount_routers_b	589
 runtime/sensing/gateway/workspaces_router.py::create_workspaces_router	589
-runtime/sensing/gateway/config_router.py::create_config_router	585
 runtime/sensing/gateway/loop_router.py::create_loop_router	579
 runtime/sensing/gateway/capability_router.py::create_capability_router	578
 runtime/sensing/gateway/plugins_router.py::create_plugins_router	546
@@ -43,7 +42,6 @@ runtime/core/cerebrum/react_parallel_dispatch.py::_dispatch_parallel_actions	407
 runtime/core/cerebrum/_react_execution_phase6g.py::_phase_6g_housekeeping	406
 runtime/execution/suckers/_memory_skills_handlers.py::register_memory_skills	406
 runtime/platform/ui/_app_stack.py::wire_stack	396
-runtime/core/cerebrum/_react_context_helpers.py::_format_skill_catalog	391
 runtime/execution/subagents/_bridge_run.py::_SubagentRunMixin.run	390
 runtime/sensing/gateway/realtime_project_initiation.py::initiate_project	388
 runtime/execution/subagents/bridge.py::call_subagent	387
@@ -101,7 +99,6 @@ runtime/sensing/gateway/_tool_bridge_scoring.py::_persist_native_trajectory_safe
 runtime/execution/suckers/crawler_skills.py::_crawl_site	250
 runtime/execution/suckers/_delegation_skills_graph.py::_run_agent_graph	248
 runtime/core/cerebrum/_react_prompt_assembly_bootstrap.py::_emit_turn_start_events	247
-runtime/sensing/gateway/openai_gateway/stream_handler.py::_stream_chat	245
 runtime/sensing/gateway/deep_research_router.py::create_deep_research_router	244
 runtime/core/cerebrum/react_final_answer_guards_checks.py::_phase_6e_guards_and_step_emit	243
 runtime/execution/subagents/_bridge_result.py::_SubagentResultMixin._augment	243

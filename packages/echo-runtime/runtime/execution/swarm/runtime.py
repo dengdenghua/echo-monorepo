@@ -155,147 +155,186 @@ class SwarmRuntime:
                 if current_cancellation_token().is_cancelled:
                     all_results.extend(self._cancelled_layer_results(prepared))
                     break
-                phase = prepared.phase
-                phase_started_at = time.perf_counter()
-                events.append(
-                    SwarmEvent(
-                        type="phase_started",
-                        lane="workflow",
-                        task_id=graph.task_id,
-                        phase_index=phase.phase_index,
-                        node_ids=phase.node_ids,
-                        payload={
-                            "phase_index": phase.phase_index,
-                            "parallel": phase.parallel,
-                        },
-                    )
-                )
-                events.extend(
-                    _agent_assigned_events(
+                layer_results, phase_handoffs, phase_report, layer_parallelism = (
+                    self._run_prepared_layer(
                         graph.task_id,
-                        phase.phase_index,
-                        prepared.pairs,
+                        prepared,
+                        budget,
+                        accumulated_outputs=accumulated_outputs,
+                        events=events,
                     )
                 )
-                events.extend(
-                    _agent_started_events(
-                        graph.task_id,
-                        phase.phase_index,
-                        prepared.pairs,
-                    )
-                )
-                dispatched_results = self._dispatch(
-                    prepared.pairs, budget, seed_outputs=accumulated_outputs
-                )
-                layer_results = [
-                    *dispatched_results,
-                    *(r for _a, r in prepared.unmatched),
-                ]
                 all_results.extend(layer_results)
-                # Feed this layer's outputs forward for the next layer's refs.
-                for _r in layer_results:
-                    accumulated_outputs.update(getattr(_r, "outputs", None) or {})
-                phase_handoffs = _agent_handoffs(
-                    graph.task_id,
-                    phase.phase_index,
-                    [
-                        *(
-                            (a, r)
-                            for (a, _arm), r in zip(
-                                prepared.pairs, dispatched_results, strict=False
-                            )
-                        ),
-                        *prepared.unmatched,
-                    ],
-                )
                 all_handoffs.extend(phase_handoffs)
-                events.extend(
-                    _agent_finished_events(
-                        graph.task_id,
-                        phase.phase_index,
-                        layer_results,
-                    )
-                )
-                max_layer_parallelism = max(
-                    max_layer_parallelism,
-                    self._count_parallelism(prepared.pairs),
-                )
-                phase_report = _phase_report(
-                    phase=phase,
-                    results=layer_results,
-                    handoffs=phase_handoffs,
-                    wall_ms=(time.perf_counter() - phase_started_at) * 1000.0,
-                )
                 phase_reports.append(phase_report)
-                events.append(
-                    SwarmEvent(
-                        type="phase_finished",
-                        lane="workflow",
-                        task_id=graph.task_id,
-                        phase_index=phase.phase_index,
-                        node_ids=phase.node_ids,
-                        payload={
-                            "phase_index": phase.phase_index,
-                            "result_count": len(layer_results),
-                            "succeeded": phase_report.succeeded,
-                            "failed": phase_report.failed,
-                            "handoff_count": phase_report.handoff_count,
-                            "cost_usd": phase_report.cost_usd,
-                            "wall_ms": phase_report.wall_ms,
-                        },
-                    )
-                )
+                max_layer_parallelism = max(max_layer_parallelism, layer_parallelism)
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-
-            if self._journal is not None:
-                self._record_trajectories(graph.task_id, all_results)
-
-            total_cost_usd = sum(r.cost.usd for r in all_results)
-            all_success = bool(all_results) and all(r.status == "success" for r in all_results)
-
-            span.set_attribute(
-                "echo.swarm.parallelism",
-                max_layer_parallelism,
-            )
-            span.set_attribute("echo.swarm.total_cost_usd", total_cost_usd)
-            span.set_attribute("echo.swarm.all_successful", all_success)
-            events.append(
-                SwarmEvent(
-                    type="swarm_finished",
-                    lane="timeline",
-                    task_id=graph.task_id,
-                    payload={
-                        "all_successful": all_success,
-                        "total_cost_usd": total_cost_usd,
-                        "total_wall_ms": elapsed_ms,
-                        "parallelism_achieved": max_layer_parallelism,
-                        "handoff_count": len(all_handoffs),
-                        "phase_report_count": len(phase_reports),
-                    },
-                )
-            )
-
-            return SwarmResult(
+            return self._finalize_swarm_result(
                 task_id=graph.task_id,
-                arm_results=all_results,
-                parallelism_achieved=max_layer_parallelism,
-                total_wall_ms=elapsed_ms,
-                total_cost_usd=total_cost_usd,
-                all_successful=all_success,
+                span=span,
                 plan=plan,
+                validation=validation,
                 events=events,
-                handoffs=all_handoffs,
+                all_results=all_results,
+                all_handoffs=all_handoffs,
                 phase_reports=phase_reports,
-                contract_validation_issues=list(validation.errors),
-                contract_validation_warnings=list(validation.warnings),
-                completion_receipt=build_completion_receipt(
-                    ["completed" if r.status == "success" else r.status for r in all_results],
-                    contract_issues=list(validation.errors),
-                    contract_warnings=list(validation.warnings),
-                    artifact_count=sum(len(h.artifacts) for h in all_handoffs),
-                    output_present=any(bool(h.summary) for h in all_handoffs),
-                ).to_dict(),
+                max_layer_parallelism=max_layer_parallelism,
+                elapsed_ms=elapsed_ms,
             )
+
+    def _run_prepared_layer(
+        self,
+        task_id: TaskId,
+        prepared: _PreparedLayer,
+        budget: Budget,
+        *,
+        accumulated_outputs: dict[str, Any],
+        events: list[SwarmEvent],
+    ) -> tuple[list[ArmResult], list[AgentHandoff], SwarmPhaseReport, int]:
+        phase = prepared.phase
+        phase_started_at = time.perf_counter()
+        events.append(
+            SwarmEvent(
+                type="phase_started",
+                lane="workflow",
+                task_id=task_id,
+                phase_index=phase.phase_index,
+                node_ids=phase.node_ids,
+                payload={
+                    "phase_index": phase.phase_index,
+                    "parallel": phase.parallel,
+                },
+            )
+        )
+        events.extend(
+            _agent_assigned_events(
+                task_id,
+                phase.phase_index,
+                prepared.pairs,
+            )
+        )
+        events.extend(
+            _agent_started_events(
+                task_id,
+                phase.phase_index,
+                prepared.pairs,
+            )
+        )
+        dispatched_results = self._dispatch(
+            prepared.pairs, budget, seed_outputs=accumulated_outputs
+        )
+        layer_results = [
+            *dispatched_results,
+            *(r for _a, r in prepared.unmatched),
+        ]
+        # Feed this layer's outputs forward for the next layer's refs.
+        for _r in layer_results:
+            accumulated_outputs.update(getattr(_r, "outputs", None) or {})
+        phase_handoffs = _agent_handoffs(
+            task_id,
+            phase.phase_index,
+            [
+                *((a, r) for (a, _arm), r in zip(prepared.pairs, dispatched_results, strict=False)),
+                *prepared.unmatched,
+            ],
+        )
+        events.extend(
+            _agent_finished_events(
+                task_id,
+                phase.phase_index,
+                layer_results,
+            )
+        )
+        layer_parallelism = self._count_parallelism(prepared.pairs)
+        phase_report = _phase_report(
+            phase=phase,
+            results=layer_results,
+            handoffs=phase_handoffs,
+            wall_ms=(time.perf_counter() - phase_started_at) * 1000.0,
+        )
+        events.append(
+            SwarmEvent(
+                type="phase_finished",
+                lane="workflow",
+                task_id=task_id,
+                phase_index=phase.phase_index,
+                node_ids=phase.node_ids,
+                payload={
+                    "phase_index": phase.phase_index,
+                    "result_count": len(layer_results),
+                    "succeeded": phase_report.succeeded,
+                    "failed": phase_report.failed,
+                    "handoff_count": phase_report.handoff_count,
+                    "cost_usd": phase_report.cost_usd,
+                    "wall_ms": phase_report.wall_ms,
+                },
+            )
+        )
+        return layer_results, phase_handoffs, phase_report, layer_parallelism
+
+    def _finalize_swarm_result(
+        self,
+        *,
+        task_id: TaskId,
+        span: Any,
+        plan: SwarmPlan,
+        validation: Any,
+        events: list[SwarmEvent],
+        all_results: list[ArmResult],
+        all_handoffs: list[AgentHandoff],
+        phase_reports: list[SwarmPhaseReport],
+        max_layer_parallelism: int,
+        elapsed_ms: float,
+    ) -> SwarmResult:
+        if self._journal is not None:
+            self._record_trajectories(task_id, all_results)
+
+        total_cost_usd = sum(r.cost.usd for r in all_results)
+        all_success = bool(all_results) and all(r.status == "success" for r in all_results)
+
+        span.set_attribute(
+            "echo.swarm.parallelism",
+            max_layer_parallelism,
+        )
+        span.set_attribute("echo.swarm.total_cost_usd", total_cost_usd)
+        span.set_attribute("echo.swarm.all_successful", all_success)
+        events.append(
+            SwarmEvent(
+                type="swarm_finished",
+                lane="timeline",
+                task_id=task_id,
+                payload={
+                    "all_successful": all_success,
+                    "total_cost_usd": total_cost_usd,
+                    "total_wall_ms": elapsed_ms,
+                    "parallelism_achieved": max_layer_parallelism,
+                    "handoff_count": len(all_handoffs),
+                    "phase_report_count": len(phase_reports),
+                },
+            )
+        )
+
+        return SwarmResult(
+            task_id=task_id,
+            arm_results=all_results,
+            parallelism_achieved=max_layer_parallelism,
+            total_wall_ms=elapsed_ms,
+            total_cost_usd=total_cost_usd,
+            all_successful=all_success,
+            plan=plan,
+            events=events,
+            handoffs=all_handoffs,
+            phase_reports=phase_reports,
+            contract_validation_issues=list(validation.errors),
+            contract_validation_warnings=list(validation.warnings),
+            completion_receipt=build_completion_receipt(
+                ["completed" if r.status == "success" else r.status for r in all_results],
+                contract_issues=list(validation.errors),
+                contract_warnings=list(validation.warnings),
+                artifact_count=sum(len(h.artifacts) for h in all_handoffs),
+                output_present=any(bool(h.summary) for h in all_handoffs),
+            ).to_dict(),
+        )
 
     @staticmethod
     def _cancelled_layer_results(prepared: _PreparedLayer) -> list[ArmResult]:

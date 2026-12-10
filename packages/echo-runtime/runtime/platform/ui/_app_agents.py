@@ -27,54 +27,44 @@ def _collaboration_store_for_app(ctx: Any) -> Any:
     return store
 
 
-def mount_agents(
-    ctx: AppContext,
-    *,
-    agent_registry: Any,
-    group_registry: Any,
-) -> None:
-    """Mount agents + team-rooms + team-tasks routers; return adv. context."""
-    app = ctx.app
-    stack = ctx.stack
-    state = ctx.state
+def _load_default_agent_registry(stack: Any) -> Any:
+    """Auto-load agents when registry was not provided."""
+    try:
+        from runtime.execution.agents.base import AgentRegistry
+        from runtime.execution.agents.loader import load_all_agents
 
-    # Auto-load agents if registry was not provided (e.g. cli.py failed
-    # to build one due to missing runtime deps). This ensures /api/agents
-    # is always available so the frontend agent picker works.
-    if agent_registry is None:
+        agent_registry = AgentRegistry()
+        _runtime = stack.runtime if stack is not None else None
+        if _runtime is not None:
+            for agent in load_all_agents(_runtime):
+                try:
+                    agent_registry.register(agent)
+                except (TypeError, ValueError, KeyError):
+                    continue
         try:
-            from runtime.execution.agents.base import AgentRegistry
-            from runtime.execution.agents.loader import load_all_agents
+            from runtime.execution.agents.presets import make_admin_agent
 
-            agent_registry = AgentRegistry()
-            _runtime = stack.runtime if stack is not None else None
             if _runtime is not None:
-                for agent in load_all_agents(_runtime):
-                    try:
-                        agent_registry.register(agent)
-                    except (TypeError, ValueError, KeyError):
-                        continue
-            # Also load admin explicitly (excluded from load_all_agents)
-            try:
-                from runtime.execution.agents.presets import make_admin_agent
-
-                if _runtime is not None:
-                    agent_registry.register(make_admin_agent(_runtime))
-            except (
-                ImportError,
-                AttributeError,
-                TypeError,
-                ValueError,
-            ):  # — optional agent preset; skip if unavailable
-                pass
+                agent_registry.register(make_admin_agent(_runtime))
         except (
             ImportError,
             AttributeError,
             TypeError,
-            OSError,
-        ):  # — optional agent preset group; skip if unavailable
+            ValueError,
+        ):  # — optional agent preset; skip if unavailable
             pass
-    ctx.agent_registry = agent_registry
+        return agent_registry
+    except (
+        ImportError,
+        AttributeError,
+        TypeError,
+        OSError,
+    ):  # — optional agent preset group; skip if unavailable
+        return None
+
+
+def _bind_agent_registry_consumers(stack: Any, agent_registry: Any) -> None:
+    """Rebind org, regeneration scheduler, and evolution trigger to registry."""
     if agent_registry is not None:
         try:
             from runtime.execution.agents.org_management import bind_org_agent_registry
@@ -89,9 +79,6 @@ def mount_agents(
                 exc,
             )
 
-    # Regeneration starts during ``wire_stack`` but this compatibility loader
-    # runs afterwards. Rebind so fitness/drift always resolve against the
-    # actual runtime registry, never ``stack.config.name``.
     if stack is not None:
         try:
             from runtime.safety.recovery.scheduler import get_scheduler
@@ -103,9 +90,6 @@ def mount_agents(
                 exc,
             )
 
-    # ``wire_stack`` runs before this fallback loader.  Rebind the evolution
-    # trigger after mounting so create_app(stack=..., agent_registry=None)
-    # still evaluates the actual registered agents instead of the app name.
     if stack is not None and getattr(stack, "is_llm_planner", False):
         try:
             from runtime.safety.evolution.auto_trigger import get_auto_trigger
@@ -117,39 +101,16 @@ def mount_agents(
                 exc,
             )
 
-    if agent_registry is not None:
-        from runtime.sensing.gateway.agents_router import create_agents_router
 
-        app.include_router(
-            create_agents_router(
-                registry=agent_registry,
-                identity_store=ctx.identity_store,
-                require_auth=ctx.require_auth,
-                jwt_secret=ctx.jwt_secret,
-                jwt_issuer=ctx.jwt_issuer,
-                jwt_audience=ctx.jwt_audience,
-                journal=state.journal,  # /api/conversations/*
-                group_registry=group_registry,  # /api/groups/*
-                runtime=stack.runtime if stack is not None else None,  # /api/agents/{id}/reload
-                allow_local_workspace_access=ctx.allow_local_workspace_access,
-            )
-        )
-
-        # Filesystem watcher · auto-reload agents on disk edits.
-        # Saves a SOUL.md → watchdog fires → registry.replace() → next
-        # turn uses the new persona. Manual POST /api/agents/<id>/reload
-        # still works even without watchdog installed. The observer lives
-        # with the app lifespan: started on startup, reaped on shutdown.
-        if stack is not None and hasattr(stack, "runtime"):
-            from runtime.platform.ui.agent_watcher_lifecycle import (
-                register_agent_watcher_lifecycle,
-            )
-
-            register_agent_watcher_lifecycle(app, registry=agent_registry, runtime=stack.runtime)
-
+def _mount_team_routers(ctx: AppContext, stack: Any) -> None:
+    """Configure collaboration realtime and mount team-rooms + team-tasks routers."""
     from runtime.platform.ui.team_twin_speaker import make_twin_responder
     from runtime.sensing.gateway.team_rooms_router import create_team_rooms_router
+    from runtime.sensing.gateway.team_tasks_router import create_team_tasks_router
 
+    from ._app_realtime import configure_collaboration_realtime
+
+    app = ctx.app
     _collaboration_store_for_app(ctx)
 
     def _project_room_to_collaboration(room: dict[str, Any]) -> None:
@@ -164,8 +125,6 @@ def mount_agents(
         if callable(delete_room):
             delete_room(room_id)
 
-    from ._app_realtime import configure_collaboration_realtime
-
     configure_collaboration_realtime(ctx)
     team_rooms_router = create_team_rooms_router(
         shared_bus=ctx.shared_realtime,
@@ -176,9 +135,6 @@ def mount_agents(
         jwt_issuer=ctx.jwt_issuer,
         jwt_audience=ctx.jwt_audience,
         reset_callback=getattr(getattr(app.state, "thread_store", None), "clear", None),
-        # Bridge bound digital twins to the model router so they actually
-        # generate + emit speech when the floor reaches them. None-safe: no
-        # router (e.g. no planner) → twins stay silent, human paths unchanged.
         room_projection=_project_room_to_collaboration,
         room_delete_projection=_delete_room_from_collaboration,
         collaboration_store=app.state.collaboration_store,
@@ -192,10 +148,6 @@ def mount_agents(
     app.state.team_rooms_router = team_rooms_router
     app.include_router(team_rooms_router)
     ctx.team_rooms_router = team_rooms_router
-
-    # Team tasks: persistent task units inside team rooms (HACO M0).
-    # Same auth knobs as team_rooms_router so a single actor flows through.
-    from runtime.sensing.gateway.team_tasks_router import create_team_tasks_router
 
     _broadcast_room = getattr(team_rooms_router, "broadcast", None)
     _resolve_room_members = getattr(team_rooms_router, "list_room_members", None)
@@ -215,9 +167,6 @@ def mount_agents(
                     "company task sync failed for team event",
                     exc_info=True,
                 )
-        # _broadcast has a kw-only ``exclude`` arg; the team-tasks router
-        # uses a 2-arg shape, so we adapt here rather than leaking the
-        # rooms-router signature through the tasks router contract.
         if _broadcast_room is None:
             return
         await _broadcast_room(room_id, payload)
@@ -238,3 +187,48 @@ def mount_agents(
     app.state.team_tasks_router = team_tasks_router
     app.include_router(team_tasks_router)
     ctx.team_tasks_router = team_tasks_router
+
+
+def mount_agents(
+    ctx: AppContext,
+    *,
+    agent_registry: Any,
+    group_registry: Any,
+) -> None:
+    """Mount agents + team-rooms + team-tasks routers; return adv. context."""
+    app = ctx.app
+    stack = ctx.stack
+    state = ctx.state
+
+    if agent_registry is None:
+        agent_registry = _load_default_agent_registry(stack)
+    ctx.agent_registry = agent_registry
+    _bind_agent_registry_consumers(stack, agent_registry)
+
+    if agent_registry is not None:
+        from runtime.sensing.gateway.agents_router import create_agents_router
+
+        app.include_router(
+            create_agents_router(
+                registry=agent_registry,
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+                journal=state.journal,  # /api/conversations/*
+                group_registry=group_registry,  # /api/groups/*
+                runtime=stack.runtime if stack is not None else None,  # /api/agents/{id}/reload
+                allow_local_workspace_access=ctx.allow_local_workspace_access,
+            )
+        )
+
+        # Filesystem watcher · auto-reload agents on disk edits.
+        if stack is not None and hasattr(stack, "runtime"):
+            from runtime.platform.ui.agent_watcher_lifecycle import (
+                register_agent_watcher_lifecycle,
+            )
+
+            register_agent_watcher_lifecycle(app, registry=agent_registry, runtime=stack.runtime)
+
+    _mount_team_routers(ctx, stack)

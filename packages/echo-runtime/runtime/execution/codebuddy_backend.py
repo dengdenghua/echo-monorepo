@@ -357,6 +357,113 @@ async def _acquire_codebuddy_session(
     return client, cleanup, sid, session, False
 
 
+def _acp_config_fingerprint(
+    *,
+    model: str,
+    reasoning_effort: str | None,
+    autocompact: int | None,
+    system: str,
+    has_tools: bool,
+) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            {
+                "model": model,
+                "effort": reasoning_effort,
+                "autocompact": autocompact,
+                "system": system,
+                "has_tools": has_tools,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+async def _start_acp_client(
+    *,
+    base_cmd: list[str],
+    system: str,
+    model: str,
+    reasoning_effort: str | None,
+    autocompact: int | None,
+    on_permission: Any,
+    on_update: Any,
+) -> tuple[AcpClient, Callable[[], None]]:
+    temp_dir = tempfile.TemporaryDirectory(
+        prefix="echo-codebuddy-acp-",
+        ignore_cleanup_errors=True,
+    )
+    temp_root = Path(temp_dir.name)
+    system_path = temp_root / "system.txt"
+    system_path.write_text(system, encoding="utf-8")
+    with contextlib.suppress(OSError):
+        system_path.chmod(0o600)
+    argv = [*base_cmd, "--acp", "--tools", "", "--permission-mode", "dontAsk"]
+    argv += [
+        "--setting-sources",
+        "local",
+        "--settings",
+        json.dumps({"disableAllHooks": True, "enabledPlugins": {}}),
+        "--system-prompt-file",
+        str(system_path),
+    ]
+    if reasoning_effort is not None:
+        argv += ["--effort", reasoning_effort]
+    if autocompact is not None:
+        argv += ["--autocompact", str(autocompact)]
+    if model != "auto":
+        argv += ["--model", model]
+    client = AcpClient(
+        argv,
+        cwd=temp_root,
+        env=child_environment(),
+        permission_handler=on_permission,
+        on_update=on_update,
+    )
+    try:
+        await client.start()
+        await client.initialize(client_name="echo-ai", client_version="1.0.0")
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await client.aclose()
+        with contextlib.suppress(Exception):
+            temp_dir.cleanup()
+        raise
+    return client, temp_dir.cleanup
+
+
+async def _release_acp_session(
+    *,
+    pool: AcpSessionPool | None,
+    pool_key: AcpPoolKey,
+    client: AcpClient | None,
+    cleanup: Callable[[], None] | None,
+    session_id: str,
+    reusable: bool,
+) -> None:
+    if client is not None:
+        if session_id and (pool is None or not reusable):
+            await client.close_session(session_id)
+        client.clear_stale_updates()
+        if pool is not None:
+            await pool.release(
+                pool_key,
+                client,
+                cleanup=cleanup,
+                last_session_id=session_id or None,
+                reusable=reusable,
+            )
+        else:
+            with contextlib.suppress(Exception):
+                await client.aclose()
+            if cleanup is not None:
+                with contextlib.suppress(Exception):
+                    cleanup()
+    elif cleanup is not None:
+        with contextlib.suppress(Exception):
+            cleanup()
+
+
 async def _stream_prompt_acp(
     *,
     text: str,
@@ -407,61 +514,24 @@ async def _stream_prompt_acp(
     )
     base_cmd = command(binary)
     base_cwd = Path(cwd).resolve() if cwd else None
-    config_fp = hashlib.sha256(
-        json.dumps(
-            {
-                "model": model,
-                "effort": reasoning_effort,
-                "autocompact": autocompact,
-                "system": system,
-                "has_tools": host_mcp is not None,
-            },
-            sort_keys=True,
-        ).encode("utf-8")
-    ).hexdigest()[:16]
+    config_fp = _acp_config_fingerprint(
+        model=model,
+        reasoning_effort=reasoning_effort,
+        autocompact=autocompact,
+        system=system,
+        has_tools=host_mcp is not None,
+    )
 
     async def create_client() -> tuple[AcpClient, Callable[[], None]]:
-        temp_dir = tempfile.TemporaryDirectory(
-            prefix="echo-codebuddy-acp-",
-            ignore_cleanup_errors=True,
-        )
-        temp_root = Path(temp_dir.name)
-        system_path = temp_root / "system.txt"
-        system_path.write_text(system, encoding="utf-8")
-        with contextlib.suppress(OSError):
-            system_path.chmod(0o600)
-        argv = [*base_cmd, "--acp", "--tools", "", "--permission-mode", "dontAsk"]
-        argv += [
-            "--setting-sources",
-            "local",
-            "--settings",
-            json.dumps({"disableAllHooks": True, "enabledPlugins": {}}),
-            "--system-prompt-file",
-            str(system_path),
-        ]
-        if reasoning_effort is not None:
-            argv += ["--effort", reasoning_effort]
-        if autocompact is not None:
-            argv += ["--autocompact", str(autocompact)]
-        if model != "auto":
-            argv += ["--model", model]
-        client = AcpClient(
-            argv,
-            cwd=temp_root,
-            env=child_environment(),
-            permission_handler=on_permission,
+        return await _start_acp_client(
+            base_cmd=base_cmd,
+            system=system,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            autocompact=autocompact,
+            on_permission=on_permission,
             on_update=on_update,
         )
-        try:
-            await client.start()
-            await client.initialize(client_name="echo-ai", client_version="1.0.0")
-        except BaseException:
-            with contextlib.suppress(Exception):
-                await client.aclose()
-            with contextlib.suppress(Exception):
-                temp_dir.cleanup()
-            raise
-        return client, temp_dir.cleanup
 
     pool_key = AcpPoolKey(
         loop_id=id(asyncio.get_running_loop()),
@@ -538,27 +608,14 @@ async def _stream_prompt_acp(
         reusable = False
         raise CodeBuddyError(failure_message(str(exc))) from exc
     finally:
-        if client is not None:
-            if session_id and (pool is None or not reusable):
-                await client.close_session(session_id)
-            client.clear_stale_updates()
-            if pool is not None:
-                await pool.release(
-                    pool_key,
-                    client,
-                    cleanup=cleanup,
-                    last_session_id=session_id or None,
-                    reusable=reusable,
-                )
-            else:
-                with contextlib.suppress(Exception):
-                    await client.aclose()
-                if cleanup is not None:
-                    with contextlib.suppress(Exception):
-                        cleanup()
-        elif cleanup is not None:
-            with contextlib.suppress(Exception):
-                cleanup()
+        await _release_acp_session(
+            pool=pool,
+            pool_key=pool_key,
+            client=client,
+            cleanup=cleanup,
+            session_id=session_id,
+            reusable=reusable,
+        )
 
 
 @leased("codebuddy")

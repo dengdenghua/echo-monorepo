@@ -366,6 +366,178 @@ def _resume_turns(
         recovery_claim.release()
 
 
+_THREAD_SNAPSHOT_STATUS_MAP: dict[TurnStatus, str] = {
+    TurnStatus.IN_PROGRESS: "running",
+    TurnStatus.PAUSED: "paused",
+    TurnStatus.CANCELLED: "cancelled",
+    TurnStatus.INTERRUPTED: "disconnected",
+    TurnStatus.FAILED: "failed",
+    TurnStatus.COMPLETED: "idle",
+}
+
+_SNAPSHOT_CONTEXT_KEYS: tuple[str, ...] = (
+    "mode",
+    "agent",
+    "agent_name",
+    "private_conversation",
+    "workspace_path",
+    "workspace_scope",
+    "personal_workspace_path",
+    "personal_workspace_enabled",
+    "owner_actor_id",
+    "actor_id",
+    "tenant_id",
+)
+
+
+def _build_thread_snapshot_payload(
+    store: Any,
+    thread_id: str,
+    turns: list[Any],
+    intent: ParsedIntent | None,
+) -> tuple[str, dict[str, Any], dict[str, Any], Any]:
+    messages, artifacts, todos = _flatten_turns_to_messages(turns)
+    latest_turn = turns[-1] if turns else None
+    thread_status = (
+        _THREAD_SNAPSHOT_STATUS_MAP.get(latest_turn.status, "idle")
+        if latest_turn is not None
+        else "idle"
+    )
+    title = _title_from_messages(messages) or ""
+    values: dict[str, Any] = {
+        "title": title,
+        "messages": messages,
+        "artifacts": artifacts,
+        "lifecycle": {
+            "status": thread_status,
+            "turn_id": latest_turn.id if latest_turn is not None else None,
+            "objective_id": latest_turn.objective_id if latest_turn is not None else None,
+            "task_id": latest_turn.task_id if latest_turn is not None else None,
+            "checkpoint_id": latest_turn.checkpoint_id if latest_turn is not None else None,
+            "outcome_reason": latest_turn.outcome_reason if latest_turn is not None else None,
+        },
+    }
+    if todos is not None:
+        values["todos"] = todos
+
+    uc = (intent.user_context or {}) if intent is not None else {}
+    metadata: dict[str, Any] = {}
+    for key in _SNAPSHOT_CONTEXT_KEYS:
+        v = uc.get(key) if isinstance(uc, dict) else None
+        if v is not None:
+            # ThreadStateStore.search() filters by ``metadata.agent``
+            # so we normalise the key name the sidebar expects.
+            if key == "actor_id":
+                metadata.setdefault("owner_actor_id", v)
+            elif key == "agent_name":
+                metadata["agent"] = v
+            else:
+                metadata[key] = v
+    latest_params = getattr(latest_turn, "params", None) if latest_turn is not None else None
+    latest_model = str(getattr(latest_params, "model", None) or "").strip()
+    if latest_model and latest_model.lower() not in ("auto", "echo-ai"):
+        metadata["last_model"] = latest_model
+
+    # A realtime turn carries client context, so it must not be able to
+    # replace the filesystem allocation or owner previously established
+    # by the authenticated thread HTTP boundary. Local/user-selected
+    # workspaces have no server marker and retain their legacy behavior.
+    existing = store.get(thread_id) if hasattr(store, "get") else None
+    existing_metadata: dict[str, Any] = {}
+    if isinstance(existing, dict):
+        raw_existing_metadata = existing.get("metadata")
+        if isinstance(raw_existing_metadata, dict):
+            existing_metadata = raw_existing_metadata
+    if existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY) == MANAGED_WORKSPACE_MARKER:
+        metadata = strip_client_workspace_metadata(metadata)
+    # Preserve established thread ownership and tenant across sibling turns
+    # (including shared group chats where another member posts a turn).
+    for protected_key in ("owner_actor_id", "tenant_id"):
+        protected_value = existing_metadata.get(protected_key)
+        if (
+            isinstance(protected_value, str)
+            and protected_value.strip()
+            or (
+                existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY) == MANAGED_WORKSPACE_MARKER
+                and protected_value is not None
+            )
+        ):
+            metadata[protected_key] = protected_value
+    return thread_status, values, metadata, latest_turn
+
+
+def _broadcast_cowork_agent_projection(
+    runtime: CerebrumRuntime,
+    thread_id: str,
+    turns: list[Any],
+    intent: ParsedIntent | None,
+) -> None:
+    # Keep the linked group room symmetric with the thread timeline: user
+    # prompts and completed agent answers must both be durable room
+    # messages. This is idempotent by source item id and safe to retry on
+    # every terminal snapshot.
+    projected_agent_messages = _persist_cowork_agent_messages(
+        runtime,
+        thread_id=thread_id,
+        turns=turns,
+        intent=intent,
+    )
+    uc = (intent.user_context or {}) if intent is not None else {}
+    if projected_agent_messages <= 0 or not isinstance(uc, dict):
+        return
+    room_id = str(uc.get("cowork_room_id") or "").strip()
+    router = getattr(runtime, "_team_rooms_router", None)
+    if not room_id or router is None:
+        return
+    from .collaboration_events import broadcast_thread_update
+
+    async def _notify_agent_projection() -> None:
+        await broadcast_thread_update(
+            router,
+            room_id=room_id,
+            thread_id=thread_id,
+            reason="message",
+        )
+
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        schedule_broadcast = getattr(router, "schedule_broadcast", None)
+        if callable(schedule_broadcast):
+            schedule_broadcast(room_id, _notify_agent_projection())
+    else:
+        task = running_loop.create_task(_notify_agent_projection())
+        task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+
+def _schedule_session_title_refresh(
+    session_titles: Any,
+    thread_id: str,
+    latest_turn: Any,
+) -> None:
+    # Auto-title is a first-*completed*-turn enhancement. Running it for a
+    # prompt that the user just cancelled both wastes another model call
+    # and holds the live ``turn/completed`` notification behind that call,
+    # making a 50 ms cancellation look several seconds slow in the UI.
+    # Failed/paused/interrupted turns also must not consume the one-shot
+    # ``title_auto_attempted`` marker before a real answer exists.
+    if (
+        session_titles is None
+        or latest_turn is None
+        or latest_turn.status is not TurnStatus.COMPLETED
+    ):
+        return
+    try:
+        running_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        session_titles.maybe_auto_refresh(thread_id)
+    else:
+        title_task = running_loop.create_task(
+            asyncio.to_thread(session_titles.maybe_auto_refresh, thread_id)
+        )
+        title_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+
 def _snapshot_to_thread_store(
     runtime: CerebrumRuntime,
     thread_id: str,
@@ -409,91 +581,9 @@ def _snapshot_to_thread_store(
     if store is None:
         return
     try:
-        messages, artifacts, todos = _flatten_turns_to_messages(turns)
-        latest_turn = turns[-1] if turns else None
-        thread_status = (
-            {
-                TurnStatus.IN_PROGRESS: "running",
-                TurnStatus.PAUSED: "paused",
-                TurnStatus.CANCELLED: "cancelled",
-                TurnStatus.INTERRUPTED: "disconnected",
-                TurnStatus.FAILED: "failed",
-                TurnStatus.COMPLETED: "idle",
-            }.get(latest_turn.status, "idle")
-            if latest_turn is not None
-            else "idle"
+        thread_status, values, metadata, latest_turn = _build_thread_snapshot_payload(
+            store, thread_id, turns, intent
         )
-        title = _title_from_messages(messages) or ""
-        values: dict[str, Any] = {
-            "title": title,
-            "messages": messages,
-            "artifacts": artifacts,
-            "lifecycle": {
-                "status": thread_status,
-                "turn_id": latest_turn.id if latest_turn is not None else None,
-                "objective_id": latest_turn.objective_id if latest_turn is not None else None,
-                "task_id": latest_turn.task_id if latest_turn is not None else None,
-                "checkpoint_id": latest_turn.checkpoint_id if latest_turn is not None else None,
-                "outcome_reason": latest_turn.outcome_reason if latest_turn is not None else None,
-            },
-        }
-        if todos is not None:
-            values["todos"] = todos
-        uc = (intent.user_context or {}) if intent is not None else {}
-        metadata: dict[str, Any] = {}
-        for key in (
-            "mode",
-            "agent",
-            "agent_name",
-            "private_conversation",
-            "workspace_path",
-            "workspace_scope",
-            "personal_workspace_path",
-            "personal_workspace_enabled",
-            "owner_actor_id",
-            "actor_id",
-            "tenant_id",
-        ):
-            v = uc.get(key) if isinstance(uc, dict) else None
-            if v is not None:
-                # ThreadStateStore.search() filters by ``metadata.agent``
-                # so we normalise the key name the sidebar expects.
-                if key == "actor_id":
-                    metadata.setdefault("owner_actor_id", v)
-                elif key == "agent_name":
-                    metadata["agent"] = v
-                else:
-                    metadata[key] = v
-        latest_params = getattr(latest_turn, "params", None) if latest_turn is not None else None
-        latest_model = str(getattr(latest_params, "model", None) or "").strip()
-        if latest_model and latest_model.lower() not in ("auto", "echo-ai"):
-            metadata["last_model"] = latest_model
-        # A realtime turn carries client context, so it must not be able to
-        # replace the filesystem allocation or owner previously established
-        # by the authenticated thread HTTP boundary. Local/user-selected
-        # workspaces have no server marker and retain their legacy behavior.
-        existing = store.get(thread_id) if hasattr(store, "get") else None
-        existing_metadata: dict[str, Any] = {}
-        if isinstance(existing, dict):
-            raw_existing_metadata = existing.get("metadata")
-            if isinstance(raw_existing_metadata, dict):
-                existing_metadata = raw_existing_metadata
-        if existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY) == MANAGED_WORKSPACE_MARKER:
-            metadata = strip_client_workspace_metadata(metadata)
-        # Preserve established thread ownership and tenant across sibling turns
-        # (including shared group chats where another member posts a turn).
-        for protected_key in ("owner_actor_id", "tenant_id"):
-            protected_value = existing_metadata.get(protected_key)
-            if (
-                isinstance(protected_value, str)
-                and protected_value.strip()
-                or (
-                    existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY)
-                    == MANAGED_WORKSPACE_MARKER
-                    and protected_value is not None
-                )
-            ):
-                metadata[protected_key] = protected_value
         store.ensure_thread(
             thread_id,
             metadata=metadata,
@@ -506,59 +596,8 @@ def _snapshot_to_thread_store(
             metadata=metadata if metadata else None,
             status=thread_status,
         )
-        # Keep the linked group room symmetric with the thread timeline: user
-        # prompts and completed agent answers must both be durable room
-        # messages. This is idempotent by source item id and safe to retry on
-        # every terminal snapshot.
-        projected_agent_messages = _persist_cowork_agent_messages(
-            runtime,
-            thread_id=thread_id,
-            turns=turns,
-            intent=intent,
-        )
-        if projected_agent_messages > 0 and isinstance(uc, dict):
-            room_id = str(uc.get("cowork_room_id") or "").strip()
-            router = getattr(runtime, "_team_rooms_router", None)
-            if room_id and router is not None:
-                from .collaboration_events import broadcast_thread_update
-
-                async def _notify_agent_projection() -> None:
-                    await broadcast_thread_update(
-                        router,
-                        room_id=room_id,
-                        thread_id=thread_id,
-                        reason="message",
-                    )
-
-                try:
-                    running_loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    schedule_broadcast = getattr(router, "schedule_broadcast", None)
-                    if callable(schedule_broadcast):
-                        schedule_broadcast(room_id, _notify_agent_projection())
-                else:
-                    task = running_loop.create_task(_notify_agent_projection())
-                    task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
-        # Auto-title is a first-*completed*-turn enhancement. Running it for a
-        # prompt that the user just cancelled both wastes another model call
-        # and holds the live ``turn/completed`` notification behind that call,
-        # making a 50 ms cancellation look several seconds slow in the UI.
-        # Failed/paused/interrupted turns also must not consume the one-shot
-        # ``title_auto_attempted`` marker before a real answer exists.
-        if (
-            session_titles is not None
-            and latest_turn is not None
-            and latest_turn.status is TurnStatus.COMPLETED
-        ):
-            try:
-                running_loop = asyncio.get_running_loop()
-            except RuntimeError:
-                session_titles.maybe_auto_refresh(thread_id)
-            else:
-                title_task = running_loop.create_task(
-                    asyncio.to_thread(session_titles.maybe_auto_refresh, thread_id)
-                )
-                title_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+        _broadcast_cowork_agent_projection(runtime, thread_id, turns, intent)
+        _schedule_session_title_refresh(session_titles, thread_id, latest_turn)
     except Exception as exc:  # noqa: BLE001
         # Not fatal (the realtime event log is the durable record), but a
         # swallowed snapshot write used to silently freeze thread status /

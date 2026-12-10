@@ -605,31 +605,7 @@ class HostToolBroker:
         if not advertised or not call_id:
             return dynamic_tool_failure("dynamic tool and callId are required")
         if advertised == DEFERRED_DISCOVERY_TOOL_NAME and self._deferred_catalog:
-            arguments = params.get("arguments")
-            if arguments is None:
-                arguments = {}
-            if not isinstance(arguments, dict):
-                return dynamic_tool_failure("dynamic tool arguments must be a JSON object")
-            try:
-                limit = int(arguments.get("limit", 8))
-            except (TypeError, ValueError):
-                limit = 8
-            discovered = search_deferred_specs(
-                self._deferred_catalog,
-                query=str(arguments.get("query") or ""),
-                limit=limit,
-            )
-            return validate_dynamic_tool_response(
-                {
-                    "contentItems": [
-                        {
-                            "type": "inputText",
-                            "text": json.dumps(discovered, ensure_ascii=False),
-                        }
-                    ],
-                    "success": True,
-                }
-            )
+            return self._handle_deferred_discovery(params)
         entry = self._entries.get(advertised)
         if entry is None:
             return dynamic_tool_failure("dynamic tool is not in this turn's Echo catalog")
@@ -666,87 +642,11 @@ class HostToolBroker:
             # then refuses only made the user approve the same file twice.
             return dynamic_tool_failure(outside)
 
-        preview = _approval_preview(arguments)
-        risk, action, policy = approval_action_for_tool(
-            entry.skill_name,
-            preview,
-            policy=self._metadata.get("approval_risk_policy"),
-            permission_mode=self._metadata.get("permission_mode"),
+        approval_handled, unconfined_consent, denied = await self._authorize_tool_call(
+            entry, arguments, call_id
         )
-        if (
-            _TAINT_ORDER.get(self._taint, 0) >= _TAINT_ORDER["medium"]
-            and risk.level in {"medium", "high", "critical"}
-            and action not in {"deny", "ask", "confirm"}
-        ):
-            action = "ask"
-        auto_approve = self._server_auto_approve
-        if action == "deny":
-            return dynamic_tool_failure(
-                f"denied by Echo approval policy (risk={risk.level}: {risk.reason})"
-            )
-        refused = self._network_denials.refusal(entry.skill_name, risk, arguments)
-        if refused is not None:
-            return dynamic_tool_failure(f"denied by Echo approval policy: {refused}")
-
-        approval_handled = False
-        # Approving a command on a host without a hard sandbox also approves
-        # running it unconfined, so the card says so and the process layer
-        # does not ask a second time.
-        unconfined_consent = False
-        if action in {"ask", "confirm"} and not auto_approve:
-            unconfined = (
-                bool(PROCESS_RISK_CATEGORIES.intersection(risk.categories))
-                and host_lacks_hard_sandbox()
-            )
-            outer_request = EchoApprovalRequest(
-                thread_id=self._outer_thread_id,
-                tool_name=entry.skill_name,
-                tool_call_id=call_id,
-                args_preview=preview,
-                detail=(
-                    "The execution engine requested an Echo tool "
-                    f"(risk={risk.level}: {risk.reason}; action={action}; "
-                    f"policy={policy.to_dict()})"
-                )[:1_000],
-                unconfined=unconfined,
-            )
-            try:
-                decision = await asyncio.to_thread(
-                    self._approval_provider.request,
-                    outer_request,
-                    timeout=120.0,
-                )
-            except (OSError, RuntimeError, TimeoutError):
-                return dynamic_tool_failure("Echo approval failed closed")
-            if not decision.approved:
-                self._network_denials.note_denial(entry.skill_name, risk, arguments)
-                reason = decision.reason or "user declined the tool request"
-                # These failures occur before _execute_sync. Distinguish an
-                # unanswered approval from an uncertain handler timeout so the
-                # model cannot imply that a click/key might already have run.
-                if reason == "timeout":
-                    reason = (
-                        "Echo approval timed out (approval_timeout); this tool call "
-                        "was not executed. Do not report a handler timeout or retry "
-                        "the action automatically."
-                    )
-                elif reason == "connection_lost":
-                    reason = (
-                        "Echo approval connection was lost (approval_connection_lost); "
-                        "this tool call was not executed."
-                    )
-                if is_network_risk(risk):
-                    reason += (
-                        " — this network access was refused; do not retry it or reach "
-                        "the same target through another tool"
-                    )
-                return dynamic_tool_failure(reason)
-            if self._interrupted():
-                return dynamic_tool_failure("outer Echo turn was interrupted")
-            approval_handled = True
-            unconfined_consent = unconfined and is_human_provider(self._approval_provider)
-        elif auto_approve:
-            approval_handled = True
+        if denied is not None:
+            return denied
 
         try:
             output, is_error, observed_taint, image_items = await run_broker_sync(
@@ -793,21 +693,136 @@ class HostToolBroker:
                 }
             )
 
-        self._results[call_id] = (advertised, fingerprint, result)
-        self._result_cache_chars += sum(
-            len(item.get("text", item.get("imageUrl", item.get("audioUrl", ""))))
-            for item in result["contentItems"]
+        return self._cache_result(call_id, advertised, fingerprint, result)
+
+    def _handle_deferred_discovery(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            return dynamic_tool_failure("dynamic tool arguments must be a JSON object")
+        try:
+            limit = int(arguments.get("limit", 8))
+        except (TypeError, ValueError):
+            limit = 8
+        discovered = search_deferred_specs(
+            self._deferred_catalog, query=str(arguments.get("query") or ""), limit=limit
         )
+        return validate_dynamic_tool_response(
+            {
+                "contentItems": [
+                    {"type": "inputText", "text": json.dumps(discovered, ensure_ascii=False)}
+                ],
+                "success": True,
+            }
+        )
+
+    async def _authorize_tool_call(
+        self, entry: _CatalogEntry, arguments: dict[str, Any], call_id: str
+    ) -> tuple[bool, bool, dict[str, Any] | None]:
+        preview = _approval_preview(arguments)
+        risk, action, policy = approval_action_for_tool(
+            entry.skill_name,
+            preview,
+            policy=self._metadata.get("approval_risk_policy"),
+            permission_mode=self._metadata.get("permission_mode"),
+        )
+        if (
+            _TAINT_ORDER.get(self._taint, 0) >= _TAINT_ORDER["medium"]
+            and risk.level in {"medium", "high", "critical"}
+            and action not in {"deny", "ask", "confirm"}
+        ):
+            action = "ask"
+        auto_approve = self._server_auto_approve
+        if action == "deny":
+            return (
+                False,
+                False,
+                dynamic_tool_failure(
+                    f"denied by Echo approval policy (risk={risk.level}: {risk.reason})"
+                ),
+            )
+        refused = self._network_denials.refusal(entry.skill_name, risk, arguments)
+        if refused is not None:
+            return False, False, dynamic_tool_failure(f"denied by Echo approval policy: {refused}")
+
+        approval_handled = False
+        # Approving a command on a host without a hard sandbox also approves
+        # running it unconfined, so the card says so and the process layer
+        # does not ask a second time.
+        unconfined_consent = False
+        if action in {"ask", "confirm"} and not auto_approve:
+            unconfined = (
+                bool(PROCESS_RISK_CATEGORIES.intersection(risk.categories))
+                and host_lacks_hard_sandbox()
+            )
+            outer_request = EchoApprovalRequest(
+                thread_id=self._outer_thread_id,
+                tool_name=entry.skill_name,
+                tool_call_id=call_id,
+                args_preview=preview,
+                detail=(
+                    "The execution engine requested an Echo tool "
+                    f"(risk={risk.level}: {risk.reason}; action={action}; "
+                    f"policy={policy.to_dict()})"
+                )[:1_000],
+                unconfined=unconfined,
+            )
+            try:
+                decision = await asyncio.to_thread(
+                    self._approval_provider.request, outer_request, timeout=120.0
+                )
+            except (OSError, RuntimeError, TimeoutError):
+                return False, False, dynamic_tool_failure("Echo approval failed closed")
+            if not decision.approved:
+                self._network_denials.note_denial(entry.skill_name, risk, arguments)
+                reason = decision.reason or "user declined the tool request"
+                # These failures occur before _execute_sync. Distinguish an
+                # unanswered approval from an uncertain handler timeout so the
+                # model cannot imply that a click/key might already have run.
+                if reason == "timeout":
+                    reason = (
+                        "Echo approval timed out (approval_timeout); this tool call "
+                        "was not executed. Do not report a handler timeout or retry "
+                        "the action automatically."
+                    )
+                elif reason == "connection_lost":
+                    reason = (
+                        "Echo approval connection was lost (approval_connection_lost); "
+                        "this tool call was not executed."
+                    )
+                if is_network_risk(risk):
+                    reason += (
+                        " — this network access was refused; do not retry it or reach "
+                        "the same target through another tool"
+                    )
+                return False, False, dynamic_tool_failure(reason)
+            if self._interrupted():
+                return False, False, dynamic_tool_failure("outer Echo turn was interrupted")
+            approval_handled = True
+            unconfined_consent = unconfined and is_human_provider(self._approval_provider)
+        elif auto_approve:
+            approval_handled = True
+        return approval_handled, unconfined_consent, None
+
+    def _cache_result(
+        self, call_id: str, advertised: str, fingerprint: str, result: dict[str, Any]
+    ) -> dict[str, Any]:
+        def _chars(payload: dict[str, Any]) -> int:
+            return sum(
+                len(item.get("text", item.get("imageUrl", item.get("audioUrl", ""))))
+                for item in payload["contentItems"]
+            )
+
+        self._results[call_id] = (advertised, fingerprint, result)
+        self._result_cache_chars += _chars(result)
         self._results.move_to_end(call_id)
         while (
             len(self._results) > _MAX_RESULT_CACHE
             or self._result_cache_chars > _MAX_RESULT_CACHE_CHARS
         ):
             _, (_, _, removed) = self._results.popitem(last=False)
-            self._result_cache_chars -= sum(
-                len(item.get("text", item.get("imageUrl", item.get("audioUrl", ""))))
-                for item in removed["contentItems"]
-            )
+            self._result_cache_chars -= _chars(removed)
         return dict(result)
 
     def _verify_live_entry(self, entry: _CatalogEntry) -> str | None:

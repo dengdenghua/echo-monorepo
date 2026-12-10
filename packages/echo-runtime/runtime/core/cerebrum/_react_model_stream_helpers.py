@@ -482,6 +482,7 @@ def _handle_model_stream_exception(
     try_react_model_failover: Callable[[str], str | None],
     error_text_was_exposed: bool,
     auth_failure: bool,
+    wait_rate_limit_backoff: Callable[..., bool] | None = None,
 ) -> Generator[dict[str, Any], None, _LoopControl]:
     """Handle LLM streaming exceptions with compaction, backoff, failover, or fatal emit."""
     if not error_text_was_exposed and _is_context_limit_error(exc) and consecutive_llm_errors < 2:
@@ -550,7 +551,8 @@ def _handle_model_stream_exception(
             "progress_source": "runtime",
             "iteration": i + 1,
         }
-        if not _wait_rate_limit_backoff(_delay_s):
+        backoff_fn = wait_rate_limit_backoff or _wait_rate_limit_backoff
+        if not backoff_fn(_delay_s):
             state.emit.terminated_reason = "cancelled"
             return _LoopControl.BREAK
         consecutive_llm_errors = state.iteration.consecutive_llm_errors = consecutive_llm_errors + 1

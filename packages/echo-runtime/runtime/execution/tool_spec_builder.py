@@ -358,44 +358,18 @@ def _input_schema_from_handler(handler: Any) -> tuple[dict[str, Any], ...]:
     return (schema,)
 
 
-def build_anthropic_tool_specs(
+def _filter_tool_spec_names(
     registry: Any,
     *,
-    max_skills: int = 50,
-    agent: Any = None,
-    user_context: dict[str, Any] | None = None,
-    goal: str = "",
-    tool_ceiling: frozenset[str] | None = None,
-) -> list[ToolSpec]:
-    """Translate an Echo ``SkillRegistry`` into a list of
-    ``ToolSpec`` the Anthropic ``tools`` param can accept.
-
-    Input schema is intentionally permissive (``{"type":"object",
-    "additionalProperties": true}``) because Echo skills don't
-    carry a formal parameter schema — the description already
-    documents the shape. Claude infers reasonable arg names from
-    the description; in practice this works well for common
-    skills like ``list_cwd``, ``read_file``, ``web_search``.
-
-    The ``max_skills`` cap keeps the tool list from blowing up
-    prompt-cache friendliness on installs with hundreds of
-    skills. The first N in registry order win, but ``PRIORITY_SKILLS``
-    are *always* included even if they would otherwise be culled —
-    that's how UI-critical meta-tools like ``todo_write`` survive
-    a registration order that puts ``agent_meta`` last.
-
-    Hidden skills: ``exit_plan_mode`` is a plan-mode protocol
-    primitive, not a real tool. ``call_agent`` USED to be hidden
-    too on the theory delegation is "planner-only", but that
-    conflated cross-roster routing (which IS planner-only · uses
-    ``[ROUTE TO: ...]``) with sub-agent spawning (one-shot
-    delegation pattern · researcher / debugger / reviewer / ...). The latter
-    is genuinely a tool the lead agent should be able to call,
-    so it's now in the catalog · see ``delegation_skills.py``.
-    """
-    HIDDEN: set[str] = {"exit_plan_mode"}  # noqa: N806
+    agent: Any,
+    user_context: dict[str, Any] | None,
+    goal: str,
+    tool_ceiling: frozenset[str] | None,
+) -> list[str]:
+    """Filter registry skill names by visibility, mode, agent allow-list, and ceiling."""
+    hidden: set[str] = {"exit_plan_mode"}
     try:
-        all_names = [n for n in registry.all_names() if n not in HIDDEN]
+        all_names = [n for n in registry.all_names() if n not in hidden]
     except (AttributeError, TypeError):
         return []
 
@@ -445,7 +419,19 @@ def build_anthropic_tool_specs(
     host_request = current_execution_request()
     if host_request is not None and host_request.task.allowed_tools is not None:
         all_names = [name for name in all_names if name in host_request.task.allowed_tools]
+    return all_names
 
+
+def _select_tool_spec_names(
+    registry: Any,
+    all_names: list[str],
+    *,
+    max_skills: int,
+    user_context: dict[str, Any] | None,
+    goal: str,
+) -> tuple[list[str], list[Any], bool]:
+    """Order, prioritize, and budget filtered skill names for Anthropic specs."""
+    mode = context_mode(user_context)
     activation = activate_capabilities(
         goal,
         user_context=user_context,
@@ -532,7 +518,17 @@ def build_anthropic_tool_specs(
             if len(selected) >= budget:
                 break
             selected.append(name)
+    return selected, group_members, _slim_code_catalog
 
+
+def _build_tool_spec_entries(
+    registry: Any,
+    selected: list[str],
+    *,
+    group_members: list[Any],
+    slim_code_catalog: bool,
+) -> list[ToolSpec]:
+    """Materialize ``ToolSpec`` objects for the selected skill names."""
     specs: list[ToolSpec] = []
     for name in selected:
         try:
@@ -560,7 +556,7 @@ def build_anthropic_tool_specs(
                 "Pending is not completion. Query collaboration list/inbox for real results before summarizing.\n"
                 + (desc if name == "collaboration" else "")
             )
-        elif _slim_code_catalog:
+        elif slim_code_catalog:
             desc = _trim_tool_description(desc, limit=160)
         if isinstance(declared_schema, dict):
             input_schema = deepcopy(declared_schema)
@@ -578,3 +574,62 @@ def build_anthropic_tool_specs(
             )
         )
     return specs
+
+
+def build_anthropic_tool_specs(
+    registry: Any,
+    *,
+    max_skills: int = 50,
+    agent: Any = None,
+    user_context: dict[str, Any] | None = None,
+    goal: str = "",
+    tool_ceiling: frozenset[str] | None = None,
+) -> list[ToolSpec]:
+    """Translate an Echo ``SkillRegistry`` into a list of
+    ``ToolSpec`` the Anthropic ``tools`` param can accept.
+
+    Input schema is intentionally permissive (``{"type":"object",
+    "additionalProperties": true}``) because Echo skills don't
+    carry a formal parameter schema — the description already
+    documents the shape. Claude infers reasonable arg names from
+    the description; in practice this works well for common
+    skills like ``list_cwd``, ``read_file``, ``web_search``.
+
+    The ``max_skills`` cap keeps the tool list from blowing up
+    prompt-cache friendliness on installs with hundreds of
+    skills. The first N in registry order win, but ``PRIORITY_SKILLS``
+    are *always* included even if they would otherwise be culled —
+    that's how UI-critical meta-tools like ``todo_write`` survive
+    a registration order that puts ``agent_meta`` last.
+
+    Hidden skills: ``exit_plan_mode`` is a plan-mode protocol
+    primitive, not a real tool. ``call_agent`` USED to be hidden
+    too on the theory delegation is "planner-only", but that
+    conflated cross-roster routing (which IS planner-only · uses
+    ``[ROUTE TO: ...]``) with sub-agent spawning (one-shot
+    delegation pattern · researcher / debugger / reviewer / ...). The latter
+    is genuinely a tool the lead agent should be able to call,
+    so it's now in the catalog · see ``delegation_skills.py``.
+    """
+    all_names = _filter_tool_spec_names(
+        registry,
+        agent=agent,
+        user_context=user_context,
+        goal=goal,
+        tool_ceiling=tool_ceiling,
+    )
+    if not all_names:
+        return []
+    selected, group_members, slim_code_catalog = _select_tool_spec_names(
+        registry,
+        all_names,
+        max_skills=max_skills,
+        user_context=user_context,
+        goal=goal,
+    )
+    return _build_tool_spec_entries(
+        registry,
+        selected,
+        group_members=group_members,
+        slim_code_catalog=slim_code_catalog,
+    )
