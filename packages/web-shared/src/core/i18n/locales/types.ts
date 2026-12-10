@@ -4947,6 +4947,11 @@ export interface Translations {
     checkpointSequence: (sequence: number) => string;
     recoverySafe: string;
     recoveryUnsafe: string;
+    recoveryResume: string;
+    recoveryResuming: string;
+    recoveryResumeFailed: string;
+    durableRecovery: string;
+    durableRecoveryHint: string;
     statusLabels: {
       pending: string;
       running: string;

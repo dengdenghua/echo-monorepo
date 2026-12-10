@@ -166,12 +166,22 @@ export function CreditsCenterDialog({
 
           {/* 账本统计 */}
           <div className="flex gap-2 text-center">
-            <div className="flex-1 rounded-lg bg-core/10 px-3 py-2">
+            <div
+              className={cn(
+                "flex-1 rounded-lg px-3 py-2",
+                earned > 0 ? "bg-core/10" : "bg-muted/50",
+              )}
+            >
               <p className="text-mini text-muted-foreground">
                 {t.creditsCenter.earned}
               </p>
-              <p className="text-base font-bold tabular-nums text-core">
-                +{formatN(earned)}
+              <p
+                className={cn(
+                  "text-base font-bold tabular-nums",
+                  earned > 0 ? "text-core" : "text-foreground",
+                )}
+              >
+                {earned > 0 ? `+${formatN(earned)}` : formatN(earned)}
               </p>
             </div>
             <div className="flex-1 rounded-lg bg-muted/50 px-3 py-2">
@@ -179,7 +189,7 @@ export function CreditsCenterDialog({
                 {t.creditsCenter.spent}
               </p>
               <p className="text-base font-bold tabular-nums text-foreground">
-                -{formatN(spent)}
+                {spent > 0 ? `-${formatN(spent)}` : formatN(spent)}
               </p>
             </div>
           </div>

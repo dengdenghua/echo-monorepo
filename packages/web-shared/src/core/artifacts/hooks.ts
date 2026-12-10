@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 
 import { useThread } from "@/components/workspace/messages/context";
+import { currentActorId } from "@/core/auth/api";
 
 import {
   ArtifactLoadError,
@@ -10,6 +11,7 @@ import {
   loadOriginalFileContent,
   loadToolCallInfo,
 } from "./loader";
+import { parseWorkspaceOutputRef } from "./utils";
 
 export function useArtifactContent({
   filepath,
@@ -31,19 +33,33 @@ export function useArtifactContent({
     return null;
   }, [filepath, isWriteFile, thread]);
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["artifact", filepath, threadId, isMock],
+  const isScopedOutput = Boolean(parseWorkspaceOutputRef(filepath));
+  const isOriginalSource = !isWriteFile && !isMock && !isScopedOutput;
+  const actor = currentActorId();
+
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
+    queryKey: ["artifact", actor, filepath, threadId, isMock],
     queryFn: () => {
       return loadArtifactContent({ filepath, threadId, isMock });
     },
     enabled,
     refetchInterval:
       !isWriteFile && thread.isLoading && enabled !== false ? 1200 : false,
-    staleTime: 5 * 60 * 1000,
-    retry: (failureCount, failure) =>
-      failure instanceof ArtifactLoadError && failure.status === 404
-        ? failureCount < 4
-        : failureCount < 1,
+    staleTime: isOriginalSource ? 0 : 5 * 60 * 1000,
+    gcTime: isOriginalSource ? 0 : 5 * 60 * 1000,
+    retry: (failureCount, failure) => {
+      if (failure instanceof ArtifactLoadError) {
+        if (failure.status === 404) return failureCount < 4;
+        if (
+          failure.status === 401 ||
+          failure.status === 403 ||
+          failure.status === 413
+        ) {
+          return false;
+        }
+      }
+      return failureCount < 1;
+    },
     retryDelay: (attempt) => Math.min(250 * 2 ** attempt, 1500),
   });
   const wasRunningRef = useRef(thread.isLoading);
@@ -54,10 +70,15 @@ export function useArtifactContent({
       void refetch();
     }
   }, [enabled, isWriteFile, refetch, thread.isLoading]);
+  const recheckingOriginal = isOriginalSource && (isFetching || Boolean(error));
   return {
-    content: isWriteFile ? content : data?.content,
-    url: isWriteFile ? undefined : data?.url,
-    isLoading,
+    content: isWriteFile
+      ? content
+      : recheckingOriginal
+        ? undefined
+        : data?.content,
+    url: isWriteFile ? undefined : recheckingOriginal ? undefined : data?.url,
+    isLoading: isOriginalSource ? isLoading || isFetching : isLoading,
     error,
     refetch,
   };

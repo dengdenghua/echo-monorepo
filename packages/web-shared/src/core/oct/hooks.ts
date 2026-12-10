@@ -3,6 +3,7 @@ import { swallow } from "@/core/utils/log";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
+import { getAuthProviderInfo } from "@/core/auth/api";
 import { useAuth } from "@/providers/AuthProvider";
 
 import {
@@ -14,12 +15,13 @@ import {
   type OctOrder,
 } from "./api";
 
-const octKey = ["account", "oct"] as const;
+const octAvailableKey = ["account", "oct", "available"] as const;
+const octLinkBaseKey = ["account", "oct", "link"] as const;
 const dailyClaimKey = ["account", "oct", "daily-claim"] as const;
 const goodsKey = ["account", "oct", "goods"] as const;
 
 function octLinkKey(userId: string | null) {
-  return [...octKey, userId ?? "anonymous"] as const;
+  return [...octLinkBaseKey, userId ?? "anonymous"] as const;
 }
 
 /**
@@ -52,12 +54,23 @@ export function useOctLink() {
   const qc = useQueryClient();
   const userId = user?.user_id ?? user?.actor_id ?? null;
 
+  const availableQuery = useQuery<boolean>({
+    queryKey: octAvailableKey,
+    queryFn: async () => {
+      const providers = await getAuthProviderInfo();
+      return providers.some((provider) => provider.id === "oct");
+    },
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
   useEffect(() => {
-    void qc.invalidateQueries({ queryKey: octKey });
+    void qc.invalidateQueries({ queryKey: octLinkBaseKey });
   }, [userId, qc]);
 
   return useQuery<OctLink | null>({
     queryKey: octLinkKey(userId),
+    enabled: availableQuery.data === true,
     queryFn: async () => {
       try {
         const link = await octApi.get();
@@ -95,7 +108,7 @@ export function useRefreshOctCredits() {
   return useMutation({
     mutationFn: () => octApi.refresh(),
     onSuccess: (data) => {
-      qc.setQueriesData({ queryKey: octKey }, normalize(data));
+      qc.setQueriesData({ queryKey: octLinkBaseKey }, normalize(data));
     },
   });
 }
@@ -144,7 +157,7 @@ export function useClaimDailyCredits() {
     mutationFn: () => octApi.dailyClaim(),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: dailyClaimKey });
-      void qc.invalidateQueries({ queryKey: octKey });
+      void qc.invalidateQueries({ queryKey: octLinkBaseKey });
     },
   });
 }
@@ -194,7 +207,7 @@ export function useFindOrder(orderNo: string | null) {
     queryFn: async () => {
       const o = await octApi.orders.findByOrderNo(orderNo as string);
       if (o?.status === "PAID") {
-        void qc.invalidateQueries({ queryKey: octKey });
+        void qc.invalidateQueries({ queryKey: octLinkBaseKey });
       }
       return o;
     },

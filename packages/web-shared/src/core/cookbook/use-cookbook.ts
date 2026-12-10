@@ -1,13 +1,20 @@
 /**
- * Local-model cookbook: hardware-aware recommendations + one-click pull.
+ * Local-model cookbook: hardware-aware recommendations + download -> verify -> activate.
  *
  * `/api/cookbook/snapshot` (public) returns detected hardware + ranked models;
- * `/api/cookbook/pull` (auth-gated) triggers a background ollama pull. The typed
- * request layer sends the bearer token on both.
+ * `/api/cookbook/pull`, `/api/cookbook/verify`, `/api/cookbook/activate` manage
+ * the explicit download -> verification -> activation lifecycle.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
-import { EchoAPIError, apiGet, apiPost } from "@/core/api/request";
+import { EchoAPIError, apiGet, untypedApi } from "@/core/api/request";
+import { jsonAuthHeaders } from "@/core/auth/api";
+import { coderQueryKeys, updateCoderModelProfile } from "@/core/coder/api";
+import { getBackendBaseURL } from "@/core/config";
+import { getLocalSettings, saveLocalSettings } from "@/core/settings/local";
+import { isRecord } from "@/core/utils/guards";
+import { useAuth } from "@/providers/AuthProvider";
 
 export interface CookbookHardware {
   backend: string;
@@ -33,11 +40,19 @@ export interface CookbookRec {
   family: string;
 }
 
+export interface CookbookVerification {
+  supports_tool_use?: boolean;
+  supports_vision?: boolean;
+  latency_ms?: number | null;
+  error?: string | null;
+}
+
 export interface CookbookSnapshot {
   hardware: CookbookHardware | null;
   ollama_available: boolean;
   recommendations: CookbookRec[];
   pulls: Record<string, string>;
+  verifications?: Record<string, CookbookVerification>;
   source?: string; // "huggingface" (live) | "static" (snapshot / cold cache)
 }
 
@@ -48,12 +63,29 @@ const EMPTY: CookbookSnapshot = {
   ollama_available: false,
   recommendations: [],
   pulls: {},
+  verifications: {},
   source: "static",
 };
 
-async function fetchSnapshot(signal?: AbortSignal): Promise<CookbookSnapshot> {
+async function fetchSnapshot(
+  signal?: AbortSignal,
+  contextTokens?: number,
+): Promise<CookbookSnapshot> {
   try {
-    return (await apiGet("/api/cookbook/snapshot", { signal })) as CookbookSnapshot;
+    if (
+      typeof contextTokens === "number" &&
+      Number.isFinite(contextTokens) &&
+      contextTokens > 0
+    ) {
+      return await untypedApi.get<CookbookSnapshot>("/api/cookbook/snapshot", {
+        reason: "context_tokens query parameter is not in OpenAPI snapshot",
+        query: { context_tokens: contextTokens },
+        signal,
+      });
+    }
+    return (await apiGet("/api/cookbook/snapshot", {
+      signal,
+    })) as CookbookSnapshot;
   } catch (error) {
     // Any HTTP failure falls back to the empty static snapshot.
     if (error instanceof EchoAPIError) return EMPTY;
@@ -61,46 +93,180 @@ async function fetchSnapshot(signal?: AbortSignal): Promise<CookbookSnapshot> {
   }
 }
 
-export function useCookbook(): {
+export function useCookbook(contextTokens?: number): {
   snapshot: CookbookSnapshot | undefined;
   isLoading: boolean;
+  error: Error | null;
 } {
-  const { data, isLoading } = useQuery({
-    queryKey: KEY,
-    queryFn: ({ signal }) => fetchSnapshot(signal),
-    // Poll while a pull is in flight, or while the catalog is still the cold-start
-    // static fallback (the live HuggingFace list arrives a moment later); stop once
-    // it's live and idle.
+  const { data, isLoading, error } = useQuery({
+    queryKey: [...KEY, contextTokens ?? null],
+    queryFn: ({ signal }) => fetchSnapshot(signal, contextTokens),
+    // Poll while a pull or verification is in flight, or while the catalog is
+    // still the cold-start static fallback; stop once it's live and idle.
     refetchInterval: (query) => {
       const s = query.state.data;
       if (!s) return 6_000;
-      const pulling = Object.values(s.pulls || {}).some((v) => v === "pulling");
+      const busy = Object.values(s.pulls || {}).some(
+        (v) => v === "pulling" || v === "verifying",
+      );
       const awaitingLive = s.source !== "huggingface";
-      return pulling || awaitingLive ? 6_000 : false;
+      return busy || awaitingLive ? 6_000 : false;
     },
     staleTime: 5_000,
     refetchOnWindowFocus: false,
   });
-  return { snapshot: data, isLoading };
+  return {
+    snapshot: data,
+    isLoading,
+    error: error instanceof Error ? error : null,
+  };
+}
+
+function extractMessage(data: unknown): string | null {
+  if (!isRecord(data)) return null;
+  for (const field of ["detail", "error", "message"] as const) {
+    const value = data[field];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+async function postCookbookAction(
+  path: string,
+  tag: string,
+  fallbackMessage: string,
+): Promise<Record<string, unknown>> {
+  const response = await fetch(`${getBackendBaseURL()}${path}`, {
+    method: "POST",
+    headers: jsonAuthHeaders(),
+    body: JSON.stringify({ tag }),
+  });
+  const data: unknown = await response.json().catch(() => null);
+  const message = extractMessage(data);
+  if (!response.ok) {
+    throw new Error(message ?? `${fallbackMessage}: ${response.status}`);
+  }
+  if (isRecord(data) && data.status === "error") {
+    throw new Error(message ?? fallbackMessage);
+  }
+  return isRecord(data) ? data : {};
+}
+
+interface ActivateResult {
+  aborted: boolean;
+  actor: string;
+  tag: string;
 }
 
 export function useCookbookPull(): {
   pull: (tag: string) => void;
+  verify: (tag: string) => void;
+  activate: (tag: string) => void;
   pendingTag: string | null;
+  error: Error | null;
+  activatedTag: string | null;
 } {
+  const { user } = useAuth();
+  const principal = user?.actor_id || user?.user_id || "local";
+  const currentPrincipalRef = useRef(principal);
+  currentPrincipalRef.current = principal;
   const qc = useQueryClient();
-  const m = useMutation({
+  const [error, setError] = useState<Error | null>(null);
+  const [activatedTag, setActivatedTag] = useState<string | null>(null);
+  const [pendingTag, setPendingTag] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    setActivatedTag(null);
+  }, [principal]);
+
+  const handleError = (err: unknown) => {
+    setError(err instanceof Error ? err : new Error(String(err)));
+  };
+
+  const pullMutation = useMutation({
     mutationFn: (tag: string) =>
-      apiPost("/api/cookbook/pull", {
-        body: { tag },
-        errorMessage: (failure) => `pull failed: ${failure.status}`,
-      }),
+      postCookbookAction("/api/cookbook/pull", tag, "pull failed"),
+    onMutate: (tag) => {
+      setPendingTag(tag);
+      setError(null);
+    },
+    onError: handleError,
     onSettled: () => {
+      setPendingTag(null);
       void qc.invalidateQueries({ queryKey: KEY });
     },
   });
+
+  const verifyMutation = useMutation({
+    mutationFn: (tag: string) =>
+      postCookbookAction("/api/cookbook/verify", tag, "verify failed"),
+    onMutate: (tag) => {
+      setPendingTag(tag);
+      setError(null);
+    },
+    onError: handleError,
+    onSettled: () => {
+      setPendingTag(null);
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+
+  const activateMutation = useMutation({
+    mutationFn: async (tag: string): Promise<ActivateResult> => {
+      const actor = currentPrincipalRef.current;
+      const data = await postCookbookAction(
+        "/api/cookbook/activate",
+        tag,
+        "activate failed",
+      );
+      if (actor !== currentPrincipalRef.current) {
+        throw new Error("signed-in user changed");
+      }
+      const selectionId =
+        typeof data.selection_id === "string" && data.selection_id.trim()
+          ? data.selection_id.trim()
+          : tag;
+      const profile = await updateCoderModelProfile({
+        source: "follow_system",
+        model: selectionId,
+      });
+      if (actor !== currentPrincipalRef.current) {
+        return { aborted: true, actor, tag };
+      }
+      qc.setQueryData(coderQueryKeys(actor).profile, profile);
+      const local = getLocalSettings();
+      saveLocalSettings({
+        ...local,
+        context: {
+          ...local.context,
+          model_name: selectionId,
+        },
+      });
+      return { aborted: false, actor, tag };
+    },
+    onMutate: (tag) => {
+      setPendingTag(tag);
+      setError(null);
+    },
+    onSuccess: (result) => {
+      if (!result.aborted && result.actor === currentPrincipalRef.current) {
+        setActivatedTag(result.tag);
+      }
+    },
+    onError: handleError,
+    onSettled: () => {
+      setPendingTag(null);
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+
   return {
-    pull: (tag: string) => m.mutate(tag),
-    pendingTag: m.isPending ? (m.variables ?? null) : null,
+    pull: (tag: string) => pullMutation.mutate(tag),
+    verify: (tag: string) => verifyMutation.mutate(tag),
+    activate: (tag: string) => activateMutation.mutate(tag),
+    pendingTag,
+    error,
+    activatedTag,
   };
 }

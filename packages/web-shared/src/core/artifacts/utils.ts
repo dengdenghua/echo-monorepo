@@ -36,6 +36,135 @@ export function parseWorkspaceOutputRef(
   return { area, relativePath };
 }
 
+const WORKSPACE_OUTPUT_AREAS = [
+  "output",
+  "stages",
+  "final",
+  "deploy",
+  "upload",
+] as const;
+
+const WORKSPACE_RESOURCE_PREFIX = "workspace-file:v1:";
+
+function parseWorkspaceOutputArea(value: string): WorkspaceOutputArea | null {
+  return WORKSPACE_OUTPUT_AREAS.find((area) => area === value) ?? null;
+}
+
+function encodeBase64Url(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBase64Url(segment: string): string | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
+  const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function isSafeRelativeLocator(value: string): boolean {
+  if (!value || value.includes("\\") || value.includes("\0")) return false;
+  if (value.startsWith("/")) return false;
+  return !value
+    .split("/")
+    .some((part) => part === "" || part === "." || part === "..");
+}
+
+export function workspaceResourceId({
+  threadId,
+  area,
+  relativePath,
+}: {
+  threadId: string;
+  area: WorkspaceOutputArea;
+  relativePath: string;
+}): string {
+  const cleanThread = threadId.trim();
+  const cleanPath = relativePath.replace(/^\/+/, "");
+  if (!cleanThread || !isSafeRelativeLocator(cleanPath)) {
+    throw new Error("invalid workspace file identity");
+  }
+  return `${WORKSPACE_RESOURCE_PREFIX}${encodeBase64Url(cleanThread)}:${encodeBase64Url(area)}:${encodeBase64Url(cleanPath)}`;
+}
+
+export function parseWorkspaceResourceId(value: string): {
+  threadId: string;
+  area: WorkspaceOutputArea;
+  relativePath: string;
+} | null {
+  if (!value.startsWith(WORKSPACE_RESOURCE_PREFIX)) return null;
+  const parts = value.split(":");
+  if (parts.length !== 5 || parts[0] !== "workspace-file" || parts[1] !== "v1") {
+    return null;
+  }
+  const threadId = parts[2] ? decodeBase64Url(parts[2]) : null;
+  const rawArea = parts[3] ? decodeBase64Url(parts[3]) : null;
+  const relativePath = parts[4] ? decodeBase64Url(parts[4]) : null;
+  const area = rawArea ? parseWorkspaceOutputArea(rawArea) : null;
+  if (
+    !threadId ||
+    !area ||
+    !relativePath ||
+    !isSafeRelativeLocator(relativePath)
+  ) {
+    return null;
+  }
+  return { threadId, area, relativePath };
+}
+
+export function isLocalFilesystemPath(filepath: string): boolean {
+  if (parseWorkspaceOutputRef(filepath) || parseWorkspaceResourceId(filepath)) {
+    return false;
+  }
+  return (
+    /^[A-Za-z]:[\\/]/.test(filepath) ||
+    (filepath.startsWith("/") && !filepath.startsWith("/mnt/"))
+  );
+}
+
+export function originalFileContentUrl({
+  filepath,
+  threadId,
+  download = false,
+}: {
+  filepath: string;
+  threadId?: string;
+  download?: boolean;
+}): string {
+  const params = new URLSearchParams({ path: filepath });
+  if (threadId) params.set("thread_id", threadId);
+  if (download) params.set("download", "true");
+  return `${getBackendBaseURL()}/api/fs/content?${params.toString()}`;
+}
+
+export function urlOfWorkspaceResource({
+  resourceId,
+  threadId,
+  locate = false,
+}: {
+  resourceId: string;
+  threadId: string;
+  locate?: boolean;
+}): string {
+  const params = new URLSearchParams();
+  if (locate) params.set("locate", "true");
+  const query = params.size ? `?${params.toString()}` : "";
+  return `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/workspace-files/${encodeURIComponent(resourceId)}${query}`;
+}
+
 export function artifactDisplayPath(filepath: string) {
   return parseWorkspaceOutputRef(filepath)?.relativePath ?? filepath;
 }

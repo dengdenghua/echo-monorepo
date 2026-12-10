@@ -5782,6 +5782,12 @@ Strategy:
     checkpointSequence: (sequence: number) => `checkpoint #${sequence}`,
     recoverySafe: "redacted",
     recoveryUnsafe: "raw data included",
+    recoveryResume: "Rerun safe tasks from snapshot",
+    recoveryResuming: "Rerunning...",
+    recoveryResumeFailed: "Failed to resume batch from recovery snapshot",
+    durableRecovery: "durable view",
+    durableRecoveryHint:
+      "Worker output is withheld after restart; inspect the recovery queue before resuming.",
     statusLabels: {
       pending: "Pending",
       running: "Running",

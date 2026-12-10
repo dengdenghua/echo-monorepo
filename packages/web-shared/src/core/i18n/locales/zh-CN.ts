@@ -5444,6 +5444,11 @@ export const zhCN: Translations = {
     checkpointSequence: (sequence: number) => `检查点 #${sequence}`,
     recoverySafe: "已脱敏",
     recoveryUnsafe: "包含原始数据",
+    recoveryResume: "从快照重跑安全任务",
+    recoveryResuming: "正在重跑...",
+    recoveryResumeFailed: "从恢复快照重跑批次失败",
+    durableRecovery: "持久化视图",
+    durableRecoveryHint: "重启后暂不展示工作单元输出；恢复前请先检查恢复队列。",
     statusLabels: {
       pending: "等待中",
       running: "运行中",

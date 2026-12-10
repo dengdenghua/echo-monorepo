@@ -5,13 +5,20 @@ import { ArtifactLoadError } from "./loader";
 import {
   normalizeWorkspaceArtifactRef,
   parseWorkspaceOutputRef,
-  urlOfArtifact,
+  parseWorkspaceResourceId,
+  urlOfWorkspaceResource,
+  workspaceOutputRef,
+  workspaceResourceId,
 } from "./utils";
 
 export function canLocateArtifact(
   filepath: string,
   threadId?: string,
 ): boolean {
+  const resource = parseWorkspaceResourceId(filepath);
+  if (resource) {
+    return !threadId || resource.threadId === threadId;
+  }
   const normalized = normalizeWorkspaceArtifactRef(filepath, threadId);
   return Boolean(
     parseWorkspaceOutputRef(normalized) || databaseFileRoute(filepath, ""),
@@ -22,18 +29,38 @@ export async function locateArtifactRoute(
   filepath: string,
   threadId: string,
 ): Promise<string> {
-  const normalized = normalizeWorkspaceArtifactRef(filepath, threadId);
-  if (!parseWorkspaceOutputRef(normalized)) {
-    const route = databaseFileRoute(filepath, threadId, filepath);
-    if (!route) throw new Error("此文件尚未提供可定位的本地路径。");
-    return route;
+  const parsedResource = parseWorkspaceResourceId(filepath);
+  let normalized: string;
+  let resourceId: string;
+  if (parsedResource) {
+    if (parsedResource.threadId !== threadId) {
+      throw new Error("此文件尚未提供可定位的本地路径。");
+    }
+    normalized = workspaceOutputRef({
+      area: parsedResource.area,
+      relativePath: parsedResource.relativePath,
+    });
+    resourceId = filepath;
+  } else {
+    normalized = normalizeWorkspaceArtifactRef(filepath, threadId);
+    const output = parseWorkspaceOutputRef(normalized);
+    if (!output) {
+      const route = databaseFileRoute(filepath, threadId, filepath);
+      if (!route) throw new Error("此文件尚未提供可定位的本地路径。");
+      return route;
+    }
+    resourceId = workspaceResourceId({
+      threadId,
+      area: output.area,
+      relativePath: output.relativePath,
+    });
   }
-  const url = new URL(
-    urlOfArtifact({ filepath: normalized, threadId }),
-    window.location.origin,
-  );
-  url.searchParams.set("locate", "true");
-  const response = await fetch(url.toString(), {
+  const url = urlOfWorkspaceResource({
+    resourceId,
+    threadId,
+    locate: true,
+  });
+  const response = await fetch(url, {
     headers: authHeaders(),
     cache: "no-store",
   });

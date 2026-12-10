@@ -1,6 +1,11 @@
 /* Implementation note. */
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  QueryClient,
+  QueryClientContext,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   BrainIcon,
@@ -27,7 +32,12 @@ import {
 } from "@/core/storage/use-knowledge-graph";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 import { BrandLoadingPanel } from "@/components/brand/brand-progress";
-import { categoricalSlot, categoricalVar } from "@/lib/categorical-palette";
+import {
+  entityTypeStyle,
+  FOCUS_TOKEN,
+  tokenVar,
+  type EntityShape,
+} from "./knowledge-graph-style";
 
 const LazyKnowledgeGraphView = lazy(() =>
   import("./knowledge-graph-view").then((m) => ({
@@ -36,6 +46,21 @@ const LazyKnowledgeGraphView = lazy(() =>
 );
 
 export function KnowledgeGraphPanel() {
+  const existingClient = useContext(QueryClientContext);
+  const [fallbackClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+  if (!existingClient) {
+    return (
+      <QueryClientProvider client={fallbackClient}>
+        <KnowledgeGraphPanelInner />
+      </QueryClientProvider>
+    );
+  }
+  return <KnowledgeGraphPanelInner />;
+}
+
+function KnowledgeGraphPanelInner() {
   const { t, locale } = useI18n();
   const copy = knowledgeMapCopy(locale);
   const wsCopy = knowledgeWorkspaceCopy(locale).knowledge;
@@ -91,7 +116,7 @@ export function KnowledgeGraphPanel() {
   if (loading) {
     return (
       <BrandLoadingPanel
-        label={t.common.loading}
+        label={t.common?.loading ?? (locale.startsWith("zh") ? "加载中…" : "Loading...")}
         hideLabel
         className="h-64 min-h-0"
       />
@@ -129,12 +154,15 @@ export function KnowledgeGraphPanel() {
           <BrainIcon className="h-5 w-5" />
         </div>
         <div className="space-y-1">
-          <div className="font-medium">{t.knowledgeGraph.emptyStateTitle}</div>
+          <div className="font-medium">
+            {t.knowledgeGraph?.emptyStateTitle ?? copy.noRelations}
+          </div>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
           <Button asChild size="sm">
             <Link to="/workspace/realtime/new">
-              {t.knowledgeGraph.startTask}
+              {t.knowledgeGraph?.startTask ??
+                (locale.startsWith("zh") ? "开始任务" : "Start task")}
             </Link>
           </Button>
           <Button
@@ -234,7 +262,10 @@ export function KnowledgeGraphPanel() {
         <Suspense
           fallback={
             <BrandLoadingPanel
-              label={t.common.loading}
+              label={
+                t.common?.loading ??
+                (locale.startsWith("zh") ? "加载中…" : "Loading...")
+              }
               hideLabel
               className="h-64 min-h-0"
             />
@@ -366,6 +397,88 @@ export function KnowledgeGraphPanel() {
   );
 }
 
+function EntityShapeMark({
+  shape,
+  radius,
+  fill,
+  stroke,
+  strokeWidth,
+}: {
+  shape: EntityShape;
+  radius: number;
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+}) {
+  const style = { fill, stroke };
+  switch (shape) {
+    case "square": {
+      const side = radius * 1.7;
+      return (
+        <rect
+          data-entity-mark=""
+          x={-side / 2}
+          y={-side / 2}
+          width={side}
+          height={side}
+          rx={2}
+          style={style}
+          strokeWidth={strokeWidth}
+        />
+      );
+    }
+    case "diamond": {
+      const d = radius * 1.25;
+      return (
+        <polygon
+          data-entity-mark=""
+          points={`0,${-d} ${d},0 0,${d} ${-d},0`}
+          style={style}
+          strokeWidth={strokeWidth}
+        />
+      );
+    }
+    case "triangle": {
+      const r = radius * 1.2;
+      const h = r * Math.sin(Math.PI / 6);
+      const w = r * Math.cos(Math.PI / 6);
+      return (
+        <polygon
+          data-entity-mark=""
+          points={`0,${-r} ${w},${h} ${-w},${h}`}
+          style={style}
+          strokeWidth={strokeWidth}
+        />
+      );
+    }
+    case "hexagon": {
+      const r = radius * 1.15;
+      const points = Array.from({ length: 6 }, (_, i) => {
+        const angle = (Math.PI / 3) * i - Math.PI / 6;
+        return `${(Math.cos(angle) * r).toFixed(2)},${(Math.sin(angle) * r).toFixed(2)}`;
+      }).join(" ");
+      return (
+        <polygon
+          data-entity-mark=""
+          points={points}
+          style={style}
+          strokeWidth={strokeWidth}
+        />
+      );
+    }
+    case "circle":
+    default:
+      return (
+        <circle
+          data-entity-mark=""
+          r={radius}
+          style={style}
+          strokeWidth={strokeWidth}
+        />
+      );
+  }
+}
+
 function KnowledgeRelationMap({
   entities,
   relationships,
@@ -495,13 +608,16 @@ function KnowledgeRelationMap({
     });
   }
   const labelFor = (name: string) =>
-    name
-      .replace(/^https?:\/\//, "")
-      .split("/")[0]!
-      .slice(0, 14);
+    (name.replace(/^https?:\/\//, "").split("/")[0] ?? name).slice(0, 14);
   const typeLabelFor = (type: string) => entityTypeNames[type] ?? type;
+  const legendTypes = [
+    ...new Set(nodes.map((node) => node.entity_type).filter(Boolean)),
+  ];
   return (
-    <div className="relative overflow-hidden rounded-md border border-border bg-[var(--echo-surface-sunken)]">
+    <div
+      data-knowledge-relation-map=""
+      className="relative overflow-hidden rounded-md border border-border bg-[var(--echo-surface-sunken)]"
+    >
       <div className="absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center justify-end gap-1 rounded-md sm:left-auto border border-border bg-popover/85 p-1 text-mini text-muted-foreground backdrop-blur-md">
         <select
           aria-label={copy.filterByType}
@@ -628,11 +744,7 @@ function KnowledgeRelationMap({
             style={{ stroke: "var(--echo-ink-muted)" }}
             strokeOpacity=".1"
           />
-          <g
-            fill="none"
-            style={{ stroke: "var(--echo-ink-muted)" }}
-            strokeWidth="1.2"
-          >
+          <g fill="none" strokeWidth="1.2">
             {visibleRelationships.map((relationship) => {
               const source = positions.get(relationship.source_name);
               const target = positions.get(relationship.target_name);
@@ -643,12 +755,22 @@ function KnowledgeRelationMap({
                 !activeNode ||
                 relationship.source_name === activeNode.name ||
                 relationship.target_name === activeNode.name;
+              const touchesFocus = Boolean(
+                activeNode &&
+                  (relationship.source_name === activeNode.name ||
+                    relationship.target_name === activeNode.name),
+              );
               return (
                 <path
                   key={relationship.id}
                   d={`M ${source.x} ${source.y} Q ${midX} ${midY} ${target.x} ${target.y}`}
-                  strokeOpacity={related ? 0.58 : 0.09}
-                  strokeWidth={related ? 1.8 : 1}
+                  style={{
+                    stroke: touchesFocus
+                      ? tokenVar(FOCUS_TOKEN)
+                      : tokenVar("ink-faint"),
+                  }}
+                  strokeOpacity={related ? 0.68 : 0.18}
+                  strokeWidth={touchesFocus ? 1.8 : 1}
                   markerEnd={
                     showArrows ? "url(#knowledge-map-arrow)" : undefined
                   }
@@ -657,27 +779,27 @@ function KnowledgeRelationMap({
             })}
           </g>
           {nodePositions.map(({ node, point, rank }) => {
-            const color = categoricalVar(
-              node.entity_type === "object"
-                ? 2
-                : node.entity_type === "subject"
-                  ? 1
-                  : categoricalSlot(node.entity_type),
-            );
+            const style = entityTypeStyle(node.entity_type);
             const nodeDegree = degree.get(node.name) ?? 0;
             const radius =
               rank === 0 ? 12 : Math.min(8, 4.5 + nodeDegree * 0.7);
             const selected = selectedNode?.id === node.id;
             const active = activeNode?.id === node.id;
+            const nodeFill = active
+              ? tokenVar(FOCUS_TOKEN)
+              : tokenVar(style.tone);
             const connected =
               !activeNode || active || activeNeighbors.has(node.name);
-            const showLabel = rank === 0 || selected;
+            const showLabel = rank === 0 || selected || active;
             return (
               <g
                 key={node.id}
+                data-entity-type={node.entity_type || "other"}
+                data-entity-shape={style.shape}
+                data-focus={active ? "true" : undefined}
                 transform={`translate(${point.x} ${point.y})`}
                 filter="url(#knowledge-map-shadow)"
-                opacity={connected ? 1 : 0.22}
+                opacity={connected ? 1 : 0.28}
                 className="group cursor-pointer transition-opacity"
                 onMouseEnter={() => setHoveredNodeId(node.id)}
                 onMouseLeave={() => setHoveredNodeId(null)}
@@ -685,16 +807,15 @@ function KnowledgeRelationMap({
               >
                 <circle
                   r={radius * 2.7}
-                  style={{ fill: color }}
-                  fillOpacity={selected ? ".16" : ".07"}
+                  style={{ fill: nodeFill }}
+                  fillOpacity={active ? ".16" : ".07"}
                 />
-                <circle
-                  r={radius}
-                  style={{
-                    fill: color,
-                    stroke: selected || active ? "var(--echo-core)" : color,
-                  }}
-                  strokeWidth={selected || active ? 2 : 0}
+                <EntityShapeMark
+                  shape={style.shape}
+                  radius={radius}
+                  fill={nodeFill}
+                  stroke={active ? tokenVar(FOCUS_TOKEN) : nodeFill}
+                  strokeWidth={active ? 2 : 0}
                 />
                 <rect
                   x="-56"
@@ -728,6 +849,27 @@ function KnowledgeRelationMap({
             );
           })}
         </svg>
+      )}
+      {legendTypes.length > 0 && (
+        <ul
+          role="list"
+          aria-label={locale.startsWith("zh") ? "实体类型图例" : "Entity type legend"}
+          className="absolute bottom-3 right-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-popover/90 px-2.5 py-1.5 text-mini text-muted-foreground backdrop-blur-md"
+        >
+          {legendTypes.map((type) => {
+            const style = entityTypeStyle(type);
+            const Icon = style.icon;
+            return (
+              <li key={type} className="inline-flex items-center gap-1">
+                <Icon
+                  className="size-3"
+                  style={{ color: tokenVar(style.tone) }}
+                />
+                <span>{typeLabelFor(type)}</span>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {selectedNode && (
         <div className="absolute bottom-3 left-3 max-w-[var(--text-truncate-2xl)] rounded-md border border-border bg-popover/90 px-3 py-2 text-foreground backdrop-blur-md">

@@ -1,18 +1,11 @@
-import { EchoAPIError, apiGet, untypedApi } from "@/core/api/request";
+import { EchoAPIError, apiFetch, apiGet, untypedApi } from "@/core/api/request";
 import { isAIMessage } from "@/core/api/types";
 import type { BaseStream } from "@/core/api/use-stream-types";
+import { isRecord } from "@/core/utils/guards";
 
 import type { AgentThreadState } from "../threads";
 
-import { parseWorkspaceOutputRef, urlOfArtifact } from "./utils";
-
-function isLocalFilesystemPath(filepath: string): boolean {
-  if (parseWorkspaceOutputRef(filepath)) return false;
-  return (
-    /^[A-Za-z]:[\\/]/.test(filepath) ||
-    (filepath.startsWith("/") && !filepath.startsWith("/mnt/"))
-  );
-}
+import { isLocalFilesystemPath, urlOfArtifact } from "./utils";
 
 export class ArtifactLoadError extends Error {
   status: number;
@@ -39,14 +32,31 @@ export async function loadArtifactContent({
   }
   if (!isMock && isLocalFilesystemPath(enhancedFilepath)) {
     try {
-      const data = (await apiGet("/api/fs/read", {
+      const response = await apiFetch("get", "/api/fs/read", {
         query: {
           path: enhancedFilepath,
           max_lines: 5000,
           thread_id: threadId || undefined,
         },
-      })) as { binary?: boolean; content?: string };
-      return { content: data.binary ? "" : (data.content ?? ""), url: "" };
+        cache: "no-store",
+      });
+      const text = await response.text();
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        const parsed: unknown = JSON.parse(text);
+        if (isRecord(parsed)) {
+          return {
+            content:
+              parsed.binary === true
+                ? ""
+                : typeof parsed.content === "string"
+                  ? parsed.content
+                  : "",
+            url: "",
+          };
+        }
+      }
+      return { content: text, url: "" };
     } catch (error) {
       if (error instanceof EchoAPIError) {
         throw new ArtifactLoadError(error.status, error.message);

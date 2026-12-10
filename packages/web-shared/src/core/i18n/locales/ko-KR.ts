@@ -5673,6 +5673,12 @@ export const koKR: Translations = {
     checkpointSequence: (sequence: number) => `체크포인트 #${sequence}`,
     recoverySafe: "redacted",
     recoveryUnsafe: "원시 데이터 포함됨",
+    recoveryResume: "스냅샷에서 안전한 작업 다시 실행",
+    recoveryResuming: "다시 실행 중...",
+    recoveryResumeFailed: "복구 스냅샷에서 배치를 재개하지 못했습니다",
+    durableRecovery: "영구 보기",
+    durableRecoveryHint:
+      "재시작 후 워커 출력은 표시되지 않습니다. 재개 전에 복구 대기열을 확인하세요.",
     statusLabels: {
       pending: "Pending",
       running: "Running",

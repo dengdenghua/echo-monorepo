@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 
 import { PanelLoading } from "@/components/ui/progress-line";
 import { ArtifactLoadError } from "@/core/artifacts/loader";
-import { urlOfArtifact } from "@/core/artifacts/utils";
+import {
+  isLocalFilesystemPath,
+  originalFileContentUrl,
+  urlOfArtifact,
+} from "@/core/artifacts/utils";
 import { authHeaders } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -21,7 +25,10 @@ export function BinaryArtifactPreview({
 }) {
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
-  const requestUrl = urlOfArtifact({ filepath, threadId, isMock });
+  const requestUrl =
+    !isMock && isLocalFilesystemPath(filepath)
+      ? originalFileContentUrl({ filepath, threadId })
+      : urlOfArtifact({ filepath, threadId, isMock });
   const [result, setResult] = useState<{
     requestUrl: string;
     src?: string;

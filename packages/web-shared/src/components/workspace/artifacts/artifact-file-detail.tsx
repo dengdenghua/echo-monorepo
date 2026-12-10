@@ -72,6 +72,7 @@ import { useThread } from "../messages/context";
 import { Tooltip } from "../tooltip";
 
 import { ArtifactFilePreview } from "./artifact-file-preview";
+import { ArtifactReadError } from "./artifact-load-error";
 import { useArtifacts } from "./context";
 import { useInstallSkill } from "./use-install-skill";
 import { rawArtifactFrameSandbox } from "./raw-artifact-frame";
@@ -179,7 +180,7 @@ export function ArtifactFileDetail({
   const isSupportPreview = useMemo(() => {
     return language === "html" || language === "markdown" || !!officeKind;
   }, [language, officeKind]);
-  const { content, url, refetch } = useArtifactContent({
+  const { content, url, error, isLoading, refetch } = useArtifactContent({
     threadId,
     filepath: filepathFromProps,
     enabled: isCodeFile && !isWriteFile,
@@ -196,7 +197,8 @@ export function ArtifactFileDetail({
     enabled: isWriteFile && isCodeFile,
   });
 
-  const displayContent = content ?? "";
+  const readFailed = isCodeFile && !isWriteFile && !isLoading && Boolean(error);
+  const displayContent = readFailed ? "" : (content ?? "");
 
   const [viewMode, setViewMode] = useState<ViewMode>("code");
   const [htmlEditProtected, setHtmlEditProtected] = useState(false);
@@ -397,75 +399,81 @@ export function ArtifactFileDetail({
         </div>
       </ArtifactHeader>
       <ArtifactContent className="p-0">
-        {isSupportPreview &&
-          viewMode === "preview" &&
-          (language === "markdown" || language === "html") && (
-            <ArtifactFilePreview
-              artifactRef={filepathFromProps}
-              content={effectiveContent}
-              filepath={filepath}
-              language={language ?? "text"}
-              streamdownPlugins={streamdownPlugins}
-              url={url}
-              threadId={threadId}
-              onSaved={() => void refetch()}
-              onReload={() => void refetch()}
-              onEditProtectionChange={setHtmlEditProtected}
-            />
-          )}
-        {isCodeFile && viewMode === "diff" && isDiffAvailable && (
-          <Suspense
-            fallback={
-              <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
-                Loading diff...
-              </div>
-            }
-          >
-            <DiffViewer
-              className="size-full resize-none rounded-none border-none"
-              oldValue={originalContent}
-              newValue={newContent}
-            />
-          </Suspense>
-        )}
-        {isCodeFile && viewMode === "code" && (
-          <Suspense
-            fallback={
-              <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
-                Loading editor...
-              </div>
-            }
-          >
-            <CodeEditor
-              className="size-full resize-none rounded-none border-none"
-              value={effectiveContent ?? ""}
-              initialLine={initialLine}
-              readonly={isWriteFile}
-              filePath={isWriteFile ? undefined : filepath}
-              threadId={threadId}
-            />
-          </Suspense>
-        )}
-        {officeKind && viewMode === "preview" && (
-          <OfficePreview
-            displayPath={filepath}
-            filepath={filepathFromProps}
-            isMock={Boolean(isMock)}
-            kind={officeKind}
-            threadId={threadId}
-          />
-        )}
-        {!isCodeFile && !officeKind && (
-          <iframe
-            className="size-full"
-            title={t.common.preview}
-            sandbox={rawArtifactFrameSandbox(filepath)}
-            src={urlOfArtifact({
-              filepath: filepathFromProps,
-              threadId,
-              isMock,
-            })}
-          />
+        {readFailed ? (
+          <ArtifactReadError error={error} onRetry={() => void refetch()} />
+        ) : (
+          <>
+            {isSupportPreview &&
+              viewMode === "preview" &&
+              (language === "markdown" || language === "html") && (
+                <ArtifactFilePreview
+                  artifactRef={filepathFromProps}
+                  content={effectiveContent}
+                  filepath={filepath}
+                  language={language ?? "text"}
+                  streamdownPlugins={streamdownPlugins}
+                  url={url}
+                  threadId={threadId}
+                  onSaved={() => void refetch()}
+                  onReload={() => void refetch()}
+                  onEditProtectionChange={setHtmlEditProtected}
+                />
+              )}
+            {isCodeFile && viewMode === "diff" && isDiffAvailable && (
+              <Suspense
+                fallback={
+                  <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
+                    Loading diff...
+                  </div>
+                }
+              >
+                <DiffViewer
+                  className="size-full resize-none rounded-none border-none"
+                  oldValue={originalContent}
+                  newValue={newContent}
+                />
+              </Suspense>
+            )}
+            {isCodeFile && viewMode === "code" && (
+              <Suspense
+                fallback={
+                  <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
+                    Loading editor...
+                  </div>
+                }
+              >
+                <CodeEditor
+                  className="size-full resize-none rounded-none border-none"
+                  value={effectiveContent ?? ""}
+                  initialLine={initialLine}
+                  readonly={isWriteFile}
+                  filePath={isWriteFile ? undefined : filepath}
+                  threadId={threadId}
+                />
+              </Suspense>
+            )}
+            {officeKind && viewMode === "preview" && (
+              <OfficePreview
+                displayPath={filepath}
+                filepath={filepathFromProps}
+                isMock={Boolean(isMock)}
+                kind={officeKind}
+                threadId={threadId}
+              />
+            )}
+            {!isCodeFile && !officeKind && (
+              <iframe
+                className="size-full"
+                title={t.common.preview}
+                sandbox={rawArtifactFrameSandbox(filepath)}
+                src={urlOfArtifact({
+                  filepath: filepathFromProps,
+                  threadId,
+                  isMock,
+                })}
+              />
+            )}
+          </>
         )}
       </ArtifactContent>
       {confirmDialog}

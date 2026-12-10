@@ -261,6 +261,11 @@ export function BrowserPreviewSurface({
           onNavigate={(value) => void handleNavigate(value)}
           recentPages={recentPages}
         >
+          {!renderStartPage && (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {t.browser.navigateHint}
+            </p>
+          )}
           {/* 本地服务快速入口 */}
           {detectedServices.length > 0 ? (
             <div className="w-full space-y-3">

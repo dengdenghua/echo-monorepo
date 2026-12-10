@@ -82,6 +82,27 @@ interface BrowserPreviewPanelProps {
   onPageInfoChange?: (page: PageInfo) => void;
 }
 
+const IDLE_SESSION_ISSUES = new Set([
+  "no_actions_recorded",
+  "stale_session",
+]);
+
+function formatSessionIssue(issue: string, locale: string): string {
+  const isZh = locale.startsWith("zh");
+  switch (issue) {
+    case "session_unhealthy":
+      return isZh ? "浏览器未就绪" : "Browser not ready";
+    case "session_missing":
+      return isZh ? "浏览器会话不存在" : "Browser session missing";
+    case "recovered_from_crash":
+      return isZh ? "会话从崩溃恢复，请重新验证" : "Recovered from crash";
+    case "last_action_failed":
+      return isZh ? "上一步操作失败" : "Last action failed";
+    default:
+      return issue;
+  }
+}
+
 export function BrowserPreviewPanel({
   threadId,
   workspacePath,
@@ -105,7 +126,7 @@ export function BrowserPreviewPanel({
       return null;
     }
   });
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const bp = t.browserPreviewPanel;
   const [session, setSession] = useState<BrowserSession | null>(null);
   const [pageInfo, setPageInfo] = useState<PageInfo>({ url: "", title: "" });
@@ -429,15 +450,16 @@ export function BrowserPreviewPanel({
   ]);
 
   const runtimeLabel = session?.runtime || session?.mode || "未连接";
-  const sessionHealthy =
-    !/mock|未连接/.test(runtimeLabel) &&
-    (sessionHealth?.healthy ?? session?.healthy) === true;
-  const sessionIssues = (sessionHealth?.issues ?? []).filter(
-    (issue) => issue !== "no_actions_recorded",
+  const rawIssues = sessionHealth?.issues ?? [];
+  const sessionIssues = rawIssues.filter(
+    (issue) => !IDLE_SESSION_ISSUES.has(issue),
   );
   const sessionIdle =
-    sessionHealth?.issues?.includes("no_actions_recorded") === true &&
+    rawIssues.some((issue) => IDLE_SESSION_ISSUES.has(issue)) &&
     sessionIssues.length === 0;
+  const sessionHealthy =
+    !/mock|未连接/.test(runtimeLabel) &&
+    ((sessionHealth?.healthy ?? session?.healthy) === true || sessionIdle);
   const visibleActions = actionLog.slice(-20);
   const visibleActionStartIndex = actionLog.length - visibleActions.length;
   const actionFailureCount = actionLog.filter(
@@ -617,7 +639,11 @@ export function BrowserPreviewPanel({
             <span className="size-1.5 rounded-full bg-destructive" />
           </span>
           <span className="min-w-0 flex-1 truncate">
-            {bp.sessionNeedsAttention(sessionIssues.join(" · "))}
+            {bp.sessionNeedsAttention(
+              sessionIssues
+                .map((issue) => formatSessionIssue(issue, locale))
+                .join(" · "),
+            )}
           </span>
           <button
             type="button"
@@ -804,25 +830,23 @@ export function BrowserPreviewPanel({
       </div>
 
       {/* Action Log opens only on demand. */}
-      {actionLogExpanded && (
-        <BrowserActionLogPanel
-          t={t}
-          actionLog={actionLog}
-          actionLogExpanded={actionLogExpanded}
-          setActionLogExpanded={setActionLogExpanded}
-          actionFailureCount={actionFailureCount}
-          actionCoordinateCount={actionCoordinateCount}
-          selectedAction={selectedAction}
-          selectedActionKey={selectedActionKey}
-          setSelectedActionKey={setSelectedActionKey}
-          focusActionEntry={focusActionEntry}
-          screenshotSize={screenshotSize}
-          pointerMode={pointerMode}
-          visibleActions={visibleActions}
-          visibleActionStartIndex={visibleActionStartIndex}
-          logEndRef={logEndRef}
-        />
-      )}
+      <BrowserActionLogPanel
+        t={t}
+        actionLog={actionLog}
+        actionLogExpanded={actionLogExpanded}
+        setActionLogExpanded={setActionLogExpanded}
+        actionFailureCount={actionFailureCount}
+        actionCoordinateCount={actionCoordinateCount}
+        selectedAction={selectedAction}
+        selectedActionKey={selectedActionKey}
+        setSelectedActionKey={setSelectedActionKey}
+        focusActionEntry={focusActionEntry}
+        screenshotSize={screenshotSize}
+        pointerMode={pointerMode}
+        visibleActions={visibleActions}
+        visibleActionStartIndex={visibleActionStartIndex}
+        logEndRef={logEndRef}
+      />
     </div>
   );
 }

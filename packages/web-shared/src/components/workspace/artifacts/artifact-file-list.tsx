@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { ArtifactLink } from "../citations/artifact-link";
 import { useThread } from "../messages/context";
 import { OfficePreview } from "./artifact-file-detail";
+import { ArtifactReadError } from "./artifact-load-error";
 import { useArtifacts } from "./context";
 import { officeArtifactKind } from "./office-edit";
 import { useInstallSkill } from "./use-install-skill";
@@ -281,7 +282,7 @@ function ArtifactInlinePreviewCard({
   const officeKind = officeArtifactKind(displayPath);
   const isWriteFile = filepath.startsWith("write-file:");
   const imageFile = isImageArtifact(displayPath);
-  const { content, url, isLoading } = useArtifactContent({
+  const { content, url, error, isLoading, refetch } = useArtifactContent({
     filepath,
     threadId,
     // OfficePreview performs its own authenticated, format-aware fetch.
@@ -290,7 +291,9 @@ function ArtifactInlinePreviewCard({
     // need the resolved URL for <AuthenticatedImage>.
     enabled: !isWriteFile && !officeKind && !imageFile,
   });
-  const effectiveContent = isWriteFile ? "" : (content ?? "");
+  const readFailed =
+    !isWriteFile && !officeKind && !imageFile && !isLoading && Boolean(error);
+  const effectiveContent = isWriteFile || readFailed ? "" : (content ?? "");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-background">
@@ -327,7 +330,9 @@ function ArtifactInlinePreviewCard({
             {t.common.loading}…
           </div>
         )}
-        {officeKind ? (
+        {readFailed ? (
+          <ArtifactReadError error={error} onRetry={() => void refetch()} />
+        ) : officeKind ? (
           <OfficePreview
             displayPath={displayPath}
             filepath={filepath}

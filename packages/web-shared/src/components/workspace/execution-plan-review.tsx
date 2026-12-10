@@ -340,6 +340,7 @@ export function ExecutionPlanReview({
   const [rejectReason, setRejectReason] = useState("");
   const [showRejectInput, setShowRejectInput] = useState(false);
   const [actionInFlight, setActionInFlight] = useState<PlanAction | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const isReviewable = plan.status === "pending_review";
   const isExecuting = plan.status === "executing";
@@ -373,11 +374,13 @@ export function ExecutionPlanReview({
 
   // Edit mode handlers
   const startEditing = useCallback(() => {
+    setActionError(null);
     setEditableSteps(steps.map((s) => ({ ...s })));
     setIsEditing(true);
   }, [steps]);
 
   const cancelEditing = useCallback(() => {
+    setActionError(null);
     setIsEditing(false);
     setEditableSteps([]);
   }, []);
@@ -445,6 +448,7 @@ export function ExecutionPlanReview({
 
   // Action handlers
   const handleApprove = useCallback(async () => {
+    setActionError(null);
     setActionInFlight("approve");
     try {
       // Optimistic API update
@@ -462,6 +466,7 @@ export function ExecutionPlanReview({
       onAction?.("approve", { plan_id: plan.plan_id });
       toast.success(t.executionPlan.toastApproved);
     } catch (_err) {
+      setActionError(t.executionPlan.toastApproveFailed);
       toast.error(t.executionPlan.toastApproveFailed);
     } finally {
       setActionInFlight(null);
@@ -478,10 +483,12 @@ export function ExecutionPlanReview({
   const handleSaveEdits = useCallback(async () => {
     const validSteps = editableSteps.filter((s) => s.description.trim());
     if (validSteps.length === 0) {
+      setActionError(t.executionPlan.toastMustHaveStep);
       toast.error(t.executionPlan.toastMustHaveStep);
       return;
     }
 
+    setActionError(null);
     setActionInFlight("modify");
     try {
       const modifiedSteps = validSteps.map((s, i) => ({
@@ -514,6 +521,7 @@ export function ExecutionPlanReview({
       });
       toast.success(t.executionPlan.toastUpdated);
     } catch (_err) {
+      setActionError(t.executionPlan.toastModifyFailed);
       toast.error(t.executionPlan.toastModifyFailed);
     } finally {
       setActionInFlight(null);
@@ -530,6 +538,7 @@ export function ExecutionPlanReview({
   ]);
 
   const handleReject = useCallback(async () => {
+    setActionError(null);
     setActionInFlight("reject");
     try {
       await untypedApi.fetch(
@@ -549,6 +558,7 @@ export function ExecutionPlanReview({
       onAction?.("reject", { plan_id: plan.plan_id, reason: rejectReason });
       toast.info(t.executionPlan.toastRejected);
     } catch (_err) {
+      setActionError(t.executionPlan.toastRejectFailed);
       toast.error(t.executionPlan.toastRejectFailed);
     } finally {
       setActionInFlight(null);
@@ -716,6 +726,15 @@ export function ExecutionPlanReview({
             )}
           </div>
 
+          {actionError && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {actionError}
+            </p>
+          )}
+
           {/* Reject reason input */}
           {showRejectInput && (
             <div className="space-y-2">
@@ -746,6 +765,7 @@ export function ExecutionPlanReview({
                   variant="ghost"
                   className="h-7 text-xs"
                   onClick={() => {
+                    setActionError(null);
                     setShowRejectInput(false);
                     setRejectReason("");
                   }}
@@ -814,7 +834,10 @@ export function ExecutionPlanReview({
                     size="sm"
                     variant="ghost"
                     className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-destructive"
-                    onClick={() => setShowRejectInput(true)}
+                    onClick={() => {
+                      setActionError(null);
+                      setShowRejectInput(true);
+                    }}
                     disabled={isProcessing || actionInFlight !== null}
                   >
                     <XCircleIcon className="size-3.5" />

@@ -5757,6 +5757,12 @@ export const jaJP: Translations = {
     checkpointSequence: (sequence: number) => `チェックポイント #${sequence}`,
     recoverySafe: "redacted",
     recoveryUnsafe: "生データ含む",
+    recoveryResume: "スナップショットから安全なタスクを再実行",
+    recoveryResuming: "再実行中...",
+    recoveryResumeFailed: "復旧スナップショットからの再開に失敗しました",
+    durableRecovery: "永続ビュー",
+    durableRecoveryHint:
+      "再起動後はワーカー出力を非表示にしています。再開前に復旧キューを確認してください。",
     statusLabels: {
       pending: "Pending",
       running: "Running",

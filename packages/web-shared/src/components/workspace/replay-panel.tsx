@@ -9,6 +9,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/core/i18n/hooks";
 import {
   type AgentTraceReplayGate,
   type AgentTraceReviewQueueItem,
@@ -155,6 +156,60 @@ export function ReplayGateCard({
 
 // ─── BrowserDesktopReplayReviewCard ──────────────────────
 
+function replayReviewCopy(locale: string) {
+  if (locale.startsWith("zh")) {
+    return {
+      title: "浏览器 / 桌面回放审核",
+      pendingBadge: (n: number) => `${n} 待审`,
+      recipesBadge: (n: number) => `${n} 个方案`,
+      verifiedBadge: (v: number, total: number) => `${v}/${total} 已验证`,
+      description: "已生成回放证据、等待运营审核的浏览器会话与桌面操作。",
+      metricsLine: (rate: number, stale: number) =>
+        ` 审核率 ${rate}%；过期产物 ${stale}。`,
+      topRecipe: (title: string) => ` 首选方案：${title}。`,
+      needRerun: (count: number) => ` ${count} 个方案需要重跑证据。`,
+      actionNeeded: "需人工处理",
+      clear: "无待审",
+      queueBrowser: "加入浏览器案例",
+      queueDesktop: "加入桌面案例",
+      queueRecipes: "加入修复方案",
+      rerunBlocked: "重跑阻塞项",
+      rerunBlockedAria: "重跑被阻塞的浏览器和桌面修复证据",
+      clearStale: "清理过期",
+      statPending: "待审",
+      statReviewed: "已审核",
+      statStale: "过期",
+      statReviewRate: "审核率",
+      empty: "没有等待审核的浏览器或桌面回放案例。",
+    };
+  }
+  return {
+    title: "Browser/Desktop replay review",
+    pendingBadge: (n: number) => `${n} pending`,
+    recipesBadge: (n: number) => `${n} recipes`,
+    verifiedBadge: (v: number, total: number) => `${v}/${total} verified`,
+    description:
+      "Browser sessions and desktop actions that produced replay evidence for operator review.",
+    metricsLine: (rate: number, stale: number) =>
+      ` Review rate ${rate}%; stale artifacts ${stale}.`,
+    topRecipe: (title: string) => ` Top recipe: ${title}.`,
+    needRerun: (count: number) => ` ${count} recipe(s) need rerun evidence.`,
+    actionNeeded: "operator action needed",
+    clear: "clear",
+    queueBrowser: "Queue browser",
+    queueDesktop: "Queue desktop",
+    queueRecipes: "Queue recipes",
+    rerunBlocked: "Rerun blocked",
+    rerunBlockedAria: "Rerun blocked browser and desktop repair evidence",
+    clearStale: "Clear stale",
+    statPending: "pending",
+    statReviewed: "reviewed",
+    statStale: "stale",
+    statReviewRate: "review rate",
+    empty: "No browser or desktop replay cases are waiting.",
+  };
+}
+
 export function BrowserDesktopReplayReviewCard({
   items,
   total,
@@ -188,6 +243,8 @@ export function BrowserDesktopReplayReviewCard({
   onRerunBlocked: () => void;
   onRejectStale: () => void;
 }) {
+  const { locale } = useI18n();
+  const copy = replayReviewCopy(locale);
   const topRecipe = repairRecipes.recipes[0];
   const trends = quality.replay_trends;
   const staleCount = trends.stale_source_artifact_count ?? 0;
@@ -198,28 +255,29 @@ export function BrowserDesktopReplayReviewCard({
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-medium">
             <ListChecksIcon className="size-4 text-info dark:text-info" />
-            Browser/Desktop replay review
+            {copy.title}
             <Badge variant="outline" className="text-xs">
-              {total} pending
+              {copy.pendingBadge(total)}
             </Badge>
             <Badge variant="outline" className="text-xs">
-              {repairRecipes.recipe_count} recipes
+              {copy.recipesBadge(repairRecipes.recipe_count)}
             </Badge>
             <Badge
               variant={repairVerifications.ready ? "outline" : "destructive"}
               className="text-xs"
             >
-              {repairVerifications.verified_count}/{repairVerifications.total}{" "}
-              verified
+              {copy.verifiedBadge(
+                repairVerifications.verified_count,
+                repairVerifications.total,
+              )}
             </Badge>
           </div>
           <div className="mt-1 text-xs text-muted-foreground">
-            Browser sessions and desktop actions that produced replay evidence
-            for operator review.
-            {` Review rate ${reviewRate}%; stale artifacts ${staleCount}.`}
-            {topRecipe?.title ? ` Top recipe: ${topRecipe.title}.` : ""}
+            {copy.description}
+            {copy.metricsLine(reviewRate, staleCount)}
+            {topRecipe?.title ? copy.topRecipe(topRecipe.title) : ""}
             {repairVerifications.blocked_count > 0
-              ? ` ${repairVerifications.blocked_count} recipe(s) need rerun evidence.`
+              ? copy.needRerun(repairVerifications.blocked_count)
               : ""}
           </div>
         </div>
@@ -233,7 +291,7 @@ export function BrowserDesktopReplayReviewCard({
                 : "border-success/25 bg-success/10 text-success",
             )}
           >
-            {total > 0 ? "operator action needed" : "clear"}
+            {total > 0 ? copy.actionNeeded : copy.clear}
           </Badge>
           <Button
             variant="outline"
@@ -245,7 +303,7 @@ export function BrowserDesktopReplayReviewCard({
             <GlobeIcon
               className={cn("mr-1.5 size-3", browserBusy && "animate-spin")}
             />
-            Queue browser
+            {copy.queueBrowser}
           </Button>
           <Button
             variant="outline"
@@ -257,7 +315,7 @@ export function BrowserDesktopReplayReviewCard({
             <MonitorIcon
               className={cn("mr-1.5 size-3", desktopBusy && "animate-spin")}
             />
-            Queue desktop
+            {copy.queueDesktop}
           </Button>
           <Button
             variant="outline"
@@ -269,7 +327,7 @@ export function BrowserDesktopReplayReviewCard({
             <GitBranchIcon
               className={cn("mr-1.5 size-3", recipeBusy && "animate-spin")}
             />
-            Queue recipes
+            {copy.queueRecipes}
           </Button>
           <Button
             variant="outline"
@@ -277,12 +335,12 @@ export function BrowserDesktopReplayReviewCard({
             className="h-7 px-2 text-xs"
             disabled={rerunBusy || repairVerifications.blocked_count === 0}
             onClick={onRerunBlocked}
-            aria-label="Rerun blocked browser and desktop repair evidence"
+            aria-label={copy.rerunBlockedAria}
           >
             <RefreshCwIcon
               className={cn("mr-1.5 size-3", rerunBusy && "animate-spin")}
             />
-            Rerun blocked
+            {copy.rerunBlocked}
           </Button>
           <Button
             variant="outline"
@@ -294,22 +352,22 @@ export function BrowserDesktopReplayReviewCard({
             <ArchiveIcon
               className={cn("mr-1.5 size-3", staleBusy && "animate-spin")}
             />
-            Clear stale
+            {copy.clearStale}
           </Button>
         </div>
       </div>
 
       <div className="mt-2 grid gap-2 sm:grid-cols-4">
-        <MiniStat label="pending" value={trends.pending_count} />
-        <MiniStat label="reviewed" value={trends.reviewed_count} />
-        <MiniStat label="stale" value={staleCount} />
-        <MiniStat label="review rate" value={`${reviewRate}%`} />
+        <MiniStat label={copy.statPending} value={trends.pending_count} />
+        <MiniStat label={copy.statReviewed} value={trends.reviewed_count} />
+        <MiniStat label={copy.statStale} value={staleCount} />
+        <MiniStat label={copy.statReviewRate} value={`${reviewRate}%`} />
       </div>
 
       <div className="mt-2 grid gap-2 lg:grid-cols-2">
         {items.length === 0 ? (
           <div className="rounded-md border border-background/70 bg-background/60 px-2 py-2 text-xs text-muted-foreground">
-            No browser or desktop replay cases are waiting.
+            {copy.empty}
           </div>
         ) : (
           items.map((item) => (

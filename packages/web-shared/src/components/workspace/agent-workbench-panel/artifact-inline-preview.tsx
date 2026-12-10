@@ -19,14 +19,15 @@ import {
 } from "react";
 import {
   artifactDisplayPath,
+  isLocalFilesystemPath,
   normalizeWorkspaceArtifactRef,
-  parseWorkspaceOutputRef,
   urlOfArtifact,
 } from "@/core/artifacts/utils";
 import {
   HtmlPreview,
   OfficePreview,
 } from "@/components/workspace/artifacts/artifact-file-detail";
+import { ArtifactReadError } from "@/components/workspace/artifacts/artifact-load-error";
 import { checkCodeFile, getFileIcon, getFileName } from "@/core/utils/files";
 import { useI18n } from "@/core/i18n/hooks";
 import { workbenchArtifactsCopy } from "@/core/i18n/locales/workbench-artifacts";
@@ -56,14 +57,6 @@ const CODE_PREVIEW_LIMIT = 200 * 1024;
 function normalizePathKey(raw: string): string {
   const slash = raw.trim().replaceAll("\\", "/");
   return /^[A-Za-z]:\//.test(slash) ? slash.toLowerCase() : slash;
-}
-
-function isLocalFilesystemPath(filepath: string): boolean {
-  if (parseWorkspaceOutputRef(filepath)) return false;
-  return (
-    /^[A-Za-z]:[\\/]/.test(filepath) ||
-    (filepath.startsWith("/") && !filepath.startsWith("/mnt/"))
-  );
 }
 
 function isPathInsideDir(filepath: string, dir?: string): boolean {
@@ -407,13 +400,15 @@ export function PreviewPane({
     threadId,
     enabled: !isWriteFile && !preferInlineFallback,
   });
+  const loadFailed =
+    !isWriteFile && !preferInlineFallback && !isLoading && Boolean(error);
   const effectiveContent = isWriteFile
     ? ""
-    : preferInlineFallback
-      ? (fallbackContent ?? "")
-      : (content ?? fallbackContent ?? "");
-  const loadFailed =
-    !isWriteFile && !preferInlineFallback && !isLoading && Boolean(error) && !effectiveContent;
+    : loadFailed
+      ? ""
+      : preferInlineFallback
+        ? (fallbackContent ?? "")
+        : (content ?? fallbackContent ?? "");
 
   const { isCodeFile, language: lang } = checkCodeFile(displayPath);
   const isHtml = lang === "html";
@@ -493,9 +488,7 @@ export function PreviewPane({
           </div>
         )}
         {loadFailed ? (
-          <div className="flex size-full items-center justify-center p-4 text-xs text-muted-foreground">
-            {locale.startsWith("zh") ? "无法加载文件预览" : "Unable to load file preview"}
-          </div>
+          <ArtifactReadError error={error} onRetry={() => void refetch()} />
         ) : officeKind ? (
           <OfficePreview
             displayPath={displayPath}

@@ -167,7 +167,6 @@
     "src/core/api/request.ts": 11,
     "src/core/api/response.ts": 1,
     "src/core/apps/api.ts": 1,
-    "src/core/artifacts/loader.ts": 1,
     "src/core/artifacts/open-artifact.ts": 1,
     "src/core/artifacts/save.ts": 1,
     "src/core/artifacts/utils.ts": 3,

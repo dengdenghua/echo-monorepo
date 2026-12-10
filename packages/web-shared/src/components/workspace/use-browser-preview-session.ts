@@ -35,6 +35,11 @@ import {
 
 type SetState<T> = Dispatch<SetStateAction<T>>;
 
+function isBlankPreviewUrl(url?: string | null): boolean {
+  const trimmed = (url ?? "").trim();
+  return !trimmed || trimmed === "about:blank";
+}
+
 /** Starts or reconnects the browser session, scans local dev servers and
  *  opens one of them. */
 export function useBrowserPreviewSession({
@@ -81,12 +86,12 @@ export function useBrowserPreviewSession({
       if (matchedPreset) {
         setDevicePreview(matchedPreset);
       }
-      const snapshotUrl = next.current_url || "";
-      const snapshotTitle = next.current_title || "";
-      if (snapshotUrl || snapshotTitle) {
-        setPageInfo({ url: snapshotUrl, title: snapshotTitle });
-        setUrlInput(snapshotUrl);
-      }
+      const rawUrl = next.current_url || "";
+      const blank = isBlankPreviewUrl(rawUrl);
+      const snapshotUrl = blank ? "" : rawUrl;
+      const snapshotTitle = blank ? "" : next.current_title || "";
+      setPageInfo({ url: snapshotUrl, title: snapshotTitle });
+      setUrlInput(snapshotUrl);
     },
     [setDevicePreview, setPageInfo, setSession, setUrlInput],
   );
@@ -97,41 +102,48 @@ export function useBrowserPreviewSession({
     return data;
   }, [applySessionSnapshot, sessionId]);
 
-  const refreshBrowserArtifacts = useCallback(async () => {
-    const [shotResult, logResult, healthResult] = await Promise.allSettled([
-      browserApi.screenshotBase64(sessionId),
-      browserApi.actionLog(sessionId),
-      browserApi.sessionHealth(sessionId),
-    ]);
+  const refreshBrowserArtifacts = useCallback(
+    async (hasPage = true) => {
+      if (!hasPage) {
+        setScreenshot("");
+        setScreenshotSize({ width: 0, height: 0 });
+      }
+      const [shotResult, logResult, healthResult] = await Promise.allSettled([
+        hasPage ? browserApi.screenshotBase64(sessionId) : Promise.resolve(null),
+        browserApi.actionLog(sessionId),
+        browserApi.sessionHealth(sessionId),
+      ]);
 
-    if (shotResult.status === "fulfilled") {
-      setScreenshot(shotResult.value.base64);
-      setScreenshotSize({
-        width: shotResult.value.width,
-        height: shotResult.value.height,
-      });
-    } else {
-      swallow(shotResult.reason);
-    }
+      if (shotResult.status === "fulfilled" && shotResult.value) {
+        setScreenshot(shotResult.value.base64);
+        setScreenshotSize({
+          width: shotResult.value.width,
+          height: shotResult.value.height,
+        });
+      } else if (shotResult.status === "rejected") {
+        swallow(shotResult.reason);
+      }
 
-    if (logResult.status === "fulfilled") {
-      setActionLog(logResult.value.actions);
-    } else {
-      swallow(logResult.reason);
-    }
+      if (logResult.status === "fulfilled") {
+        setActionLog(logResult.value.actions);
+      } else {
+        swallow(logResult.reason);
+      }
 
-    if (healthResult.status === "fulfilled") {
-      setSessionHealth(healthResult.value);
-    } else {
-      swallow(healthResult.reason);
-    }
-  }, [
-    sessionId,
-    setActionLog,
-    setScreenshot,
-    setScreenshotSize,
-    setSessionHealth,
-  ]);
+      if (healthResult.status === "fulfilled") {
+        setSessionHealth(healthResult.value);
+      } else {
+        swallow(healthResult.reason);
+      }
+    },
+    [
+      sessionId,
+      setActionLog,
+      setScreenshot,
+      setScreenshotSize,
+      setSessionHealth,
+    ],
+  );
 
   // Start or reconnect the browser as soon as the panel is opened.
   useEffect(() => {
@@ -144,15 +156,20 @@ export function useBrowserPreviewSession({
         const status = await browserApi.sessionStatus(sessionId);
         if (cancelled) return;
 
+        let activeSession: BrowserSession;
         if (status.exists) {
+          activeSession = status.session;
           applySessionSnapshot(status.session);
         } else {
           const data = await browserApi.ensure(sessionIdentity);
           if (cancelled) return;
+          activeSession = data.session;
           applySessionSnapshot(data.session);
         }
 
-        await refreshBrowserArtifacts();
+        await refreshBrowserArtifacts(
+          !isBlankPreviewUrl(activeSession.current_url),
+        );
       } catch (err) {
         swallow(err);
         if (!cancelled) {
@@ -288,7 +305,7 @@ export function useBrowserPreviewNavigation({
   threadId: string;
   bp: Translations["browserPreviewPanel"];
   applySessionSnapshot: (next: BrowserSession | null) => void;
-  refreshBrowserArtifacts: () => Promise<void>;
+  refreshBrowserArtifacts: (hasPage?: boolean) => Promise<void>;
   refreshSessionStatus: () => Promise<{
     exists: boolean;
     session: BrowserSession;
@@ -308,7 +325,7 @@ export function useBrowserPreviewNavigation({
     try {
       const data = await browserApi.ensure(sessionIdentity);
       applySessionSnapshot(data.session);
-      await refreshBrowserArtifacts();
+      await refreshBrowserArtifacts(!isBlankPreviewUrl(data.session.current_url));
     } catch (err) {
       swallow(err);
       setError(err instanceof Error ? err.message : "Failed to launch browser");
