@@ -13,6 +13,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -71,6 +72,40 @@ def _read_dsh_credentials_yaml_key() -> str | None:
     return None
 
 
+def _is_deepseek_official_entry(entry: dict[str, Any]) -> bool:
+    """Return True when a custom model entry targets DeepSeek's official API."""
+    if entry.get("enabled") is False:
+        return False
+    base_url = str(entry.get("base_url") or "").strip()
+    if base_url:
+        parsed = urlparse(base_url)
+        return (parsed.hostname or "").lower() == "api.deepseek.com"
+    return str(entry.get("provider") or "").strip().lower() == "deepseek"
+
+
+def _read_echo_custom_deepseek_key() -> str | None:
+    """Reuse an enabled official DeepSeek key from Echo's custom model catalog."""
+    try:
+        from runtime.platform.models.custom_model_flags import read_custom_models
+        from runtime.platform.models.model_provider_plugin import resolve_model_provider_api_key
+
+        custom_models = read_custom_models()
+    except (ImportError, OSError, TypeError, ValueError):
+        return None
+    if not isinstance(custom_models, dict):
+        return None
+    for entry in custom_models.values():
+        if not isinstance(entry, dict) or not _is_deepseek_official_entry(entry):
+            continue
+        try:
+            key = resolve_model_provider_api_key(entry).strip()
+        except (ImportError, OSError, TypeError, ValueError):
+            continue
+        if key:
+            return key
+    return None
+
+
 def resolve_api_key() -> tuple[str | None, str]:
     path = _credentials_path()
     try:
@@ -89,6 +124,8 @@ def resolve_api_key() -> tuple[str | None, str]:
         return env_key, "env"
     if yaml_key := _read_dsh_credentials_yaml_key():
         return yaml_key, "dsh_credentials"
+    if custom_key := _read_echo_custom_deepseek_key():
+        return custom_key, "echo_custom_model"
     return None, "none"
 
 

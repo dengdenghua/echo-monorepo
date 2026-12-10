@@ -232,6 +232,7 @@ class TokenUsageEvent(JournalEvent):
     output_tokens: int = 0
     cost_usd: float = 0.0
     model: str = ""
+    charged_credits: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class FileOpEvent(JournalEvent):

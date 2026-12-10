@@ -8,6 +8,7 @@ import type * as AccountApiModule from "@/core/account/api";
 import { fetchAntigravityQuota } from "@/core/agents/antigravity-status";
 import type * as AntigravityStatusModule from "@/core/agents/antigravity-status";
 import { fetchDshQuota } from "@/core/agents/dsh-status";
+import { claimCodeBuddyCredits, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
 import type * as DshStatusModule from "@/core/agents/dsh-status";
 import { getCoderAccount, getCoderRateLimits } from "@/core/coder/api";
 import type * as CoderApiModule from "@/core/coder/api";
@@ -15,7 +16,7 @@ import { openEngineAccountSetup } from "@/core/models/setup";
 import { octApi } from "@/core/oct/api";
 import type * as OctApiModule from "@/core/oct/api";
 
-import { SessionEngineQuotaSection } from "./session-engine-quota";
+import { CodeBuddyCreditIndicator, SessionEngineQuotaSection } from "./session-engine-quota";
 
 vi.mock("@/core/account/api", async () => {
   const actual = await vi.importActual<typeof AccountApiModule>(
@@ -76,9 +77,65 @@ vi.mock("@/core/models/setup", () => ({
   openEngineAccountSetup: vi.fn(),
 }));
 
+vi.mock("@/core/agents/codebuddy-status", () => ({
+  fetchCodeBuddyCredits: vi.fn(),
+  connectCodeBuddyCredits: vi.fn(),
+  claimCodeBuddyCredits: vi.fn(),
+}));
+
 describe("SessionEngineQuotaSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({ status: "sign_in", balance: null });
+  });
+
+  it.each([0, 134.75])("displays the connected website balance of %s separately from usage", async (balance) => {
+    vi.mocked(connectCodeBuddyCredits).mockResolvedValue({ status: "ready", balance });
+    const empty = { requests: 0, total_tokens: 0, input_tokens: 0, output_tokens: 0, cost_usd: "0" };
+    vi.mocked(accountApi.getEngineUsageSummary).mockResolvedValueOnce({
+      engine: "codebuddy", today: empty, last_5h: empty, last_7d: empty, thread: empty,
+    });
+    renderWithProviders(
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />,
+      { locale: "en-US" },
+    );
+    const connect = await screen.findByRole("button", { name: "Connect website account" });
+    expect(screen.getByText("Credits left").parentElement).toHaveTextContent("—");
+    await userEvent.click(connect);
+    await waitFor(() => expect(screen.getByText("Credits left").parentElement).toHaveTextContent(String(balance)));
+    expect(screen.getByText("No usage recorded")).toBeInTheDocument();
+  });
+
+  it("claims only the selected reward and shows the fresh official balance", async () => {
+    vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({
+      status: "ready", balance: 12, rewards: [{ id: "task_a", title: "Completed task", credits: 20 }],
+    });
+    vi.mocked(claimCodeBuddyCredits).mockResolvedValue({
+      status: "ready", balance: 30, rewards: [], claim_result: "claimed",
+    });
+    const empty = { requests: 0, total_tokens: 0, input_tokens: 0, output_tokens: 0, cost_usd: "0" };
+    vi.mocked(accountApi.getEngineUsageSummary).mockResolvedValueOnce({
+      engine: "codebuddy", today: empty, last_5h: empty, last_7d: empty, thread: empty,
+    });
+    renderWithProviders(
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />,
+      { locale: "en-US" },
+    );
+    const claim = await screen.findByRole("button", { name: "Claim credits +20 · Completed task" });
+    expect(claimCodeBuddyCredits).not.toHaveBeenCalled();
+    await userEvent.click(claim);
+    expect(await screen.findByText("Credits claimed")).toBeInTheDocument();
+    expect(claimCodeBuddyCredits).toHaveBeenCalledExactlyOnceWith("task_a");
+    expect(screen.getByText("Credits left").parentElement).toHaveTextContent("30");
+    expect(screen.queryByRole("button", { name: /Claim credits/ })).toBeNull();
+  });
+
+  it("shows the balance on the conversation header before opening the panel", async () => {
+    vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({ status: "ready", balance: 1234 });
+    renderWithProviders(<CodeBuddyCreditIndicator />, { locale: "en-US" });
+    expect(await screen.findByText("1,234")).toBeInTheDocument();
+    expect(connectCodeBuddyCredits).not.toHaveBeenCalled();
+    expect(claimCodeBuddyCredits).not.toHaveBeenCalled();
   });
 
   it("shows live 5h/weekly quotas, group toggle, AI Credits, and refresh for Antigravity", async () => {
@@ -280,16 +337,14 @@ describe("SessionEngineQuotaSection", () => {
       />,
       { locale: "en-US" },
     );
-    expect(await screen.findByText("600")).toBeInTheDocument();
-    expect(screen.getByText("Personal credits")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open console" })).toHaveAttribute(
+    expect(await screen.findByText("600 tokens")).toBeInTheDocument();
+    expect(screen.getByText("Local usage")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "CodeBuddy account credits" })).toHaveAttribute(
       "href",
       "https://www.codebuddy.cn/profile/plans-usage",
     );
-    expect(screen.getByText("2K")).toBeInTheDocument();
-    expect(
-      screen.getByText("CLI has no credits API; check console above"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("2K tokens")).toBeInTheDocument();
+    expect(screen.getByText("No usage recorded")).toBeInTheDocument();
     first.unmount();
 
     vi.mocked(accountApi.getEngineUsageSummary).mockResolvedValueOnce({
@@ -340,6 +395,62 @@ describe("SessionEngineQuotaSection", () => {
       "href",
       "https://opencode.ai/auth",
     );
+  });
+
+  it("distinguishes loading, failure, empty windows and a recorded zero on CodeBuddy refresh", async () => {
+    const user = userEvent.setup();
+    const empty = {
+      requests: 0,
+      total_tokens: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      cost_usd: "0",
+    };
+    let fail!: (error: Error) => void;
+    vi.mocked(accountApi.getEngineUsageSummary)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        engine: "codebuddy",
+        today: empty,
+        thread: empty,
+        last_5h: empty,
+        last_7d: empty,
+      })
+      .mockResolvedValueOnce({
+        engine: "codebuddy",
+        today: empty,
+        thread: empty,
+        last_5h: { ...empty, requests: 1 },
+      });
+    renderWithProviders(
+      <SessionEngineQuotaSection
+        engine="codebuddy"
+        threadId="test"
+        enabled
+        sectionLabelClass=""
+      />,
+      { locale: "en-US" },
+    );
+    expect(await screen.findByText("Reading usage…")).toBeVisible();
+    expect(screen.queryByText("0 tokens")).toBeNull();
+    fail(new Error("offline"));
+    expect(await screen.findByText("Usage unavailable")).toBeVisible();
+    expect(screen.queryByText("0 tokens")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Refresh local usage" }),
+    );
+    expect(await screen.findByText("No usage recorded")).toBeVisible();
+    expect(screen.queryByText("0 tokens")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Refresh local usage" }),
+    );
+    expect(await screen.findByText("0 tokens")).toBeVisible();
+    expect(screen.getByText("Usage unavailable")).toBeVisible();
   });
 
   it("renders both 5h primary and weekly secondary rate limits for ChatGPT Codex", async () => {

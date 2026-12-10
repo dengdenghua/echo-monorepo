@@ -38,6 +38,7 @@ export class AgentNameCheckError extends Error {
 
 export async function listAgents(opts?: {
   signal?: AbortSignal;
+  includeVisuals?: boolean;
 }): Promise<Agent[]> {
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(opts?.signal?.reason);
@@ -48,7 +49,7 @@ export async function listAgents(opts?: {
   try {
     const data = (await apiGet("/api/agents", {
       baseUrl: getControlPlaneBaseURL(),
-      query: { include_visuals: false },
+      query: { include_visuals: opts?.includeVisuals ?? false },
       cache: "no-store",
       signal: controller.signal,
       errorMessage: (f) => `Failed to load agents: ${f.statusText}`,

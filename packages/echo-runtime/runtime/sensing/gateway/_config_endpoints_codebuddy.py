@@ -24,7 +24,9 @@ from runtime.execution.codebuddy_backend import (
     inspect_readiness,
     model_catalog,
 )
+from runtime.execution.codebuddy_credits import CodeBuddyCreditsBusy
 from runtime.execution.codebuddy_events import CodeBuddyError
+from runtime.execution.codebuddy_rewards import TASK_CODE
 from runtime.execution.engine_observations import engine_observations
 from runtime.safety.auth.scope import scope_from_request
 
@@ -69,6 +71,34 @@ async def _parse_login_request(request: Request) -> tuple[str, str]:
 
 def _register_codebuddy(router: Any, ctx: _ConfigCtx) -> None:
     accounts = getattr(ctx, "codebuddy_accounts", None) or CodeBuddyAccountService()
+
+    def portal_status(request: Request, *, connect: bool = False, refresh: bool = False,
+                      claim_id: str | None = None) -> dict:
+        if not getattr(request.app.state, "echo_allow_local_workspace_access", False):
+            return {"status": "unsupported", "balance": None}
+        if not request.client or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
+            raise HTTPException(403, "CodeBuddy portal connection requires the local desktop")
+        scope = scope_from_request(request)
+        if scope is None:
+            raise HTTPException(401, "Sign in to Echo to connect a CodeBuddy account")
+        return ctx.codebuddy_credits.status(scope, connect=connect, refresh=refresh, claim_id=claim_id)
+
+    @router.get("/api/config/codebuddy/credits", tags=["config"])
+    async def codebuddy_credits(request: Request, refresh: bool = False) -> dict:
+        return portal_status(request, refresh=refresh)
+
+    @router.post("/api/config/codebuddy/credits/connect", tags=["config"])
+    async def connect_codebuddy_credits(request: Request) -> dict:
+        return portal_status(request, connect=True)
+
+    @router.post("/api/config/codebuddy/credits/rewards/{reward_id}/claim", tags=["config"])
+    async def claim_codebuddy_reward(request: Request, reward_id: str) -> dict:
+        if not TASK_CODE.fullmatch(reward_id):
+            raise HTTPException(400, "Invalid credit reward")
+        try:
+            return portal_status(request, claim_id=reward_id)
+        except CodeBuddyCreditsBusy as exc:
+            raise HTTPException(409, "Another credit operation is in progress") from exc
 
     @router.get("/api/config/codebuddy/status", tags=["config"])
     async def codebuddy_status(

@@ -643,7 +643,7 @@ def test_group_roster_coder_fans_out_and_cannot_hijack_parent_turn(
         raise AssertionError("a roster Coder must not take over the parent group turn")
 
     monkeypatch.setattr(
-        "runtime.execution.suckers.delegation_skills._call_agent",
+        "runtime.execution.subagents.call_subagent",
         fake_member_call,
     )
     monkeypatch.setattr(CerebrumRuntime, "_drive_codex_app_server", forbidden_parent_codex)

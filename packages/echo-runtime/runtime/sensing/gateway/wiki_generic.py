@@ -408,11 +408,11 @@ def read_doc(root: Path, rel: str) -> str:
     return candidate.read_text(encoding="utf-8", errors="replace")
 
 
-def generate(root: Path) -> dict[str, Any]:
+def generate(root: Path, *, output_dir: Path | None = None) -> dict[str, Any]:
     """Walk, summarize, write. Returns a manifest dict."""
     t0 = time.time()
     files = _walk(root)
-    out_dir = wiki_dir(root)
+    out_dir = wiki_dir(root) if output_dir is None else output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     by_lang: dict[str, list[dict[str, Any]]] = {}
     for f in files:
@@ -442,6 +442,17 @@ def generate(root: Path) -> dict[str, Any]:
         "by_lang": {k: len(v) for k, v in by_lang.items()},
         "root": str(root),
     }
+    if output_dir is not None:
+        # The host wiki graph and retrieval index consume this list of pages.
+        pages = [("Overview", "README.md")]
+        pages.extend(
+            (lang, f"by-language/{lang}.md") for lang in sorted(by_lang) if lang != "markdown"
+        )
+        if "markdown" in by_lang:
+            pages.append(("Documentation", "user-docs.md"))
+        manifest["tree"] = [
+            {"type": "doc", "title": title, "path": path} for title, path in pages
+        ]
     (out_dir / "index.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False),
         encoding="utf-8",
@@ -695,3 +706,13 @@ __all__ = [
     "watcher_status",
     "boot_existing_watchers",
 ]
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate the host runtime wiki.")
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    generate(args.source, output_dir=args.output)

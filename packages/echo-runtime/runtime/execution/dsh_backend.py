@@ -385,7 +385,7 @@ async def _acquire_dsh_session(
                 sid = str(session.get("sessionId") or prev_sid).strip()
                 if sid:
                     return client, cleanup, sid, session.get("configOptions"), True
-            except AcpError:
+            except AcpError:  # intentional: fall through to the next session option
                 pass
     if resume_session_id and client.supports_load_session:
         session = await client.load_session(

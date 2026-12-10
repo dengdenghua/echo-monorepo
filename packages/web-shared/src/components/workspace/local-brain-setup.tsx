@@ -1,3 +1,4 @@
+import { objectOf, isString, isBoolean, arrayOf } from "@/core/utils/guards";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircleIcon,
@@ -39,6 +40,23 @@ interface BrainStatus {
   items: BrainItem[];
 }
 
+const isBrainStatus = objectOf({
+  ready: isBoolean,
+  core_ready: isBoolean,
+  summary: isString,
+  ollama_url: isString,
+  items: arrayOf(
+    objectOf({
+      id: isString,
+      label: isString,
+      what: isString,
+      ok: isBoolean,
+      detail: isString,
+      action: isString,
+    }),
+  ),
+});
+
 const DISMISS_KEY = "echo.localBrain.dismissed";
 
 export default function LocalBrainSetup() {
@@ -74,7 +92,9 @@ export default function LocalBrainSetup() {
         headers: { "Content-Type": "application/json" },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setStatus((await res.json()) as BrainStatus);
+      const data: unknown = await res.json();
+      if (!isBrainStatus(data)) throw new Error(t.localBrain.requestFailed);
+      setStatus(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : t.localBrain.requestFailed);
     } finally {

@@ -276,18 +276,6 @@ def custom_acp_presets() -> list[dict[str, Any]]:
             "description": "Anthropic Claude Code 官方 ACP 适配器（由 Echo 管理工具与权限）",
         },
         {
-            "preset": "gemini-cli",
-            "id": "gemini-acp",
-            "name": "Gemini CLI (ACP)",
-            "command": "gemini",
-            "args": ["--acp"],
-            "default_model": "auto",
-            "supports_vision": True,
-            "allow_fs": False,
-            "allow_terminal": False,
-            "description": "Google Gemini CLI 官方 ACP 会话模式",
-        },
-        {
             "preset": "qwen-code",
             "id": "qwen-code-acp",
             "name": "Qwen Code (ACP)",

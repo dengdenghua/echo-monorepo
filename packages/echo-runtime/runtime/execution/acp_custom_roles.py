@@ -14,16 +14,23 @@ from runtime.execution import acp_custom_backend as backend
 from runtime.execution.acp_custom_backend import CustomAcpError
 from runtime.execution.acp_session_pool import AcpSessionPool
 from runtime.execution.codebuddy_events import tool_result_preview
-from runtime.execution.dsh_roles import _prepare_broker
 from runtime.execution.engine_observations import observe_engine_event
+from runtime.execution.external_role_host import (
+    append_turn_artifact_note as _append_turn_artifact_note,
+)
+from runtime.execution.external_role_host import (
+    build_external_role_system,
+    enrich_tool_end_event,
+    prepare_external_broker,
+    validate_role_task_binding,
+    validate_sync_role_context,
+)
 from runtime.execution.opencode_roles import _task_deadline
 from runtime.execution.request import (
     ExecutionRequest,
-    current_execution_request,
     execution_request_scope,
 )
-from runtime.execution.tool_engine.role_instructions import compose_role_instructions
-from runtime.platform.process.session import Session, current_session, session_scope
+from runtime.platform.process.session import Session, session_scope
 from runtime.safety.auth.scope import TenantScope
 
 
@@ -38,29 +45,26 @@ def _build_acp_system(
     tool_free: bool,
     writable: bool,
 ) -> str:
-    system = compose_role_instructions(
+    directives = (
+        "你是 Echo 当前选定的角色，由外部自定义 ACP 引擎执行。"
+        "保持角色、记忆和技能指令；工具与审批严格受 Echo 宿主管控。"
+    )
+    mode_hint = (
+        "仅给出当前任务要求的回复，不调用任何工具。"
+        if tool_free
+        else ("本轮可执行宿主已授权的写入工具。" if writable else "本轮只读，不得写入。")
+    )
+    return build_external_role_system(
         agent,
         context=context,
         goal=request.instruction,
         registry=stack.executor.registry,
+        extra_stable=(
+            ("engine_directives", directives),
+            ("mode_policy", mode_hint),
+        ),
+        volatile_sections=(("workspace", f"当前工作区：{workspace}。"),),
     )
-    system += (
-        "\n你是 Echo 当前选定的角色，由外部自定义 ACP 引擎执行。"
-        "保持角色、记忆和技能指令；工具与审批严格受 Echo 宿主管控。"
-    )
-    if tool_free:
-        system += "\n仅给出当前任务要求的回复，不调用任何工具。"
-    else:
-        system += "\n本轮可执行宿主已授权的写入工具。" if writable else "\n本轮只读，不得写入。"
-    system += f"\n当前工作区：{workspace}。"
-    return system
-
-
-def _append_turn_artifact_note(prompt: str, session: Session) -> str:
-    output_root = session.metadata.get("_artifact_output_root")
-    if not output_root or not prompt:
-        return prompt
-    return f"{prompt}\n\n[本轮文件产物输出目录：{output_root}]"
 
 
 async def stream_role(
@@ -81,17 +85,14 @@ async def stream_role(
     pool: AcpSessionPool | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     task = request.task
-    if (
-        task.execution_engine != "acp"
-        or task.actor_id != session.actor
-        or task.tenant_id != session.metadata.get("tenant_id")
-        or task.thread_id != session.thread_id
-        or task.task_id != session.turn_id
-    ):
-        raise CustomAcpError("自定义 ACP 角色任务与宿主身份不一致。")
-    workspace = Path(str(session.metadata.get("workspace_path") or ""))
-    if not workspace.is_absolute() or not task.permissions.allows_read(workspace):
-        raise CustomAcpError("当前工作区不在任务授权范围内，请重新选择工作区。")
+    workspace = validate_role_task_binding(
+        request,
+        session,
+        engine_id="acp",
+        error_cls=CustomAcpError,
+        identity_message="自定义 ACP 角色任务与宿主身份不一致。",
+        workspace_message="当前工作区不在任务授权范围内，请重新选择工作区。",
+    )
     task.resources.remaining_seconds()
     if interrupted():
         raise asyncio.CancelledError()
@@ -116,7 +117,7 @@ async def stream_role(
     broker, host_tools = (
         (None, None)
         if tool_free
-        else _prepare_broker(
+        else prepare_external_broker(
             stack,
             agent,
             request=request,
@@ -125,6 +126,7 @@ async def stream_role(
             workspace=workspace,
             tool_ceiling=tool_ceiling,
             interrupted=interrupted,
+            error_cls=CustomAcpError,
         )
     )
     system = _build_acp_system(
@@ -186,20 +188,12 @@ async def stream_role(
             ) as events:
                 call_inputs: dict[str, dict[str, Any]] = {}
                 async for event in events:
-                    call_id = str(event.get("tool_call_id") or "")
-                    if event.get("type") == "tool_start":
-                        call_inputs[call_id] = event.get("input_preview") or {}
-                    elif event.get("type") == "tool_end" and broker is not None:
-                        receipt = broker.completed_result(
-                            str(event.get("tool_name") or ""), call_inputs.pop(call_id, {})
-                        )
-                        if receipt is not None:
-                            event = {
-                                **event,
-                                "success": receipt["success"],
-                                "status": "success" if receipt["success"] else "error",
-                                "output_preview": tool_result_preview(receipt["contentItems"]),
-                            }
+                    event = enrich_tool_end_event(
+                        event,
+                        broker=broker,
+                        call_inputs=call_inputs,
+                        preview_fn=tool_result_preview,
+                    )
                     yield observe_engine_event(event, "acp", resolved_selection)
 
 
@@ -214,20 +208,12 @@ def run_role_sync(
     on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
     """Run a delegated custom ACP role inside the authenticated host ceiling."""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:  # noqa: BLE001
-        pass
-    else:
-        raise RuntimeError("Custom ACP synchronous roles must run via asyncio.to_thread")
-    parent = current_execution_request()
-    session = current_session()
-    if parent is None or session is None:
-        raise CustomAcpError("自定义 ACP 成员任务缺少宿主执行上下文。")
-    if parent.task.actor_id != session.actor or parent.task.tenant_id != session.metadata.get(
-        "tenant_id"
-    ):
-        raise CustomAcpError("自定义 ACP 成员任务的宿主身份不一致。")
+    parent, session = validate_sync_role_context(
+        error_cls=CustomAcpError,
+        no_loop_error_msg="Custom ACP synchronous roles must run via asyncio.to_thread",
+        missing_context_msg="自定义 ACP 成员任务缺少宿主执行上下文。",
+        identity_mismatch_msg="自定义 ACP 成员任务的宿主身份不一致。",
+    )
     task = parent.task
     if task.parent_task_id is None or task.execution_engine is not None:
         child_id = f"role_{uuid4().hex}"

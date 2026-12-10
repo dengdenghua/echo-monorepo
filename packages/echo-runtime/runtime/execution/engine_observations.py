@@ -12,6 +12,14 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+from runtime.execution.turn_governance import (
+    TurnGovernanceContext,
+    default_turn_governance_pipeline,
+)
+from runtime.execution.turn_governance import (
+    engine_governance_snapshot as engine_governance_snapshot,
+)
+
 _TTL = 300.0
 _MAX_ENTRIES = 512
 _lock = threading.Lock()
@@ -38,6 +46,16 @@ def observe_engine_event(event: dict[str, Any], engine: str, model: str = "") ->
 
     normalized = normalize_engine_event(event, engine)
     request = current_execution_request()
+    task = getattr(request, "task", None) if request is not None else None
+    gov_ctx = TurnGovernanceContext(
+        engine=engine,
+        model=model,
+        tenant_id=str(getattr(task, "tenant_id", None) or "local"),
+        actor_id=str(getattr(task, "actor_id", None) or "local"),
+        thread_id=str(getattr(task, "thread_id", None) or ""),
+    )
+    normalized = default_turn_governance_pipeline().process(normalized, gov_ctx)
+
     if request is None or request.task.execution_engine != engine:
         return normalized
     capability = ""

@@ -73,6 +73,8 @@ def _commit_direct_llm_cost(
     agent: Any,
     *,
     reason: str = "direct_llm_fallback",
+    model: str | None = None,
+    cost_usd: float = 0.0,
 ) -> None:
     try:
         from uuid import uuid4
@@ -91,10 +93,11 @@ def _commit_direct_llm_cost(
         return
     agent_id = getattr(agent, "agent_id", None) if agent else None
     actor = f"arms/{agent_id}" if agent_id else "arms/direct_llm"
+    tid = TaskId(uuid4())
     try:
         journal.write_budget(
             "budget_commit",
-            task_id=TaskId(uuid4()),
+            task_id=tid,
             actor=actor,
             reason=reason,
             cost=CostEntry(tokens_in=tokens_in, tokens_out=tokens_out),
@@ -102,6 +105,17 @@ def _commit_direct_llm_cost(
     except Exception as _e:
         _logger = logging.getLogger(__name__)
         _logger.warning("journal write_budget failed: %s", _e)
+    if hasattr(journal, "write_token_usage"):
+        with contextlib.suppress(Exception):
+            journal.write_token_usage(
+                task_id=str(tid),
+                session_id="",
+                iteration=1,
+                input_tokens=tokens_in,
+                output_tokens=tokens_out,
+                cost_usd=float(cost_usd or 0.0),
+                model=str(model or "echo-ai"),
+            )
 
 
 def _direct_llm_fallback_with_usage(
@@ -367,8 +381,24 @@ def _stream_direct_llm_fallback(
             "input_tokens": int(getattr(resp, "input_tokens", 0) or 0),
             "output_tokens": int(getattr(resp, "output_tokens", 0) or 0),
         }
-        _commit_direct_llm_cost(stack, _usage_dict, agent, reason=reason)
+        _cost_usd = float(getattr(getattr(resp, "cost", None), "usd", 0.0) or 0.0)
+        _commit_direct_llm_cost(
+            stack,
+            _usage_dict,
+            agent,
+            reason=reason,
+            model=getattr(resp, "model", None) or effective_model,
+            cost_usd=_cost_usd,
+        )
         yield ("done", json.dumps(_usage_dict), final_text)
+
+    with contextlib.suppress(Exception):
+        from runtime.memory.journal.journal_context import current_conversation_id
+        from runtime.platform.models.context_snapshot import record_request_context
+
+        _conv_id = current_conversation_id()
+        if _conv_id:
+            record_request_context(_conv_id, req.messages, [], model=requested_model or req.model)
 
     try:
         _pseudo_stream_models: set[str] = set()
@@ -409,11 +439,14 @@ def _stream_direct_llm_fallback(
                     ),
                 }
                 _usage_json = json.dumps(_usage_dict)
+                _cost_usd = float(getattr(getattr(final, "cost", None), "usd", 0.0) or 0.0)
                 _commit_direct_llm_cost(
                     stack,
                     _usage_dict,
                     agent,
                     reason="stream_direct_llm_fallback",
+                    model=getattr(final, "model", None) or effective_model,
+                    cost_usd=_cost_usd,
                 )
                 yield ("done", _usage_json, final_text)
     except (ConnectionError, TimeoutError) as _exc:

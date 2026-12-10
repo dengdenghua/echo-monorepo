@@ -7,6 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 import runtime.memory.hemolymph.repo_context as rc
 import runtime.sensing.gateway.wiki_router as wr
 
@@ -67,45 +71,37 @@ def test_ask_model_error_is_swallowed(monkeypatch) -> None:
     assert out["reason"].startswith("model error")
 
 
-def test_wiki_graph_returns_nodes_and_edges() -> None:
-    import pytest
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
+@pytest.fixture
+def wiki_client(tmp_path, monkeypatch):
+    from runtime.sensing.gateway import wiki_generic
 
-    from runtime.sensing.gateway.wiki_router import create_wiki_router
-    from tests._repo_paths import RUNTIME_ROOT
-
-    if not (RUNTIME_ROOT / "docs" / "auto" / "index.json").is_file():
-        pytest.skip("generated docs/auto wiki not present in echo-monorepo layout")
-
+    source = tmp_path / "runtime"
+    source.mkdir()
+    (source / "planner.py").write_text('"""Plan a task graph."""\n', encoding="utf-8")
+    output = tmp_path / "docs" / "auto"
+    wiki_generic.generate(source, output_dir=output)
+    monkeypatch.setattr(wr, "_auto_dir", lambda: output)
     app = FastAPI()
-    app.include_router(create_wiki_router())
-    r = TestClient(app).get("/api/wiki/graph")
+    app.include_router(wr.create_wiki_router())
+    with TestClient(app) as client:
+        yield client
+
+
+def test_wiki_graph_returns_nodes_and_edges(wiki_client) -> None:
+    r = wiki_client.get("/api/wiki/graph")
     assert r.status_code == 200
     d = r.json()
     assert isinstance(d.get("nodes"), list) and isinstance(d.get("edges"), list)
-    assert len(d["nodes"]) > 0  # the repo ships a generated wiki
+    assert any(node["path"] == "by-language/python.md" for node in d["nodes"])
     for e in d["edges"]:
         assert {"from", "to", "type"} <= e.keys()
 
 
-def test_wiki_okf_bundle_is_a_valid_tarball() -> None:
+def test_wiki_okf_bundle_is_a_valid_tarball(wiki_client) -> None:
     import io
     import tarfile
 
-    import pytest
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from runtime.sensing.gateway.wiki_router import create_wiki_router
-    from tests._repo_paths import RUNTIME_ROOT
-
-    if not (RUNTIME_ROOT / "docs" / "auto" / "index.json").is_file():
-        pytest.skip("generated docs/auto wiki not present in echo-monorepo layout")
-
-    app = FastAPI()
-    app.include_router(create_wiki_router())
-    r = TestClient(app).get("/api/wiki/okf-bundle")
+    r = wiki_client.get("/api/wiki/okf-bundle")
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/gzip"
     with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:

@@ -334,7 +334,7 @@ async def _acquire_custom_session(
                         session_cwd,
                     )
                     return client, sid, session.get("configOptions"), True
-            except AcpError:
+            except AcpError:  # intentional: fall through to the next session option
                 pass
     if resume_session_id and client.supports_load_session:
         session = await client.load_session(

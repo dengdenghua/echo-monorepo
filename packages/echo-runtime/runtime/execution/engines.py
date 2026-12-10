@@ -134,7 +134,7 @@ _CAPABILITIES: Mapping[EngineId, EngineCapabilities] = MappingProxyType(
         EngineId.DSH: EngineCapabilities(
             tools=True,
             vision=True,
-            team_orchestration=False,
+            team_orchestration=True,
             free_tier=False,
             max_tools=_MAX_HOST_TOOLS,
             credential_scope="client_identity",
@@ -142,7 +142,7 @@ _CAPABILITIES: Mapping[EngineId, EngineCapabilities] = MappingProxyType(
         EngineId.ACP: EngineCapabilities(
             tools=True,
             vision=True,
-            team_orchestration=False,
+            team_orchestration=True,
             free_tier=False,
             max_tools=_MAX_HOST_TOOLS,
             credential_scope="client_identity",

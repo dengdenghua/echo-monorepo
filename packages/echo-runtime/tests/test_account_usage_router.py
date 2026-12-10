@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from runtime.memory.journal import InMemoryJournal
 from runtime.memory.journal._journal_models import TokenUsageEvent
 from runtime.platform.models import CostEntry
+from runtime.safety.auth.scope import TenantScope
 from runtime.sensing.gateway._realtime_react_stream_apply import (
     _record_external_engine_usage,
 )
@@ -57,6 +58,21 @@ def test_account_usage_is_backed_by_journal_without_stub_tag() -> None:
     assert usage["requests_used"] == 2
     assert usage["tokens_used"] == 180
     assert usage["cost_incurred"] == "0.0163"
+
+
+def test_engine_summary_distinguishes_unreadable_and_empty_journals(monkeypatch) -> None:
+    journal = InMemoryJournal()
+    app = FastAPI()
+    app.include_router(create_account_usage_router(journal=journal))
+    client = TestClient(app)
+    url = "/api/account/usage/engine-summary?engine=codebuddy"
+    assert client.get(url).json()["data"]["last_5h"]["requests"] == 0
+
+    def unreadable(*args, **kwargs):
+        raise OSError("journal unavailable")
+
+    monkeypatch.setattr(journal, "read_by_type", unreadable)
+    assert client.get(url).status_code == 503
 
 
 def test_account_usage_summary_groups_real_events() -> None:
@@ -240,7 +256,13 @@ def test_engine_usage_summary_separates_engines_and_today_vs_thread() -> None:
 def test_record_external_engine_usage_persists_supported_cli_receipts() -> None:
     journal = InMemoryJournal()
     runtime = SimpleNamespace(_stack=SimpleNamespace(journal=journal))
-    turn = SimpleNamespace(task_id="task-1", id="turn-1", thread_id="thread-xyz")
+    scope = TenantScope(tenant_id="tenant-a", actor_id="user-a")
+    turn = SimpleNamespace(
+        task_id="task-1",
+        id="turn-1",
+        thread_id="thread-xyz",
+        params=SimpleNamespace(tenant_id=scope.tenant_id, owner_actor_id=scope.actor_id),
+    )
 
     _record_external_engine_usage(
         runtime,  # type: ignore[arg-type]
@@ -282,7 +304,9 @@ def test_record_external_engine_usage_persists_supported_cli_receipts() -> None:
         {"engine": "antigravity", "model": "gemini-4-neon", "tokens": {"input": 0, "output": 0}},
     )
 
-    events = list(journal.read_by_type("token_usage"))
+    events = list(journal.read_by_type("token_usage", scope=scope))
+    other = TenantScope(tenant_id="tenant-a", actor_id="user-b")
+    assert not list(journal.read_by_type("token_usage", scope=other))
     assert [
         (e.model, e.input_tokens, e.output_tokens, e.cost_usd, e.session_id) for e in events
     ] == [

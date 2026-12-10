@@ -92,6 +92,7 @@ def test_split_frontmatter() -> None:
 
 
 def test_doc_write_and_read_no_root(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(wr, "_auto_dir", lambda: tmp_path / "auto")
     client = _make_client(monkeypatch)
     bad_ext = client.put("/api/wiki/docs/x.txt", json={"content": "hi"})
     assert bad_ext.status_code == 400
@@ -102,12 +103,20 @@ def test_doc_write_and_read_no_root(tmp_path: Path, monkeypatch) -> None:
     read = client.get("/api/wiki/docs/_coverage_tmp/note.md")
     assert read.status_code == 200
     assert read.json()["content"] == "# Note\n"
-    # The no-root PUT writes into the real docs/auto tree — remove the
-    # test artifact so it cannot leak into the repo.
-    target = wr._resolve_doc_path("_coverage_tmp/note.md")
-    if target.is_file():
-        target.unlink()
-        target.parent.rmdir()
+
+
+def test_host_generator_pages_are_visible_to_graph_and_retrieval(tmp_path: Path, monkeypatch):
+    from runtime.memory.hemolymph.repo_context import retrieve_repo_context
+    from runtime.sensing.gateway import wiki_generic
+
+    source = _project(tmp_path)
+    output = tmp_path / "docs" / "auto"
+    monkeypatch.setattr(wr, "_auto_dir", lambda: output)
+    wiki_generic.generate(source, output_dir=output)
+    client = _make_client(monkeypatch)
+    nodes = client.get("/api/wiki/graph").json()["nodes"]
+    assert any(node["path"] == "by-language/python.md" for node in nodes)
+    assert retrieve_repo_context("python", wiki_dir=output)
 
 
 def test_generate_conflict_when_running(tmp_path: Path, monkeypatch) -> None:
@@ -124,7 +133,11 @@ def test_ask_with_model_router(monkeypatch) -> None:
 
     import runtime.memory.hemolymph.repo_context as rc
 
-    monkeypatch.setattr(rc, "build_codebase_context", lambda q: ("wiki context", [{"title": "t"}]))
+    def retrieve(question, *, wiki_dir):
+        assert wiki_dir == wr._auto_dir()
+        return "wiki context", [{"title": "t"}]
+
+    monkeypatch.setattr(rc, "build_codebase_context", retrieve)
     app = FastAPI()
 
     class _FakeRouter:

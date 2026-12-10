@@ -212,7 +212,13 @@ def _read_owned_private_file(path: Path, *, max_bytes: int) -> bytes | None:
             raise CodexSecurityError(f"private Codex file changed during validation: {path}")
         with os.fdopen(descriptor, "rb") as handle:
             descriptor = -1
-            data = handle.read(max_bytes + 1)
+            # Size the normal read to the open file. Reserving the entire
+            # allowance for every small readiness probe increases peak commit.
+            first_read = min(after.st_size, max_bytes) + 1
+            data = handle.read(first_read)
+            if len(data) == first_read and len(data) <= max_bytes:
+                # The file grew since fstat. Keep the same hard read limit.
+                data += handle.read(max_bytes + 1 - len(data))
     finally:
         if descriptor >= 0:
             os.close(descriptor)

@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BrainIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -53,30 +52,30 @@ import { CodexContextBudget } from "./codex-context-budget";
 import { ModelPicker, type PickerModel } from "./model-picker";
 import {
   deduplicatePickerModels,
-  formatContextWindow,
   isFreePickerModel,
   modelMatchesValue,
 } from "./model-picker-selection";
 import {
   CODEBUDDY_BUDGET_OPTIONS,
   belongsToOtherEngine,
-  isModelEngine,
   nextReasoningEffort,
   openHubAcpEngines,
   openModelsSettings,
+  pickQuickCustomKeyTarget,
   resolveVisibleSourceTab,
   routeCustomAcpModels,
   routedModel,
   routeNativeModels,
+  sharedByokModelsForEngine,
   type ModelEngine,
   type RoutedPickerModel,
 } from "./unified-model-catalog";
 import {
   ENGINE_ORDER,
-  EngineBrandIcon,
   UnifiedEffortQuickToggle,
   UnifiedEngineEmptyState,
   UnifiedEngineTabs,
+  UnifiedModelRowMeta,
   UnifiedModelTriggerButton,
   engineTabLabel,
   type EngineTabSummary,
@@ -119,11 +118,9 @@ export function UnifiedModelControl({
   const { user, isLoading: authLoading } = useAuth();
   const principal = user?.actor_id || user?.user_id || "local";
   const nativeRouted = useMemo(() => routeNativeModels(models), [models]);
-  const showCustomTab =
-    includeCustomTab &&
-    nativeRouted.some((item) => item.executionEngine === "echo");
+  const showCustomTab = includeCustomTab;
   const visibleEngines: readonly ModelEngine[] = useMemo(
-    () => (showCustomTab ? [...ENGINE_ORDER, "echo"] : ENGINE_ORDER),
+    () => (showCustomTab ? ["echo", ...ENGINE_ORDER] : ENGINE_ORDER),
     [showCustomTab],
   );
   const [buddyPreferences, setBuddyPreferences] =
@@ -207,8 +204,12 @@ export function UnifiedModelControl({
     staleTime: 60_000,
   });
   const acp = useCustomAcpStatus(!lazy || open || engine === "acp");
+  const codexUsingSharedKey = profile.data?.source === "follow_system";
   const codexSignedOut =
-    engine === "codex" && !account.isPending && !account.data?.account;
+    engine === "codex" &&
+    !codexUsingSharedKey &&
+    !account.isPending &&
+    !account.data?.account;
   const wireValue =
     engine === "codex"
       ? codexSignedOut
@@ -410,6 +411,8 @@ export function UnifiedModelControl({
     }
     items.push(
       ...routeCustomAcpModels(acp.data, copy.acpOfficial, copy.default),
+      ...sharedByokModelsForEngine("opencode", nativeRouted, ux.byokSharedSource),
+      ...sharedByokModelsForEngine("codex", nativeRouted, ux.byokSharedSource),
     );
     return items;
   }, [
@@ -432,9 +435,21 @@ export function UnifiedModelControl({
     copy.subscription,
     copy.default,
     t.modelPicker.autoModelLabel,
+    ux.byokSharedSource,
   ]);
 
+  const expectedCodexSource = codexUsingSharedKey
+    ? "follow_system"
+    : "codex_account";
   const selected =
+    (engine === "codex"
+      ? catalog.find(
+          (model) =>
+            model.executionEngine === "codex" &&
+            (model.codexSource ?? "codex_account") === expectedCodexSource &&
+            model.wireModel === (wireValue || "auto"),
+        )
+      : undefined) ??
     catalog.find(
       (model) =>
         model.executionEngine === engine &&
@@ -457,12 +472,13 @@ export function UnifiedModelControl({
       // Confirm the server-owned Codex profile before publishing the engine
       // switch. A failed save must leave both current engine and model intact.
       if (model.executionEngine === "codex") {
+        const targetSource = model.codexSource ?? "codex_account";
         const next = await updateCoderModelProfile({
-          source: "codex_account",
+          source: targetSource,
           model: model.wireModel,
         });
         if (
-          next.source !== "codex_account" ||
+          next.source !== targetSource ||
           (next.selected_model || next.effective_model) !== model.wireModel
         ) {
           throw new Error(copy.failed);
@@ -508,7 +524,7 @@ export function UnifiedModelControl({
     mutationFn: async (nextEffort: ReasoningEffort) => {
       if (engine !== "codex" || !selected) return;
       const next = await updateCoderModelProfile({
-        source: "codex_account",
+        source: selected.codexSource ?? "codex_account",
         model: selected.wireModel,
         reasoning_effort: nextEffort,
       });
@@ -722,6 +738,10 @@ export function UnifiedModelControl({
     showSourceWarn ||
     showBottomManage;
 
+  const quickCustomModel = useMemo(
+    () => pickQuickCustomKeyTarget(nativeRouted, recentRoutes),
+    [nativeRouted, recentRoutes],
+  );
   const pickerNode = (
     <ModelPicker
       models={sourceModels}
@@ -747,54 +767,16 @@ export function UnifiedModelControl({
           ? "w-[29.5rem] max-w-[calc(100vw-1.5rem)]"
           : "w-[27.5rem] max-w-[calc(100vw-1.5rem)]"
       }
-      renderRowRight={(model, { searching, recent }) => {
-        const rowEngine =
-          typeof model.executionEngine === "string" &&
-          isModelEngine(model.executionEngine)
-            ? model.executionEngine
-            : sourceFilter;
-        const tokens = Number(model.context_window);
-        const hasContext = Number.isFinite(tokens) && tokens > 0;
-        const supportsEffort = supportedReasoningEfforts(model).length > 0;
-        const free = isFreePickerModel(model);
-        const channelTag =
-          model.entry_id === "opencode:opencode-go"
-            ? "Go"
-            : model.entry_id === "opencode:opencode-zen"
-              ? "Zen"
-              : null;
-        return (
-          <span
-            aria-hidden="true"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-          >
-            {free ? (
-              <span className="font-medium text-core">
-                {t.modelPicker.freeBadge}
-              </span>
-            ) : null}
-            {supportsEffort ? <BrainIcon className="size-3 shrink-0" /> : null}
-            {hasContext ? (
-              <span className="tabular-nums">
-                {formatContextWindow(tokens)}
-              </span>
-            ) : null}
-            {channelTag ? <span>{channelTag}</span> : null}
-            {searching || recent ? (
-              <span className="inline-flex items-center gap-1 rounded bg-muted/65 px-1.5 py-0.5 text-xs text-foreground">
-                <EngineBrandIcon engine={rowEngine} className="size-3 shrink-0" />
-                <span>{engineTabLabel(rowEngine)}</span>
-              </span>
-            ) : rowEngine === "echo" &&
-              model.source_display_name &&
-              model.source_display_name !== "Echo" ? (
-              <span className="max-w-24 truncate">
-                {model.source_display_name}
-              </span>
-            ) : null}
-          </span>
-        );
-      }}
+      renderRowRight={(model, { searching, recent }) => (
+        <UnifiedModelRowMeta
+          model={model as RoutedPickerModel}
+          sourceFilter={sourceFilter}
+          searching={searching}
+          recent={recent}
+          freeBadge={t.modelPicker.freeBadge}
+          sharedSourceLabel={ux.byokSharedSource}
+        />
+      )}
       emptyMessage={
         <UnifiedEngineEmptyState
           source={sourceFilter}
@@ -803,6 +785,24 @@ export function UnifiedModelControl({
           fallbackMessage={emptyCopy}
           storeEngine={activeSummary.storeEngine}
           installing={engineAction.isPending}
+          quickCustomKeyLabel={
+            sourceFilter !== "echo"
+              ? quickCustomModel?.display_name || quickCustomModel?.name || null
+              : null
+          }
+          onUseCustomKey={
+            quickCustomModel?.selection_id
+              ? () => save.mutate(quickCustomModel.selection_id ?? "")
+              : undefined
+          }
+          onAddCustomKey={
+            sourceFilter !== "echo" && !quickCustomModel
+              ? () => {
+                  setOpen(false);
+                  openModelsSettings();
+                }
+              : undefined
+          }
           onInstall={(id) => {
             engineAction.mutate(
               { id, action: "install" },

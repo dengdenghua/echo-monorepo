@@ -31,7 +31,6 @@ from runtime.sensing.gateway._config_endpoints_custom_models import (
     _register_custom_models,
 )
 from runtime.sensing.gateway._config_endpoints_dsh import _register_dsh
-from runtime.sensing.gateway._config_endpoints_gemini import _register_gemini
 from runtime.sensing.gateway._config_endpoints_local_models import (
     _register_local_models,
 )
@@ -71,6 +70,7 @@ class _ConfigCtx:
     codex_preferences: Any
     codex_updates: Any
     codebuddy_accounts: Any = None
+    codebuddy_credits: Any = None
 
 
 def _build_endpoints(ctx: _ConfigCtx) -> None:
@@ -102,7 +102,6 @@ def _build_endpoints(ctx: _ConfigCtx) -> None:
     _register_codebuddy(router, ctx)
     _register_antigravity(router, ctx)
     _register_dsh(router, ctx)
-    _register_gemini(router, ctx)
 
 
 __all__ = ["_ConfigCtx", "_build_endpoints"]

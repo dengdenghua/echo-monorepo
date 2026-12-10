@@ -14,6 +14,7 @@ export type ModelEngine =
 export interface RoutedPickerModel extends PickerModel {
   executionEngine: ModelEngine;
   wireModel: string;
+  codexSource?: "follow_system" | "codex_account";
 }
 
 export const CODEBUDDY_BUDGET_OPTIONS = [
@@ -178,4 +179,44 @@ export function routeCustomAcpModels(
     ),
   );
   return items;
+}
+
+export function sharedByokModelsForEngine(
+  targetEngine: "codex" | "opencode",
+  nativeRouted: readonly RoutedPickerModel[],
+  sourceLabel: string,
+): RoutedPickerModel[] {
+  return nativeRouted
+    .filter((item) => item.executionEngine === "echo" && item.wireModel !== "auto")
+    .map((item) => {
+      const routed = routedModel(targetEngine, item.wireModel, item, sourceLabel);
+      if (targetEngine === "codex") {
+        return {
+          ...routed,
+          selection_id: JSON.stringify([
+            "codex",
+            "follow_system",
+            item.wireModel,
+          ]),
+          codexSource: "follow_system",
+        };
+      }
+      return routed;
+    });
+}
+
+export function pickQuickCustomKeyTarget(
+  nativeRouted: readonly RoutedPickerModel[],
+  recentRoutes: readonly { engine: ModelEngine; model: string }[],
+): RoutedPickerModel | null {
+  const customModels = nativeRouted.filter(
+    (item) => item.executionEngine === "echo" && item.wireModel !== "auto",
+  );
+  if (customModels.length === 0) return null;
+  for (const route of recentRoutes) {
+    if (route.engine !== "echo") continue;
+    const match = customModels.find((item) => item.wireModel === route.model);
+    if (match) return match;
+  }
+  return customModels[0] ?? null;
 }

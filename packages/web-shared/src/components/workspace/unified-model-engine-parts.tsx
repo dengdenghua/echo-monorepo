@@ -3,7 +3,6 @@ import {
   ChevronDownIcon,
   Loader2Icon,
   RefreshCwIcon,
-  SparklesIcon,
 } from "lucide-react";
 import type { ComponentPropsWithRef } from "react";
 
@@ -13,18 +12,17 @@ import { useI18n } from "@/core/i18n/hooks";
 import { engineStoreCopy } from "@/core/i18n/locales/engine-store";
 import { modelSelectorUxCopy } from "@/core/i18n/locales/model-selector-ux";
 import type { ReasoningEffort } from "@/core/threads";
+import { supportedReasoningEfforts } from "@/core/models/execution-capabilities";
 import { cn } from "@/lib/utils";
 
-import {
-  AcpIcon,
-  AntigravityIcon,
-  CodeBuddyIcon,
-  CodexIcon,
-  DshIcon,
-  OpenCodeIcon,
-} from "./execution-engine-picker";
+import { EngineBrandIcon } from "./execution-engine-picker";
 import { reasoningEffortLabel } from "./model-picker";
-import type { ModelEngine } from "./unified-model-catalog";
+import { formatContextWindow, isFreePickerModel } from "./model-picker-selection";
+import {
+  isModelEngine,
+  type ModelEngine,
+  type RoutedPickerModel,
+} from "./unified-model-catalog";
 
 export const ENGINE_ORDER = [
   "codebuddy",
@@ -92,34 +90,6 @@ export function engineTabLabel(engine: ModelEngine): string {
     default:
       return "Echo";
   }
-}
-
-export function EngineBrandIcon({
-  engine,
-  className,
-}: {
-  engine: ModelEngine;
-  className?: string;
-}) {
-  if (engine === "codebuddy") {
-    return <CodeBuddyIcon className={className} />;
-  }
-  if (engine === "antigravity") {
-    return <AntigravityIcon className={className} />;
-  }
-  if (engine === "dsh") {
-    return <DshIcon className={className} />;
-  }
-  if (engine === "acp") {
-    return <AcpIcon className={className} />;
-  }
-  if (engine === "codex") {
-    return <CodexIcon className={className} />;
-  }
-  if (engine === "opencode") {
-    return <OpenCodeIcon className={className} />;
-  }
-  return <SparklesIcon className={className} aria-hidden="true" />;
 }
 
 export interface EngineTabSummary {
@@ -241,6 +211,9 @@ export function UnifiedEngineEmptyState({
   fallbackMessage,
   storeEngine,
   installing,
+  quickCustomKeyLabel,
+  onUseCustomKey,
+  onAddCustomKey,
   onInstall,
   onRefresh,
   onOpenSettings,
@@ -251,6 +224,9 @@ export function UnifiedEngineEmptyState({
   fallbackMessage: string;
   storeEngine?: EngineStatus;
   installing: boolean;
+  quickCustomKeyLabel?: string | null;
+  onUseCustomKey?: () => void;
+  onAddCustomKey?: () => void;
   onInstall: (engineId: string) => void;
   onRefresh: () => void;
   onOpenSettings: () => void;
@@ -282,6 +258,18 @@ export function UnifiedEngineEmptyState({
     storeEngine.download_size > 0
       ? engineMegabytes(storeEngine.download_size)
       : null;
+  const hasQuickSwitch = Boolean(
+    source !== "echo" && quickCustomKeyLabel && onUseCustomKey,
+  );
+  const primaryTaken =
+    (needsInstall && storeEngine && storeEngine.state !== "installing" && !installing) ||
+    hasQuickSwitch;
+  const settingsCtaLabel =
+    source === "echo"
+      ? ux.addCustomModelCta
+      : source === "acp"
+        ? ux.configureAcpCta
+        : ux.connectOrSignInCta;
 
   return (
     <div className="space-y-2.5 px-2 py-4 text-center text-ui text-muted-foreground">
@@ -291,6 +279,15 @@ export function UnifiedEngineEmptyState({
           : fallbackMessage}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-1.5">
+        {hasQuickSwitch && quickCustomKeyLabel && onUseCustomKey ? (
+          <button
+            type="button"
+            onClick={onUseCustomKey}
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {ux.useMyCustomKeyCta(quickCustomKeyLabel)}
+          </button>
+        ) : null}
         {needsInstall &&
         storeEngine &&
         storeEngine.state !== "installing" &&
@@ -298,7 +295,12 @@ export function UnifiedEngineEmptyState({
           <button
             type="button"
             onClick={() => onInstall(storeEngine.id)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              hasQuickSwitch
+                ? "border border-border text-foreground hover:bg-accent"
+                : "bg-primary text-primary-foreground hover:opacity-90",
+            )}
           >
             {ux.installEngineCta(mb)}
           </button>
@@ -308,13 +310,22 @@ export function UnifiedEngineEmptyState({
           onClick={onOpenSettings}
           className={cn(
             "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            needsInstall
+            primaryTaken
               ? "border border-border text-foreground hover:bg-accent"
               : "bg-primary text-primary-foreground hover:opacity-90",
           )}
         >
-          {source === "acp" ? ux.configureAcpCta : ux.connectOrSignInCta}
+          {settingsCtaLabel}
         </button>
+        {source !== "echo" && !hasQuickSwitch && onAddCustomKey ? (
+          <button
+            type="button"
+            onClick={onAddCustomKey}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {ux.addCustomKeyFallbackCta}
+          </button>
+        ) : null}
         {storeEngine?.state !== "installing" ? (
           <button
             type="button"
@@ -330,6 +341,66 @@ export function UnifiedEngineEmptyState({
         ) : null}
       </div>
     </div>
+  );
+}
+
+export function UnifiedModelRowMeta({
+  model,
+  sourceFilter,
+  searching,
+  recent,
+  freeBadge,
+  sharedSourceLabel,
+}: {
+  model: RoutedPickerModel;
+  sourceFilter: ModelEngine;
+  searching: boolean;
+  recent: boolean;
+  freeBadge: string;
+  sharedSourceLabel: string;
+}) {
+  const rowEngine =
+    typeof model.executionEngine === "string" && isModelEngine(model.executionEngine)
+      ? model.executionEngine
+      : sourceFilter;
+  const tokens = Number(model.context_window);
+  const hasContext = Number.isFinite(tokens) && tokens > 0;
+  const supportsEffort = supportedReasoningEfforts(model).length > 0;
+  const free = isFreePickerModel(model);
+  const channelTag =
+    model.entry_id === "opencode:opencode-go"
+      ? "Go"
+      : model.entry_id === "opencode:opencode-zen"
+        ? "Zen"
+        : null;
+  const isSharedKey =
+    (rowEngine === "codex" || rowEngine === "opencode") &&
+    model.source_display_name === sharedSourceLabel;
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+    >
+      {free ? <span className="font-medium text-core">{freeBadge}</span> : null}
+      {isSharedKey ? (
+        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+          {sharedSourceLabel}
+        </span>
+      ) : null}
+      {supportsEffort ? <BrainIcon className="size-3 shrink-0" /> : null}
+      {hasContext ? <span className="tabular-nums">{formatContextWindow(tokens)}</span> : null}
+      {channelTag ? <span>{channelTag}</span> : null}
+      {searching || recent ? (
+        <span className="inline-flex items-center gap-1 rounded bg-muted/65 px-1.5 py-0.5 text-xs text-foreground">
+          <EngineBrandIcon engine={rowEngine} className="size-3 shrink-0" />
+          <span>{engineTabLabel(rowEngine)}</span>
+        </span>
+      ) : rowEngine === "echo" &&
+        model.source_display_name &&
+        model.source_display_name !== "Echo" ? (
+        <span className="max-w-24 truncate">{model.source_display_name}</span>
+      ) : null}
+    </span>
   );
 }
 

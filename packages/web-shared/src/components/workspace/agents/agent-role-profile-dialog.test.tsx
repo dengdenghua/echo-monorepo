@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -42,6 +42,7 @@ vi.mock("@/core/agents/hooks", () => ({
     agent: {
       name: "kane",
       display_name: "Kane",
+      avatar_url: "/api/agents/kane/avatar?v=2",
       description: "Kane engineering partner",
       model: "auto",
       tool_groups: ["git", "shell"],
@@ -339,6 +340,27 @@ describe("AgentRoleProfileDialog social redesign", () => {
 
     await user.click(screen.getByRole("button", { name: "开始对话" }));
     expect(onStartChat).toHaveBeenCalledOnce();
+  });
+
+  it("uses the current detail avatar for the selected thumbnail and roster avatars for its peers", () => {
+    const kane = { ...kaneAgent, avatar_url: "/api/agents/kane/avatar?v=1" };
+    const zero = { ...zeroAgent, avatar_url: "/api/agents/zero/avatar?v=7" };
+    renderWithProviders(
+      <AgentRoleProfileDialog
+        agent={kane}
+        agents={[kane, zero]}
+        open
+        onOpenChange={vi.fn()}
+      />,
+      { locale: "zh-CN" },
+    );
+
+    expect(within(screen.getByTitle("Kane")).getByRole("img")).toHaveAttribute(
+      "src", "/api/agents/kane/avatar?v=2",
+    );
+    expect(within(screen.getByTitle("Zero")).getByRole("img")).toHaveAttribute(
+      "src", "/api/agents/zero/avatar?v=7",
+    );
   });
 
   it("supports Moments auto-draft, publishing, liking, commenting and Squad Feed", async () => {

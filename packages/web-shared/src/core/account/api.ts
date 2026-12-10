@@ -24,6 +24,7 @@ import type {
 } from "./types";
 
 export interface EngineUsageBucket {
+  last_charge_credits?: number | null;
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;

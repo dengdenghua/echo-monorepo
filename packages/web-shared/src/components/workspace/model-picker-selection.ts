@@ -160,7 +160,7 @@ export function contextWindowTokens(model: PickerModel): number {
   if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
   return model.context_profile === "1m"
     ? 1_000_000
-    : resolveModelContextWindow(model as Parameters<typeof resolveModelContextWindow>[0]);
+    : resolveModelContextWindow(model);
 }
 
 export function formatContextWindow(tokens: number): string {

@@ -175,11 +175,9 @@ it("preserves a saved native setting until the user chooses another engine", asy
       opencodeAvailable
     />,
   );
-  await user.click(
-    screen.getByRole("button", {
-      name: "Execution engine: Legacy native mode",
-    }),
-  );
+  const trigger = screen.getByRole("button", { name: "Execution engine: Legacy native mode" });
+  expect(trigger.querySelector("svg circle")).toHaveAttribute("fill", "var(--echo-core)");
+  await user.click(trigger);
   expect(
     screen.getByText(/This session retains a legacy native setting/),
   ).toBeVisible();
@@ -230,6 +228,11 @@ it("does not invent an engine receipt for legacy or malformed history", () => {
   expect(container.querySelector("[data-execution-engine]")).toBeNull();
   rerender(<ExecutionEngineBadge engine="codex" />);
   expect(screen.getByTitle("Executed by Codex")).toBeVisible();
+  rerender(<ExecutionEngineBadge engine="echo" />);
+  expect(screen.getByTitle("Executed by Echo").querySelector("svg circle")).toHaveAttribute(
+    "fill",
+    "var(--echo-core)",
+  );
 });
 
 it("does not flag an engine as broken while its readiness is still loading", () => {

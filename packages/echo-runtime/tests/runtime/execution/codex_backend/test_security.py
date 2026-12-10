@@ -86,6 +86,30 @@ def _private_file(path: Path, data: bytes) -> None:
     path.chmod(0o600)
 
 
+@pytest.mark.parametrize("size", [4, 8, 9])
+def test_private_read_tracks_file_growth_within_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int,
+) -> None:
+    from runtime.execution.codex_backend import _security_support as support
+
+    path = tmp_path / "small-file"
+    _private_file(path, b"a")
+    original_fstat = os.fstat
+
+    def grow_after_stat(fd: int) -> os.stat_result:
+        snapshot = original_fstat(fd)
+        with path.open("ab") as writer:
+            writer.write(b"b" * (size - 1))
+        return snapshot
+
+    monkeypatch.setattr(support.os, "fstat", grow_after_stat)
+    if size > 8:
+        with pytest.raises(CodexSecurityError, match="exceeds 8 bytes"):
+            support._read_owned_private_file(path, max_bytes=8)
+    else:
+        assert support._read_owned_private_file(path, max_bytes=8) == b"a" + b"b" * (size - 1)
+
+
 def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 

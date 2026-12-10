@@ -32,9 +32,10 @@ export function TaskModelScope({
         <select
           value={scope}
           disabled={disabled}
-          onChange={(event) =>
-            onChange(event.target.value as "system" | "task")
-          }
+          onChange={(event) => {
+            const scope = event.currentTarget.value;
+            if (scope === "system" || scope === "task") onChange(scope);
+          }}
           className="rounded-md border bg-background px-2 py-1 text-foreground"
         >
           <option value="system">跟随系统</option>

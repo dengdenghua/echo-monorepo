@@ -1,3 +1,11 @@
+import {
+  objectOf,
+  isRecord,
+  isString,
+  isStringArray,
+  isBoolean,
+  nullable,
+} from "@/core/utils/guards";
 import { useQuery } from "@tanstack/react-query";
 
 import { untypedApi } from "@/core/api/request";
@@ -67,6 +75,65 @@ export interface SyncBootstrapResponse {
   roles: RoleCatalogResponse;
 }
 
+const isEngine = objectOf({
+  id: isString,
+  display_name: isString,
+  available: isBoolean,
+  reason_code: nullable(isString),
+  reason: nullable(isString),
+  models: isStringArray,
+  default_model: nullable(isString),
+  profile: nullable(isString),
+  capabilities: isRecord,
+});
+const isRole = objectOf({
+  id: isString,
+  name: isString,
+  display_name: isString,
+  description: isString,
+  icon: nullable(isString),
+  avatar_url: isString,
+  model: nullable(isString),
+  default_engine: isString,
+  tool_groups: isStringArray,
+  capabilities: isRecord,
+  identity_code: nullable(isString),
+  persona_card: objectOf({
+    system_prompt: isString,
+    greeting: isString,
+    style_hint: isString,
+  }),
+});
+
+// Older catalog revisions omit optional presentation and capability metadata.
+function parseEngine(entry: unknown): EngineCatalogEntry | null {
+  if (!isRecord(entry)) return null;
+  const engine = {
+    reason_code: null,
+    reason: null,
+    default_model: null,
+    profile: null,
+    capabilities: {},
+    ...entry,
+  };
+  return isEngine(engine) ? engine : null;
+}
+
+function parseRole(entry: unknown): RoleCatalogEntry | null {
+  if (!isRecord(entry)) return null;
+  const role = {
+    icon: null,
+    avatar_url: "",
+    model: null,
+    tool_groups: [],
+    capabilities: {},
+    identity_code: null,
+    persona_card: { system_prompt: "", greeting: "", style_hint: "" },
+    ...entry,
+  };
+  return isRole(role) ? role : null;
+}
+
 export function parseEngineCatalog(payload: unknown): EngineCatalogResponse {
   if (typeof payload !== "object" || payload === null) {
     return { schema: SCHEMA_ECOSYSTEM_CATALOG, revision: "", engines: [] };
@@ -77,7 +144,9 @@ export function parseEngineCatalog(payload: unknown): EngineCatalogResponse {
   return {
     schema: typeof schema === "string" ? schema : SCHEMA_ECOSYSTEM_CATALOG,
     revision: typeof revision === "string" ? revision : "",
-    engines: Array.isArray(engines) ? (engines as EngineCatalogEntry[]) : [],
+    engines: Array.isArray(engines)
+      ? engines.map(parseEngine).filter((entry) => entry !== null)
+      : [],
   };
 }
 
@@ -89,7 +158,9 @@ export function parseRoleCatalog(payload: unknown): RoleCatalogResponse {
   const revision = Reflect.get(payload, "revision");
   const schema = Reflect.get(payload, "schema");
   const count = Reflect.get(payload, "count");
-  const list = Array.isArray(roles) ? (roles as RoleCatalogEntry[]) : [];
+  const list = Array.isArray(roles)
+    ? roles.map(parseRole).filter((entry) => entry !== null)
+    : [];
   return {
     schema: typeof schema === "string" ? schema : SCHEMA_ROLE_CATALOG,
     revision: typeof revision === "string" ? revision : "",

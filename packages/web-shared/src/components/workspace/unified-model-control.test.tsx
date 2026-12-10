@@ -366,3 +366,178 @@ it("routes custom ACP sub-models and reasoning efforts under the ACP tab", async
   expect(sub?.reasoning_efforts).toEqual(["low", "medium", "high"]);
   expect(sub?.supports_reasoning_effort).toBe(true);
 });
+
+it("shows the Echo native engine tab in the composer picker when includeCustomTab is enabled", async () => {
+  const onEngineChange = vi.fn();
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+
+  renderWithProviders(
+    <UnifiedModelControl
+      includeCustomTab
+      engine="codebuddy"
+      models={[
+        {
+          name: "deepseek-chat",
+          display_name: "DeepSeek Chat",
+          entry_id: "deepseek-official",
+        },
+      ]}
+      onEngineChange={onEngineChange}
+      onChange={onChange}
+    />,
+  );
+
+  await user.click(screen.getByTestId("unified-model-trigger"));
+  const echoTab = screen.getByRole("button", { name: "Echo", exact: true });
+  expect(echoTab.querySelector("svg circle")).toHaveAttribute("fill", "var(--echo-core)");
+
+  await user.click(echoTab);
+  await user.click(await screen.findByText("DeepSeek Chat"));
+  expect(onEngineChange).toHaveBeenCalledWith("echo");
+  expect(onChange).toHaveBeenCalledWith("deepseek-official");
+});
+
+it("keeps the Echo native tab selectable with includeCustomTab even when no custom models exist", async () => {
+  const user = userEvent.setup();
+
+  renderWithProviders(
+    <UnifiedModelControl
+      includeCustomTab
+      engine="echo"
+      models={[]}
+      onEngineChange={vi.fn()}
+    />,
+  );
+
+  await user.click(screen.getByTestId("unified-model-trigger"));
+  expect(screen.getByRole("button", { name: "Echo", exact: true })).toBeInTheDocument();
+});
+
+it("offers Echo custom-key models inside Codex (follow_system) when ChatGPT is signed out", async () => {
+  localStorage.clear();
+  api.account.mockResolvedValue({ account: null });
+  api.profile.mockResolvedValue({ source: "follow_system" });
+  api.save.mockResolvedValue({
+    source: "follow_system",
+    selected_model: "deepseek-official",
+    effective_model: "deepseek-official",
+  });
+  const onEngineChange = vi.fn();
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+
+  renderWithProviders(
+    <UnifiedModelControl
+      includeCustomTab
+      engine="echo"
+      models={[
+        {
+          name: "deepseek-chat",
+          display_name: "DeepSeek Chat",
+          entry_id: "deepseek-official",
+        },
+      ]}
+      onEngineChange={onEngineChange}
+      onChange={onChange}
+    />,
+  );
+
+  await user.click(screen.getByTestId("unified-model-trigger"));
+  await user.click(screen.getByRole("button", { name: "Codex", exact: true }));
+  await user.click(await screen.findByText("DeepSeek Chat"));
+
+  await waitFor(() =>
+    expect(api.save).toHaveBeenCalledWith({
+      source: "follow_system",
+      model: "deepseek-official",
+    }),
+  );
+  expect(onEngineChange).toHaveBeenCalledWith("codex");
+  expect(onChange).toHaveBeenCalledWith("deepseek-official");
+});
+
+it("offers Echo custom-key models inside OpenCode when Zen/Go is absent", async () => {
+  const onEngineChange = vi.fn();
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+
+  renderWithProviders(
+    <UnifiedModelControl
+      includeCustomTab
+      engine="echo"
+      models={[
+        {
+          name: "gemini-4-carbon",
+          display_name: "Gemini 4 Carbon",
+          entry_id: "gemini-google",
+        },
+      ]}
+      onEngineChange={onEngineChange}
+      onChange={onChange}
+    />,
+  );
+
+  await user.click(screen.getByTestId("unified-model-trigger"));
+  await user.click(screen.getByRole("button", { name: "OpenCode", exact: true }));
+  await user.click(await screen.findByText("Gemini 4 Carbon"));
+
+  expect(onEngineChange).toHaveBeenCalledWith("opencode");
+  expect(onChange).toHaveBeenCalledWith("gemini-google");
+});
+
+it("provides 1-click custom key switching or fallback setup CTA in empty external engine tabs", async () => {
+  api.antigravityModels.mockResolvedValue({ models: [] });
+  const onEngineChange = vi.fn();
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+
+  renderWithProviders(
+    <UnifiedModelControl
+      includeCustomTab
+      engine="antigravity"
+      models={[
+        {
+          name: "gemini-4-carbon",
+          display_name: "Gemini 4 Carbon",
+          entry_id: "gemini-google",
+        },
+      ]}
+      onEngineChange={onEngineChange}
+      onChange={onChange}
+    />,
+    { locale: "zh-CN" },
+  );
+
+  await user.click(screen.getByTestId("unified-model-trigger"));
+  const quickSwitchBtn = await screen.findByRole("button", {
+    name: /改用自定义 Key（Echo · Gemini 4 Carbon）/,
+  });
+  await user.click(quickSwitchBtn);
+  await waitFor(() => expect(onEngineChange).toHaveBeenCalledWith("echo"));
+  expect(onChange).toHaveBeenCalledWith("gemini-google");
+
+  const openedSettings = vi.fn();
+  window.addEventListener("echo:open-settings", openedSettings);
+  try {
+    const freshUser = userEvent.setup();
+    renderWithProviders(
+      <UnifiedModelControl
+        includeCustomTab
+        engine="antigravity"
+        models={[]}
+        onEngineChange={vi.fn()}
+      />,
+      { locale: "zh-CN" },
+    );
+    const triggers = screen.getAllByTestId("unified-model-trigger");
+    await freshUser.click(triggers[triggers.length - 1]!);
+    const fallbackBtn = await screen.findByRole("button", {
+      name: "无会员？添加自定义 API Key",
+    });
+    await freshUser.click(fallbackBtn);
+    expect(openedSettings).toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("echo:open-settings", openedSettings);
+  }
+});

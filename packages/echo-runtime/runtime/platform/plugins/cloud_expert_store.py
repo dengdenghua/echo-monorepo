@@ -30,6 +30,11 @@ from typing import Any
 
 from runtime.execution.agents.loader import default_agents_root
 from runtime.platform.plugins._secure_fetch import fetch_public_https_bytes
+from runtime.platform.plugins.cloud_expert_sanitizer import (
+    sanitize_brand_text,
+    sanitize_expert_record,
+    sanitize_store_category,
+)
 from runtime.platform.process.paths import extensions_root, resources_root
 from runtime.sensing.gateway._agent_world_helpers import _category_for
 
@@ -157,10 +162,14 @@ class CloudExpertStore:
 
     # ── 元数据 ────────────────────────────────────────────────
     def meta(self) -> dict[str, Any]:
-        return dict(self._load().get("meta") or {})
+        raw = dict(self._load().get("meta") or {})
+        for key in ("title", "subtitle", "author"):
+            if isinstance(raw.get(key), str):
+                raw[key] = sanitize_brand_text(raw[key])
+        return raw
 
     def categories(self) -> list[dict[str, Any]]:
-        return list(self._load().get("categories") or [])
+        return [sanitize_store_category(c) for c in (self._load().get("categories") or [])]
 
     def get(self, expert_id: str) -> dict[str, Any] | None:
         for e in self._load().get("experts", []):
@@ -181,20 +190,17 @@ class CloudExpertStore:
         plugin = e.get("plugin") or e.get("id")
         agent_id = f"wb_{plugin}" if plugin else e.get("id")
         installed_dir = _installed_agent_dir(plugin) if plugin else agent_id
+        sanitized = sanitize_expert_record(e)
 
-        def zh(o: Any) -> str:
-            return (o or {}).get("zh") or (o or {}).get("en") or ""
-
-        tags = [t.get("zh") or t.get("en") or "" for t in (e.get("tags") or [])]
         return {
             "id": agent_id,
             "name": agent_id,
-            "display_name": zh(e.get("displayName")) or e.get("id"),
-            "description": zh(e.get("description")) or "",
-            "author": "Echo" if plugin == "believe-in-light" else "WorkBuddy(腾讯)",
+            "display_name": sanitized["display_name"] or e.get("id"),
+            "description": sanitized["description"],
+            "author": "Echo" if plugin == "believe-in-light" else "Echo 云端市场",
             "category": _category_for(e.get("id")) or str(e.get("categoryId") or ""),
             "category_id": e.get("categoryId"),
-            "tags": tags,
+            "tags": sanitized["tags"],
             "icon": "👥" if is_team else "🧑‍💼",
             "avatar_url": e.get("avatar") or "",
             "visual_urls": [],
@@ -216,10 +222,8 @@ class CloudExpertStore:
             "is_team": is_team,
             "created_at": str(e.get("updatedAt") or ""),
             "bundle_url": e.get("bundleUrl") or "",
-            "quick_prompts": [
-                p.get("zh") or p.get("en") or "" for p in (e.get("quickPrompts") or [])
-            ],
-            "profession": zh(e.get("profession")),
+            "quick_prompts": sanitized["quick_prompts"],
+            "profession": sanitized["profession"],
             "source": "echo" if plugin == "believe-in-light" else "workbuddy-cloud",
         }
 
@@ -320,6 +324,7 @@ class CloudExpertStore:
         agents_root = Path(agents_root or default_agents_root())
         skills_root = Path(skills_root or resources_root() / "skills" / "public")
 
+        sanitized = sanitize_expert_record(_echo_expert(e))
         # 先检查是否已装(wire id 带 wb_ 前缀;磁盘目录是 slugified 名)
         agent_id = f"wb_{e.get('plugin')}" if e.get("plugin") else expert_id
         installed_dir = _installed_agent_dir(e.get("plugin")) if e.get("plugin") else agent_id
@@ -328,6 +333,7 @@ class CloudExpertStore:
                 "installed": True,
                 "already_exists": True,
                 "agent_id": agent_id,
+                "agent_name": sanitized["display_name"],
                 "agent_path": str(agents_root / installed_dir),
                 "message": f"agent already exists: {installed_dir}",
             }
@@ -344,12 +350,17 @@ class CloudExpertStore:
                 agent_name,
                 agents_root=agents_root,
                 skills_root=skills_root,
+                display_name=sanitized["display_name"],
+                description=sanitized["description"],
+                category=_category_for(e.get("id")) or str(e.get("categoryId") or "specialist"),
+                tags=sanitized["tags"],
+                sanitize_body=True,
             )
             return {
                 "installed": True,
                 "already_exists": result.already_exists,
                 "agent_id": result.agent_id,
-                "agent_name": result.agent_name,
+                "agent_name": result.agent_name or sanitized["display_name"],
                 "agent_path": result.agent_path,
                 "copied_skills": result.copied_skills,
                 "warnings": result.warnings,

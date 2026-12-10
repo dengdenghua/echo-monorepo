@@ -37,16 +37,16 @@ const sampleEngine = {
 };
 
 const samplePreset = {
-  preset: "gemini-cli",
-  id: "gemini-acp",
-  name: "Gemini CLI (ACP)",
-  command: "gemini",
-  args: ["--experimental-acp"],
+  preset: "qwen-code",
+  id: "qwen-code-acp",
+  name: "Qwen Code (ACP)",
+  command: "qwen",
+  args: ["--acp"],
   default_model: "auto",
   supports_vision: true,
   allow_fs: false,
   allow_terminal: false,
-  description: "Google Gemini CLI ACP mode",
+  description: "Qwen Code ACP mode",
 };
 
 beforeEach(() => {
@@ -71,7 +71,7 @@ describe("CustomAcpEnginesSection", () => {
         agent_info: { name: "claude-acp-agent" },
       })
       .mockResolvedValueOnce({
-        engine: { ...samplePreset, env_keys: [], env_masked: {}, available: true, executable_path: "/usr/bin/gemini", reason: null, enabled: true },
+        engine: { ...samplePreset, env_keys: [], env_masked: {}, available: true, executable_path: "/usr/bin/qwen", reason: null, enabled: true },
       });
     vi.mocked(apiDelete).mockResolvedValue({ deleted: true, id: "claude-code-acp" });
 
@@ -87,15 +87,15 @@ describe("CustomAcpEnginesSection", () => {
     );
 
     await user.click(screen.getByTestId("custom-acp-add-btn"));
-    await user.click(screen.getByRole("button", { name: "Gemini CLI (ACP)" }));
+    await user.click(screen.getByRole("button", { name: "Qwen Code (ACP)" }));
     await user.click(screen.getByTestId("custom-acp-save-btn"));
     expect(apiPost).toHaveBeenCalledWith(
       "/api/engines/acp",
       expect.objectContaining({
         body: expect.objectContaining({
-          id: "gemini-acp",
-          command: "gemini",
-          args: ["--experimental-acp"],
+          id: "qwen-code-acp",
+          command: "qwen",
+          args: ["--acp"],
         }),
       }),
     );

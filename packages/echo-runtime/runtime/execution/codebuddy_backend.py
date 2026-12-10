@@ -336,7 +336,7 @@ async def _acquire_codebuddy_session(
                 sid = str(session.get("sessionId") or prev_sid).strip()
                 if sid:
                     return client, cleanup, sid, session, True
-            except AcpError:
+            except AcpError:  # intentional: fall through to the next session option
                 pass
 
     if resume_session_id and client.supports_load_session:

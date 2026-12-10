@@ -386,6 +386,10 @@ def register_cloud_store_routes(
             extensions_root() / "extensions" / "echo-agent-catalog" / "agents"
         )
         items: list[dict[str, Any]] = []
+        from runtime.platform.plugins.cloud_expert_sanitizer import (
+            resolve_catalog_agent_name,
+            sanitize_brand_text,
+        )
         from runtime.platform.process.utils import parse_jsonc
 
         if catalog_root.is_dir():
@@ -394,11 +398,13 @@ def register_cloud_store_routes(
                     data = parse_jsonc(profile.read_text(encoding="utf-8"))
                 except (OSError, ValueError, UnicodeError):
                     continue
+                item_id = str(data.get("id") or profile.parent.name)
+                raw_name = str(data.get("name") or item_id)
                 items.append(
                     {
-                        "id": str(data.get("id") or profile.parent.name),
-                        "name": str(data.get("name") or data.get("id") or profile.parent.name),
-                        "description": str(data.get("description") or ""),
+                        "id": item_id,
+                        "name": resolve_catalog_agent_name(item_id, raw_name),
+                        "description": sanitize_brand_text(str(data.get("description") or "")),
                         "category": str(data.get("category") or ""),
                         "expert_type": str(data.get("expertType") or "agent"),
                         "source": "echo-catalog",

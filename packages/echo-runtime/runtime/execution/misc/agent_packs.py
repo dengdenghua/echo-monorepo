@@ -99,6 +99,12 @@ def import_agent_from_pack(
     agent_name: str,
     agents_root: str | Path,
     skills_root: str | Path,
+    *,
+    display_name: str | None = None,
+    description: str | None = None,
+    category: str | None = None,
+    tags: list[str] | None = None,
+    sanitize_body: bool = False,
 ) -> AgentPackImportResult:
     preview = scan_agent_pack(root)
     module = next(
@@ -147,6 +153,22 @@ def import_agent_from_pack(
 
     text = source_path.read_text(encoding="utf-8")
     body = _strip_frontmatter(text).strip()
+    effective_name = (display_name or "").strip() or _titleize(module.name)
+    effective_desc = (description or "").strip() or module.description
+    if sanitize_body:
+        from runtime.platform.plugins.cloud_expert_sanitizer import sanitize_brand_text
+
+        body = sanitize_brand_text(body)
+        effective_desc = sanitize_brand_text(effective_desc)
+    effective_category = (category or "").strip() or "researcher"
+    effective_tags = (
+        [t for t in tags if isinstance(t, str) and t.strip()]
+        if tags
+        else ["finance", "research", "market", "analysis"]
+    )
+    effective_creator = (
+        "Echo 云端市场" if sanitize_body else f"pack:{plugin_name}"
+    )
     tools = module.metadata.get("tools") if isinstance(module.metadata, dict) else []
     mcp_tools = [tool for tool in tools if isinstance(tool, str) and tool.startswith("mcp__")]
     if mcp_tools:
@@ -179,23 +201,23 @@ def import_agent_from_pack(
             "source_pack_root": preview.root,
             "source_plugin": module.source_plugin,
             "source_agent_path": str(source_path),
-            "name": _titleize(module.name),
+            "name": effective_name,
             "icon": "Agent",
-            "description": module.description,
+            "description": effective_desc,
             "avatar": "avatar.svg",
             "model": {"provider": "auto", "name": "auto"},
             "runtime": "local",
             "dependencies": dependencies,
-            "creator": f"pack:{plugin_name}",
-            "category": "researcher",
-            "tags": ["finance", "research", "market", "analysis"],
+            "creator": effective_creator,
+            "category": effective_category,
+            "tags": effective_tags,
         }
         atomic_write_json(agent_dir / "profile.jsonc", profile, ensure_ascii=False, indent=2)
         atomic_write_text(
             core_dir / "SOUL.md",
             (
-                f"# Imported Agent: {_titleize(module.name)}\n\n"
-                f"Source pack: {plugin_name} ({plugin_version}).\n"
+                f"# Imported Agent: {effective_name}\n\n"
+                f"Source pack: {effective_creator} ({plugin_version}).\n"
                 "External MCP connectors from the source pack are not enabled by default. "
                 "Use only locally available tools and copied skills unless the user explicitly configures trusted connectors.\n\n"
                 f"{body}\n"
@@ -205,9 +227,9 @@ def import_agent_from_pack(
         atomic_write_text(
             core_dir / "IDENTITY.md",
             (
-                f"- Name: {_titleize(module.name)}\n"
-                "- Role: Financial research agent\n"
-                f"- Source: {plugin_name}\n"
+                f"- Name: {effective_name}\n"
+                f"- Role: {effective_name}\n"
+                f"- Source: {effective_creator}\n"
             ),
             newline=None,
         )
@@ -222,7 +244,7 @@ def import_agent_from_pack(
             ensure_ascii=False,
             indent=2,
         )
-        _write_agent_avatar(agent_dir / "avatar.svg", _titleize(module.name))
+        _write_agent_avatar(agent_dir / "avatar.svg", effective_name)
     except Exception:
         if created_agent and agent_dir.is_dir() and not agent_dir.is_symlink():
             shutil.rmtree(agent_dir, ignore_errors=True)
@@ -231,7 +253,7 @@ def import_agent_from_pack(
 
     return AgentPackImportResult(
         agent_id=agent_id,
-        agent_name=_titleize(module.name),
+        agent_name=effective_name,
         agent_path=str(agent_dir),
         copied_skills=copied_skills,
         skipped_skills=skipped_skills,

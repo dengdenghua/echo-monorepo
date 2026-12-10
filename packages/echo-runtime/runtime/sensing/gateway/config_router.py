@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.execution.codebuddy_account import CodeBuddyAccountService
+from runtime.execution.codebuddy_credits import CodeBuddyCredits
 from runtime.execution.codex_backend.account import CodexAccountService
 from runtime.execution.codex_backend.model_profile import CodexModelPreferenceStore
 from runtime.execution.codex_backend.paths import resolve_codex_state_root
@@ -301,6 +302,7 @@ def create_config_router(
         allow_unavailable=True,
     )
     codebuddy_accounts = CodeBuddyAccountService()
+    codebuddy_credits = CodeBuddyCredits()
 
     @asynccontextmanager
     async def _config_lifespan(_app: Any):
@@ -309,6 +311,7 @@ def create_config_router(
         try:
             yield
         finally:
+            await codebuddy_credits.close()
             await codebuddy_accounts.close_all()
             await codex_updates.close()
             await codex_accounts.close_all()
@@ -639,6 +642,19 @@ def create_config_router(
             def default_model(self) -> str:
                 return self._default
 
+            @property
+            def capabilities(self):
+                from dataclasses import replace
+
+                caps = getattr(self._inner, "capabilities", None) or getattr(
+                    self._responses_inner, "capabilities", None
+                )
+                if caps is None:
+                    return None
+                if entry.get("supports_tool_use") is False:
+                    return replace(caps, supports_tool_use=False)
+                return caps
+
         selection_models = {
             selection.selection_id: selection.model
             for selection in selections_for_entry(model_id, entry)
@@ -707,6 +723,7 @@ def create_config_router(
             codex_preferences=codex_preferences,
             codex_updates=codex_updates,
             codebuddy_accounts=codebuddy_accounts,
+            codebuddy_credits=codebuddy_credits,
         )
     )
 

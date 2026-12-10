@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { CoinsIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { compactTokenCount } from "@/components/workspace/chat-input-box/context-usage-details";
 import {
   accountApi,
@@ -16,6 +17,7 @@ import {
   type AntigravityQuotaGroup,
 } from "@/core/agents/antigravity-status";
 import { fetchDshQuota } from "@/core/agents/dsh-status";
+import { claimCodeBuddyCredits, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
 import {
   getCoderAccount,
   getCoderRateLimits,
@@ -259,6 +261,155 @@ function LocalWindowRows({
   );
 }
 
+function useCodeBuddyCredits(principal: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["session-quota", "codebuddy-portal", principal],
+    queryFn: ({ signal }) => fetchCodeBuddyCredits(signal),
+    enabled,
+    retry: false,
+    staleTime: 0,
+    refetchInterval: ({ state }) =>
+      enabled && ["connecting", "loading", "claiming"].includes(state.data?.status ?? "") ? 1500 : false,
+  });
+}
+
+export function CodeBuddyCreditIndicator() {
+  const auth = useOptionalAuth();
+  const { locale } = useI18n();
+  const { data, isError } = useCodeBuddyCredits(auth?.user?.actor_id || auth?.user?.user_id || "local", true);
+  if (isError || data?.status !== "ready" || typeof data.balance !== "number" || !Number.isFinite(data.balance)) return null;
+  const value = data.balance.toLocaleString(locale, { maximumFractionDigits: 8 });
+  return <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs tabular-nums">
+    <CoinsIcon aria-hidden="true" className="size-3 lg:hidden" />
+    <span className="hidden lg:inline">{sessionStatusCopy(locale).creditsRemaining}</span>{value}
+  </span>;
+}
+
+function CodeBuddyBalance({ enabled, principal, copy, locale, inMenu }: {
+  enabled: boolean; principal: string; copy: SessionStatusCopy; locale: string; inMenu: boolean;
+}) {
+  const client = useQueryClient();
+  const queryKey = ["session-quota", "codebuddy-portal", principal];
+  const query = useCodeBuddyCredits(principal, enabled);
+  const update = useMutation({
+    mutationFn: (action: "connect" | "refresh" | { rewardId: string }) => {
+      if (typeof action === "object") return claimCodeBuddyCredits(action.rewardId);
+      return action === "connect" ? connectCodeBuddyCredits() : fetchCodeBuddyCredits(undefined, true);
+    },
+    retry: false,
+    onMutate: () => client.cancelQueries({ queryKey, exact: true }),
+    onSuccess: (data) => client.setQueryData(queryKey, data),
+  });
+  const status = query.isError || update.isError ? "unavailable" : query.data?.status;
+  const balance = query.data?.balance;
+  const ready = status === "ready" && typeof balance === "number" && Number.isFinite(balance);
+  const needsLogin = status === "sign_in" || status === "unavailable" || query.data?.rewards_login_required;
+  const rewards = ready ? query.data?.rewards : null;
+  const outcome = query.data?.claim_result;
+  const feedback = status === "claiming" ? copy.claimingCredits
+    : status === "connecting" ? copy.portalPending
+    : outcome === "unconfirmed" || (update.isError && typeof update.variables === "object") ? copy.claimUnconfirmed
+    : outcome === "claimed" ? copy.creditsClaimed
+    : outcome === "no_longer_available" ? copy.rewardExpired
+    : status === "unavailable" ? copy.usageUnavailable
+    : ready && !needsLogin && !rewards ? copy.rewardsUnavailable
+    : rewards?.length === 0 ? copy.noCreditRewards : null;
+  function control(button: React.ReactElement) {
+    return inMenu ? (
+      <DropdownMenuItem asChild disabled={update.isPending} onSelect={(event) => event.preventDefault()}>
+        {button}
+      </DropdownMenuItem>
+    ) : button;
+  }
+  return (
+    <div className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="text-muted-foreground">{copy.creditsRemaining}</div>
+          <strong className="text-lg tabular-nums leading-tight">
+            {ready ? balance.toLocaleString(locale, { maximumFractionDigits: 8 }) : "—"}
+          </strong>
+        </div>
+        {needsLogin ? control(
+          <button type="button" disabled={update.isPending} onClick={() => update.mutate("connect")}
+            className="min-h-8 rounded-md px-2 font-medium hover:bg-muted">{copy.connectPortal}</button>
+        ) : ready ? control(
+          <button type="button" aria-label={copy.refreshQuota} title={copy.refreshQuota}
+            disabled={update.isPending} onClick={() => update.mutate("refresh")} className="rounded-md p-2 hover:bg-muted">
+            <RefreshCwIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        ) : null}
+      </div>
+      {rewards?.map((reward) => (
+        <div key={reward.id} className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
+          <span className="min-w-0 break-words">{reward.title}</span>
+          {control(
+            <button type="button" disabled={update.isPending}
+              aria-label={`${copy.claimCredits} +${reward.credits} · ${reward.title}`}
+              className="shrink-0 rounded-md bg-primary px-2 py-1.5 text-primary-foreground"
+              onClick={() => update.mutate({ rewardId: reward.id })}>
+              {copy.claimCredits} +{reward.credits.toLocaleString(locale)}
+            </button>
+          )}
+        </div>
+      ))}
+      {feedback ? <p role="status" className="mt-1 text-muted-foreground">{feedback}</p> : null}
+    </div>
+  );
+}
+
+function CodeBuddyUsageRows({
+  summary,
+  copy,
+  includeThread,
+}: {
+  summary: EngineUsageSummary;
+  copy: SessionStatusCopy;
+  includeThread: boolean;
+}) {
+  const rows = [
+    { label: copy.lastFiveHours, bucket: summary.last_5h },
+    { label: copy.lastSevenDays, bucket: summary.last_7d },
+    ...(includeThread
+      ? [{ label: copy.thisThreadUsed, bucket: summary.thread }]
+      : []),
+  ];
+  if (
+    rows.every(
+      ({ bucket }) => bucket?.requests === 0 && bucket.total_tokens === 0,
+    )
+  ) {
+    return (
+      <p className="py-1 text-xs text-muted-foreground">
+        {copy.noUsageRecords}
+      </p>
+    );
+  }
+  return rows.map(({ label, bucket }) => {
+    if (
+      !bucket ||
+      !Number.isFinite(bucket.total_tokens) ||
+      !Number.isFinite(bucket.requests)
+    ) {
+      return (
+        <MetricRow key={label} label={label} value={copy.usageUnavailable} />
+      );
+    }
+    const value =
+      bucket.requests === 0 && bucket.total_tokens === 0
+        ? copy.noUsageRecords
+        : `${compactTokenCount(bucket.total_tokens)} tokens`;
+    return (
+      <MetricRow
+        key={label}
+        label={label}
+        value={value}
+        tooltip={bucketTooltip(bucket, copy)}
+      />
+    );
+  });
+}
+
 function agyGroupLabel(
   group: AntigravityQuotaGroup,
   copy: SessionStatusCopy,
@@ -414,6 +565,7 @@ export function SessionEngineQuotaSection({
   turnCount = 0,
   enabled,
   sectionLabelClass,
+  inMenu = false,
 }: {
   engine: ExecutionEngine;
   modelLabel?: string | null;
@@ -421,6 +573,7 @@ export function SessionEngineQuotaSection({
   turnCount?: number;
   enabled: boolean;
   sectionLabelClass: string;
+  inMenu?: boolean;
 }) {
   const { locale } = useI18n();
   const copy = sessionStatusCopy(locale);
@@ -497,7 +650,7 @@ export function SessionEngineQuotaSection({
     (isAgy && !agyQuotaQuery.isPending && !agyLiveAvailable);
 
   const engineUsageQuery = useQuery<EngineUsageSummary>({
-    queryKey: ["engine-usage-summary", engine, threadId ?? "", turnCount],
+    queryKey: ["engine-usage-summary", principal, engine, threadId ?? "", turnCount],
     queryFn: ({ signal }) =>
       accountApi.getEngineUsageSummary(engine, threadId, signal),
     enabled: enabled && needsEngineSummary,
@@ -558,7 +711,7 @@ export function SessionEngineQuotaSection({
   const externalUrl =
     !isEcho && !isCodexChatGpt ? ENGINE_QUOTA_URLS[engine] : undefined;
   const showRefreshButton =
-    isEcho || isCodexChatGpt || isAgy || isCodeBuddy || isDsh;
+    isEcho || isCodexChatGpt || isAgy || isDsh;
   const isRefreshing =
     refreshMutation.isPending ||
     (isAgy && agyQuotaQuery.isFetching) ||
@@ -571,6 +724,78 @@ export function SessionEngineQuotaSection({
     codexRateLimitsQuery.data?.buckets ?? [],
     copy,
   );
+
+  if (isCodeBuddy) {
+    const link = (
+      <RoutedWebLink
+        href={ENGINE_QUOTA_URLS.codebuddy}
+        className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2 text-xs font-medium hover:bg-muted focus-visible:ring-2"
+      >
+        {copy.accountCredits}
+        <ExternalLinkIcon
+          className="size-3.5 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      </RoutedWebLink>
+    );
+    const refresh = (
+      <button
+        type="button"
+        aria-label={copy.refreshUsage}
+        title={copy.refreshUsage}
+        disabled={isRefreshing}
+        onClick={() => refreshMutation.mutate()}
+        className="inline-flex size-7 items-center justify-center rounded-md hover:bg-muted focus-visible:ring-2 disabled:opacity-50"
+      >
+        <RefreshCwIcon
+          aria-hidden="true"
+          className={cn("size-3.5", isRefreshing && "animate-spin")}
+        />
+      </button>
+    );
+    return (
+      <div data-testid="session-engine-quota" data-engine={engine}>
+        {inMenu ? <DropdownMenuItem asChild>{link}</DropdownMenuItem> : link}
+        <CodeBuddyBalance enabled={enabled} principal={principal} copy={copy} locale={locale} inMenu={inMenu} />
+        {threadId && !engineUsageQuery.isError && typeof engineUsageQuery.data?.thread?.last_charge_credits === "number" ? (
+          <div className="px-2"><MetricRow label={copy.lastTaskCharge}
+            value={engineUsageQuery.data.thread.last_charge_credits.toLocaleString(locale, { maximumFractionDigits: 8 })} /></div>
+        ) : null}
+        <div className="mt-1 rounded-xl bg-muted/40 px-2 py-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs font-medium">
+            {copy.localUsage}
+            {inMenu ? (
+              <DropdownMenuItem
+                asChild
+                disabled={isRefreshing}
+                onSelect={(event) => event.preventDefault()}
+              >
+                {refresh}
+              </DropdownMenuItem>
+            ) : (
+              refresh
+            )}
+          </div>
+          {engineUsageQuery.isPending ||
+          engineUsageQuery.isError ||
+          engineUsageQuery.data?.engine !== engine ? (
+            <p role="status" className="py-1 text-xs text-muted-foreground">
+              {engineUsageQuery.isPending &&
+              engineUsageQuery.fetchStatus === "fetching"
+                ? copy.usageLoading
+                : copy.usageUnavailable}
+            </p>
+          ) : (
+            <CodeBuddyUsageRows
+              summary={engineUsageQuery.data}
+              includeThread={Boolean(threadId)}
+              copy={copy}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="session-engine-quota" data-engine={engine}>
@@ -612,7 +837,7 @@ export function SessionEngineQuotaSection({
                 aria-hidden="true"
               />
             </button>
-          ) : externalUrl && !isCodeBuddy ? (
+          ) : externalUrl ? (
             <RoutedWebLink
               href={externalUrl}
               onPointerDown={(event) => event.stopPropagation()}
@@ -712,23 +937,6 @@ export function SessionEngineQuotaSection({
               </button>
             </div>
           )
-        ) : isCodeBuddy ? (
-          <>
-            <div className="flex min-h-6 items-center justify-between gap-2 text-xs">
-              <span className="shrink-0 text-muted-foreground">
-                {copy.personalCredits}
-              </span>
-              <RoutedWebLink
-                href={ENGINE_QUOTA_URLS.codebuddy}
-                onPointerDown={(event) => event.stopPropagation()}
-                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-              >
-                <span>{copy.openConsole}</span>
-                <ExternalLinkIcon className="size-2.5" aria-hidden="true" />
-              </RoutedWebLink>
-            </div>
-            <LocalWindowRows summary={summary} copy={copy} includeThread />
-          </>
         ) : isDsh ? (
           <>
             {dshQuotaQuery.data?.available
@@ -747,11 +955,7 @@ export function SessionEngineQuotaSection({
         )}
       </div>
 
-      {isCodeBuddy ? (
-        <p className="px-1 pt-1 text-micro leading-tight text-muted-foreground">
-          {copy.codebuddyCreditsNote}
-        </p>
-      ) : isDsh && !dshQuotaQuery.data?.available ? (
+      {isDsh && !dshQuotaQuery.data?.available ? (
         <p className="px-1 pt-1 text-micro leading-tight text-muted-foreground">
           {copy.dshBalanceNote}
         </p>

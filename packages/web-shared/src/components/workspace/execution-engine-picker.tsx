@@ -1,7 +1,8 @@
 import { CheckIcon, SparklesIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import { toast } from "sonner";
 
+import { EchoMark } from "@/components/brand/echo-mark";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -133,6 +134,28 @@ export function AcpIcon({ className }: { className?: string }) {
       <circle cx="48" cy="18" r="4" fill="#5EEAD4" />
     </svg>
   );
+}
+
+const engineIcons = {
+  auto: SparklesIcon,
+  echo: EchoMark,
+  codex: CodexIcon,
+  opencode: OpenCodeIcon,
+  codebuddy: CodeBuddyIcon,
+  antigravity: AntigravityIcon,
+  dsh: DshIcon,
+  acp: AcpIcon,
+} satisfies Record<ExecutionEnginePreference, ComponentType<{ className?: string }>>;
+
+export function EngineBrandIcon({
+  engine,
+  className,
+}: {
+  engine: ExecutionEnginePreference;
+  className?: string;
+}) {
+  const Icon = engineIcons[engine];
+  return <Icon className={className} aria-hidden="true" />;
 }
 
 export function ExecutionEnginePicker({
@@ -307,21 +330,10 @@ export function ExecutionEnginePicker({
           data-testid="execution-engine-trigger"
           className="relative flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition hover:bg-muted/60 sm:size-8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50"
         >
-          {visibleEngine === "opencode" ? (
-            <OpenCodeIcon className="size-3.5 shrink-0" />
-          ) : visibleEngine === "codebuddy" ? (
-            <CodeBuddyIcon className="size-4 shrink-0" />
-          ) : visibleEngine === "antigravity" ? (
-            <AntigravityIcon className="size-3.5 shrink-0" />
-          ) : visibleEngine === "dsh" ? (
-            <DshIcon className="size-3.5 shrink-0" />
-          ) : visibleEngine === "acp" ? (
-            <AcpIcon className="size-3.5 shrink-0" />
-          ) : visibleEngine === "codex" ? (
-            <CodexIcon className="size-3.5 shrink-0" />
-          ) : (
-            <SparklesIcon className="size-3.5 shrink-0" />
-          )}
+          <EngineBrandIcon
+            engine={visibleEngine ?? "auto"}
+            className={visibleEngine === "codebuddy" ? "size-4 shrink-0" : "size-3.5 shrink-0"}
+          />
           {selectedUnavailable ? (
             <span
               className="absolute right-1 top-1 size-1.5 rounded-full bg-destructive"
@@ -392,21 +404,7 @@ export function ExecutionEnginePicker({
               }}
               className={`items-start gap-2.5 py-2 ${value === engine ? "bg-accent" : ""}`}
             >
-              {engine === "auto" ? (
-                <SparklesIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "opencode" ? (
-                <OpenCodeIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "codebuddy" ? (
-                <CodeBuddyIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "antigravity" ? (
-                <AntigravityIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "dsh" ? (
-                <DshIcon className="mt-0.5 size-4 shrink-0" />
-              ) : engine === "acp" ? (
-                <AcpIcon className="mt-0.5 size-4 shrink-0" />
-              ) : (
-                <CodexIcon className="mt-0.5 size-4 shrink-0" />
-              )}
+              <EngineBrandIcon engine={engine} className="mt-0.5 size-4 shrink-0" />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{labels[engine]}</span>
                 <span className="mt-0.5 block text-ui leading-relaxed text-muted-foreground">
@@ -481,20 +479,6 @@ export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
               : engine === "codex"
                 ? "Codex"
                 : "Echo";
-  const Icon =
-    engine === "opencode"
-      ? OpenCodeIcon
-      : engine === "codebuddy"
-        ? CodeBuddyIcon
-      : engine === "antigravity"
-        ? AntigravityIcon
-      : engine === "dsh"
-        ? DshIcon
-      : engine === "acp"
-        ? AcpIcon
-      : engine === "codex"
-        ? CodexIcon
-        : SparklesIcon;
   const copy = executionEngineCopy(locale);
   // Compact inline meta pill sitting beside the speaker name cleanly without
   // overwhelming the assistant header.
@@ -504,7 +488,7 @@ export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
       title={copy.executedBy(name)}
       data-execution-engine={engine}
     >
-      <Icon className="size-3 shrink-0" />
+      <EngineBrandIcon engine={engine} className="size-3 shrink-0" />
       {copy.engineBadge(name)}
     </span>
   );

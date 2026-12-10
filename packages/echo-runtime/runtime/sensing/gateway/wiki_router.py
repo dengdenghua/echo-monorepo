@@ -22,6 +22,7 @@ except ImportError:  # pragma: no cover
     Request = None  # type: ignore[assignment, misc]
     JSONResponse = None  # type: ignore[assignment, misc]
 
+from runtime.platform.process.paths import app_paths
 from runtime.sensing._fastapi_guard import require_fastapi
 
 
@@ -104,10 +105,7 @@ _STATE = _GenState()
 
 
 def _run_generator() -> bool:
-    """Kick off ``scripts/gen_wiki.py`` in a worker thread. Because the
-    generator is pure static analysis it completes in < 2s · we don't
-    need real incremental progress · just flip ``running`` on/off and
-    let the UI show ``indeterminate``.
+    """Generate the host wiki in a bounded subprocess on a worker thread.
 
     Returns True when a generator was started, False when one is already
     running (audit P-05: the test-and-set happens under the lock, so two
@@ -118,11 +116,18 @@ def _run_generator() -> bool:
 
     def worker() -> None:
         try:
-            repo_root = _repo_root()
-            script = repo_root / "scripts" / "gen_wiki.py"
+            package_dir = Path(__file__).resolve().parents[3]
+            script = package_dir / "scripts" / "gen_wiki.py"
+            if _repo_root() == package_dir and script.is_file():
+                command = [sys.executable, str(script)]
+            else:
+                command = [
+                    sys.executable, "-m", "runtime.sensing.gateway.wiki_generic",
+                    str(package_dir / "runtime"), str(_auto_dir()),
+                ]
             proc = subprocess.run(
-                [sys.executable, str(script)],
-                cwd=str(repo_root),
+                command,
+                cwd=str(package_dir),
                 capture_output=True,
                 text=True,
                 timeout=120,
@@ -148,12 +153,17 @@ def _run_generator() -> bool:
 
 
 def _repo_root() -> Path:
-    """Walk up from this file until we find ``runtime/`` + ``docs/``."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        if (parent / "runtime").is_dir() and (parent / "docs").is_dir():
-            return parent
-    raise RuntimeError("repo root not found")
+    """Locate the host wiki independently of the server's working directory."""
+    package = Path(__file__).resolve().parents[3]
+    if (package / "pyproject.toml").is_file():
+        workspace = package.parent.parent
+        if (
+            package == workspace / "packages" / "echo-runtime"
+            and (workspace / "pnpm-workspace.yaml").is_file()
+        ):
+            return workspace
+        return package
+    return app_paths().data_dir
 
 
 def _auto_dir() -> Path:
@@ -307,7 +317,7 @@ def _answer_from_wiki(question: str, *, model_router: Any, model: str | None) ->
 
     from runtime.memory.hemolymph.repo_context import build_codebase_context
 
-    context, sources = build_codebase_context(question)
+    context, sources = build_codebase_context(question, wiki_dir=_auto_dir())
     if not context:
         return {
             "answer": "",
@@ -444,7 +454,7 @@ def create_wiki_router(
 
         base = _auto_dir()
         if not base.is_dir():
-            raise HTTPException(404, "no wiki bundle · run scripts/gen_wiki.py")
+            raise HTTPException(404, "Generate the project wiki before downloading the bundle.")
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
             for f in sorted(base.rglob("*")):

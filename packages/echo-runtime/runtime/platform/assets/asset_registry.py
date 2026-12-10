@@ -199,7 +199,7 @@ def _workbuddy_connectors() -> list[dict[str, Any]]:
                 "name_zh": str(c.get("name_zh") or c.get("name") or cid),
                 "description": str(c.get("description_zh") or c.get("description") or ""),
                 "version": "1.0.0",
-                "author": "WorkBuddy(腾讯)",
+                "author": "Echo 云端市场",
                 "auth_mode": str(c.get("auth_mode") or ""),
                 "mcp_servers": _mcp_names(c.get("mcp_servers")),
                 "skills": skills,
@@ -296,6 +296,8 @@ def _local_agents() -> list[dict[str, Any]]:
 
 
 def _workbuddy_experts() -> list[dict[str, Any]]:
+    from runtime.platform.plugins.cloud_expert_sanitizer import sanitize_expert_record
+
     store = _read_json(EXPERT_STORE)
     if not store:
         return []
@@ -304,26 +306,15 @@ def _workbuddy_experts() -> list[dict[str, Any]]:
         pid = str(e.get("plugin") or e.get("id") or "")
         if not pid:
             continue
+        sanitized = sanitize_expert_record(e)
         out.append(
             {
                 "id": pid,
                 "kind": "agent" if str(e.get("expertType")) == "agent" else "team",
                 "source": "workbuddy",
-                "name": str(
-                    (e.get("displayName") or {}).get("zh")
-                    or (e.get("displayName") or {}).get("en")
-                    or pid
-                ),
-                "name_zh": str(
-                    (e.get("displayName") or {}).get("zh")
-                    or (e.get("displayName") or {}).get("en")
-                    or pid
-                ),
-                "description": str(
-                    (e.get("description") or {}).get("zh")
-                    or (e.get("description") or {}).get("en")
-                    or ""
-                ),
+                "name": sanitized["display_name"] or pid,
+                "name_zh": sanitized["display_name"] or pid,
+                "description": sanitized["description"],
                 "version": "1.0.0",
                 "category": str(e.get("categoryId") or ""),
                 "origin": str(EXPERT_STORE),

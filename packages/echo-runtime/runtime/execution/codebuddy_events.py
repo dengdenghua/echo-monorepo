@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -12,6 +13,37 @@ from typing import Any
 
 class CodeBuddyError(RuntimeError):
     """An engine failure safe to display without raw upstream output."""
+
+
+def reported_credits(usage: Any) -> float | None:
+    value = usage.get("credit") if isinstance(usage, dict) else None
+    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+
+
+def _usage_tokens(usage: Any) -> dict[str, Any] | None:
+    if not isinstance(usage, dict):
+        return None
+
+    def count(*keys: str) -> int:
+        for key in keys:
+            value = usage.get(key)
+            if type(value) is int and value >= 0:
+                return value
+        return 0
+
+    inp = count("input_tokens", "prompt_tokens", "inputTokens")
+    out = count("output_tokens", "completion_tokens", "outputTokens")
+    if not (inp or out):
+        return None
+    return {
+        "input": inp,
+        "output": out,
+        **({"charged_credits": credit} if (credit := reported_credits(usage)) is not None else {}),
+        "cache": {
+            "read": count("cache_read_input_tokens", "cache_read_tokens", "cacheReadInputTokens"),
+            "write": count("cache_creation_input_tokens", "cache_write_tokens"),
+        },
+    }
 
 
 def tool_result_failed(value: Any, depth: int = 0) -> bool:
@@ -387,21 +419,13 @@ class CodeBuddyEvents:
                 "completion_receipt": {
                     "engine": "codebuddy",
                     "model": self.model,
-                    "tokens": self._tokens(message.get("usage")),
+                    "tokens": _usage_tokens(message.get("usage")),
                     "compaction_count": self.compaction_count,
                 },
             }
         )
         return events
 
-    @staticmethod
-    def _tokens(usage: Any) -> dict[str, Any] | None:
-        if not isinstance(usage, dict):
-            return None
-
-        def count(key: str) -> int:
-            value = usage.get(key, 0)
-            return value if type(value) is int and value >= 0 else 0
 
 def _safe_acp_tool_name(name: str) -> str:
     return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}", name) else "tool"
@@ -432,8 +456,8 @@ class CodeBuddyAcpEvents:
     echo_call_ids: set[str] = field(default_factory=set)
     ended: set[str] = field(default_factory=set)
     text: str = ""
-    context_used: int = 0
-    context_size: int = 0
+    # One provider call can publish both normalized and raw usage snapshots.
+    usage_by_message: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     completed: bool = False
     model: str = "auto"
 
@@ -496,12 +520,16 @@ class CodeBuddyAcpEvents:
         if kind == "tool_call_update":
             return self._tool_call_update(update)
         if kind == "usage_update":
-            used = update.get("used")
-            size = update.get("size")
-            if isinstance(used, int) and used >= 0:
-                self.context_used = used
-            if isinstance(size, int) and size > 0:
-                self.context_size = size
+            meta = update.get("_meta")
+            if isinstance(meta, dict):
+                tokens = _usage_tokens(meta.get("usage"))
+                request_id = meta.get("codebuddy.ai/requestId")
+                message_id = meta.get("codebuddy.ai/messageId")
+                if tokens and isinstance(request_id, str) and isinstance(message_id, str):
+                    prior = self.usage_by_message.get((request_id, message_id), {})
+                    if "charged_credits" in prior:
+                        tokens.setdefault("charged_credits", prior["charged_credits"])
+                    self.usage_by_message[request_id, message_id] = tokens
             return []
         return []
 
@@ -589,14 +617,25 @@ class CodeBuddyAcpEvents:
         if not self.text.strip():
             raise CodeBuddyError("CodeBuddy 没有返回回答。")
         self.completed = True
+        tokens = _usage_tokens(result.get("usage"))
+        reported = self._reported_turn_usage(result)
+        if tokens is None:
+            tokens = reported
+        elif reported and "charged_credits" in reported and all(
+            tokens[key] == reported[key] for key in ("input", "output")
+        ):
+            tokens.setdefault("charged_credits", reported["charged_credits"])
         receipt: dict[str, Any] = {
             "engine": "codebuddy",
             "model": self.model,
-            "tokens": self._acp_tokens(result.get("usage")),
+            "tokens": tokens,
             "compaction_count": 0,
         }
         if effective_controls is not None:
             receipt["effective_controls"] = effective_controls
+        meta = result.get("_meta")
+        if isinstance(meta, dict) and isinstance(meta.get("codebuddy.ai/requestId"), str):
+            receipt["request_id"] = meta["codebuddy.ai/requestId"]
         return [
             {
                 "type": "react_completed",
@@ -606,22 +645,17 @@ class CodeBuddyAcpEvents:
             }
         ]
 
-    def _acp_tokens(self, usage: Any) -> dict[str, Any] | None:
-        if isinstance(usage, dict):
-
-            def count(*keys: str) -> int:
-                for key in keys:
-                    val = usage.get(key)
-                    if type(val) is int and val >= 0:
-                        return val
-                return 0
-
-            inp = count("input_tokens", "prompt_tokens", "inputTokens")
-            out = count("output_tokens", "completion_tokens", "outputTokens")
-            cached = count("cache_read_input_tokens", "cache_read_tokens", "cacheReadInputTokens")
-            written = count("cache_creation_input_tokens", "cache_write_tokens")
-            if inp or out or cached or written:
-                return {"input": inp, "output": out, "cache": {"read": cached, "write": written}}
-        if self.context_used > 0:
-            return {"input": self.context_used, "output": 0, "cache": {"read": 0, "write": 0}}
-        return None
+    def _reported_turn_usage(self, result: dict[str, Any]) -> dict[str, Any] | None:
+        # session/load may replay earlier calls. Attribute only the completed request.
+        meta = result.get("_meta")
+        request_id = meta.get("codebuddy.ai/requestId") if isinstance(meta, dict) else None
+        calls = [usage for (req, _), usage in self.usage_by_message.items() if req == request_id]
+        if not calls:
+            return None
+        return {
+            "input": sum(call["input"] for call in calls),
+            "output": sum(call["output"] for call in calls),
+            **({"charged_credits": sum(call["charged_credits"] for call in calls)}
+               if all("charged_credits" in call for call in calls) else {}),
+            "cache": {key: sum(call["cache"][key] for call in calls) for key in ("read", "write")},
+        }

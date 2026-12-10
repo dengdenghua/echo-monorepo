@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from math import ceil
+from sqlite3 import Error as SQLiteError
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -70,6 +71,12 @@ def _aware_utc(value: datetime | None) -> datetime | None:
     return aware.astimezone(UTC)
 
 
+def _account_tokens(journal: Any, scope: Any, *, include_codebuddy: bool = True) -> list:
+    events = list(journal.read_by_type("token_usage", scope=scope))
+    store = getattr(journal, "codebuddy_usage", None)
+    return store.merge(events, scope) if include_codebuddy and store is not None else events
+
+
 def _aggregate_engine_buckets(
     journal: Any,
     *,
@@ -78,9 +85,9 @@ def _aggregate_engine_buckets(
     scope: Any,
 ) -> dict[str, dict[str, Any]]:
     try:
-        token_events = list(journal.read_by_type("token_usage", scope=scope))
-    except (OSError, ImportError, AttributeError, TypeError, ValueError):
-        token_events = []
+        token_events = _account_tokens(journal, scope, include_codebuddy=engine == "codebuddy")
+    except (SQLiteError, OSError, ImportError, AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(503, "local usage journal unavailable") from exc
 
     now_utc = datetime.now(UTC)
     today_local = now_utc.astimezone().date()
@@ -101,6 +108,8 @@ def _aggregate_engine_buckets(
     last_7d_acc = empty_acc()
     thread_acc = empty_acc()
     target_thread = (thread_id or "").strip()
+    latest_receipt_at = None
+    latest_charge = None
 
     for ev in token_events:
         if _engine_for_model(getattr(ev, "model", None)) != engine:
@@ -120,6 +129,9 @@ def _aggregate_engine_buckets(
         ev_sess = str(getattr(ev, "session_id", None) or "").strip()
         if target_thread and (ev_conv == target_thread or ev_sess == target_thread):
             add(thread_acc, in_tok, out_tok, cost)
+            if ts_utc is not None and (latest_receipt_at is None or ts_utc > latest_receipt_at):
+                latest_receipt_at = ts_utc
+                latest_charge = getattr(ev, "charged_credits", None)
 
     def serialize(acc: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -134,7 +146,7 @@ def _aggregate_engine_buckets(
         "today": serialize(today_acc),
         "last_5h": serialize(last_5h_acc),
         "last_7d": serialize(last_7d_acc),
-        "thread": serialize(thread_acc),
+        "thread": {**serialize(thread_acc), **({"last_charge_credits": latest_charge} if engine == "codebuddy" else {})},
     }
 
 
@@ -183,7 +195,9 @@ def _usage_rows(
     rows: list[_UsageRow] = []
 
     try:
-        token_events = list(journal.read_by_type("token_usage", scope=scope))
+        token_events = _account_tokens(journal, scope)
+    except SQLiteError as exc:
+        raise HTTPException(503, "local usage receipts unavailable") from exc
     except (OSError, ImportError, AttributeError, TypeError, ValueError):
         token_events = []
     for ev in token_events:

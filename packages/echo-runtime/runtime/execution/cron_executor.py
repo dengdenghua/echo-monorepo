@@ -414,6 +414,11 @@ def run_due_cron_jobs(
     exact server-resolved ``TenantScope``.
     """
     path = cron_path or app_paths().cron_jobs_path
+    from runtime.platform.assistant_duties import is_assistant_globally_paused
+
+    if is_assistant_globally_paused(scope):
+        _log.info("cron_executor: skipping due jobs because assistant is globally paused")
+        return {"ok": True, "fired": 0, "results": [], "skipped": "assistant_paused"}
     with _cron_execution_lock(path) as acquired:
         if not acquired:
             _log.debug("cron_executor: another scheduler owns %s", path)

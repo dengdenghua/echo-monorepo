@@ -362,6 +362,25 @@ async def _abort_and_settle(client: httpx.AsyncClient, session_id: str) -> None:
         pass  # managed_server must retire an unconfirmed warm connection.
 
 
+def _image_parts(images: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Convert Echo host image payloads into OpenCode message file parts."""
+    if not images:
+        return []
+    parts: list[dict[str, Any]] = []
+    for item in images:
+        if not isinstance(item, dict):
+            continue
+        mime = str(item.get("mime_type") or item.get("mime") or "image/png").strip() or "image/png"
+        url = str(item.get("data_url") or item.get("url") or "").strip()
+        if not url:
+            raw_b64 = str(item.get("data") or item.get("base64") or "").strip()
+            if raw_b64:
+                url = f"data:{mime};base64,{raw_b64}"
+        if url:
+            parts.append({"type": "file", "mime": mime, "url": url})
+    return parts
+
+
 async def stream_prompt(
     client: httpx.AsyncClient,
     session_id: str,
@@ -374,6 +393,7 @@ async def stream_prompt(
     tool_names: dict[str, str] | None = None,
     fresh_thread_text: str | None = None,
     reasoning_effort: str | None = None,
+    images: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     from runtime.execution.opencode_events import (
         TurnEvents,
@@ -430,7 +450,7 @@ async def stream_prompt(
                     "agent": "echo",
                     **({"variant": variant} if variant else {}),
                     "system": system,
-                    "parts": [{"type": "text", "text": text}],
+                    "parts": [{"type": "text", "text": text}, *_image_parts(images)],
                 },
                 timeout=None,
             )

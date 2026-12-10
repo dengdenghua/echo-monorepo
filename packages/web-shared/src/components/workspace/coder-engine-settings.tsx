@@ -89,7 +89,8 @@ export function CoderEngineSettings({
   const [loginBusy, setLoginBusy] = useState<
     CoderLoginType | "cancel" | "logout" | null
   >(null);
-  const loginStartedAtRef = useRef(0);
+  const loginPollGraceUntilRef = useRef(0);
+  const loginDeadlineAtRef = useRef(0);
   const mountedRef = useRef(true);
   const activeLoginRef = useRef<CoderLoginResult | null>(null);
   const dismissedLoginErrorRef = useRef<string | null>(null);
@@ -140,7 +141,8 @@ export function CoderEngineSettings({
         login_id: state.login_id,
       };
       activeLoginRef.current = recovered;
-      loginStartedAtRef.current = 0;
+      loginPollGraceUntilRef.current = 0;
+      loginDeadlineAtRef.current = Date.now() + 5 * 60_000;
       setActiveLogin(recovered);
       setAccountSetupOpen(true);
     }
@@ -232,7 +234,10 @@ export function CoderEngineSettings({
     let stopped = false;
     const deadlineMs = 5 * 60_000;
     const poll = async () => {
-      if (Date.now() - loginStartedAtRef.current >= deadlineMs) {
+      if (
+        loginDeadlineAtRef.current > 0 &&
+        Date.now() >= loginDeadlineAtRef.current
+      ) {
         stopped = true;
         window.clearInterval(timer);
         activeLoginRef.current = null;
@@ -247,7 +252,7 @@ export function CoderEngineSettings({
       if (
         state?.account?.type === expected &&
         !state.login_pending &&
-        Date.now() - loginStartedAtRef.current > 500
+        Date.now() >= loginPollGraceUntilRef.current
       ) {
         try {
           await completeAccountLogin();
@@ -258,7 +263,7 @@ export function CoderEngineSettings({
         state &&
         !state.login_pending &&
         !state.account &&
-        Date.now() - loginStartedAtRef.current > 500
+        Date.now() >= loginPollGraceUntilRef.current
       ) {
         // App Server reports failed/cancelled login completion by clearing the
         // pending id. Do not retain the stale renderer operation forever.
@@ -283,7 +288,9 @@ export function CoderEngineSettings({
     setCopied(false);
     try {
       const result = await startCoderLogin(type, apiKey);
-      loginStartedAtRef.current = Date.now();
+      const now = Date.now();
+      loginPollGraceUntilRef.current = now + 500;
+      loginDeadlineAtRef.current = now + 5 * 60_000;
       if (type === "apiKey") {
         if (!mountedRef.current) return;
         await accountQuery.refetch();

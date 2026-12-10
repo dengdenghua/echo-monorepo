@@ -4,7 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LocalAiDeployment } from "./local-ai-deployment";
 
-const mocks = vi.hoisted(() => ({ activate: vi.fn(), principal: "admin-a" }));
+const mocks = vi.hoisted(() => ({
+  activate: vi.fn(),
+  canActivate: true,
+  principal: "admin-a",
+}));
 vi.mock("@/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { actor_id: mocks.principal } }),
 }));
@@ -12,12 +16,15 @@ vi.mock("@/core/auth/api", () => ({
   jsonAuthHeaders: () => ({ "Content-Type": "application/json" }),
 }));
 vi.mock("@/core/cookbook/use-cookbook", () => ({
-  useCookbookPull: () => ({
-    activate: mocks.activate,
-    pendingTag: null,
-    activatedTag: null,
-    error: null,
-  }),
+  useCookbookPull: () =>
+    mocks.canActivate
+      ? {
+          activate: mocks.activate,
+          pendingTag: null,
+          activatedTag: null,
+          error: null,
+        }
+      : { pull: vi.fn(), pendingTag: null },
 }));
 
 const plan = {
@@ -33,6 +40,7 @@ const plan = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.canActivate = true;
   sessionStorage.clear();
   mocks.principal = "admin-a";
   vi.stubGlobal(
@@ -164,4 +172,15 @@ it("honors an unchecked default option", async () => {
     await screen.findByRole("button", { name: "设为默认" }),
   ).toBeInTheDocument();
   expect(mocks.activate).not.toHaveBeenCalled();
+});
+
+it("deploys without saving a default-model intent on a pull-only host", async () => {
+  mocks.canActivate = false;
+  mount();
+  await userEvent.click(screen.getByRole("button", { name: "检查部署方案" }));
+  const confirm = await screen.findByRole("button", { name: "确认部署" });
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  await userEvent.click(confirm);
+  await screen.findByText(/安装运行环境 · fixture/);
+  expect(sessionStorage.getItem("local-ai-default:admin-a")).toBeNull();
 });

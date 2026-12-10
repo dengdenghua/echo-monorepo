@@ -12,6 +12,8 @@ import type * as AgentsApiModule from "@/core/agents/api";
 import type { AuthStatus, User } from "@/core/auth/types";
 import type * as AuthProviderModule from "@/providers/AuthProvider";
 import * as enabledModules from "@/core/modules/enabled-modules";
+import type { AgentRoleProfileDialog } from "./agent-role-profile-dialog";
+import type { ComponentProps } from "react";
 
 const listLocalAgentsMock = vi.hoisted(() => vi.fn());
 const listRegistryRolesMock = vi.hoisted(() => vi.fn());
@@ -94,11 +96,18 @@ vi.mock("@/components/workspace/a2a-agents-panel", () => ({
 vi.mock("./agent-role-profile-dialog", () => ({
   AgentRoleProfileDialog: ({
     agent,
-  }: {
-    agent: { display_name: string } | null;
-  }) => (
+    agents,
+    onSelectAgent,
+    onOpenChange,
+  }: ComponentProps<typeof AgentRoleProfileDialog>) => (
     <div data-testid="agent-role-profile-dialog">
-      {agent?.display_name ?? ""}
+      <h2>{agent?.display_name}</h2>
+      {agents?.map(candidate => (
+        <button key={candidate.id} onClick={() => onSelectAgent?.(candidate)}>
+          {candidate.display_name}
+        </button>
+      ))}
+      <button onClick={() => onOpenChange(false)}>Close</button>
     </div>
   ),
 }));
@@ -632,6 +641,35 @@ describe("HUB market shell", () => {
     });
 
     expect(screen.queryByTestId("hub-market-navigation")).toBeNull();
+  });
+
+  it("keeps the deep link, displayed role and chat destination in sync after switching", async () => {
+    listLocalAgentsMock.mockResolvedValue([
+      { name: "zero", display_name: "Zero" },
+      { name: "kane", display_name: "Kane" },
+    ]);
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <Routes>
+          <Route path="/workspace/agents" element={<AgentWorldUnified />} />
+          <Route path="/workspace/realtime/new" element={null} />
+        </Routes>
+        <LocationEcho />
+      </>,
+      { initialRoute: "/workspace/agents?hud=1&surface=chat&agent=zero", locale: "zh-CN" },
+    );
+    expect(await screen.findByRole("heading", { name: "Zero" })).toBeVisible();
+    expect(listLocalAgentsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ includeVisuals: true }),
+    );
+    await user.click(screen.getByRole("button", { name: "Kane" }));
+    expect(screen.getByRole("heading", { name: "Kane" })).toBeVisible();
+    expect(screen.getByTestId("redirect-location")).toHaveTextContent(
+      "/workspace/agents?hud=1&surface=chat&agent=kane",
+    );
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByTestId("redirect-location")).toHaveTextContent("/workspace/realtime/new?agent=kane");
   });
 
   it("handles cross-section search, filter pills, inline workbench updates, tab search reset, and local plugins in Plugins tab", async () => {

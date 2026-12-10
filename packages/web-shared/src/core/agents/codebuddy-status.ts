@@ -8,6 +8,33 @@ import { apiGet, untypedApi } from "@/core/api/request";
 const CODEBUDDY_ACCOUNT_REASON =
   "CodeBuddy ACP account params/routes are newer than the OpenAPI snapshot";
 
+export interface CodeBuddyCredits {
+  status: "sign_in" | "connecting" | "loading" | "claiming" | "ready" | "unavailable" | "unsupported";
+  balance: number | null;
+  rewards?: { id: string; title: string; credits: number }[] | null;
+  claim_result?: "claimed" | "unconfirmed" | "no_longer_available" | null;
+  rewards_login_required?: boolean;
+}
+
+export function fetchCodeBuddyCredits(signal?: AbortSignal, refresh = false) {
+  return untypedApi.get<CodeBuddyCredits>("/api/config/codebuddy/credits", {
+    reason: CODEBUDDY_ACCOUNT_REASON, query: { refresh }, signal,
+  });
+}
+
+export function connectCodeBuddyCredits() {
+  return untypedApi.post<CodeBuddyCredits>("/api/config/codebuddy/credits/connect", {
+    reason: CODEBUDDY_ACCOUNT_REASON,
+  });
+}
+
+export function claimCodeBuddyCredits(rewardId: string) {
+  return untypedApi.post<CodeBuddyCredits>(
+    `/api/config/codebuddy/credits/rewards/${encodeURIComponent(rewardId)}/claim`,
+    { reason: CODEBUDDY_ACCOUNT_REASON },
+  );
+}
+
 /**
  * Runtime parsers for the CodeBuddy config endpoints.
  *

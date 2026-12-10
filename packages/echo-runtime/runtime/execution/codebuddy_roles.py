@@ -6,13 +6,22 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from runtime.execution import codebuddy_backend as backend
 from runtime.execution.acp_session_pool import AcpSessionPool
+from runtime.execution.codebuddy_events import tool_result_preview
 from runtime.execution.engine_observations import observe_engine_event
+from runtime.execution.external_role_host import (
+    append_turn_artifact_note as _append_turn_artifact_note,
+)
+from runtime.execution.external_role_host import (
+    build_external_role_system,
+    enrich_tool_end_event,
+    prepare_external_broker,
+    validate_role_task_binding,
+)
 from runtime.execution.opencode_roles import _task_deadline
 from runtime.execution.request import (
     ExecutionRequest,
@@ -21,13 +30,6 @@ from runtime.execution.request import (
 )
 from runtime.platform.process.session import Session, current_session, session_scope
 from runtime.safety.auth.scope import TenantScope
-
-
-def _append_turn_artifact_note(prompt: str, session: Session) -> str:
-    output_root = session.metadata.get("_artifact_output_root")
-    if not output_root or not prompt:
-        return prompt
-    return f"{prompt}\n\n[本轮文件产物输出目录：{output_root}]"
 
 
 async def stream_role(
@@ -47,20 +49,15 @@ async def stream_role(
     images: list[dict[str, Any]] | None = None,
     pool: AcpSessionPool | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
-    from runtime.execution.tool_engine.role_instructions import compose_role_instructions
-
     task = request.task
-    if (
-        task.execution_engine != "codebuddy"
-        or task.actor_id != session.actor
-        or task.tenant_id != session.metadata.get("tenant_id")
-        or task.thread_id != session.thread_id
-        or task.task_id != session.turn_id
-    ):
-        raise backend.CodeBuddyError("CodeBuddy 角色任务与宿主身份不一致。")
-    workspace = Path(str(session.metadata.get("workspace_path") or ""))
-    if not workspace.is_absolute() or not task.permissions.allows_read(workspace):
-        raise backend.CodeBuddyError("当前工作区不在任务授权范围内，请重新选择工作区。")
+    workspace = validate_role_task_binding(
+        request,
+        session,
+        engine_id="codebuddy",
+        error_cls=backend.CodeBuddyError,
+        identity_message="CodeBuddy 角色任务与宿主身份不一致。",
+        workspace_message="当前工作区不在任务授权范围内，请重新选择工作区。",
+    )
     task.resources.remaining_seconds()
     if interrupted():
         raise asyncio.CancelledError()
@@ -83,91 +80,78 @@ async def stream_role(
     effective_context = {k: v for k, v in context.items() if k != "metadata"}
     effective_context.update(session.metadata)
     effective_context["caller_session"] = session
-    system = compose_role_instructions(
+    extra_stable: list[tuple[str, str]] = [
+        (
+            "engine_directives",
+            "你是 Echo 当前选定的角色，由官方 CodeBuddy 引擎执行。"
+            "保持角色、记忆和明确选中的技能指令；不要使用 CodeBuddy 内置子代理或额外插件。"
+            "需要团队委派时，仅使用宿主实际提供的委派工具，并以工具返回的成员结果为依据。",
+        )
+    ]
+    broker = None
+    host_tools = None
+    if tool_free:
+        extra_stable.append(
+            ("tool_policy", "仅给出当前任务要求的回复，遵循指定的格式、语言和长度，不调用任何工具。")
+        )
+    else:
+        broker, host_tools = prepare_external_broker(
+            stack,
+            agent,
+            request=request,
+            session=session,
+            effective_context=effective_context,
+            workspace=workspace,
+            tool_ceiling=tool_ceiling,
+            interrupted=interrupted,
+            error_cls=backend.CodeBuddyError,
+        )
+        extra_stable.append(
+            (
+                "tool_policy",
+                "mcp__echo__ 开头的工具来自当前角色的授权目录。文件、终端、浏览器和桌面操作"
+                "只能通过实际公布的工具完成。宿主权限、拒绝和审批结论具有最终效力。"
+                "技能文档和历史记录可能使用其他客户端的 MCP 名称；只能选本轮工具目录中的完整名称，"
+                "不得直接照抄文档中的 mcp__blender_official__ 等名称或编造插件入口。"
+                "CodeBuddy 原生 Skill、ToolSearch、Bash 和 Agent 不是 Echo 宿主工具；"
+                "读取技能、查找能力和执行命令均应使用本轮实际公布的宿主工具。"
+                "某个工具连接失败不代表其他客户端的同名工具可用；无法恢复时应说明缺失的依赖。"
+                "调研时使用网页工具并附真实来源；无法验证的内容须标明。直接完成需求，不要只给计划。",
+            )
+        )
+        if "call_agent" in broker.catalog.names:
+            extra_stable.append(
+                (
+                    "delegation_policy",
+                    "当前委派工具名是 mcp__echo__call_agent（技能文档中简称 call_agent）。"
+                    "必须通过原生工具调用通道调用，并等待实际返回；"
+                    "在正文输出 DSML/XML 调用文本不会执行工具，不代表委派成功。",
+                )
+            )
+        extra_stable.append(
+            (
+                "write_policy",
+                "本轮可执行宿主已授权的写入工具，以执行器校验为准。这不是 CodeBuddy Plan Mode。"
+                if task.permissions.writable_roots
+                else "本轮只读，不得写入。",
+            )
+        )
+    extra_stable.append(
+        (
+            "artifact_preview",
+            "已成功生成的工作区图片可用 Markdown 图片语法展示，例如"
+            " ![预览](output/final/preview.png)，路径必须对应实际产物。"
+            "展示由 Echo 的当前会话产物接口完成，无需再次直接读取 AppData 文件；"
+            "文件读取被拒绝不代表产物预览不可用，也不代表已完成视觉检查。",
+        )
+    )
+    system = build_external_role_system(
         agent,
         context=effective_context,
         goal=request.instruction,
         registry=stack.executor.registry,
-    )
-    system += (
-        "\n你是 Echo 当前选定的角色，由官方 CodeBuddy 引擎执行。"
-        "保持角色、记忆和明确选中的技能指令；不要使用 CodeBuddy 内置子代理或额外插件。"
-        "需要团队委派时，仅使用宿主实际提供的委派工具，并以工具返回的成员结果为依据。"
-    )
-    broker = None
-    host_tools = None
-    if tool_free:
-        system += "\n仅给出当前任务要求的回复，遵循指定的格式、语言和长度，不调用任何工具。"
-    else:
-        from runtime.execution.tool_engine.host_mcp import HostMCPBridge
-        from runtime.execution.tool_engine.host_tool_broker import HostToolBroker
-        from runtime.safety.approval.guardian_review import (
-            AutoReviewApprovalProvider,
-            approval_router_for_stack,
-        )
-        from runtime.safety.approval.permission_modes import approval_reviewer_for_mode
-
-        auto_approve = bool(
-            task.server_auto_approve
-            and task.permissions.approval_policy == "never"
-            and task.permissions.permission_mode in {"bypassPermissions", "autoSandbox"}
-        )
-        provider = task.approval_provider
-        if (
-            not auto_approve
-            and approval_reviewer_for_mode(task.permissions.permission_mode) == "auto_review"
-        ):
-            router = approval_router_for_stack(stack)
-            if router is None:
-                raise backend.CodeBuddyError("自动审批缺少审核模型，请选择其他权限模式。")
-            provider = AutoReviewApprovalProvider(
-                router,
-                user_intent=task.authorization_intent or task.goal,
-            )
-        broker = HostToolBroker(
-            stack,
-            agent,
-            context=effective_context,
-            goal=request.instruction,
-            outer_thread_id=task.thread_id,
-            outer_turn_id=task.task_id,
-            workspace=str(workspace),
-            tenant_id=task.tenant_id,
-            principal_id=task.actor_id,
-            approval_provider=provider,
-            is_interrupted=interrupted,
-            server_auto_approve=auto_approve,
-            max_tools=128,
-            tool_ceiling=tool_ceiling,
-        )
-        host_tools = HostMCPBridge(broker, request, session)
-        system += (
-            "\nmcp__echo__ 开头的工具来自当前角色的授权目录。文件、终端、浏览器和桌面操作"
-            "只能通过实际公布的工具完成。宿主权限、拒绝和审批结论具有最终效力。"
-            "技能文档和历史记录可能使用其他客户端的 MCP 名称；只能选本轮工具目录中的完整名称，"
-            "不得直接照抄文档中的 mcp__blender_official__ 等名称或编造插件入口。"
-            "CodeBuddy 原生 Skill、ToolSearch、Bash 和 Agent 不是 Echo 宿主工具；"
-            "读取技能、查找能力和执行命令均应使用本轮实际公布的宿主工具。"
-            "某个工具连接失败不代表其他客户端的同名工具可用；无法恢复时应说明缺失的依赖。"
-            "调研时使用网页工具并附真实来源；无法验证的内容须标明。直接完成需求，不要只给计划。"
-        )
-        if "call_agent" in broker.catalog.names:
-            system += (
-                "\n当前委派工具名是 mcp__echo__call_agent（技能文档中简称 call_agent）。"
-                "必须通过原生工具调用通道调用，并等待实际返回；"
-                "在正文输出 DSML/XML 调用文本不会执行工具，不代表委派成功。"
-            )
-        system += (
-            "\n本轮可执行宿主已授权的写入工具，以执行器校验为准。这不是 CodeBuddy Plan Mode。"
-            if task.permissions.writable_roots
-            else "\n本轮只读，不得写入。"
-        )
-    system += f"\n当前工作区：{workspace}。历史权限说明不代表当前状态。"
-    system += (
-        "\n已成功生成的工作区图片可用 Markdown 图片语法展示，例如"
-        " ![预览](output/final/preview.png)，路径必须对应实际产物。"
-        "展示由 Echo 的当前会话产物接口完成，无需再次直接读取 AppData 文件；"
-        "文件读取被拒绝不代表产物预览不可用，也不代表已完成视觉检查。"
+        extra_stable=extra_stable,
+        volatile_sections=(("workspace", f"当前工作区：{workspace}。历史权限说明不代表当前状态。"),),
     )
     turn_text = _append_turn_artifact_note(text, session)
     turn_fresh_text = (
@@ -207,22 +191,12 @@ async def stream_role(
             ) as events:
                 call_inputs: dict[str, dict[str, Any]] = {}
                 async for event in events:
-                    call_id = str(event.get("tool_call_id") or "")
-                    if event.get("type") == "tool_start":
-                        call_inputs[call_id] = event.get("input_preview") or {}
-                    elif event.get("type") == "tool_end" and broker is not None:
-                        receipt = broker.completed_result(
-                            str(event.get("tool_name") or ""), call_inputs.pop(call_id, {})
-                        )
-                        if receipt is not None:
-                            from runtime.execution.codebuddy_events import tool_result_preview
-
-                            event = {
-                                **event,
-                                "success": receipt["success"],
-                                "status": "success" if receipt["success"] else "error",
-                                "output_preview": tool_result_preview(receipt["contentItems"]),
-                            }
+                    event = enrich_tool_end_event(
+                        event,
+                        broker=broker,
+                        call_inputs=call_inputs,
+                        preview_fn=tool_result_preview,
+                    )
                     yield observe_engine_event(event, "codebuddy", model)
 
 

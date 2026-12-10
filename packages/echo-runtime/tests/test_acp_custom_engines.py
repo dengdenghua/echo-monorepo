@@ -895,7 +895,8 @@ async def test_acp_and_dsh_backends_send_fresh_text_only_on_cold_sessions(
 
 def test_remaining_roles_keep_system_static_across_artifact_roots(tmp_path: Path) -> None:
     from dataclasses import replace as dc_replace
-    from runtime.execution import acp_custom_roles, antigravity_roles, gemini_roles
+
+    from runtime.execution import acp_custom_roles, antigravity_roles
     from runtime.platform.process.session import Session
 
     agent = SimpleNamespace(
@@ -936,15 +937,9 @@ def test_remaining_roles_keep_system_static_across_artifact_roots(tmp_path: Path
     ) == antigravity_roles._build_antigravity_system(
         stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
     )
-    assert gemini_roles._build_gemini_system(
-        stack, agent, request=req, session=s1, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
-    ) == gemini_roles._build_gemini_system(
-        stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
-    )
     for fn in (
         acp_custom_roles._append_turn_artifact_note,
         antigravity_roles._append_turn_artifact_note,
-        gemini_roles._append_turn_artifact_note,
     ):
         assert str(tmp_path / "out-2") in fn("hello", s2)
         assert fn("", s2) == ""
@@ -953,6 +948,7 @@ def test_remaining_roles_keep_system_static_across_artifact_roots(tmp_path: Path
 @pytest.mark.asyncio
 async def test_acquire_custom_session_refreshes_mcp_on_reused_pool_entry(tmp_path: Path) -> None:
     from unittest.mock import AsyncMock
+
     from runtime.execution.acp_client import AcpError
     from runtime.execution.acp_session_pool import AcpPoolKey
 

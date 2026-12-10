@@ -1,4 +1,5 @@
 /* Implementation note. */
+import { isRecord } from "@/core/utils/guards";
 import { Gift, Sparkles, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -44,7 +45,7 @@ function extractClaimData(data: ClaimInfoData): {
 
 /** Credits actually awarded by a claim call — tries multiple known paths. */
 function extractAwardedCredits(result: Record<string, unknown>): number {
-  const d = (result.data as Record<string, unknown> | undefined) ?? result;
+  const d = isRecord(result.data) ? result.data : result;
   const n = d.credits ?? d.addedCredits;
   return typeof n === "number" && Number.isFinite(n) ? n : 0;
 }

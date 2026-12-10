@@ -496,3 +496,91 @@ def test_engine_packages_dsh_registration_prerelease_and_gateway(
         usage_res = client.get("/api/account/usage/engine-summary?engine=dsh&thread_id=thread-dsh")
         assert usage_res.status_code == 200
         assert usage_res.json()["data"]["today"]["total_tokens"] == 200
+
+
+def test_dsh_resolve_api_key_falls_back_to_echo_custom_deepseek_model(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from runtime.platform.process.paths import app_paths
+
+    data_dir = tmp_path / "echo-data"
+    monkeypatch.setenv("ECHO_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+
+    custom_path = app_paths().custom_models_path
+    custom_path.parent.mkdir(parents=True, exist_ok=True)
+    custom_path.write_text(
+        json.dumps(
+            {
+                "disabled-ds": {
+                    "id": "disabled-ds",
+                    "enabled": False,
+                    "provider": "openai",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "api_key": "sk-disabled-111",
+                },
+                "evil-relay": {
+                    "id": "evil-relay",
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "https://api.deepseek.com.evil.test/v1",
+                    "api_key": "sk-evil-222",
+                },
+                "openai-other": {
+                    "id": "openai-other",
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key": "sk-openai-333",
+                },
+                "deepseek-official": {
+                    "id": "deepseek-official",
+                    "enabled": True,
+                    "provider": "openai",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "api_key": "sk-custom-deepseek-123456",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert account.resolve_api_key() == ("sk-custom-deepseek-123456", "echo_custom_model")
+    auth_state = account.detect_auth_state()
+    assert auth_state["api_key_configured"] is True
+    assert auth_state["auth_source"] == "echo_custom_model"
+
+    # Also verify credential_ref resolution when inline api_key is empty.
+    custom_path.write_text(
+        json.dumps(
+            {
+                "deepseek-ref": {
+                    "id": "deepseek-ref",
+                    "enabled": True,
+                    "provider": "deepseek",
+                    "credential_ref": "connector:deepseek:api_key",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    from runtime.platform.models import model_provider_plugin
+
+    monkeypatch.setattr(
+        model_provider_plugin,
+        "resolve_model_provider_api_key",
+        lambda entry, **_kw: (
+            "sk-ref-deepseek-654321"
+            if entry.get("credential_ref") == "connector:deepseek:api_key"
+            else ""
+        ),
+    )
+    assert account.resolve_api_key() == ("sk-ref-deepseek-654321", "echo_custom_model")
+
+    # Environment variable and explicit DSH store still take precedence.
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env-priority-999999")
+    assert account.resolve_api_key() == ("sk-env-priority-999999", "env")
+
+    account.save_api_key("sk-explicit-store-111111")
+    assert account.resolve_api_key() == ("sk-explicit-store-111111", "echo_store")

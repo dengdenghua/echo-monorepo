@@ -104,7 +104,9 @@ export function DshConnection() {
   const authHintText =
     data?.auth_hint === "echo_store"
       ? copy.authEchoStore(masked)
-      : data?.auth_hint === "env"
+      : data?.auth_hint === "echo_custom_model"
+        ? copy.authEchoCustomModel(masked)
+        : data?.auth_hint === "env"
         ? copy.authEnv(masked)
         : data?.auth_hint === "dsh_credentials"
           ? copy.authDshYaml(masked)

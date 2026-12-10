@@ -3,7 +3,6 @@
 # When you justify a site (add a noqa or logger line), DELETE it
 # here. New silent swallows not on this list will fail strict mode.
 
-runtime/execution/gemini_backend.py:135
 runtime/execution/misc/document_extraction.py:205
 runtime/execution/misc/document_process_limits.py:427
 runtime/execution/workspace_isolation.py:131

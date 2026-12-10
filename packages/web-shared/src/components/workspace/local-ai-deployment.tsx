@@ -1,3 +1,11 @@
+import {
+  isRecord,
+  objectOf,
+  isString,
+  isNumber,
+  optional,
+  nullable,
+} from "@/core/utils/guards";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -22,7 +30,7 @@ interface Job {
   job_id?: string;
   tag?: string;
   stage: string;
-  error?: string;
+  error?: string | null;
   downloaded_bytes?: number;
   total_bytes?: number;
 }
@@ -37,7 +45,31 @@ const stages: Record<string, string> = {
 };
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
-async function request<T>(path: string, body?: object): Promise<T> {
+const isPlan = objectOf({
+  plan_id: isString,
+  tag: isString,
+  label: isString,
+  storage_path: isString,
+  runtime_download_bytes: isNumber,
+  model_estimate_bytes: isNumber,
+  required_disk_bytes: isNumber,
+  free_disk_bytes: isNumber,
+  model_memory_gb: isNumber,
+});
+const isJob = objectOf({
+  stage: isString,
+  job_id: optional(isString),
+  tag: optional(isString),
+  error: optional(nullable(isString)),
+  downloaded_bytes: optional(isNumber),
+  total_bytes: optional(isNumber),
+});
+
+async function request<T>(
+  path: string,
+  check: (data: unknown) => data is T,
+  body?: object,
+): Promise<T> {
   const response = await fetch(
     `${getBackendBaseURL()}/api/cookbook/deployment${path}`,
     {
@@ -46,12 +78,15 @@ async function request<T>(path: string, body?: object): Promise<T> {
       ...(body ? { body: JSON.stringify(body) } : {}),
     },
   );
-  const data = await response.json();
+  const data: unknown = await response.json();
   if (!response.ok)
     throw new Error(
-      typeof data.detail === "string" ? data.detail : "无法读取部署状态",
+      isRecord(data) && typeof data.detail === "string"
+        ? data.detail
+        : "无法读取部署状态",
     );
-  return data as T;
+  if (!check(data)) throw new Error("部署服务返回了无效数据");
+  return data;
 }
 
 function readIntent(key: string) {
@@ -60,6 +95,22 @@ function readIntent(key: string) {
   } catch {
     return null;
   }
+}
+
+// The pull-only host can deploy a model without changing its default selection.
+function supportsActivation(value: object): value is {
+  activate: (tag: string) => void;
+  pendingTag?: string | null;
+  activatedTag?: string | null;
+  error?: Error | null;
+} {
+  return (
+    isRecord(value) &&
+    typeof value.activate === "function" &&
+    (value.activatedTag == null || typeof value.activatedTag === "string") &&
+    (value.pendingTag == null || typeof value.pendingTag === "string") &&
+    (value.error == null || value.error instanceof Error)
+  );
 }
 
 export function LocalAiDeployment({
@@ -79,12 +130,11 @@ export function LocalAiDeployment({
   const [setDefault, setSetDefault] = useState(true);
   const [intent, setIntent] = useState<string | null>(() => readIntent(key));
   const attempted = useRef<string | null>(null);
-  const {
-    activate,
-    pendingTag,
-    activatedTag,
-    error: activationError,
-  } = useCookbookPull();
+  const cookbook = useCookbookPull();
+  const activation = supportsActivation(cookbook) ? cookbook : undefined;
+  const activate = activation?.activate;
+  const activatedTag = activation?.activatedTag;
+  const pendingTag = activation?.pendingTag;
   useEffect(() => {
     setPlan(null);
     setIntent(readIntent(key));
@@ -92,7 +142,7 @@ export function LocalAiDeployment({
   }, [key]);
   const query = useQuery({
     queryKey: ["local-ai-deployment", principal],
-    queryFn: () => request<Job>(""),
+    queryFn: () => request<Job>("", isJob),
     retry: false,
     refetchInterval: (q) =>
       q.state.data && !["idle", "ready", "error"].includes(q.state.data.stage)
@@ -103,7 +153,7 @@ export function LocalAiDeployment({
   const busy = !!job && !["idle", "ready", "error"].includes(job.stage);
   const review = useMutation({
     mutationFn: ({ tag }: { tag: string; principal: string }) =>
-      request<Plan>("/plan", { tag }),
+      request<Plan>("/plan", isPlan, { tag }),
     onSuccess: (value, variables) => {
       if (variables.principal === currentPrincipal.current) setPlan(value);
     },
@@ -115,7 +165,7 @@ export function LocalAiDeployment({
       plan_id: string;
       principal: string;
       setDefault: boolean;
-    }) => request<Job>("/start", { plan_id }),
+    }) => request<Job>("/start", isJob, { plan_id }),
     onSuccess: (value, variables) => {
       qc.setQueryData(["local-ai-deployment", variables.principal], value);
       if (variables.principal !== currentPrincipal.current) return;
@@ -140,7 +190,7 @@ export function LocalAiDeployment({
       return;
     attempted.current = job.job_id;
     void qc.invalidateQueries({ queryKey: ["cookbook-snapshot"] });
-    if (intent === job.job_id && job.tag) {
+    if (activate && intent === job.job_id && job.tag) {
       // Consume before sending: a failed save requires an explicit retry.
       try {
         sessionStorage.removeItem(key);
@@ -151,7 +201,8 @@ export function LocalAiDeployment({
       activate(job.tag);
     }
   }, [job, intent, key, qc, activate]);
-  const error = review.error || deploy.error || activationError || query.error;
+  const error =
+    review.error || deploy.error || activation?.error || query.error;
   return (
     <div className="mt-3 rounded-lg border border-border bg-background/60 p-3 text-xs">
       <div className="flex items-center justify-between gap-3">
@@ -198,21 +249,27 @@ export function LocalAiDeployment({
             将联网下载公开安装包和模型；验证只使用内置测试内容。独立服务使用本机端口
             11435，现有 Ollama 模型不会搬迁。
           </p>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={setDefault}
-              onChange={(e) => setSetDefault(e.target.checked)}
-            />
-            验证后设为默认模型
-          </label>
+          {activate && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={setDefault}
+                onChange={(e) => setSetDefault(e.target.checked)}
+              />
+              验证后设为默认模型
+            </label>
+          )}
           <div className="flex gap-2">
             <Button
               size="sm"
               className="h-7 text-xs"
               disabled={deploy.isPending || busy}
               onClick={() =>
-                deploy.mutate({ plan_id: plan.plan_id, principal, setDefault })
+                deploy.mutate({
+                  plan_id: plan.plan_id,
+                  principal,
+                  setDefault: !!activate && setDefault,
+                })
               }
             >
               确认部署
@@ -231,7 +288,7 @@ export function LocalAiDeployment({
       {job && job.stage !== "idle" && (
         <div role="status" className="mt-3 space-y-1 text-muted-foreground">
           <p>
-            {activatedTag === job.tag
+            {activatedTag && activatedTag === job.tag
               ? "部署完成，已设为默认"
               : pendingTag
                 ? "正在接入默认模型…"
@@ -251,22 +308,25 @@ export function LocalAiDeployment({
               </p>
             </>
           )}
-          {busy && <p>可离开此设置页；后台继续准备，返回后接入默认模型。</p>}
+          {busy && <p>可离开此设置页，部署会在后台继续。</p>}
           {job.stage === "error" && (
             <p role="alert" className="text-destructive">
               {job.error}
             </p>
           )}
-          {job.stage === "ready" && !pendingTag && activatedTag !== job.tag && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs"
-              onClick={() => job.tag && activate(job.tag)}
-            >
-              设为默认
-            </Button>
-          )}
+          {activate &&
+            job.stage === "ready" &&
+            !pendingTag &&
+            activatedTag !== job.tag && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => job.tag && activate(job.tag)}
+              >
+                设为默认
+              </Button>
+            )}
         </div>
       )}
       {error && (

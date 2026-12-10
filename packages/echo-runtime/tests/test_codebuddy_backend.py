@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from runtime.execution import codebuddy_backend as backend
-from runtime.execution.codebuddy_events import CodeBuddyError, CodeBuddyEvents
+from runtime.execution.codebuddy_events import CodeBuddyAcpEvents, CodeBuddyError, CodeBuddyEvents
 from runtime.execution.engines import (
     CapabilityRequest,
     EngineId,
@@ -112,6 +112,44 @@ def test_deltas_and_snapshot_are_not_duplicated_and_thoughts_stay_private():
     assert "".join(e.get("delta", "") for e in events) == "Hello world"
     assert events[-1]["completion_receipt"]["engine"] == "codebuddy"
     assert events[-1]["completion_receipt"]["model"] == "hy3"
+    assert events[-1]["completion_receipt"]["tokens"]["input"] == 8
+
+
+def test_acp_usage_counts_each_provider_call_in_this_prompt_once():
+    reducer = CodeBuddyAcpEvents(text="Done")
+    for req, msg, usage in [
+        ("older", "old", {"inputTokens": 9000}),
+        ("current", "a", {"inputTokens": 63, "outputTokens": 44}),
+        ("current", "a", {"prompt_tokens": 63, "completion_tokens": 44}),
+        ("current", "b", {"prompt_tokens": 80, "completion_tokens": 10}),
+    ]:
+        reducer.consume_update(
+            {
+                "sessionUpdate": "usage_update",
+                "used": 54601,
+                "size": 128000,
+                "_meta": {
+                    "codebuddy.ai/requestId": req,
+                    "codebuddy.ai/messageId": msg,
+                    "usage": usage,
+                },
+            }
+        )
+    (event,) = reducer.finish(
+        {"stopReason": "end_turn", "_meta": {"codebuddy.ai/requestId": "current"}}
+    )
+    assert event["completion_receipt"]["tokens"] == {
+        "input": 143,
+        "output": 54,
+        "cache": {"read": 0, "write": 0},
+    }
+
+
+def test_acp_context_occupancy_is_not_turn_usage():
+    reducer = CodeBuddyAcpEvents(text="Done")
+    reducer.consume_update({"sessionUpdate": "usage_update", "used": 54601, "size": 128000})
+    (event,) = reducer.finish({"stopReason": "end_turn"})
+    assert event["completion_receipt"]["tokens"] is None
 
 
 def test_official_block_envelopes_share_message_id_without_rewriting_text():

@@ -11,7 +11,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SearchIcon, XIcon } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -23,11 +23,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useEchoDesktopWindowChrome } from "@/components/workspace/embedded-window-bridge";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { getHubStandaloneAppsSection } from "@/core/workspace/host-extensions";
-import { ACTIVE_AGENT_KEY, useActiveAgentId } from "@/core/agents/active";
+import { useActiveAgentId } from "@/core/agents/active";
 import { useEngines } from "@/core/engines/api";
 import { emitAgentChanged } from "@/core/events";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
-import { swallow } from "@/core/utils/log";
 import { serviceErrorMessage } from "@/core/utils/service-error";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -162,9 +161,6 @@ export function AgentWorldUnified() {
   const [activeMarket, setActiveMarket] = useState<HubMarketSection>(
     () => marketRoute.section,
   );
-  const [selectedAgent, setSelectedAgent] = useState<AgentWorldAgent | null>(
-    null,
-  );
   const hudOnly = new URLSearchParams(location.search).get("hud") === "1";
   const orgRedirectTarget = hudOnly
     ? null
@@ -175,7 +171,18 @@ export function AgentWorldUnified() {
     new URLSearchParams(location.search).get("plugin")?.trim() || null;
 
   // Data
-  const [agents, setAgents] = useState<AgentWorldAgent[]>([]);
+  const hudRoster = useQuery({
+    queryKey: ["agents", { includeVisuals: true }],
+    enabled: hudOnly,
+    queryFn: async ({ signal }) => {
+      await waitForBackendAvailability();
+      return listLocalAgents({ includeVisuals: true, signal });
+    },
+  });
+  const agents = useMemo(
+    () => (hudRoster.data ?? []).map(localAgentToWorldAgent),
+    [hudRoster.data],
+  );
   const {
     installedSet: installedWorkbenchPackages,
     packageStatuses: workbenchPackageStatuses,
@@ -236,23 +243,6 @@ export function AgentWorldUnified() {
       });
     },
   });
-
-  // Fetch HUD agents only when rendered in HUD deep-link mode
-  const fetchAgents = useCallback(async () => {
-    try {
-      await waitForBackendAvailability();
-      const localAgents = await listLocalAgents();
-      setAgents(localAgents.map(localAgentToWorldAgent));
-    } catch (e) {
-      swallow(e);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (hudOnly) {
-      void fetchAgents();
-    }
-  }, [fetchAgents, hudOnly]);
 
   const mutateWorkbenchPackage = useCallback(
     async (
@@ -377,52 +367,36 @@ export function AgentWorldUnified() {
       allDedupedAgents.filter((agent) => isPrimaryPersonaAgentId(agent.name)),
     [allDedupedAgents],
   );
-  useEffect(() => {
-    if (!hudOnly || dedupedAgents.length === 0) return;
-    // `?agent=` targets the HUD at one role (the per-row HUD buttons in the
-    // bottom-left switcher). It wins over the stored active agent, and it
-    // re-selects on change so clicking another row's HUD button switches the
-    // panel instead of sticking on the first selection.
+  const selectedAgent = useMemo(() => {
+    if (!hudOnly) return null;
     if (requestedAgentName) {
-      const requested = resolveHudAgent(
-        agents,
-        dedupedAgents,
-        requestedAgentName,
-      );
-      if (requested) {
-        setSelectedAgent((prev) =>
-          prev?.name === requested.name ? prev : requested,
-        );
-      }
-      // An unresolvable target (e.g. a CLI partner, which the HUD roster
-      // excludes) opens nothing rather than an unrelated role.
-      return;
+      return resolveHudAgent(agents, dedupedAgents, requestedAgentName);
     }
-    if (selectedAgent) return;
-    let activeName = "";
-    try {
-      activeName = window.localStorage.getItem(ACTIVE_AGENT_KEY) ?? "";
-    } catch (e) {
-      swallow(e, "storage");
-    }
-    const nextAgent =
-      dedupedAgents.find((agent) => agent.name === activeName) ??
+    return (
+      resolveHudAgent(agents, dedupedAgents, activeAgentId) ??
       dedupedAgents[0] ??
-      null;
-    setSelectedAgent(nextAgent);
-  }, [agents, dedupedAgents, hudOnly, requestedAgentName, selectedAgent]);
+      null
+    );
+  }, [activeAgentId, agents, dedupedAgents, hudOnly, requestedAgentName]);
 
-  const handleSwitchAgent = useCallback((agent: AgentWorldAgent) => {
-    setSelectedAgent(agent);
-    if (isPrimaryPersonaAgentId(agent.name)) {
-      emitAgentChanged(agent.name);
-    }
-  }, []);
+  const handleSwitchAgent = useCallback(
+    (agent: AgentWorldAgent) => {
+      const params = new URLSearchParams(location.search);
+      params.set("agent", agent.name);
+      void navigate(
+        { pathname: location.pathname, search: params.toString(), hash: location.hash },
+        { replace: true, state: location.state },
+      );
+      if (isPrimaryPersonaAgentId(agent.name)) {
+        emitAgentChanged(agent.name);
+      }
+    },
+    [location, navigate],
+  );
 
   const handleInstallChange = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["agents"] });
-    void fetchAgents();
-  }, [fetchAgents, queryClient]);
+  }, [queryClient]);
 
   const chatRouteForAgent = useCallback((agent: AgentWorldAgent | null) => {
     return taskWorkspaceRoute({ agentId: agent?.name });
@@ -896,22 +870,12 @@ export function AgentWorldUnified() {
         <Suspense fallback={null}>
           <AgentRoleProfileDialog
             agent={selectedAgent}
-            agents={
-              hudOnly
-                ? dedupedAgents.filter((candidate) =>
-                    isPrimaryPersonaAgentId(candidate.name),
-                  )
-                : dedupedAgents
-            }
+            agents={dedupedAgents}
             open
             onInstallChange={handleInstallChange}
             onOpenChange={(nextOpen) => {
               if (!nextOpen) {
-                const returnRoute = hudOnly
-                  ? chatRouteForAgent(selectedAgent)
-                  : "";
-                setSelectedAgent(null);
-                if (hudOnly) void navigate(returnRoute);
+                void navigate(chatRouteForAgent(selectedAgent));
               }
             }}
             onSelectAgent={handleSwitchAgent}

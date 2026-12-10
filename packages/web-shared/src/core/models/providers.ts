@@ -1,18 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { getBackendBaseURL } from "../config";
-import { authHeaders } from "@/core/auth/api";
+import { apiGet } from "@/core/api/request";
 
 import type { ProviderCapabilities } from "./types";
 
 async function loadProviders(): Promise<ProviderCapabilities[]> {
-  const res = await fetch(`${getBackendBaseURL()}/api/providers`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to load providers: ${res.status}`);
-  }
-  const body = (await res.json()) as { providers?: ProviderCapabilities[] };
+  const body = await apiGet("/api/providers", { errorMessage: ({ status }) => `Failed to load providers: ${status}` });
   return body.providers ?? [];
 }
 

@@ -1,4 +1,14 @@
-import type { Model } from "./types";
+type ModelContextHints = Partial<
+  Record<
+    | (typeof EXPLICIT_CONTEXT_WINDOW_KEYS)[number]
+    | "id"
+    | "name"
+    | "model"
+    | "display_name"
+    | "description",
+    unknown
+  >
+>;
 
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 128000;
 
@@ -26,7 +36,7 @@ function positiveInteger(value: unknown): number | null {
   return null;
 }
 
-function modelProbe(model: Model | undefined | null): string {
+function modelProbe(model: ModelContextHints | undefined | null): string {
   if (!model) return "";
   return [
     model.id,
@@ -41,7 +51,7 @@ function modelProbe(model: Model | undefined | null): string {
 }
 
 function inferContextWindowFromName(
-  model: Model | undefined | null,
+  model: ModelContextHints | undefined | null,
 ): number | null {
   const probe = modelProbe(model);
   if (!probe) return null;
@@ -62,7 +72,7 @@ function inferContextWindowFromName(
 }
 
 export function resolveModelContextWindow(
-  model: Model | undefined | null,
+  model: ModelContextHints | undefined | null,
 ): number {
   if (model) {
     for (const key of EXPLICIT_CONTEXT_WINDOW_KEYS) {
@@ -73,9 +83,7 @@ export function resolveModelContextWindow(
   return inferContextWindowFromName(model) ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
 }
 
-export function resolveKeepRecentTurnsForWindow(
-  contextWindow: number,
-): number {
+export function resolveKeepRecentTurnsForWindow(contextWindow: number): number {
   if (contextWindow <= 64_000) return 6;
   if (contextWindow <= 160_000) return 8;
   if (contextWindow <= 300_000) return 12;
