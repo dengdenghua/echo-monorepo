@@ -1,12 +1,6 @@
 # Functions >=200 lines in runtime/, captured by tools/lint/function_length_check.py
 # Shortening or splitting one? Remove (or lower) its line so the win is locked in.
 
-runtime/sensing/gateway/team_rooms_router.py::create_team_rooms_router	806
-runtime/sensing/gateway/_team_stream_topology.py::_drive_team_topology	779
-runtime/_cli_parser.py::_build_parser	778
-runtime/sensing/gateway/realtime_react_stream_drive_steps.py::_drive_react	767
-runtime/execution/suckers/ephemeral_runner.py::make_llm_ephemeral_runner	764
-runtime/execution/suckers/ephemeral_runner.py::make_llm_ephemeral_runner._runner	708
 runtime/execution/tool_engine/executor.py::ToolExecutor.execute_step	698
 runtime/core/cerebrum/react_phase_6c.py::_phase_6c_parse_and_guard	682
 runtime/platform/ui/_app_routers.py::mount_routers_a	678
@@ -92,7 +86,6 @@ runtime/execution/suckers/_browser_skills_handlers.py::register_browser_skills	2
 runtime/memory/cowork/runtime.py::_execute_subagent_task	239
 runtime/execution/loops/controller.py::LoopController._execute_locked	238
 runtime/sensing/gateway/realtime_turn_input.py::_build_intent	237
-runtime/sensing/gateway/realtime_react_stream_drive_steps.py::_drive_react.producer	235
 runtime/sensing/gateway/realtime_react_stream_drive_verify.py::_start_subagent_lifecycle_bridge	235
 runtime/core/cerebrum/llm_planner.py::LLMPlanner.plan	228
 runtime/sensing/gateway/mailbox_router.py::create_mailbox_router	227
