@@ -91,7 +91,7 @@ export interface CompanionProjection {
   defaultEngine: string;
 }
 
-interface ParsedTaskRow {
+export interface ParsedTaskRow {
   taskId: string;
   threadId: string;
   status: string;

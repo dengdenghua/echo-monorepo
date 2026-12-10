@@ -9,7 +9,22 @@ const API_BASES = [
   "http://localhost:8000",
   "http://127.0.0.1:8310",
   "http://localhost:8310",
+  "http://127.0.0.1:18310",
+  "http://localhost:18310",
 ];
+let lastTeachRecordingState = null;
+
+async function syncTeachRecorderActive(active) {
+  const next = Boolean(active);
+  if (lastTeachRecordingState === next) return;
+  lastTeachRecordingState = next;
+  const tab = await currentTab().catch(() => null);
+  if (tab?.id != null) {
+    await chrome.tabs
+      .sendMessage(tab.id, { type: "echo.teachRecorder", active: next })
+      .catch(() => {});
+  }
+}
 const EXTENSION_VERSION = chrome.runtime.getManifest().version;
 const AUTH_TOKEN_KEY = "echo.gatewayToken";
 const READ_ONLY_ACTIONS = new Set([
@@ -905,6 +920,9 @@ async function connectRelaySocket() {
         Array.isArray(message.commands) ? message.commands : [],
       );
     } else if (message?.type === "ping") {
+      if (typeof message.teach_recording === "boolean") {
+        void syncTeachRecorderActive(message.teach_recording);
+      }
       void relaySocketHeartbeat();
     }
   };
@@ -939,6 +957,9 @@ async function postHeartbeat(forceSocket = false) {
     }),
   });
   if (!data) return false;
+  if (typeof data.teach_recording === "boolean") {
+    void syncTeachRecorderActive(data.teach_recording);
+  }
   void processCommands(Array.isArray(data.commands) ? data.commands : []);
   return true;
 }
@@ -1017,6 +1038,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (type === "echo.userActivity") {
       recordHumanActivity(_sender.tab?.id, message.activity || {});
       return { ok: true };
+    }
+    if (type === "echo.teachRecordedStep") {
+      const saved = await apiJson("/api/assistant/teach/recorder/step", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(message.step || {}),
+      });
+      return { ok: Boolean(saved), session: saved || null };
+    }
+    if (type === "echo.teachRecorder") {
+      const tab = await currentTab().catch(() => null);
+      if (tab?.id != null) {
+        await chrome.tabs
+          .sendMessage(tab.id, {
+            type: "echo.teachRecorder",
+            active: Boolean(message.active),
+          })
+          .catch(() => {});
+      }
+      return { ok: true, active: Boolean(message.active) };
     }
     if (type === "echo.cursorOverlayReady") {
       const tabId = _sender.tab?.id;

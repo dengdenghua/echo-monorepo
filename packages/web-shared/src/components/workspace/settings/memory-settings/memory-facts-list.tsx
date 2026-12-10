@@ -40,13 +40,13 @@ export function MemoryFactsList({
   const isZh = locale.toLowerCase().startsWith("zh");
   const [tierFilter, setTierFilter] = useState<TierFilter>("all");
 
-  const counts = facts.reduce(
+  const counts = facts.reduce<Record<MemorySemanticTier, number>>(
     (acc, fact) => {
       const tier = classifyMemoryFactTier(fact);
       acc[tier] += 1;
       return acc;
     },
-    { goal: 0, relation: 0, preference: 0 } as Record<MemorySemanticTier, number>,
+    { goal: 0, relation: 0, preference: 0 },
   );
 
   const visibleFacts =

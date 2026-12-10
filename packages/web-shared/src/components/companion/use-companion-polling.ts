@@ -1,3 +1,4 @@
+import type { ParsedTaskRow } from "./companion-store";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { companionActivitySnapshot } from "@/core/realtime/companion-activity";
@@ -155,7 +156,7 @@ export function useCompanionPolling(effectiveActive: boolean) {
       }
 
       const streams = companionActivitySnapshot();
-      const mapped = items.map((entry) => {
+      const mapped: ParsedTaskRow[] = items.map((entry) => {
         const t = isRecord(entry.task_run) ? entry.task_run : entry;
         const metaObj = isRecord(t.metadata) ? t.metadata : {};
         return {
@@ -163,10 +164,20 @@ export function useCompanionPolling(effectiveActive: boolean) {
           threadId: String(t.thread_id || ""),
           status: String(t.status || ""),
           title: String(t.title || "").slice(0, 100),
-          agentName: String(t.agent_name || metaObj.agent_name || metaObj.agent_id || "").slice(0, 48),
-          executionEngine: String(t.execution_engine || metaObj.execution_engine || metaObj.engine || "").slice(0, 32),
-          phase: undefined as "thinking" | "working" | undefined,
-          updated: Date.parse(String(t.updated_at || t.completed_at || t.created_at || "")) || 0,
+          agentName: String(
+            t.agent_name || metaObj.agent_name || metaObj.agent_id || "",
+          ).slice(0, 48),
+          executionEngine: String(
+            t.execution_engine ||
+              metaObj.execution_engine ||
+              metaObj.engine ||
+              "",
+          ).slice(0, 32),
+          phase: undefined,
+          updated:
+            Date.parse(
+              String(t.updated_at || t.completed_at || t.created_at || ""),
+            ) || 0,
         };
       });
 

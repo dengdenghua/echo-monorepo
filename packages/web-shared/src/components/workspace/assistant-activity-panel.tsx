@@ -38,8 +38,15 @@ import {
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import { BrandLoadingPanel } from "@/components/brand/brand-progress";
+import {
+  AssistantBriefingStrip,
+  AssistantDutiesAndTeachView,
+  AssistantGlobalPauseBar,
+  AssistantPrivacyCenterView,
+} from "./assistant-control-tabs";
 
 type ActivityFilter = "all" | AssistantActivityState;
+type PanelSurface = "activity" | "duties" | "privacy";
 
 export function AssistantActivityPanel({
   open,
@@ -54,6 +61,7 @@ export function AssistantActivityPanel({
   const copy = assistantActivityCopy(locale);
   const navigate = useNavigate();
   const activity = useAssistantActivity(open);
+  const [surface, setSurface] = useState<PanelSurface>("activity");
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const [search, setSearch] = useState("");
   const items = activity.data?.items ?? [];
@@ -103,6 +111,40 @@ export function AssistantActivityPanel({
             {copy.description}
           </SheetDescription>
         </SheetHeader>
+
+        <div className="mx-4 mt-2.5 mb-2 grid shrink-0 grid-cols-3 gap-1 rounded-lg bg-muted/40 p-1 text-xs">
+          {(
+            [
+              ["activity", "活动"],
+              ["duties", "职责与教学"],
+              ["privacy", "隐私与权限"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSurface(id)}
+              className={cn(
+                "rounded-md px-2 py-1 font-medium transition-colors",
+                surface === id
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <AssistantGlobalPauseBar open={open} />
+
+        {surface === "duties" ? (
+          <AssistantDutiesAndTeachView open={open} />
+        ) : surface === "privacy" ? (
+          <AssistantPrivacyCenterView open={open} />
+        ) : (
+          <>
+            <AssistantBriefingStrip open={open} />
 
         <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0 space-y-1 text-xs text-muted-foreground">
@@ -269,6 +311,8 @@ export function AssistantActivityPanel({
             )}
           </TabsContent>
         </Tabs>
+          </>
+        )}
       </SheetContent>
     </Sheet>
   );

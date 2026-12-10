@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import { jsonAuthHeaders } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
 
@@ -11,16 +12,14 @@ export async function setSystemAiMode(mode: AiMode): Promise<{ mode: AiMode }> {
     body: JSON.stringify({ mode }),
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?: unknown;
-    } | null;
+    const body = objectLike(await response.json().catch(() => null));
     throw new Error(
       typeof body?.detail === "string"
         ? body.detail
         : `HTTP ${response.status}`,
     );
   }
-  const body = (await response.json()) as { mode?: unknown };
+  const body = objectLike(await response.json()) ?? {};
   if (body.mode !== "privacy" && body.mode !== "efficiency") {
     throw new Error("系统没有返回有效的隐私设置，请刷新后重试。");
   }

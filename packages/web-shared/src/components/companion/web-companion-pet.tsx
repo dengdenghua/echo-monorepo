@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { useIsMobile } from "@/hooks/use-mobile";
 import { DEFAULT_MODEL_ROUTE_EVENT } from "@/core/realtime/default-model-route";
 import { useVoiceDictation } from "@/core/ambient/use-voice-dictation";
 import {
@@ -81,13 +82,16 @@ export function WebCompanionPet({
     location.pathname === "/" ||
     HIDDEN_ROUTES.some((prefix) => location.pathname.startsWith(prefix));
 
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
+  const mobile = useIsMobile();
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [userCollapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(HIDDEN_STORAGE_KEY) === "1";
     } catch {
       return false;
     }
   });
+  const collapsed = userCollapsed || (mobile && !mobileExpanded);
   const [pos, setPos] = useState<{ x: number; y: number }>(() =>
     loadSavedPosition(location.pathname),
   );
@@ -223,7 +227,8 @@ export function WebCompanionPet({
       if (event.key === HIDDEN_STORAGE_KEY) {
         const nextCollapsed = event.newValue === "1";
         if (nextCollapsed) setPortalRemote(null);
-        setCollapsed(nextCollapsed);
+        setMobileExpanded(!nextCollapsed);
+      setCollapsed(nextCollapsed);
       } else if (
         (event.key === POS_STORAGE_KEY || event.key === TV_POS_STORAGE_KEY) &&
         event.newValue === null

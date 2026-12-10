@@ -34,8 +34,15 @@
 }
 #${INDICATOR_ID}[data-state="active"],
 #${INDICATOR_ID}[data-state="action"],
+#${INDICATOR_ID}[data-state="recording"],
 #${INDICATOR_ID}[data-state="paused"] {
   opacity: 1;
+}
+#${INDICATOR_ID}[data-state="recording"] {
+  border-color: rgba(239, 68, 68, 0.85);
+  box-shadow:
+    inset 0 0 0 2px rgba(239, 68, 68, 0.35),
+    inset 0 0 22px rgba(239, 68, 68, 0.2);
 }
 #${INDICATOR_ID}[data-state="action"] {
   animation: echo-control-edge-pulse 620ms ease-out 1;
@@ -92,7 +99,7 @@
     const mode = String(message.mode || "idle");
     const node = ensureIndicator();
     window.clearTimeout(indicatorHideTimer);
-    if (mode === "active" || mode === "action") {
+    if (mode === "active" || mode === "action" || mode === "recording") {
       node.hidden = false;
       node.dataset.state = mode;
       node.dataset.action = String(message.action || "");
@@ -113,11 +120,57 @@
     }, 420);
   }
 
+  let teachRecording = false;
+  let teachInputTimers = new WeakMap();
+
+  function isSecretField(el) {
+    if (!(el instanceof Element)) return false;
+    if (el instanceof HTMLInputElement && el.type.toLowerCase() === "password") {
+      return true;
+    }
+    const hint = [
+      el.getAttribute("autocomplete") || "",
+      el.id || "",
+      el.getAttribute("name") || "",
+      el.getAttribute("aria-label") || "",
+      el.getAttribute("placeholder") || "",
+    ].join(" ");
+    return /(?:password|passwd|pwd|secret|token|pin|cvv|otp|cc-number|one-time-code)/i.test(
+      hint,
+    );
+  }
+
+  function buildCssSelector(el) {
+    if (!(el instanceof Element)) return "";
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    const testId = el.getAttribute("data-testid");
+    if (testId) return `[data-testid="${testId.replace(/"/g, '\\"')}"]`;
+    const tag = el.tagName.toLowerCase();
+    const name = el.getAttribute("name");
+    if (name) return `${tag}[name="${name.replace(/"/g, '\\"')}"]`;
+    const aria = el.getAttribute("aria-label");
+    if (aria) return `[aria-label="${aria.replace(/"/g, '\\"')}"]`;
+    return tag;
+  }
+
+  function emitRecordedStep(step) {
+    if (!teachRecording || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+      return;
+    }
+    chrome.runtime
+      .sendMessage({ type: "echo.teachRecordedStep", step })
+      .catch(() => {});
+  }
+
   if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (message?.type === "echo.controlIndicator") {
         setControlIndicator(message);
         sendResponse({ ok: true });
+      } else if (message?.type === "echo.teachRecorder") {
+        teachRecording = Boolean(message.active);
+        setControlIndicator({ mode: teachRecording ? "recording" : "idle" });
+        sendResponse({ ok: true, active: teachRecording });
       }
       return false;
     });
@@ -187,4 +240,71 @@
   document.addEventListener("paste", (event) => reportUserActivity("paste", event), {
     capture: true,
   });
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!teachRecording || !event?.isTrusted || !(event.target instanceof Element)) return;
+      const el =
+        event.target.closest("button,a,input,textarea,select,[role='button']") ||
+        event.target;
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        return;
+      }
+      emitRecordedStep({
+        action: "click",
+        url: location.href,
+        selector: buildCssSelector(el),
+        label: compactText(el.getAttribute("aria-label") || el.textContent, 80),
+      });
+    },
+    { capture: true, passive: true },
+  );
+
+  document.addEventListener(
+    "change",
+    (event) => {
+      if (!teachRecording || !event?.isTrusted || !(event.target instanceof HTMLSelectElement)) {
+        return;
+      }
+      const el = event.target;
+      emitRecordedStep({
+        action: "select",
+        url: location.href,
+        selector: buildCssSelector(el),
+        label: compactText(el.getAttribute("aria-label") || el.name, 80),
+        value: el.options?.[el.selectedIndex]?.text || el.value || "",
+      });
+    },
+    { capture: true, passive: true },
+  );
+
+  document.addEventListener(
+    "input",
+    (event) => {
+      if (!teachRecording || !event?.isTrusted || !(event.target instanceof Element)) return;
+      const el = event.target;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+      const existingTimer = teachInputTimers.get(el);
+      if (existingTimer) window.clearTimeout(existingTimer);
+      teachInputTimers.set(
+        el,
+        window.setTimeout(() => {
+          const secret = isSecretField(el);
+          emitRecordedStep({
+            action: "type",
+            url: location.href,
+            selector: buildCssSelector(el),
+            label: compactText(
+              el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.name,
+              80,
+            ),
+            value: secret ? "" : String(el.value || ""),
+            is_secret: secret,
+          });
+        }, 280),
+      );
+    },
+    { capture: true, passive: true },
+  );
 })();

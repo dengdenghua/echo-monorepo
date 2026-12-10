@@ -1,0 +1,22 @@
+{
+  "name": "Echo 个人助理",
+  "short_name": "Echo 助理",
+  "description": "Echo Personal Assistant mobile approval, briefings, and global kill switch companion",
+  "start_url": "/assistant-mobile",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090a0c",
+  "theme_color": "#090a0c",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

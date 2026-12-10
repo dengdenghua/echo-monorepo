@@ -1,3 +1,4 @@
+import { hasOwnKey } from "@/core/utils/guards";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -45,7 +46,12 @@ export function CredentialVaultSection() {
   const isZh = locale.toLowerCase().startsWith("zh");
   const qc = useQueryClient();
 
-  const { data: entries = [], isLoading, isError, error } = useQuery({
+  const {
+    data: entries = [],
+    isLoading,
+    isError,
+    error,
+  } = useQuery({
     queryKey: VAULT_QUERY_KEY,
     queryFn: listVaultCredentials,
     staleTime: 30_000,
@@ -76,9 +82,7 @@ export function CredentialVaultSection() {
     try {
       await navigator.clipboard?.writeText(entry.handle);
       toast.success(
-        isZh
-          ? `已复制句柄 ${entry.handle}`
-          : `Copied handle ${entry.handle}`,
+        isZh ? `已复制句柄 ${entry.handle}` : `Copied handle ${entry.handle}`,
       );
     } catch {
       toast.info(entry.handle);
@@ -161,7 +165,9 @@ export function CredentialVaultSection() {
               id="vault-label"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder={isZh ? "例如：GitHub PAT / 公司内网登录" : "e.g. GitHub PAT"}
+              placeholder={
+                isZh ? "例如：GitHub PAT / 公司内网登录" : "e.g. GitHub PAT"
+              }
               required
             />
           </div>
@@ -171,15 +177,17 @@ export function CredentialVaultSection() {
             </Label>
             <Select
               value={kind}
-              onValueChange={(value) => setKind(value as VaultCredentialKind)}
+              onValueChange={(value) =>
+                hasOwnKey(KIND_LABELS, value) && setKind(value)
+              }
             >
               <SelectTrigger id="vault-kind">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(KIND_LABELS) as VaultCredentialKind[]).map((key) => (
+                {Object.entries(KIND_LABELS).map(([key, label]) => (
                   <SelectItem key={key} value={key}>
-                    {isZh ? KIND_LABELS[key].zh : KIND_LABELS[key].en}
+                    {isZh ? label.zh : label.en}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -210,7 +218,9 @@ export function CredentialVaultSection() {
         </div>
         <div className="space-y-1">
           <Label htmlFor="vault-secret" className="text-xs">
-            {isZh ? "密码或令牌明文（提交后即加密不可回显）" : "Secret / Password"}
+            {isZh
+              ? "密码或令牌明文（提交后即加密不可回显）"
+              : "Secret / Password"}
           </Label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
@@ -281,8 +291,8 @@ export function CredentialVaultSection() {
                     <span className="text-sm font-medium">{entry.label}</span>
                     <Badge variant="outline" className="text-[11px]">
                       {isZh
-                        ? KIND_LABELS[entry.kind]?.zh ?? entry.kind
-                        : KIND_LABELS[entry.kind]?.en ?? entry.kind}
+                        ? (KIND_LABELS[entry.kind]?.zh ?? entry.kind)
+                        : (KIND_LABELS[entry.kind]?.en ?? entry.kind)}
                     </Badge>
                     {entry.domain ? (
                       <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">

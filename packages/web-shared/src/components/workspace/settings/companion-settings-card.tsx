@@ -1,3 +1,4 @@
+import { objectLike } from "@/core/utils/guards";
 import { RotateCcwIcon, SparklesIcon } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -5,7 +6,6 @@ import { toast } from "sonner";
 import {
   COMPANION_HIDDEN_KEY,
   COMPANION_PREFS_EVENT,
-  type CompanionPrefsDetail,
   hasElectronCompanionBridge,
   isWebCompanionVisible,
   readElectronCompanionEnabled,
@@ -40,8 +40,12 @@ export function CompanionSettingsCard({
     if (!isElectronCompanion) {
       setVisible(isWebCompanionVisible());
       const onPrefs = (event: Event) => {
-        const detail = (event as CustomEvent<CompanionPrefsDetail>).detail;
-        if (detail?.action === "visibility") {
+        const detail =
+          event instanceof CustomEvent ? objectLike(event.detail) : undefined;
+        if (
+          detail?.action === "visibility" &&
+          typeof detail.visible === "boolean"
+        ) {
           setVisible(detail.visible);
         }
       };
@@ -148,7 +152,9 @@ export function CompanionSettingsCard({
           </div>
         </div>
         <Switch
-          aria-label={isZh ? "显示桌面小怪兽（伴侣）" : "Show Desktop Companion"}
+          aria-label={
+            isZh ? "显示桌面小怪兽（伴侣）" : "Show Desktop Companion"
+          }
           disabled={busy}
           checked={visible}
           onCheckedChange={(checked) => void handleToggle(checked)}

@@ -248,17 +248,10 @@ export function useCompanionVisibility(): [
   return [visible, setWebCompanionVisible];
 }
 
-interface ElectronCompanionBridge {
-  desktopCompanion?: {
-    getEnabled?: () => Promise<boolean | null>;
-    setEnabled?: (enabled: boolean) => Promise<boolean | null>;
-    refresh?: () => Promise<Record<string, unknown> | null>;
-  };
-}
 
 function electronCompanionApi() {
   if (typeof window === "undefined") return undefined;
-  return (window as unknown as { echo?: ElectronCompanionBridge }).echo?.desktopCompanion;
+  return window.echo?.desktopCompanion;
 }
 
 export function hasElectronCompanionBridge(): boolean {

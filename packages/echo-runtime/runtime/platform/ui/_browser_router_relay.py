@@ -200,6 +200,14 @@ def register_browser_relay_config_routes(router: APIRouter, ctx: _BrowserRouteCo
         except RuntimeError:
             return
 
+    def _teach_recording_active() -> bool:
+        with contextlib.suppress(Exception):
+            from runtime.execution.suckers.teach_recorder import TeachRecorderStore
+
+            return TeachRecorderStore().get_session().get("status") == "recording"
+        return False
+
+
     @router.post("/api/browser/relay/heartbeat")
     def api_browser_relay_heartbeat(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         ctx.require_relay_owner(request)
@@ -209,6 +217,7 @@ def register_browser_relay_config_routes(router: APIRouter, ctx: _BrowserRouteCo
             "pending_commands": len(pending),
             "commands": pending,
             "control": backend._relay_control_snapshot(),
+            "teach_recording": _teach_recording_active(),
         }
 
     @router.websocket("/api/browser/relay/ws")
@@ -260,7 +269,13 @@ def register_browser_relay_config_routes(router: APIRouter, ctx: _BrowserRouteCo
                     await websocket.send_json({"type": "commands", "commands": pending})
                 now = time.monotonic()
                 if now - last_keepalive >= _RELAY_PUSH_PING_SECONDS:
-                    await websocket.send_json({"type": "ping", "at": backend._now_ts()})
+                    await websocket.send_json(
+                        {
+                            "type": "ping",
+                            "at": backend._now_ts(),
+                            "teach_recording": _teach_recording_active(),
+                        }
+                    )
                     last_keepalive = now
         except WebSocketDisconnect:
             return

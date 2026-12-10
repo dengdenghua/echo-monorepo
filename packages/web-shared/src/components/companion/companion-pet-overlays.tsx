@@ -22,7 +22,7 @@ export function CompanionWakeButton({
       title={`唤醒 ${brand} 小怪兽`}
     >
       <img src="./companion-assets/droplet.png" alt="" className="h-4 w-4 object-contain" />
-      <span>唤醒小怪兽</span>
+      <span className="max-md:sr-only">唤醒小怪兽</span>
     </button>
   );
 }
