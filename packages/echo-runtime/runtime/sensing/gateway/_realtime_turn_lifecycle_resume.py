@@ -161,11 +161,13 @@ def _resume_checkpoint_metadata(
     trace_store = runtime._trace_store
     if trace_store is not None and hasattr(trace_store, "latest_checkpoint"):
         with contextlib.suppress(Exception):
-            checkpoint = trace_store.latest_checkpoint(
-                task_id=task_id,
-                checkpoint_type="react",
-                scope=scope,
-            )
+            kwargs: dict[str, Any] = {
+                "task_id": task_id,
+                "checkpoint_type": "react",
+            }
+            if scope is not None:
+                kwargs["scope"] = scope
+            checkpoint = trace_store.latest_checkpoint(**kwargs)
             if isinstance(checkpoint, dict):
                 state = checkpoint.get("state")
                 state = state if isinstance(state, dict) else {}

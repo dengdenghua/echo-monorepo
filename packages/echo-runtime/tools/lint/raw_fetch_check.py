@@ -25,12 +25,11 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-MONOREPO_ROOT = REPO_ROOT.parent.parent
 ROOT = REPO_ROOT / "frontend/src"
-MONOREPO_ROOTS: tuple[Path, ...] = (
-    MONOREPO_ROOT / "packages/web-shared/src",
-    MONOREPO_ROOT / "apps/echo-ai-web/src",
-    MONOREPO_ROOT / "apps/echo-os-desktop/src",
+MONOREPO_REL_ROOTS: tuple[str, ...] = (
+    "packages/web-shared/src",
+    "apps/echo-ai-web/src",
+    "apps/echo-os-desktop/src",
 )
 BASELINE = REPO_ROOT / "tools/lint/raw_fetch_baseline.txt"
 # core/api/ owns the one sanctioned fetch; openapi-types.ts is generated.
@@ -43,10 +42,12 @@ FETCH_RE = re.compile(r"(?<![\w$.])fetch\s*\(|\b(?:window|globalThis|self)\.fetc
 
 def scan() -> dict[str, int]:
     counts: dict[str, int] = {}
-    roots = [r for r in MONOREPO_ROOTS if r.is_dir()]
-    base = MONOREPO_ROOT if roots else REPO_ROOT
-    if not roots and ROOT.is_dir():
+    if ROOT.is_dir():
         roots = [ROOT]
+        base = REPO_ROOT
+    else:
+        base = REPO_ROOT.parent.parent
+        roots = [base / rel for rel in MONOREPO_REL_ROOTS if (base / rel).is_dir()]
     for root in roots:
         for path in sorted(root.rglob("*")):
             if path.suffix not in {".ts", ".tsx"} or not path.is_file():
