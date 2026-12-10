@@ -20,6 +20,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/core/artifacts/use-workspace-artifacts", () => ({
   useWorkspaceArtifacts: mocks.useWorkspaceArtifacts,
+  workspaceArtifactsQueryKey: (threadId: string) => [
+    "workspace-artifacts",
+    "test-actor",
+    threadId,
+  ],
 }));
 
 vi.mock("../artifacts", () => ({

@@ -1,8 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import { currentActorId } from "@/core/auth/api";
+
 import { backedOffArtifactInterval } from "./polling";
 import { listWorkspaceArtifactRefs } from "./workspace-outputs";
+
+export function workspaceArtifactsQueryKey(
+  threadId: string | null | undefined,
+  actor = currentActorId(),
+) {
+  return ["workspace-artifacts", actor, threadId] as const;
+}
 
 /**
  * Shared React Query hook for workspace artifacts. Consolidates the query
@@ -32,7 +41,7 @@ export function useWorkspaceArtifacts(
   }, [baseInterval, threadId]);
 
   return useQuery({
-    queryKey: ["workspace-artifacts", threadId],
+    queryKey: workspaceArtifactsQueryKey(threadId),
     queryFn: ({ signal }) => listWorkspaceArtifactRefs(threadId!, signal),
     enabled,
     refetchInterval: (query) => {

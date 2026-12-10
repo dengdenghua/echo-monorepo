@@ -97,5 +97,6 @@ export {
   createStreamTurnTelemetry,
   readStreamTelemetry,
   STREAM_TELEMETRY_UPDATED_EVENT,
+  streamTelemetryStorageKey,
   summarizeStreamTelemetry,
 } from "./stream-telemetry";

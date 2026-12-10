@@ -1,3 +1,8 @@
+import { currentActorId } from "@/core/auth/api";
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "@/core/auth/scoped-storage";
 import { swallow } from "@/core/utils/log";
 
 export type LinkOpenTarget = "external" | "in_app";
@@ -5,11 +10,27 @@ export type LinkOpenTarget = "external" | "in_app";
 const LINK_OPEN_TARGET_KEY = "echo:automation:link-open-target";
 const LINK_OPEN_TARGET_EVENT = "echo:link-open-target-changed";
 
+function safeCurrentActorId(): string {
+  return typeof currentActorId === "function" ? currentActorId() : "anonymous";
+}
+
+function linkOpenTargetPrefix(local = false): string {
+  return local ? `${LINK_OPEN_TARGET_KEY}:local` : LINK_OPEN_TARGET_KEY;
+}
+
+export function linkOpenTargetStorageKey(
+  local = false,
+  actor = safeCurrentActorId(),
+): string {
+  return actorScopedStorageKey(linkOpenTargetPrefix(local), actor);
+}
+
 export function getLinkOpenTarget(local = false): LinkOpenTarget {
   if (typeof window === "undefined") return "external";
   try {
-    return (window.localStorage.getItem(
-      local ? `${LINK_OPEN_TARGET_KEY}:local` : LINK_OPEN_TARGET_KEY,
+    return (readActorScopedStorageValue(
+      linkOpenTargetPrefix(local),
+      safeCurrentActorId(),
     ) ?? (local ? "in_app" : "external")) === "in_app"
       ? "in_app"
       : "external";
@@ -22,10 +43,7 @@ export function getLinkOpenTarget(local = false): LinkOpenTarget {
 export function setLinkOpenTarget(target: LinkOpenTarget, local = false): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(
-      local ? `${LINK_OPEN_TARGET_KEY}:local` : LINK_OPEN_TARGET_KEY,
-      target,
-    );
+    window.localStorage.setItem(linkOpenTargetStorageKey(local), target);
     if (local) return;
     window.dispatchEvent(
       new CustomEvent<LinkOpenTarget>(LINK_OPEN_TARGET_EVENT, {
@@ -47,7 +65,12 @@ export function subscribeLinkOpenTarget(
     );
   };
   const onStorage = (event: StorageEvent) => {
-    if (event.key === LINK_OPEN_TARGET_KEY) listener(getLinkOpenTarget());
+    if (
+      event.key === linkOpenTargetStorageKey() ||
+      event.key === LINK_OPEN_TARGET_KEY
+    ) {
+      listener(getLinkOpenTarget());
+    }
   };
   window.addEventListener(LINK_OPEN_TARGET_EVENT, onChange);
   window.addEventListener("storage", onStorage);

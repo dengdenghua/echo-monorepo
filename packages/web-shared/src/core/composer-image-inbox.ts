@@ -1,3 +1,5 @@
+import { actorScopedStorageKey } from "@/core/auth/scoped-storage";
+
 export interface QueuedComposerImageEntry {
   id: string;
   threadId?: string | null;
@@ -8,6 +10,14 @@ export interface QueuedComposerImageEntry {
 
 const COMPOSER_IMAGE_QUEUE_KEY = "echo:composer-image-queue";
 const LAST_COMPOSER_TARGET_KEY = "echo:last-composer-target";
+
+function queueStorageKey(): string {
+  return actorScopedStorageKey(COMPOSER_IMAGE_QUEUE_KEY);
+}
+
+function lastTargetStorageKey(): string {
+  return actorScopedStorageKey(LAST_COMPOSER_TARGET_KEY);
+}
 
 /** Remove queued images and target hints at an authentication boundary. */
 export function clearComposerImageEntries(): void {
@@ -33,7 +43,7 @@ export function clearComposerImageEntries(): void {
 function readQueue(): QueuedComposerImageEntry[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.sessionStorage.getItem(COMPOSER_IMAGE_QUEUE_KEY);
+    const raw = window.sessionStorage.getItem(queueStorageKey());
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -53,14 +63,12 @@ function readQueue(): QueuedComposerImageEntry[] {
 function writeQueue(entries: QueuedComposerImageEntry[]): void {
   if (typeof window === "undefined") return;
   try {
+    const key = queueStorageKey();
     if (entries.length === 0) {
-      window.sessionStorage.removeItem(COMPOSER_IMAGE_QUEUE_KEY);
+      window.sessionStorage.removeItem(key);
       return;
     }
-    window.sessionStorage.setItem(
-      COMPOSER_IMAGE_QUEUE_KEY,
-      JSON.stringify(entries),
-    );
+    window.sessionStorage.setItem(key, JSON.stringify(entries));
   } catch {
     // Best-effort only.
   }
@@ -103,7 +111,7 @@ export function rememberLastComposerTarget(path: string): void {
   if (typeof window === "undefined") return;
   try {
     if (!path.trim()) return;
-    window.sessionStorage.setItem(LAST_COMPOSER_TARGET_KEY, path);
+    window.sessionStorage.setItem(lastTargetStorageKey(), path);
   } catch {
     // Best-effort only.
   }
@@ -112,7 +120,7 @@ export function rememberLastComposerTarget(path: string): void {
 export function readLastComposerTarget(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    const value = window.sessionStorage.getItem(LAST_COMPOSER_TARGET_KEY);
+    const value = window.sessionStorage.getItem(lastTargetStorageKey());
     return typeof value === "string" && value.trim() ? value : null;
   } catch {
     return null;

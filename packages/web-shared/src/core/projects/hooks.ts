@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { currentActorId } from "../auth/api";
 import { getAPIClient } from "../api";
 import {
   EchoAPIError,
@@ -307,9 +308,31 @@ export async function ensureProjectHome(
   }
 }
 
+export function projectsQueryKey(actor = currentActorId()) {
+  return ["projects", actor] as const;
+}
+
+export function projectQueryKey(
+  projectId: string,
+  actor = currentActorId(),
+) {
+  return ["project", actor, projectId] as const;
+}
+
+export function projectByThreadQueryKey(
+  threadId: string,
+  actor = currentActorId(),
+) {
+  return ["project", "by-thread", actor, threadId] as const;
+}
+
+export function threadMapQueryKey(actor = currentActorId()) {
+  return ["thread-map", actor] as const;
+}
+
 export function useProjects(enabled = true) {
   return useQuery<Project[]>({
-    queryKey: ["projects"],
+    queryKey: projectsQueryKey(),
     enabled,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
@@ -370,8 +393,8 @@ export function useCreateProject() {
       };
     },
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["thread-map"] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: threadMapQueryKey() });
       void qc.invalidateQueries({ queryKey: ["threads"] });
     },
   });
@@ -396,11 +419,11 @@ export function usePromoteGroupToProject() {
       })) as { project: Project };
     },
     onSuccess: (_result, input) => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["thread-map"] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: threadMapQueryKey() });
       void qc.invalidateQueries({ queryKey: ["threads"] });
       void qc.invalidateQueries({
-        queryKey: ["project", "by-thread", input.threadId],
+        queryKey: projectByThreadQueryKey(input.threadId),
       });
     },
   });
@@ -443,11 +466,11 @@ export function useDetachProjectFromGroup() {
       }
     },
     onSuccess: (_result, input) => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["thread-map"] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: threadMapQueryKey() });
       void qc.invalidateQueries({ queryKey: ["threads"] });
       void qc.invalidateQueries({
-        queryKey: ["project", "by-thread", input.threadId],
+        queryKey: projectByThreadQueryKey(input.threadId),
       });
     },
   });
@@ -460,8 +483,8 @@ export function useEnsureProjectHome() {
     // opening an existing project must intentionally omit creation options.
     mutationFn: (project: Project) => ensureProjectHome(project),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["thread-map"] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: threadMapQueryKey() });
       void qc.invalidateQueries({ queryKey: ["threads"] });
     },
   });
@@ -477,7 +500,7 @@ export function useDeleteProject() {
         errorMessage: failed("Failed to delete project"),
       });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: projectsQueryKey() }),
   });
 }
 
@@ -497,8 +520,8 @@ export function useCancelProject() {
       });
     },
     onSuccess: (_data, { id }) => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["project", id] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: projectQueryKey(id) });
     },
   });
 }
@@ -598,8 +621,8 @@ export function useProjectOwnerDecision() {
       }
     },
     onSuccess: (_data, { projectId }) => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["project", projectId] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: projectQueryKey(projectId) });
     },
   });
 }
@@ -618,8 +641,8 @@ export function useMoveThreadToProject() {
       return { ok: true, thread_id: threadId, project_id: projectId };
     },
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["thread-map"] });
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: threadMapQueryKey() });
       void qc.invalidateQueries({ queryKey: ["threads"] });
     },
   });
@@ -627,13 +650,13 @@ export function useMoveThreadToProject() {
 
 /** 跨项目 PM 汇总：一次请求拿到所有可见项目的进度 / 健康度 / 逾期 / 风险。
  *
- * 后端见 `GET /api/projects/portfolio`。查询键挂在 `["projects"]` 之下，
- * 因此既有的 `invalidateQueries({queryKey:["projects"]})` 会自动带上它，
+ * 后端见 `GET /api/projects/portfolio`。查询键挂在 `["projects", actor]` 之下，
+ * 因此既有的 `invalidateQueries({queryKey: projectsQueryKey()})` 会自动带上它，
  * 新建 / 删除 / 打开项目后无需再补失效逻辑。
  */
 export function usePortfolio(enabled = true) {
   return useQuery<PortfolioEntry[]>({
-    queryKey: ["projects", "portfolio"],
+    queryKey: [...projectsQueryKey(), "portfolio"],
     enabled,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,
@@ -658,7 +681,7 @@ export async function fetchThreadMap(): Promise<Record<string, string>> {
 
 export function useThreadMap() {
   return useQuery<Record<string, string>>({
-    queryKey: THREAD_MAP_QUERY_KEY,
+    queryKey: threadMapQueryKey(),
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
     queryFn: fetchThreadMap,

@@ -12,6 +12,11 @@
  *  - FORK_EARN_REWARD  内容被复刻一次，分成给作者
  *  - LIKE_EARN_REWARD  内容被点赞一次，奖励给作者
  */
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "@/core/auth/scoped-storage";
+
 export type CreditTxnType =
   | "sign-in"
   | "publish"
@@ -58,7 +63,7 @@ function defaultState(): CreditLedger {
 
 function readLedger(): CreditLedger {
   try {
-    const raw = window.localStorage.getItem(LEDGER_KEY);
+    const raw = readActorScopedStorageValue(LEDGER_KEY);
     if (!raw) return defaultState();
     const parsed = JSON.parse(raw) as Partial<CreditLedger>;
     const base = defaultState();
@@ -76,7 +81,10 @@ function readLedger(): CreditLedger {
 
 function writeLedger(state: CreditLedger) {
   try {
-    window.localStorage.setItem(LEDGER_KEY, JSON.stringify(state));
+    window.localStorage.setItem(
+      actorScopedStorageKey(LEDGER_KEY),
+      JSON.stringify(state),
+    );
   } catch {
     /* ignore */
   }

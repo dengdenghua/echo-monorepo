@@ -1,5 +1,11 @@
-import type { AgentThreadContext, ReasoningEffort } from "../threads";
+import { currentActorId } from "../auth/api";
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "../auth/scoped-storage";
 import { emitSettingsChanged, eventBus } from "../events";
+import type { AgentThreadContext, ReasoningEffort } from "../threads";
+import { isRecord } from "../utils/guards";
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   notification: {
@@ -57,6 +63,56 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
 
 const LOCAL_SETTINGS_KEY = "echo.local-settings";
 const THREAD_MODEL_KEY_PREFIX = "echo.thread-model.";
+const THREAD_CONTEXT_KEY_PREFIX = "echo.thread-context.";
+
+function safeCurrentActorId(): string {
+  const actor =
+    typeof currentActorId === "function" ? currentActorId() : "anonymous";
+  return actor.trim() || "anonymous";
+}
+
+function localSettingsStorageKey(actor = safeCurrentActorId()): string {
+  return actor === "anonymous"
+    ? LOCAL_SETTINGS_KEY
+    : actorScopedStorageKey(LOCAL_SETTINGS_KEY, actor);
+}
+
+function threadScopedKey(
+  prefix: string,
+  threadId: string,
+  actor = safeCurrentActorId(),
+): string {
+  const baseKey = `${prefix}${threadId}`;
+  return actor === "anonymous"
+    ? baseKey
+    : actorScopedStorageKey(baseKey, actor);
+}
+
+function readThreadScopedValue(prefix: string, threadId: string): string | null {
+  const actor = safeCurrentActorId();
+  const baseKey = `${prefix}${threadId}`;
+  return actor === "anonymous"
+    ? localStorage.getItem(baseKey)
+    : readActorScopedStorageValue(baseKey, actor);
+}
+
+function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return (
+    value === "off" ||
+    value === "minimal" ||
+    value === "low" ||
+    value === "medium" ||
+    value === "high" ||
+    value === "xhigh" ||
+    value === "max" ||
+    value === "ultra"
+  );
+}
+
+interface ThreadContextOverride {
+  model_scope?: "system" | "task";
+  reasoning_effort?: ReasoningEffort;
+}
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
@@ -190,14 +246,14 @@ function mergeLocalSettings(settings?: Partial<LocalSettings>): LocalSettings {
 }
 
 function getThreadModelStorageKey(threadId: string): string {
-  return `${THREAD_MODEL_KEY_PREFIX}${threadId}`;
+  return threadScopedKey(THREAD_MODEL_KEY_PREFIX, threadId);
 }
 
 export function getThreadModelName(threadId: string): string | undefined {
   if (!isBrowser()) {
     return undefined;
   }
-  return localStorage.getItem(getThreadModelStorageKey(threadId)) ?? undefined;
+  return readThreadScopedValue(THREAD_MODEL_KEY_PREFIX, threadId) ?? undefined;
 }
 
 export function saveThreadModelName(
@@ -215,6 +271,41 @@ export function saveThreadModelName(
   localStorage.setItem(key, modelName);
 }
 
+function getThreadContextOverride(
+  threadId: string,
+): ThreadContextOverride | undefined {
+  if (!isBrowser()) return undefined;
+  const raw = readThreadScopedValue(THREAD_CONTEXT_KEY_PREFIX, threadId);
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return undefined;
+    const override: ThreadContextOverride = {};
+    if (parsed.model_scope === "task" || parsed.model_scope === "system") {
+      override.model_scope = parsed.model_scope;
+    }
+    if (isReasoningEffort(parsed.reasoning_effort)) {
+      override.reasoning_effort = parsed.reasoning_effort;
+    }
+    return override;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveThreadContextOverride(
+  threadId: string,
+  override: ThreadContextOverride | undefined,
+): void {
+  if (!isBrowser()) return;
+  const key = threadScopedKey(THREAD_CONTEXT_KEY_PREFIX, threadId);
+  if (!override) {
+    localStorage.removeItem(key);
+    return;
+  }
+  localStorage.setItem(key, JSON.stringify(override));
+}
+
 /**
  * Remove per-thread selections that point at a model which no longer exists.
  *
@@ -227,13 +318,17 @@ export function clearThreadModelReferences(modelName: string): number {
     return 0;
   }
 
+  const actor = safeCurrentActorId();
+  const suffix = `:${encodeURIComponent(actor)}`;
   const keysToRemove: string[] = [];
   for (let index = 0; index < localStorage.length; index += 1) {
     const key = localStorage.key(index);
-    if (
-      key?.startsWith(THREAD_MODEL_KEY_PREFIX) &&
-      localStorage.getItem(key) === modelName
-    ) {
+    if (!key?.startsWith(THREAD_MODEL_KEY_PREFIX)) continue;
+    const belongsToActor =
+      actor === "anonymous"
+        ? !key.slice(THREAD_MODEL_KEY_PREFIX.length).includes(":")
+        : key.endsWith(suffix);
+    if (belongsToActor && localStorage.getItem(key) === modelName) {
       keysToRemove.push(key);
     }
   }
@@ -248,14 +343,18 @@ function applyThreadModelOverride(
   threadId?: string,
 ): LocalSettings {
   const threadModelName = threadId ? getThreadModelName(threadId) : undefined;
-  if (!threadModelName) {
+  const threadContext = threadId
+    ? getThreadContextOverride(threadId)
+    : undefined;
+  if (!threadModelName && !threadContext) {
     return settings;
   }
   return {
     ...settings,
     context: {
       ...settings.context,
-      model_name: threadModelName,
+      ...(threadContext ?? {}),
+      ...(threadModelName ? { model_name: threadModelName } : {}),
     },
   };
 }
@@ -264,7 +363,11 @@ export function getLocalSettings(): LocalSettings {
   if (!isBrowser()) {
     return DEFAULT_LOCAL_SETTINGS;
   }
-  const json = localStorage.getItem(LOCAL_SETTINGS_KEY);
+  const actor = safeCurrentActorId();
+  const json =
+    actor === "anonymous"
+      ? localStorage.getItem(LOCAL_SETTINGS_KEY)
+      : readActorScopedStorageValue(LOCAL_SETTINGS_KEY, actor);
   try {
     if (json) {
       const settings = JSON.parse(json) as Partial<LocalSettings>;
@@ -295,7 +398,7 @@ export function saveLocalSettings(settings: LocalSettings) {
   if (!isBrowser()) {
     return;
   }
-  localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
+  localStorage.setItem(localSettingsStorageKey(), JSON.stringify(settings));
   emitSettingsChanged();
 }
 
@@ -304,7 +407,12 @@ export function subscribeLocalSettings(handler: () => void): () => void {
   // Both signals: same-tab event bus + cross-tab storage event.
   const unsubscribe = eventBus.on("settings:changed", handler);
   const storageHandler = (e: StorageEvent) => {
-    if (e.key === LOCAL_SETTINGS_KEY) handler();
+    if (
+      e.key === localSettingsStorageKey() ||
+      e.key === LOCAL_SETTINGS_KEY
+    ) {
+      handler();
+    }
   };
   window.addEventListener("storage", storageHandler);
   return () => {
@@ -317,10 +425,41 @@ export function saveThreadLocalSettings(
   threadId: string,
   settings: LocalSettings,
 ) {
+  if (!threadId) {
+    saveLocalSettings(settings);
+    return;
+  }
   // Persist the per-thread override before broadcasting the global settings
   // change. Subscribers synchronously re-read both stores when
   // saveLocalSettings emits; the old order made them observe the previous
   // thread model and immediately roll the picker back.
   saveThreadModelName(threadId, settings.context.model_name);
-  saveLocalSettings(settings);
+  const isTaskScoped = settings.context.model_scope === "task";
+  saveThreadContextOverride(
+    threadId,
+    isTaskScoped
+      ? {
+          model_scope: "task",
+          reasoning_effort: settings.context.reasoning_effort,
+        }
+      : undefined,
+  );
+  const globalSettings = getLocalSettings();
+  saveLocalSettings({
+    ...settings,
+    context: {
+      ...settings.context,
+      model_name:
+        settings.context.model_scope === "system"
+          ? settings.context.model_name
+          : globalSettings.context.model_name,
+      model_scope:
+        settings.context.model_scope === "system"
+          ? "system"
+          : globalSettings.context.model_scope,
+      reasoning_effort: isTaskScoped
+        ? globalSettings.context.reasoning_effort
+        : settings.context.reasoning_effort,
+    },
+  });
 }

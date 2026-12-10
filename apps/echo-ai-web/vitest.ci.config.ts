@@ -12,7 +12,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
  * the converged monorepo.
  */
 const MISSING_STANDALONE_ASSET_TESTS = [
-  "vite.config.test.ts",
   "../../packages/web-shared/src/components/store/digital-employee-catalog.test.ts",
   "../../packages/web-shared/src/core/browser/chrome-dom-actions.test.tsx",
 ];
@@ -28,7 +27,6 @@ const CONVERGENCE_DRIFT_TESTS = [
   "../../packages/web-shared/src/components/workspace/artifacts/artifact-source-errors.test.tsx",
   "../../packages/web-shared/src/components/workspace/artifacts/binary-artifact-preview.test.tsx",
   "../../packages/web-shared/src/components/workspace/browser-preview-panel.blank.test.tsx",
-  "../../packages/web-shared/src/components/workspace/chats-drawer.test.tsx",
   "../../packages/web-shared/src/components/workspace/credits-center.test.tsx",
   "../../packages/web-shared/src/components/workspace/execution-plan-review.test.tsx",
   "../../packages/web-shared/src/components/workspace/knowledge-graph-panel.test.tsx",
@@ -37,28 +35,12 @@ const CONVERGENCE_DRIFT_TESTS = [
   "../../packages/web-shared/src/components/workspace/parallel-agents-panel.test.tsx",
   "../../packages/web-shared/src/components/workspace/replay-panel.test.tsx",
   "../../packages/web-shared/src/components/workspace/settings/memory-settings-page.test.tsx",
-  "../../packages/web-shared/src/core/account/query-keys.test.ts",
-  "../../packages/web-shared/src/core/agents/assistant-naming.test.ts",
   "../../packages/web-shared/src/core/agents/conversation-identity.test.ts",
-  "../../packages/web-shared/src/core/agents/query-keys.test.ts",
   "../../packages/web-shared/src/core/artifacts/locate.test.ts",
-  "../../packages/web-shared/src/core/artifacts/query-keys.test.ts",
   "../../packages/web-shared/src/core/artifacts/source-content-hook.test.tsx",
-  "../../packages/web-shared/src/core/composer-image-inbox.test.ts",
   "../../packages/web-shared/src/core/cookbook/use-cookbook.test.tsx",
-  "../../packages/web-shared/src/core/credits/ledger.test.ts",
-  "../../packages/web-shared/src/core/models/hooks.test.ts",
   "../../packages/web-shared/src/core/navigation/browser-cursor-overlay.test.ts",
   "../../packages/web-shared/src/core/oct/hooks.test.tsx",
-  "../../packages/web-shared/src/core/projects/query-keys.test.ts",
-  "../../packages/web-shared/src/core/realtime/stream-telemetry-identity.test.ts",
-  "../../packages/web-shared/src/core/settings/automation-preferences.test.ts",
-  "../../packages/web-shared/src/core/settings/hooks.test.tsx",
-  "../../packages/web-shared/src/core/skills/query-keys.test.ts",
-  "../../packages/web-shared/src/core/teams/api.storage.test.ts",
-  "../../packages/web-shared/src/core/teams/participant-storage.test.ts",
-  "../../packages/web-shared/src/core/uploads/hooks.test.ts",
-  "../../packages/web-shared/src/providers/AuthProvider.test.tsx",
   "../../packages/web-shared/src/styles/theme-a11y-contract.test.ts",
 ];
 

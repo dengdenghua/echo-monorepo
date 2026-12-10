@@ -1,4 +1,15 @@
+import { currentActorId } from "@/core/auth/api";
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "@/core/auth/scoped-storage";
 import { swallow } from "@/core/utils/log";
+import {
+  readOrCreateTeamParticipantId,
+  readStoredTeamParticipantId,
+  readTeamParticipantIdForTeam,
+  rememberTeamParticipantId,
+} from "./participant-storage";
 import {
   apiDelete,
   apiGet,
@@ -242,7 +253,12 @@ export interface CreateTeamInput {
   thread_id?: string | null;
 }
 
-const PARTICIPANT_KEY = "echo:teamParticipantId";
+const PREFERRED_TEAM_ID_KEY = "echo:currentTeamId";
+const PREFERRED_TEAM_KEY = "echo:currentTeam";
+
+function safeCurrentActorId(): string {
+  return typeof currentActorId === "function" ? currentActorId() : "anonymous";
+}
 
 /** Historical wording: the raw error body, else the status. */
 function teamError(failure: ApiFailure): string {
@@ -578,9 +594,10 @@ export async function migrateLegacyTeamsIfNeeded(
 export function readPreferredTeamId(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    const direct = window.localStorage.getItem("echo:currentTeamId");
+    const actor = safeCurrentActorId();
+    const direct = readActorScopedStorageValue(PREFERRED_TEAM_ID_KEY, actor);
     if (direct) return direct;
-    const raw = window.localStorage.getItem("echo:currentTeam");
+    const raw = readActorScopedStorageValue(PREFERRED_TEAM_KEY, actor);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return isRecord(parsed) && isString(parsed.id) ? parsed.id : null;
@@ -593,13 +610,16 @@ export function readPreferredTeamId(): string | null {
 export function writePreferredTeam(team: Team | null): void {
   if (typeof window === "undefined") return;
   try {
+    const actor = safeCurrentActorId();
+    const idKey = actorScopedStorageKey(PREFERRED_TEAM_ID_KEY, actor);
+    const teamKey = actorScopedStorageKey(PREFERRED_TEAM_KEY, actor);
     if (!team) {
-      window.localStorage.removeItem("echo:currentTeamId");
-      window.localStorage.removeItem("echo:currentTeam");
+      window.localStorage.removeItem(idKey);
+      window.localStorage.removeItem(teamKey);
       return;
     }
-    window.localStorage.setItem("echo:currentTeamId", team.id);
-    window.localStorage.setItem("echo:currentTeam", JSON.stringify(team));
+    window.localStorage.setItem(idKey, team.id);
+    window.localStorage.setItem(teamKey, JSON.stringify(team));
   } catch (e) {
     swallow(e, "storage");
   }
@@ -614,71 +634,9 @@ export function dispatchTeamUpdated(team?: Team | null): void {
   eventBus.emit("teams:changed");
 }
 
-export function readStoredTeamParticipantId(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const existing = window.localStorage.getItem(PARTICIPANT_KEY)?.trim();
-    return existing || null;
-  } catch (e) {
-    swallow(e);
-    return null;
-  }
-}
-
-export function rememberTeamParticipantId(
-  participantId?: string | null,
-): void {
-  if (typeof window === "undefined") return;
-  const clean = participantId?.trim();
-  if (!clean) return;
-  try {
-    window.localStorage.setItem(PARTICIPANT_KEY, clean);
-  } catch (e) {
-    swallow(e);
-  }
-}
-
-export function readOrCreateTeamParticipantId(): string {
-  if (typeof window === "undefined") return `guest-${Date.now()}`;
-  try {
-    const existing = window.localStorage.getItem(PARTICIPANT_KEY);
-    if (existing) return existing;
-    const id =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `guest-${Date.now()}`;
-    window.localStorage.setItem(PARTICIPANT_KEY, id);
-    return id;
-  } catch (e) {
-    swallow(e);
-    return `guest-${Date.now()}`;
-  }
-}
-
-export function readTeamParticipantIdForTeam(team?: Team | null): string {
-  if (typeof window === "undefined") return `guest-${Date.now()}`;
-  try {
-    const existing = window.localStorage.getItem(PARTICIPANT_KEY);
-    if (
-      existing &&
-      team?.participants?.some(
-        (p) => p.id === existing && p.status !== "removed",
-      )
-    ) {
-      return existing;
-    }
-
-    const localOwner = team?.participants?.find(
-      (p) =>
-        p.status !== "removed" &&
-        p.role === "owner" &&
-        (p.actor_id === "local" || p.id === "owner-local"),
-    );
-    if (localOwner) {
-      return localOwner.id;
-    }
-  } catch (e) {
-    swallow(e);
-  }
-  return readOrCreateTeamParticipantId();
-}
+export {
+  readOrCreateTeamParticipantId,
+  readStoredTeamParticipantId,
+  readTeamParticipantIdForTeam,
+  rememberTeamParticipantId,
+};

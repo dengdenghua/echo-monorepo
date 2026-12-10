@@ -1,8 +1,24 @@
+import { currentActorId } from "@/core/auth/api";
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "@/core/auth/scoped-storage";
+
 import type { TurnStatus } from "./items";
 import { DEFAULT_VITALS_THRESHOLDS, type VitalsMarks } from "./stream-vitals";
 
 const STORAGE_KEY = "echo:stream-telemetry:v1";
 const MAX_RECORDS = 100;
+
+function safeCurrentActorId(): string {
+  return typeof currentActorId === "function" ? currentActorId() : "anonymous";
+}
+
+export function streamTelemetryStorageKey(
+  actor = safeCurrentActorId(),
+): string {
+  return actorScopedStorageKey(STORAGE_KEY, actor);
+}
 
 export const STREAM_TELEMETRY_UPDATED_EVENT =
   "echo:stream-telemetry-updated";
@@ -65,7 +81,12 @@ export function readStreamTelemetry(
 ): StreamTurnTelemetry[] {
   if (!storage) return [];
   try {
-    const parsed: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
+    const actor = safeCurrentActorId();
+    const raw =
+      typeof window !== "undefined" && storage === window.localStorage
+        ? readActorScopedStorageValue(STORAGE_KEY, actor)
+        : storage.getItem(streamTelemetryStorageKey(actor));
+    const parsed: unknown = JSON.parse(raw ?? "[]");
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isTelemetryRecord).sort((a, b) => {
       return b.completedAt - a.completedAt;
@@ -85,7 +106,7 @@ export function appendStreamTelemetry(
     ...readStreamTelemetry(storage).filter((item) => item.id !== record.id),
   ].slice(0, MAX_RECORDS);
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(records));
+    storage.setItem(streamTelemetryStorageKey(), JSON.stringify(records));
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(STREAM_TELEMETRY_UPDATED_EVENT));
     }
@@ -100,7 +121,7 @@ export function clearStreamTelemetry(
 ): void {
   if (!storage) return;
   try {
-    storage.removeItem(STORAGE_KEY);
+    storage.removeItem(streamTelemetryStorageKey());
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(STREAM_TELEMETRY_UPDATED_EVENT));
     }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
+import { currentActorId } from "../auth/api";
+
 import {
   getLocalSettings,
   getThreadLocalSettings,
@@ -14,10 +16,16 @@ type LocalSettingsSetter = (
   value: Partial<LocalSettings[keyof LocalSettings]>,
 ) => void;
 
+function safeCurrentActorId(): string {
+  return typeof currentActorId === "function" ? currentActorId() : "anonymous";
+}
+
 function useSettingsState(
   getSettings: () => LocalSettings,
   saveSettings: (settings: LocalSettings) => void,
 ): [LocalSettings, LocalSettingsSetter] {
+  const actor = safeCurrentActorId();
+
   // Lazy initializer reads localStorage on first render so children that
   // consume settings during their own initial render (e.g. MarkdownContent
   // wrapped in React.memo(MessageResponse)) pick up the persisted value
@@ -27,11 +35,9 @@ function useSettingsState(
   // memo didn't see its className prop change.
   const [state, setState] = useState<LocalSettings>(getSettings);
 
-  const [mounted, setMounted] = useState(false);
   useLayoutEffect(() => {
     setState(getSettings());
-    setMounted(true);
-  }, [getSettings]);
+  }, [actor, getSettings]);
 
   // Cross-component subscription: when *any* component calls
   // saveLocalSettings(), every mounted useLocalSettings / useThreadSettings
@@ -42,33 +48,22 @@ function useSettingsState(
     return subscribeLocalSettings(() => {
       setState(getSettings());
     });
-  }, [getSettings]);
-
-  const [pendingSave, setPendingSave] = useState<LocalSettings | null>(null);
-
-  useEffect(() => {
-    if (pendingSave !== null) {
-      saveSettings(pendingSave);
-      setPendingSave(null);
-    }
-  }, [pendingSave, saveSettings]);
+  }, [actor, getSettings]);
 
   const setter = useCallback<LocalSettingsSetter>(
     (key, value) => {
-      if (!mounted) return;
-      setState((prev) => {
-        const newState: LocalSettings = {
-          ...prev,
-          [key]: {
-            ...prev[key],
-            ...value,
-          },
-        };
-        setPendingSave(newState);
-        return newState;
-      });
+      const latest = getSettings();
+      const next: LocalSettings = {
+        ...latest,
+        [key]: {
+          ...latest[key],
+          ...value,
+        },
+      };
+      saveSettings(next);
+      setState(getSettings());
     },
-    [mounted, setPendingSave],
+    [getSettings, saveSettings],
   );
 
   return [state, setter];

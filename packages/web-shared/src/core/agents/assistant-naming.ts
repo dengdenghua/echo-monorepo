@@ -9,6 +9,11 @@
  */
 import { useEffect, useState } from "react";
 
+import { currentActorId } from "@/core/auth/api";
+import {
+  actorScopedStorageKey,
+  readActorScopedStorageValue,
+} from "@/core/auth/scoped-storage";
 import { swallow } from "@/core/utils/log";
 
 export const ASSISTANT_NAME_KEY = "echo.assistant-name";
@@ -20,7 +25,7 @@ export const DEFAULT_ASSISTANT_NAME = "Echo";
 export function getAssistantDisplayName(): string {
   if (typeof window === "undefined") return DEFAULT_ASSISTANT_NAME;
   try {
-    const raw = window.localStorage.getItem(ASSISTANT_NAME_KEY)?.trim();
+    const raw = readActorScopedStorageValue(ASSISTANT_NAME_KEY)?.trim();
     if (raw) return raw;
   } catch (e) {
     swallow(e, "storage");
@@ -32,9 +37,14 @@ export function setAssistantDisplayName(name: string): void {
   const trimmed = name.trim();
   if (typeof window === "undefined") return;
   try {
+    const actor = currentActorId();
+    const key = actorScopedStorageKey(ASSISTANT_NAME_KEY, actor);
     if (trimmed) {
-      window.localStorage.setItem(ASSISTANT_NAME_KEY, trimmed);
+      window.localStorage.setItem(key, trimmed);
     } else {
+      window.localStorage.removeItem(key);
+    }
+    if (actor.trim() && actor.trim() !== "anonymous") {
       window.localStorage.removeItem(ASSISTANT_NAME_KEY);
     }
     window.dispatchEvent(
@@ -53,7 +63,11 @@ export function useAssistantDisplayName(): string {
   useEffect(() => {
     const sync = () => setName(getAssistantDisplayName());
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === ASSISTANT_NAME_KEY) {
+      if (
+        event.key === null ||
+        event.key === ASSISTANT_NAME_KEY ||
+        event.key === actorScopedStorageKey(ASSISTANT_NAME_KEY)
+      ) {
         sync();
       }
     };

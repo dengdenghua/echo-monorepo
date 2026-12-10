@@ -1,10 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { currentActorId } from "@/core/auth/api";
+
 import { loadModels } from "./api";
+
+export function modelsQueryKey(actor = currentActorId()) {
+  return ["models", actor] as const;
+}
 
 export function useModels({ enabled = true }: { enabled?: boolean } = {}) {
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["models"],
+    queryKey: modelsQueryKey(),
     queryFn: () => loadModels(),
     enabled,
     refetchOnWindowFocus: true,
