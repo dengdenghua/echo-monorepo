@@ -2,27 +2,3 @@
 # Splitting one of these? Remove its line from this file so the
 # audit can lock in your win.
 
-apps/echo-os-desktop/src/app/tv/cinema.test.tsx	1819
-apps/echo-os-desktop/src/app/tv/page.test.tsx	1232
-apps/echo-os-desktop/src/appliance/file-organization-panel.test.tsx	1119
-apps/echo-os-desktop/src/appliance/hub-panel.test.tsx	2071
-apps/echo-os-desktop/src/appliance/intent-desktop-surface.test.tsx	1658
-apps/echo-os-desktop/src/appliance/macos-shell.test.tsx	1932
-apps/echo-os-desktop/src/appliance/omv-sharing-panel.test.tsx	1923
-apps/echo-os-desktop/src/appliance/omv.test.ts	1945
-apps/echo-os-desktop/src/appliance/photos-panel.test.tsx	2008
-packages/web-shared/src/components/store/capability-market-panel.test.tsx	1274
-packages/web-shared/src/components/workspace/agent-operator-panel.test.tsx	2045
-packages/web-shared/src/components/workspace/agent-workbench-panel.test.tsx	3351
-packages/web-shared/src/components/workspace/chat-input-box.test.tsx	2221
-packages/web-shared/src/components/workspace/coder-engine-control.test.tsx	1259
-packages/web-shared/src/components/workspace/messages/message-group.test.tsx	3304
-packages/web-shared/src/components/workspace/messages/message-list.process-trace.test.tsx	3298
-packages/web-shared/src/components/workspace/messages/message-output-summary.test.tsx	1151
-packages/web-shared/src/components/workspace/settings/model-settings-page.test.tsx	1288
-packages/web-shared/src/core/messages/utils.test.ts	1335
-packages/web-shared/src/core/realtime/client.test.ts	1113
-packages/web-shared/src/core/realtime/reducer.test.ts	2042
-packages/web-shared/src/core/realtime/use-realtime-thread.test.tsx	3127
-packages/web-shared/src/core/threads/realtime-adapter.test.ts	1948
-packages/web-shared/src/core/threads/use-thread-stream-realtime.test.ts	2631

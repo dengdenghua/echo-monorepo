@@ -302,7 +302,7 @@ export function AssistantDutiesAndTeachView({ open }: { open: boolean }) {
                   {
                     title: dutyTitle.trim(),
                     instruction: dutyInstr.trim(),
-                    approval_policy: "draft_for_approval" as ApprovalPolicyMode,
+                    approval_policy: "draft_for_approval",
                   },
                   {
                     onSuccess: () => {

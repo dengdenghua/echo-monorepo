@@ -17,12 +17,12 @@ import { cn } from "@/lib/utils";
 
 import { EngineBrandIcon } from "./execution-engine-picker";
 import { reasoningEffortLabel } from "./model-picker";
-import { formatContextWindow, isFreePickerModel } from "./model-picker-selection";
 import {
-  isModelEngine,
-  type ModelEngine,
-  type RoutedPickerModel,
-} from "./unified-model-catalog";
+  formatContextWindow,
+  isFreePickerModel,
+  type PickerModel,
+} from "./model-picker-selection";
+import { isModelEngine, type ModelEngine } from "./unified-model-catalog";
 
 export const ENGINE_ORDER = [
   "codebuddy",
@@ -352,7 +352,7 @@ export function UnifiedModelRowMeta({
   freeBadge,
   sharedSourceLabel,
 }: {
-  model: RoutedPickerModel;
+  model: PickerModel & { executionEngine?: ModelEngine };
   sourceFilter: ModelEngine;
   searching: boolean;
   recent: boolean;

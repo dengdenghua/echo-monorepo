@@ -157,7 +157,10 @@ export function AssistantTeachRecorder({ open }: { open: boolean }) {
             <select
               aria-label="录制步骤动作"
               value={stepAction}
-              onChange={(e) => setStepAction(e.target.value as TeachRecordedStep["action"])}
+              onChange={(e) => {
+                const matched = STEP_ACTIONS.find((opt) => opt.id === e.target.value);
+                if (matched) setStepAction(matched.id);
+              }}
               className="h-8 rounded-md border border-input bg-background px-2 text-xs"
             >
               {STEP_ACTIONS.map((opt) => (

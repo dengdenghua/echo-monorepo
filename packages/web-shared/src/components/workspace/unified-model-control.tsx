@@ -769,7 +769,7 @@ export function UnifiedModelControl({
       }
       renderRowRight={(model, { searching, recent }) => (
         <UnifiedModelRowMeta
-          model={model as RoutedPickerModel}
+          model={model}
           sourceFilter={sourceFilter}
           searching={searching}
           recent={recent}

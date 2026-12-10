@@ -56,8 +56,13 @@ export function useBriefingWebNotifications(items: AssistantBriefingItem[]) {
   }, [items]);
 }
 
-const DEFAULT_CHANNEL_OPTION = {
-  id: "ntfy" as PushTargetKind,
+const DEFAULT_CHANNEL_OPTION: {
+  id: PushTargetKind;
+  label: string;
+  placeholder: string;
+  keyName: string;
+} = {
+  id: "ntfy",
   label: "ntfy (手机 App / 免注册)",
   placeholder: "主题名 (如 echo-alice)",
   keyName: "topic",
@@ -131,7 +136,10 @@ export function AssistantPushPanel({ open }: { open: boolean }) {
         <select
           aria-label="推送通道类型"
           value={kind}
-          onChange={(e) => setKind(e.target.value as PushTargetKind)}
+          onChange={(e) => {
+            const matched = CHANNEL_OPTIONS.find((opt) => opt.id === e.target.value);
+            if (matched) setKind(matched.id);
+          }}
           className="h-8 rounded-md border border-input bg-background px-2 text-xs"
         >
           {CHANNEL_OPTIONS.map((opt) => (
