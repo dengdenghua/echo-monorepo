@@ -61,9 +61,7 @@ def _mesh_runtime_options(intent: ParsedIntent) -> tuple[bool, float, str | None
     return mesh_worktree, watchdog_s, (workspace_root if mesh_worktree else None)
 
 
-async def _run_cancellable_mesh(
-    turn: Turn, emitter: EventEmitter, fn: Any, *args: Any
-) -> Any:
+async def _run_cancellable_mesh(turn: Turn, emitter: EventEmitter, fn: Any, *args: Any) -> Any:
     """Execute a synchronous mesh step in a worker thread linked to ``turn/interrupt``."""
     import asyncio
 
@@ -269,11 +267,15 @@ async def _emit_mesh_outcomes(
     failed = [a for a in arms if str(getattr(a, "status", "")) != "success"]
     for arm in failed:
         reason = str(getattr(arm, "reason", "") or "").strip()[:2000]
-        await _emit_mesh_message(turn, log, emitter, f"部分协作分支未完成（{reason or '未知错误'}）")
+        await _emit_mesh_message(
+            turn, log, emitter, f"部分协作分支未完成（{reason or '未知错误'}）"
+        )
     done = len(arms) - len(failed)
     tail = f"，{len(failed)} 路需关注" if failed else ""
     shared = f" · 共享 {signal_count} 条进度信号" if signal_count else ""
-    await _emit_mesh_message(turn, log, emitter, f"本次并行协同完成 {done}/{len(arms)} 路任务{tail}{shared}")
+    await _emit_mesh_message(
+        turn, log, emitter, f"本次并行协同完成 {done}/{len(arms)} 路任务{tail}{shared}"
+    )
     outputs = _format_mesh_readable_outputs(graph, arms)
     if outputs:
         await _emit_mesh_message(turn, log, emitter, outputs)

@@ -118,8 +118,7 @@ def test_auto_lean_guard_profile_and_telemetry_sampling(monkeypatch: pytest.Monk
 
     monkeypatch.setenv("ECHO_GUARD_TELEMETRY_SAMPLE_RATE", "0.5")
     samples = {
-        should_record_guard_telemetry("lean", dedupe_key=f"sample-{idx}")
-        for idx in range(40)
+        should_record_guard_telemetry("lean", dedupe_key=f"sample-{idx}") for idx in range(40)
     }
     assert samples == {True, False}
 
@@ -188,10 +187,30 @@ def test_platform_context_reexports_and_prompt_audit() -> None:
 
 def test_broker_catalog_tiering_and_search() -> None:
     specs = [
-        {"type": "function", "name": "read_file", "description": "Read workspace file", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
-        {"type": "function", "name": "write_file", "description": "Write workspace file", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
-        {"type": "function", "name": "alpha_tool", "description": "Query warehouse invoice SQL", "inputSchema": {"type": "object", "properties": {"invoice_id": {"type": "string"}}}},
-        {"type": "function", "name": "zeta_tool", "description": "Manage calendar events", "inputSchema": {"type": "object", "properties": {"event_id": {"type": "string"}}}},
+        {
+            "type": "function",
+            "name": "read_file",
+            "description": "Read workspace file",
+            "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+        },
+        {
+            "type": "function",
+            "name": "write_file",
+            "description": "Write workspace file",
+            "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+        },
+        {
+            "type": "function",
+            "name": "alpha_tool",
+            "description": "Query warehouse invoice SQL",
+            "inputSchema": {"type": "object", "properties": {"invoice_id": {"type": "string"}}},
+        },
+        {
+            "type": "function",
+            "name": "zeta_tool",
+            "description": "Manage calendar events",
+            "inputSchema": {"type": "object", "properties": {"event_id": {"type": "string"}}},
+        },
     ]
     upfront, deferred = partition_tiered_specs(specs, threshold=3)
     assert [item["name"] for item in upfront] == ["read_file", "write_file"]

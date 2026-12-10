@@ -296,8 +296,7 @@ async def select_turn_execution(
     await require_role_connections(turn, agent)
     context = intent.user_context or {}
     if context.get("cowork_group") and any(
-        str(member).startswith(("a2a_", "bot_"))
-        for member in context.get("cowork_responders", [])
+        str(member).startswith(("a2a_", "bot_")) for member in context.get("cowork_responders", [])
     ):
         # Host dispatch only: each member owns its backend and credentials.
         return ExecutionRoute(EngineId.ECHO, "group_fanout", "remote_group_member")

@@ -424,7 +424,7 @@ class ParentProcessLimits:
             try:
                 self.attach(proc)
                 covered = True
-            except (OSError, DocumentProcessLimitError):
+            except (OSError, DocumentProcessLimitError):  # noqa: BLE001 — best-effort attach before fallback
                 pass
         try:
             if self.platform == "win32":

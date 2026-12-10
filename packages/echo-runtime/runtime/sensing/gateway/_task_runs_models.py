@@ -25,25 +25,29 @@ class TaskTakeoverRequest(BaseModel):
 _MAX_START_PROMPT_CHARS = 8000
 _MAX_START_ATTACHMENTS = 4
 _MAX_START_ATTACHMENT_DATA_URL_CHARS = 2_900_000
-_ALLOWED_START_ATTACHMENT_KEYS = frozenset({
-    "filename",
-    "name",
-    "mime_type",
-    "mediaType",
-    "media_type",
-    "path",
-    "url",
-    "data_url",
-    "dataUrl",
-    "artifact_url",
-})
-_ALLOWED_AUTOMATION_TARGET_KEYS = frozenset({
-    "source",
-    "url",
-    "app_id",
-    "app_name",
-    "icon_url",
-})
+_ALLOWED_START_ATTACHMENT_KEYS = frozenset(
+    {
+        "filename",
+        "name",
+        "mime_type",
+        "mediaType",
+        "media_type",
+        "path",
+        "url",
+        "data_url",
+        "dataUrl",
+        "artifact_url",
+    }
+)
+_ALLOWED_AUTOMATION_TARGET_KEYS = frozenset(
+    {
+        "source",
+        "url",
+        "app_id",
+        "app_name",
+        "icon_url",
+    }
+)
 
 
 class TaskStartRequest(BaseModel):
@@ -52,12 +56,16 @@ class TaskStartRequest(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     computer: bool = False
-    execution_engine: Literal["auto", "echo", "codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"] = "codex"
+    execution_engine: Literal[
+        "auto", "echo", "codex", "opencode", "codebuddy", "antigravity", "dsh", "acp"
+    ] = "codex"
     model: str | None = Field(default=None, max_length=160)
     permission_mode: Literal["default", "acceptEdits", "bypassPermissions", "plan"] = "default"
     network_access: Literal["deny", "common", "full"] = "deny"
     prompt: str = Field(min_length=1, max_length=_MAX_START_PROMPT_CHARS)
-    attachments: list[dict[str, Any]] | None = Field(default=None, max_length=_MAX_START_ATTACHMENTS)
+    attachments: list[dict[str, Any]] | None = Field(
+        default=None, max_length=_MAX_START_ATTACHMENTS
+    )
     automation_target: dict[str, Any] | None = Field(
         default=None,
         alias="automationTarget",
@@ -76,7 +84,9 @@ class TaskStartRequest(BaseModel):
 
     @field_validator("attachments")
     @classmethod
-    def _validate_attachments(cls, value: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    def _validate_attachments(
+        cls, value: list[dict[str, Any]] | None
+    ) -> list[dict[str, Any]] | None:
         if value is None:
             return None
         cleaned: list[dict[str, Any]] = []

@@ -144,7 +144,9 @@ def test_automations_crud_manual_run_and_inbox_lifecycle(
         assert archived.status_code == 200
         assert archived.json()["run"]["inbox_state"] == "archived"
 
-        unread = client.get("/api/automations/runs", params={"inbox_state": "unread"}).json()["runs"]
+        unread = client.get("/api/automations/runs", params={"inbox_state": "unread"}).json()[
+            "runs"
+        ]
         assert unread == []
 
         updated = client.patch(f"/api/automations/{auto_id}", json={"enabled": False})

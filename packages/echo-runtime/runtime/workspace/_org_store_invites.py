@@ -152,9 +152,7 @@ class _OrgInviteMixin:
             ).fetchone()
             # Never downgrade an existing owner when redeeming a member invite.
             target_role = (
-                "owner"
-                if (existing_role and str(existing_role[0]) == "owner")
-                else invite.role
+                "owner" if (existing_role and str(existing_role[0]) == "owner") else invite.role
             )
             conn.execute(
                 "UPDATE org_invites SET uses = uses + 1 WHERE token=?",

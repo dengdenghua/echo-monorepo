@@ -138,14 +138,17 @@ class SwarmSessionManager:
         *,
         orchestrator: Any = None,
         storage_path: Path | None = None,
-        worker_runner: Callable[[SwarmSession, SwarmWorkerState, str], dict[str, Any]] | None = None,
+        worker_runner: Callable[[SwarmSession, SwarmWorkerState, str], dict[str, Any]]
+        | None = None,
     ) -> None:
         self._orchestrator = orchestrator
         self._storage_path = storage_path or (Path.home() / ".echo" / "swarm" / "sessions.json")
         self._worker_runner = worker_runner
         self._lock = threading.RLock()
         self._sessions: dict[str, SwarmSession] = {}
-        self._subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]] = {}
+        self._subscribers: dict[
+            str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]
+        ] = {}
         self._load_sessions()
 
     # ─── persistence & pub/sub ──────────────────────────────
@@ -305,9 +308,7 @@ class SwarmSessionManager:
                     fallback_model=str(spec.get("fallback_model") or ""),
                     auto_start=bool(spec.get("auto_start", True)),
                     fork_from=(
-                        str(spec.get("fork_from")).strip()
-                        if spec.get("fork_from")
-                        else None
+                        str(spec.get("fork_from")).strip() if spec.get("fork_from") else None
                     ),
                 )
             self._persist_locked()
@@ -343,17 +344,16 @@ class SwarmSessionManager:
             return None, ""
         lines = [f"Swarm Goal: {session.goal}"]
         if source == "coordinator":
-            recent = [
-                f"[{m.sender}] {m.content}"
-                for m in session.messages[-8:]
-            ]
+            recent = [f"[{m.sender}] {m.content}" for m in session.messages[-8:]]
             if recent:
                 lines.append("Coordinator Board Snapshot:\n" + "\n".join(recent))
             return "coordinator", "\n\n".join(lines)
         parent_worker = session.workers.get(source)
         if parent_worker is None:
             raise KeyError(f"fork_from source not found: {source}")
-        lines.append(f"Parent Worker @{parent_worker.name} ({parent_worker.role}) Brief: {parent_worker.brief}")
+        lines.append(
+            f"Parent Worker @{parent_worker.name} ({parent_worker.role}) Brief: {parent_worker.brief}"
+        )
         if parent_worker.result_preview:
             lines.append(f"Parent Output Preview:\n{parent_worker.result_preview[:1000]}")
         parent_msgs = [
@@ -444,12 +444,18 @@ class SwarmSessionManager:
                     fork_from=fork_from,
                 )
             ]
-        slices = cleaned_tasks if cleaned_tasks else [f"分片 {i}/{total}" for i in range(1, total + 1)]
+        slices = (
+            cleaned_tasks if cleaned_tasks else [f"分片 {i}/{total}" for i in range(1, total + 1)]
+        )
         created: list[SwarmWorkerState] = []
         with self._lock:
             for idx, slice_target in enumerate(slices, start=1):
                 shard_name = f"{base}-{idx}"
-                shard_brief = f"{brief.strip()} — [分片任务: {slice_target}]" if brief.strip() else slice_target
+                shard_brief = (
+                    f"{brief.strip()} — [分片任务: {slice_target}]"
+                    if brief.strip()
+                    else slice_target
+                )
                 created.append(
                     self.add_worker(
                         session_id,
@@ -644,7 +650,9 @@ class SwarmSessionManager:
 
     # ─── Watchdog stall detection & degraded retry ──────────
 
-    def _pick_fallback_model_locked(self, session: SwarmSession, worker: SwarmWorkerState) -> str | None:
+    def _pick_fallback_model_locked(
+        self, session: SwarmSession, worker: SwarmWorkerState
+    ) -> str | None:
         candidates = [worker.fallback_model, *session.fallback_models]
         for candidate in candidates:
             cleaned = str(candidate or "").strip()
@@ -688,7 +696,11 @@ class SwarmSessionManager:
                         sender="watchdog",
                         content=(
                             f"@{worker.name} 疑似僵死（{elapsed:.1f}s 无心跳）"
-                            + (f"，自动切换至降级模型 {fallback} 重试。" if fallback else "，等待人工接管。")
+                            + (
+                                f"，自动切换至降级模型 {fallback} 重试。"
+                                if fallback
+                                else "，等待人工接管。"
+                            )
                         ),
                         kind="watchdog",
                     )
@@ -731,7 +743,9 @@ class SwarmSessionManager:
         if relevant:
             parts.append("Shared Board Context:\n" + "\n".join(relevant))
         if worker.steering_notes:
-            parts.append("Steering Instructions:\n" + "\n".join(f"- {n}" for n in worker.steering_notes[-5:]))
+            parts.append(
+                "Steering Instructions:\n" + "\n".join(f"- {n}" for n in worker.steering_notes[-5:])
+            )
         return "\n\n".join(parts)
 
     def _launch_worker_locked(self, session: SwarmSession, worker: SwarmWorkerState) -> None:
@@ -882,8 +896,13 @@ class SwarmSessionManager:
             task = batch.results[0] if batch.results else None
             if task is not None and task.status in {"pending", "running"}:
                 with self._lock:
-                    if session_id in self._sessions and worker_name in self._sessions[session_id].workers:
-                        self._sessions[session_id].workers[worker_name].last_heartbeat_at = time.time()
+                    if (
+                        session_id in self._sessions
+                        and worker_name in self._sessions[session_id].workers
+                    ):
+                        self._sessions[session_id].workers[
+                            worker_name
+                        ].last_heartbeat_at = time.time()
                 continue
             final_status: WorkerStatus = (
                 "completed"
@@ -897,7 +916,9 @@ class SwarmSessionManager:
                 session_id,
                 worker_name,
                 status=final_status,
-                result_text=(task.result if task and task.result else (batch.aggregated_content or "")),
+                result_text=(
+                    task.result if task and task.result else (batch.aggregated_content or "")
+                ),
                 error=(task.error if task else None),
                 candidate_patch_hash=patch_hash,
             )

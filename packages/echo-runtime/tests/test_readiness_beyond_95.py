@@ -166,9 +166,7 @@ def test_live_readiness_endpoint_reports_posture_and_enforces_operator_auth(
 
         store = IdentityStore()
         store.add(Identity(actor_id="op", roles=("operator",)), api_key_plaintext="sk-op")
-        secured = TestClient(
-            create_app(cocoloop_require_auth=True, cocoloop_identity_store=store)
-        )
+        secured = TestClient(create_app(cocoloop_require_auth=True, cocoloop_identity_store=store))
         assert secured.get("/api/readiness").status_code == 401
         assert (
             secured.get("/api/readiness", headers={"Authorization": "Bearer sk-op"}).status_code

@@ -55,17 +55,28 @@ def _authorized_thread_upload(workspace: Path) -> Path | None:
     # The directory must belong to the same host-bound thread. Model-provided
     # paths never select an MXC mount. Intersect with both effective scopes.
     host_root = session.metadata.get("_host_workspace_read_root")
-    if (not isinstance(host_root, Path) or host_root.resolve() != thread_root
-            or not upload.is_dir() or upload.resolve() != upload):
+    if (
+        not isinstance(host_root, Path)
+        or host_root.resolve() != thread_root
+        or not upload.is_dir()
+        or upload.resolve() != upload
+    ):
         return None
     # External-engine callbacks reconstruct Session from the host's metadata,
     # while realtime and background entrypoints may bind the request directly.
     request = current_execution_request() or session.execution_request
     task = request.task if request else session.metadata.get("_execution_task")
-    if (not isinstance(task, ExecutionTask) or task.thread_id != session.thread_id
-            or not task.permissions.allows_read(upload)):
+    if (
+        not isinstance(task, ExecutionTask)
+        or task.thread_id != session.thread_id
+        or not task.permissions.allows_read(upload)
+    ):
         return None
-    return upload if resolve_execution_scope(session).allows_read(upload) and check_path(upload).allow else None
+    return (
+        upload
+        if resolve_execution_scope(session).allows_read(upload) and check_path(upload).allow
+        else None
+    )
 
 
 _MXC_PYTHON_NAMES: frozenset[str] = frozenset({"python", "python.exe", "python3", "python3.exe"})
@@ -88,7 +99,11 @@ def _resolve_mxc_python(argv: list[str]) -> tuple[list[str], Path | None]:
     """Unwrap bare python, venv trampolines, and Python CLIs to the base CPython binary."""
     if not argv:
         return argv, None
-    if len(argv) >= 3 and Path(argv[0]).name.lower() in {"uv", "uv.exe"} and argv[1].lower() == "run":
+    if (
+        len(argv) >= 3
+        and Path(argv[0]).name.lower() in {"uv", "uv.exe"}
+        and argv[1].lower() == "run"
+    ):
         j = 2
         while j < len(argv) and argv[j].lower() in _UV_RUN_SKIP_FLAGS:
             j += 1
@@ -106,7 +121,9 @@ def _resolve_mxc_python(argv: list[str]) -> tuple[list[str], Path | None]:
     has_pyvenv = False
     cand_root: Path | None = None
 
-    if not is_bare and (base_name in {"python.exe", "python3.exe"} or base_name in _MXC_PYTHON_MODULE_CLIS):
+    if not is_bare and (
+        base_name in {"python.exe", "python3.exe"} or base_name in _MXC_PYTHON_MODULE_CLIS
+    ):
         with contextlib.suppress(OSError):
             resolved_orig = Path(orig).resolve()
             if (

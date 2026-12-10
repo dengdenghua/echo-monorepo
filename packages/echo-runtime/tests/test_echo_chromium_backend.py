@@ -38,7 +38,9 @@ class _StubEgoTransport:
             self._responses.append(json.dumps({"reqId": req_id, "result": []}))
         elif method == "createTaskSpace":
             self._responses.append(
-                json.dumps({"reqId": req_id, "result": {"taskSpaceId": 42, "name": pkt["params"]["name"]}})
+                json.dumps(
+                    {"reqId": req_id, "result": {"taskSpaceId": 42, "name": pkt["params"]["name"]}}
+                )
             )
         elif method == "listTabs":
             self._responses.append(
@@ -46,18 +48,30 @@ class _StubEgoTransport:
             )
         elif method == "snapshot":
             self._responses.append(
-                json.dumps({"reqId": req_id, "result": {"url": "https://example.com", "nodes": [{"role": "document"}]}})
+                json.dumps(
+                    {
+                        "reqId": req_id,
+                        "result": {"url": "https://example.com", "nodes": [{"role": "document"}]},
+                    }
+                )
             )
         elif method == "closeTaskSpace" and self._fail_reject:
             self._responses.append(
-                json.dumps({"reqId": req_id, "reject": {"message": "locked", "error_code": "EGO_LOCKED"}})
+                json.dumps(
+                    {"reqId": req_id, "reject": {"message": "locked", "error_code": "EGO_LOCKED"}}
+                )
             )
         elif method == "sendCDPMessage":
             cdp = json.loads(pkt["params"]["message"])
             cdp_id = cdp["id"]
             cdp_method = cdp["method"]
             self._responses.append(
-                json.dumps({"event": "cdpMessage", "payload": json.dumps({"method": "Page.loadEventFired"})})
+                json.dumps(
+                    {
+                        "event": "cdpMessage",
+                        "payload": json.dumps({"method": "Page.loadEventFired"}),
+                    }
+                )
             )
             if cdp_method == "Target.getTargets":
                 res = {"targetInfos": [{"targetId": "T1", "type": "page"}]}
@@ -66,13 +80,24 @@ class _StubEgoTransport:
             elif cdp_method == "Page.navigate":
                 res = {"frameId": "F99"}
             elif cdp_method == "Runtime.evaluate":
-                res = {"result": {"value": {"ok": True, "url": "https://example.com", "title": "Ex", "text": "body text"}}}
+                res = {
+                    "result": {
+                        "value": {
+                            "ok": True,
+                            "url": "https://example.com",
+                            "title": "Ex",
+                            "text": "body text",
+                        }
+                    }
+                }
             elif cdp_method == "Page.captureScreenshot":
                 res = {"data": "aGVsbG8="}
             else:
                 res = {}
             self._responses.append(
-                json.dumps({"event": "cdpMessage", "payload": json.dumps({"id": cdp_id, "result": res})})
+                json.dumps(
+                    {"event": "cdpMessage", "payload": json.dumps({"id": cdp_id, "result": res})}
+                )
             )
 
     def recv_line(self) -> str:
@@ -158,12 +183,18 @@ def test_higher_track_backends_includes_echo_chromium_and_routes(monkeypatch):
     assert tracks == [Track.EXTENSION, Track.ECHO_CHROMIUM, Track.ELECTRON]
 
     fake_echo = EchoChromiumBackend(
-        lambda action, payload: {"ok": True, "url": payload.get("url", "https://ego.local"), "content": "hi"},
+        lambda action, payload: {
+            "ok": True,
+            "url": payload.get("url", "https://ego.local"),
+            "content": "hi",
+        },
         available_probe=lambda: True,
     )
     fake_ext = ExtensionBackend(lambda a, p: {"ok": True}, available_probe=lambda: False)
     fake_elec = ElectronBackend(lambda a, p: {"ok": True}, available_probe=lambda: True)
-    monkeypatch.setattr(browser_skills, "_higher_track_backends", lambda: [fake_ext, fake_echo, fake_elec])
+    monkeypatch.setattr(
+        browser_skills, "_higher_track_backends", lambda: [fake_ext, fake_echo, fake_elec]
+    )
 
     result = browser_skills._dispatch_higher_track("extract", {}, url="https://ego.local")
     assert result is not None
@@ -207,7 +238,12 @@ def test_echo_chromium_client_unwraps_real_cpp_dict_shapes_and_targets_tab_direc
                             "reqId": req_id,
                             "result": {
                                 "tabs": [
-                                    {"index": 0, "targetId": "T_SPACE", "url": "http://127.0.0.1/test", "active": True}
+                                    {
+                                        "index": 0,
+                                        "targetId": "T_SPACE",
+                                        "url": "http://127.0.0.1/test",
+                                        "active": True,
+                                    }
                                 ]
                             },
                         }
@@ -242,7 +278,9 @@ def test_echo_chromium_client_unwraps_real_cpp_dict_shapes_and_targets_tab_direc
                 cdp = json.loads(pkt["params"]["message"])
                 cdp_id = cdp["id"]
                 cdp_method = cdp["method"]
-                assert cdp_method != "Target.getTargets", "should attach directly via listTabs targetId"
+                assert cdp_method != "Target.getTargets", (
+                    "should attach directly via listTabs targetId"
+                )
                 if cdp_method == "Target.attachToTarget":
                     assert cdp["params"]["targetId"] == "T_SPACE"
                     res = {"sessionId": "S_SPACE"}
@@ -251,7 +289,12 @@ def test_echo_chromium_client_unwraps_real_cpp_dict_shapes_and_targets_tab_direc
                 else:
                     res = {}
                 self._responses.append(
-                    json.dumps({"event": "cdpMessage", "payload": json.dumps({"id": cdp_id, "result": res})})
+                    json.dumps(
+                        {
+                            "event": "cdpMessage",
+                            "payload": json.dumps({"id": cdp_id, "result": res}),
+                        }
+                    )
                 )
 
         def recv_line(self) -> str:

@@ -163,9 +163,7 @@ def create_plugins_router(
             ]
         if channel == "pro_engineering":
             return [
-                plugin
-                for plugin in plugins
-                if plugin.get("catalog_channel") == "pro_engineering"
+                plugin for plugin in plugins if plugin.get("catalog_channel") == "pro_engineering"
             ]
         return plugins
 

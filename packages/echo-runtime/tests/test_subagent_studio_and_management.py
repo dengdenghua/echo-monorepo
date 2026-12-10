@@ -57,11 +57,18 @@ def test_subagent_file_crud_and_name_validation(tmp_path: Path) -> None:
     assert saved.scope == "project"
     assert (project_root / ".claude" / "agents" / "sec-auditor.md").exists()
 
-    loaded = load_subagent_registry(project_root=project_root, user_home=user_home, agents_root=tmp_path / "empty")
+    loaded = load_subagent_registry(
+        project_root=project_root, user_home=user_home, agents_root=tmp_path / "empty"
+    )
     assert loaded.has("sec-auditor")
     assert loaded.get("sec-auditor").tools == ("read_file", "grep")
 
-    assert delete_subagent_file("sec-auditor", scope="project", project_root=project_root, user_home=user_home) is True
+    assert (
+        delete_subagent_file(
+            "sec-auditor", scope="project", project_root=project_root, user_home=user_home
+        )
+        is True
+    )
     assert loaded.unregister("sec-auditor") is True
     assert loaded.has("sec-auditor") is False
 
@@ -110,7 +117,9 @@ def test_subagents_management_router_crud_session_and_governance(
     home = tmp_path / "home"
     sess_store = SubagentSessionStore(tmp_path / "sess")
     gov_store = SubagentGovernanceStore(tmp_path / "gov.db")
-    gov_store.record_usage("root-x", usage_id="u1", input_tokens=3_000_000, output_tokens=0, cost_usd=1.0)
+    gov_store.record_usage(
+        "root-x", usage_id="u1", input_tokens=3_000_000, output_tokens=0, cost_usd=1.0
+    )
 
     monkeypatch.setattr(
         "runtime.execution.subagents.sessions.get_subagent_session_store",

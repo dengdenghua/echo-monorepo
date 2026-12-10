@@ -477,16 +477,20 @@ async def _stream_prompt_acp(
     reusable = False
     session_id = ""
     try:
-        client, cleanup, session_id, session_info, resumed_session = (
-            await _acquire_codebuddy_session(
-                pool=pool,
-                pool_key=pool_key,
-                create_client=create_client,
-                on_permission=on_permission,
-                on_update=on_update,
-                resume_session_id=resume_session_id,
-                mcp_servers=mcp_servers,
-            )
+        (
+            client,
+            cleanup,
+            session_id,
+            session_info,
+            resumed_session,
+        ) = await _acquire_codebuddy_session(
+            pool=pool,
+            pool_key=pool_key,
+            create_client=create_client,
+            on_permission=on_permission,
+            on_update=on_update,
+            resume_session_id=resume_session_id,
+            mcp_servers=mcp_servers,
         )
         if model != "auto" and isinstance(session_info, dict):
             models_info = session_info.get("models")
@@ -596,7 +600,9 @@ async def stream_prompt(
     if model != "auto":
         catalog = await asyncio.to_thread(model_catalog)
         if catalog and model not in catalog:
-            raise CodeBuddyError("CodeBuddy 当前接口无法调用所选模型，请选择 CLI 默认模型或检查模型配置。")
+            raise CodeBuddyError(
+                "CodeBuddy 当前接口无法调用所选模型，请选择 CLI 默认模型或检查模型配置。"
+            )
     from runtime.execution.codebuddy_model_capabilities import model_capabilities
 
     capability = await asyncio.to_thread(model_capabilities, [model])

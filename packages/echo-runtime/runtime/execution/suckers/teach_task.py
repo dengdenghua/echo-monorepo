@@ -94,7 +94,9 @@ def compile_demonstration(
 
         secret_handle = str(raw.get("secret_handle") or "").strip()
         raw_value = str(raw.get("value") or "")
-        hint_blob = f"{item.get('label', '')} {item.get('selector', '')} {raw.get('param_name', '')}"
+        hint_blob = (
+            f"{item.get('label', '')} {item.get('selector', '')} {raw.get('param_name', '')}"
+        )
 
         if secret_handle or has_vault_placeholder(raw_value):
             handle = secret_handle or raw_value.strip()
@@ -109,7 +111,11 @@ def compile_demonstration(
             vault_handles.append(vault_token)
         elif action in {"type", "select"}:
             pname = _param_name_for_step(raw, idx)
-            if raw_value and _SECRET_FIELD_HINT.search(hint_blob) and raw.get("secret_handle") is None:
+            if (
+                raw_value
+                and _SECRET_FIELD_HINT.search(hint_blob)
+                and raw.get("secret_handle") is None
+            ):
                 # Never store raw password-like strings in disk recipes; force parameterization.
                 item["value"] = f"{{{{{pname}}}}}"
                 item["redacted"] = True

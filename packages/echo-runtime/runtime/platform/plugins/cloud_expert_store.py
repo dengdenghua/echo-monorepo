@@ -45,12 +45,7 @@ REMOTE_STORE_URL = os.environ.get(
 )
 _EXT_ROOT = extensions_root()
 LOCAL_MIRROR = (
-    _EXT_ROOT
-    / "extensions"
-    / "workbuddy-experts"
-    / "storefront"
-    / "data"
-    / "expert-store.json"
+    _EXT_ROOT / "extensions" / "workbuddy-experts" / "storefront" / "data" / "expert-store.json"
 )
 # 缓存远程数据,避免每次请求都拉全量(796KB)
 CACHE_DIR = Path(os.path.expanduser("~/.echo/cache"))

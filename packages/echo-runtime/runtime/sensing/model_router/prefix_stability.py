@@ -12,7 +12,10 @@ from typing import Any
 def canonicalize_json_schema(obj: Any) -> Any:
     """Recursively sort mapping keys while keeping sequence order intact."""
     if isinstance(obj, dict):
-        return {str(k): canonicalize_json_schema(v) for k, v in sorted(obj.items(), key=lambda kv: str(kv[0]))}
+        return {
+            str(k): canonicalize_json_schema(v)
+            for k, v in sorted(obj.items(), key=lambda kv: str(kv[0]))
+        }
     if isinstance(obj, list):
         return [canonicalize_json_schema(item) for item in obj]
     return obj
@@ -32,7 +35,9 @@ def canonicalize_tool_specs(tools: Sequence[dict[str, Any]]) -> list[dict[str, A
 
 
 def _digest_part(payload: Any) -> str:
-    encoded = json.dumps(canonicalize_json_schema(payload), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    encoded = json.dumps(
+        canonicalize_json_schema(payload), sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 

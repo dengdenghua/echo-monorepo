@@ -399,7 +399,9 @@ def _insert_turn_contract_sections(*, intent, stack, agent, messages):
     # block above.
     _irreversible_note = irreversible_turn_note_for(intent.normalized_goal)
     if _irreversible_note:
-        _insert_volatile_system_message(messages, Message(role="system", content=_irreversible_note))
+        _insert_volatile_system_message(
+            messages, Message(role="system", content=_irreversible_note)
+        )
 
     messages.insert(
         0,

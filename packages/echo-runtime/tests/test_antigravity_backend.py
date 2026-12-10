@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -650,7 +651,9 @@ def test_codebuddy_tool_result_preview_never_truncates_json_mid_object():
         "session_id": "sub_1234",
         "output": "## Core Deps\n" + ("- dependency item description line\n" * 120),
     }
-    preview = tool_result_preview([{"type": "inputText", "text": json.dumps(long_receipt, ensure_ascii=False)}])
+    preview = tool_result_preview(
+        [{"type": "inputText", "text": json.dumps(long_receipt, ensure_ascii=False)}]
+    )
     assert len(preview) <= 2000
     parsed = json.loads(preview)
     assert parsed["agent_id"] == "deps-auditor"
@@ -705,8 +708,17 @@ def test_antigravity_system_and_codex_instructions_advertise_parallel_virtual_su
         resources=ExecutionResources(token_target=1000, usd_target=1.0, deadline=9999999999.0),
     )
     req = ExecutionRequest(task, "派发2个并行子代理调研")
-    sess = Session(actor="u1", agent=agent, thread_id="thread-1", conversation_id="thread-1", turn_id="turn-1", metadata={})
-    broker = SimpleNamespace(catalog=SimpleNamespace(names=("read_file", "call_agent", "call_agent_parallel")))
+    sess = Session(
+        actor="u1",
+        agent=agent,
+        thread_id="thread-1",
+        conversation_id="thread-1",
+        turn_id="turn-1",
+        metadata={},
+    )
+    broker = SimpleNamespace(
+        catalog=SimpleNamespace(names=("read_file", "call_agent", "call_agent_parallel"))
+    )
     stack = SimpleNamespace(executor=SimpleNamespace(registry=None))
 
     prompt = _build_antigravity_system(
@@ -740,15 +752,20 @@ def test_antigravity_system_and_codex_instructions_advertise_parallel_virtual_su
     assert "call_agent_parallel" not in single_prompt
 
     eve_registry = json.loads(
-        (Path(__file__).resolve().parents[1] / "agents" / "eve" / "agent-core" / "tool-registry.jsonc").read_text(
-            encoding="utf-8"
-        )
+        (
+            Path(__file__).resolve().parents[1]
+            / "agents"
+            / "eve"
+            / "agent-core"
+            / "tool-registry.jsonc"
+        ).read_text(encoding="utf-8")
     )
     assert "call_agent_parallel" in eve_registry["private_skills"]
 
 
 def test_host_mcp_bridge_normalizes_mcp_echo_prefix_and_validates_lifecycle_task_id(tmp_path):
     from uuid import uuid4
+
     from runtime.execution.request import ExecutionRequest, ExecutionResources, ExecutionTask
     from runtime.execution.tool_engine.host_mcp import HostMCPBridge
     from runtime.memory.journal import SubToolStartEvent
@@ -809,6 +826,7 @@ def test_host_mcp_bridge_normalizes_mcp_echo_prefix_and_validates_lifecycle_task
 
 def test_antigravity_run_role_sync_mirrors_sub_tool_events_to_journal(tmp_path, monkeypatch):
     from uuid import uuid4
+
     from runtime.execution import antigravity_roles as agy_roles
     from runtime.execution.request import (
         ExecutionRequest,

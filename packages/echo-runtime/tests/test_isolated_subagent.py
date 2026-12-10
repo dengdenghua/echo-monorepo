@@ -39,9 +39,7 @@ def _installed_coder(monkeypatch, runner):
     from runtime.execution.suckers import ephemeral_agents
 
     runner.agent_registry = SimpleNamespace(has=lambda agent_id: agent_id == "implementer")
-    monkeypatch.setattr(
-        market_bridge, "market_identity_index", lambda agents_root=None: {}
-    )
+    monkeypatch.setattr(market_bridge, "market_identity_index", lambda agents_root=None: {})
     monkeypatch.setattr(
         ephemeral_agents,
         "_EPHEMERAL_RUNNER",
@@ -181,7 +179,12 @@ def test_parallel_lanes_edit_the_same_file_in_distinct_workspaces(tmp_path, monk
     monkeypatch.setattr(skills, "_allowed_agent_ids", lambda: {"implementer"})
     result = skills._call_agent_parallel(
         [
-            {"agent_id": "implementer", "prompt": label, "isolate": True, "output_files": ["README.md"]}
+            {
+                "agent_id": "implementer",
+                "prompt": label,
+                "isolate": True,
+                "output_files": ["README.md"],
+            }
             for label in ("alpha", "beta")
         ],
         session=parent,

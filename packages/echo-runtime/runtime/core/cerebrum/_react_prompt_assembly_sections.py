@@ -181,15 +181,19 @@ _COMPACT_CODE_SKILL_SELECTION_CONTRACT = (
 
 def _trim_base_prompt_for_pure_code(prompt: str, *, keep_subagents: bool = False) -> str:
     """Drop unused memory/subagent sections and steer pure code-mode turns to apply_patch."""
-    prompt = prompt.replace(
-        "`propose_patch`(diff)",
-        "`apply_patch`(跨文件原子diff，多文件重构首选)",
-    ).replace(
-        "propose_patch(diff)",
-        "apply_patch(跨文件原子diff，多文件重构首选)",
-    ).replace(
-        "- 含 `write_text_file` / `edit_file` / `multi_edit_file` 等写类工具",
-        "- 写同一文件或执行命令时串行；编辑不同文件路径可同轮并发，跨多文件重构优先用 apply_patch 一次原子提交",
+    prompt = (
+        prompt.replace(
+            "`propose_patch`(diff)",
+            "`apply_patch`(跨文件原子diff，多文件重构首选)",
+        )
+        .replace(
+            "propose_patch(diff)",
+            "apply_patch(跨文件原子diff，多文件重构首选)",
+        )
+        .replace(
+            "- 含 `write_text_file` / `edit_file` / `multi_edit_file` 等写类工具",
+            "- 写同一文件或执行命令时串行；编辑不同文件路径可同轮并发，跨多文件重构优先用 apply_patch 一次原子提交",
+        )
     )
     mem_idx = prompt.find("## 跨会话记忆")
     sub_idx = prompt.find("## 子 agent")

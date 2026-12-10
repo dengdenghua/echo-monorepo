@@ -128,7 +128,7 @@ def _rmtree_force(path: Path) -> None:
         try:
             os.chmod(target, stat.S_IWRITE)
             func(target)
-        except OSError:
+        except OSError:  # noqa: BLE001 — best-effort readonly cleanup during rmtree
             pass
 
     shutil.rmtree(path, onexc=_clear_readonly)

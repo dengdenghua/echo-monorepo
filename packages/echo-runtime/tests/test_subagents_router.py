@@ -846,6 +846,7 @@ def test_local_workspace_access_resolves_owned_thread_workspace_for_dispatch(
 ) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from runtime.memory.threads import ThreadStateStore
     from runtime.safety.auth import Identity, IdentityStore
     from runtime.sensing.gateway.subagents_router import create_subagents_router
@@ -913,6 +914,7 @@ def test_session_message_provides_host_session_and_raises_on_failure(
 ) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from runtime.execution.subagents.sessions import SubagentSessionStore
     from runtime.memory.threads import ThreadStateStore
     from runtime.safety.auth import Identity, IdentityStore
@@ -981,4 +983,3 @@ def test_session_message_provides_host_session_and_raises_on_failure(
     )
     assert err_resp.status_code == 400
     assert "boom" in err_resp.json()["detail"]
-

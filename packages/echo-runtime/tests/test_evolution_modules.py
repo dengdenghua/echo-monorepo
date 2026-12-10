@@ -1096,9 +1096,7 @@ class TestAgentCompetitorScorecard:
             assert report["summary"]["behavioral_ready"] is True
             assert report["summary"]["behavioral_echo_pass_pow_k"] == 1.0
             assert report["summary"]["behavioral_codex_pass_pow_k"] == 0.96
-            failing_ids = {
-                check["id"] for check in report["checks"] if not check.get("passed")
-            }
+            failing_ids = {check["id"] for check in report["checks"] if not check.get("passed")}
             assert failing_ids <= {
                 "e2e_required_domains_ready",
                 "echo.repo_context_quality.v1:ready",

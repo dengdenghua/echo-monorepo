@@ -14,12 +14,17 @@ from runtime.execution.tool_engine.session_metadata import project_tool_session_
 from runtime.platform.models import ParsedIntent
 from runtime.platform.process.task_supervisor import TaskSupervisor, TaskSupervisorStore
 from runtime.protocol import AgentMessageItem, Turn, TurnParams, TurnStatus, UserMessageItem
-from runtime.sensing.gateway.realtime_turn_outcome import _record_task_run_finished, _turn_final_answer
+from runtime.sensing.gateway.realtime_turn_outcome import (
+    _record_task_run_finished,
+    _turn_final_answer,
+)
 from runtime.sensing.gateway.task_runs_router import create_task_runs_router
 
 
 def test_turn_final_answer_and_record_finished_persist_result_summary(tmp_path) -> None:
-    supervisor = TaskSupervisor(TaskSupervisorStore(tmp_path / "task_runs.json"), holder_id="worker-a")
+    supervisor = TaskSupervisor(
+        TaskSupervisorStore(tmp_path / "task_runs.json"), holder_id="worker-a"
+    )
     answer_text = (
         "已完成核心指标分析：\n\n"
         "```echo-ui\n"
@@ -66,9 +71,16 @@ def test_turn_final_answer_and_record_finished_persist_result_summary(tmp_path) 
     assert "result_summary" not in failed_record.metadata
 
 
-def _make_assembly_state(*, user_context: dict[str, Any], metadata: dict[str, Any] | None = None) -> _AssemblyState:
+def _make_assembly_state(
+    *, user_context: dict[str, Any], metadata: dict[str, Any] | None = None
+) -> _AssemblyState:
     return _AssemblyState(
-        intent=ParsedIntent(raw="汇总测试", intent_type="task", normalized_goal="汇总测试", user_context=user_context),
+        intent=ParsedIntent(
+            raw="汇总测试",
+            intent_type="task",
+            normalized_goal="汇总测试",
+            user_context=user_context,
+        ),
         agent=None,
         stack=None,
         executor=None,
@@ -93,7 +105,9 @@ def test_core_guidance_injects_desktop_ephemeral_ui_only_when_supported() -> Non
     _assemble_core_guidance(plain_state)
     assert all("<desktop-ephemeral-ui>" not in part for part in plain_state.system_parts)
 
-    desktop_state = _make_assembly_state(user_context={"mode": "code", "ephemeral_ui_supported": True})
+    desktop_state = _make_assembly_state(
+        user_context={"mode": "code", "ephemeral_ui_supported": True}
+    )
     _assemble_core_guidance(desktop_state)
     joined = "\n".join(desktop_state.system_parts)
     assert "<desktop-ephemeral-ui>" in joined
@@ -106,7 +120,11 @@ def test_core_guidance_injects_desktop_ephemeral_ui_only_when_supported() -> Non
 
 def test_session_metadata_and_task_runs_router_propagate_ephemeral_ui_flag(tmp_path) -> None:
     projected = project_tool_session_metadata(
-        {"mode": "code", "ephemeral_ui_supported": True, "metadata": {"ephemeral_ui_supported": True}}
+        {
+            "mode": "code",
+            "ephemeral_ui_supported": True,
+            "metadata": {"ephemeral_ui_supported": True},
+        }
     )
     assert projected["ephemeral_ui_supported"] is True
 
@@ -116,7 +134,9 @@ def test_session_metadata_and_task_runs_router_propagate_ephemeral_ui_flag(tmp_p
         _connections: tuple[Any, ...] = ()
         _active_turn_threads: set[str] = set()
 
-        async def _invoke_turn_start(self, params: dict[str, Any], connection: Any) -> dict[str, Any]:
+        async def _invoke_turn_start(
+            self, params: dict[str, Any], connection: Any
+        ) -> dict[str, Any]:
             captured_params.append(params)
             await connection.notify("turn/started", {"turn": {"id": "turn_ui_1"}})
             return {"turn": {"id": "turn_ui_1"}}

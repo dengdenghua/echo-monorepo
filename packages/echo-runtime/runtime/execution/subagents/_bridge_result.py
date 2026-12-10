@@ -139,7 +139,11 @@ class _SubagentResultMixin:
                     )
                 if _in_tok > 0 or _out_tok > 0:
                     _turn_key = (
-                        (self._trace_context.get("turn_id") if isinstance(self._trace_context, dict) else None)
+                        (
+                            self._trace_context.get("turn_id")
+                            if isinstance(self._trace_context, dict)
+                            else None
+                        )
                         or self._active_session.get("session_id")
                         or f"{int(self._spawn_started_at * 1_000_000)}"
                     )

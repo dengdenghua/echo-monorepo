@@ -56,7 +56,10 @@ def _build_dsh_system(
     ]
     if tool_free:
         extra_stable.append(
-            ("tool_policy", "仅给出当前任务要求的回复，遵循指定的格式、语言和长度，不调用任何工具。")
+            (
+                "tool_policy",
+                "仅给出当前任务要求的回复，遵循指定的格式、语言和长度，不调用任何工具。",
+            )
         )
     else:
         extra_stable.append(
@@ -94,7 +97,9 @@ def _build_dsh_system(
         goal=request.instruction,
         registry=stack.executor.registry,
         extra_stable=extra_stable,
-        volatile_sections=(("workspace", f"当前工作区：{workspace}。历史权限说明不代表当前状态。"),),
+        volatile_sections=(
+            ("workspace", f"当前工作区：{workspace}。历史权限说明不代表当前状态。"),
+        ),
     )
 
 

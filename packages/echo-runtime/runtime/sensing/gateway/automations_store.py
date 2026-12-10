@@ -102,7 +102,9 @@ class AutomationsStore:
     """Thread-safe JSON store for Agent Automations and their execution Inbox."""
 
     def __init__(self, path: Path | None = None) -> None:
-        self._path = Path(path) if path is not None else app_paths().data_dir / "automations" / "store.json"
+        self._path = (
+            Path(path) if path is not None else app_paths().data_dir / "automations" / "store.json"
+        )
         self._lock = threading.RLock()
 
     def _read(self) -> dict[str, list[dict[str, Any]]]:
@@ -110,7 +112,9 @@ class AutomationsStore:
         if not isinstance(raw, dict):
             return {"automations": [], "runs": []}
         return {
-            "automations": [dict(item) for item in raw.get("automations") or [] if isinstance(item, dict)],
+            "automations": [
+                dict(item) for item in raw.get("automations") or [] if isinstance(item, dict)
+            ],
             "runs": [dict(item) for item in raw.get("runs") or [] if isinstance(item, dict)],
         }
 

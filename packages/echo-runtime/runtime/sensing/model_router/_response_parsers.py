@@ -91,12 +91,15 @@ def extract_openai_compat_cache_usage(data: dict[str, Any]) -> tuple[int, int]:
     usage = _extract_usage_dict(data)
     if usage is None:
         return 0, 0
-    prompt_details = _coerce_usage(
-        usage.get("prompt_tokens_details")
-        or usage.get("promptTokensDetails")
-        or usage.get("input_token_details")
-        or usage.get("inputTokenDetails")
-    ) or {}
+    prompt_details = (
+        _coerce_usage(
+            usage.get("prompt_tokens_details")
+            or usage.get("promptTokensDetails")
+            or usage.get("input_token_details")
+            or usage.get("inputTokenDetails")
+        )
+        or {}
+    )
     cache_read = _int_from_any(
         prompt_details.get("cached_tokens")
         or prompt_details.get("cachedTokens")

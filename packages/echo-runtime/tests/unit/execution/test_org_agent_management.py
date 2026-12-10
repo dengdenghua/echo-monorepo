@@ -62,7 +62,9 @@ def _seed_disk_agent(agents_dir: Path, agent_id: str, name: str) -> None:
     )
 
 
-def test_build_echo_org_roster_prompt_includes_agents_routing_and_guardrails(tmp_path: Path) -> None:
+def test_build_echo_org_roster_prompt_includes_agents_routing_and_guardrails(
+    tmp_path: Path,
+) -> None:
     reg = AgentRegistry()
     reg.register(_make_stub_agent("echo", "Echo", "self"))
     reg.register(_make_stub_agent("kane", "Kane", "Engineering partner"))
@@ -144,7 +146,9 @@ def test_org_agent_management_skills_crud_and_core_protection(tmp_path: Path, mo
     assert disabled_res["success"] is True
     assert disabled_res["enabled"] is False
     assert any(a["agent_id"] == "qa_bot" for a in _list_org_agents(include_disabled=True)["agents"])
-    assert not any(a["agent_id"] == "qa_bot" for a in _list_org_agents(include_disabled=False)["agents"])
+    assert not any(
+        a["agent_id"] == "qa_bot" for a in _list_org_agents(include_disabled=False)["agents"]
+    )
 
     enabled_res = _toggle_org_agent(agent_id="qa_bot", enabled=True)
     assert enabled_res["success"] is True

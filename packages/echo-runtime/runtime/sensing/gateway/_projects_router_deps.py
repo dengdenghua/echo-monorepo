@@ -495,11 +495,13 @@ def build_projects_deps(
         if model_router is not None:
             from runtime.projectos.llm_hooks import create_llm_hooks
 
-            return create_llm_hooks(
-                model_router,
-                **({"model": planning_model} if planning_model else {}),
-                subagent_runner=subagent_runner,
-            )
+            if planning_model:
+                return create_llm_hooks(
+                    model_router,
+                    model=planning_model,
+                    subagent_runner=subagent_runner,
+                )
+            return create_llm_hooks(model_router, subagent_runner=subagent_runner)
         return {
             "generate_milestones": stub_generate_milestones,
             "decompose_tasks": stub_decompose_tasks,

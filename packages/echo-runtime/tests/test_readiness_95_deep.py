@@ -161,9 +161,7 @@ def test_multiline_sticky_facts_survive_30_turn_compaction() -> None:
         {
             "role": "user",
             "content": (
-                "先看下背景上下文\n"
-                "必须 使用 pytest 验证所有变更\n"
-                "不要 擅自改动数据库表结构"
+                "先看下背景上下文\n必须 使用 pytest 验证所有变更\n不要 擅自改动数据库表结构"
             ),
         }
     ]

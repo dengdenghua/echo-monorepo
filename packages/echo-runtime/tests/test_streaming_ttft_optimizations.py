@@ -78,7 +78,11 @@ def test_gemini_router_true_sse_streaming() -> None:
             return _StreamResp()
 
     router = GeminiModelRouter(api_key="k", default_model="gemini-2.5-flash", client=_FakeClient())
-    events = list(router.call_stream(ModelRequest(model="gemini-2.5-flash", messages=[Message(role="user", content="hi")])))
+    events = list(
+        router.call_stream(
+            ModelRequest(model="gemini-2.5-flash", messages=[Message(role="user", content="hi")])
+        )
+    )
     assert [e.type for e in events] == ["thinking_delta", "text_delta", "text_delta", "done"]
     assert events[-1].final is not None
     assert events[-1].final.text == "你好世界"
@@ -110,8 +114,14 @@ def test_ollama_router_true_sse_streaming() -> None:
             assert url.endswith("/v1/chat/completions")
             return _StreamResp()
 
-    router = OllamaModelRouter(base_url="http://localhost:11434", client=_FakeClient(), auto_detect=False)
-    events = list(router.call_stream(ModelRequest(model="llama3.2", messages=[Message(role="user", content="hi")])))
+    router = OllamaModelRouter(
+        base_url="http://localhost:11434", client=_FakeClient(), auto_detect=False
+    )
+    events = list(
+        router.call_stream(
+            ModelRequest(model="llama3.2", messages=[Message(role="user", content="hi")])
+        )
+    )
     text_deltas = [e.delta for e in events if e.type == "text_delta"]
     assert text_deltas == ["hello ", "ollama"]
     assert events[-1].type == "done" and events[-1].final.text == "hello ollama"
@@ -130,11 +140,13 @@ def test_openai_compat_stream_parses_json_once(monkeypatch) -> None:
 
     monkeypatch.setattr(stream_mod.json, "loads", counting_loads)
     resp = SimpleNamespace(
-        iter_lines=lambda: iter([
-            'data: {"choices":[{"delta":{"content":"a"},"finish_reason":null}]}',
-            'data: {"choices":[{"delta":{"content":"b"},"finish_reason":"stop"}]}',
-            "data: [DONE]",
-        ])
+        iter_lines=lambda: iter(
+            [
+                'data: {"choices":[{"delta":{"content":"a"},"finish_reason":null}]}',
+                'data: {"choices":[{"delta":{"content":"b"},"finish_reason":"stop"}]}',
+                "data: [DONE]",
+            ]
+        )
     )
     events = list(iter_openai_sse(resp, model="gpt-4o-mini", provider="openai_compat"))
     assert [e.delta for e in events if e.type == "text_delta"] == ["a", "b"]
@@ -269,7 +281,9 @@ async def test_detached_emitter_single_owner_probe_and_lightweight_snapshot() ->
     from runtime.memory.threads.store import ThreadStateStore
 
     store = ThreadStateStore()
-    created = store.create(metadata={"owner_actor_id": "alice"}, values={"messages": [{"text": "big"}]})
+    created = store.create(
+        metadata={"owner_actor_id": "alice"}, values={"messages": [{"text": "big"}]}
+    )
     snap = store.get_access_snapshot(created["thread_id"])
     assert snap is not None
     assert snap["metadata"]["owner_actor_id"] == "alice"
@@ -322,6 +336,8 @@ def test_git_status_summary_cache_hit_and_head_invalidation(monkeypatch, tmp_pat
     head_file.write_text("ref: refs/heads/feat\n", encoding="utf-8")
     import os
 
-    os.utime(head_file, ns=(head_file.stat().st_atime_ns + 1000, head_file.stat().st_mtime_ns + 1000))
+    os.utime(
+        head_file, ns=(head_file.stat().st_atime_ns + 1000, head_file.stat().st_mtime_ns + 1000)
+    )
     proj._git_status_summary(tmp_path)
     assert calls == 8

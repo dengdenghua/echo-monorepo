@@ -22,9 +22,7 @@ from runtime.safety.auth.scope import TenantScope, tenant_scoped_path
 from runtime.safety.auth.url_guard import check_url, safe_httpx_request
 
 PUSH_SCHEMA = "echo.assistant_push.v1"
-VALID_PUSH_KINDS = frozenset(
-    {"ntfy", "bark", "webhook", "feishu", "dingtalk", "slack", "telegram"}
-)
+VALID_PUSH_KINDS = frozenset({"ntfy", "bark", "webhook", "feishu", "dingtalk", "slack", "telegram"})
 VALID_PUSH_EVENTS = frozenset({"briefing", "email_draft", "watch_alert", "pause_change"})
 VALID_REMOTE_ACTIONS = frozenset(
     {"approve_briefing", "dismiss_briefing", "pause_assistant", "resume_assistant"}
@@ -172,12 +170,15 @@ class AssistantPushStore:
             raise ValueError("push target label must not be empty")
         clean_id = (target_id or f"psh_{uuid4().hex[:10]}").strip().lower()
         clean_events = [
-            e for e in (events if events is not None else ["briefing", "email_draft", "watch_alert"])
+            e
+            for e in (events if events is not None else ["briefing", "email_draft", "watch_alert"])
             if e in VALID_PUSH_EVENTS
         ]
         if not clean_events:
             clean_events = ["briefing", "email_draft"]
-        clean_cfg = {str(k): str(v).strip()[:1000] for k, v in (config or {}).items() if v is not None}
+        clean_cfg = {
+            str(k): str(v).strip()[:1000] for k, v in (config or {}).items() if v is not None
+        }
 
         with _LOCK:
             state = self._read()
@@ -187,18 +188,14 @@ class AssistantPushStore:
             )
             now = _now_iso()
             existing_cfg: dict[str, Any] = (
-                dict(targets[existing_idx].get("config") or {})
-                if existing_idx is not None
-                else {}
+                dict(targets[existing_idx].get("config") or {}) if existing_idx is not None else {}
             )
             merged_cfg = dict(clean_cfg)
             for sec_key in _SECRET_CONFIG_KEYS:
                 if merged_cfg.get(sec_key) == _REDACT_MASK and existing_cfg.get(sec_key):
                     merged_cfg[sec_key] = existing_cfg[sec_key]
             created_at = (
-                targets[existing_idx].get("created_at", now)
-                if existing_idx is not None
-                else now
+                targets[existing_idx].get("created_at", now) if existing_idx is not None else now
             )
             record = {
                 "id": clean_id,
@@ -344,11 +341,7 @@ def execute_remote_action_token(
     try:
         record = push_store.consume_token(token)
     except ValueError as primary_err:
-        if (
-            store is not None
-            or scope is not None
-            or "not found" not in str(primary_err)
-        ):
+        if store is not None or scope is not None or "not found" not in str(primary_err):
             raise
         tenants_root = app_paths().data_dir / "assistant" / "tenants"
         matched: tuple[dict[str, Any], AssistantDutyStore] | None = None
@@ -518,7 +511,11 @@ def dispatch_assistant_push(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Fan out an assistant push notification across configured targets."""
-    if event_kind != "pause_change" and event_kind != "test" and is_assistant_globally_paused(scope):
+    if (
+        event_kind != "pause_change"
+        and event_kind != "test"
+        and is_assistant_globally_paused(scope)
+    ):
         return {"ok": True, "sent": 0, "skipped": "assistant_paused", "results": []}
 
     push_store = store or AssistantPushStore(scope=scope)

@@ -182,9 +182,17 @@ def _swarm_handler(
 
     if op == "add":
         if not str(name or "").strip():
-            return {"success": False, "ok": False, "error": "name is required for swarm(action='add')"}
+            return {
+                "success": False,
+                "ok": False,
+                "error": "name is required for swarm(action='add')",
+            }
         if not str(brief or "").strip() and not tasks:
-            return {"success": False, "ok": False, "error": "brief or tasks is required for swarm(action='add')"}
+            return {
+                "success": False,
+                "ok": False,
+                "error": "brief or tasks is required for swarm(action='add')",
+            }
         session = _resolve_or_create_session(
             manager,
             session_id=session_id,
@@ -193,7 +201,11 @@ def _swarm_handler(
             create_if_missing=True,
         )
         assert session is not None
-        workspace_mode = "worktree" if str(workspace or "").strip().lower() in {"worktree", "share", "branch"} else "inherit"
+        workspace_mode = (
+            "worktree"
+            if str(workspace or "").strip().lower() in {"worktree", "share", "branch"}
+            else "inherit"
+        )
         spawned = manager.add_workers_batch(
             session.session_id,
             name=name,
@@ -221,11 +233,21 @@ def _swarm_handler(
         create_if_missing=False,
     )
     if session is None:
-        return {"success": True, "ok": True, "session_id": None, "workers": [], "recent_messages": []}
+        return {
+            "success": True,
+            "ok": True,
+            "session_id": None,
+            "workers": [],
+            "recent_messages": [],
+        }
 
     if op == "post":
         if not str(message or "").strip():
-            return {"success": False, "ok": False, "error": "message is required for swarm(action='post')"}
+            return {
+                "success": False,
+                "ok": False,
+                "error": "message is required for swarm(action='post')",
+            }
         posted = manager.post_message(
             session.session_id,
             sender="coordinator",
@@ -243,7 +265,11 @@ def _swarm_handler(
 
     if op == "model":
         if not str(name or "").strip() or not str(model or "").strip():
-            return {"success": False, "ok": False, "error": "name and model are required for swarm(action='model')"}
+            return {
+                "success": False,
+                "ok": False,
+                "error": "name and model are required for swarm(action='model')",
+            }
         updated = manager.switch_worker_model(
             session.session_id,
             name.strip(),
@@ -252,11 +278,20 @@ def _swarm_handler(
             retry=True,
         )
         latest = manager.get_session(session.session_id) or session
-        return {"success": True, "ok": True, "worker": _worker_summary(updated), **_session_snapshot(latest)}
+        return {
+            "success": True,
+            "ok": True,
+            "worker": _worker_summary(updated),
+            **_session_snapshot(latest),
+        }
 
     if op == "kill":
         if not str(name or "").strip():
-            return {"success": False, "ok": False, "error": "name is required for swarm(action='kill')"}
+            return {
+                "success": False,
+                "ok": False,
+                "error": "name is required for swarm(action='kill')",
+            }
         try:
             killed = manager.kill_worker(session.session_id, name.strip(), force=bool(force))
         except ValueError as exc:
@@ -272,7 +307,12 @@ def _swarm_handler(
                 }
             return {"success": False, "ok": False, "error": detail}
         latest = manager.get_session(session.session_id) or session
-        return {"success": True, "ok": True, "worker": _worker_summary(killed), **_session_snapshot(latest)}
+        return {
+            "success": True,
+            "ok": True,
+            "worker": _worker_summary(killed),
+            **_session_snapshot(latest),
+        }
 
     if op == "wait":
         bounded = max(0.5, min(180.0, float(timeout_s or 60.0)))
@@ -310,25 +350,64 @@ def register_swarm_tool(registry: SkillRegistry) -> int:
                 "enum": ["title", "add", "status", "post", "model", "kill", "wait"],
                 "description": "Swarm action to run inside the current conversation.",
             },
-            "name": {"type": "string", "description": "Worker roster name (or base name when tasks/n > 1)."},
-            "brief": {"type": "string", "description": "Assignment brief and done criteria for the worker."},
-            "role": {"type": "string", "description": "Builtin or registered role, e.g. researcher, reviewer, worktree_writer."},
+            "name": {
+                "type": "string",
+                "description": "Worker roster name (or base name when tasks/n > 1).",
+            },
+            "brief": {
+                "type": "string",
+                "description": "Assignment brief and done criteria for the worker.",
+            },
+            "role": {
+                "type": "string",
+                "description": "Builtin or registered role, e.g. researcher, reviewer, worktree_writer.",
+            },
             "model": {"type": "string", "description": "Optional pinned model override."},
             "workspace": {
                 "type": "string",
                 "enum": ["inherit", "worktree", "share", "branch"],
                 "description": "Use worktree/share/branch for isolated file edits; inherit for readers/verifiers.",
             },
-            "fork": {"type": "string", "description": "Optional parent worker name or 'coordinator' to fork context from."},
-            "tasks": {"type": "array", "items": {"type": "string"}, "description": "Optional per-worker shard targets."},
-            "n": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional homogeneous worker count."},
-            "message": {"type": "string", "description": "Board message (supports @worker or @all wakeups) for action='post'."},
-            "title": {"type": "string", "description": "Swarm title for action='title' or session creation."},
-            "goal": {"type": "string", "description": "Swarm goal for action='title' or session creation."},
+            "fork": {
+                "type": "string",
+                "description": "Optional parent worker name or 'coordinator' to fork context from.",
+            },
+            "tasks": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional per-worker shard targets.",
+            },
+            "n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16,
+                "description": "Optional homogeneous worker count.",
+            },
+            "message": {
+                "type": "string",
+                "description": "Board message (supports @worker or @all wakeups) for action='post'.",
+            },
+            "title": {
+                "type": "string",
+                "description": "Swarm title for action='title' or session creation.",
+            },
+            "goal": {
+                "type": "string",
+                "description": "Swarm goal for action='title' or session creation.",
+            },
             "reason": {"type": "string", "description": "Reason when switching worker model."},
-            "force": {"type": "boolean", "description": "Override Land-before-Kill guard when killing a worktree worker."},
-            "timeout_s": {"type": "number", "description": "Wait timeout in seconds (1-180) for action='wait'."},
-            "session_id": {"type": "string", "description": "Optional explicit swarm session ID (defaults to current thread)."},
+            "force": {
+                "type": "boolean",
+                "description": "Override Land-before-Kill guard when killing a worktree worker.",
+            },
+            "timeout_s": {
+                "type": "number",
+                "description": "Wait timeout in seconds (1-180) for action='wait'.",
+            },
+            "session_id": {
+                "type": "string",
+                "description": "Optional explicit swarm session ID (defaults to current thread).",
+            },
         },
         "required": ["action"],
     }

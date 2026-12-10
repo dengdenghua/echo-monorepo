@@ -247,9 +247,12 @@ def _apply_low_integrity_label(path: str, adv: Any, k32: Any) -> None:
             present = wintypes.BOOL()
             defaulted = wintypes.BOOL()
             sacl = ctypes.c_void_p()
-            if adv.GetSecurityDescriptorSacl(
-                sd, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)
-            ) and present.value:
+            if (
+                adv.GetSecurityDescriptorSacl(
+                    sd, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)
+                )
+                and present.value
+            ):
                 err = adv.SetNamedSecurityInfoW(
                     path, _SE_FILE_OBJECT, _LABEL_SECURITY_INFORMATION, None, None, None, sacl
                 )

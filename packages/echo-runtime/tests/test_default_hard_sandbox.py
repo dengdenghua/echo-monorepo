@@ -11,14 +11,12 @@ from pathlib import Path
 import pytest
 
 from runtime.core.cerebrum.env_health import run_startup_canary
-from runtime.safety.sandboxing import sandbox as sandbox_mod
 from runtime.safety.sandboxing.sandbox import (
     BubblewrapBackend,
     LandlockBackend,
     SandboxPolicy,
     SandboxViolation,
     WindowsAppContainerBackend,
-    WindowsMXCBackend,
     WindowsRestrictedBackend,
     Wsl2SandboxBackend,
     _reset_process_backend_cache,
@@ -45,7 +43,9 @@ def test_windows_path_to_wsl_translation():
 def test_wsl2_backend_transform_wraps_and_rejects_escape(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
-    monkeypatch.setattr("shutil.which", lambda name: r"C:\Windows\System32\wsl.exe" if name == "wsl.exe" else None)
+    monkeypatch.setattr(
+        "shutil.which", lambda name: r"C:\Windows\System32\wsl.exe" if name == "wsl.exe" else None
+    )
     policy = SandboxPolicy(workspace=ws, allow_network=False)
     argv, env, _cwd = Wsl2SandboxBackend(distro="Debian-13").transform(
         ["python3", "-c", "print(1)"],
@@ -100,7 +100,13 @@ def test_windows_restricted_backend_probe_and_kernel_write_isolation(tmp_path):
         [cmd_exe, "/d", "/c", r"echo bad>..\outside-write.txt"], policy_rw.env_for(), ws, policy_rw
     )
     res_esc = subprocess.run(
-        argv_esc, env=env_esc, cwd=cwd_esc, capture_output=True, text=True, errors="replace", timeout=20
+        argv_esc,
+        env=env_esc,
+        cwd=cwd_esc,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=20,
     )
     assert res_esc.returncode != 0
     assert not blocked_out.exists()
@@ -113,7 +119,13 @@ def test_windows_restricted_backend_probe_and_kernel_write_isolation(tmp_path):
         [cmd_exe, "/d", "/c", "echo bad>blocked.txt"], policy_ro.env_for(), ro_ws, policy_ro
     )
     res_ro = subprocess.run(
-        ro_argv, env=ro_env, cwd=ro_cwd, capture_output=True, text=True, errors="replace", timeout=20
+        ro_argv,
+        env=ro_env,
+        cwd=ro_cwd,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=20,
     )
     assert res_ro.returncode != 0
     assert not ro_target.exists()
@@ -167,7 +179,9 @@ def test_windows_appcontainer_full_isolation(tmp_path, mode):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows default auto posture test")
-def test_windows_auto_resolves_hard_without_degraded_warning(tmp_path, monkeypatch, caplog, clean_sandbox_cache):
+def test_windows_auto_resolves_hard_without_degraded_warning(
+    tmp_path, monkeypatch, caplog, clean_sandbox_cache
+):
     monkeypatch.setenv("ECHO_PROCESS_SANDBOX", "auto")
     monkeypatch.delenv("ECHO_WINDOWS_APPCONTAINER_SANDBOX", raising=False)
     monkeypatch.delenv("ECHO_WINDOWS_RESTRICTED_SANDBOX", raising=False)

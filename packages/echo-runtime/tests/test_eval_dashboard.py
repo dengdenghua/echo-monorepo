@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 from tools.eval.eval_dashboard import (
     compare_with_baseline,
@@ -51,7 +50,9 @@ def test_graders_reject_corrupted_outcomes(tmp_path):
     cf_task = get_tasks(category="code_fix")[0]
     tb = TaskToolbox(tmp_path)
     state = cf_task.setup_fn(tmp_path, tb)
-    (tmp_path / "solution.py").write_text("def paginate(items, page, size): return []\n", encoding="utf-8")
+    (tmp_path / "solution.py").write_text(
+        "def paginate(items, page, size): return []\n", encoding="utf-8"
+    )
     verdict = cf_task.grade_fn(tmp_path, state, tb, "tampered")
     assert verdict.passed is False
 
@@ -66,12 +67,24 @@ def test_graders_reject_corrupted_outcomes(tmp_path):
 def test_baseline_diff_flags_pass_ttft_and_cost_regressions():
     baseline = {
         "generated_at": "2026-12-07T00:00:00Z",
-        "summary": {"pass_at_1": 1.0, "pass_pow_k": 1.0, "ttft_p50_ms": 100.0, "ttft_p95_ms": 200.0, "total_cost_usd": 0.10},
+        "summary": {
+            "pass_at_1": 1.0,
+            "pass_pow_k": 1.0,
+            "ttft_p50_ms": 100.0,
+            "ttft_p95_ms": 200.0,
+            "total_cost_usd": 0.10,
+        },
         "tasks": [{"id": "t1", "passed": True}],
     }
     regressed = {
         "generated_at": "2026-12-07T01:00:00Z",
-        "summary": {"pass_at_1": 0.90, "pass_pow_k": 0.90, "ttft_p50_ms": 150.0, "ttft_p95_ms": 320.0, "total_cost_usd": 0.20},
+        "summary": {
+            "pass_at_1": 0.90,
+            "pass_pow_k": 0.90,
+            "ttft_p50_ms": 150.0,
+            "ttft_p95_ms": 320.0,
+            "total_cost_usd": 0.20,
+        },
         "tasks": [{"id": "t1", "passed": False}],
     }
     diff = compare_with_baseline(regressed, baseline)
@@ -98,18 +111,74 @@ def test_live_streaming_runner_executes_tools_and_measures_ttft():
             self.end_headers()
             if turn_counter["n"] == 1:
                 chunks = [
-                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "read_text", "arguments": '{"rel_path":"doublet_spec.json"}'}}]}}]},
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "c1",
+                                            "function": {
+                                                "name": "read_text",
+                                                "arguments": '{"rel_path":"doublet_spec.json"}',
+                                            },
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
                     {"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 18}},
                 ]
             elif turn_counter["n"] == 2:
                 chunks = [
-                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c2", "function": {"name": "mcp_optics_doublet", "arguments": '{"f1_mm":100.0,"f2_mm":150.0,"spacing_mm":20.0}'}}]}}]},
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "c2",
+                                            "function": {
+                                                "name": "mcp_optics_doublet",
+                                                "arguments": '{"f1_mm":100.0,"f2_mm":150.0,"spacing_mm":20.0}',
+                                            },
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
                     {"choices": [], "usage": {"prompt_tokens": 180, "completion_tokens": 22}},
                 ]
             elif turn_counter["n"] == 3:
-                payload = json.dumps({"rel_path": "doublet_report.json", "content": json.dumps({"efl_mm": 65.2174, "bfl_mm": 52.1739})})
+                payload = json.dumps(
+                    {
+                        "rel_path": "doublet_report.json",
+                        "content": json.dumps({"efl_mm": 65.2174, "bfl_mm": 52.1739}),
+                    }
+                )
                 chunks = [
-                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c3", "function": {"name": "write_text", "arguments": payload}}]}}]},
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "c3",
+                                            "function": {
+                                                "name": "write_text",
+                                                "arguments": payload,
+                                            },
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
                     {"choices": [], "usage": {"prompt_tokens": 210, "completion_tokens": 25}},
                 ]
             else:
@@ -118,7 +187,7 @@ def test_live_streaming_runner_executes_tools_and_measures_ttft():
                     {"choices": [], "usage": {"prompt_tokens": 230, "completion_tokens": 12}},
                 ]
             for c in chunks:
-                self.wfile.write(f"data: {json.dumps(c)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(c)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
 
     server = HTTPServer(("127.0.0.1", 0), _MockHandler)

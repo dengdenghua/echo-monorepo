@@ -3,6 +3,7 @@
 This is session isolation, not a VM/security sandbox. No second model runtime.
 The private Unix socket is never exposed through the network API.
 """
+
 from __future__ import annotations
 
 import atexit
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,6 +31,7 @@ class ComputerError(RuntimeError):
 
 class WorkCommand(BaseModel):
     """Validate both HTTP and model commands before any display side effect."""
+
     action: Literal["inspect", "home", "navigate", "click", "text", "key", "launch"]
     url: str = Field(default="", max_length=4096)
     text: str = Field(default="", max_length=8000)
@@ -49,10 +52,13 @@ class WorkCommand(BaseModel):
 
 class WorkComputer:
     def __init__(self, root: Path | None = None):
-        self.root = root or Path(os.environ.get("ECHO_DATA_DIR", str(Path.home() / ".echo"))) / "work-computer"
+        self.root = (
+            root
+            or Path(os.environ.get("ECHO_DATA_DIR", str(Path.home() / ".echo"))) / "work-computer"
+        )
         self.lock = threading.RLock()
         self.processes: dict[str, list[Any]] = {}
-        self.thread_active = None
+        self.thread_active: Callable[[str], bool] | None = None
 
     def directory(self, actor: str) -> Path:
         if not actor:
@@ -65,7 +71,12 @@ class WorkComputer:
         path = self.directory(actor) / "state.json"
         if path.exists():
             return json.loads(path.read_text("utf8"))
-        return {"controller": "human", "generation": secrets.token_hex(16), "threads": [], "activity": []}
+        return {
+            "controller": "human",
+            "generation": secrets.token_hex(16),
+            "threads": [],
+            "activity": [],
+        }
 
     def _save(self, actor: str, state: dict):
         path = self.directory(actor) / "state.json"
@@ -75,10 +86,16 @@ class WorkComputer:
         temporary.replace(path)
 
     def _event(self, state: dict, kind: str, label: str, thread: str = ""):
-        state["activity"] = [*state.get("activity", []), {
-            "id": secrets.token_hex(8), "at": time.time(), "kind": kind,
-            "label": label, "threadId": thread,
-        }][-60:]
+        state["activity"] = [
+            *state.get("activity", []),
+            {
+                "id": secrets.token_hex(8),
+                "at": time.time(),
+                "kind": kind,
+                "label": label,
+                "threadId": thread,
+            },
+        ][-60:]
 
     def _socket(self, actor: str) -> Path:
         return self.directory(actor) / "browser.sock"
@@ -108,51 +125,123 @@ class WorkComputer:
     def status(self, actor: str) -> dict:
         with self.lock:
             state = self._read(actor)
-            return {"schema": "echo.work_computer.v1", "running": self._alive(actor),
-                    "controller": state["controller"], "generation": state["generation"],
-                    "threads": state["threads"], "activity": state["activity"],
-                    "name": "Echo 的电脑", "width": 1280, "height": 720}
+            return {
+                "schema": "echo.work_computer.v1",
+                "running": self._alive(actor),
+                "controller": state["controller"],
+                "generation": state["generation"],
+                "threads": state["threads"],
+                "activity": state["activity"],
+                "name": "Echo 的电脑",
+                "width": 1280,
+                "height": 720,
+            }
 
     def start(self, actor: str) -> dict:
         with self.lock:
             if self._alive(actor):
                 return self.status(actor)
-            if sys.platform != "linux" or any(not shutil.which(name) for name in ("Xvfb", "xauth", "openbox", "dbus-run-session", "xdotool", "xclip")):
+            if sys.platform != "linux" or any(
+                not shutil.which(name)
+                for name in ("Xvfb", "xauth", "openbox", "dbus-run-session", "xdotool", "xclip")
+            ):
                 raise ComputerError("需要 Linux 工作桌面组件（Xvfb、Openbox、X11 输入工具）")
             # Resource bound for the local preview; one display, many owned tasks.
             if any(self._alive(owner) for owner in self.processes if owner != actor):
                 raise ComputerError("另一账户的工作会话正在运行")
             self._stop_processes(actor)
             directory = self.directory(actor)
-            executable = Path(os.environ.get("ECHO_RESOURCES_DIR", "/opt/echo-os")) / "frontend/release/linux-unpacked/echo-os-desktop"
+            executable = (
+                Path(os.environ.get("ECHO_RESOURCES_DIR", "/opt/echo-os"))
+                / "frontend/release/linux-unpacked/echo-os-desktop"
+            )
             if not executable.is_file():
                 raise ComputerError("缺少 Echo 工作浏览器")
             auth = directory / "Xauthority"
             auth.touch(mode=0o600, exist_ok=True)
-            display = next((f":{n}" for n in range(90, 100)
-                            if not Path(f"/tmp/.X11-unix/X{n}").exists() and not Path(f"/tmp/.X{n}-lock").exists()), None)
+            display = next(
+                (
+                    f":{n}"
+                    for n in range(90, 100)
+                    if not Path(f"/tmp/.X11-unix/X{n}").exists()
+                    and not Path(f"/tmp/.X{n}-lock").exists()
+                ),
+                None,
+            )
             if not display:
                 raise ComputerError("没有空闲工作显示器")
-            subprocess.run(["xauth", "-f", str(auth), "add", display, ".", secrets.token_hex(16)], check=True, capture_output=True)
-            env = {k: v for k, v in os.environ.items() if k in {
-                "PATH", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "USER", "LOGNAME",
-            }}
+            subprocess.run(
+                ["xauth", "-f", str(auth), "add", display, ".", secrets.token_hex(16)],
+                check=True,
+                capture_output=True,
+            )
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k
+                in {
+                    "PATH",
+                    "LANG",
+                    "LC_ALL",
+                    "TZ",
+                    "XDG_RUNTIME_DIR",
+                    "USER",
+                    "LOGNAME",
+                }
+            }
             home = directory / "home"
             home.mkdir(exist_ok=True, mode=0o700)
-            env.update(HOME=str(home), SHELL="/bin/bash", XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local/share"))
-            env.update(DISPLAY=display, XAUTHORITY=str(auth), ECHO_WORK_COMPUTER="1",
-                       ECHO_WORK_COMPUTER_DIR=str(directory))
+            env.update(
+                HOME=str(home),
+                SHELL="/bin/bash",
+                XDG_CONFIG_HOME=str(home / ".config"),
+                XDG_DATA_HOME=str(home / ".local/share"),
+            )
+            env.update(
+                DISPLAY=display,
+                XAUTHORITY=str(auth),
+                ECHO_WORK_COMPUTER="1",
+                ECHO_WORK_COMPUTER_DIR=str(directory),
+            )
             log = (directory / "session.log").open("wb")
             try:
-                xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp", "-auth", str(auth)], env=env, stdout=log, stderr=log, start_new_session=True)
+                xvfb = subprocess.Popen(
+                    [
+                        "Xvfb",
+                        display,
+                        "-screen",
+                        "0",
+                        "1280x720x24",
+                        "-nolisten",
+                        "tcp",
+                        "-auth",
+                        str(auth),
+                    ],
+                    env=env,
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=True,
+                )
                 self.processes[actor] = [xvfb]
                 for _ in range(60):
                     if xvfb.poll() is not None:
                         raise ComputerError("工作显示器启动失败")
                     if Path(f"/tmp/.X11-unix/X{display[1:]}").exists():
                         break
-                    time.sleep(.05)
-                browser = subprocess.Popen(["dbus-run-session", "--", str(executable), "--disable-gpu", "--disable-dev-shm-usage"], env=env, stdout=log, stderr=log, start_new_session=True)
+                    time.sleep(0.05)
+                browser = subprocess.Popen(
+                    [
+                        "dbus-run-session",
+                        "--",
+                        str(executable),
+                        "--disable-gpu",
+                        "--disable-dev-shm-usage",
+                    ],
+                    env=env,
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=True,
+                )
                 self.processes[actor].append(browser)
                 for _ in range(100):
                     if not self._alive(actor):
@@ -161,7 +250,7 @@ class WorkComputer:
                         self._rpc(actor, {"action": "inspect"})
                         break
                     except (OSError, ComputerError):
-                        time.sleep(.1)
+                        time.sleep(0.1)
                 else:
                     raise ComputerError("工作浏览器启动超时")
                 state = self._read(actor)
@@ -221,7 +310,9 @@ class WorkComputer:
     def bound(self, actor: str, thread: str) -> bool:
         with self.lock:
             path = self.root / hashlib.sha256(actor.encode()).hexdigest()[:24] / "state.json"
-            return bool(actor and thread and path.is_file() and thread in self._read(actor)["threads"])
+            return bool(
+                actor and thread and path.is_file() and thread in self._read(actor)["threads"]
+            )
 
     def frame(self, actor: str) -> dict:
         with self.lock:
@@ -229,7 +320,16 @@ class WorkComputer:
                 raise ComputerError("工作会话未运行")
             return self._rpc(actor, {"action": "frame"})
 
-    def action(self, actor: str, command: dict, *, controller: str, generation: str = "", thread: str = "", wait_seconds: float = 240) -> dict:
+    def action(
+        self,
+        actor: str,
+        command: dict,
+        *,
+        controller: str,
+        generation: str = "",
+        thread: str = "",
+        wait_seconds: float = 240,
+    ) -> dict:
         command = WorkCommand.model_validate(command).model_dump()
         deadline = time.monotonic() + wait_seconds
         waiting_recorded = False
@@ -242,11 +342,18 @@ class WorkComputer:
                     raise ComputerError("任务已停止，未执行排队操作")
                 if controller == "agent" and thread not in state["threads"]:
                     raise ComputerError("任务未绑定此工作电脑")
-                if controller == "human" and (generation != state["generation"] or state["controller"] != "human"):
+                if controller == "human" and (
+                    generation != state["generation"] or state["controller"] != "human"
+                ):
                     raise ComputerError("请先接管电脑；旧控制请求已拒绝")
                 if controller == "human" or state["controller"] == "agent":
                     result = self._rpc(actor, command)
-                    self._event(state, "operation", f"{'Echo' if controller == 'agent' else '你'} · {command.get('action', '')}", thread)
+                    self._event(
+                        state,
+                        "operation",
+                        f"{'Echo' if controller == 'agent' else '你'} · {command.get('action', '')}",
+                        thread,
+                    )
                     self._save(actor, state)
                     return result
                 if not waiting_recorded:
@@ -255,7 +362,7 @@ class WorkComputer:
                     waiting_recorded = True
             if time.monotonic() >= deadline:
                 raise ComputerError("你正在接管；电脑操作未执行。交还后请在原对话继续。")
-            time.sleep(.2)
+            time.sleep(0.2)
 
     def close(self):
         with self.lock:

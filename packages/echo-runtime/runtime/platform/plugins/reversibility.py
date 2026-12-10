@@ -34,9 +34,7 @@ class PluginEffectScope:
         effect = TrackedEffect(effect_id=effect_id, kind=kind, label=label, undo=undo)
         with self._lock:
             if self._disposed:
-                raise RuntimeError(
-                    f"plugin effect scope {self.plugin_name!r} is already disposed"
-                )
+                raise RuntimeError(f"plugin effect scope {self.plugin_name!r} is already disposed")
             self._effects.append(effect)
         return effect_id
 

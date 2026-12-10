@@ -246,7 +246,9 @@ def test_native_tool_mode_streams_explicit_final_answer_before_done() -> None:
     events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=4))
 
     assert result is not None and result.final_answer == "第一部分结果，紧接着第二部分结论。"
-    iter1_text = [evt for evt in events if evt["type"] == "text_delta" and evt.get("iteration") == 1]
+    iter1_text = [
+        evt for evt in events if evt["type"] == "text_delta" and evt.get("iteration") == 1
+    ]
     assert iter1_text == []
     iter2_deltas = [
         evt["delta"] for evt in events if evt["type"] == "text_delta" and evt.get("iteration") == 2
@@ -632,9 +634,7 @@ def test_length_truncated_protocol_text_does_not_leak_to_text_delta() -> None:
         def call_stream(self, req: Any):  # noqa: ARG002
             self.calls += 1
             if self.calls == 1:
-                leaked = (
-                    '写入 calc.py。Update: 正在创建 calc.py。Action: write_text_file({"path": "calc.py"'
-                )
+                leaked = '写入 calc.py。Update: 正在创建 calc.py。Action: write_text_file({"path": "calc.py"'
                 yield ModelStreamEvent(type="text_delta", delta=leaked)
                 yield ModelStreamEvent(
                     type="done",
@@ -737,7 +737,9 @@ def test_reflection_fast_path_propagates_journal_scope_for_usage_summary(
         runtime = SimpleNamespace(
             _reflex_router=None,
             _stack=SimpleNamespace(
-                planner=SimpleNamespace(router=_RecordingRouter(), planner_model="gemini-3.5-flash-lite"),
+                planner=SimpleNamespace(
+                    router=_RecordingRouter(), planner_model="gemini-3.5-flash-lite"
+                ),
                 journal=None,
             ),
             _record_react_trace_event=lambda *_a, **_k: None,
@@ -927,9 +929,5 @@ def test_new_python_code_without_test_guard_exempts_executed_standalone_script_o
         ),
     ]
     assert (
-        _new_python_code_without_test_guard(package_executed, "55", is_code_mode=True)
-        is not None
+        _new_python_code_without_test_guard(package_executed, "55", is_code_mode=True) is not None
     )
-
-
-

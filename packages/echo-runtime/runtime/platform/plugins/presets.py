@@ -206,7 +206,13 @@ HOST_PRESETS: dict[str, HostPreset] = {
         target_hosts=("echo-os-windows", "echo-os-macos"),
         core_plugins=("browser_control",),
         recommended_packs=("knowledge_local", "office_suite"),
-        optional_packs=("device_link", "desktop_automation", "dev_tools", "aigc_studio", "tv_cinema"),
+        optional_packs=(
+            "device_link",
+            "desktop_automation",
+            "dev_tools",
+            "aigc_studio",
+            "tv_cinema",
+        ),
     ),
     "echo_os_home_hub": HostPreset(
         id="echo_os_home_hub",
@@ -252,7 +258,11 @@ def _discover_by_id(hub: Any) -> dict[str, dict[str, Any]]:
 
 def _supports_factory_install(hub: Any, plugin_id: str) -> bool:
     store = getattr(hub, "_activation_store", None)
-    return bool(store is not None and callable(getattr(store, "is_factory", None)) and store.is_factory(plugin_id))
+    return bool(
+        store is not None
+        and callable(getattr(store, "is_factory", None))
+        and store.is_factory(plugin_id)
+    )
 
 
 def list_presets_payload(

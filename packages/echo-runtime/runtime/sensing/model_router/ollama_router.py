@@ -228,9 +228,7 @@ class OllamaModelRouter(Provider, ModelRouter):
             ) as resp:
                 if resp.status_code >= 400:
                     resp.read()
-                    raise OllamaRouterError(
-                        f"ollama http_{resp.status_code}: {resp.text[:500]}"
-                    )
+                    raise OllamaRouterError(f"ollama http_{resp.status_code}: {resp.text[:500]}")
                 yield from iter_openai_sse(
                     resp,
                     model=model,

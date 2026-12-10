@@ -149,7 +149,8 @@ async def _drive_team_topology(
     if topology is None:
         raw_roster = (intent.user_context or {}).get("agent_roster")
         valid_roster = [
-            item for item in (raw_roster if isinstance(raw_roster, list) else [])
+            item
+            for item in (raw_roster if isinstance(raw_roster, list) else [])
             if isinstance(item, dict) and item.get("agent_id")
         ]
         if len(valid_roster) >= 2 or bool((intent.user_context or {}).get("cowork_is_multi")):
@@ -664,17 +665,19 @@ async def _drive_team_topology(
                     delta_role = evt.get("role")
                     replica_idx = evt.get("replica_index")
                     rkey = (
-                        f"{delta_role}#{replica_idx}"
-                        if replica_idx is not None
-                        else str(delta_role)
-                    ) if delta_role else active_role_key
+                        (
+                            f"{delta_role}#{replica_idx}"
+                            if replica_idx is not None
+                            else str(delta_role)
+                        )
+                        if delta_role
+                        else active_role_key
+                    )
                     streamed_chars[rkey] = streamed_chars.get(rkey, 0) + len(chunk)
             elif ekind == "team_role_end":
                 role_label = str(evt.get("role") or "role")
                 replica_idx = evt.get("replica_index")
-                rkey = (
-                    f"{role_label}#{replica_idx}" if replica_idx is not None else role_label
-                )
+                rkey = f"{role_label}#{replica_idx}" if replica_idx is not None else role_label
                 role_streamed = streamed_chars.pop(rkey, 0)
                 if evt.get("status") == "error":
                     await state.flush(

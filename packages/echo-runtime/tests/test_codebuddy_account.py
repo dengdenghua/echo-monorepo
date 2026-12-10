@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from runtime.execution import codebuddy_account as account
-from runtime.execution.acp_client import AcpError, AcpRpcError
+from runtime.execution.acp_client import AcpRpcError
 from runtime.execution.codebuddy_events import CodeBuddyError
 from runtime.sensing.gateway import _config_endpoints_codebuddy as endpoints
 
@@ -71,7 +71,9 @@ class _FakeAcpClient:
 
 
 def _patch_cli(monkeypatch, tmp_path):
-    monkeypatch.setattr(account, "inspect_readiness", lambda _scope=None: {"available": True, "reason": None})
+    monkeypatch.setattr(
+        account, "inspect_readiness", lambda _scope=None: {"available": True, "reason": None}
+    )
     monkeypatch.setattr(account, "executable", lambda: "codebuddy.cmd")
     monkeypatch.setattr(
         account, "command", lambda _: ["C:/Program Files/node.exe", "C:/a'b/cli.js"]
@@ -243,7 +245,9 @@ def test_service_cancel_and_error_handling(tmp_path, monkeypatch):
         return client
 
     async def cancel_scenario():
-        service = account.CodeBuddyAccountService(client_factory=cancel_factory, probe_timeout_s=0.05)
+        service = account.CodeBuddyAccountService(
+            client_factory=cancel_factory, probe_timeout_s=0.05
+        )
         started = await service.start_login(method_id="internal")
         assert started["auth_url"] is None
         stale = await service.cancel_login("wrong-id")
@@ -300,7 +304,9 @@ def test_service_timeout_sets_error_and_closes_client(tmp_path, monkeypatch):
 
 def test_endpoints_support_acp_login_status_cancel_and_fallback(monkeypatch, tmp_path):
     _patch_cli(monkeypatch, tmp_path)
-    monkeypatch.setattr(endpoints, "inspect_readiness", lambda _scope=None: {"available": True, "reason": None})
+    monkeypatch.setattr(
+        endpoints, "inspect_readiness", lambda _scope=None: {"available": True, "reason": None}
+    )
     monkeypatch.setattr(endpoints, "login_launch_supported", lambda: True)
     monkeypatch.setattr(endpoints, "terminal_login_launch_supported", lambda: True)
 

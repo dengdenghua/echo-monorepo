@@ -29,7 +29,9 @@ from runtime.sensing.model_router.models import ToolSpec
 from runtime.tentacle.llm.skill_manifest import SkillManifestLoader
 
 
-def test_npm_install_retries_with_isolated_cache_on_transient_integrity_error(tmp_path, monkeypatch):
+def test_npm_install_retries_with_isolated_cache_on_transient_integrity_error(
+    tmp_path, monkeypatch
+):
     seen_calls: list[dict[str, object]] = []
     dest = tmp_path / ".staging" / "engine-1"
     dest.mkdir(parents=True)
@@ -78,8 +80,7 @@ def test_cleanup_stale_staging_removes_only_expired_dirs(tmp_path):
 def test_sanitize_install_detail_strips_secrets_and_caps_length():
     raw = (
         "fetch https://alice:s3cr3t@registry.example.com/pkg\n"
-        "Authorization: Bearer abcdef12345 token=xyz987 api_key=secretkey123 "
-        + ("x" * 240)
+        "Authorization: Bearer abcdef12345 token=xyz987 api_key=secretkey123 " + ("x" * 240)
     )
     sanitized = _sanitize_install_detail(raw, max_len=140)
     assert sanitized is not None

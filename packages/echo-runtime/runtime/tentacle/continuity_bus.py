@@ -442,9 +442,7 @@ class ContinuityBus:
     def snapshot(self, *, device_id: str | None = None, limit: int = 50) -> dict[str, Any]:
         with self._lock:
             visible = [
-                item
-                for item in self._items.values()
-                if self._visible_to_device(item, device_id)
+                item for item in self._items.values() if self._visible_to_device(item, device_id)
             ]
             visible.sort(key=lambda item: item.updated_at, reverse=True)
             pending_approvals = [
@@ -452,31 +450,11 @@ class ContinuityBus:
                 for i in visible
                 if i.kind == "approval_request" and i.status == "pending"
             ][:limit]
-            active_tasks = [
-                i.to_dict()
-                for i in visible
-                if i.kind == "task_progress"
-            ][:limit]
-            stall_alerts = [
-                i.to_dict()
-                for i in visible
-                if i.kind == "stall_alert"
-            ][:limit]
-            handoffs = [
-                i.to_dict()
-                for i in visible
-                if i.kind == "handoff"
-            ][:limit]
-            airdrops = [
-                i.to_dict()
-                for i in visible
-                if i.kind == "airdrop"
-            ][:limit]
-            clipboard_sync = [
-                i.to_dict()
-                for i in visible
-                if i.kind == "clipboard_sync"
-            ][:limit]
+            active_tasks = [i.to_dict() for i in visible if i.kind == "task_progress"][:limit]
+            stall_alerts = [i.to_dict() for i in visible if i.kind == "stall_alert"][:limit]
+            handoffs = [i.to_dict() for i in visible if i.kind == "handoff"][:limit]
+            airdrops = [i.to_dict() for i in visible if i.kind == "airdrop"][:limit]
+            clipboard_sync = [i.to_dict() for i in visible if i.kind == "clipboard_sync"][:limit]
             events = list(self._events[-limit:])
             return {
                 "schema": SCHEMA_CONTINUITY,
@@ -592,7 +570,7 @@ def build_lan_discovery_beacon(port: int = 8310) -> dict[str, Any]:
             ip_obj = ipaddress.ip_address(ip_str)
             if not ip_obj.is_loopback and ip_str not in lan_ips:
                 lan_ips.append(ip_str)
-    except OSError:
+    except OSError:  # noqa: BLE001 — host LAN interface probe failed; fall back to loopback
         pass
     if not lan_ips:
         lan_ips.append("127.0.0.1")

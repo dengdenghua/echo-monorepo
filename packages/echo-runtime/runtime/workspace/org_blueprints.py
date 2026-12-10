@@ -22,8 +22,18 @@ ORG_BLUEPRINTS: tuple[dict[str, Any], ...] = (
             {"name": "线上运维", "department": "质量与运维"},
         ],
         "agents": [
-            {"id": "engineer", "display_name": "Engineer", "department": "研发部", "title": "全栈工程师"},
-            {"id": "architect", "display_name": "Architect", "department": "研发部", "title": "系统架构师"},
+            {
+                "id": "engineer",
+                "display_name": "Engineer",
+                "department": "研发部",
+                "title": "全栈工程师",
+            },
+            {
+                "id": "architect",
+                "display_name": "Architect",
+                "department": "研发部",
+                "title": "系统架构师",
+            },
             {"id": "qa", "display_name": "QA", "department": "质量与运维", "title": "质量保障"},
         ],
     },
@@ -42,9 +52,24 @@ ORG_BLUEPRINTS: tuple[dict[str, Any], ...] = (
             {"name": "增长复盘", "department": "增长运营"},
         ],
         "agents": [
-            {"id": "writer", "display_name": "Writer", "department": "内容策划", "title": "主笔策划"},
-            {"id": "designer", "display_name": "Designer", "department": "视觉与媒体", "title": "视觉设计"},
-            {"id": "analyst", "display_name": "Analyst", "department": "增长运营", "title": "增长分析"},
+            {
+                "id": "writer",
+                "display_name": "Writer",
+                "department": "内容策划",
+                "title": "主笔策划",
+            },
+            {
+                "id": "designer",
+                "display_name": "Designer",
+                "department": "视觉与媒体",
+                "title": "视觉设计",
+            },
+            {
+                "id": "analyst",
+                "display_name": "Analyst",
+                "department": "增长运营",
+                "title": "增长分析",
+            },
         ],
     },
     {
@@ -62,8 +87,18 @@ ORG_BLUEPRINTS: tuple[dict[str, Any], ...] = (
             {"name": "客户草稿审批", "department": "商务与客服"},
         ],
         "agents": [
-            {"id": "echo", "display_name": "Echo", "department": "战略与日程", "title": "总参谋助理"},
-            {"id": "engineer", "display_name": "Engineer", "department": "产品与交付", "title": "自动交付"},
+            {
+                "id": "echo",
+                "display_name": "Echo",
+                "department": "战略与日程",
+                "title": "总参谋助理",
+            },
+            {
+                "id": "engineer",
+                "display_name": "Engineer",
+                "department": "产品与交付",
+                "title": "自动交付",
+            },
         ],
     },
 )

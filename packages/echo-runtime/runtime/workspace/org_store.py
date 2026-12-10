@@ -673,7 +673,9 @@ class OrgStore(_OrgInviteMixin, _OrgSshMixin):
             ]
             for cid in channels:
                 conn.execute("DELETE FROM channel_members WHERE channel_id=?", (cid,))
-                conn.execute("UPDATE org_ssh_bindings SET channel_id=NULL WHERE channel_id=?", (cid,))
+                conn.execute(
+                    "UPDATE org_ssh_bindings SET channel_id=NULL WHERE channel_id=?", (cid,)
+                )
             conn.execute(
                 "DELETE FROM channels WHERE department_id=? AND org_id=?", (department_id, org_id)
             )
@@ -766,8 +768,7 @@ class OrgStore(_OrgInviteMixin, _OrgSshMixin):
     ) -> Channel | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT id, org_id, department_id, name, kind, created_at "
-                "FROM channels WHERE id=?",
+                "SELECT id, org_id, department_id, name, kind, created_at FROM channels WHERE id=?",
                 (channel_id,),
             ).fetchone()
             if not row:
@@ -795,8 +796,7 @@ class OrgStore(_OrgInviteMixin, _OrgSshMixin):
                 (next_name, next_dept, channel_id),
             )
             updated = conn.execute(
-                "SELECT id, org_id, department_id, name, kind, created_at "
-                "FROM channels WHERE id=?",
+                "SELECT id, org_id, department_id, name, kind, created_at FROM channels WHERE id=?",
                 (channel_id,),
             ).fetchone()
         return _channel_from_row(updated) if updated else None
@@ -810,7 +810,9 @@ class OrgStore(_OrgInviteMixin, _OrgSshMixin):
             if not exists:
                 return False
             conn.execute("DELETE FROM channel_members WHERE channel_id=?", (channel_id,))
-            conn.execute("UPDATE org_ssh_bindings SET channel_id=NULL WHERE channel_id=?", (channel_id,))
+            conn.execute(
+                "UPDATE org_ssh_bindings SET channel_id=NULL WHERE channel_id=?", (channel_id,)
+            )
             conn.execute("DELETE FROM channels WHERE id=?", (channel_id,))
         return True
 

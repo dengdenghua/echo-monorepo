@@ -127,7 +127,9 @@ def test_call_agent_passes_explicit_continuation_session(mock_subagent, mock_bui
         ("custom_task_alpha", "explorer"),
     ],
 )
-def test_unknown_role_never_substitutes_builtin(mock_subagent, mock_builtins, name, expected_template):
+def test_unknown_role_never_substitutes_builtin(
+    mock_subagent, mock_builtins, name, expected_template
+):
     from runtime.execution.suckers.delegation_skills import _call_agent
 
     mock_subagent.return_value = {"agent_id": expected_template, "output": "ok", "success": True}
@@ -161,7 +163,9 @@ def test_unknown_roles_parallel_do_not_spawn(mock_subagent, mock_builtins):
         "sleep_researcher_one",
         "sleep_researcher_two",
     }
-    assert all(c.kwargs["context"]["_virtual_subagent"] is True for c in mock_subagent.call_args_list)
+    assert all(
+        c.kwargs["context"]["_virtual_subagent"] is True for c in mock_subagent.call_args_list
+    )
 
     mock_subagent.reset_mock()
     rejected = _call_agent_parallel(

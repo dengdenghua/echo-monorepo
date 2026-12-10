@@ -225,7 +225,9 @@ def normalize_to_package(raw: dict[str, Any]) -> dict[str, Any]:
         raw_platforms = raw.get("platforms") or ["desktop", "web", "mobile"]
         if not isinstance(raw_platforms, list) or not raw_platforms:
             raise ValueError("platforms must be a non-empty list")
-        platforms = [p for p in dict.fromkeys(str(x).strip() for x in raw_platforms) if p in PLATFORM_TARGETS]
+        platforms = [
+            p for p in dict.fromkeys(str(x).strip() for x in raw_platforms) if p in PLATFORM_TARGETS
+        ]
         if not platforms:
             raise ValueError("platforms contained no supported targets")
         entry = validate_safe_entry(raw.get("entry"), default="index.html")
@@ -298,7 +300,9 @@ def normalize_to_package(raw: dict[str, Any]) -> dict[str, Any]:
             "description": description,
             "kind": "plugin",
             "platforms": ["mobile"],
-            "entry": validate_safe_entry(raw.get("page") or raw.get("dex_file"), default="index.html"),
+            "entry": validate_safe_entry(
+                raw.get("page") or raw.get("dex_file"), default="index.html"
+            ),
             "permissions": [str(p) for p in raw.get("permissions", []) if isinstance(p, str)],
             "capabilities": {
                 "allow_hosts": list(raw.get("allow_hosts") or []),

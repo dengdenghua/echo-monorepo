@@ -72,9 +72,13 @@ def test_continuity_bus_lifecycle_persistence_and_idempotency(tmp_path: Path) ->
     assert len(snap["handoffs"]) == 1
 
     # Approve + idempotent replay + conflicting decision error
-    decided = bus.decide_approval("apr_test_01", approved=True, decided_by="owner-phone", reason="LGTM")
+    decided = bus.decide_approval(
+        "apr_test_01", approved=True, decided_by="owner-phone", reason="LGTM"
+    )
     assert decided.status == "approved"
-    replayed = bus.decide_approval("apr_test_01", approved=True, decided_by="owner-phone", reason="LGTM")
+    replayed = bus.decide_approval(
+        "apr_test_01", approved=True, decided_by="owner-phone", reason="LGTM"
+    )
     assert replayed.status == "approved"
     with pytest.raises(ValueError):
         bus.decide_approval("apr_test_01", approved=False, decided_by="owner-phone")
@@ -84,7 +88,9 @@ def test_continuity_bus_lifecycle_persistence_and_idempotency(tmp_path: Path) ->
     snap2 = reloaded.snapshot()
     assert snap2["pending_approvals"] == []
     assert snap2["active_tasks"][0]["phase"] == "verifying"
-    assert any(e["kind"] == "approval_decision" and e["status"] == "approved" for e in snap2["events"])
+    assert any(
+        e["kind"] == "approval_decision" and e["status"] == "approved" for e in snap2["events"]
+    )
 
 
 def test_task_workspace_continuity_commands(tmp_path: Path) -> None:
@@ -101,7 +107,9 @@ def test_task_workspace_continuity_commands(tmp_path: Path) -> None:
         approval_id="apr_tw_1",
     )
 
-    snap = asyncio.run(ws.dispatch("continuity_snapshot", {}, actor="mobile-user", source="pixel-9"))
+    snap = asyncio.run(
+        ws.dispatch("continuity_snapshot", {}, actor="mobile-user", source="pixel-9")
+    )
     assert len(snap["pending_approvals"]) == 1
     assert snap["pending_approvals"][0]["approval_id"] == req.approval_id
 
@@ -228,4 +236,3 @@ def test_continuity_airdrop_clipboard_and_lan_discovery(tmp_path: Path) -> None:
     assert beacon["service_type"] == "_echo-os._tcp.local."
     assert len(beacon["lan_ips"]) >= 1
     assert "/#/mobile" in beacon["endpoints"]["mobilePwaUrl"]
-

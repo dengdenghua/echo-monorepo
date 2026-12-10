@@ -147,9 +147,7 @@ def _assemble_memory_sections(state: _AssemblyState) -> None:
         state.system_parts.append(_team_block)
 
     _state_agent_id = (
-        str(getattr(state.agent, "agent_id", "") or "").strip()
-        if state.agent is not None
-        else ""
+        str(getattr(state.agent, "agent_id", "") or "").strip() if state.agent is not None else ""
     )
     _state_caps = getattr(state.agent, "capabilities", None) if state.agent is not None else None
     if _state_agent_id == "echo" or (
@@ -162,8 +160,7 @@ def _assemble_memory_sections(state: _AssemblyState) -> None:
             )
 
             _org_roster = build_echo_org_roster_prompt(
-                registry=getattr(state.stack, "agent_registry", None)
-                or get_org_agent_registry(),
+                registry=getattr(state.stack, "agent_registry", None) or get_org_agent_registry(),
             )
             if _org_roster:
                 state.volatile_parts.append(_org_roster)

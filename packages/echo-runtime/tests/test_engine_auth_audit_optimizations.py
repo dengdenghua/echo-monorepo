@@ -241,7 +241,9 @@ def test_auth_refresh_and_legacy_middleware_expired_header(
     store = IdentityStore()
     store.add(Identity(actor_id="local:alice", roles=("user",), metadata={"username": "alice"}))
     now = int(time.time())
-    jwt_token = encode_jwt_hs256({"sub": "local:alice", "iat": now, "exp": now + 600}, secret=secret)
+    jwt_token = encode_jwt_hs256(
+        {"sub": "local:alice", "iat": now, "exp": now + 600}, secret=secret
+    )
 
     from runtime.adapters.integrations.local_auth.config import LocalAuthConfig
 
@@ -322,7 +324,9 @@ def test_cloud_edge_consume_session_rejects_suspended_account(tmp_path: Path) ->
     acct = store.register(tenant_id="t1", username="bob", password="Password123!")
     sess = store.create_session(acct["account_id"])
     with sqlite3.connect(tmp_path / "accounts.sqlite3") as conn:
-        conn.execute("UPDATE accounts SET status='suspended' WHERE account_id=?", (acct["account_id"],))
+        conn.execute(
+            "UPDATE accounts SET status='suspended' WHERE account_id=?", (acct["account_id"],)
+        )
         conn.commit()
     assert store.consume_session(sess) is None
     assert verify_password("Password123!", hash_password("Password123!"))

@@ -204,7 +204,9 @@ def build_index(
         embed_batch_size = index.image_embed_batch_size()
         pending: list[tuple[Path, str, Any, str]] = []
 
-        def store_image(img_path: Path, rel: str, pil: Any, fingerprint: str, vec: list[float]) -> bool:
+        def store_image(
+            img_path: Path, rel: str, pil: Any, fingerprint: str, vec: list[float]
+        ) -> bool:
             """Write one decoded image and its optional face-derived rows."""
 
             nonlocal face_failures, face_rows, indexed, resource_limited
@@ -492,7 +494,7 @@ def _cached_index_vector(blob, expected_dim: int | None = None) -> list[float] |
         vector = index._valid_vector(index._blob_to_vec(blob))
         if vector is not None and (expected_dim is None or len(vector) == expected_dim):
             return vector
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError):  # noqa: BLE001 — corrupt vector blob treated as miss
         pass
     return None
 

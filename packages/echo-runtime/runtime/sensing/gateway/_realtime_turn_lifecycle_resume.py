@@ -153,6 +153,8 @@ def _unambiguous_paused_task_for_thread(thread_id: str) -> Any | None:
 def _resume_checkpoint_metadata(
     runtime: CerebrumRuntime,
     task_id: str,
+    *,
+    scope: Any = None,
 ) -> dict[str, Any] | None:
     """Read only the sanitized fields needed to resume a ReAct checkpoint."""
 
@@ -162,6 +164,7 @@ def _resume_checkpoint_metadata(
             checkpoint = trace_store.latest_checkpoint(
                 task_id=task_id,
                 checkpoint_type="react",
+                scope=scope,
             )
             if isinstance(checkpoint, dict):
                 state = checkpoint.get("state")

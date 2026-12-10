@@ -558,8 +558,9 @@ def test_uninstalled_custom_agent_name_is_rejected_not_substituted(monkeypatch):
     seen: list[tuple[str, dict]] = []
     monkeypatch.setattr(
         "runtime.execution.subagents.call_subagent",
-        lambda agent_id="", prompt="", context=None, **_kw: seen.append((agent_id, dict(context or {})))
-        or _ok("virtual ok"),
+        lambda agent_id="", prompt="", context=None, **_kw: (
+            seen.append((agent_id, dict(context or {}))) or _ok("virtual ok")
+        ),
     )
 
     r = _call_agent_parallel(specs=[{"agent_name": "Agent A", "task": "Task A"}])

@@ -296,7 +296,9 @@ def _ensure_runtime_rx(icacls: str, sid_str: str, read_paths: tuple[str, ...]) -
         pass
 
 
-def _build_network_capabilities(allow_network: bool, adv: Any) -> tuple[Any, int, list[ctypes.c_void_p]]:
+def _build_network_capabilities(
+    allow_network: bool, adv: Any
+) -> tuple[Any, int, list[ctypes.c_void_p]]:
     if not allow_network:
         return None, 0, []
     cap_sids: list[ctypes.c_void_p] = []

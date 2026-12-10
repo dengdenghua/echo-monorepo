@@ -74,7 +74,9 @@ def extract_mentions(text: str, roster_ids: Iterable[str]) -> list[str]:
 
     if not text:
         return []
-    candidates = sorted({str(mid).strip() for mid in roster_ids if str(mid).strip()}, key=len, reverse=True)
+    candidates = sorted(
+        {str(mid).strip() for mid in roster_ids if str(mid).strip()}, key=len, reverse=True
+    )
     if not candidates:
         return []
     found: list[tuple[int, str]] = []

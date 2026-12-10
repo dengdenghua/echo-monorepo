@@ -924,18 +924,54 @@ def test_remaining_roles_keep_system_static_across_artifact_roots(tmp_path: Path
     req = ExecutionRequest(task, "Inspect")
     stack = SimpleNamespace(executor=SimpleNamespace(registry=None))
 
-    s1 = Session(actor="alice", agent=agent, thread_id="thread-1", turn_id="turn-1", metadata={"_artifact_output_root": str(tmp_path / "out-1")})
+    s1 = Session(
+        actor="alice",
+        agent=agent,
+        thread_id="thread-1",
+        turn_id="turn-1",
+        metadata={"_artifact_output_root": str(tmp_path / "out-1")},
+    )
     s2 = dc_replace(s1, metadata={"_artifact_output_root": str(tmp_path / "out-2")})
 
     assert acp_custom_roles._build_acp_system(
-        stack, agent, request=req, session=s1, context={}, workspace=tmp_path, tool_free=True, writable=False
+        stack,
+        agent,
+        request=req,
+        session=s1,
+        context={},
+        workspace=tmp_path,
+        tool_free=True,
+        writable=False,
     ) == acp_custom_roles._build_acp_system(
-        stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, writable=False
+        stack,
+        agent,
+        request=req,
+        session=s2,
+        context={},
+        workspace=tmp_path,
+        tool_free=True,
+        writable=False,
     )
     assert antigravity_roles._build_antigravity_system(
-        stack, agent, request=req, session=s1, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
+        stack,
+        agent,
+        request=req,
+        session=s1,
+        context={},
+        workspace=tmp_path,
+        tool_free=True,
+        broker=None,
+        writable=False,
     ) == antigravity_roles._build_antigravity_system(
-        stack, agent, request=req, session=s2, context={}, workspace=tmp_path, tool_free=True, broker=None, writable=False
+        stack,
+        agent,
+        request=req,
+        session=s2,
+        context={},
+        workspace=tmp_path,
+        tool_free=True,
+        broker=None,
+        writable=False,
     )
     for fn in (
         acp_custom_roles._append_turn_artifact_note,

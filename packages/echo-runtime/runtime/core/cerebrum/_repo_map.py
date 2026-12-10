@@ -18,9 +18,7 @@ from pathlib import Path
 
 _logger = logging.getLogger(__name__)
 
-_SOURCE_EXTENSIONS: frozenset[str] = frozenset(
-    {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"}
-)
+_SOURCE_EXTENSIONS: frozenset[str] = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"})
 _IGNORED_DIRS: frozenset[str] = frozenset(
     {
         ".git",
@@ -130,6 +128,7 @@ def _extract_symbols(path: Path) -> list[str]:
         return _extract_python_symbols(text)
 
     found: list[str] = []
+    patterns: tuple[re.Pattern[str], ...]
     if suffix in {".ts", ".tsx", ".js", ".jsx"}:
         patterns = (_TS_EXPORT_RE,)
     elif suffix == ".go":

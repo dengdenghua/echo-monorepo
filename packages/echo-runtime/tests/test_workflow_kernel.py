@@ -78,11 +78,17 @@ def test_parallel_and_pipeline_compose_and_isolate_git_branches(tmp_path: Path) 
     repo = tmp_path / "git_repo"
     repo.mkdir()
     subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@e.st"], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "t@e.st"], check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.name", "Tester"], check=True, capture_output=True
+    )
     (repo / "base.txt").write_text("base\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
 
     isolator = WorkspaceIsolator(base_dir=tmp_path / "iso")
     ctx = WorkflowContext(
@@ -97,7 +103,9 @@ def test_parallel_and_pipeline_compose_and_isolate_git_branches(tmp_path: Path) 
         def _fn(payload: dict[str, Any]) -> str:
             time.sleep(0.02)
             p = Path(payload["work_path"]) / filename
-            p.write_text(f"written by {payload['name']} from {payload['upstream']}\n", encoding="utf-8")
+            p.write_text(
+                f"written by {payload['name']} from {payload['upstream']}\n", encoding="utf-8"
+            )
             return f"wrote:{filename}"
 
         return _fn
@@ -175,7 +183,9 @@ def test_workflow_team_runner_integrates_with_project_engine(tmp_path: Path) -> 
         executor_model="exec-fast",
     )
     coordinator = PlanExecuteCoordinator(
-        ModelTierConfig(planner_model="planner-pro", executor_model="exec-fast", review_cadence_tasks=0)
+        ModelTierConfig(
+            planner_model="planner-pro", executor_model="exec-fast", review_cadence_tasks=0
+        )
     )
 
     engine = ProjectEngine(

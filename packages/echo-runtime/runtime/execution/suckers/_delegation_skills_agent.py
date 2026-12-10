@@ -91,9 +91,7 @@ def _dispatch_group_delegation(
             "Durable group delegation supports completion_policy=all without context overrides"
         )
     if len(specs) > MAX_TASKS_PER_ROOT:
-        raise ValueError(
-            f"Group delegation accepts at most {MAX_TASKS_PER_ROOT} tasks per batch"
-        )
+        raise ValueError(f"Group delegation accepts at most {MAX_TASKS_PER_ROOT} tasks per batch")
     normalized: list[tuple[str, str, str, list[str]]] = []
     source = coordination.current()
     for spec in specs:

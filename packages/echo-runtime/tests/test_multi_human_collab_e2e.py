@@ -21,11 +21,12 @@ from runtime.memory.cowork.collaboration_store import CollaborationStore  # noqa
 from runtime.memory.cowork.group import ContextGrant, MemberEvent  # noqa: E402
 from runtime.memory.cowork.group_store import GroupStore  # noqa: E402
 from runtime.memory.threads.store import ThreadStateStore  # noqa: E402
-from runtime.platform.models import ParsedIntent  # noqa: E402
 from runtime.protocol import Turn, TurnParams, UserMessageItem  # noqa: E402
 from runtime.safety.auth.identity import Identity, IdentityStore  # noqa: E402
 from runtime.safety.organization.team_runner import RoleOutput, TeamRunResult  # noqa: E402
-from runtime.sensing.gateway._realtime_cerebrum_thread import _snapshot_to_thread_store  # noqa: E402
+from runtime.sensing.gateway._realtime_cerebrum_thread import (  # noqa: E402
+    _snapshot_to_thread_store,
+)
 from runtime.sensing.gateway._realtime_detached_turn import _DetachedTurnEmitter  # noqa: E402
 from runtime.sensing.gateway._realtime_turn_start_phases import _anchor_user_message  # noqa: E402
 from runtime.sensing.gateway.cowork_group_router import create_cowork_group_router  # noqa: E402
@@ -47,7 +48,9 @@ class _NoopRunner:
             task_bucket=topology.task_bucket,
             success=True,
             final_output=f"done: {task}",
-            role_outputs=[RoleOutput(role=role, agent_id=spec.agent_id, status="success", output="ok")],
+            role_outputs=[
+                RoleOutput(role=role, agent_id=spec.agent_id, status="success", output="ok")
+            ],
         )
 
 
@@ -63,7 +66,11 @@ def _build_multi_human_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> d
         jwt_secret=jwt_secret,
     )
     identities = IdentityStore()
-    identities.add(Identity(actor_id="local:legacy_bob", roles=("user", "local"), metadata={"provider": "local"}))
+    identities.add(
+        Identity(
+            actor_id="local:legacy_bob", roles=("user", "local"), metadata={"provider": "local"}
+        )
+    )
     group_store = GroupStore(base_dir=tmp_path / "groups")
     collab_store = CollaborationStore(base_dir=tmp_path / "collab")
     thread_store = ThreadStateStore(path=tmp_path / "threads.json")
@@ -175,7 +182,9 @@ def test_local_users_share_tenant_invite_approve_tasks_and_ws_controls(
     owner_pid = room["participants"][0]["id"]
 
     # Bob creates an invite token via Alice, connects Alice to WS, Bob joins directly -> live team:update
-    invite_resp = client.post(f"/api/teams/{room_id}/invite", headers=alice_headers, json={"role": "member"})
+    invite_resp = client.post(
+        f"/api/teams/{room_id}/invite", headers=alice_headers, json={"role": "member"}
+    )
     assert invite_resp.status_code == 200, invite_resp.text
     token = invite_resp.json()["invite_token"]
 
@@ -214,7 +223,11 @@ def test_local_users_share_tenant_invite_approve_tasks_and_ws_controls(
     team_task = client.post(
         "/api/team-tasks",
         headers=bob_headers,
-        json={"room_id": thread_id, "title": "Canonical Task", "description": "Sync via canonical room id"},
+        json={
+            "room_id": thread_id,
+            "title": "Canonical Task",
+            "description": "Sync via canonical room id",
+        },
     )
     assert team_task.status_code == 200, team_task.text
     assert team_task.json()["room_id"] == room_id
@@ -236,7 +249,9 @@ def test_local_users_share_tenant_invite_approve_tasks_and_ws_controls(
     own_req = client.get(f"/api/team-invites/{token}/join-request", headers=carol_headers)
     assert own_req.status_code == 200 and own_req.json()["outcome"] == "pending"
 
-    approved = client.post(f"/api/teams/{room_id}/join-requests/{req_id}/approve", headers=alice_headers)
+    approved = client.post(
+        f"/api/teams/{room_id}/join-requests/{req_id}/approve", headers=alice_headers
+    )
     assert approved.status_code == 200, approved.text
     assert ("local:carol", "human") in {(m.id, m.kind) for m in group_store.state(thread_id).roster}
 
@@ -246,7 +261,9 @@ def test_local_users_share_tenant_invite_approve_tasks_and_ws_controls(
         headers=alice_headers,
         json={"join_policy": "direct_join"},
     )
-    viewer_invite = client.post(f"/api/teams/{room_id}/invite", headers=alice_headers, json={"role": "viewer"}).json()
+    viewer_invite = client.post(
+        f"/api/teams/{room_id}/invite", headers=alice_headers, json={"role": "viewer"}
+    ).json()
     legacy_join = client.post(
         f"/api/team-invites/{viewer_invite['invite_token']}/join",
         headers=legacy_headers,
@@ -316,7 +333,11 @@ def test_realtime_cursor_zero_dual_watchers_sender_attribution_and_owner_preserv
         def get_room_participant(room_id: str, actor_id: str, tenant_id: str | None = None):
             del room_id, tenant_id
             if actor_id == "local:bob":
-                return {"id": "actor-local:bob", "display_name": "Bob Display", "actor_id": "local:bob"}
+                return {
+                    "id": "actor-local:bob",
+                    "display_name": "Bob Display",
+                    "actor_id": "local:bob",
+                }
             return None
 
     runtime = CerebrumRuntime(
@@ -358,7 +379,10 @@ def test_realtime_cursor_zero_dual_watchers_sender_attribution_and_owner_preserv
     # Detached emitter created by Bob fans live item notifications to BOTH Bob and Alice
     emitter = _DetachedTurnEmitter(gateway, thread_id, bob_conn)  # type: ignore[arg-type]
     log = runtime._log_for(thread_id)  # noqa: SLF001
-    turn = Turn(threadId=thread_id, params=TurnParams(threadId=thread_id, input=[{"type": "text", "text": "hi"}]))
+    turn = Turn(
+        threadId=thread_id,
+        params=TurnParams(threadId=thread_id, input=[{"type": "text", "text": "hi"}]),
+    )
     log.thread_started(thread_id)
     log.turn_started(thread_id, turn)
     validated = SimpleNamespace(
@@ -407,7 +431,9 @@ def test_realtime_cursor_zero_dual_watchers_sender_attribution_and_owner_preserv
             return {"id": "collab-room-1"} if sid == thread_id else None
 
     runtime._collaboration_store = _CollabRoomStore()  # type: ignore[attr-defined]  # noqa: SLF001
-    turn_real_params = TurnParams(threadId=thread_id, input=[{"type": "text", "text": "Real TurnParams"}])
+    turn_real_params = TurnParams(
+        threadId=thread_id, input=[{"type": "text", "text": "Real TurnParams"}]
+    )
     turn_2 = Turn(threadId=thread_id, params=turn_real_params)
     log.turn_started(thread_id, turn_2)
     asyncio.run(

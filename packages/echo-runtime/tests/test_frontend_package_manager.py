@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 from tests._repo_paths import FRONTEND_ROOT, MONOREPO_ROOT
 

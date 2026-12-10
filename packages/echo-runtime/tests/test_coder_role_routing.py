@@ -47,7 +47,11 @@ def test_standard_coder_keeps_identity_across_runner_call_agent_and_projectos(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from runtime.execution.subagents import call_subagent, get_sub_agent_runner, set_sub_agent_runner
+    from runtime.execution.subagents import (
+        call_subagent,
+        get_sub_agent_runner,
+        set_sub_agent_runner,
+    )
     from runtime.execution.suckers import delegation_skills
     from runtime.execution.suckers._delegation_skills_agent import _call_agent
     from tests.test_parallel_agents_stack_runner import _build_registry, _build_stack

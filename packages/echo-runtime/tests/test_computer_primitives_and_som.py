@@ -169,12 +169,21 @@ def test_computer_router_windows_pending_and_emergency_stop(monkeypatch) -> None
 
 
 def test_multi_format_grounding_uitars_qwen_and_element_id() -> None:
-    elements = [{"index": 3, "name": "Submit", "control_type": "Button", "center": {"x": 812, "y": 444}}]
+    elements = [
+        {"index": 3, "name": "Submit", "control_type": "Button", "center": {"x": 812, "y": 444}}
+    ]
     resolved = computer_som.resolve_element_id_action(
         {"action": "click_element", "element_id": 3, "clicks": 1},
         elements,
     )
-    assert resolved == {"action": "click", "x": 812, "y": 444, "button": "left", "clicks": 1, "element_id": 3}
+    assert resolved == {
+        "action": "click",
+        "x": 812,
+        "y": 444,
+        "button": "left",
+        "clicks": 1,
+        "element_id": 3,
+    }
 
     qwen_box = computer_som.normalize_grounder_action(
         {"action": "click", "box_2d": [100, 200, 300, 400]},
@@ -204,15 +213,25 @@ def test_multi_format_grounding_uitars_qwen_and_element_id() -> None:
         screen_width=1000,
         screen_height=1000,
     )
-    assert uitars_drag == {"action": "drag", "start_x": 100, "start_y": 200, "end_x": 400, "end_y": 600}
+    assert uitars_drag == {
+        "action": "drag",
+        "start_x": 100,
+        "start_y": 200,
+        "end_x": 400,
+        "end_y": 600,
+    }
 
-    assert computer_som.parse_uitars_action_text("call_user()", screen_width=1000, screen_height=1000) == {
+    assert computer_som.parse_uitars_action_text(
+        "call_user()", screen_width=1000, screen_height=1000
+    ) == {
         "action": "ask_user",
         "reason": "UI-TARS requested human takeover",
     }
 
 
-def test_loop_ask_user_takeover_stuck_detection_and_local_planner(tmp_path: Path, monkeypatch) -> None:
+def test_loop_ask_user_takeover_stuck_detection_and_local_planner(
+    tmp_path: Path, monkeypatch
+) -> None:
     from runtime.execution.suckers import computer_use_loop as loop
 
     fake = _FakeScrollDragPyAutoGUI()
@@ -261,5 +280,8 @@ def test_loop_ask_user_takeover_stuck_detection_and_local_planner(tmp_path: Path
     monkeypatch.setattr(computer_actions, "_macos_actions_for_goal", lambda _g: [])
     assert computer_actions._plan_actions("点击 (320, 480)")[0]["x"] == 320
     assert computer_actions._plan_actions("向下滚动")[0]["action"] == "scroll"
-    assert computer_actions._plan_actions("切换窗口 Echo")[0] == {"action": "focus_window", "query": "Echo"}
+    assert computer_actions._plan_actions("切换窗口 Echo")[0] == {
+        "action": "focus_window",
+        "query": "Echo",
+    }
     assert computer_actions._plan_actions("输入 hello world")[0]["text"] == "hello world"

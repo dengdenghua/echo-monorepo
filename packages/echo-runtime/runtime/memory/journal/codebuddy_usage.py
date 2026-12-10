@@ -85,9 +85,16 @@ class CodeBuddyUsageStore:
                 event.output_tokens,
             ):
                 raise ValueError("Conflicting token counts for the same CodeBuddy receipt")
-            if prior.event_id == event.event_id and prior.charged_credits is None and event.charged_credits is not None:
+            if (
+                prior.event_id == event.event_id
+                and prior.charged_credits is None
+                and event.charged_credits is not None
+            ):
                 prior = prior.model_copy(update={"charged_credits": event.charged_credits})
-                db.execute("UPDATE receipts SET event=? WHERE id=?", (prior.model_dump_json(), str(prior.event_id)))
+                db.execute(
+                    "UPDATE receipts SET event=? WHERE id=?",
+                    (prior.model_dump_json(), str(prior.event_id)),
+                )
             if prior.event_id == event.event_id and request_id and old_request is None:
                 db.execute(
                     "UPDATE receipts SET request_id=? WHERE id=?", (request_id, str(event.event_id))
@@ -118,12 +125,12 @@ class CodeBuddyUsageStore:
                 (start, ev.ts.timestamp())
             )
         merged: list[JournalEvent] = [ev for _, ev in receipts]
-        for ev in journal_events:
-            if isinstance(ev, TokenUsageEvent) and ev.model.partition("/")[0] == "codebuddy":
-                key = ev.tenant_id, ev.owner_actor_id, ev.session_id, ev.task_id
-                if ev.event_id in durable_ids or any(
-                    start <= ev.ts.timestamp() <= end for start, end in intervals[key]
+        for jev in journal_events:
+            if isinstance(jev, TokenUsageEvent) and jev.model.partition("/")[0] == "codebuddy":
+                key = jev.tenant_id, jev.owner_actor_id, jev.session_id, jev.task_id
+                if jev.event_id in durable_ids or any(
+                    start <= jev.ts.timestamp() <= end for start, end in intervals[key]
                 ):
                     continue
-            merged.append(ev)
+            merged.append(jev)
         return merged

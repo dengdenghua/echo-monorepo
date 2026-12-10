@@ -4,11 +4,6 @@ from __future__ import annotations
 
 import json
 
-from runtime.sensing.model_router.prefix_stability import (
-    PrefixStabilityTracker,
-    canonicalize_tool_specs,
-    compute_prefix_fingerprint,
-)
 from tools.eval.eval_dashboard import resolve_live_model_config
 from tools.eval.eval_trends import (
     append_history_entry,
@@ -20,6 +15,12 @@ from tools.eval.trajectory_exporter import (
     distill_tool_repair_hints,
     export_dpo_pairs_jsonl,
     export_sft_jsonl,
+)
+
+from runtime.sensing.model_router.prefix_stability import (
+    PrefixStabilityTracker,
+    canonicalize_tool_specs,
+    compute_prefix_fingerprint,
 )
 
 
@@ -121,7 +122,13 @@ def test_eval_trends_ledger_svg_and_live_provider_detection(tmp_path, monkeypatc
     md = render_trend_markdown_section(loaded)
     assert "windows-appcontainer" in md
 
-    for k in ("ECHO_EVAL_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY"):
+    for k in (
+        "ECHO_EVAL_API_KEY",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "DASHSCOPE_API_KEY",
+        "OPENROUTER_API_KEY",
+    ):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-test-key")
     cfg = resolve_live_model_config()

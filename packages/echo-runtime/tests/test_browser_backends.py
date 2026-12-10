@@ -339,7 +339,9 @@ class _StubEgoTransport:
         elif method == "listTabs":
             self._responses.append({"reqId": req_id, "result": [{"id": 1, "url": "about:blank"}]})
         elif method == "snapshot":
-            self._responses.append({"reqId": req_id, "result": {"url": "https://ego.local", "nodes": []}})
+            self._responses.append(
+                {"reqId": req_id, "result": {"url": "https://ego.local", "nodes": []}}
+            )
         elif method == "sendCDPMessage":
             cdp = json.loads(pkt["params"]["message"])
             cdp_id = cdp["id"]
@@ -351,7 +353,16 @@ class _StubEgoTransport:
             elif cdp_method == "Page.navigate":
                 res = {"frameId": "F1"}
             elif cdp_method == "Runtime.evaluate":
-                res = {"result": {"value": {"ok": True, "url": "https://ego.local", "title": "Ego", "text": "hello"}}}
+                res = {
+                    "result": {
+                        "value": {
+                            "ok": True,
+                            "url": "https://ego.local",
+                            "title": "Ego",
+                            "text": "hello",
+                        }
+                    }
+                }
             elif cdp_method == "Page.captureScreenshot":
                 res = {"data": "ZmFrZV9wbmc="}
             else:
@@ -448,7 +459,12 @@ class TestEchoChromiumBackend:
                                 "reqId": req_id,
                                 "result": {
                                     "tabs": [
-                                        {"index": 0, "targetId": "T_SPACE", "url": "http://127.0.0.1/test", "active": True}
+                                        {
+                                            "index": 0,
+                                            "targetId": "T_SPACE",
+                                            "url": "http://127.0.0.1/test",
+                                            "active": True,
+                                        }
                                     ]
                                 },
                             }
@@ -459,7 +475,10 @@ class TestEchoChromiumBackend:
                         json.dumps(
                             {
                                 "reqId": req_id,
-                                "result": {"page": {"url": "http://127.0.0.1/test"}, "interactiveOnly": True},
+                                "result": {
+                                    "page": {"url": "http://127.0.0.1/test"},
+                                    "interactiveOnly": True,
+                                },
                             }
                         )
                     )
@@ -476,7 +495,12 @@ class TestEchoChromiumBackend:
                     else:
                         res = {}
                     self._responses.append(
-                        json.dumps({"event": "cdpMessage", "payload": json.dumps({"id": cdp_id, "result": res})})
+                        json.dumps(
+                            {
+                                "event": "cdpMessage",
+                                "payload": json.dumps({"id": cdp_id, "result": res}),
+                            }
+                        )
                     )
 
             def recv_line(self) -> str:
@@ -495,4 +519,3 @@ class TestEchoChromiumBackend:
         assert st["ok"] is True
         assert st["url"] == "http://127.0.0.1/test"
         assert st["tabs"][0]["targetId"] == "T_SPACE"
-

@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
 from runtime.adapters.mcp_client import HttpMCPClient, MCPServerConfig, StdioMCPClient
@@ -18,7 +17,6 @@ from runtime.platform.connectors.auth_orchestrator import (
 )
 from runtime.platform.connectors.connector_registry import ConnectorRegistry
 from runtime.platform.connectors.credential_store import CredentialStore
-
 from tests._repo_paths import EXTENSIONS_ROOT
 
 FORK = EXTENSIONS_ROOT / "workbuddy-connectors"

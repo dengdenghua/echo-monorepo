@@ -33,7 +33,9 @@ def test_model_tier_config_from_env(monkeypatch: Any) -> None:
     assert cfg_default_exec.executor_model == "strong-planner"
 
 
-def test_store_replan_milestone_tasks_preserves_done_and_archives_superseded(tmp_path: Path) -> None:
+def test_store_replan_milestone_tasks_preserves_done_and_archives_superseded(
+    tmp_path: Path,
+) -> None:
     store = ProjectStore(base_dir=tmp_path / "projectos")
     ms = Milestone(id="MS-1", name="Build", goal="Ship build", spec={"goal": "ship"})
     t_done = Task(
@@ -126,7 +128,9 @@ def test_evaluate_replan_redlines_matches_marker_and_keywords() -> None:
         goal="Run migration",
         replan_if=["database schema lock timeout"],
     )
-    assert evaluate_replan_redlines(task, output="[REPLAN_REQUIRED] wrong api") == "[REPLAN_REQUIRED]"
+    assert (
+        evaluate_replan_redlines(task, output="[REPLAN_REQUIRED] wrong api") == "[REPLAN_REQUIRED]"
+    )
     assert (
         evaluate_replan_redlines(task, error="RuntimeError: database schema timeout during lock")
         == "database schema lock timeout"
@@ -160,7 +164,9 @@ def test_engine_workspace_isolation_lands_only_on_qa_pass(tmp_path: Path) -> Non
     engine = ProjectEngine(
         store,
         generate_milestones=lambda goal: [
-            Milestone(id="MS-1", name="Ship", goal="Modify target", spec={"workspace_path": str(ws_dir)})
+            Milestone(
+                id="MS-1", name="Ship", goal="Modify target", spec={"workspace_path": str(ws_dir)}
+            )
         ],
         decompose_tasks=lambda ms: [
             Task(
@@ -270,7 +276,9 @@ def test_engine_plan_execute_replan_guidance_and_periodic_review(tmp_path: Path)
 def test_engine_replan_milestone_replaces_remaining_tasks(tmp_path: Path) -> None:
     store = ProjectStore(base_dir=tmp_path / "projectos")
     coordinator = PlanExecuteCoordinator(
-        ModelTierConfig(planner_model="planner-pro", executor_model="exec-fast", review_cadence_tasks=0)
+        ModelTierConfig(
+            planner_model="planner-pro", executor_model="exec-fast", review_cadence_tasks=0
+        )
     )
 
     def execute(task: Task, context: dict[str, Any]) -> str:

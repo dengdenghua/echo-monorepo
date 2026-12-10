@@ -843,10 +843,7 @@ class TestResolvedPosture:
         monkeypatch.setenv("ECHO_PROCESS_SANDBOX", "strict")
         from runtime.safety.sandboxing import sandbox as sandbox_mod
         from runtime.safety.sandboxing.sandbox import (
-            BubblewrapBackend,
-            LandlockBackend,
             SandboxViolation,
-            SeatbeltBackend,
             resolve_process_backend,
         )
 
@@ -863,10 +860,7 @@ class TestResolvedPosture:
         monkeypatch.setenv("ECHO_PROCESS_SANDBOX", "auto")
         from runtime.safety.sandboxing import sandbox as sandbox_mod
         from runtime.safety.sandboxing.sandbox import (
-            BubblewrapBackend,
             DirectBackend,
-            LandlockBackend,
-            SeatbeltBackend,
             resolve_process_backend,
         )
 

@@ -76,9 +76,7 @@ def _slugify(value: str) -> str:
 def validate_org_agent_id(agent_id: str) -> str:
     clean = str(agent_id or "").strip()
     if not clean or not _SAFE_AGENT_ID_RE.fullmatch(clean):
-        raise ValueError(
-            "agent_id must match ^[a-zA-Z0-9_-]{1,64}$ and cannot be empty"
-        )
+        raise ValueError("agent_id must match ^[a-zA-Z0-9_-]{1,64}$ and cannot be empty")
     return clean
 
 
@@ -113,9 +111,7 @@ def get_org_agents_dir() -> Path:
         if _BOUND_AGENTS_DIR is not None:
             return _BOUND_AGENTS_DIR
     env_dir = (
-        os.environ.get("ECHO_AGENTS_ROOT")
-        or os.environ.get("ECHO_AGENTS_DIR")
-        or ""
+        os.environ.get("ECHO_AGENTS_ROOT") or os.environ.get("ECHO_AGENTS_DIR") or ""
     ).strip()
     if env_dir:
         return Path(env_dir).expanduser().resolve()
@@ -418,9 +414,7 @@ def build_echo_org_roster_prompt(
                 kw = ", ".join(rule.get("keywords") or [])
                 kw_part = f" (keywords: {kw})" if kw else ""
                 note = f" — {rule['note']}" if rule.get("note") else ""
-                lines.append(
-                    f"- {rule['topic']}{kw_part}: 优先委派 `{rule['agent_id']}`{note}"
-                )
+                lines.append(f"- {rule['topic']}{kw_part}: 优先委派 `{rule['agent_id']}`{note}")
             lines.append("</delegation-routing-preferences>")
 
         guard = cfg.get("guardrails") or DEFAULT_DELEGATION_GUARDRAILS

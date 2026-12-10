@@ -89,7 +89,7 @@ def portal_rewards(page: Any, claim_id: str | None) -> tuple[list[dict] | None, 
                     # Reordering a task list must never redirect a click to its neighbour.
                     target = shell.locator(
                         'button[dt-eid="growth_task_action"]:enabled'
-                        f'[dt-remark={json.dumps(raw_marker, ensure_ascii=False)}]'
+                        f"[dt-remark={json.dumps(raw_marker, ensure_ascii=False)}]"
                     )
                     target.click(timeout=5_000)
                 if _data(receipt.value) is not None:

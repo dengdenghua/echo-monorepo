@@ -32,9 +32,7 @@ class _FakeMailbox:
         return {"ok": True, "request_id": request_id, "to": draft["to"]}
 
 
-def test_approve_email_draft_sends_idempotently_with_override(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_approve_email_draft_sends_idempotently_with_override(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ECHO_HOME", str(tmp_path))
     duty_store = AssistantDutyStore()
     fake = _FakeMailbox("local")
@@ -228,9 +226,7 @@ def test_control_router_closed_loop_endpoints(tmp_path: Path, monkeypatch) -> No
     assert blocked.status_code == 403
 
     assert client.post(f"/api/assistant/teach/skills/{skill_id}/approve").status_code == 200
-    replayed = client.post(
-        f"/api/assistant/teach/skills/{skill_id}/replay", json={"dry_run": True}
-    )
+    replayed = client.post(f"/api/assistant/teach/skills/{skill_id}/replay", json={"dry_run": True})
     assert replayed.status_code == 200
     assert replayed.json()["ok"] is True
     assert json.loads(replayed.text)["dry_run"] is True

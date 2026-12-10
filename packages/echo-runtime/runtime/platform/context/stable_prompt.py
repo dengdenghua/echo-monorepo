@@ -65,10 +65,7 @@ class StablePromptBuilder:
         if len(system_text) > max_stable_chars:
             findings.append(f"stable_budget_exceeded:{len(system_text)}>{max_stable_chars}")
         has_single = "Current mode is single-agent" in system_text
-        has_multi = (
-            "NOT a single agent" in system_text
-            or "orchestrate by default" in system_text
-        )
+        has_multi = "NOT a single agent" in system_text or "orchestrate by default" in system_text
         if has_single and has_multi:
             findings.append("conflicting_delegation_guidance")
         return findings

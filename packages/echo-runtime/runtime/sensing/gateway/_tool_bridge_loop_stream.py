@@ -144,7 +144,8 @@ def _stream_model_round(
                         ctx._round_pending_text = trimmed
                         candidate_lower = trimmed.lower()
                         if any(
-                            m in candidate_lower for m in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
+                            m in candidate_lower
+                            for m in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
                         ):
                             ctx._round_text_stream_suppressed = True
                         ctx._round_marker_tail = candidate_lower[-24:]
@@ -153,7 +154,8 @@ def _stream_model_round(
                         ctx._round_pending_text = _joined_prefix_probe
                         candidate_lower = _joined_prefix_probe.lower()
                         if any(
-                            m in candidate_lower for m in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
+                            m in candidate_lower
+                            for m in bridge._NATIVE_TEXT_STREAM_SUPPRESS_MARKERS
                         ):
                             ctx._round_text_stream_suppressed = True
                         ctx._round_marker_tail = candidate_lower[-24:]

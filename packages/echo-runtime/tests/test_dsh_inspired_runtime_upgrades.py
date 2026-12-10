@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -31,7 +30,6 @@ from runtime.execution.trajectory import (
 )
 from runtime.platform.plugins.plugin_hub import PluginHub
 from runtime.platform.plugins.reversibility import PluginEffectScope
-
 
 # ---------------------------------------------------------------------------
 # 1. TrajectoryLog: SHA-256 chain, persistence, fork, replay plan, HTTP routes
@@ -78,7 +76,13 @@ def test_trajectory_chain_persistence_filtering_fork_and_replay(tmp_path: Path) 
     # Reload from JSONL on disk in a new TrajectoryLog instance
     reloaded = TrajectoryLog(storage_dir=tmp_path)
     all_events = reloaded.events("run-1")
-    assert [ev.event_id for ev in all_events] == [e1.event_id, e2.event_id, e3.event_id, e4.event_id, e5.event_id]
+    assert [ev.event_id for ev in all_events] == [
+        e1.event_id,
+        e2.event_id,
+        e3.event_id,
+        e4.event_id,
+        e5.event_id,
+    ]
 
     fs_only = reloaded.events("run-1", plugin_source="echo.fs")
     assert [ev.kind for ev in fs_only] == ["tool_call", "tool_result"]
@@ -206,10 +210,16 @@ def test_action_verifiers_and_silent_noop_detection(tmp_path: Path) -> None:
 
     json_file = tmp_path / "state.json"
     json_file.write_text("{bad json", encoding="utf-8")
-    assert JsonKeyVerifier(json_file, key_path="meta.ready", expected_value=True).verify().status == "not_verified"
+    assert (
+        JsonKeyVerifier(json_file, key_path="meta.ready", expected_value=True).verify().status
+        == "not_verified"
+    )
 
     json_file.write_text(json.dumps({"meta": {"ready": False}}), encoding="utf-8")
-    assert JsonKeyVerifier(json_file, key_path="meta.ready", expected_value=True).verify().status == "not_verified"
+    assert (
+        JsonKeyVerifier(json_file, key_path="meta.ready", expected_value=True).verify().status
+        == "not_verified"
+    )
 
     json_file.write_text(json.dumps({"meta": {"ready": True}}), encoding="utf-8")
     json_ok = JsonKeyVerifier(json_file, key_path="meta.ready", expected_value=True).verify()
@@ -345,11 +355,7 @@ def _write_test_plugin(
                 "        assert ctx.effect_scope is not None",
                 "        ctx.effect_scope.track_tool('probe_tool', lambda: _log('undo:tool'))",
                 "        ctx.effect_scope.track_disposable('probe_timer', lambda: _log('undo:timer'))",
-                *(
-                    ['        raise RuntimeError("injected load failure")']
-                    if fail_on_load
-                    else []
-                ),
+                *(['        raise RuntimeError("injected load failure")'] if fail_on_load else []),
             ]
         ),
         encoding="utf-8",

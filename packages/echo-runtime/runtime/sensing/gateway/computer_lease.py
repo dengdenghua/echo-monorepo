@@ -156,9 +156,7 @@ def _claim_lease(state: ComputerRouterState, owner: dict[str, str]) -> dict[str,
                     "replay_evidence": _computer_replay_evidence(state),
                 },
             )
-        state.lease_waiters[:] = [
-            w for w in state.lease_waiters if w.get("owner_id") != owner_id
-        ]
+        state.lease_waiters[:] = [w for w in state.lease_waiters if w.get("owner_id") != owner_id]
         acquired_at = float(state.lease.get("acquired_at") or now) if state.lease else now
         state.lease.update(
             {

@@ -480,7 +480,9 @@ def test_dynamic_and_mcp_tool_content_items_unwrap_into_readable_previews() -> N
                 "server": "echo",
                 "tool": "grep_files",
                 "status": "completed",
-                "result": {"content": [{"type": "text", "text": json.dumps({"matches": ["a.py", "b.py"]})}]},
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"matches": ["a.py", "b.py"]})}]
+                },
             },
         ),
         state,

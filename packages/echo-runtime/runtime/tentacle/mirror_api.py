@@ -159,7 +159,9 @@ def create_mirror_router(coordinator_provider: Callable[[], Any]) -> APIRouter:
         device = coordinator.pool.get(device_id) if coordinator else None
         if device is None or not device.is_online:
             raise HTTPException(409, "设备已离线，请重新连接")
-        if getattr(device, "platform", "") != "android" or "android.mirror_frame" not in device.meta.get(
+        if getattr(
+            device, "platform", ""
+        ) != "android" or "android.mirror_frame" not in device.meta.get(
             "reported_capabilities", []
         ):
             raise HTTPException(409, "设备未启用此能力，请更新手机应用并检查工具权限后重连")
@@ -211,7 +213,9 @@ def create_mirror_router(coordinator_provider: Callable[[], Any]) -> APIRouter:
                             break
                         await asyncio.sleep(0.3)
                         continue
-                    payload = json.loads(result.data) if isinstance(result.data, str) else result.data
+                    payload = (
+                        json.loads(result.data) if isinstance(result.data, str) else result.data
+                    )
                     b64 = payload.get("jpeg") if isinstance(payload, dict) else None
                     if not isinstance(b64, str) or not b64:
                         consecutive_failures += 1

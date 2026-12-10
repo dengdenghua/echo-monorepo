@@ -67,7 +67,10 @@ def test_session_board_mention_steering_model_switch_and_persistence(tmp_path: P
     assert w1.workspace_mode == "worktree"
 
     _wait_until(
-        lambda: (mgr.get_session(session.session_id) or session).workers["coder-1"].status == "completed"
+        lambda: (
+            (mgr.get_session(session.session_id) or session).workers["coder-1"].status
+            == "completed"
+        )
     )
     done = mgr.get_session(session.session_id)
     assert done is not None
@@ -141,7 +144,10 @@ def test_session_watchdog_stalls_and_degraded_retries(tmp_path: Path) -> None:
 
     _wait_until(lambda: len(calls) == 2)
     _wait_until(
-        lambda: (mgr.get_session(session.session_id) or session).workers["worker-a"].status == "completed"
+        lambda: (
+            (mgr.get_session(session.session_id) or session).workers["worker-a"].status
+            == "completed"
+        )
     )
     gate.set()
     final = mgr.get_session(session.session_id)
@@ -179,9 +185,7 @@ def test_runtime_watchdog_and_worktree_arm_pool() -> None:
         )
 
     isolated_pool = build_arm_pool_from_registry(registry, runtime=None, worktree_isolated=True)
-    allowed_names = {
-        str(skill) for arm in isolated_pool.all_arms() for skill in arm.allowed_skills
-    }
+    allowed_names = {str(skill) for arm in isolated_pool.all_arms() for skill in arm.allowed_skills}
     assert "write_file" in allowed_names
     assert "shell_exec" in allowed_names
     assert "computer_click" not in allowed_names
@@ -345,7 +349,9 @@ def test_swarm_thread_binding_fork_sharding_and_land_before_kill(
         },
     )
     assert w_lead.status_code == 200
-    _wait_until(lambda: (mgr.get_session(s1["session_id"]) or s1).workers["coder"].status == "completed")
+    _wait_until(
+        lambda: (mgr.get_session(s1["session_id"]) or s1).workers["coder"].status == "completed"
+    )
 
     # Fork + shard batch spawns <name>-1 and <name>-2 inheriting parent's output preview
     sharded = client.post(
@@ -376,7 +382,12 @@ def test_swarm_thread_binding_fork_sharding_and_land_before_kill(
     monkeypatch.setattr(
         cp,
         "inspect_candidate_patch",
-        lambda sha: {"ok": True, "status": "inspected", "inspection_id": "insp-1", "candidate_sha256": sha},
+        lambda sha: {
+            "ok": True,
+            "status": "inspected",
+            "inspection_id": "insp-1",
+            "candidate_sha256": sha,
+        },
     )
     monkeypatch.setattr(
         cp,
@@ -395,6 +406,7 @@ def test_subagent_task_runner_surfaces_errors_and_falls_back_from_unknown_role(
     monkeypatch: Any,
 ) -> None:
     import pytest
+
     import runtime.execution.subagents.bridge as bridge
     from runtime.core.cerebrum.agent_auto_parallel import _subagent_task_runner
     from runtime.execution.request import ExecutionTask
@@ -409,8 +421,18 @@ def test_subagent_task_runner_surfaces_errors_and_falls_back_from_unknown_role(
         if agent_id == "nonexistent-role":
             return {"agent_id": agent_id, "output": "", "success": False, "error": "unknown agent"}
         if agent_id == "failing-role":
-            return {"agent_id": agent_id, "output": "", "success": False, "error": "upstream timeout"}
-        return {"agent_id": agent_id, "output": "fallback succeeded", "success": True, "error": None}
+            return {
+                "agent_id": agent_id,
+                "output": "",
+                "success": False,
+                "error": "upstream timeout",
+            }
+        return {
+            "agent_id": agent_id,
+            "output": "fallback succeeded",
+            "success": True,
+            "error": None,
+        }
 
     monkeypatch.setattr(bridge, "call_subagent", _fake_call_subagent)
 
@@ -427,14 +449,26 @@ def test_subagent_task_runner_surfaces_errors_and_falls_back_from_unknown_role(
     assert task.environment.check(task.permissions)["ready"] is True
 
     calls.clear()
-    from runtime.execution.subagents import SubagentRegistry, get_subagent_registry, set_subagent_registry
+    from runtime.execution.subagents import (
+        SubagentRegistry,
+        get_subagent_registry,
+        set_subagent_registry,
+    )
 
     prev_reg = get_subagent_registry()
     set_subagent_registry(SubagentRegistry())
     try:
-        _subagent_task_runner("Collect sources", subagent_name="researcher", context={"thread_id": "thr-swarm"})
-        _subagent_task_runner("Review diff", subagent_name="critic", context={"thread_id": "thr-swarm"})
-        _subagent_task_runner("Write patch", subagent_name="coder", context={"isolate": True, "thread_id": "thr-swarm"})
+        _subagent_task_runner(
+            "Collect sources", subagent_name="researcher", context={"thread_id": "thr-swarm"}
+        )
+        _subagent_task_runner(
+            "Review diff", subagent_name="critic", context={"thread_id": "thr-swarm"}
+        )
+        _subagent_task_runner(
+            "Write patch",
+            subagent_name="coder",
+            context={"isolate": True, "thread_id": "thr-swarm"},
+        )
     finally:
         set_subagent_registry(prev_reg)
     assert [c[0] for c in calls] == ["researcher", "reviewer", "worktree_writer"]
@@ -491,8 +525,10 @@ def test_swarm_and_auto_parallel_run_in_host_thread_isolation(
     )
 
     _wait_until(
-        lambda: (manager.get_session(session.session_id) or session).workers["researcher"].status
-        in {"completed", "failed"}
+        lambda: (
+            (manager.get_session(session.session_id) or session).workers["researcher"].status
+            in {"completed", "failed"}
+        )
     )
     final_worker = manager.get_session(session.session_id).workers["researcher"]  # type: ignore[union-attr]
     assert final_worker.status == "completed"

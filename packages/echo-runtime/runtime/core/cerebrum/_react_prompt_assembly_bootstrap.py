@@ -99,8 +99,7 @@ def _resolve_turn_bootstrap(
     _user_ctx = intent.user_context or {}
     _has_attachments = bool(_user_ctx.get("attachments"))
     _is_realtime_turn = bool(
-        _user_ctx.get("realtime_public_narrative")
-        or _user_ctx.get("simple_conversational_turn")
+        _user_ctx.get("realtime_public_narrative") or _user_ctx.get("simple_conversational_turn")
     )
     _no_tool_turn = (
         _explicit_no_tool_goal(_turn_goal)

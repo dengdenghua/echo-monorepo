@@ -805,11 +805,15 @@ class EngineInstaller:
         except EngineInstallError as exc:
             _logger.warning("engine %s install failed: %s", spec.id, exc)
             job.state = "failed"
-            job.error, job.error_detail = _classify_install_error(exc, default_code="install_failed")
+            job.error, job.error_detail = _classify_install_error(
+                exc, default_code="install_failed"
+            )
         except Exception as exc:  # noqa: BLE001 — a background install must always end in a state
             _logger.exception("engine %s install failed", spec.id)
             job.state = "failed"
-            job.error, job.error_detail = _classify_install_error(exc, default_code="install_failed")
+            job.error, job.error_detail = _classify_install_error(
+                exc, default_code="install_failed"
+            )
         finally:
             job.finished_at = time.time()
             if job.state == "done":

@@ -235,7 +235,12 @@ def test_selection_failure_preserves_candidates_and_does_not_name_winner(
     monkeypatch.setattr(ds, "_call_agent_vote", judge)
     with scoped_cancellation(source.token):
         result = ds._run_tournament(
-            goal="implement", n=2, agent_id="implementer", session=parent, max_workers=1, timeout_s=30
+            goal="implement",
+            n=2,
+            agent_id="implementer",
+            session=parent,
+            max_workers=1,
+            timeout_s=30,
         )
     assert not result["ok"] and result["winner"] is None, result
     assert result["status"] == "selection_failed" and result["retry_allowed"] is False
@@ -260,7 +265,12 @@ def test_tournament_respects_enclosing_spawn_budget(host, monkeypatch):
     monkeypatch.setattr(ds, "_call_agent_vote", lambda **kw: pytest.fail("unexpected judge"))
     with orchestration_budget_scope(1) as budget:
         result = ds._run_tournament(
-            goal="implement", n=3, agent_id="implementer", session=parent, max_workers=1, timeout_s=30
+            goal="implement",
+            n=3,
+            agent_id="implementer",
+            session=parent,
+            max_workers=1,
+            timeout_s=30,
         )
         assert budget.used == 1
     assert result["ok"] and result["decided_by"] == "only_candidate", result

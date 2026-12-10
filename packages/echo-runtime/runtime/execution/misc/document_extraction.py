@@ -202,7 +202,7 @@ def extract_document_isolated(
             try:
                 received.put(value, timeout=0.05)
                 return
-            except queue.Full:
+            except queue.Full:  # noqa: BLE001 — poll stop event until queue frees up
                 pass
 
     def reader():

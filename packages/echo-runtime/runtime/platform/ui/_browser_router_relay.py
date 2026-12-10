@@ -207,7 +207,6 @@ def register_browser_relay_config_routes(router: APIRouter, ctx: _BrowserRouteCo
             return TeachRecorderStore().get_session().get("status") == "recording"
         return False
 
-
     @router.post("/api/browser/relay/heartbeat")
     def api_browser_relay_heartbeat(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         ctx.require_relay_owner(request)

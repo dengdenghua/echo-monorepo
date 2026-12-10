@@ -152,7 +152,9 @@ def _is_safe_reverify_command(command: str) -> bool:
     if first in _DIRECT_VERIFIER_BINS:
         return True
     if first in {"python", "python3", "py"}:
-        return len(cleaned) >= 3 and cleaned[1] == "-m" and cleaned[2].lower() in _PYTHON_MOD_VERIFIERS
+        return (
+            len(cleaned) >= 3 and cleaned[1] == "-m" and cleaned[2].lower() in _PYTHON_MOD_VERIFIERS
+        )
     if first == "uv" and len(cleaned) >= 3 and cleaned[1].lower() == "run":
         sub = _bin_name(cleaned[2])
         if sub in _DIRECT_VERIFIER_BINS:
@@ -202,7 +204,9 @@ def _latest_red_verification_command(steps: list[ReActStep]) -> str | None:
         return None
 
     verify_step = steps[last_verify_idx]
-    candidates = list(reversed(verify_step.actions or ([verify_step.action] if verify_step.action else [])))
+    candidates = list(
+        reversed(verify_step.actions or ([verify_step.action] if verify_step.action else []))
+    )
     for action_str in candidates:
         parsed = _parse_action(action_str)
         if parsed is None:

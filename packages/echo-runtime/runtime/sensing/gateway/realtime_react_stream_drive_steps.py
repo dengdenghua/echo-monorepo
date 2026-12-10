@@ -164,6 +164,7 @@ async def _drive_react(
         if _is_coalescable_delta(event):
             coalesce_future: Future[None] | None = None
             try:
+
                 async def _coalesce() -> None:
                     with contextlib.suppress(asyncio.QueueFull):
                         queue.put_nowait(event)

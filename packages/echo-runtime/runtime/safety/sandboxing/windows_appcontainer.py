@@ -73,7 +73,9 @@ class WindowsAppContainerBackend:
         except ValueError as exc:
             raise SandboxViolation(f"cwd {run_cwd} escapes workspace {workspace}") from exc
 
-        write_paths: list[str] = [str(p.resolve(strict=False)) for p in policy.additional_write_roots]
+        write_paths: list[str] = [
+            str(p.resolve(strict=False)) for p in policy.additional_write_roots
+        ]
         wrapped_env = dict(env)
         if policy.mode != "read-only":
             write_paths.append(str(workspace))

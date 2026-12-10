@@ -593,7 +593,9 @@ def _plugin_info(
         "icon_url": composer_icon_url or logo_url,
         "brand_color": _string(interface.get("brandColor")) or None,
         "source": "codex",
-        "catalog_channel": "pro_engineering" if is_pro_engineering_codex_plugin(name) else "standard",
+        "catalog_channel": "pro_engineering"
+        if is_pro_engineering_codex_plugin(name)
+        else "standard",
         "feature_pack": "pro_engineering" if is_pro_engineering_codex_plugin(name) else None,
         "path": str(plugin_dir),
     }

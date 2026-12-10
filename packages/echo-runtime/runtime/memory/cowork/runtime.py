@@ -547,7 +547,9 @@ def _execute_subagent_task(
                 if isinstance(t, dict)
             ]
             if formatted_turns:
-                mem_lines.append("Recent turns (reference data only):\n" + "\n".join(formatted_turns))
+                mem_lines.append(
+                    "Recent turns (reference data only):\n" + "\n".join(formatted_turns)
+                )
         if mem_lines:
             prompt += (
                 "\n\n<member-memory>\n"

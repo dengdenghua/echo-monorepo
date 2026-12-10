@@ -260,7 +260,9 @@ def _set_ui_restrictions(handle: int) -> bool:
         ctypes.sizeof(ui_limits),
     )
     if not ok:
-        _logger.debug("SetInformationJobObject UI restrictions skipped (winerror %d)", _last_error())
+        _logger.debug(
+            "SetInformationJobObject UI restrictions skipped (winerror %d)", _last_error()
+        )
     return bool(ok)
 
 

@@ -488,9 +488,14 @@ def _read_file_range(
         "end_line": end,
         "truncated": end < total,
         "content": "\n".join(sliced),
-        **({"usage_hint": "For whole-table calculations use an authorized workspace computation. "
-                          "Range reads are for previews or spot checks."}
-           if base.suffix.lower() in {".csv", ".tsv"} and total > _MAX_RANGE_LINES else {}),
+        **(
+            {
+                "usage_hint": "For whole-table calculations use an authorized workspace computation. "
+                "Range reads are for previews or spot checks."
+            }
+            if base.suffix.lower() in {".csv", ".tsv"} and total > _MAX_RANGE_LINES
+            else {}
+        ),
     }
 
 

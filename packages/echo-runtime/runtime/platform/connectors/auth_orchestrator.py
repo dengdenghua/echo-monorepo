@@ -182,7 +182,10 @@ _SCRUBBED_HOST_ENV_KEYS = (
 def _split_cli_args(cmd: str) -> list[str]:
     parts = shlex.split(cmd, posix=(os.name != "nt"))
     if os.name == "nt":
-        return [p.strip('"') if len(p) >= 2 and p.startswith('"') and p.endswith('"') else p for p in parts]
+        return [
+            p.strip('"') if len(p) >= 2 and p.startswith('"') and p.endswith('"') else p
+            for p in parts
+        ]
     return parts
 
 

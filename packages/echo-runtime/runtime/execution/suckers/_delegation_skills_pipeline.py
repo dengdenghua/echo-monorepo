@@ -60,9 +60,7 @@ def _execute_pipeline_pool(
     item_results: list[dict[str, Any]] = []
     pool = _cf.ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="pipeline")
     try:
-        futures = {
-            pool.submit(_ctxvars.copy_context().run, _run_scoped, it): it for it in items
-        }
+        futures = {pool.submit(_ctxvars.copy_context().run, _run_scoped, it): it for it in items}
         done, not_done = _cf.wait(
             futures.keys(),
             timeout=timeout_s * num_stages + 30,

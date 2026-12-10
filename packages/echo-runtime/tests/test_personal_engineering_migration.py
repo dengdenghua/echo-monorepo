@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from pathlib import Path
 
 import pytest
 
@@ -11,10 +10,9 @@ from runtime.execution.suckers.codex_plugin_skills import load_codex_plugin_skil
 from runtime.execution.suckers.registry import SkillRegistry
 from runtime.execution.tool_engine.host_tool_broker import _load_selected_plugin_actions
 from runtime.platform.plugins import codex_discovery
+from tests._repo_paths import EXTENSIONS_ROOT, RUNTIME_ROOT
 from tools.install_personal_cad_plugins import ALL_PLUGINS
 from tools.migrate_personal_optics_library import snapshot_library
-
-from tests._repo_paths import EXTENSIONS_ROOT, RUNTIME_ROOT
 
 ROOT = RUNTIME_ROOT
 

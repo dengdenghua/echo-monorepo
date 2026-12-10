@@ -151,10 +151,11 @@ def _record_external_engine_usage(
     params = getattr(turn, "params", None)
     thread_id = str(turn.thread_id)
     try:
+        tokens_dict: dict[str, Any] = tokens if isinstance(tokens, dict) else {}
         store = getattr(journal, "codebuddy_usage", None)
         if engine == "codebuddy" and store is not None:
             event = TokenUsageEvent(
-                charged_credits=tokens.get("charged_credits"),
+                charged_credits=tokens_dict.get("charged_credits"),
                 task_id=task_uuid,
                 iteration=1,
                 model=normalized_model,
@@ -373,12 +374,18 @@ async def _apply_react_event(
                     or last_usage.get("total_tokens")
                     or (
                         int(last_usage.get("inputTokens") or last_usage.get("input_tokens") or 0)
-                        + int(last_usage.get("outputTokens") or last_usage.get("output_tokens") or 0)
+                        + int(
+                            last_usage.get("outputTokens") or last_usage.get("output_tokens") or 0
+                        )
                     )
                     or 0
                 )
-                raw_win = token_usage.get("modelContextWindow") or token_usage.get("model_context_window")
-                ctx_win = int(raw_win) if isinstance(raw_win, (int, float)) and raw_win > 0 else None
+                raw_win = token_usage.get("modelContextWindow") or token_usage.get(
+                    "model_context_window"
+                )
+                ctx_win = (
+                    int(raw_win) if isinstance(raw_win, (int, float)) and raw_win > 0 else None
+                )
                 if ctx_tokens > 0:
                     record_engine_context_usage(
                         turn.thread_id,

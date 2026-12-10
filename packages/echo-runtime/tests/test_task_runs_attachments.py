@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-import pytest
 
 from runtime.sensing.gateway.task_runs_router import TaskStartRequest, create_task_runs_router
 
@@ -62,7 +62,9 @@ def test_api_task_run_start_forwards_attachments_to_gateway_turn(tmp_path) -> No
         _connections: tuple[Any, ...] = ()
         _active_turn_threads: set[str] = set()
 
-        async def _invoke_turn_start(self, params: dict[str, Any], connection: Any) -> dict[str, Any]:
+        async def _invoke_turn_start(
+            self, params: dict[str, Any], connection: Any
+        ) -> dict[str, Any]:
             captured_params.append(params)
             await connection.notify("turn/started", {"turn": {"id": "turn_xray_1"}})
             return {"turn": {"id": "turn_xray_1"}}
@@ -150,7 +152,9 @@ def test_task_start_request_validates_and_forwards_automation_target(tmp_path) -
         _connections: tuple[Any, ...] = ()
         _active_turn_threads: set[str] = set()
 
-        async def _invoke_turn_start(self, params: dict[str, Any], connection: Any) -> dict[str, Any]:
+        async def _invoke_turn_start(
+            self, params: dict[str, Any], connection: Any
+        ) -> dict[str, Any]:
             captured_params.append(params)
             await connection.notify("turn/started", {"turn": {"id": "turn_auto_1"}})
             return {"turn": {"id": "turn_auto_1"}}

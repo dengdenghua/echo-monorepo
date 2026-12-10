@@ -17,7 +17,9 @@ from runtime.workspace.org_store import OrgStore
 
 
 class _Principal:
-    def __init__(self, actor_id: str, display_name: str = "", roles: set[str] | None = None) -> None:
+    def __init__(
+        self, actor_id: str, display_name: str = "", roles: set[str] | None = None
+    ) -> None:
         self.actor_id = actor_id
         self.tenant_id = "default"
         self.display_name = display_name or actor_id
@@ -32,7 +34,9 @@ def test_org_store_migration_updates_and_invites(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(org_members)").fetchall()}
         assert {"department_id", "title"}.issubset(cols)
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
         assert "org_invites" in tables
 
     org = store.create_organization(name="Acme Labs", owner_id="alice")
@@ -47,7 +51,9 @@ def test_org_store_migration_updates_and_invites(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="cycle"):
         store.update_department(eng.id, org_id=org.id, parent_id=platform.id)
 
-    upd_dept = store.update_department(platform.id, org_id=org.id, name="Core Platform", parent_id=None)
+    upd_dept = store.update_department(
+        platform.id, org_id=org.id, name="Core Platform", parent_id=None
+    )
     assert upd_dept is not None
     assert upd_dept.name == "Core Platform"
     assert upd_dept.parent_id is None
@@ -150,13 +156,19 @@ def test_org_router_full_polish_endpoints(tmp_path: Path, monkeypatch) -> None:
     assert created.status_code == 200
     org_id = created.json()["id"]
 
-    assert client.patch(f"/api/orgs/{org_id}", json={"name": "Echo Enterprise"}).json()["name"] == "Echo Enterprise"
+    assert (
+        client.patch(f"/api/orgs/{org_id}", json={"name": "Echo Enterprise"}).json()["name"]
+        == "Echo Enterprise"
+    )
 
     dept = client.post(f"/api/orgs/{org_id}/departments", json={"name": "Product"}).json()
-    assert client.patch(
-        f"/api/orgs/{org_id}/departments/{dept['id']}",
-        json={"name": "Product & Design"},
-    ).json()["name"] == "Product & Design"
+    assert (
+        client.patch(
+            f"/api/orgs/{org_id}/departments/{dept['id']}",
+            json={"name": "Product & Design"},
+        ).json()["name"]
+        == "Product & Design"
+    )
 
     client.post(
         f"/api/orgs/{org_id}/members",
@@ -170,8 +182,13 @@ def test_org_router_full_polish_endpoints(tmp_path: Path, monkeypatch) -> None:
         },
     )
 
-    ch = client.post(f"/api/orgs/{org_id}/channels", json={"name": "launch", "department_id": dept["id"]}).json()
-    assert client.patch(f"/api/channels/{ch['id']}", json={"name": "product-launch"}).json()["name"] == "product-launch"
+    ch = client.post(
+        f"/api/orgs/{org_id}/channels", json={"name": "launch", "department_id": dept["id"]}
+    ).json()
+    assert (
+        client.patch(f"/api/channels/{ch['id']}", json={"name": "product-launch"}).json()["name"]
+        == "product-launch"
+    )
 
     synced = client.post(
         f"/api/channels/{ch['id']}/sync-department",
@@ -196,6 +213,10 @@ def test_org_router_full_polish_endpoints(tmp_path: Path, monkeypatch) -> None:
     body = json.loads(audit.text)
     assert body["integrity"]["ok"] is True
     event_types = {e["event_type"] for e in body["events"]}
-    assert {"org_update", "org_department_update", "org_channel_update", "org_invite_create", "org_invite_redeem"}.issubset(
-        event_types
-    )
+    assert {
+        "org_update",
+        "org_department_update",
+        "org_channel_update",
+        "org_invite_create",
+        "org_invite_redeem",
+    }.issubset(event_types)

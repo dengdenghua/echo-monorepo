@@ -262,7 +262,9 @@ class ConnectorRegistry:
         has_local_manifest: bool,
     ) -> dict[str, Any]:
         raw = base.get("connectors")
-        entries: list[dict[str, Any]] = [dict(item) for item in raw] if isinstance(raw, list) else []
+        entries: list[dict[str, Any]] = (
+            [dict(item) for item in raw] if isinstance(raw, list) else []
+        )
         seen = {str(item.get("id") or "") for item in entries if item.get("id")}
 
         if self._cloud_root.is_dir():

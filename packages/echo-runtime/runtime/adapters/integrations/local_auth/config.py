@@ -15,11 +15,11 @@ def development_login_enabled(config: Any) -> bool:
         return False
     if os.getenv("ECHO_ENV", "").strip().lower() == "development":
         return True
-    return (
-        os.getenv("ECHO_APPLIANCE_DEV_PASSWORDLESS", "").strip().lower()
-        in {"1", "true", "yes"}
-        and not getattr(config, "allow_any_username", True)
-    )
+    return os.getenv("ECHO_APPLIANCE_DEV_PASSWORDLESS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    } and not getattr(config, "allow_any_username", True)
 
 
 DESKTOP_OWNER_TOKEN_ENV = "ECHO_DESKTOP_OWNER_TOKEN"
@@ -178,9 +178,7 @@ def verify_password(plaintext: str, hashed: str) -> bool:
     import hmac
 
     legacy = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
-    return hmac.compare_digest(hashed, legacy) or hmac.compare_digest(
-        hashed, f"sha256:{legacy}"
-    )
+    return hmac.compare_digest(hashed, legacy) or hmac.compare_digest(hashed, f"sha256:{legacy}")
 
 
 class LocalAuthConfig(BaseModel):

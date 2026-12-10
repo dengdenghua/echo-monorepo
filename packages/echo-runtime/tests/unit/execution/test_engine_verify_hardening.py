@@ -12,7 +12,9 @@ import pytest
 from runtime.execution.engine_packages import installer, releases
 
 
-def test_verify_formats_windows_unsigned_and_signed_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_verify_formats_windows_unsigned_and_signed_exit_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(releases.os, "name", "nt")
     monkeypatch.setattr(releases.time, "sleep", lambda _s: None)
     monkeypatch.setattr(releases, "_repair_windows_binary_acl", lambda _cmd: None)
@@ -24,9 +26,11 @@ def test_verify_formats_windows_unsigned_and_signed_exit_codes(monkeypatch: pyte
             stdout=b"",
             stderr=b"DLL init failed",
         )
-        with patch.object(releases.subprocess, "run", return_value=completed):
-            with pytest.raises(ValueError) as exc_info:
-                releases.verify(["codex.exe"], "0.174.0")
+        with (
+            patch.object(releases.subprocess, "run", return_value=completed),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            releases.verify(["codex.exe"], "0.174.0")
         msg = str(exc_info.value)
         assert f"exit {rc} (0xC0000142)" in msg
         assert "DLL init failed" in msg
@@ -39,7 +43,9 @@ def test_verify_retries_once_on_transient_windows_failure(
     sleeps: list[float] = []
     repaired: list[list[str]] = []
     monkeypatch.setattr(releases.time, "sleep", lambda sec: sleeps.append(sec))
-    monkeypatch.setattr(releases, "_repair_windows_binary_acl", lambda cmd: repaired.append(list(cmd)))
+    monkeypatch.setattr(
+        releases, "_repair_windows_binary_acl", lambda cmd: repaired.append(list(cmd))
+    )
 
     exe = tmp_path / "codex.exe"
     exe.write_bytes(b"MZ")
@@ -57,7 +63,9 @@ def test_verify_retries_once_on_transient_windows_failure(
         stderr=b"",
     )
 
-    with patch.object(releases.subprocess, "run", side_effect=[PermissionError("locked"), ok]) as run_mock:
+    with patch.object(
+        releases.subprocess, "run", side_effect=[PermissionError("locked"), ok]
+    ) as run_mock:
         releases.verify([str(exe)], "0.174.0")
     assert run_mock.call_count == 2
     assert sleeps == [0.4]
@@ -100,7 +108,9 @@ def test_ensure_windows_medium_integrity_file_vs_dir_fallback(
 
     import ctypes
 
-    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("no advapi")))
+    monkeypatch.setattr(
+        ctypes, "WinDLL", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("no advapi"))
+    )
     monkeypatch.setattr(shutil, "which", lambda name: "icacls.exe" if name == "icacls" else None)
     monkeypatch.setattr(subprocess, "run", fake_run)
 
@@ -191,4 +201,3 @@ def test_installer_persists_last_failure_across_instances_and_clears_on_ttl_or_s
     assert err_path.is_file()
     installer._clear_persisted_error(tmp_path, "antigravity")
     assert not err_path.exists()
-

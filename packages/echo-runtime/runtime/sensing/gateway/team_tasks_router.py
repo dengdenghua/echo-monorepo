@@ -125,9 +125,7 @@ def create_team_tasks_router(
     return router
 
 
-def _room_has_members(
-    resolver: RoomMembershipResolver | None, room_id: str
-) -> bool:
+def _room_has_members(resolver: RoomMembershipResolver | None, room_id: str) -> bool:
     if resolver is None:
         return False
     try:

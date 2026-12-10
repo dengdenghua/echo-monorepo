@@ -15,10 +15,9 @@ import pytest
 import yaml
 
 from runtime.platform.config import load_from_yaml
+from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT, repo_path
 
 pytestmark = [pytest.mark.contract, pytest.mark.platform]
-
-from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT, repo_path
 
 ROOT = MONOREPO_ROOT
 TEMPLATE = ROOT / "packaging/desktop/config.desktop.yaml"

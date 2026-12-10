@@ -382,9 +382,7 @@ def register_cloud_store_routes(
     @router.get("/api/agent-market/echo/catalog")
     def api_echo_catalog() -> dict[str, Any]:
         """Read-only Echo catalog roster; catalog roles are not enabled locally."""
-        catalog_root = (
-            extensions_root() / "extensions" / "echo-agent-catalog" / "agents"
-        )
+        catalog_root = extensions_root() / "extensions" / "echo-agent-catalog" / "agents"
         items: list[dict[str, Any]] = []
         from runtime.platform.plugins.cloud_expert_sanitizer import (
             resolve_catalog_agent_name,

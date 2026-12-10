@@ -322,9 +322,7 @@ class TrajectoryLog:
                 call_id = str(ev.payload.get("call_id") or "")
                 target_step = by_call_id.get(call_id)
                 if target_step is not None:
-                    target_step["result_status"] = (
-                        "error" if ev.payload.get("error") else "ok"
-                    )
+                    target_step["result_status"] = "error" if ev.payload.get("error") else "ok"
             elif ev.kind == "verification":
                 call_id = str(ev.payload.get("call_id") or "")
                 target_step = by_call_id.get(call_id)

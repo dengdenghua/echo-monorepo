@@ -33,9 +33,23 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import BaseModel
+
 from runtime.execution.misc.agent_avatar import pixel_agent_avatar_svg
 
-from .agents_models import LocalPartnerWire
+
+class LocalPartnerWire(BaseModel):
+    id: str
+    agent_id: str
+    name: str
+    default_alias: str
+    description: str = ""
+    detected: bool = False
+    registered: bool = False
+    status: str = "missing"
+    command: str | None = None
+    executable: str | None = None
+
 
 # ── Security primitives ────────────────────────────────────────────
 #

@@ -156,8 +156,11 @@ def recover(data: Path, projects: Path) -> dict[str, int]:
             task_id=usage_task_uuid(turn.task_id or turn.id),
             input_tokens=sum(x for x, _ in record.calls.values()),
             output_tokens=sum(y for _, y in record.calls.values()),
-            charged_credits=(sum(record.charges.values())
-                             if record.calls.keys() == record.charges.keys() else None),
+            charged_credits=(
+                sum(record.charges.values())
+                if record.calls.keys() == record.charges.keys()
+                else None
+            ),
         )
         try:
             stored = store.record(event, turn_id=turn.id, started=turn.started_at, request_id=req)

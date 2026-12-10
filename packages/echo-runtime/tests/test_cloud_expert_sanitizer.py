@@ -82,9 +82,7 @@ def test_sanitize_brand_text_rules() -> None:
     assert sanitize_brand_text("腾讯IgGM抗体研发专家") == "IgGM抗体研发专家"
 
 
-def test_install_expert_writes_desensitized_profile_and_soul(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_install_expert_writes_desensitized_profile_and_soul(tmp_path: Path, monkeypatch) -> None:
     bundle_path = tmp_path / "code-review-expert.tar.gz"
     with tarfile.open(bundle_path, "w:gz") as tf:
         files = {

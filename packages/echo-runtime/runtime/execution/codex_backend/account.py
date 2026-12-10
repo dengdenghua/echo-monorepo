@@ -178,7 +178,10 @@ class CodexAccountService(CodexAccountCatalogMixin):
             raise ConfigurationError("Codex account idle timeout must be positive")
         if login_timeout_s <= 0:
             raise ConfigurationError("Codex account login timeout must be positive")
-        if not math.isfinite(cooperative_lease_timeout_s) or not 0 <= cooperative_lease_timeout_s <= 30:
+        if (
+            not math.isfinite(cooperative_lease_timeout_s)
+            or not 0 <= cooperative_lease_timeout_s <= 30
+        ):
             raise ConfigurationError("Codex cooperative lease wait must be from 0 to 30 seconds")
         if root.parent == root:
             raise ConfigurationError("filesystem root cannot be Codex account state_root")
@@ -277,8 +280,14 @@ class CodexAccountService(CodexAccountCatalogMixin):
             self._runtimes.pop(scope_key, None)
             runtime = None
         current_loop = asyncio.get_running_loop()
-        owner_loop = runtime.loop if runtime is not None else (
-            self._reaper_task.get_loop() if self._reaper_task is not None and not self._reaper_task.done() else current_loop
+        owner_loop = (
+            runtime.loop
+            if runtime is not None
+            else (
+                self._reaper_task.get_loop()
+                if self._reaper_task is not None and not self._reaper_task.done()
+                else current_loop
+            )
         )
         if owner_loop is current_loop:
             return await operation()
@@ -470,7 +479,9 @@ class CodexAccountService(CodexAccountCatalogMixin):
         if reaper is not None and not reaper.done():
             owner_loop = reaper.get_loop()
             if owner_loop is not asyncio.get_running_loop() and owner_loop.is_running():
-                await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(self.close_all(), owner_loop))
+                await asyncio.wrap_future(
+                    asyncio.run_coroutine_threadsafe(self.close_all(), owner_loop)
+                )
                 return
         self._reaper_task = None
         if reaper is not None and reaper is not asyncio.current_task():
@@ -502,7 +513,9 @@ class CodexAccountService(CodexAccountCatalogMixin):
 
         now = time.monotonic()
         async with self._pool_lock:
-            self._yielded_until = {key: until for key, until in self._yielded_until.items() if until > now}
+            self._yielded_until = {
+                key: until for key, until in self._yielded_until.items() if until > now
+            }
             stale_keys = []
             for key, runtime in self._runtimes.items():
                 idle_expired = (
@@ -537,6 +550,7 @@ class CodexAccountService(CodexAccountCatalogMixin):
             return 0
         from runtime.execution.engine_packages.store import engines_root
         from runtime.execution.engine_packages.versions import snapshot
+
         return snapshot(engines_root(), "codex").get("revision", 0)
 
     async def _runtime(self, scope: TenantScope | None) -> _ControlRuntime:
@@ -548,9 +562,16 @@ class CodexAccountService(CodexAccountCatalogMixin):
         key = self._scope_key(scope)
         async with self._pool_lock:
             existing = self._runtimes.get(key)
-            if existing is not None and not existing.closed and (
-                not getattr(existing.client, "ready", True)
-                or (existing.engine_revision != self._engine_revision() and existing.active_login_id is None)
+            if (
+                existing is not None
+                and not existing.closed
+                and (
+                    not getattr(existing.client, "ready", True)
+                    or (
+                        existing.engine_revision != self._engine_revision()
+                        and existing.active_login_id is None
+                    )
+                )
             ):
                 # Serialize catalog/control operations before retiring the old process.
                 async with existing.lock:
@@ -580,7 +601,8 @@ class CodexAccountService(CodexAccountCatalogMixin):
         if delay > 0:
             await asyncio.sleep(delay)
         lease = await _wait_for_control_lease(
-            home.parent / ".control-runtime.lock", self._cooperative_lease_timeout_s,
+            home.parent / ".control-runtime.lock",
+            self._cooperative_lease_timeout_s,
             on_wait=self._yield_idle_for_waiters,
         )
         try:
@@ -638,7 +660,11 @@ class CodexAccountService(CodexAccountCatalogMixin):
             return
         stale = []
         for key, runtime in list(self._runtimes.items()):
-            if runtime.active_login_id is None and not runtime.lock.locked() and _has_control_waiter(runtime.home.parent):
+            if (
+                runtime.active_login_id is None
+                and not runtime.lock.locked()
+                and _has_control_waiter(runtime.home.parent)
+            ):
                 self._runtimes.pop(key)
                 self._yielded_until[key] = time.monotonic() + 0.25
                 stale.append(runtime)

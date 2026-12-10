@@ -535,4 +535,3 @@ def test_llm_summariser_preserves_prior_summary_speaker_and_focus() -> None:
     transcript = req.messages[1].content
     assert "**user(Bob):** Check migration script" in transcript
     assert long_prior_summary.strip() in transcript
-

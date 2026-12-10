@@ -258,7 +258,8 @@ class PredicateVerifier:
                 verifier=self.name,
                 expected=self._expected,
                 observed="predicate returned False",
-                retry_hint=self._retry_hint or "State check did not pass; retry with an alternate approach.",
+                retry_hint=self._retry_hint
+                or "State check did not pass; retry with an alternate approach.",
                 tool_reported_ok=tool_reported_ok,
             )
         return ActionVerificationResult(

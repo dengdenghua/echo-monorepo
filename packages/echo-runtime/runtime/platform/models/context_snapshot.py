@@ -173,7 +173,9 @@ def _record_snapshot(
     )
     normalized_window = (
         int(context_window)
-        if isinstance(context_window, int) and not isinstance(context_window, bool) and context_window > 0
+        if isinstance(context_window, int)
+        and not isinstance(context_window, bool)
+        and context_window > 0
         else None
     )
     snapshot = {

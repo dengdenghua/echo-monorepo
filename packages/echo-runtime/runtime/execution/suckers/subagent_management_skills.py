@@ -58,7 +58,9 @@ def _define_subagent(
         return {"success": False, "error": f"unsupported scope: {resolved_scope!r}"}
     should_persist = bool(persist) or resolved_scope in {"project", "user"}
     effective_scope = (
-        resolved_scope if resolved_scope in {"project", "user"} else ("project" if should_persist else "dynamic")
+        resolved_scope
+        if resolved_scope in {"project", "user"}
+        else ("project" if should_persist else "dynamic")
     )
     definition = SubagentDefinition(
         name=safe_name,

@@ -82,4 +82,3 @@ def test_multi_model_relay_entry_resolves_per_variant_context_window():
 
     single = {"id": "custom-one", "models": ["custom-one"], "context_window": 64_000}
     assert _entry_context_window(single, ["custom-one"]) == 64_000
-

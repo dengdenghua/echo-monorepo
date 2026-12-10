@@ -105,12 +105,15 @@ def test_lease_does_not_land_when_exception_raised(tmp_path: Path) -> None:
     isolator = WorkspaceIsolator(base_dir=tmp_path / "iso")
 
     captured_work: Path | None = None
-    with pytest.raises(RuntimeError, match="qa rejected"), isolator.lease(
-        src,
-        worker_id="coder",
-        mode="branch",
-        auto_land=True,
-    ) as ws:
+    with (
+        pytest.raises(RuntimeError, match="qa rejected"),
+        isolator.lease(
+            src,
+            worker_id="coder",
+            mode="branch",
+            auto_land=True,
+        ) as ws,
+    ):
         captured_work = ws.work_path
         (ws.work_path / "app.py").write_text("broken\n", encoding="utf-8")
         raise RuntimeError("qa rejected")

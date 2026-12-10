@@ -687,7 +687,9 @@ def test_docker_distribution_copies_bootstrap_code_and_lockfile() -> None:
 
     dockerfile = (MONOREPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     if 'ENTRYPOINT ["echo-ai"]' not in dockerfile:
-        pytest.skip("standalone Echo AI Dockerfile replaced by Echo OS appliance Dockerfile in monorepo")
+        pytest.skip(
+            "standalone Echo AI Dockerfile replaced by Echo OS appliance Dockerfile in monorepo"
+        )
     dockerignore_path = MONOREPO_ROOT / ".dockerignore"
     assert "COPY echo_runtime/ ./echo_runtime/" in dockerfile
     assert "COPY skills.lock.json /app/resources/skills.lock.json" in dockerfile

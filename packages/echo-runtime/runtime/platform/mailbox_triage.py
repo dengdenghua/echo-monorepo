@@ -49,12 +49,15 @@ def _build_draft_reply(
 ) -> str:
     greeting_name = sender.split("<", 1)[0].strip().strip('"') or "您好"
     tone_note = "已收到您的来信" if priority != "urgent" else "已收到您的紧急来信"
-    jd_hint = "\n\n（助理职责备注：已参考当前预设职责生成草稿，待您确认后发送。）" if job_description else ""
+    jd_hint = (
+        "\n\n（助理职责备注：已参考当前预设职责生成草稿，待您确认后发送。）"
+        if job_description
+        else ""
+    )
     return (
         f"{greeting_name}：\n\n"
         f"{tone_note}，关于「{subject}」我已记录并正在整理关键信息，"
-        "确认细节后将第一时间给您正式回复。\n\n此致"
-        + jd_hint
+        "确认细节后将第一时间给您正式回复。\n\n此致" + jd_hint
     )
 
 
@@ -136,8 +139,7 @@ def triage_into_briefings(
 ) -> list[dict[str, Any]]:
     """Persist triaged messages into ``duty_store.briefing_items`` with dedupe."""
     existing_ids = {
-        str(it.get("id") or "")
-        for it in (duty_store.get_state().get("briefing_items") or [])
+        str(it.get("id") or "") for it in (duty_store.get_state().get("briefing_items") or [])
     }
     created: list[dict[str, Any]] = []
     for row in triage_messages(messages, job_description=job_description):

@@ -276,7 +276,9 @@ class EchoChromiumClient:
             {"name": target_name},
             include_task_space=False,
         )
-        raw_id = created.get("taskSpaceId", created.get("id")) if isinstance(created, dict) else created
+        raw_id = (
+            created.get("taskSpaceId", created.get("id")) if isinstance(created, dict) else created
+        )
         if not isinstance(raw_id, int):
             raise EchoChromiumError("createTaskSpace did not return a numeric taskSpaceId")
         self._task_space_id = raw_id
@@ -321,9 +323,7 @@ class EchoChromiumClient:
                 if event_name == "cdpMessage":
                     raw_payload = msg.get("payload")
                     payload = (
-                        json.loads(raw_payload)
-                        if isinstance(raw_payload, str)
-                        else raw_payload
+                        json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
                     )
                     if isinstance(payload, dict) and payload.get("id") == cdp_id:
                         if "error" in payload and isinstance(payload["error"], dict):
@@ -429,7 +429,9 @@ class EchoChromiumClient:
                 if isinstance(snap, dict):
                     if isinstance(snap.get("url"), str):
                         url = snap["url"]
-                    elif isinstance(snap.get("page"), dict) and isinstance(snap["page"].get("url"), str):
+                    elif isinstance(snap.get("page"), dict) and isinstance(
+                        snap["page"].get("url"), str
+                    ):
                         url = snap["page"]["url"]
                 if not url and tabs_list:
                     active_tab = next(

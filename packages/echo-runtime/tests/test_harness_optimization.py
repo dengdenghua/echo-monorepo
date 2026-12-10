@@ -150,9 +150,7 @@ def test_observe_engine_event_applies_engine_neutral_governance(monkeypatch) -> 
         thread_id="th-1",
         execution_engine="codex",
     )
-    monkeypatch.setattr(
-        request, "current_execution_request", lambda: SimpleNamespace(task=task)
-    )
+    monkeypatch.setattr(request, "current_execution_request", lambda: SimpleNamespace(task=task))
 
     tool_evt = engine_observations.observe_engine_event(
         {

@@ -253,7 +253,9 @@ def _python_written_script_executed(steps: list[ReActStep]) -> bool:
             command = str(args.get("command") or args.get("cmd") or "").strip()
             if not command:
                 continue
-            if _VERIFICATION_PROBE_ONLY_RE.search(command) or _PYTHON_INLINE_FLAG_RE.search(command):
+            if _VERIFICATION_PROBE_ONLY_RE.search(command) or _PYTHON_INLINE_FLAG_RE.search(
+                command
+            ):
                 continue
             if not _PYTHON_EXEC_CMD_RE.search(command):
                 continue

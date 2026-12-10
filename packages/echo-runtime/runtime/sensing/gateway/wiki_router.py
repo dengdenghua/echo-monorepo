@@ -122,8 +122,11 @@ def _run_generator() -> bool:
                 command = [sys.executable, str(script)]
             else:
                 command = [
-                    sys.executable, "-m", "runtime.sensing.gateway.wiki_generic",
-                    str(package_dir / "runtime"), str(_auto_dir()),
+                    sys.executable,
+                    "-m",
+                    "runtime.sensing.gateway.wiki_generic",
+                    str(package_dir / "runtime"),
+                    str(_auto_dir()),
                 ]
             proc = subprocess.run(
                 command,

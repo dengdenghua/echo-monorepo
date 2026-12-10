@@ -147,7 +147,9 @@ def test_gemini_schema_sanitizer_strips_unsupported_fields_and_keeps_valid_decls
                 status_code=200,
                 text="",
                 json=lambda: {
-                    "candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}],
+                    "candidates": [
+                        {"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}
+                    ],
                     "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2},
                 },
             )
@@ -161,7 +163,11 @@ def test_gemini_schema_sanitizer_strips_unsupported_fields_and_keeps_valid_decls
                 ToolSpec(
                     name="list_cwd",
                     description="List cwd",
-                    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+                    input_schema={
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": False,
+                    },
                 ),
                 ToolSpec(
                     name="read_file",
@@ -276,7 +282,9 @@ def test_429_transient_backoff_before_failover_and_zero_quota_blacklist(monkeypa
         planner=SimpleNamespace(router=_FlakyTransientRouter(), planner_model="m1"),
         executor=ToolExecutor(registry, TrustEngine(trusted_sources=["*"], unknown_policy="allow")),
     )
-    intent = ParsedIntent(raw="hello", intent_type="task", normalized_goal="hello", user_context={"mode": "chat"})
+    intent = ParsedIntent(
+        raw="hello", intent_type="task", normalized_goal="hello", user_context={"mode": "chat"}
+    )
     events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=4))
     assert waits == [3.0]
     assert result is not None and result.final_answer == "recovered"

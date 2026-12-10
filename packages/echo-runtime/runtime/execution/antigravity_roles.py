@@ -57,7 +57,10 @@ def _build_antigravity_system(
     ]
     if tool_free:
         extra_stable.append(
-            ("tool_policy", "仅给出当前任务要求的回复，遵循指定的格式、语言和长度，不调用任何工具。")
+            (
+                "tool_policy",
+                "仅给出当前任务要求的回复，遵循指定的格式、语言和长度，不调用任何工具。",
+            )
         )
     else:
         extra_stable.append(
@@ -72,7 +75,10 @@ def _build_antigravity_system(
         if has_parallel or has_single:
             tool_list = " / ".join(
                 name
-                for name, enabled in (("call_agent_parallel", has_parallel), ("call_agent", has_single))
+                for name, enabled in (
+                    ("call_agent_parallel", has_parallel),
+                    ("call_agent", has_single),
+                )
                 if enabled
             )
             parallel_hint = (
@@ -81,9 +87,7 @@ def _build_antigravity_system(
                 else ""
             )
             single_hint = (
-                "单个子任务调用 call_agent（参数 agent_id 与 prompt）；"
-                if has_single
-                else ""
+                "单个子任务调用 call_agent（参数 agent_id 与 prompt）；" if has_single else ""
             )
             extra_stable.append(
                 (
@@ -118,7 +122,9 @@ def _build_antigravity_system(
         goal=request.instruction,
         registry=stack.executor.registry,
         extra_stable=extra_stable,
-        volatile_sections=(("workspace", f"当前工作区：{workspace}。历史权限说明不代表当前状态。"),),
+        volatile_sections=(
+            ("workspace", f"当前工作区：{workspace}。历史权限说明不代表当前状态。"),
+        ),
     )
 
 

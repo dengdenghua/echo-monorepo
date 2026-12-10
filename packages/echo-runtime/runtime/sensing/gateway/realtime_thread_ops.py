@@ -213,7 +213,7 @@ async def _maybe_compact_locked(
             emitter,
             thread_id,
             result,
-            logged.event_id,
+            logged.event_id or "",
             before_tokens=before_tokens,
             after_tokens=after_tokens,
         )
@@ -256,9 +256,8 @@ async def compact_thread(
         policy: CompactionPolicy = runtime._compaction_policy
         scoped_policy, keep_budget, keep_min = _scope_policy_for_turns(policy, turns)
         before_tokens = estimate_turns_tokens(turns)
-        high_volume = (
-            scoped_policy.trigger_tokens is not None
-            and before_tokens >= int(scoped_policy.trigger_tokens * 0.5)
+        high_volume = scoped_policy.trigger_tokens is not None and before_tokens >= int(
+            scoped_policy.trigger_tokens * 0.5
         )
         allow_short = force or high_volume
         if len(turns) <= 1 or (len(turns) <= scoped_policy.keep_recent and not allow_short):
@@ -298,7 +297,7 @@ async def compact_thread(
                 emitter,
                 thread_id,
                 result,
-                logged.event_id,
+                logged.event_id or "",
                 before_tokens=before_tokens,
                 after_tokens=after_tokens,
             )

@@ -860,7 +860,11 @@ async def run_agent_role(
         tool_started_at: dict[str, float] = {}
         tool_iteration = 0
         is_subagent_child = bool(
-            (trusted is not None and isinstance(trusted.metadata, dict) and trusted.metadata.get("subagent_agent_id"))
+            (
+                trusted is not None
+                and isinstance(trusted.metadata, dict)
+                and trusted.metadata.get("subagent_agent_id")
+            )
             or ctx.get("requested_agent_id")
         )
         while time.monotonic() < deadline:

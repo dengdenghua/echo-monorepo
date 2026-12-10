@@ -284,17 +284,23 @@ def _upsert_identity(
     desired_roles = tuple(
         dict.fromkeys([*config.default_roles, "admin"] if grant_admin else config.default_roles)
     )
-    default_tenant_id = str(getattr(config, "default_tenant_id", "local") or "local").strip() or "local"
+    default_tenant_id = (
+        str(getattr(config, "default_tenant_id", "local") or "local").strip() or "local"
+    )
     if existing is not None:
         merged_roles = tuple(dict.fromkeys([*existing.roles, *desired_roles]))
         if set(existing.roles) != set(merged_roles):
             identity_store.set_roles(actor_id, merged_roles)
-        if existing.metadata.get("provider") == "local" and hasattr(identity_store, "merge_metadata"):
+        if existing.metadata.get("provider") == "local" and hasattr(
+            identity_store, "merge_metadata"
+        ):
             updates: dict[str, Any] = {}
             if not existing.metadata.get("tenant_id"):
                 updates["tenant_id"] = default_tenant_id
             cleaned_display_name = display_name.strip() if isinstance(display_name, str) else ""
-            if cleaned_display_name and cleaned_display_name != existing.metadata.get("display_name"):
+            if cleaned_display_name and cleaned_display_name != existing.metadata.get(
+                "display_name"
+            ):
                 updates["display_name"] = cleaned_display_name
             if updates:
                 identity_store.merge_metadata(actor_id, updates)

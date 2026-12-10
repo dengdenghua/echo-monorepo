@@ -260,7 +260,9 @@ def build_role_catalog(
             caps.get("default_engine") or getattr(agent, "execution_engine", None) or "auto"
         ).strip()
         arms = getattr(agent, "arms", ()) or ()
-        tool_groups = [str(getattr(arm, "arm_id", "")) for arm in arms if getattr(arm, "arm_id", None)]
+        tool_groups = [
+            str(getattr(arm, "arm_id", "")) for arm in arms if getattr(arm, "arm_id", None)
+        ]
         avatar_url = f"/api/agents/{agent_id}/avatar"
         if include_visuals:
             try:

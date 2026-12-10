@@ -17,9 +17,8 @@ from runtime.execution.suckers import SkillRegistry
 from runtime.execution.suckers.codex_plugin_skills import load_codex_plugin_skills
 from runtime.platform.config.schema import MCPServerConfigEntry
 from runtime.platform.plugins.codex_discovery import discover_codex_plugins
-from tools.install_personal_cad_plugins import PLUGINS, echo_entry, merge_config
-
 from tests._repo_paths import EXTENSIONS_ROOT
+from tools.install_personal_cad_plugins import PLUGINS, echo_entry, merge_config
 
 ROOT = EXTENSIONS_ROOT.parent
 

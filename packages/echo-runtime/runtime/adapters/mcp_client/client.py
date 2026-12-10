@@ -136,9 +136,7 @@ def _connector_injection_for_server(
 
             active = current_capability_scope()
             if active is None or active.tenant_id != clean_tenant:
-                with use_capability_scope(
-                    TenantScope(tenant_id=clean_tenant, actor_id="system")
-                ):
+                with use_capability_scope(TenantScope(tenant_id=clean_tenant, actor_id="system")):
                     return mcp_injection_for_server(server_name)
         return mcp_injection_for_server(server_name)
     except Exception:  # noqa: BLE001 - orchestration layer must not block MCP

@@ -122,11 +122,12 @@ def _normalize_model_id(raw: Any) -> str | None:
 
 
 def _extract_thread_model(thread: dict[str, Any]) -> str | None:
-    metadata = thread.get("metadata") if isinstance(thread.get("metadata"), dict) else {}
-    values = thread.get("values") if isinstance(thread.get("values"), dict) else {}
-    exec_model = (
-        values.get("execution_model") if isinstance(values.get("execution_model"), dict) else {}
-    )
+    raw_meta = thread.get("metadata")
+    raw_values = thread.get("values")
+    metadata: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    values: dict[str, Any] = raw_values if isinstance(raw_values, dict) else {}
+    raw_exec = values.get("execution_model")
+    exec_model: dict[str, Any] = raw_exec if isinstance(raw_exec, dict) else {}
     for candidate in (
         exec_model.get("model"),
         values.get("model"),
@@ -154,6 +155,7 @@ def breakdown_for_thread(
     ring can say so instead of presenting a guess as a reading.
     """
     from runtime.memory.threads.compaction import (
+        CompactionThresholds,
         compaction_thresholds_for_model,
         compaction_thresholds_for_window,
         resolve_model_context_window,
@@ -162,8 +164,11 @@ def breakdown_for_thread(
     from .context_snapshot import MEASURED_KEYS, get_request_context
 
     snapshot = get_request_context(thread_id)
-    active_model = _normalize_model_id(snapshot.get("model") if snapshot else None) or _normalize_model_id(model)
+    active_model = _normalize_model_id(
+        snapshot.get("model") if snapshot else None
+    ) or _normalize_model_id(model)
     snapshot_window = snapshot.get("context_window") if snapshot else None
+    thresholds: CompactionThresholds | None
     if isinstance(snapshot_window, int) and snapshot_window > 0:
         window: int | None = snapshot_window
         thresholds = compaction_thresholds_for_window(snapshot_window)

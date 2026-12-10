@@ -146,7 +146,10 @@ def _aggregate_engine_buckets(
         "today": serialize(today_acc),
         "last_5h": serialize(last_5h_acc),
         "last_7d": serialize(last_7d_acc),
-        "thread": {**serialize(thread_acc), **({"last_charge_credits": latest_charge} if engine == "codebuddy" else {})},
+        "thread": {
+            **serialize(thread_acc),
+            **({"last_charge_credits": latest_charge} if engine == "codebuddy" else {}),
+        },
     }
 
 

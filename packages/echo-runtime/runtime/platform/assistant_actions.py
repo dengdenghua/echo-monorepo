@@ -100,10 +100,7 @@ def sync_duty_to_cron(
     job_name = f"assistant_duty:{target_id}"
     target_path = Path(jobs_path) if jobs_path is not None else app_paths().cron_jobs_path
     should_remove = bool(
-        remove
-        or duty is None
-        or not duty.get("enabled", True)
-        or duty.get("paused", False)
+        remove or duty is None or not duty.get("enabled", True) or duty.get("paused", False)
     )
 
     def _mutate(jobs: list[dict[str, Any]]) -> str:

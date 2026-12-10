@@ -129,9 +129,7 @@ def _compact_record(turn: Any) -> dict[str, Any]:
                 "exit_code": item.exit_code,
             }
             if item.aggregated_output:
-                entry["result_excerpt"] = _clip(
-                    item.aggregated_output, _COMPACT_TOOL_EXCERPT_CHARS
-                )
+                entry["result_excerpt"] = _clip(item.aggregated_output, _COMPACT_TOOL_EXCERPT_CHARS)
             effects.append(entry)
         elif isinstance(item, McpToolCallItem):
             entry = {

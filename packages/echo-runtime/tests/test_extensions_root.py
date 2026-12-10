@@ -17,9 +17,9 @@ def test_extensions_root_resolves_monorepo_catalog_trees() -> None:
     assert (root / "extensions" / "workbuddy-connectors").is_dir()
     assert (root / "extensions" / "workbuddy-experts" / "storefront" / "data").is_dir()
     assert (root / "extensions" / "codex-plugins").is_dir()
-    assert ccs.REPO == root
+    assert root == ccs.REPO
     assert ccs.LOCAL_MIRROR_DIR.is_dir()
-    assert REPO_ROOT == root
+    assert root == REPO_ROOT
     assert asset_registry.CONNECTOR_MANIFEST.is_file()
     assert Path(asset_registry.BUILTIN_SKILLS).is_dir()
     assert LOCAL_MIRROR.is_file()

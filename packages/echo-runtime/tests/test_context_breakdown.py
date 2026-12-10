@@ -294,5 +294,3 @@ class TestContextBreakdownEndpoint:
         assert payload["total_tokens"] == 32_600
         assert payload["context_window"] == 258_400
         assert payload["keep_recent_turns"] == 12
-
-

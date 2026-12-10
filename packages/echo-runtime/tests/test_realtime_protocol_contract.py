@@ -17,7 +17,6 @@ from runtime.protocol import (
     WorkbenchSnapshotV2,
     WorkspaceFocus,
 )
-
 from tests._repo_paths import RUNTIME_ROOT, repo_path
 
 ROOT = RUNTIME_ROOT

@@ -93,7 +93,9 @@ class Wsl2SandboxBackend:
         wsl_exe = shutil.which("wsl.exe") or "wsl.exe"
         wsl_workspace = windows_path_to_wsl(workspace)
         wsl_cwd = str(PurePosixPath(windows_path_to_wsl(run_cwd)))
-        write_paths = [windows_path_to_wsl(p.resolve(strict=False)) for p in policy.additional_write_roots]
+        write_paths = [
+            windows_path_to_wsl(p.resolve(strict=False)) for p in policy.additional_write_roots
+        ]
         if policy.mode != "read-only":
             write_paths.append(wsl_workspace)
 

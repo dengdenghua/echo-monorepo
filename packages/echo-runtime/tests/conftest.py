@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 if sys.platform == "win32":
-    from ctypes import WinError, WinDLL, c_wchar_p
+    from ctypes import WinDLL, WinError, c_wchar_p
     from ctypes.wintypes import BOOL
 
     _inherited_empty_vars = tuple(key for key, value in os.environ.items() if value == "")
@@ -27,11 +27,12 @@ if sys.platform == "win32":
             if os.environ.get(key) == "" and not _set_env(key, ""):
                 raise WinError()
 
+
 _MONOREPO_ROOT = Path(__file__).resolve().parents[3]
 if (_MONOREPO_ROOT / "benchmarks").is_dir() and str(_MONOREPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_MONOREPO_ROOT))
 
-from runtime.platform.models import (
+from runtime.platform.models import (  # noqa: E402
     Budget,
     BudgetLimits,
     BudgetSpec,
@@ -682,4 +683,3 @@ def _bound_websocket_receive():
     finally:
         WebSocketTestSession.receive = original_receive
         TestClient.wait_shutdown = original_wait_shutdown
-

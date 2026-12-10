@@ -413,7 +413,9 @@ def _normalize_vision_raw_actions(
         if norm.get("action") in {"done", "fail"}:
             continue
         normalized_raw.append(norm)
-    return _actions_from_payload({"actions": normalized_raw}) if normalized_raw else [], takeover_reason
+    return _actions_from_payload(
+        {"actions": normalized_raw}
+    ) if normalized_raw else [], takeover_reason
 
 
 def _register_vision_routes(
@@ -478,8 +480,8 @@ def _register_vision_routes(
                     "model or set ECHO_COMPUTER_VISION_* env vars"
                 ),
             }
-        data_url, grounding_text, som_elements, screen_w, screen_h, sx, sy = (
-            _prepare_vision_inputs(screenshot_data)
+        data_url, grounding_text, som_elements, screen_w, screen_h, sx, sy = _prepare_vision_inputs(
+            screenshot_data
         )
         call_kwargs: dict[str, Any] = {"config": config, "goal": goal, "data_url": data_url}
         if grounding_text:
@@ -538,7 +540,11 @@ def _register_vision_routes(
             "mode": "vision-model",
             "lease": _public_lease(state),
             "raw_output": output,
-            **({"needs_user_takeover": True, "takeover_reason": takeover_reason} if takeover_reason else {}),
+            **(
+                {"needs_user_takeover": True, "takeover_reason": takeover_reason}
+                if takeover_reason
+                else {}
+            ),
             "limitations": [
                 "The screenshot is sent to the configured vision model provider.",
                 "Returned actions are validated and require explicit user confirmation.",

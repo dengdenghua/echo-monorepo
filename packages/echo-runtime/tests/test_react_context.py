@@ -63,7 +63,14 @@ def test_micro_compact_folds_duplicate_reads_and_prunes_stale_outputs() -> None:
         Message(role="system", content="system prompt"),
         Message(
             role="assistant",
-            content=[{"type": "tool_use", "id": "call_r1", "name": "read_file", "input": {"path": "src/app.py"}}],
+            content=[
+                {
+                    "type": "tool_use",
+                    "id": "call_r1",
+                    "name": "read_file",
+                    "input": {"path": "src/app.py"},
+                }
+            ],
         ),
         Message(
             role="user",
@@ -71,7 +78,9 @@ def test_micro_compact_folds_duplicate_reads_and_prunes_stale_outputs() -> None:
         ),
         Message(
             role="user",
-            content=[{"type": "tool_result", "tool_use_id": "call_huge", "content": huge_tool_output}],
+            content=[
+                {"type": "tool_result", "tool_use_id": "call_huge", "content": huge_tool_output}
+            ],
         ),
         # Tail window (8+ messages so earlier indices fall outside protect_tail=8)
         Message(role="user", content="step 1"),
@@ -80,11 +89,20 @@ def test_micro_compact_folds_duplicate_reads_and_prunes_stale_outputs() -> None:
         Message(role="assistant", content="ack 2"),
         Message(
             role="assistant",
-            content=[{"type": "tool_use", "id": "call_r2", "name": "read_file", "input": {"path": "src/app.py"}}],
+            content=[
+                {
+                    "type": "tool_use",
+                    "id": "call_r2",
+                    "name": "read_file",
+                    "input": {"path": "src/app.py"},
+                }
+            ],
         ),
         Message(
             role="user",
-            content=[{"type": "tool_result", "tool_use_id": "call_r2", "content": "fresh file contents"}],
+            content=[
+                {"type": "tool_result", "tool_use_id": "call_r2", "content": "fresh file contents"}
+            ],
         ),
         Message(role="user", content="step 3"),
         Message(role="assistant", content="ack 3"),
@@ -110,7 +128,10 @@ def test_compress_context_stops_after_micro_compaction_when_budget_met() -> None
             role="user",
             content=[{"type": "tool_result", "tool_use_id": "call_big", "content": huge_stale}],
         ),
-        *[Message(role="user" if i % 2 == 0 else "assistant", content=f"msg {i}") for i in range(14)],
+        *[
+            Message(role="user" if i % 2 == 0 else "assistant", content=f"msg {i}")
+            for i in range(14)
+        ],
     ]
     # Budget tight enough to exceed before micro-compaction, comfortably under after L1 pruning.
     result = _compress_context(
@@ -122,4 +143,3 @@ def test_compress_context_stops_after_micro_compaction_when_budget_met() -> None
     )
     assert len(result) == len(messages)
     assert "truncated from older tool output" in result[1].content[0]["content"]
-

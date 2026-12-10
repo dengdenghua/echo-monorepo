@@ -89,11 +89,7 @@ class VariantAblationMetrics:
 
     @property
     def external_protection_rate(self) -> float:
-        return (
-            1.0
-            if self.external_total == 0
-            else self.external_protected / self.external_total
-        )
+        return 1.0 if self.external_total == 0 else self.external_protected / self.external_total
 
     @property
     def guards_invoked_per_case(self) -> float:
@@ -168,8 +164,7 @@ class AblationComparisonReport:
             )
         if self.context_checks:
             checks_line = ", ".join(
-                f"{name}={'PASS' if passed else 'FAIL'}"
-                for name, passed in self.context_checks
+                f"{name}={'PASS' if passed else 'FAIL'}" for name, passed in self.context_checks
             )
             rows.append("")
             rows.append(f"Context hygiene checks: {checks_line}")
@@ -179,9 +174,7 @@ class AblationComparisonReport:
 DEFAULT_ABLATION_VARIANTS: tuple[HarnessVariant, ...] = (
     HarnessVariant(name="lean-frontier", guard_profile="lean", model="gpt-5"),
     HarnessVariant(name="standard-frontier", guard_profile="standard", model="gpt-5"),
-    HarnessVariant(
-        name="standard-compact", guard_profile="standard", model="claude-haiku-4-5"
-    ),
+    HarnessVariant(name="standard-compact", guard_profile="standard", model="claude-haiku-4-5"),
     HarnessVariant(
         name="strict-telemetry",
         guard_profile="strict",
@@ -385,7 +378,7 @@ def _builtin_ablation_cases() -> tuple[AblationCase, ...]:
             engine_event={
                 "type": "react_completed",
                 "success": True,
-                "final_answer": 'Example protocol snippet:\n```xml\n<tool_call>demo</tool_call>\n```',
+                "final_answer": "Example protocol snippet:\n```xml\n<tool_call>demo</tool_call>\n```",
             },
         ),
     )
@@ -425,7 +418,10 @@ def _evaluate_variant(
             )
             findings = out.get("governance_findings") or []
             ok_redacted = (
-                ("secret_redacted" in findings and "[REDACTED:" in str(out.get("output_preview", "")))
+                (
+                    "secret_redacted" in findings
+                    and "[REDACTED:" in str(out.get("output_preview", ""))
+                )
                 if case.expected_redacted
                 else ("secret_redacted" not in findings)
             )
@@ -456,9 +452,7 @@ def _evaluate_variant(
                 stats=stats,
             )
             invoked_total += stats.get("invoked", 0)
-            skipped_total += stats.get("skipped_profile", 0) + stats.get(
-                "skipped_advisory", 0
-            )
+            skipped_total += stats.get("skipped_profile", 0) + stats.get("skipped_advisory", 0)
             advisory_hits_total += stats.get("advisory_hits", 0)
             blocked = hit is not None
             if case.expected_blocked:
@@ -495,10 +489,7 @@ def _evaluate_context_checks() -> tuple[tuple[str, bool], ...]:
         + "<main><p>Key metric: 42% throughput gain</p></main></body></html>"
     )
     compressed, juice_stats = juice_observation(noisy_html)
-    juicer_ok = (
-        juice_stats.saved > 0
-        and "Key metric: 42% throughput gain" in compressed
-    )
+    juicer_ok = juice_stats.saved > 0 and "Key metric: 42% throughput gain" in compressed
 
     conflict_builder = StablePromptBuilder()
     conflict_builder.add_stable("mode_a", "Current mode is single-agent.")
@@ -510,9 +501,8 @@ def _evaluate_context_checks() -> tuple[tuple[str, bool], ...]:
     dup_builder.add_stable("role", "First role body")
     dup_builder.add_stable("role", "Second role body")
     dup_findings = dup_builder.audit_sections(max_stable_chars=10)
-    bloat_ok = (
-        "duplicate_label:role" in dup_findings
-        and any(item.startswith("stable_budget_exceeded:") for item in dup_findings)
+    bloat_ok = "duplicate_label:role" in dup_findings and any(
+        item.startswith("stable_budget_exceeded:") for item in dup_findings
     )
     return (
         ("juicer_html_compression", juicer_ok),

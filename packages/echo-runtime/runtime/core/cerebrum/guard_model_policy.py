@@ -17,9 +17,7 @@ from typing import Literal
 
 GuardProfile = Literal["lean", "standard", "strict"]
 _VALID_GUARD_PROFILES: frozenset[str] = frozenset({"lean", "standard", "strict"})
-_BOUNDARY_CHEAP_RE = re.compile(
-    r"(?<![a-z])(?:mini|lite|nano|flash|haiku)(?![a-z])"
-)
+_BOUNDARY_CHEAP_RE = re.compile(r"(?<![a-z])(?:mini|lite|nano|flash|haiku)(?![a-z])")
 
 
 def resolve_guard_profile(profile: str | None = None) -> GuardProfile:
@@ -28,11 +26,7 @@ def resolve_guard_profile(profile: str | None = None) -> GuardProfile:
     Explicit argument wins, then ``ECHO_GUARD_PROFILE``; invalid or unset
     values default to ``standard``.
     """
-    raw = (
-        profile
-        if profile is not None
-        else os.environ.get("ECHO_GUARD_PROFILE", "")
-    )
+    raw = profile if profile is not None else os.environ.get("ECHO_GUARD_PROFILE", "")
     normalized = str(raw).strip().lower()
     if normalized in _VALID_GUARD_PROFILES:
         return normalized  # type: ignore[return-value]

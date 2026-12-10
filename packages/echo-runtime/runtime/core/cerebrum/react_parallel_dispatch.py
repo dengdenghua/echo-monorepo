@@ -121,6 +121,7 @@ def _can_parallelize_disjoint_writes(
             read_paths.add(path)
     return bool(write_paths)
 
+
 # Default cap on parallel actions. Beyond this we still execute every
 # call but slice them into pool-sized batches; protects against a
 # model hallucinating 30 read_files at once.

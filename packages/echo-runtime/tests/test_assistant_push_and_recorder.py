@@ -39,9 +39,7 @@ class _FakeHttpClient:
         return _FakeHttpResponse(self.status_code)
 
 
-def test_push_store_redacts_secrets_and_dispatches_channels(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_push_store_redacts_secrets_and_dispatches_channels(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ECHO_HOME", str(tmp_path))
     push_store = AssistantPushStore()
 
@@ -166,7 +164,9 @@ def test_teach_recorder_coalesces_typing_scrubs_passwords_and_compiles(
 
     # Consecutive typing in the same input coalesces into a single step.
     recorder.append_step({"action": "type", "selector": "#amount", "value": "12"})
-    after_coalesce = recorder.append_step({"action": "type", "selector": "#amount", "value": "1250"})
+    after_coalesce = recorder.append_step(
+        {"action": "type", "selector": "#amount", "value": "1250"}
+    )
     assert len(after_coalesce["steps"]) == 2
     assert after_coalesce["steps"][1]["value"] == "1250"
 
@@ -180,7 +180,13 @@ def test_teach_recorder_coalesces_typing_scrubs_passwords_and_compiles(
 
     # Import relay human activity converts pointerdown -> click.
     after_relay = recorder.import_relay_activity(
-        [{"kind": "pointerdown", "url": "https://erp.example.com/expense", "target": {"id": "submit"}}],
+        [
+            {
+                "kind": "pointerdown",
+                "url": "https://erp.example.com/expense",
+                "target": {"id": "submit"},
+            }
+        ],
     )
     assert after_relay["steps"][3]["action"] == "click"
     assert after_relay["steps"][3]["selector"] == "#submit"

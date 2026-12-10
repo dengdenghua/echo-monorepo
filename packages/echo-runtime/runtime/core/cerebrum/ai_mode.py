@@ -116,9 +116,7 @@ def set_ai_mode(mode: str) -> AIMode:
 
     # No backup rotation: readers must never observe a missing policy between
     # two renames. Persistence errors must reach the UI, never false success.
-    atomic_write_json(
-        _state_path(), {"mode": canonical, "set_at": time.time()}, keep_backup=False
-    )
+    atomic_write_json(_state_path(), {"mode": canonical, "set_at": time.time()}, keep_backup=False)
     return canonical  # type: ignore[return-value]
 
 
@@ -155,12 +153,14 @@ def _detect_local_model() -> tuple[bool, str | None]:
     endpoints: list[str] = []
     for entry in (read_custom_models() or {}).values():
         base = entry.get("base_url") if isinstance(entry, dict) else None
-        if is_loopback_endpoint(base):
+        if isinstance(base, str) and is_loopback_endpoint(base):
             endpoints.append(f"{base.rstrip('/')}/models")
-    endpoints.extend([
-        "http://127.0.0.1:11434/api/tags",
-        "http://127.0.0.1:1234/v1/models",
-    ])
+    endpoints.extend(
+        [
+            "http://127.0.0.1:11434/api/tags",
+            "http://127.0.0.1:1234/v1/models",
+        ]
+    )
     for endpoint in list(dict.fromkeys(endpoints))[:8]:
         try:
             with private_urlopen(urllib.request.Request(endpoint), timeout=0.3) as response:

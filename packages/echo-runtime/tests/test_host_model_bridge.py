@@ -9,12 +9,6 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-
-from runtime.execution.host_model_bridge import (
-    HostModelBridge,
-    UpstreamModelSpec,
-    probe_upstream_compatibility,
-)
 from tools.eval.eval_dashboard import (
     render_markdown_dashboard,
     resolve_live_model_config,
@@ -22,6 +16,12 @@ from tools.eval.eval_dashboard import (
     run_multi_step_suite,
 )
 from tools.eval.tasks import ALL_MULTI_STEP_TASKS
+
+from runtime.execution.host_model_bridge import (
+    HostModelBridge,
+    UpstreamModelSpec,
+    probe_upstream_compatibility,
+)
 
 
 def test_host_model_bridge_auth_and_400_parameter_degradation():
@@ -52,7 +52,9 @@ def test_host_model_bridge_auth_and_400_parameter_degradation():
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            self.wfile.write(b'data: {"choices":[{"delta":{"content":"pong"}}]}\n\ndata: [DONE]\n\n')
+            self.wfile.write(
+                b'data: {"choices":[{"delta":{"content":"pong"}}]}\n\ndata: [DONE]\n\n'
+            )
 
     srv = HTTPServer(("127.0.0.1", 0), _Upstream)
     port = srv.server_address[1]
@@ -106,34 +108,89 @@ def test_host_model_bridge_anthropic_translation_drives_live_eval_trial():
             self.end_headers()
             if turn["n"] == 1:
                 events = [
-                    {"type": "message_start", "message": {"usage": {"input_tokens": 150, "cache_read_input_tokens": 100}}},
-                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tu_1", "name": "read_text"}},
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": '{"rel_path":"doublet_spec.json"}'}},
+                    {
+                        "type": "message_start",
+                        "message": {"usage": {"input_tokens": 150, "cache_read_input_tokens": 100}},
+                    },
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "tool_use", "id": "tu_1", "name": "read_text"},
+                    },
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": '{"rel_path":"doublet_spec.json"}',
+                        },
+                    },
                     {"type": "message_delta", "usage": {"output_tokens": 20}},
                 ]
             elif turn["n"] == 2:
                 events = [
-                    {"type": "message_start", "message": {"usage": {"input_tokens": 180, "cache_read_input_tokens": 140}}},
-                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tu_2", "name": "mcp_optics_doublet"}},
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": '{"f1_mm":100.0,"f2_mm":150.0,"spacing_mm":20.0}'}},
+                    {
+                        "type": "message_start",
+                        "message": {"usage": {"input_tokens": 180, "cache_read_input_tokens": 140}},
+                    },
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {
+                            "type": "tool_use",
+                            "id": "tu_2",
+                            "name": "mcp_optics_doublet",
+                        },
+                    },
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": '{"f1_mm":100.0,"f2_mm":150.0,"spacing_mm":20.0}',
+                        },
+                    },
                     {"type": "message_delta", "usage": {"output_tokens": 24}},
                 ]
             elif turn["n"] == 3:
-                payload = json.dumps({"rel_path": "doublet_report.json", "content": json.dumps({"efl_mm": 65.2174, "bfl_mm": 52.1739})})
+                payload = json.dumps(
+                    {
+                        "rel_path": "doublet_report.json",
+                        "content": json.dumps({"efl_mm": 65.2174, "bfl_mm": 52.1739}),
+                    }
+                )
                 events = [
-                    {"type": "message_start", "message": {"usage": {"input_tokens": 200, "cache_read_input_tokens": 160}}},
-                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "tu_3", "name": "write_text"}},
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": payload}},
+                    {
+                        "type": "message_start",
+                        "message": {"usage": {"input_tokens": 200, "cache_read_input_tokens": 160}},
+                    },
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "tool_use", "id": "tu_3", "name": "write_text"},
+                    },
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "input_json_delta", "partial_json": payload},
+                    },
                     {"type": "message_delta", "usage": {"output_tokens": 26}},
                 ]
             else:
                 events = [
-                    {"type": "message_start", "message": {"usage": {"input_tokens": 210, "cache_read_input_tokens": 170}}},
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Doublet solved."}},
+                    {
+                        "type": "message_start",
+                        "message": {"usage": {"input_tokens": 210, "cache_read_input_tokens": 170}},
+                    },
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "text_delta", "text": "Doublet solved."},
+                    },
                     {"type": "message_delta", "usage": {"output_tokens": 10}},
                 ]
             for ev in events:
-                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
 
     srv = HTTPServer(("127.0.0.1", 0), _AnthropicMock)
@@ -161,7 +218,9 @@ def test_host_model_bridge_anthropic_translation_drives_live_eval_trial():
         srv.server_close()
 
 
-def test_resolve_live_model_config_reads_custom_models_and_multi_engine_leaderboard(tmp_path, monkeypatch):
+def test_resolve_live_model_config_reads_custom_models_and_multi_engine_leaderboard(
+    tmp_path, monkeypatch
+):
     for env_key in (
         "ECHO_EVAL_API_KEY",
         "OPENAI_API_KEY",

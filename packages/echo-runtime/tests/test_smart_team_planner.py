@@ -118,7 +118,9 @@ def test_plan_smart_team_penalizes_duplicate_builder_slots() -> None:
     ids = [m["id"] for m in plan["members"]]
     assert "architect_lead" in ids
     # Should prefer diverse slots over picking both duplicate builders first
-    assert not ("backend_dev_a" in ids and "backend_dev_b" in ids and "security_reviewer" not in ids)
+    assert not (
+        "backend_dev_a" in ids and "backend_dev_b" in ids and "security_reviewer" not in ids
+    )
 
 
 def test_smart_team_router_endpoints() -> None:

@@ -199,7 +199,12 @@ class SwarmRuntime:
                     graph.task_id,
                     phase.phase_index,
                     [
-                        *((a, r) for (a, _arm), r in zip(prepared.pairs, dispatched_results, strict=False)),
+                        *(
+                            (a, r)
+                            for (a, _arm), r in zip(
+                                prepared.pairs, dispatched_results, strict=False
+                            )
+                        ),
                         *prepared.unmatched,
                     ],
                 )
@@ -481,7 +486,10 @@ class SwarmRuntime:
                     slot_results[slot] = fut.result(timeout=0)
                 except Exception as e:  # noqa: BLE001 — isolated arm exception
                     slot_results[slot] = ArmResult(
-                        arm_id=arm_id, task_id=task_id, status="failed", reason=f"executor_error:{e!s}"
+                        arm_id=arm_id,
+                        task_id=task_id,
+                        status="failed",
+                        reason=f"executor_error:{e!s}",
                     )
             else:
                 if is_watchdog:

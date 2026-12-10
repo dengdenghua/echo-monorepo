@@ -6,7 +6,6 @@ import hashlib
 import json
 
 import pytest
-
 from benchmarks.eval_harness import (
     CaseResult,
     EvalCase,

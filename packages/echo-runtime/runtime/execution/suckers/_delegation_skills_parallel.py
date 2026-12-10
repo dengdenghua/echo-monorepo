@@ -437,9 +437,7 @@ def _call_agent_parallel(
         # ``reader_readme`` and ``reader_pyproject`` -> ``explorer``); using the
         # resolved role as the public id makes those parallel children collapse
         # into one card in live/replay observability.
-        call_context["requested_agent_id"] = str(
-            spec.get("lane_requested_id") or original_id
-        )
+        call_context["requested_agent_id"] = str(spec.get("lane_requested_id") or original_id)
         call_context["resolved_agent_id"] = str(spec["agent_id"])
         call_context["_virtual_subagent"] = True
 

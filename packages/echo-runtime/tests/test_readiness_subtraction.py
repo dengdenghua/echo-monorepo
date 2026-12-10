@@ -19,9 +19,7 @@ from runtime.platform.plugins.optional_plugins import OPTIONAL_PLUGINS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MONOREPO_ROOT = (
-    REPO_ROOT.parents[1]
-    if (REPO_ROOT.parents[1] / "extensions").is_dir()
-    else REPO_ROOT
+    REPO_ROOT.parents[1] if (REPO_ROOT.parents[1] / "extensions").is_dir() else REPO_ROOT
 )
 
 
@@ -275,7 +273,9 @@ def test_cut12b_and_cut12c_phase1() -> None:
         assert not (REPO_ROOT / removed_path).exists(), removed_path
 
     # Cut 12C-1: no binary vendor/ archives left under workbuddy-connectors
-    vendor_dirs = list((MONOREPO_ROOT / "extensions/workbuddy-connectors/connectors").glob("*/vendor"))
+    vendor_dirs = list(
+        (MONOREPO_ROOT / "extensions/workbuddy-connectors/connectors").glob("*/vendor")
+    )
     assert vendor_dirs == []
 
     # Preserved core runtime, A2A/hotspot, SpinalCord reflex, multimodal creation & community

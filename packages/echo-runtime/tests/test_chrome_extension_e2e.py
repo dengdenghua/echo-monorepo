@@ -33,7 +33,7 @@ pytestmark = pytest.mark.integration
 playwright = pytest.importorskip("playwright.sync_api")
 uvicorn = pytest.importorskip("uvicorn")
 
-from tests._repo_paths import EXTENSIONS_ROOT, repo_path
+from tests._repo_paths import EXTENSIONS_ROOT, repo_path  # noqa: E402
 
 ROOT = repo_path()
 SOURCE_EXTENSION = EXTENSIONS_ROOT / "echo-browser-relay"

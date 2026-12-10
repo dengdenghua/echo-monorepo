@@ -25,7 +25,13 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+MONOREPO_ROOT = REPO_ROOT.parent.parent
 ROOT = REPO_ROOT / "frontend/src"
+MONOREPO_ROOTS: tuple[Path, ...] = (
+    MONOREPO_ROOT / "packages/web-shared/src",
+    MONOREPO_ROOT / "apps/echo-ai-web/src",
+    MONOREPO_ROOT / "apps/echo-os-desktop/src",
+)
 BASELINE = REPO_ROOT / "tools/lint/raw_fetch_baseline.txt"
 # core/api/ owns the one sanctioned fetch; openapi-types.ts is generated.
 EXCLUDE_PARTS = ("core/api/", "node_modules", "core/api/openapi-types.ts")
@@ -37,18 +43,23 @@ FETCH_RE = re.compile(r"(?<![\w$.])fetch\s*\(|\b(?:window|globalThis|self)\.fetc
 
 def scan() -> dict[str, int]:
     counts: dict[str, int] = {}
-    for path in sorted(ROOT.rglob("*")):
-        if path.suffix not in {".ts", ".tsx"} or not path.is_file():
-            continue
-        rel = path.relative_to(REPO_ROOT).as_posix()
-        if TEST_RE.search(rel) or any(part in rel for part in EXCLUDE_PARTS):
-            continue
-        try:
-            found = len(FETCH_RE.findall(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError):
-            continue
-        if found:
-            counts[rel] = found
+    roots = [r for r in MONOREPO_ROOTS if r.is_dir()]
+    base = MONOREPO_ROOT if roots else REPO_ROOT
+    if not roots and ROOT.is_dir():
+        roots = [ROOT]
+    for root in roots:
+        for path in sorted(root.rglob("*")):
+            if path.suffix not in {".ts", ".tsx"} or not path.is_file():
+                continue
+            rel = path.relative_to(base).as_posix()
+            if TEST_RE.search(rel) or any(part in rel for part in EXCLUDE_PARTS):
+                continue
+            try:
+                found = len(FETCH_RE.findall(path.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError):
+                continue
+            if found:
+                counts[rel] = found
     return counts
 
 

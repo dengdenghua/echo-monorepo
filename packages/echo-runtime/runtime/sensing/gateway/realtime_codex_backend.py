@@ -497,7 +497,9 @@ async def drive_codex_app_server(
                     interrupt_started = now
                     turn.status = TurnStatus.CANCELLED
                     turn.outcome_reason = "user_cancelled"
-                    turn.interrupt_reason = emitter.get_interrupt_reason(turn.id) or "用户停止了任务"
+                    turn.interrupt_reason = (
+                        emitter.get_interrupt_reason(turn.id) or "用户停止了任务"
+                    )
                     with contextlib.suppress(Exception):
                         await session.interrupt(timeout_s=2.0)
 

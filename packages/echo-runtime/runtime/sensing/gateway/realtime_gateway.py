@@ -277,12 +277,14 @@ class RealtimeGateway(_RealtimeGatewaySessionMixin):
         if not callable(resolver):
             return None
         from .thread_access import resolve_thread_access
+
         try:
             return resolve_thread_access(
                 resolver, thread_id, conn.actor_id, conn.tenant_id, lightweight=lightweight
             )
         except Exception:  # noqa: BLE001 - authorization fails closed
             from .thread_access import ThreadAccessDecision
+
             return ThreadAccessDecision(thread={})
 
     @staticmethod
@@ -468,12 +470,10 @@ class RealtimeGateway(_RealtimeGatewaySessionMixin):
             # snapshot; skip auto-watching unknown cursor==0 threads.
             resumed_thread = params.get("threadId")
             has_events = isinstance(result, dict) and (
-                int(result.get("nextEventSequence") or 0) > 0
-                or int(result.get("cursor") or 0) > 0
+                int(result.get("nextEventSequence") or 0) > 0 or int(result.get("cursor") or 0) > 0
             )
-            already_watched = (
-                isinstance(resumed_thread, str)
-                and resumed_thread in getattr(conn, "watched_threads", ())
+            already_watched = isinstance(resumed_thread, str) and resumed_thread in getattr(
+                conn, "watched_threads", ()
             )
             is_cerebrum = callable(getattr(self._runtime, "_log_for", None))
             if (

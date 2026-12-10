@@ -105,6 +105,7 @@ def _register_dev_auth_routes(
         "/api/auth/logout", auth_logout_dev, methods=["POST"], include_in_schema=False
     )
 
+
 def _issue_refreshed_session(
     request: Request,
     response: Response,
@@ -151,8 +152,9 @@ def _issue_refreshed_session(
     metadata = dict(getattr(identity, "metadata", None) or {})
     now = int(__import__("time").time())
     claims: dict[str, Any] = {"sub": actor, "iat": now, "exp": now + ttl}
-    if getattr(identity, "roles", None):
-        claims["roles"] = [str(r) for r in identity.roles]
+    identity_roles = getattr(identity, "roles", None)
+    if identity_roles:
+        claims["roles"] = [str(r) for r in identity_roles]
     for key in ("provider", "username", "email"):
         val = metadata.get(key)
         if isinstance(val, str) and val.strip():
@@ -299,8 +301,7 @@ def _register_auth_routes(router: APIRouter, d: MetaRouterDeps) -> None:
         # browser must ask /api/auth/me and log a 401 on every first visit.
         authorization = str(request.headers.get("authorization") or "")
         credential_present = authorization.lower().startswith("bearer ") or any(
-            str(request.cookies.get(name) or "").strip()
-            for name in session_cookie_names()
+            str(request.cookies.get(name) or "").strip() for name in session_cookie_names()
         )
         return {
             "enabled": _any_auth_enabled,

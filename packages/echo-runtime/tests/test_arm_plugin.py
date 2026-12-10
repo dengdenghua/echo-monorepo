@@ -12,7 +12,6 @@ real PluginHub + ServiceBus path and asserts the whole chain works:
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 import pytest
 

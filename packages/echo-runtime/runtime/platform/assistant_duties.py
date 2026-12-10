@@ -19,12 +19,8 @@ from runtime.platform.process.paths import app_paths
 from runtime.safety.auth.scope import TenantScope, tenant_scoped_path
 
 DUTIES_SCHEMA = "echo.assistant_duties.v1"
-VALID_APPROVAL_POLICIES = frozenset(
-    {"auto_readonly", "draft_for_approval", "ask_before_action"}
-)
-VALID_BRIEFING_KINDS = frozenset(
-    {"briefing", "email_draft", "watch_alert", "suggestion"}
-)
+VALID_APPROVAL_POLICIES = frozenset({"auto_readonly", "draft_for_approval", "ask_before_action"})
+VALID_BRIEFING_KINDS = frozenset({"briefing", "email_draft", "watch_alert", "suggestion"})
 _SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _MAX_DUTIES = 50
 _MAX_BRIEFINGS = 100
@@ -219,7 +215,9 @@ class AssistantDutyStore:
                         raise ValueError("duty instruction must not be empty")
                     updated["instruction"] = instr
                 if "schedule" in fields and fields["schedule"] is not None:
-                    updated["schedule"] = str(fields["schedule"]).strip()[:64] or updated["schedule"]
+                    updated["schedule"] = (
+                        str(fields["schedule"]).strip()[:64] or updated["schedule"]
+                    )
                 if "approval_policy" in fields and fields["approval_policy"] is not None:
                     pol = str(fields["approval_policy"]).strip()
                     if pol not in VALID_APPROVAL_POLICIES:
@@ -304,7 +302,9 @@ class AssistantDutyStore:
         }
         with _STORE_LOCK:
             state = self._read()
-            items = [it for it in list(state.get("briefing_items") or []) if it.get("id") != resolved_id]
+            items = [
+                it for it in list(state.get("briefing_items") or []) if it.get("id") != resolved_id
+            ]
             items.insert(0, record)
             state["briefing_items"] = items[:_MAX_BRIEFINGS]
             self._write(state)

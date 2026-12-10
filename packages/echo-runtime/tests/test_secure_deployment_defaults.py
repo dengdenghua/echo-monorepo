@@ -7,8 +7,7 @@ import yaml
 
 from runtime.cli_serve import _insecure_bind_error
 from runtime.platform.config import ConfigLoadError, load_from_yaml
-
-from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT
+from tests._repo_paths import MONOREPO_ROOT
 
 ROOT = MONOREPO_ROOT
 
@@ -309,9 +308,7 @@ def test_k8s_network_policy_is_explicit_and_fail_closed() -> None:
     netpol_path = ROOT / "deploy/k8s/networkpolicy.yaml"
     if not netpol_path.is_file():
         pytest.skip("standalone deploy/k8s not present in echo-monorepo layout")
-    policies = list(
-        yaml.safe_load_all(netpol_path.read_text(encoding="utf-8"))
-    )
+    policies = list(yaml.safe_load_all(netpol_path.read_text(encoding="utf-8")))
     by_name = {item["metadata"]["name"]: item for item in policies}
     agent_ingress = by_name["echo-ai-ingress"]["spec"]["ingress"][0]
     namespace_labels = agent_ingress["from"][0]["namespaceSelector"]["matchLabels"]

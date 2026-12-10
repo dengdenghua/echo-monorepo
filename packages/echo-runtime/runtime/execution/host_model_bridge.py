@@ -104,7 +104,11 @@ def _openai_to_anthropic_payload(body: dict[str, Any], default_model: str) -> di
                 "tool_use_id": str(msg.get("tool_call_id") or "tool_0"),
                 "content": str(msg.get("content") or ""),
             }
-            if out_msgs and out_msgs[-1]["role"] == "user" and isinstance(out_msgs[-1]["content"], list):
+            if (
+                out_msgs
+                and out_msgs[-1]["role"] == "user"
+                and isinstance(out_msgs[-1]["content"], list)
+            ):
                 out_msgs[-1]["content"].append(block)
             else:
                 out_msgs.append({"role": "user", "content": [block]})
@@ -193,7 +197,10 @@ class HostModelBridge:
                     return
                 if self.path.rstrip("/") == "/v1/models":
                     raw = json.dumps(
-                        {"object": "list", "data": [{"id": bridge.upstream.model, "object": "model"}]}
+                        {
+                            "object": "list",
+                            "data": [{"id": bridge.upstream.model, "object": "model"}],
+                        }
                     ).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -250,7 +257,9 @@ class HostModelBridge:
                 payload.pop(p, None)
         return payload
 
-    def _handle_chat_completions(self, handler: BaseHTTPRequestHandler, body: dict[str, Any]) -> None:
+    def _handle_chat_completions(
+        self, handler: BaseHTTPRequestHandler, body: dict[str, Any]
+    ) -> None:
         if self.upstream.is_anthropic():
             self._forward_anthropic(handler, body)
             return
@@ -292,7 +301,9 @@ class HostModelBridge:
         handler.send_response(last_code)
         handler.send_header("Content-Type", "application/json")
         handler.end_headers()
-        handler.wfile.write(last_err or json.dumps({"error": f"upstream status {last_code}"}).encode("utf-8"))
+        handler.wfile.write(
+            last_err or json.dumps({"error": f"upstream status {last_code}"}).encode("utf-8")
+        )
 
     def _forward_anthropic(self, handler: BaseHTTPRequestHandler, body: dict[str, Any]) -> None:
         payload = _openai_to_anthropic_payload(body, self.upstream.model)
@@ -347,7 +358,10 @@ class HostModelBridge:
                                         {
                                             "index": tool_idx,
                                             "id": str(cb.get("id") or f"call_{tool_idx}"),
-                                            "function": {"name": str(cb.get("name") or ""), "arguments": ""},
+                                            "function": {
+                                                "name": str(cb.get("name") or ""),
+                                                "arguments": "",
+                                            },
                                         }
                                     ]
                                 }
@@ -360,7 +374,9 @@ class HostModelBridge:
                 delta = evt.get("delta") or {}
                 dtype = delta.get("type")
                 if dtype == "text_delta" and delta.get("text"):
-                    handler.wfile.write(_sse_line({"choices": [{"delta": {"content": str(delta["text"])}}]}))
+                    handler.wfile.write(
+                        _sse_line({"choices": [{"delta": {"content": str(delta["text"])}}]})
+                    )
                     handler.wfile.flush()
                 elif dtype == "input_json_delta" and delta.get("partial_json") and tool_idx >= 0:
                     handler.wfile.write(
@@ -370,7 +386,12 @@ class HostModelBridge:
                                     {
                                         "delta": {
                                             "tool_calls": [
-                                                {"index": tool_idx, "function": {"arguments": str(delta["partial_json"])}}
+                                                {
+                                                    "index": tool_idx,
+                                                    "function": {
+                                                        "arguments": str(delta["partial_json"])
+                                                    },
+                                                }
                                             ]
                                         }
                                     }
@@ -396,7 +417,9 @@ class HostModelBridge:
         handler.wfile.flush()
 
 
-def probe_upstream_compatibility(upstream: UpstreamModelSpec, *, timeout_s: float = 10.0) -> dict[str, Any]:
+def probe_upstream_compatibility(
+    upstream: UpstreamModelSpec, *, timeout_s: float = 10.0
+) -> dict[str, Any]:
     """Run one minimal chat probe through HostModelBridge to detect compatibility."""
     t0 = time.perf_counter()
     with HostModelBridge(upstream) as bridge:

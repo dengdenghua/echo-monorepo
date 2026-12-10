@@ -38,6 +38,7 @@ def resolve_gemini_base_url(base_url: str | None) -> str:
     cleaned_base = (base_url or "").strip().rstrip("/")
     return cleaned_base or DEFAULT_API_BASE
 
+
 _DEFAULT_INPUT_USD_PER_TOKEN = 1.25e-7
 _DEFAULT_OUTPUT_USD_PER_TOKEN = 5e-7
 
@@ -77,9 +78,7 @@ class GeminiModelRouter(Provider, ModelRouter):
             raise GeminiRouterError(
                 "httpx not installed · `pip install httpx` (or install extras: '.[web]')",
             )
-        self.api_key = (
-            api_key if api_key is not None else os.environ.get(env_var_name, "")
-        )
+        self.api_key = api_key if api_key is not None else os.environ.get(env_var_name, "")
         self.base_url = resolve_gemini_base_url(base_url)
         self.default_model = default_model
         self.timeout_seconds = timeout_seconds
@@ -103,9 +102,7 @@ class GeminiModelRouter(Provider, ModelRouter):
             else:
                 from ._http_pool import get_pooled_httpx_client
 
-                client, close_after = get_pooled_httpx_client(
-                    httpx, timeout=self.timeout_seconds
-                )
+                client, close_after = get_pooled_httpx_client(httpx, timeout=self.timeout_seconds)
             try:
                 resp = client.post(
                     url,
@@ -525,8 +522,7 @@ def _sanitize_gemini_schema(
         variants = schema.get(union_key)
         if isinstance(variants, list):
             nullable = any(
-                isinstance(v, dict) and str(v.get("type") or "").lower() == "null"
-                for v in variants
+                isinstance(v, dict) and str(v.get("type") or "").lower() == "null" for v in variants
             )
             non_null = [
                 v
@@ -570,9 +566,7 @@ def _sanitize_gemini_schema(
             sanitized_props: dict[str, Any] = {}
             for prop_name, prop_schema in raw_props.items():
                 sub = _sanitize_gemini_schema(prop_schema, _top_level=False)
-                sanitized_props[str(prop_name)] = (
-                    sub if sub is not None else {"type": "string"}
-                )
+                sanitized_props[str(prop_name)] = sub if sub is not None else {"type": "string"}
             cleaned["properties"] = sanitized_props
         else:
             cleaned.pop("properties", None)
@@ -584,9 +578,7 @@ def _sanitize_gemini_schema(
 
     if schema_type == "array":
         sanitized_items = _sanitize_gemini_schema(cleaned.get("items"), _top_level=False)
-        cleaned["items"] = (
-            sanitized_items if sanitized_items is not None else {"type": "string"}
-        )
+        cleaned["items"] = sanitized_items if sanitized_items is not None else {"type": "string"}
     elif "items" in cleaned:
         sanitized_items = _sanitize_gemini_schema(cleaned.get("items"), _top_level=False)
         if sanitized_items is None:

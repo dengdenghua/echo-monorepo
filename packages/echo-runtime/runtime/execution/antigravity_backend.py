@@ -432,9 +432,7 @@ def _write_temp_runtime(
         # HostToolBroker continues to own approvals, sandboxing, and budgets.
         session_settings = {"permissions": {"allow": ["mcp(echo/*)"]}}
         settings_path = agents_dir / "session_settings.json"
-        settings_path.write_text(
-            json.dumps(session_settings, ensure_ascii=False), encoding="utf-8"
-        )
+        settings_path.write_text(json.dumps(session_settings, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             settings_path.chmod(0o600)
     return rule_path

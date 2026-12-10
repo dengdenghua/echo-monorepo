@@ -64,9 +64,7 @@ class GovernanceMiddleware(Protocol):
 
     name: str
 
-    def process(
-        self, event: dict[str, Any], ctx: TurnGovernanceContext
-    ) -> dict[str, Any]: ...
+    def process(self, event: dict[str, Any], ctx: TurnGovernanceContext) -> dict[str, Any]: ...
 
 
 def _append_finding(event: dict[str, Any], finding: str) -> dict[str, Any]:
@@ -95,9 +93,7 @@ class SecretRedactionMiddleware:
                     self._redactor = Redactor(enabled_categories=_SECRET_CATEGORIES)
         return self._redactor
 
-    def process(
-        self, event: dict[str, Any], ctx: TurnGovernanceContext
-    ) -> dict[str, Any]:
+    def process(self, event: dict[str, Any], ctx: TurnGovernanceContext) -> dict[str, Any]:
         del ctx
         fields = _TEXT_EVENT_FIELDS.get(str(event.get("type") or ""))
         if not fields:
@@ -161,7 +157,9 @@ def _strip_control_tags_outside_fences(text: str) -> str:
         had_trailing_nl = chunk.endswith("\n")
         cleaned = _INLINE_DSML_BLOCK_RE.sub("", chunk)
         cleaned = _INLINE_TOOL_XML_BLOCK_RE.sub("", cleaned)
-        kept = [ln for ln in cleaned.splitlines(keepends=True) if not _CONTROL_TAG_LINE_RE.match(ln)]
+        kept = [
+            ln for ln in cleaned.splitlines(keepends=True) if not _CONTROL_TAG_LINE_RE.match(ln)
+        ]
         text_out = "".join(kept)
         if had_trailing_nl and text_out and not text_out.endswith("\n"):
             text_out += "\n"
@@ -174,9 +172,7 @@ class ControlTagSanitizerMiddleware:
 
     name = "control_tag_sanitizer"
 
-    def process(
-        self, event: dict[str, Any], ctx: TurnGovernanceContext
-    ) -> dict[str, Any]:
+    def process(self, event: dict[str, Any], ctx: TurnGovernanceContext) -> dict[str, Any]:
         del ctx
         if event.get("type") != "react_completed":
             return event
@@ -229,9 +225,7 @@ class TurnTelemetryMiddleware:
                 }
             return {k: v for k, v in record.items() if k != "expires"}
 
-    def process(
-        self, event: dict[str, Any], ctx: TurnGovernanceContext
-    ) -> dict[str, Any]:
+    def process(self, event: dict[str, Any], ctx: TurnGovernanceContext) -> dict[str, Any]:
         key = (ctx.tenant_id or "local", ctx.actor_id or "local", ctx.engine)
         ev_type = str(event.get("type") or "")
         findings = event.get("governance_findings")
@@ -311,9 +305,7 @@ class TurnGovernancePipeline:
         with self._lock:
             return tuple(m.name for m in self._middlewares)
 
-    def process(
-        self, event: dict[str, Any], ctx: TurnGovernanceContext
-    ) -> dict[str, Any]:
+    def process(self, event: dict[str, Any], ctx: TurnGovernanceContext) -> dict[str, Any]:
         if os.environ.get("ECHO_TURN_GOVERNANCE", "1").strip() == "0":
             return event
         with self._lock:
@@ -343,9 +335,7 @@ def default_turn_governance_pipeline() -> TurnGovernancePipeline:
     return _DEFAULT_PIPELINE
 
 
-def register_turn_middleware(
-    middleware: GovernanceMiddleware, *, index: int | None = None
-) -> None:
+def register_turn_middleware(middleware: GovernanceMiddleware, *, index: int | None = None) -> None:
     _DEFAULT_PIPELINE.add(middleware, index=index)
 
 

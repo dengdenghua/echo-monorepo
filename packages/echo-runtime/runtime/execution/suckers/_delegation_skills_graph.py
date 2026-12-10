@@ -584,9 +584,7 @@ def _run_agent_graph(
                 if not node_id:
                     pos = succ.get("spec_index")
                     node_id = (
-                        runnable[pos]["id"]
-                        if isinstance(pos, int) and pos < len(runnable)
-                        else ""
+                        runnable[pos]["id"] if isinstance(pos, int) and pos < len(runnable) else ""
                     )
                 if not node_id or node_id not in by_id:
                     continue

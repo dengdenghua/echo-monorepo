@@ -131,10 +131,9 @@ def heuristic_model_context_window(model: str | None) -> int | None:
         return 256_000
     if "claude" in name or "anthropic" in name or _O34_MODEL_RE.search(name):
         return 200_000
-    if (
-        any(tok in name for tok in ("gpt-4o", "kimi", "moonshot", "deepseek", "qwen"))
-        or _O1_MODEL_RE.search(name)
-    ):
+    if any(
+        tok in name for tok in ("gpt-4o", "kimi", "moonshot", "deepseek", "qwen")
+    ) or _O1_MODEL_RE.search(name):
         return 128_000
     return None
 
@@ -219,9 +218,7 @@ def is_summary_turn(turn: Turn) -> bool:
     """Return True if ``turn`` is a prior compaction summary artifact."""
     tid = getattr(turn, "id", "") or ""
     return (
-        tid.startswith("trn_summary_")
-        or tid.startswith("trn_compacted_")
-        or "_compacted_" in tid
+        tid.startswith("trn_summary_") or tid.startswith("trn_compacted_") or "_compacted_" in tid
     )
 
 
@@ -250,8 +247,7 @@ def resolve_dynamic_keep_recent(
     else:
         min_keep = 2 if n >= 4 else 1
     over_budget = (
-        policy.trigger_tokens is not None
-        and estimate_turns_tokens(turns) >= policy.trigger_tokens
+        policy.trigger_tokens is not None and estimate_turns_tokens(turns) >= policy.trigger_tokens
     )
     if n <= policy.keep_recent:
         if not (force or over_budget):
@@ -269,10 +265,7 @@ def resolve_dynamic_keep_recent(
             fit += 1
         keep = max(min_keep, min(keep, fit))
     if policy.trigger_tokens is not None:
-        while (
-            keep > min_keep
-            and estimate_turns_tokens(turns[-keep:]) >= policy.trigger_tokens
-        ):
+        while keep > min_keep and estimate_turns_tokens(turns[-keep:]) >= policy.trigger_tokens:
             keep = max(min_keep, keep - 2)
     return keep
 

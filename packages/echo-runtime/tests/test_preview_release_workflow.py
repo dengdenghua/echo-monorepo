@@ -9,7 +9,6 @@ preview channel must never reach PyPI, GHCR or any signing material.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 import yaml

@@ -153,7 +153,9 @@ def test_engine_usage_summary_separates_engines_and_today_vs_thread() -> None:
         )
     )
     # Today's turn (2h ago, clamped to local midnight so 00:00-02:00 runs stay in today)
-    local_midnight = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    local_midnight = (
+        now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    )
     journal.write(
         TokenUsageEvent(
             task_id=uuid4(),

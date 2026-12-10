@@ -122,9 +122,7 @@ def parse_tasks(text: str, milestone_id: str) -> list[Task]:
             estimate = 0.0
         raw_wmode = str(item.get("workspace_mode") or "").strip().lower()
         workspace_mode = raw_wmode if raw_wmode in ("inherit", "share", "branch") else ""
-        replan_if = [
-            str(r).strip() for r in (item.get("replan_if") or []) if str(r or "").strip()
-        ]
+        replan_if = [str(r).strip() for r in (item.get("replan_if") or []) if str(r or "").strip()]
         out.append(
             Task(
                 id=tid,

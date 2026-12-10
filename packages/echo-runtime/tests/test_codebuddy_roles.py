@@ -161,6 +161,7 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
     host, monkeypatch, tmp_path
 ):
     import hashlib
+
     from runtime.execution import codebuddy_roles, dsh_roles
     from runtime.execution.suckers.registry import Skill, SkillRegistry
     from runtime.execution.tool_engine.host_tool_broker import HostToolBroker
@@ -181,7 +182,7 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
                 trusted_source="builtin://test",
             )
         )
-    agent = replace_agent = SimpleNamespace(
+    replace_agent = SimpleNamespace(
         agent_id="member",
         soul="A helpful member",
         arms=[],
@@ -210,7 +211,9 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
 
     # Dynamic _artifact_output_root must NOT alter system prompt (preserves AcpPoolKey + KV cache).
     captured_cb: list[tuple[str, str]] = []
-    monkeypatch.setattr(codebuddy_roles.backend, "inspect_readiness", lambda _s: {"available": True})
+    monkeypatch.setattr(
+        codebuddy_roles.backend, "inspect_readiness", lambda _s: {"available": True}
+    )
 
     async def fake_cb_stream(**kwargs):
         captured_cb.append((kwargs["system"], kwargs["text"]))
@@ -220,7 +223,9 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
     monkeypatch.setattr(codebuddy_roles.backend, "stream_prompt", fake_cb_stream)
 
     for root in (tmp_path / "run-1", tmp_path / "run-2"):
-        sess = replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(root)})
+        sess = replace(
+            host.session, metadata={**host.session.metadata, "_artifact_output_root": str(root)}
+        )
         asyncio.run(
             _collect_async(
                 codebuddy_roles.stream_role(
@@ -236,9 +241,10 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
                 )
             )
         )
-    assert hashlib.sha256(captured_cb[0][0].encode()).hexdigest() == hashlib.sha256(
-        captured_cb[1][0].encode()
-    ).hexdigest()
+    assert (
+        hashlib.sha256(captured_cb[0][0].encode()).hexdigest()
+        == hashlib.sha256(captured_cb[1][0].encode()).hexdigest()
+    )
     assert str(tmp_path / "run-1") in captured_cb[0][1]
     assert str(tmp_path / "run-2") in captured_cb[1][1]
 
@@ -247,7 +253,10 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
         host.stack,
         host.agent,
         request=host.request,
-        session=replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d1")}),
+        session=replace(
+            host.session,
+            metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d1")},
+        ),
         context={},
         workspace=tmp_path,
         tool_free=True,
@@ -258,7 +267,10 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
         host.stack,
         host.agent,
         request=host.request,
-        session=replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d2")}),
+        session=replace(
+            host.session,
+            metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d2")},
+        ),
         context={},
         workspace=tmp_path,
         tool_free=True,
@@ -268,7 +280,10 @@ def test_prefix_hygiene_sorts_host_tools_deterministically_and_keeps_system_stat
     assert sys1 == sys2
     noted = dsh_roles._append_turn_artifact_note(
         "hello",
-        replace(host.session, metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d2")}),
+        replace(
+            host.session,
+            metadata={**host.session.metadata, "_artifact_output_root": str(tmp_path / "d2")},
+        ),
     )
     assert str(tmp_path / "d2") in noted
 

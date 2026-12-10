@@ -116,7 +116,12 @@ def clip_options(*, providers: list[str], quantization: str | None) -> dict[str,
     )
     from runtime.safety.privacy import privacy_enabled
 
-    offline = privacy_enabled() or os.environ.get("HF_HUB_OFFLINE", "").strip().upper() in {"1", "TRUE", "YES", "ON"}
+    offline = privacy_enabled() or os.environ.get("HF_HUB_OFFLINE", "").strip().upper() in {
+        "1",
+        "TRUE",
+        "YES",
+        "ON",
+    }
     return {"providers": providers, "cache_dir": str(cache), "local_files_only": offline}
 
 

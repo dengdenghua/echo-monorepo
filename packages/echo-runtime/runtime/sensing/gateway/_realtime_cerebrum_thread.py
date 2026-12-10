@@ -484,9 +484,14 @@ def _snapshot_to_thread_store(
         # (including shared group chats where another member posts a turn).
         for protected_key in ("owner_actor_id", "tenant_id"):
             protected_value = existing_metadata.get(protected_key)
-            if isinstance(protected_value, str) and protected_value.strip() or (
-                existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY) == MANAGED_WORKSPACE_MARKER
-                and protected_value is not None
+            if (
+                isinstance(protected_value, str)
+                and protected_value.strip()
+                or (
+                    existing_metadata.get(MANAGED_WORKSPACE_METADATA_KEY)
+                    == MANAGED_WORKSPACE_MARKER
+                    and protected_value is not None
+                )
             ):
                 metadata[protected_key] = protected_value
         store.ensure_thread(
@@ -533,9 +538,7 @@ def _snapshot_to_thread_store(
                         schedule_broadcast(room_id, _notify_agent_projection())
                 else:
                     task = running_loop.create_task(_notify_agent_projection())
-                    task.add_done_callback(
-                        lambda t: t.exception() if not t.cancelled() else None
-                    )
+                    task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
         # Auto-title is a first-*completed*-turn enhancement. Running it for a
         # prompt that the user just cancelled both wastes another model call
         # and holds the live ``turn/completed`` notification behind that call,
@@ -555,9 +558,7 @@ def _snapshot_to_thread_store(
                 title_task = running_loop.create_task(
                     asyncio.to_thread(session_titles.maybe_auto_refresh, thread_id)
                 )
-                title_task.add_done_callback(
-                    lambda t: t.exception() if not t.cancelled() else None
-                )
+                title_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
     except Exception as exc:  # noqa: BLE001
         # Not fatal (the realtime event log is the durable record), but a
         # swallowed snapshot write used to silently freeze thread status /

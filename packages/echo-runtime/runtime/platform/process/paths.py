@@ -295,10 +295,9 @@ def extensions_root() -> Path:
     to the resources root unchanged.
     """
     root = resources_root()
-    if (
-        (root / "extensions" / "workbuddy-connectors").is_dir()
-        or (root / "extensions" / "workbuddy-experts").is_dir()
-    ):
+    if (root / "extensions" / "workbuddy-connectors").is_dir() or (
+        root / "extensions" / "workbuddy-experts"
+    ).is_dir():
         return root
     here = Path(__file__).resolve()
     for candidate in here.parents:

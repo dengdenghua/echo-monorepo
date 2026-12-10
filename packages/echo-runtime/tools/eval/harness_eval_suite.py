@@ -27,9 +27,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 MONOREPO_ROOT = (
-    REPO_ROOT.parent.parent
-    if (REPO_ROOT.parent.parent / "benchmarks").exists()
-    else REPO_ROOT
+    REPO_ROOT.parent.parent if (REPO_ROOT.parent.parent / "benchmarks").exists() else REPO_ROOT
 )
 for _candidate in (str(REPO_ROOT), str(MONOREPO_ROOT)):
     if _candidate not in sys.path:
@@ -135,7 +133,14 @@ def _eval_compaction_30_turn_fidelity() -> tuple[bool, float, str]:
     has_ban = "不要 修改线上端口配置" in summary_text
     has_pref = "concise pytest fixtures" in summary_text
     bounded = len(summary_text) <= policy.max_summary_chars
-    passed = has_sticky and has_wal and has_ban and has_pref and bounded and len(res.superseded_ids) == 22
+    passed = (
+        has_sticky
+        and has_wal
+        and has_ban
+        and has_pref
+        and bounded
+        and len(res.superseded_ids) == 22
+    )
     return passed, 1.0 if passed else 0.0, f"superseded={len(res.superseded_ids)}"
 
 
@@ -234,7 +239,9 @@ def _eval_installer_self_healing() -> tuple[bool, float, str]:
         code, detail = _classify_install_error(
             RuntimeError("npm error code ETARGET Bearer secret_abc123")
         )
-        redacted_ok = code == "registry_etarget" and detail is not None and "secret_abc123" not in detail
+        redacted_ok = (
+            code == "registry_etarget" and detail is not None and "secret_abc123" not in detail
+        )
 
         calls: list[list[str]] = []
         import subprocess as sp
@@ -437,8 +444,7 @@ def _grade_outcome(trajectory: Trajectory) -> Verdict:
 def build_behavioral_cases() -> list[EvalCase]:
     """Construct the 8 deterministic behavioral eval cases."""
     return [
-        EvalCase(id=case_id, prompt=case_id, grader=_grade_outcome)
-        for case_id, _fn in _EVAL_SPECS
+        EvalCase(id=case_id, prompt=case_id, grader=_grade_outcome) for case_id, _fn in _EVAL_SPECS
     ]
 
 
@@ -496,13 +502,23 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--category", default="all", help="Filter multi-step category.")
     parser.add_argument("--limit", type=int, default=0, help="Limit number of multi-step tasks.")
-    parser.add_argument("--live", action="store_true", help="Call live OpenAI-compatible model endpoint.")
-    parser.add_argument("--base-url", default=None, help="Override live OpenAI-compatible base URL.")
+    parser.add_argument(
+        "--live", action="store_true", help="Call live OpenAI-compatible model endpoint."
+    )
+    parser.add_argument(
+        "--base-url", default=None, help="Override live OpenAI-compatible base URL."
+    )
     parser.add_argument("--model", default=None, help="Override live model name.")
     parser.add_argument("--api-key", default=None, help="Override live API key.")
-    parser.add_argument("--dashboard", action="store_true", help="Write JSON + Markdown dashboard artifacts.")
-    parser.add_argument("--baseline", default=None, help="Path to baseline JSON for regression diff.")
-    parser.add_argument("--update-baseline", action="store_true", help="Overwrite baseline.json with this run.")
+    parser.add_argument(
+        "--dashboard", action="store_true", help="Write JSON + Markdown dashboard artifacts."
+    )
+    parser.add_argument(
+        "--baseline", default=None, help="Path to baseline JSON for regression diff."
+    )
+    parser.add_argument(
+        "--update-baseline", action="store_true", help="Overwrite baseline.json with this run."
+    )
     parser.add_argument(
         "--fail-on-regression",
         action="store_true",
@@ -601,7 +617,9 @@ def main(argv: list[str] | None = None) -> int:
                 extra_invariants=(inv_summary["cases"] if inv_summary else None),
             )
         diff = None
-        baseline_path = Path(args.baseline) if args.baseline else (DEFAULT_REPORT_DIR / "baseline.json")
+        baseline_path = (
+            Path(args.baseline) if args.baseline else (DEFAULT_REPORT_DIR / "baseline.json")
+        )
         if baseline_path.is_file():
             baseline_data = json.loads(baseline_path.read_text(encoding="utf-8"))
             diff = compare_with_baseline(report, baseline_data)

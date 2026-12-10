@@ -576,7 +576,12 @@ def _phase_6c_parse_and_guard(
                         or "<function=" in text
                     )
                 )
-                if text and not maybe_final and not _final_stream_started and not _truncated_has_protocol:
+                if (
+                    text
+                    and not maybe_final
+                    and not _final_stream_started
+                    and not _truncated_has_protocol
+                ):
                     if _research_guard_active:
                         final_answer_segments.append(text)
                     else:

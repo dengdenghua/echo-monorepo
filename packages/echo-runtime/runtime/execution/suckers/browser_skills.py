@@ -652,6 +652,7 @@ def _browser_type(
     # accepting both explicit schema aliases instead of silently filling an
     # empty string through ``**_kw``.
     text = text or option_label or value or ""
+
     def _do_type(resolved_text: str) -> dict[str, Any]:
         if page is None:
             if not url:

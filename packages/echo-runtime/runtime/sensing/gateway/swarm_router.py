@@ -349,9 +349,7 @@ def _register_patch_routes(
             target_id = str(inspected["inspection_id"])
             applied_hash = str(inspected.get("candidate_sha256") or applied_hash)
         applied = _check_patch_ok(
-            apply_candidate_patch(
-                target_id, allow_invalid_contract=body.allow_invalid_contract
-            )
+            apply_candidate_patch(target_id, allow_invalid_contract=body.allow_invalid_contract)
         )
         applied_hash = str(applied.get("candidate_sha256") or applied_hash)
         if applied_hash:

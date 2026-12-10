@@ -87,7 +87,7 @@ def test_vault_zero_plaintext_autofill_domain_guard_and_browser_type(
     ok_res = run_vault_aware_type(
         "{{vault:corp-portal.password}}",
         target_url="https://app.portal.example.com/signin",
-        execute_fn=lambda val: (seen.append(val) or {"ok": True, "typed": val}),
+        execute_fn=lambda val: seen.append(val) or {"ok": True, "typed": val},
         store=vault,
     )
     assert seen == ["S3cr3t!Pass#2026"]
@@ -137,15 +137,18 @@ def test_vault_zero_plaintext_autofill_domain_guard_and_browser_type(
     assert fake_page.filled[-1] == ("input[name='password']", "S3cr3t!Pass#2026")
 
 
-def test_teach_a_task_compiler_redacts_secrets_and_quarantines(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_teach_a_task_compiler_redacts_secrets_and_quarantines(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ECHO_HOME", str(tmp_path))
     compiled = compile_demonstration(
         title="Expense Portal Submit",
         steps=[
             {"action": "navigate", "url": "https://expense.example.com/new"},
-            {"action": "type", "selector": "#email", "param_name": "employee_email", "value": "a@b.com"},
+            {
+                "action": "type",
+                "selector": "#email",
+                "param_name": "employee_email",
+                "value": "a@b.com",
+            },
             {
                 "action": "type",
                 "selector": "#password",
@@ -213,7 +216,9 @@ def test_assistant_control_router_endpoints_end_to_end(tmp_path: Path, monkeypat
     app.include_router(create_assistant_control_router(require_auth=False))
     client = TestClient(app)
 
-    r_jd = client.put("/api/assistant/job-description", json={"job_description": "优先处理邮件早报"})
+    r_jd = client.put(
+        "/api/assistant/job-description", json={"job_description": "优先处理邮件早报"}
+    )
     assert r_jd.status_code == 200
     assert r_jd.json()["job_description"] == "优先处理邮件早报"
 
@@ -230,7 +235,12 @@ def test_assistant_control_router_endpoints_end_to_end(tmp_path: Path, monkeypat
     )
     assert r_duty.status_code == 200
     duty_id = r_duty.json()["duty"]["id"]
-    assert client.patch(f"/api/assistant/duties/{duty_id}", json={"paused": True}).json()["duty"]["paused"] is True
+    assert (
+        client.patch(f"/api/assistant/duties/{duty_id}", json={"paused": True}).json()["duty"][
+            "paused"
+        ]
+        is True
+    )
 
     r_triage = client.post(
         "/api/assistant/mailbox/triage",
@@ -248,9 +258,16 @@ def test_assistant_control_router_endpoints_end_to_end(tmp_path: Path, monkeypat
     )
     assert r_triage.status_code == 200 and r_triage.json()["triaged_count"] == 1
     item_id = r_triage.json()["created"][0]["id"]
-    assert client.post(f"/api/assistant/briefings/{item_id}/resolve", json={"status": "approved"}).json()["item"]["status"] == "approved"
+    assert (
+        client.post(
+            f"/api/assistant/briefings/{item_id}/resolve", json={"status": "approved"}
+        ).json()["item"]["status"]
+        == "approved"
+    )
 
-    r_preset = client.post("/api/assistant/privacy/sentinel-preset", json={"preset": "strict_sentinel"})
+    r_preset = client.post(
+        "/api/assistant/privacy/sentinel-preset", json={"preset": "strict_sentinel"}
+    )
     assert r_preset.status_code == 200 and r_preset.json()["preset"] == "strict_sentinel"
 
     r_priv = client.get("/api/assistant/privacy").json()
@@ -264,11 +281,17 @@ def test_assistant_control_router_endpoints_end_to_end(tmp_path: Path, monkeypat
         "/api/assistant/teach/compile",
         json={
             "title": "Daily Check",
-            "steps": [{"action": "navigate", "url": "https://example.com"}, {"action": "click", "selector": "#go"}],
+            "steps": [
+                {"action": "navigate", "url": "https://example.com"},
+                {"action": "click", "selector": "#go"},
+            ],
         },
     )
     assert r_compile.status_code == 200
     skill_id = r_compile.json()["skill"]["id"]
-    assert client.post(f"/api/assistant/teach/skills/{skill_id}/approve").json()["skill"]["status"] == "approved"
+    assert (
+        client.post(f"/api/assistant/teach/skills/{skill_id}/approve").json()["skill"]["status"]
+        == "approved"
+    )
     assert client.delete(f"/api/assistant/teach/skills/{skill_id}").status_code == 200
     assert client.delete(f"/api/assistant/duties/{duty_id}").status_code == 200

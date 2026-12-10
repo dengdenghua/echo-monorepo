@@ -187,9 +187,7 @@ def _audit_target(target: Target, strict: bool) -> int:
     baseline_paths = set(baseline.keys())
     escrow_threshold = _escrow_threshold(target)
 
-    new_gods = [
-        (p, n) for p, n in hits if target.rel_path(p) not in baseline_paths
-    ]
+    new_gods = [(p, n) for p, n in hits if target.rel_path(p) not in baseline_paths]
     shrunk = baseline_paths - seen_paths
 
     # Escrow check: files at or above ESCROW_THRESHOLD MUST NOT grow.

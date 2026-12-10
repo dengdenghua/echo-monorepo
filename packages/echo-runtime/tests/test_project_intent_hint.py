@@ -11,7 +11,6 @@ moment one side is edited alone.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 
@@ -19,7 +18,6 @@ from runtime.sensing.gateway.project_intent_hint import (
     _PROJECT_INTENT_PATTERN_SOURCES,
     detect_project_intent,
 )
-
 from tests._repo_paths import repo_path
 
 _TS_SOURCE = repo_path("frontend", "src", "core", "threads", "project-intent.ts")

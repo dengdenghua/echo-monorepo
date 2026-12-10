@@ -72,8 +72,13 @@ async def _parse_login_request(request: Request) -> tuple[str, str]:
 def _register_codebuddy(router: Any, ctx: _ConfigCtx) -> None:
     accounts = getattr(ctx, "codebuddy_accounts", None) or CodeBuddyAccountService()
 
-    def portal_status(request: Request, *, connect: bool = False, refresh: bool = False,
-                      claim_id: str | None = None) -> dict:
+    def portal_status(
+        request: Request,
+        *,
+        connect: bool = False,
+        refresh: bool = False,
+        claim_id: str | None = None,
+    ) -> dict:
         if not getattr(request.app.state, "echo_allow_local_workspace_access", False):
             return {"status": "unsupported", "balance": None}
         if not request.client or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
@@ -81,7 +86,9 @@ def _register_codebuddy(router: Any, ctx: _ConfigCtx) -> None:
         scope = scope_from_request(request)
         if scope is None:
             raise HTTPException(401, "Sign in to Echo to connect a CodeBuddy account")
-        return ctx.codebuddy_credits.status(scope, connect=connect, refresh=refresh, claim_id=claim_id)
+        return ctx.codebuddy_credits.status(
+            scope, connect=connect, refresh=refresh, claim_id=claim_id
+        )
 
     @router.get("/api/config/codebuddy/credits", tags=["config"])
     async def codebuddy_credits(request: Request, refresh: bool = False) -> dict:

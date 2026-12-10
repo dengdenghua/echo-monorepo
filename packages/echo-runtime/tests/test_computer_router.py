@@ -1139,7 +1139,13 @@ def test_computer_lease_waiters_and_emergency_stop_last_action(monkeypatch) -> N
 
     p1 = client.post(
         "/api/computer/actions/preview",
-        json={"action": "click", "x": 50, "y": 60, "lease_owner_id": "kane", "lease_owner_label": "Kane"},
+        json={
+            "action": "click",
+            "x": 50,
+            "y": 60,
+            "lease_owner_id": "kane",
+            "lease_owner_label": "Kane",
+        },
     )
     assert p1.status_code == 200
     token = p1.json()["token"]
@@ -1152,7 +1158,13 @@ def test_computer_lease_waiters_and_emergency_stop_last_action(monkeypatch) -> N
     # Competing operator records itself in lease.waiters on 409 execute conflict
     p2 = client.post(
         "/api/computer/actions/preview",
-        json={"action": "click", "x": 10, "y": 10, "lease_owner_id": "luna", "lease_owner_label": "Luna"},
+        json={
+            "action": "click",
+            "x": 10,
+            "y": 10,
+            "lease_owner_id": "luna",
+            "lease_owner_label": "Luna",
+        },
     )
     assert p2.status_code == 200
     conflict = client.post(

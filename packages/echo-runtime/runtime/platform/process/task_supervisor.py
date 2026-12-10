@@ -735,6 +735,7 @@ class TaskSupervisor:
             raise LostTaskLease(record.task_id, "lease expired")
         if lease.holder_id != self.holder_id:
             raise LostTaskLease(record.task_id, f"held by {lease.holder_id!r}")
+        expected_token: int | None
         if expected_lease_token is not None:
             expected_token = expected_lease_token
         else:

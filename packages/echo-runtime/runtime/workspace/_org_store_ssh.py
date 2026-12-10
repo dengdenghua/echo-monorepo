@@ -227,9 +227,7 @@ class _OrgSshMixin:
             next_host = cur_obj.host if host is _UNSET else _validate_host(str(host or ""))
             next_port = cur_obj.port if port is _UNSET else _validate_port(port)
             next_user = (
-                cur_obj.username
-                if username is _UNSET
-                else _validate_username(str(username or ""))
+                cur_obj.username if username is _UNSET else _validate_username(str(username or ""))
             )
             next_identity = (
                 cur_obj.identity_file
@@ -251,14 +249,10 @@ class _OrgSshMixin:
                 if channel_id is _UNSET
                 else (str(channel_id).strip() or None if channel_id else None)
             )
-            next_dept, next_chan = self._validate_ssh_scope(
-                conn, org_id, next_dept, next_chan
-            )
+            next_dept, next_chan = self._validate_ssh_scope(conn, org_id, next_dept, next_chan)
             next_default = cur_obj.is_default if is_default is _UNSET else bool(is_default)
             next_echo_port = (
-                cur_obj.echo_port
-                if echo_port is _UNSET
-                else _validate_echo_port(echo_port)
+                cur_obj.echo_port if echo_port is _UNSET else _validate_echo_port(echo_port)
             )
             now = time.time()
             if next_default:

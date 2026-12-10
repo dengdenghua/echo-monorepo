@@ -219,9 +219,14 @@ def _infer_sentinel_preset(policy: ApprovalPolicy) -> str:
     return "custom"
 
 
+def _validate_dict_file(data: Any) -> None:
+    if not isinstance(data, dict):
+        raise ValueError("expected json object")
+
+
 def _delete_preference_key(actor: str | None, key: str) -> bool:
     target = preferences_path()
-    raw = read_json_file(target, default_factory=dict)
+    raw = read_json_file(target, default_factory=dict, validate=_validate_dict_file)
     if not isinstance(raw, dict):
         return False
     removed = False
@@ -319,9 +324,7 @@ def create_assistant_control_router(
         return {"duty": updated}
 
     @router.post("/duties/{duty_id}/run-now")
-    def trigger_duty_now(
-        duty_id: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def trigger_duty_now(duty_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         try:
             return run_duty_now(
@@ -409,9 +412,7 @@ def create_assistant_control_router(
         }
 
     @router.delete("/privacy/memories/{fact_id}")
-    def delete_memory_fact(
-        fact_id: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def delete_memory_fact(fact_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         doc = read_memory(scope)
         facts = list(doc.get("facts") or [])
@@ -423,9 +424,7 @@ def create_assistant_control_router(
         return {"ok": True, "id": fact_id}
 
     @router.delete("/privacy/preferences/{pref_key}")
-    def delete_preference(
-        pref_key: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def delete_preference(pref_key: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         actor = scope.actor_id if scope is not None else None
         if not _delete_preference_key(actor, pref_key):
@@ -443,9 +442,7 @@ def create_assistant_control_router(
         return {
             "preset": body.preset,
             "rule_count": len(rules),
-            "rules": [
-                {"effect": r.effect, "tool": r.tool, "reason": r.reason} for r in rules
-            ],
+            "rules": [{"effect": r.effect, "tool": r.tool, "reason": r.reason} for r in rules],
         }
 
     @router.get("/teach/skills")
@@ -471,9 +468,7 @@ def create_assistant_control_router(
         return {"skill": saved}
 
     @router.post("/teach/skills/{skill_id}/approve")
-    def approve_taught_skill(
-        skill_id: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def approve_taught_skill(skill_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         approved = TaughtSkillStore(scope=scope).approve_skill(skill_id)
         if approved is None:
@@ -497,9 +492,7 @@ def create_assistant_control_router(
             raise HTTPException(400, str(exc)) from None
 
     @router.delete("/teach/skills/{skill_id}")
-    def delete_taught_skill(
-        skill_id: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def delete_taught_skill(skill_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         if not TaughtSkillStore(scope=scope).delete_skill(skill_id):
             raise HTTPException(404, f"taught skill not found: {skill_id}")
@@ -525,8 +518,12 @@ def create_assistant_control_router(
                 if not accounts:
                     return {"created": [], "triaged_count": 0}
                 account_id = str(accounts[0].get("id") or "")
+            inbox = svc.messages(account_id, "inbox", body.limit)
+            raw_msgs = inbox.get("messages", []) if isinstance(inbox, dict) else inbox
             msgs = [
-                m for m in svc.messages(account_id, "inbox", body.limit) if not m.get("read")
+                m
+                for m in (raw_msgs if isinstance(raw_msgs, list) else [])
+                if isinstance(m, dict) and not m.get("read")
             ]
         created = triage_into_briefings(
             msgs or [],
@@ -566,9 +563,7 @@ def create_assistant_control_router(
             raise HTTPException(400, str(exc)) from None
 
     @router.delete("/push/targets/{target_id}")
-    def delete_push_target(
-        target_id: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def delete_push_target(target_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         if not AssistantPushStore(scope=scope).delete_target(target_id):
             raise HTTPException(404, f"push target not found: {target_id}")
@@ -590,9 +585,7 @@ def create_assistant_control_router(
         )
 
     @router.post("/remote-action/{token}")
-    def handle_remote_action(
-        token: str, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def handle_remote_action(token: str, request: Request, response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
         scope: TenantScope | None = None
         with contextlib.suppress(Exception):
@@ -653,9 +646,7 @@ def create_assistant_control_router(
             raise HTTPException(400, str(exc)) from None
 
     @router.delete("/teach/recorder/step/{index}")
-    def remove_recorder_step(
-        index: int, request: Request, response: Response
-    ) -> dict[str, Any]:
+    def remove_recorder_step(index: int, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
         try:
             return TeachRecorderStore(scope=scope).remove_step(index)

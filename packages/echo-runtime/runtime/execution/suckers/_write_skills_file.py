@@ -283,9 +283,8 @@ def _edit_file(
         # returning a high-signal line-numbered snippet alongside common hints.
         preview = old_string[:80].replace("\n", "\\n")
         closest_line, closest_snippet = _closest_line_snippet(original, old_string)
-        hint_prefix = (
-            f"Searched for: {preview!r}. The exact bytes weren't found"
-            + (f" (closest match around line {closest_line}). " if closest_line is not None else ". ")
+        hint_prefix = f"Searched for: {preview!r}. The exact bytes weren't found" + (
+            f" (closest match around line {closest_line}). " if closest_line is not None else ". "
         )
         payload: dict[str, Any] = {
             "error": "old_string_not_found",

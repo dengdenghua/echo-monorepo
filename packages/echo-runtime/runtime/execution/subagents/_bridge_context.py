@@ -94,9 +94,7 @@ def _inherit_parent_work_context(
             or ""
         ).strip()
         parent_thread_id = str(
-            getattr(session, "thread_id", None)
-            or getattr(exec_task, "thread_id", None)
-            or ""
+            getattr(session, "thread_id", None) or getattr(exec_task, "thread_id", None) or ""
         ).strip()
         if owner_actor_id:
             merged.setdefault("owner_actor_id", owner_actor_id)

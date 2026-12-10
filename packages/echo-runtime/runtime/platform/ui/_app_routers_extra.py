@@ -802,7 +802,6 @@ def mount_routers_b(
     _mount_extension_surfaces(app, state, ctx, stack)
 
 
-
 def _mount_extension_surfaces(app: Any, state: Any, ctx: Any, stack: Any) -> None:
     """Mount workbench package, design studio, A2A, and Anthropic compat routers."""
     # Installed workbench UI packages are independent, versioned assets. The

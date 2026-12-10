@@ -122,7 +122,7 @@ def _build_auto_delegation_guidance(state: _AssemblyState) -> str:
         "(researcher, explorer, debugger, reviewer, architect, "
         "security-review). Do not call serial `call_agent`.\n"
         "- For cross-module or monorepo refactoring spanning 2-4 independent "
-        "modules, set `\"isolate\": true` on each `call_agent_parallel` spec "
+        'modules, set `"isolate": true` on each `call_agent_parallel` spec '
         "so every worker edits inside an isolated git worktree and returns a "
         "clean diff to verify and merge via `apply_patch`.\n"
         + _DELEGATION_HYGIENE
@@ -471,15 +471,14 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
                 "</tool-choice-policy>"
             )
 
-
     if _ephemeral_ui_supported(state):
         state.system_parts.append(
             "\n<desktop-ephemeral-ui>\n"
             "当前任务来自桌面意图面板，完成后会在桌面「瞬态微 UI」浮层中渲染你的 Final Answer。\n"
             "如回复包含结构化指标看板、参数配置表单或阶段时间线，可在 Final Answer 中附带**至多 1 个**严格合法的 `echo-ui` 围栏 JSON 代码块（以 ```echo-ui 开头、``` 结尾，禁止注释、尾逗号或 HTML）：\n"
-            "- 指标 (`metrics`): `{\"kind\":\"metrics\",\"title\":\"...\",\"intro\":\"...\",\"items\":[{\"label\":\"...\",\"value\":\"...\",\"delta\":\"...\",\"tone\":\"up|down|neutral\",\"numeric\":82,\"unit\":\"%\"}]}`\n"
-            "- 表单 (`form`): `{\"kind\":\"form\",\"title\":\"...\",\"intro\":\"...\",\"submitLabel\":\"...\",\"fields\":[{\"name\":\"...\",\"label\":\"...\",\"type\":\"text|number|select|toggle\",\"defaultValue\":\"...\",\"options\":[\"...\"],\"required\":true}]}`\n"
-            "- 时间线 (`timeline`): `{\"kind\":\"timeline\",\"title\":\"...\",\"intro\":\"...\",\"steps\":[{\"title\":\"...\",\"time\":\"...\",\"detail\":\"...\",\"status\":\"done|current|upcoming|blocked\"}]}`\n"
+            '- 指标 (`metrics`): `{"kind":"metrics","title":"...","intro":"...","items":[{"label":"...","value":"...","delta":"...","tone":"up|down|neutral","numeric":82,"unit":"%"}]}`\n'
+            '- 表单 (`form`): `{"kind":"form","title":"...","intro":"...","submitLabel":"...","fields":[{"name":"...","label":"...","type":"text|number|select|toggle","defaultValue":"...","options":["..."],"required":true}]}`\n'
+            '- 时间线 (`timeline`): `{"kind":"timeline","title":"...","intro":"...","steps":[{"title":"...","time":"...","detail":"...","status":"done|current|upcoming|blocked"}]}`\n'
             "多方案对比亦可直接输出标准 Markdown 表格（系统会自动转为可点选对比卡片）。普通问答或短摘要保持简洁 Markdown 即可，勿强行输出 JSON。\n"
             "</desktop-ephemeral-ui>"
         )

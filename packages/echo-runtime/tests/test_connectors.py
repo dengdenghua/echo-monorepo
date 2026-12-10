@@ -25,7 +25,6 @@ from runtime.platform.connectors.auth_orchestrator import AuthOrchestrator, Devi
 from runtime.platform.connectors.connector_registry import ConnectorDefinition, ConnectorRegistry
 from runtime.platform.connectors.credential_store import CredentialStore
 from runtime.safety.auth.scope import TenantScope
-
 from tests._repo_paths import EXTENSIONS_ROOT
 
 # 仓库内 WorkBuddy 连接器 fork(与 ConnectorRegistry 默认一致)

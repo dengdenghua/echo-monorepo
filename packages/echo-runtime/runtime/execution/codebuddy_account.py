@@ -34,9 +34,7 @@ ALLOWED_AUTH_METHODS: tuple[dict[str, str], ...] = (
     {"id": "iOA", "name": "Login with iOA"},
     {"id": "selfhosted", "name": "Login with Enterprise Domain"},
 )
-ALLOWED_AUTH_METHOD_IDS: frozenset[str] = frozenset(
-    item["id"] for item in ALLOWED_AUTH_METHODS
-)
+ALLOWED_AUTH_METHOD_IDS: frozenset[str] = frozenset(item["id"] for item in ALLOWED_AUTH_METHODS)
 
 
 class CodeBuddyAccountConflict(CodeBuddyError):

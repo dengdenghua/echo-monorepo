@@ -844,7 +844,11 @@ async def test_user_stop_cancels_in_flight_turn_cowork_tasks(service):
         "builder",
         "补测试",
         "req-stop-2",
-        policy={"turn_id": "turn-nested-turn", "parent_task_id": direct["id"], "root_id": "turn-fg-1"},
+        policy={
+            "turn_id": "turn-nested-turn",
+            "parent_task_id": direct["id"],
+            "root_id": "turn-fg-1",
+        },
     )
     unrelated = service.create_task(
         "group",
@@ -852,7 +856,11 @@ async def test_user_stop_cancels_in_flight_turn_cowork_tasks(service):
         "builder",
         "其他回合任务",
         "req-other-1",
-        policy={"turn_id": "turn-other-1", "parent_task_id": "turn-fg-other", "root_id": "turn-fg-other"},
+        policy={
+            "turn_id": "turn-other-1",
+            "parent_task_id": "turn-fg-other",
+            "root_id": "turn-fg-other",
+        },
     )
 
     class _Emitter:
@@ -915,7 +923,9 @@ async def test_user_stop_cancels_in_flight_turn_cowork_tasks(service):
     assert service.ledger.get(nested["id"])["status"] == "cancelled"
     assert service.queue.get(unrelated["id"]).status == "pending"
     assert service.ledger.get(unrelated["id"])["status"] == "pending"
-    cancelled_ids = {payload["task_id"] for _, payload in events if payload.get("event") == "cancelled"}
+    cancelled_ids = {
+        payload["task_id"] for _, payload in events if payload.get("event") == "cancelled"
+    }
     assert direct["id"] in cancelled_ids
     assert nested["id"] in cancelled_ids
     assert unrelated["id"] not in cancelled_ids

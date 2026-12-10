@@ -47,16 +47,24 @@ def test_mxc_exposes_host_authorized_uploads_read_only_to_tool_callbacks(tmp_pat
     upload.mkdir(parents=True)
     final.mkdir(parents=True)
     session = create_host_execution_boundary(
-        task_id="task", thread_id="thread", goal="read CSV", timeout_s=60,
-        metadata={"workspace_path": str(root), "_host_workspace_read_root": root,
-                  "_artifact_output_root": str(final)},
+        task_id="task",
+        thread_id="thread",
+        goal="read CSV",
+        timeout_s=60,
+        metadata={
+            "workspace_path": str(root),
+            "_host_workspace_read_root": root,
+            "_artifact_output_root": str(final),
+        },
     ).session
     policy = SandboxPolicy(workspace=final)
     with session_scope(replace(session, execution_request=None)):
         files = WindowsMXCBackend._filesystem(final, tmp_path / "home", "codex", policy)
         assert files[str(upload)] == "read"
         assert files[str(final)] == "write"
-    assert str(upload) not in WindowsMXCBackend._filesystem(final, tmp_path / "home", "codex", policy)
+    assert str(upload) not in WindowsMXCBackend._filesystem(
+        final, tmp_path / "home", "codex", policy
+    )
 
 
 def test_windows_runtime_environment_keeps_font_directory_without_secrets(tmp_path, monkeypatch):

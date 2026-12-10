@@ -38,7 +38,16 @@ _CODE_TEXT_EXTENDED_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _RECEIPT_MARKERS = (
-    "exit code", "exit_code", "passed", "failed", "error", "applied", "success", "成功", "失败", "通过",
+    "exit code",
+    "exit_code",
+    "passed",
+    "failed",
+    "error",
+    "applied",
+    "success",
+    "成功",
+    "失败",
+    "通过",
 )
 
 
@@ -751,11 +760,21 @@ def _format_skill_catalog(
         and not _CODE_TEXT_EXTENDED_INTENT_RE.search(goal or "")
     )
     if _slim_code_text_catalog:
-        _omit_non_code = frozenset({
-            "visual_guidelines", "show_visual", "visual_status",
-            "web_search", "web_fetch", "fetch_url",
-            "call_agent_parallel", "bb_write", "bb_read", "bb_keys", "run_orchestration",
-        })
+        _omit_non_code = frozenset(
+            {
+                "visual_guidelines",
+                "show_visual",
+                "visual_status",
+                "web_search",
+                "web_fetch",
+                "fetch_url",
+                "call_agent_parallel",
+                "bb_write",
+                "bb_read",
+                "bb_keys",
+                "run_orchestration",
+            }
+        )
         names = [n for n in names if n not in _omit_non_code]
     effective_max_skills = (
         min(max_skills, 36) if (_slim_code_text_catalog and max_skills >= 50) else max_skills

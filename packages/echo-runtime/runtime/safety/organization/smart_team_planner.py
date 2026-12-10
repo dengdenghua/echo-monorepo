@@ -92,9 +92,22 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="creative",
         label="影视创意",
         keywords=(
-            "短剧", "剧本", "影视", "视频", "导演", "分镜", "剪辑", "故事",
-            "海报", "动画", "宣传片", "视觉叙事", "storyboard", "script",
-            "video", "director",
+            "短剧",
+            "剧本",
+            "影视",
+            "视频",
+            "导演",
+            "分镜",
+            "剪辑",
+            "故事",
+            "海报",
+            "动画",
+            "宣传片",
+            "视觉叙事",
+            "storyboard",
+            "script",
+            "video",
+            "director",
         ),
         plugins=("image", "video", "documents"),
         topology="research_swarm_v1",
@@ -105,9 +118,23 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="finance",
         label="金融投研",
         keywords=(
-            "财报", "股票", "估值", "投资", "金融", "基金", "宏观", "研报",
-            "财务", "风险", "资产", "并购", "审计", "商业估值", "finance",
-            "stock", "valuation",
+            "财报",
+            "股票",
+            "估值",
+            "投资",
+            "金融",
+            "基金",
+            "宏观",
+            "研报",
+            "财务",
+            "风险",
+            "资产",
+            "并购",
+            "审计",
+            "商业估值",
+            "finance",
+            "stock",
+            "valuation",
         ),
         plugins=("finance", "web_search", "documents"),
         topology="research_swarm_v1",
@@ -118,9 +145,24 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="engineering",
         label="工程研发",
         keywords=(
-            "代码", "架构", "重构", "开发", "调试", "排错", "接口", "后端",
-            "前端", "算法", "测试", "审查", "bug", "debug", "refactor",
-            "review", "schema", "api",
+            "代码",
+            "架构",
+            "重构",
+            "开发",
+            "调试",
+            "排错",
+            "接口",
+            "后端",
+            "前端",
+            "算法",
+            "测试",
+            "审查",
+            "bug",
+            "debug",
+            "refactor",
+            "review",
+            "schema",
+            "api",
         ),
         plugins=("github", "terminal", "code_search"),
         topology="refactor_pair_v1",
@@ -131,8 +173,20 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="research",
         label="深度调研",
         keywords=(
-            "调研", "论文", "竞品", "分析", "报告", "资料", "总结", "行业",
-            "市场", "综述", "对比", "research", "survey", "benchmark",
+            "调研",
+            "论文",
+            "竞品",
+            "分析",
+            "报告",
+            "资料",
+            "总结",
+            "行业",
+            "市场",
+            "综述",
+            "对比",
+            "research",
+            "survey",
+            "benchmark",
         ),
         plugins=("web_search", "documents", "knowledge"),
         topology="research_swarm_v1",
@@ -143,8 +197,20 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="product",
         label="产品增长",
         keywords=(
-            "产品", "需求", "prd", "原型", "增长", "运营", "活动", "转化",
-            "商业化", "推广", "策划", "文案", "marketing", "growth",
+            "产品",
+            "需求",
+            "prd",
+            "原型",
+            "增长",
+            "运营",
+            "活动",
+            "转化",
+            "商业化",
+            "推广",
+            "策划",
+            "文案",
+            "marketing",
+            "growth",
         ),
         plugins=("documents", "web_search", "analytics"),
         topology="research_swarm_v1",
@@ -155,8 +221,19 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="legal",
         label="法务合规",
         keywords=(
-            "合同", "法务", "合规", "条款", "协议", "监管", "隐私", "专利",
-            "知识产权", "诉讼", "legal", "contract", "compliance",
+            "合同",
+            "法务",
+            "合规",
+            "条款",
+            "协议",
+            "监管",
+            "隐私",
+            "专利",
+            "知识产权",
+            "诉讼",
+            "legal",
+            "contract",
+            "compliance",
         ),
         plugins=("documents", "knowledge", "web_search"),
         topology="code_review_team_v1",
@@ -167,8 +244,19 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="data",
         label="数据建模",
         keywords=(
-            "数据", "指标", "看板", "统计", "建模", "机器学习", "报表", "实验",
-            "bi", "sql", "etl", "data", "analytics",
+            "数据",
+            "指标",
+            "看板",
+            "统计",
+            "建模",
+            "机器学习",
+            "报表",
+            "实验",
+            "bi",
+            "sql",
+            "etl",
+            "data",
+            "analytics",
         ),
         plugins=("database", "documents", "code_search"),
         topology="research_swarm_v1",
@@ -179,8 +267,19 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="design",
         label="设计体验",
         keywords=(
-            "设计", "视觉", "交互", "ui", "ux", "品牌", "规范", "排版",
-            "界面", "风格", "figma", "design", "prototype",
+            "设计",
+            "视觉",
+            "交互",
+            "ui",
+            "ux",
+            "品牌",
+            "规范",
+            "排版",
+            "界面",
+            "风格",
+            "figma",
+            "design",
+            "prototype",
         ),
         plugins=("image", "documents", "browser"),
         topology="research_swarm_v1",
@@ -191,8 +290,18 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="security",
         label="安全审计",
         keywords=(
-            "安全", "漏洞", "渗透", "鉴权", "权限", "加密", "攻防", "风控",
-            "security", "vulnerability", "audit", "pentest",
+            "安全",
+            "漏洞",
+            "渗透",
+            "鉴权",
+            "权限",
+            "加密",
+            "攻防",
+            "风控",
+            "security",
+            "vulnerability",
+            "audit",
+            "pentest",
         ),
         plugins=("code_search", "terminal", "github"),
         topology="code_review_team_v1",
@@ -203,8 +312,19 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="ops",
         label="运维发布",
         keywords=(
-            "部署", "运维", "监控", "告警", "发布", "容器", "性能", "压测",
-            "故障", "devops", "docker", "k8s", "sre",
+            "部署",
+            "运维",
+            "监控",
+            "告警",
+            "发布",
+            "容器",
+            "性能",
+            "压测",
+            "故障",
+            "devops",
+            "docker",
+            "k8s",
+            "sre",
         ),
         plugins=("terminal", "github", "browser"),
         topology="debug_team_v1",
@@ -215,8 +335,18 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="education",
         label="教研培训",
         keywords=(
-            "教学", "课程", "培训", "讲义", "教案", "学习", "题库", "考试",
-            "辅导", "course", "curriculum", "training",
+            "教学",
+            "课程",
+            "培训",
+            "讲义",
+            "教案",
+            "学习",
+            "题库",
+            "考试",
+            "辅导",
+            "course",
+            "curriculum",
+            "training",
         ),
         plugins=("documents", "knowledge", "web_search"),
         topology="research_swarm_v1",
@@ -227,8 +357,17 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
         id="office",
         label="办公协同",
         keywords=(
-            "会议", "纪要", "汇报", "周报", "日程", "邮件", "协同", "演示",
-            "ppt", "report", "meeting",
+            "会议",
+            "纪要",
+            "汇报",
+            "周报",
+            "日程",
+            "邮件",
+            "协同",
+            "演示",
+            "ppt",
+            "report",
+            "meeting",
         ),
         plugins=("documents", "knowledge", "calendar"),
         topology="research_swarm_v1",
@@ -238,11 +377,63 @@ SMART_TEAM_DOMAINS: tuple[DomainRule, ...] = (
 )
 
 _ROLE_SLOT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("leader", ("director", "architect", "lead", "leader", "pm", "导演", "架构", "负责人", "主理", "总控")),
-    ("reviewer", ("review", "risk", "audit", "qa", "security", "法律", "法务", "风控", "审计", "审查", "测试", "校对")),
-    ("researcher", ("research", "analyst", "survey", "insight", "data", "分析", "研究", "调研", "检索", "洞察")),
-    ("creator", ("writer", "design", "visual", "video", "ui", "ux", "编剧", "文案", "设计", "视觉", "视频", "创意")),
-    ("builder", ("engineer", "dev", "coder", "ops", "sre", "开发", "实现", "工程", "运维", "后端", "前端")),
+    (
+        "leader",
+        ("director", "architect", "lead", "leader", "pm", "导演", "架构", "负责人", "主理", "总控"),
+    ),
+    (
+        "reviewer",
+        (
+            "review",
+            "risk",
+            "audit",
+            "qa",
+            "security",
+            "法律",
+            "法务",
+            "风控",
+            "审计",
+            "审查",
+            "测试",
+            "校对",
+        ),
+    ),
+    (
+        "researcher",
+        (
+            "research",
+            "analyst",
+            "survey",
+            "insight",
+            "data",
+            "分析",
+            "研究",
+            "调研",
+            "检索",
+            "洞察",
+        ),
+    ),
+    (
+        "creator",
+        (
+            "writer",
+            "design",
+            "visual",
+            "video",
+            "ui",
+            "ux",
+            "编剧",
+            "文案",
+            "设计",
+            "视觉",
+            "视频",
+            "创意",
+        ),
+    ),
+    (
+        "builder",
+        ("engineer", "dev", "coder", "ops", "sre", "开发", "实现", "工程", "运维", "后端", "前端"),
+    ),
 )
 
 
@@ -287,7 +478,9 @@ def _infer_role_slot(candidate_text: str) -> str:
     return "generalist"
 
 
-def _match_domains(task_lower: str, task_tokens: set[str]) -> list[tuple[DomainRule, list[str], int]]:
+def _match_domains(
+    task_lower: str, task_tokens: set[str]
+) -> list[tuple[DomainRule, list[str], int]]:
     scored: list[tuple[DomainRule, list[str], int]] = []
     for domain in SMART_TEAM_DOMAINS:
         hits = [kw for kw in domain.keywords if kw in task_lower or kw in task_tokens]
@@ -297,7 +490,9 @@ def _match_domains(task_lower: str, task_tokens: set[str]) -> list[tuple[DomainR
     return scored
 
 
-def _select_topology(task_lower: str, matched_domains: list[tuple[DomainRule, list[str], int]]) -> tuple[str, str]:
+def _select_topology(
+    task_lower: str, matched_domains: list[tuple[DomainRule, list[str], int]]
+) -> tuple[str, str]:
     by_name = {top.name: top for top in BUILTIN_TOPOLOGIES}
     chosen_name = "research_swarm_v1"
     if matched_domains:
@@ -359,7 +554,9 @@ def _build_plugins(
     return plugins
 
 
-def _lookup_capability(plugin_id: str, capability_map: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+def _lookup_capability(
+    plugin_id: str, capability_map: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
     if plugin_id in capability_map:
         return capability_map[plugin_id]
     alt = plugin_id.replace("_", "-")
@@ -460,7 +657,11 @@ def plan_smart_team(
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
 
     primary_domain = matched_domains[0][0] if matched_domains else None
-    role_titles = primary_domain.role_titles if primary_domain else ("团队主理", "执行专家", "复核专员", "辅助支持")
+    role_titles = (
+        primary_domain.role_titles
+        if primary_domain
+        else ("团队主理", "执行专家", "复核专员", "辅助支持")
+    )
     domain_labels = [d.label for d, _, _ in matched_domains[:3]]
 
     member_details: list[dict[str, Any]] = []
@@ -479,7 +680,9 @@ def plan_smart_team(
         member_details.append(
             {
                 "id": str(cand.get("id", "")),
-                "display_name": str(cand.get("display_name") or cand.get("name") or cand.get("id") or ""),
+                "display_name": str(
+                    cand.get("display_name") or cand.get("name") or cand.get("id") or ""
+                ),
                 "assignedRole": assigned_role,
                 "roleSlot": slot,
                 "reason": reason,
@@ -499,7 +702,9 @@ def plan_smart_team(
         recommended_mode = "cluster"
 
     if members:
-        lead_name = str(members[0].get("display_name") or members[0].get("name") or members[0].get("id"))
+        lead_name = str(
+            members[0].get("display_name") or members[0].get("name") or members[0].get("id")
+        )
         domain_text = f"（{' / '.join(domain_labels)}）" if domain_labels else ""
         summary = f"围绕需求匹配 {len(members)} 位角色互补专家{domain_text}，由「{lead_name}」担任主控，建议 {recommended_mode.upper()} 模式。"
     else:

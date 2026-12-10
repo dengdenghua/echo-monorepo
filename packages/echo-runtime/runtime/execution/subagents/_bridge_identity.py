@@ -304,9 +304,7 @@ def _format_virtual_subagent_name(
     display_clean = str(role_display_name or "").strip()
     if raw and raw.lower() != role_clean:
         if role_clean and display_clean:
-            numbered = re.fullmatch(
-                rf"{re.escape(role_clean)}[-_\s]+(\d+)", raw, re.IGNORECASE
-            )
+            numbered = re.fullmatch(rf"{re.escape(role_clean)}[-_\s]+(\d+)", raw, re.IGNORECASE)
             if numbered:
                 return f"{display_clean} {numbered.group(1)}"[:48].strip()
         if not raw.isascii() or " " in raw:

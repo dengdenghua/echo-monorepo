@@ -116,7 +116,9 @@ def test_team_topology_normal_completion_single_marker_log_and_replicas(
         def __init__(self, *_a: Any, event_emitter: Any = None, **_kw: Any) -> None:
             self._emit = event_emitter
 
-        def run(self, topology: Any, _text: str, context: dict[str, Any] | None = None) -> TeamRunResult:
+        def run(
+            self, topology: Any, _text: str, context: dict[str, Any] | None = None
+        ) -> TeamRunResult:
             del context
             for idx in (1, 2):
                 self._emit(
@@ -146,7 +148,9 @@ def test_team_topology_normal_completion_single_marker_log_and_replicas(
 
     monkeypatch.setattr("runtime.safety.organization.forge.load_registry", lambda: {"t-norm": topo})
     monkeypatch.setattr("runtime.safety.organization.team_runner.TeamRunner", _ReplicaRunner)
-    monkeypatch.setattr("runtime.safety.organization.performance_log.record_run", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        "runtime.safety.organization.performance_log.record_run", lambda *_a, **_kw: None
+    )
 
     turn = Turn(id="t1", thread_id="th1", status=TurnStatus.IN_PROGRESS)
     log = _StubLog()
@@ -397,6 +401,7 @@ def test_group_fanout_cancellation_contextvar_propagation_and_member_order() -> 
             "team_pattern": {"id": "adversarial_review", "execution": "fanout", "debate_rounds": 2},
         },
     )
+
     async def _build_and_check() -> None:
         ctrl = _GroupFanoutController(
             rt, Turn(id="tf", thread_id="thf"), _StubLog(), emitter, intent, text="@Bob hi"
@@ -437,8 +442,12 @@ def test_swarm_mesh_serve_mesh_cluster_interrupt_and_resource_ordering(
     async def _fake_react(*_a: Any, **_kw: Any) -> None:
         called["react"] += 1
 
-    monkeypatch.setattr("runtime.sensing.gateway.realtime_team_stream._drive_team_topology", _fake_topo)
-    rt = SimpleNamespace(_stack=None, _trace_store=None, _wrap_with_policy=lambda p: p, _drive_react=_fake_react)
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.realtime_team_stream._drive_team_topology", _fake_topo
+    )
+    rt = SimpleNamespace(
+        _stack=None, _trace_store=None, _wrap_with_policy=lambda p: p, _drive_react=_fake_react
+    )
 
     turn_cluster = Turn(id="tc", thread_id="thc", status=TurnStatus.IN_PROGRESS)
     intent_cluster = ParsedIntent(
@@ -447,7 +456,9 @@ def test_swarm_mesh_serve_mesh_cluster_interrupt_and_resource_ordering(
         normalized_goal="hi",
         user_context={"serve_mesh": "cluster"},
     )
-    asyncio.run(_drive_swarm_mesh(rt, turn_cluster, _StubLog(), _StubEmitter(), intent_cluster, text="hi"))
+    asyncio.run(
+        _drive_swarm_mesh(rt, turn_cluster, _StubLog(), _StubEmitter(), intent_cluster, text="hi")
+    )
     assert called["topology"] == 1
 
     turn_cancelled = Turn(id="ti", thread_id="thi", status=TurnStatus.IN_PROGRESS)
@@ -457,7 +468,12 @@ def test_swarm_mesh_serve_mesh_cluster_interrupt_and_resource_ordering(
             turn_cancelled,
             _StubLog(),
             _StubEmitter(interrupted=True),
-            ParsedIntent(intent_type="query", raw="hi", normalized_goal="hi", user_context={"serve_mesh": "1"}),
+            ParsedIntent(
+                intent_type="query",
+                raw="hi",
+                normalized_goal="hi",
+                user_context={"serve_mesh": "1"},
+            ),
             text="hi",
         )
     )
@@ -509,7 +525,9 @@ def test_wall_time_adaptive_grant_and_bot_member_parity(tmp_path: Path) -> None:
     assert meta.get("adaptive_team_orchestration") is True
 
     t_bot = Turn(
-        id="tb", thread_id="thb", params=TurnParams(threadId="thb", input=[], execution_engine="echo")
+        id="tb",
+        thread_id="thb",
+        params=TurnParams(threadId="thb", input=[], execution_engine="echo"),
     )
     intent_bot = ParsedIntent(
         intent_type="query",
@@ -536,7 +554,9 @@ def test_wall_time_adaptive_grant_and_bot_member_parity(tmp_path: Path) -> None:
     gs = GroupStore(tmp_path)
     gs.append("th-bot", MemberEvent(action="invite", actor="u", target_id="bot_1"))
     gs.append("th-bot", MemberEvent(action="mode", actor="u", mode="cluster"))
-    rt_plan = SimpleNamespace(_cowork_group_store=gs, _collaboration_store=None, _project_store=None)
+    rt_plan = SimpleNamespace(
+        _cowork_group_store=gs, _collaboration_store=None, _project_store=None
+    )
     intent_plan = ParsedIntent(
         intent_type="query", raw="hello", normalized_goal="hello", user_context={}
     )
@@ -569,7 +589,9 @@ def test_pipeline_timeout_does_not_block_and_budget_is_thread_safe(
     monkeypatch.setattr(
         pipe_mod._cf,
         "wait",
-        lambda futs, timeout=None, return_when=None: orig_wait(futs, timeout=0.05, return_when=return_when),
+        lambda futs, timeout=None, return_when=None: orig_wait(
+            futs, timeout=0.05, return_when=return_when
+        ),
     )
     t0 = time.monotonic()
     res = _run_pipeline(items=["item1"], stages=[{"prompt_template": "do {item}"}])

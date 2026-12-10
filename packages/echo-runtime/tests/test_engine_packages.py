@@ -631,8 +631,6 @@ def test_ensure_windows_medium_integrity_clears_inherited_low_il(tmp_path):
 
     probe = subdir / "probe.exe"
     probe.write_bytes(b"MZ")
-    acl_out = subprocess.check_output(["icacls", str(probe)]).decode(
-        "utf-8", errors="replace"
-    )
+    acl_out = subprocess.check_output(["icacls", str(probe)]).decode("utf-8", errors="replace")
     assert "Medium Mandatory Level" in acl_out
     assert "Low Mandatory Level" not in acl_out

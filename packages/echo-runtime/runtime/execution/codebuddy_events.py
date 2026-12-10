@@ -621,8 +621,10 @@ class CodeBuddyAcpEvents:
         reported = self._reported_turn_usage(result)
         if tokens is None:
             tokens = reported
-        elif reported and "charged_credits" in reported and all(
-            tokens[key] == reported[key] for key in ("input", "output")
+        elif (
+            reported
+            and "charged_credits" in reported
+            and all(tokens[key] == reported[key] for key in ("input", "output"))
         ):
             tokens.setdefault("charged_credits", reported["charged_credits"])
         receipt: dict[str, Any] = {
@@ -655,7 +657,10 @@ class CodeBuddyAcpEvents:
         return {
             "input": sum(call["input"] for call in calls),
             "output": sum(call["output"] for call in calls),
-            **({"charged_credits": sum(call["charged_credits"] for call in calls)}
-               if all("charged_credits" in call for call in calls) else {}),
+            **(
+                {"charged_credits": sum(call["charged_credits"] for call in calls)}
+                if all("charged_credits" in call for call in calls)
+                else {}
+            ),
             "cache": {key: sum(call["cache"][key] for call in calls) for key in ("read", "write")},
         }

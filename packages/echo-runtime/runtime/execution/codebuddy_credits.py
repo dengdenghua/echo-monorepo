@@ -8,11 +8,13 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from runtime.execution.codebuddy_rewards import HOST, portal_rewards
+from runtime.execution.workbuddy_checkin import claim_daily, daily_status, station_day
 from runtime.execution.suckers.browser_launch import launch_persistent_chromium
 from runtime.platform.process.paths import app_paths
 from runtime.platform.ui._browser_helper_profile import secure_profile_dir
@@ -27,12 +29,21 @@ def _balance(payload: Any) -> float | None:
     if not isinstance(payload, dict) or payload.get("code", 0) != 0:
         return None
     data = payload.get("data")
-    value = data.get("TotalCredits") if isinstance(data, dict) else None
-    if type(value) not in (int, float, str):
+    packages = data.get("Packages") if isinstance(data, dict) else None
+    if not isinstance(packages, list) or not packages:
         return None
+    remaining = Decimal(0)
     try:
-        number = float(value)
-    except (OverflowError, ValueError):
+        for package in packages:
+            value = package.get("CycleRemainCapacity") if isinstance(package, dict) else None
+            if type(value) not in (int, float, str):
+                return None
+            capacity = Decimal(str(value))
+            if not capacity.is_finite():
+                return None
+            remaining += max(Decimal(0), capacity)
+        number = float(remaining)
+    except (ArithmeticError, InvalidOperation, ValueError):
         return None
     return number if math.isfinite(number) and number >= 0 else None
 
@@ -105,27 +116,44 @@ def _read_portal(
         )
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            if claim_id:
+            if claim_id and not claim_id.startswith("daily:"):
                 offers, outcome = portal_rewards(page, claim_id)
                 try:
                     result = _read_balance(page, WORKBUDDY_PORTAL, False, stop)
                     if result["status"] == "ready" and offers is None:
                         offers, _ = portal_rewards(page, None)
+                    if result["status"] == "ready":
+                        result["daily"] = daily_status(context.request, f"https://{HOST}")
                 except Error:
                     result = {"status": "unavailable", "balance": None}
                 return {**result, "rewards": offers, "claim_result": outcome}
-            result = _read_balance(page, WORKBUDDY_PORTAL, interactive, stop)
-            if result["status"] == "ready":
-                result["rewards"], _ = portal_rewards(page, None)
-            elif (
+            url = WORKBUDDY_PORTAL
+            result = _read_balance(page, url, interactive, stop)
+            if (
                 not interactive
                 and result["status"] == "sign_in"
                 and (folder / "connected").is_file()
             ):
                 # Keep displaying previously linked CodeBuddy-only accounts.
-                result = _read_balance(page, PORTAL, False, stop)
+                url = PORTAL
+                result = _read_balance(page, url, False, stop)
                 if result["status"] == "ready":
                     result["rewards_login_required"] = True
+            if result["status"] == "ready":
+                origin = f"https://{urlsplit(url).netloc}"
+                if claim_id:
+                    daily, outcome = claim_daily(context.request, origin, claim_id.removeprefix("daily:"))
+                    try:
+                        result = _read_balance(page, url, False, stop)
+                    except Error:
+                        result = {"status": "unavailable", "balance": None}
+                    result.update(daily=daily, claim_result=outcome)
+                else:
+                    result["daily"] = daily_status(context.request, origin)
+                if url == WORKBUDDY_PORTAL and result["status"] == "ready":
+                    result["rewards"], _ = portal_rewards(page, None)
+            elif claim_id:
+                result["claim_result"] = "unconfirmed"
             return result
         finally:
             context.close()
@@ -136,6 +164,7 @@ class _Session:
     status: str = "sign_in"
     balance: float | None = None
     rewards: list[dict] | None = None
+    daily: dict | None = None
     claim_result: str | None = None
     rewards_login_required: bool = False
     pending_claim: str | None = None
@@ -166,7 +195,11 @@ class CodeBuddyCredits:
         if claim_id and session.task is not None and claim_id != session.pending_claim:
             raise CodeBuddyCreditsBusy
         if session.task is None:
-            if claim_id is not None and not any(r["id"] == claim_id for r in session.rewards or []):
+            is_daily = bool(
+                session.daily and session.daily["state"] == "available" and
+                session.daily["date"] == station_day() and claim_id == f"daily:{session.daily['date']}"
+            )
+            if claim_id is not None and not is_daily and not any(r["id"] == claim_id for r in session.rewards or []):
                 session.claim_result = "no_longer_available"
             elif (
                 claim_id
@@ -179,6 +212,7 @@ class CodeBuddyCredits:
                 session.status = "claiming" if claim_id else "connecting" if connect else "loading"
                 session.balance = None
                 session.rewards = None
+                session.daily = None
                 session.claim_result = None
                 session.pending_claim = claim_id
                 session.rewards_login_required = False
@@ -187,6 +221,7 @@ class CodeBuddyCredits:
             "status": session.status,
             "balance": session.balance,
             "rewards": session.rewards,
+            "daily": session.daily if session.daily and session.daily["date"] == station_day() else None,
             "claim_result": session.claim_result,
             "rewards_login_required": session.rewards_login_required,
         }
@@ -206,6 +241,7 @@ class CodeBuddyCredits:
                 linked.unlink(missing_ok=True)
             session.status, session.balance = status, result["balance"]
             session.rewards = result.get("rewards")
+            session.daily = result.get("daily")
             session.claim_result = result.get("claim_result")
             session.rewards_login_required = result.get("rewards_login_required", False)
         except Exception:

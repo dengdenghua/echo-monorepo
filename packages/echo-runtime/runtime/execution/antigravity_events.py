@@ -172,7 +172,9 @@ class AntigravityEvents:
                 output = error_obj
             if output is None and is_error_state:
                 output = f"tool {state.lower()}"
-            success = (not is_error_state) and (not bool(error_obj)) and (not tool_result_failed(output))
+            success = (
+                (not is_error_state) and (not bool(error_obj)) and (not tool_result_failed(output))
+            )
             events.append(
                 {
                     "type": "tool_end",

@@ -82,9 +82,7 @@ def create_smart_team_router(
     @router.post("/plan")
     def post_smart_team_plan(payload: SmartTeamPlanRequest) -> dict[str, Any]:
         candidates = (
-            payload.candidates
-            if payload.candidates is not None
-            else _load_default_candidates()
+            payload.candidates if payload.candidates is not None else _load_default_candidates()
         )
         capabilities = _load_capabilities()
         return plan_smart_team(

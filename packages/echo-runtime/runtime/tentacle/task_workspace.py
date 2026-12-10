@@ -300,7 +300,13 @@ class TaskWorkspace:
 
             registry = getattr(self.coordinator, "agent_registry", None)
             return build_sync_bootstrap(registry, include_visuals=False)
-        if command in {"clipboard_get", "clipboard_push", "clipboard_push_blob", "clipboard_clear", "tv_cast"}:
+        if command in {
+            "clipboard_get",
+            "clipboard_push",
+            "clipboard_push_blob",
+            "clipboard_clear",
+            "tv_cast",
+        }:
             return self._dispatch_super_device(command, args, actor=actor, source=source)
         if command == "continuity_decide":
             approval_id = args.get("approval_id")
@@ -642,8 +648,14 @@ class TaskWorkspace:
                 raw_bytes = base64.b64decode(data_b64, validate=True)
             except Exception as exc:
                 raise ValueError("无效的 Base64 文件数据") from exc
-            filename = str(args.get("file_name") or args.get("fileName") or "phone-photo.jpg").strip() or "phone-photo.jpg"
-            content_type = str(args.get("mime_type") or args.get("mimeType") or "image/jpeg").strip() or "image/jpeg"
+            filename = (
+                str(args.get("file_name") or args.get("fileName") or "phone-photo.jpg").strip()
+                or "phone-photo.jpg"
+            )
+            content_type = (
+                str(args.get("mime_type") or args.get("mimeType") or "image/jpeg").strip()
+                or "image/jpeg"
+            )
             note = str(args.get("note") or "").strip()
             source_device = (
                 str(args.get("source_device") or args.get("sourceDevice") or "").strip()

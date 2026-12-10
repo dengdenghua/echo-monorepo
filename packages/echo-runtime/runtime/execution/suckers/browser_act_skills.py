@@ -307,7 +307,9 @@ def _h_type(selector: str, text: str, clear: bool = False) -> dict[str, Any]:
     return run_vault_aware_type(
         text,
         url_fn=lambda: str((_live_browser_call("current_url", {}) or {}).get("url") or ""),
-        execute_fn=lambda v: _live_browser_call("type", {"selector": selector, "text": v, "clear": clear}),
+        execute_fn=lambda v: _live_browser_call(
+            "type", {"selector": selector, "text": v, "clear": clear}
+        ),
     )
 
 

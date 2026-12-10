@@ -199,8 +199,7 @@ _FIXTURE_3_INITIAL: dict[str, str] = {
         "        self.ttl = max(0, ttl - 1) if ttl > 0 else 0  # BUG: off-by-one TTL\n"
     ),
     "services/router.py": (
-        "def resolve_retries(cfg: dict[str, int]) -> int:\n"
-        "    return cfg['retries']\n"
+        "def resolve_retries(cfg: dict[str, int]) -> int:\n    return cfg['retries']\n"
     ),
     "app.py": (
         "from config.loader import load_config\n"
@@ -270,7 +269,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             SweTaskResult(
                 name="cross_file_signature_refactor",
                 passed=ok,
-                detail="4-file patch applied + pytest verified" if ok else f"patch={res} pytest={pytest_out}",
+                detail="4-file patch applied + pytest verified"
+                if ok
+                else f"patch={res} pytest={pytest_out}",
                 duration_ms=round((time.perf_counter() - t0) * 1000, 1),
                 pytest_ok=ok_pytest,
                 extra={"hunks_applied": res.get("hunks_applied", 0)},
@@ -311,7 +312,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             SweTaskResult(
                 name="multi_file_bug_fix",
                 passed=ok,
-                detail="red->green via unified diff" if ok else f"pre={pre_ok} patch={res} out={pytest_out}",
+                detail="red->green via unified diff"
+                if ok
+                else f"pre={pre_ok} patch={res} out={pytest_out}",
                 duration_ms=round((time.perf_counter() - t0) * 1000, 1),
                 pytest_ok=post_ok,
                 extra={"pre_failed": not pre_ok},
@@ -357,7 +360,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             SweTaskResult(
                 name="repo_map_config_fix",
                 passed=ok,
-                detail="repo_map + red->green verified" if ok else f"map={map_ok} res={res} out={pytest_out}",
+                detail="repo_map + red->green verified"
+                if ok
+                else f"map={map_ok} res={res} out={pytest_out}",
                 duration_ms=round((time.perf_counter() - t0) * 1000, 1),
                 pytest_ok=post_ok,
                 extra={"repo_map_chars": len(rmap)},
@@ -384,14 +389,42 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             ]
         )
         bad_res = _apply_patch(patch=bad_patch, sandbox_dir=str(repo))
-        untouched = "DEFAULT_TTL = 60" in (repo / "config" / "defaults.py").read_text(encoding="utf-8")
+        untouched = "DEFAULT_TTL = 60" in (repo / "config" / "defaults.py").read_text(
+            encoding="utf-8"
+        )
         # Stale-read eviction removes pre-edit read buffer
         msgs = [
             {"role": "system", "content": "sys"},
-            {"role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "read_file", "input": {"path": "config/defaults.py"}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "X" * 400}]},
-            {"role": "assistant", "content": [{"type": "tool_use", "id": "w1", "name": "edit_file", "input": {"path": "config/defaults.py"}}]},
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "r1",
+                        "name": "read_file",
+                        "input": {"path": "config/defaults.py"},
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "r1", "content": "X" * 400}],
+            },
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "w1",
+                        "name": "edit_file",
+                        "input": {"path": "config/defaults.py"},
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "w1", "content": "ok"}],
+            },
             {"role": "assistant", "content": "1"},
             {"role": "user", "content": "2"},
             {"role": "assistant", "content": "3"},
@@ -404,7 +437,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             SweTaskResult(
                 name="parallel_disjoint_and_rollback",
                 passed=ok,
-                detail="atomic no-op rollback + stale read eviction verified" if ok else f"bad={bad_res} untouched={untouched} evict={evict_ok}",
+                detail="atomic no-op rollback + stale read eviction verified"
+                if ok
+                else f"bad={bad_res} untouched={untouched} evict={evict_ok}",
                 duration_ms=round((time.perf_counter() - t0) * 1000, 1),
                 pytest_ok=True,
                 extra={"evicted_chars": saved},
@@ -436,12 +471,15 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             sandbox_dir=str(repo),
         )
         # Expect no-op error only when identical; apply a real small valid edit & check recovery
-        recovered_ok = _edit_file(
-            path="core/pricing.py",
-            old_string="    subtotal = sum(items)\n",
-            new_string="    subtotal = float(sum(items))\n",
-            sandbox_dir=str(repo),
-        ).get("verified") is True
+        recovered_ok = (
+            _edit_file(
+                path="core/pricing.py",
+                old_string="    subtotal = sum(items)\n",
+                new_string="    subtotal = float(sum(items))\n",
+                sandbox_dir=str(repo),
+            ).get("verified")
+            is True
+        )
         ok = bool(snippet_ok and recovered_ok and isinstance(recovered, dict))
         results.append(
             SweTaskResult(
@@ -508,7 +546,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             SweTaskResult(
                 name="red_verification_auto_salvage",
                 passed=ok,
-                detail="red-guard salvage verified + unsafe shell rejected" if ok else f"salvage={salvage}",
+                detail="red-guard salvage verified + unsafe shell rejected"
+                if ok
+                else f"salvage={salvage}",
                 duration_ms=round((time.perf_counter() - t0) * 1000, 1),
                 pytest_ok=True,
                 extra={"salvage_action": getattr(salvage, "action", None)},
@@ -551,7 +591,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
             "required": ["items", "nonexistent"],
         }
     )
-    empty_obj = _sanitize_gemini_schema({"type": "object", "properties": {}, "additionalProperties": True})
+    empty_obj = _sanitize_gemini_schema(
+        {"type": "object", "properties": {}, "additionalProperties": True}
+    )
     schema_ok = bool(
         isinstance(san_obj, dict)
         and "additionalProperties" not in san_obj
@@ -565,7 +607,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         SweTaskResult(
             name="custom_model_native_tooluse_and_gemini_schema",
             passed=ok,
-            detail="wrapper native unwrap + Gemini schema sanitization verified" if ok else f"native={native_ok} san={san_obj}",
+            detail="wrapper native unwrap + Gemini schema sanitization verified"
+            if ok
+            else f"native={native_ok} san={san_obj}",
             duration_ms=round((time.perf_counter() - t0) * 1000, 1),
             pytest_ok=True,
             extra={"native_ok": native_ok, "schema_ok": schema_ok},
@@ -628,9 +672,7 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         else {}
     )
     step2 = (
-        _write_shell_input(
-            session_id=sid, data="print(x * 2)", append_newline=True, wait_ms=350
-        )
+        _write_shell_input(session_id=sid, data="print(x * 2)", append_newline=True, wait_ms=350)
         if sid
         else {}
     )
@@ -646,7 +688,9 @@ def run_deterministic_suite() -> list[SweTaskResult]:
         SweTaskResult(
             name="interactive_shell_repl_session",
             passed=repl_ok,
-            detail="stateful multi-turn Python REPL verified" if repl_ok else f"open={opened} s2={step2}",
+            detail="stateful multi-turn Python REPL verified"
+            if repl_ok
+            else f"open={opened} s2={step2}",
             duration_ms=round((time.perf_counter() - t0) * 1000, 1),
             pytest_ok=True,
             extra={"sid": sid, "output": step2.get("output")},
@@ -679,8 +723,7 @@ def run_deterministic_suite() -> list[SweTaskResult]:
     )
     pub_specs = require_public_update_on_tool_specs(specs, evidence_round=True)
     schema_chars = sum(
-        len(s.description) + len(json.dumps(s.input_schema, ensure_ascii=False))
-        for s in pub_specs
+        len(s.description) + len(json.dumps(s.input_schema, ensure_ascii=False)) for s in pub_specs
     )
     schema_tokens_est = max(1, schema_chars // 4)
     budget_ok = bool(len(specs) <= 22 and schema_tokens_est <= 4000)
@@ -885,13 +928,18 @@ async def run_live_suite(
                         cwd=repo,
                     )
                     if extra_test_py is not None:
-                        (repo / "tests" / "test_eval_contract.py").write_text(extra_test_py, encoding="utf-8")
+                        (repo / "tests" / "test_eval_contract.py").write_text(
+                            extra_test_py, encoding="utf-8"
+                        )
                     pytest_ok, pytest_out = _run_pytest_in_repo(repo)
                     _cb_status, cb_body = _http_json(
                         base_url, "GET", f"/api/threads/{tid}/context-breakdown", token=token
                     )
                     _us_status, us_body = _http_json(
-                        base_url, "GET", f"/api/account/usage/engine-summary?engine=echo&thread_id={tid}", token=token
+                        base_url,
+                        "GET",
+                        f"/api/account/usage/engine-summary?engine=echo&thread_id={tid}",
+                        token=token,
                     )
                     seg_map = {
                         s["key"]: s["tokens"]
@@ -906,7 +954,9 @@ async def run_live_suite(
                         SweTaskResult(
                             name=name,
                             passed=passed,
-                            detail="PASS@1" if passed else f"turn={turn_res.get('status')} pytest={pytest_out[:180]}",
+                            detail="PASS@1"
+                            if passed
+                            else f"turn={turn_res.get('status')} pytest={pytest_out[:180]}",
                             duration_ms=float(turn_res.get("duration_ms") or 0.0),
                             pytest_ok=pytest_ok,
                             extra={
@@ -915,7 +965,9 @@ async def run_live_suite(
                                 "turn_error": turn_res.get("error"),
                                 "ttft_ms": turn_res.get("ttft_ms"),
                                 "tools": tools_list,
-                                "apply_patch_calls": sum(1 for t in tools_list if t == "apply_patch"),
+                                "apply_patch_calls": sum(
+                                    1 for t in tools_list if t == "apply_patch"
+                                ),
                                 "edit_file_calls": sum(1 for t in tools_list if t == "edit_file"),
                                 "system_prompt_tokens": seg_map.get("system_prompt"),
                                 "system_tools_tokens": seg_map.get("system_tools"),
@@ -939,7 +991,9 @@ def _print_table(results: list[SweTaskResult]) -> None:
     print("| Task | Pass | Pytest | Duration ms | Detail |")
     print("|---|---|---|---|---|")
     for r in results:
-        print(f"| {r.name} | {'PASS' if r.passed else 'FAIL'} | {r.pytest_ok} | {r.duration_ms:.1f} | {r.detail} |")
+        print(
+            f"| {r.name} | {'PASS' if r.passed else 'FAIL'} | {r.pytest_ok} | {r.duration_ms:.1f} | {r.detail} |"
+        )
 
 
 def main() -> int:

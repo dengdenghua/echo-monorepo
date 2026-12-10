@@ -173,7 +173,7 @@ class _RealtimeGatewaySessionMixin:
         # await. Without this, awaiting an approval future from inside
         # ``_handle_payload`` blocks the only coroutine that could
         # ever resolve it — classic deadlock.
-        in_flight: set[asyncio.Task[None]] = set()
+        in_flight: set[asyncio.Task[Any]] = set()
         # Per-connection inbound guard, local to this handler so it's freed
         # when the connection closes — no shared map to leak. Over-sized
         # frames are dropped before decode; a runaway client's sustained

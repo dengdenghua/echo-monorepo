@@ -93,7 +93,9 @@ def screenshot_fingerprint(screenshot_path: str) -> str:
 
         with Image.open(io.BytesIO(raw)) as opened:
             gray = opened.convert("L").resize((16, 16), Image.Resampling.BILINEAR)
-            pixels = list(gray.get_flattened_data() if hasattr(gray, "get_flattened_data") else gray.getdata())
+            pixels = list(
+                gray.get_flattened_data() if hasattr(gray, "get_flattened_data") else gray.getdata()
+            )
         mean = sum(pixels) / max(1, len(pixels))
         bits = 0
         for px in pixels:

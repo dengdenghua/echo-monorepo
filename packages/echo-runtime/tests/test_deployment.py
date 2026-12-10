@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import tomllib
-from pathlib import Path
 
 import pytest
 
 from runtime.platform.config import load_from_yaml
-
 from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT, repo_path
 
 REPO = MONOREPO_ROOT
@@ -71,7 +69,9 @@ class TestDockerfile:
         quickstart_path = REPO / "docs" / "DEPLOYMENT_QUICKSTART.md"
         workflow_path = REPO / ".github" / "workflows" / "build-linux.yml"
         if not quickstart_path.is_file() or not workflow_path.is_file():
-            pytest.skip("standalone desktop quickstart/build-linux.yml not present in echo-monorepo layout")
+            pytest.skip(
+                "standalone desktop quickstart/build-linux.yml not present in echo-monorepo layout"
+            )
         quickstart = quickstart_path.read_text(encoding="utf-8")
         linux_workflow = workflow_path.read_text(encoding="utf-8")
 
@@ -217,7 +217,9 @@ class TestDockerCompose:
         yaml = pytest.importorskip("yaml")
         path = REPO / "deploy" / "cloud-edge-compose.yml"
         if not path.is_file():
-            pytest.skip("standalone deploy/cloud-edge-compose.yml not present in echo-monorepo layout")
+            pytest.skip(
+                "standalone deploy/cloud-edge-compose.yml not present in echo-monorepo layout"
+            )
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         service = doc["services"]["account-message-service"]
         assert service["ports"] == [
@@ -241,7 +243,9 @@ class TestDockerCompose:
     def test_public_share_vhost_uses_body_token_and_keeps_relay_loopback(self):
         nginx_path = REPO / "deploy" / "share.echo-age.com.nginx.conf"
         if not nginx_path.is_file():
-            pytest.skip("standalone deploy/share.echo-age.com.nginx.conf not present in echo-monorepo layout")
+            pytest.skip(
+                "standalone deploy/share.echo-age.com.nginx.conf not present in echo-monorepo layout"
+            )
         text = nginx_path.read_text(encoding="utf-8")
         assert "location = /api/public/thread-shares/resolve" in text
         assert "location = /api/v1/public/thread-shares/resolve" in text

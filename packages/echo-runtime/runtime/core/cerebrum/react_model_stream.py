@@ -515,8 +515,16 @@ def _phase_6b_model_stream(
                                 if (
                                     _final_stream_guarded
                                     or _evidence_convergence_active is not None
-                                    or (bool(req.tools) and not steps and (_native_mode or _is_code_mode))
-                                    or (_is_code_mode and bool(steps) and _code_turn_needs_verification_buffer(steps))
+                                    or (
+                                        bool(req.tools)
+                                        and not steps
+                                        and (_native_mode or _is_code_mode)
+                                    )
+                                    or (
+                                        _is_code_mode
+                                        and bool(steps)
+                                        and _code_turn_needs_verification_buffer(steps)
+                                    )
                                     or _final_answer_needs_pre_emit_guard(
                                         answer_so_far,
                                         is_code_mode=_is_code_mode,
@@ -602,8 +610,16 @@ def _phase_6b_model_stream(
                             # clear ReAct format isn't coming.
                             if (
                                 _evidence_convergence_active is not None
-                                or (bool(req.tools) and not steps and (_native_mode or _is_code_mode))
-                                or (_is_code_mode and bool(steps) and _code_turn_needs_verification_buffer(steps))
+                                or (
+                                    bool(req.tools)
+                                    and not steps
+                                    and (_native_mode or _is_code_mode)
+                                )
+                                or (
+                                    _is_code_mode
+                                    and bool(steps)
+                                    and _code_turn_needs_verification_buffer(steps)
+                                )
                                 or _final_answer_needs_pre_emit_guard(
                                     joined,
                                     is_code_mode=_is_code_mode,

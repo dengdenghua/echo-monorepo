@@ -106,7 +106,9 @@ def _register_definition_routes(
         return {"ok": True, "subagent": saved.to_wire(include_prompt=True)}
 
     @router.post("/api/subagents")
-    def create_subagent_def(request: Request, body: SubagentDefinitionUpsertRequest) -> dict[str, Any]:
+    def create_subagent_def(
+        request: Request, body: SubagentDefinitionUpsertRequest
+    ) -> dict[str, Any]:
         actor = auth_fn(request)
         if require_auth and not actor:
             raise HTTPException(401, "authentication required")
@@ -307,9 +309,21 @@ def _register_session_mgmt_routes(
             "share_history": True,
             "host_task_id": host_task_id,
             "runtime_session_metadata": runtime_metadata,
-            **({"thread_id": session.thread_id, "caller_thread_id": session.thread_id} if session.thread_id else {}),
+            **(
+                {"thread_id": session.thread_id, "caller_thread_id": session.thread_id}
+                if session.thread_id
+                else {}
+            ),
             **({"extra_tools": body.extra_tools} if body.extra_tools else {}),
-            **({"owner_actor_id": owner_actor_id, "actor": owner_actor_id, "actor_id": owner_actor_id} if owner_actor_id else {}),
+            **(
+                {
+                    "owner_actor_id": owner_actor_id,
+                    "actor": owner_actor_id,
+                    "actor_id": owner_actor_id,
+                }
+                if owner_actor_id
+                else {}
+            ),
             **({"tenant_id": tenant_id} if tenant_id else {}),
             **({"workspace_path": ws_str, "_locked_write_root": ws_str} if ws_str else {}),
             **({"tool_allowlist_mode": "role"} if require_auth else {}),

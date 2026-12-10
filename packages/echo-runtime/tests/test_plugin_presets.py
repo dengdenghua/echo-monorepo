@@ -66,7 +66,9 @@ def test_resolve_default_preset_id(monkeypatch) -> None:
     assert resolve_default_preset_id(is_appliance=True, platform_name="linux") == "echo_os_home_hub"
 
     monkeypatch.setenv("ECHO_HOST_PRESET", "echo_os_home_hub")
-    assert resolve_default_preset_id(is_appliance=False, platform_name="win32") == "echo_os_home_hub"
+    assert (
+        resolve_default_preset_id(is_appliance=False, platform_name="win32") == "echo_os_home_hub"
+    )
 
 
 def test_apply_feature_pack_and_preset_against_plugin_hub(tmp_path: Path) -> None:

@@ -369,7 +369,7 @@ def create_task_runs_router(
             raise HTTPException(503, "Agent realtime recovery is unavailable")
 
         resume_state = str(task.metadata.get("resume_execution_state") or "")
-        active_threads = getattr(gateway, "_active_turn_threads", set())
+        active_threads: set[str] = getattr(gateway, "_active_turn_threads", set())
         has_active_turn = thread_id in active_threads
         queued_recently = _is_recent_iso(
             task.metadata.get("resume_execution_requested_at"),
@@ -536,16 +536,10 @@ def create_task_runs_router(
                 fetched = thread_store.get(thread_id)
                 if isinstance(fetched, dict):
                     persisted_thread = fetched
-        thread_meta = (
-            persisted_thread.get("metadata")
-            if isinstance(persisted_thread.get("metadata"), dict)
-            else {}
-        )
-        thread_values = (
-            persisted_thread.get("values")
-            if isinstance(persisted_thread.get("values"), dict)
-            else {}
-        )
+        raw_meta = persisted_thread.get("metadata")
+        raw_values = persisted_thread.get("values")
+        thread_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        thread_values: dict[str, Any] = raw_values if isinstance(raw_values, dict) else {}
         task_meta = task.metadata if isinstance(task.metadata, dict) else {}
 
         def _pick_setting(*candidates: Any) -> str | None:
@@ -606,7 +600,7 @@ def create_task_runs_router(
 
         def _detach_trigger() -> None:
             connection._closed = True
-            if thread_id in connection.watched_threads:
+            if gateway is not None and thread_id in connection.watched_threads:
                 with suppress(Exception):
                     gateway._unwatch_thread(thread_id)
                 connection.watched_threads.discard(thread_id)
@@ -707,6 +701,7 @@ def create_task_runs_router(
         user_item_id = f"itm_user_{uuid4().hex}"
         if body.computer:
             from runtime.platform.work_computer import ComputerError, work_computer
+
             try:
                 work_computer().bind(actor or "local", thread_id)
                 work_computer().thread_active = lambda tid: tid in gateway._active_turn_threads
@@ -766,7 +761,7 @@ def create_task_runs_router(
 
         def _detach_trigger() -> None:
             connection._closed = True
-            if thread_id in connection.watched_threads:
+            if gateway is not None and thread_id in connection.watched_threads:
                 with suppress(Exception):
                     gateway._unwatch_thread(thread_id)
                 connection.watched_threads.discard(thread_id)

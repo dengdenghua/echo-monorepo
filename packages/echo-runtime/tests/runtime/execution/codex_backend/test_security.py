@@ -88,7 +88,9 @@ def _private_file(path: Path, data: bytes) -> None:
 
 @pytest.mark.parametrize("size", [4, 8, 9])
 def test_private_read_tracks_file_growth_within_the_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    size: int,
 ) -> None:
     from runtime.execution.codex_backend import _security_support as support
 

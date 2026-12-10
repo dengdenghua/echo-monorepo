@@ -10,7 +10,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from runtime.execution import sync_catalog
-from runtime.execution.engines import EngineId, ExecutionPhase, engine_capabilities, select_execution_route
+from runtime.execution.engines import (
+    EngineId,
+    ExecutionPhase,
+    engine_capabilities,
+    select_execution_route,
+)
 from runtime.protocol.items import ExecutionSnapshot, TurnParams
 from runtime.sensing.gateway.realtime_turn_input import external_model_owner
 from runtime.sensing.gateway.task_runs_router import TaskStartRequest
@@ -49,13 +54,17 @@ def test_acp_engine_admission_protocol_and_routing() -> None:
 
     assert (
         external_model_owner(
-            TurnParams(threadId="t1", input=[{"type": "text", "text": "hi"}], execution_engine="dsh")
+            TurnParams(
+                threadId="t1", input=[{"type": "text", "text": "hi"}], execution_engine="dsh"
+            )
         )
         == "dsh"
     )
     assert (
         external_model_owner(
-            TurnParams(threadId="t1", input=[{"type": "text", "text": "hi"}], execution_engine="acp")
+            TurnParams(
+                threadId="t1", input=[{"type": "text", "text": "hi"}], execution_engine="acp"
+            )
         )
         == "acp"
     )

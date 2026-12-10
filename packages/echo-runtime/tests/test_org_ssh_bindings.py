@@ -31,8 +31,7 @@ def test_org_ssh_store_crud_validation_default_and_cascade(tmp_path: Path) -> No
 
     with sqlite3.connect(db) as conn:
         tables = {
-            row[0]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         assert "org_ssh_bindings" in tables
 
@@ -43,13 +42,9 @@ def test_org_ssh_store_crud_validation_default_and_cascade(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="host"):
         store.create_org_ssh_binding(org.id, name="Bad", host="-oProxyCommand=evil")
     with pytest.raises(ValueError, match="username"):
-        store.create_org_ssh_binding(
-            org.id, name="BadUser", host="10.0.0.5", username="-root"
-        )
+        store.create_org_ssh_binding(org.id, name="BadUser", host="10.0.0.5", username="-root")
     with pytest.raises(ValueError, match="port"):
-        store.create_org_ssh_binding(
-            org.id, name="BadPort", host="10.0.0.5", port=70000
-        )
+        store.create_org_ssh_binding(org.id, name="BadPort", host="10.0.0.5", port=70000)
 
     b1 = store.create_org_ssh_binding(
         org.id,
@@ -103,9 +98,7 @@ def test_org_ssh_router_rbac_probe_and_remote_sync(
     import runtime.safety.auth.principal as principal_mod
 
     monkeypatch.setattr(principal_mod, "resolve_principal", _fake_resolve)
-    monkeypatch.setattr(
-        _org_ssh_routes, "_remote_registry", lambda: BackendRegistry(reg_path)
-    )
+    monkeypatch.setattr(_org_ssh_routes, "_remote_registry", lambda: BackendRegistry(reg_path))
 
     probe_calls: list[tuple[str, str | None, int, str | None]] = []
 
@@ -179,9 +172,7 @@ def test_org_ssh_router_rbac_probe_and_remote_sync(
         == 404
     )
     # Regular member can read, cannot mutate or probe
-    list_res = client.get(
-        f"/api/orgs/{org_id}/ssh-bindings", headers={"X-Test-Actor": "bob"}
-    )
+    list_res = client.get(f"/api/orgs/{org_id}/ssh-bindings", headers={"X-Test-Actor": "bob"})
     assert list_res.status_code == 200
     assert len(list_res.json()["bindings"]) == 1
     assert (

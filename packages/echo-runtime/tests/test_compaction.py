@@ -541,9 +541,7 @@ def test_sticky_facts_survive_second_generation_compaction() -> None:
 
 
 def test_resolve_dynamic_keep_recent_handles_short_high_volume_and_force() -> None:
-    short_heavy = [
-        _make_turn(i, user_text="x" * 2000) for i in range(4)
-    ]
+    short_heavy = [_make_turn(i, user_text="x" * 2000) for i in range(4)]
     policy = CompactionPolicy(trigger_at=20, keep_recent=10, trigger_tokens=500)
     assert resolve_dynamic_keep_recent(short_heavy, policy) == 2
 
@@ -615,5 +613,3 @@ def test_resolve_dynamic_keep_recent_caps_tail_by_token_budget() -> None:
         min_keep_override=4,
     )
     assert 4 <= keep <= 5
-
-

@@ -49,9 +49,7 @@ def _first_valid_custom_model() -> tuple[str, dict[str, Any]] | None:
     for model_id, entry in data.items():
         if not isinstance(entry, dict):
             continue
-        if str(entry.get("base_url") or "").strip() and (
-            entry.get("models") or entry.get("model")
-        ):
+        if str(entry.get("base_url") or "").strip() and (entry.get("models") or entry.get("model")):
             return str(model_id), entry
     return None
 

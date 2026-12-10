@@ -10,7 +10,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
-from starlette.datastructures import UploadFile
 
 from runtime.sensing.server.mount_backend import (
     BackendUnavailableError,
@@ -28,9 +27,7 @@ _MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 _GLOBAL_READ_ROLES = frozenset({"admin", "operator"})
 
 
-def _get_drive_store(
-    drive_store: OrgDriveStore | None, store: Any
-) -> OrgDriveStore:
+def _get_drive_store(drive_store: OrgDriveStore | None, store: Any) -> OrgDriveStore:
     if drive_store is not None:
         return drive_store
     db_path = getattr(store, "db_path", None)
@@ -187,14 +184,8 @@ def register_org_drive_routes(
         access.require_org_admin(org_id, actor)
         payload = body or {}
         scope = str(payload.get("scope") or "shared").strip().lower()
-        dept_id = (
-            str(payload["department_id"]).strip()
-            if payload.get("department_id")
-            else None
-        )
-        chan_id = (
-            str(payload["channel_id"]).strip() if payload.get("channel_id") else None
-        )
+        dept_id = str(payload["department_id"]).strip() if payload.get("department_id") else None
+        chan_id = str(payload["channel_id"]).strip() if payload.get("channel_id") else None
         if scope == "department":
             dept = store.get_department(dept_id or "")
             if dept is None or dept.org_id != org_id:
@@ -231,9 +222,7 @@ def register_org_drive_routes(
         return {"mount": mount.to_public_dict()}
 
     @router.delete("/api/orgs/{org_id}/drive/mounts/{mount_id}")
-    def delete_drive_mount(
-        org_id: str, mount_id: str, request: Request
-    ) -> dict[str, Any]:
+    def delete_drive_mount(org_id: str, mount_id: str, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         if store.get_organization(org_id) is None:
             raise HTTPException(404, "organization not found")
@@ -245,9 +234,7 @@ def register_org_drive_routes(
         return {"ok": True, "id": mount_id}
 
     @router.post("/api/orgs/{org_id}/drive/mounts/{mount_id}/test")
-    async def test_drive_mount(
-        org_id: str, mount_id: str, request: Request
-    ) -> dict[str, Any]:
+    async def test_drive_mount(org_id: str, mount_id: str, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         if store.get_organization(org_id) is None:
             raise HTTPException(404, "organization not found")
@@ -276,9 +263,7 @@ def register_org_drive_routes(
             detail = f"mount test failed: {exc}"[:300]
 
         status = "ok" if ok else "error"
-        updated = dstore.record_mount_health(
-            org_id, mount_id, status=status, detail=detail
-        )
+        updated = dstore.record_mount_health(org_id, mount_id, status=status, detail=detail)
         assert updated is not None
         audit_fn(
             "org_drive_mount_test",
@@ -338,15 +323,17 @@ def register_org_drive_routes(
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(400, f"failed to list files: {exc}") from exc
 
-        meta_map = dstore.list_file_meta(
-            org_id, drive_id=drive_id, space=space, scope_id=scope_id
-        )
+        meta_map = dstore.list_file_meta(org_id, drive_id=drive_id, space=space, scope_id=scope_id)
         entries: list[dict[str, Any]] = []
         for entry in raw_entries:
             if not entry.is_dir and entry.name.endswith(".lock"):
                 continue
             norm_path = entry.path.replace("\\", "/").lstrip("/")
-            if search_term and search_term not in entry.name.lower() and search_term not in norm_path.lower():
+            if (
+                search_term
+                and search_term not in entry.name.lower()
+                and search_term not in norm_path.lower()
+            ):
                 continue
             meta = meta_map.get(norm_path)
             entries.append(
@@ -424,8 +411,9 @@ def register_org_drive_routes(
     ) -> dict[str, Any]:
         form = await request.form()
         file = form.get("file")
-        if not isinstance(file, UploadFile) and not hasattr(file, "read"):
+        if file is None or isinstance(file, str) or not hasattr(file, "read"):
             raise HTTPException(400, "file upload is required")
+        upload: Any = file
         drive_id = str(form.get("drive_id") or "builtin")
         space = str(form.get("space") or "shared")
         scope_id = str(form.get("scope_id") or "")
@@ -441,14 +429,16 @@ def register_org_drive_routes(
         )
         try:
             parent_rel = sanitize_drive_rel_path(path)
-            filename = sanitize_drive_rel_path(Path(file.filename or "untitled").name)
+            filename = sanitize_drive_rel_path(
+                Path(getattr(upload, "filename", None) or "untitled").name
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if not filename:
             raise HTTPException(400, "filename is required")
         target_rel = f"{parent_rel}/{filename}" if parent_rel else filename
 
-        content = await file.read(_MAX_UPLOAD_BYTES + 1)
+        content = await upload.read(_MAX_UPLOAD_BYTES + 1)
         if len(content) > _MAX_UPLOAD_BYTES:
             raise HTTPException(413, "file exceeds 50 MB upload limit")
 

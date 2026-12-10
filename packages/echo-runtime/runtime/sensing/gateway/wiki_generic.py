@@ -450,9 +450,7 @@ def generate(root: Path, *, output_dir: Path | None = None) -> dict[str, Any]:
         )
         if "markdown" in by_lang:
             pages.append(("Documentation", "user-docs.md"))
-        manifest["tree"] = [
-            {"type": "doc", "title": title, "path": path} for title, path in pages
-        ]
+        manifest["tree"] = [{"type": "doc", "title": title, "path": path} for title, path in pages]
     (out_dir / "index.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False),
         encoding="utf-8",

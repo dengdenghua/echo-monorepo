@@ -79,13 +79,9 @@ def register_org_ssh_routes(
                 identity_file=str(payload.get("identity_file") or ""),
                 workspace_path=str(payload.get("workspace_path") or ""),
                 department_id=(
-                    str(payload.get("department_id"))
-                    if payload.get("department_id")
-                    else None
+                    str(payload.get("department_id")) if payload.get("department_id") else None
                 ),
-                channel_id=(
-                    str(payload.get("channel_id")) if payload.get("channel_id") else None
-                ),
+                channel_id=(str(payload.get("channel_id")) if payload.get("channel_id") else None),
                 is_default=bool(payload.get("is_default", False)),
                 echo_port=(
                     int(payload["echo_port"])
@@ -160,9 +156,7 @@ def register_org_ssh_routes(
         return {"binding": updated.to_dict()}
 
     @router.delete("/api/orgs/{org_id}/ssh-bindings/{binding_id}")
-    def delete_ssh_binding(
-        org_id: str, binding_id: str, request: Request
-    ) -> dict[str, Any]:
+    def delete_ssh_binding(org_id: str, binding_id: str, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         if store.get_organization(org_id) is None:
             raise HTTPException(404, "organization not found")
@@ -173,9 +167,7 @@ def register_org_ssh_routes(
         return {"ok": True, "id": binding_id}
 
     @router.post("/api/orgs/{org_id}/ssh-bindings/{binding_id}/test")
-    def test_ssh_binding(
-        org_id: str, binding_id: str, request: Request
-    ) -> dict[str, Any]:
+    def test_ssh_binding(org_id: str, binding_id: str, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         if store.get_organization(org_id) is None:
             raise HTTPException(404, "organization not found")
@@ -185,9 +177,7 @@ def register_org_ssh_routes(
             raise HTTPException(404, "ssh binding not found")
         ok, detail = _probe_ssh_binding(binding)
         status = "ok" if ok else "error"
-        updated = store.record_org_ssh_health(
-            org_id, binding_id, status=status, detail=detail
-        )
+        updated = store.record_org_ssh_health(org_id, binding_id, status=status, detail=detail)
         assert updated is not None
         audit_fn(
             "org_ssh_test",
@@ -204,9 +194,7 @@ def register_org_ssh_routes(
         }
 
     @router.post("/api/orgs/{org_id}/ssh-bindings/{binding_id}/register-remote")
-    def register_ssh_as_remote(
-        org_id: str, binding_id: str, request: Request
-    ) -> dict[str, Any]:
+    def register_ssh_as_remote(org_id: str, binding_id: str, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         org = store.get_organization(org_id)
         if org is None:

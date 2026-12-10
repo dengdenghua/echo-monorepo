@@ -95,7 +95,11 @@ def _list_org_agents(include_disabled: bool = False) -> dict[str, Any]:
     if reg is not None:
         for agent in sorted(reg.all_agents(), key=lambda a: str(getattr(a, "agent_id", ""))):
             aid = str(getattr(agent, "agent_id", "") or "").strip()
-            if not aid or aid.startswith("nonexistent_") or aid in {"regression_agent", "read_only_agent"}:
+            if (
+                not aid
+                or aid.startswith("nonexistent_")
+                or aid in {"regression_agent", "read_only_agent"}
+            ):
                 continue
             seen.add(aid)
             out.append(
@@ -122,7 +126,11 @@ def _list_org_agents(include_disabled: bool = False) -> dict[str, Any]:
             except Exception:
                 continue
             aid = str(profile.get("id") or entry.name).strip()
-            if not aid or aid.startswith("nonexistent_") or aid in {"regression_agent", "read_only_agent"}:
+            if (
+                not aid
+                or aid.startswith("nonexistent_")
+                or aid in {"regression_agent", "read_only_agent"}
+            ):
                 continue
             is_disabled = bool(profile.get("disabled", False))
             if aid in seen:

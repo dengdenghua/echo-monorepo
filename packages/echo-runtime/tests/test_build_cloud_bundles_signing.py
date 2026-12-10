@@ -12,7 +12,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from runtime.platform.plugins.cloud_catalog import CloudCatalog
 from runtime.platform.plugins.marketplace_package import verify_marketplace_package_trust
-
 from tests._repo_paths import EXTENSIONS_ROOT
 
 SCRIPT = EXTENSIONS_ROOT / "workbuddy-experts" / "scripts" / "build-cloud-bundles.py"

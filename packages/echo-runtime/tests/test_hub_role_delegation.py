@@ -139,14 +139,19 @@ def test_host_ephemeral_runner_routes_antigravity_engine(monkeypatch):
         ExecutionTask,
         execution_request_scope,
     )
-    from runtime.execution.suckers.ephemeral_agents_registration import EphemeralCall, EphemeralRoleDef
+    from runtime.execution.suckers.ephemeral_agents_registration import (
+        EphemeralCall,
+        EphemeralRoleDef,
+    )
     from runtime.platform.process.scope import ExecutionScope
     from runtime.platform.process.session import Session, session_scope
 
     calls: list[dict] = []
 
     def fake_agy(stack, agent, goal, *, context, interrupted, tool_ceiling=None, on_event=None):
-        calls.append({"agent": agent, "goal": goal, "tool_ceiling": tool_ceiling, "context": context})
+        calls.append(
+            {"agent": agent, "goal": goal, "tool_ceiling": tool_ceiling, "context": context}
+        )
         return "AGY_VIRTUAL_OK"
 
     monkeypatch.setattr("runtime.execution.antigravity_roles.run_role_sync", fake_agy)
@@ -160,7 +165,9 @@ def test_host_ephemeral_runner_routes_antigravity_engine(monkeypatch):
         resources=ExecutionResources(token_target=10000, usd_target=1.0, deadline=None),
         execution_engine="antigravity",
     )
-    runner = make_host_ephemeral_runner(SimpleNamespace(config=SimpleNamespace(execution=SimpleNamespace(member_engine="echo"))))
+    runner = make_host_ephemeral_runner(
+        SimpleNamespace(config=SimpleNamespace(execution=SimpleNamespace(member_engine="echo")))
+    )
     call = EphemeralCall(
         role=EphemeralRoleDef(
             id="explorer",
@@ -175,7 +182,10 @@ def test_host_ephemeral_runner_routes_antigravity_engine(monkeypatch):
         caller_agent_id="eve",
         context={"tool_allowlist": ["read_file"], "model_name": "antigravity/claude-sonnet-5-5"},
     )
-    with execution_request_scope(ExecutionRequest(task, "inspect")), session_scope(Session(thread_id="thread-agy")):
+    with (
+        execution_request_scope(ExecutionRequest(task, "inspect")),
+        session_scope(Session(thread_id="thread-agy")),
+    ):
         out = runner(call)
     assert out == "AGY_VIRTUAL_OK"
     assert len(calls) == 1

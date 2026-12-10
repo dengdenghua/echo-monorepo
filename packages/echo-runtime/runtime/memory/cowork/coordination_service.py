@@ -480,7 +480,9 @@ class CoordinationService:
             return {"task": self.ledger.get(task_id)}
         if action == "delegate":
             if self.groups.state(thread).mode == "chat":
-                raise PermissionError("按需点名仅支持成员在群内直接回复。要分派后台任务，请先切换到团队协作。")
+                raise PermissionError(
+                    "按需点名仅支持成员在群内直接回复。要分派后台任务，请先切换到团队协作。"
+                )
             if not request_id:
                 raise ValueError("request_id required for safe retries")
             from .coordination_policy import capture_policy

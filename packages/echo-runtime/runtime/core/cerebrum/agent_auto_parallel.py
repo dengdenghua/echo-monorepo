@@ -353,7 +353,9 @@ def _subagent_task_runner(
         swarm_session_id = str(run_context.get("swarm_session_id") or "").strip()
         actor_id = str(run_context.get("owner_id") or "").strip() or "local"
         tenant_id = str(run_context.get("tenant_id") or "").strip() or "local"
-        workspace_raw = str(run_context.get("workspace_path") or run_context.get("cwd") or "").strip()
+        workspace_raw = str(
+            run_context.get("workspace_path") or run_context.get("cwd") or ""
+        ).strip()
         workspace_candidate = Path(workspace_raw).expanduser() if workspace_raw else Path.cwd()
         workspace_dir = (
             str(workspace_candidate.resolve())
@@ -433,9 +435,7 @@ def _subagent_task_runner(
                     )
                     output = str(result.get("output") or "")
             if not output.strip():
-                raise RuntimeError(
-                    str(result.get("error") or "subagent_returned_empty_output")
-                )
+                raise RuntimeError(str(result.get("error") or "subagent_returned_empty_output"))
         return output
     finally:
         monitor_stop.set()

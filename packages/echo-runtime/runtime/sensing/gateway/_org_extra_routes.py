@@ -58,9 +58,7 @@ def register_org_extra_routes(
         return {"organization": org.to_dict(), "member": member.to_dict()}
 
     @router.patch("/api/orgs/{org_id}")
-    def update_org(
-        org_id: str, body: dict[str, Any] | None, request: Request
-    ) -> dict[str, Any]:
+    def update_org(org_id: str, body: dict[str, Any] | None, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         existing = store.get_organization(org_id)
         if existing is None:
@@ -249,9 +247,7 @@ def register_org_extra_routes(
         return {"invites": [inv.to_dict() for inv in invites]}
 
     @router.post("/api/orgs/{org_id}/invites")
-    def create_invite(
-        org_id: str, body: dict[str, Any] | None, request: Request
-    ) -> dict[str, Any]:
+    def create_invite(org_id: str, body: dict[str, Any] | None, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         if store.get_organization(org_id) is None:
             raise HTTPException(404, "organization not found")
@@ -265,7 +261,9 @@ def register_org_extra_routes(
                 org_id,
                 created_by=actor or "",
                 role=role,
-                department_id=(str(payload.get("department_id")) if payload.get("department_id") else None),
+                department_id=(
+                    str(payload.get("department_id")) if payload.get("department_id") else None
+                ),
                 max_uses=int(payload.get("max_uses") or 5),
                 ttl_hours=int(payload.get("ttl_hours") or 72),
             )

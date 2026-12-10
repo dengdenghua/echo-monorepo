@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 import tomllib
-from pathlib import Path
 
 import runtime
-
 from tests._repo_paths import FRONTEND_ROOT, MONOREPO_ROOT, RUNTIME_ROOT
 
 ROOT = MONOREPO_ROOT

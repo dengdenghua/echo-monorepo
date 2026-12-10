@@ -22,7 +22,8 @@ def _resolve_title_model(
             return default_model
     except Exception:  # noqa: BLE001 — keep optional router checks non-fatal
         return default_model
-    metadata = thread.get("metadata") if isinstance(thread.get("metadata"), dict) else {}
+    raw_meta = thread.get("metadata")
+    metadata: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
     last_model = str(metadata.get("last_model") or "").strip()
     if last_model:
         try:
@@ -89,12 +90,9 @@ def build_auto_title_service(store: Any, *, model_router: Any = None) -> Any:
                 )
             except RuntimeError as exc:
                 if "no LLM model configured" in str(exc) or (
-                    exc.__cause__ is not None
-                    and "no LLM model configured" in str(exc.__cause__)
+                    exc.__cause__ is not None and "no LLM model configured" in str(exc.__cause__)
                 ):
-                    _logger.debug(
-                        "skipping llm auto-title: no native LLM model configured"
-                    )
+                    _logger.debug("skipping llm auto-title: no native LLM model configured")
                     return None
                 raise
             return response.text or None

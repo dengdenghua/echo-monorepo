@@ -155,7 +155,9 @@ def test_p0_apply_patch_codex_and_unified_transactional_and_rollback(
     assert res.get("applied") is True
     assert res.get("verified") is True
     assert res.get("hunks_applied") == 1
-    assert (tmp_path / "pkg" / "helper.py").read_text(encoding="utf-8") == "def helper():\n    return 42\n"
+    assert (tmp_path / "pkg" / "helper.py").read_text(
+        encoding="utf-8"
+    ) == "def helper():\n    return 42\n"
     assert target_mod.read_text(encoding="utf-8") == "def greet():\n    return 'new'\n"
     assert not obsolete.exists()
 
@@ -345,7 +347,9 @@ def test_p1_repo_map_extracts_symbols_respects_empty_and_caches(tmp_path: Any) -
     (repo / "src").mkdir(parents=True)
     (repo / "web").mkdir(parents=True)
     (repo / "node_modules" / "dep").mkdir(parents=True)
-    (repo / "node_modules" / "dep" / "ignored.ts").write_text("export function Ignored() {}", encoding="utf-8")
+    (repo / "node_modules" / "dep" / "ignored.ts").write_text(
+        "export function Ignored() {}", encoding="utf-8"
+    )
     (repo / "src" / "auth.py").write_text(
         "class AuthService:\n    pass\n\ndef verify_token():\n    return True\n\ndef _private():\n    pass\n",
         encoding="utf-8",
@@ -380,10 +384,38 @@ def test_p1_superseded_read_eviction_and_code_iteration_checkpoint() -> None:
     # Native tool_use/tool_result superseded by later apply_patch on foo.py
     native_msgs = [
         {"role": "system", "content": "sys"},
-        {"role": "assistant", "content": [{"type": "tool_use", "id": "r1", "name": "read_file", "input": {"path": "pkg/foo.py"}}]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r1", "content": big_file}]},
-        {"role": "assistant", "content": [{"type": "tool_use", "id": "p1", "name": "apply_patch", "input": {"patch": "*** Begin Patch\n*** Update File: pkg/foo.py\n@@\n-a\n+b\n*** End Patch"}}]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "p1", "content": "ok"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "r1",
+                    "name": "read_file",
+                    "input": {"path": "pkg/foo.py"},
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "r1", "content": big_file}],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "p1",
+                    "name": "apply_patch",
+                    "input": {
+                        "patch": "*** Begin Patch\n*** Update File: pkg/foo.py\n@@\n-a\n+b\n*** End Patch"
+                    },
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "p1", "content": "ok"}],
+        },
         {"role": "assistant", "content": "next step"},
         {"role": "user", "content": "continue"},
         {"role": "assistant", "content": "done"},
@@ -398,7 +430,10 @@ def test_p1_superseded_read_eviction_and_code_iteration_checkpoint() -> None:
         {"role": "system", "content": "sys"},
         {"role": "assistant", "content": 'Action: read_file({"path": "pkg/bar.py"})'},
         {"role": "user", "content": f"Observation: {big_file}"},
-        {"role": "assistant", "content": 'Action: edit_file({"path": "pkg/bar.py", "old_string": "a", "new_string": "b"})'},
+        {
+            "role": "assistant",
+            "content": 'Action: edit_file({"path": "pkg/bar.py", "old_string": "a", "new_string": "b"})',
+        },
         {"role": "user", "content": "Observation: ok"},
         {"role": "assistant", "content": "step3"},
         {"role": "user", "content": "tail1"},
@@ -461,7 +496,9 @@ def test_p2_gemini_and_openai_prompt_caching(monkeypatch: Any) -> None:
         def iter_lines(self):
             chunk = json.dumps(
                 {
-                    "candidates": [{"content": {"parts": [{"text": "hi"}]}, "finishReason": "STOP"}],
+                    "candidates": [
+                        {"content": {"parts": [{"text": "hi"}]}, "finishReason": "STOP"}
+                    ],
                     "usageMetadata": {
                         "promptTokenCount": 1000,
                         "candidatesTokenCount": 50,
@@ -482,23 +519,32 @@ def test_p2_gemini_and_openai_prompt_caching(monkeypatch: Any) -> None:
     )
     assert gem.capabilities.supports_prompt_cache is True
 
-    resp = gem.call(ModelRequest(model="gemini-3.5-flash", messages=[Message(role="user", content="hi")]))
+    resp = gem.call(
+        ModelRequest(model="gemini-3.5-flash", messages=[Message(role="user", content="hi")])
+    )
     assert resp.cache_read_tokens == 800
     # billable input = (1000 - 800) + 0.25 * 800 = 400 -> 0.4 * 0.001 + 0.1 * 0.002 = 0.0006
     assert abs(resp.cost.usd - 0.0006) < 1e-9
 
     stream_events = list(
-        gem.call_stream(ModelRequest(model="gemini-3.5-flash", messages=[Message(role="user", content="hi")]))
+        gem.call_stream(
+            ModelRequest(model="gemini-3.5-flash", messages=[Message(role="user", content="hi")])
+        )
     )
     done_ev = [e for e in stream_events if e.type == "done"][-1]
     assert done_ev.final is not None
     assert done_ev.final.cache_read_tokens == 800
 
     # OpenAIModelRouter prompt_cache_key gating
-    monkeypatch.setattr("runtime.sensing.model_router.openai_router._read_custom_models", lambda: {})
+    monkeypatch.setattr(
+        "runtime.sensing.model_router.openai_router._read_custom_models", lambda: {}
+    )
     req = ModelRequest(
         model="gpt-5",
-        messages=[Message(role="system", content="long stable system prompt"), Message(role="user", content="hi")],
+        messages=[
+            Message(role="system", content="long stable system prompt"),
+            Message(role="user", content="hi"),
+        ],
     )
     oai = OpenAIModelRouter(api_key="k", base_url="https://api.openai.com/v1")
     assert "prompt_cache_key" in oai._build_payload(req, "gpt-5")
@@ -551,7 +597,9 @@ def test_gap_windows_mxc_resolves_venv_trampoline_and_pythonpath(
     ws.mkdir()
     fake_codex = tmp_path / "codex.exe"
     fake_codex.write_text("stub", encoding="utf-8")
-    monkeypatch.setattr("runtime.safety.sandboxing.windows_mxc.mxc_executable", lambda: str(fake_codex))
+    monkeypatch.setattr(
+        "runtime.safety.sandboxing.windows_mxc.mxc_executable", lambda: str(fake_codex)
+    )
     monkeypatch.setattr(
         "runtime.platform.process.paths.app_paths",
         lambda: SimpleNamespace(data_dir=tmp_path / "appdata"),

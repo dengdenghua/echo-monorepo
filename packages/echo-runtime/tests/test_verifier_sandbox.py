@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from benchmarks.verifier_sandbox import (
     HARDENED_RUNNER_CONTRACT,
     HARDENED_RUNNER_ENV,

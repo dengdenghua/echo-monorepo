@@ -166,9 +166,7 @@ def import_agent_from_pack(
         if tags
         else ["finance", "research", "market", "analysis"]
     )
-    effective_creator = (
-        "Echo 云端市场" if sanitize_body else f"pack:{plugin_name}"
-    )
+    effective_creator = "Echo 云端市场" if sanitize_body else f"pack:{plugin_name}"
     tools = module.metadata.get("tools") if isinstance(module.metadata, dict) else []
     mcp_tools = [tool for tool in tools if isinstance(tool, str) and tool.startswith("mcp__")]
     if mcp_tools:

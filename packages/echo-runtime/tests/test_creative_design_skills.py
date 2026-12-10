@@ -81,9 +81,9 @@ def test_design_skill_pack_is_complete_original_and_catalogued() -> None:
 
     from tests._repo_paths import repo_path
 
-    catalog = repo_path("frontend", "src", "app", "workspace", "design", "design-catalog.ts").read_text(
-        encoding="utf-8"
-    )
+    catalog = repo_path(
+        "frontend", "src", "app", "workspace", "design", "design-catalog.ts"
+    ).read_text(encoding="utf-8")
     for skill_id in sorted(EXPECTED):
         metadata = _frontmatter(SKILLS / skill_id / "SKILL.md")
         assert metadata["name"] == skill_id

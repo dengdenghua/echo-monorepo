@@ -147,7 +147,11 @@ def create_social_auth_router(
             "return_to": safe_return_to(return_to),
             "expires": now + 600,
         }
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
         params = {
             "client_id": credentials(provider)[0],
             "redirect_uri": f"{origin}/api/auth/social/{provider}/callback",

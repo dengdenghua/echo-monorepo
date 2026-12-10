@@ -126,9 +126,10 @@ class _AutomationTurnEmitter:
         item_type = item.get("type")
         if item_type == "agentMessage":
             item_id = str(item.get("id") or "default")
-            text = str(item.get("text") or "").strip() or "".join(
-                self._deltas.pop(item_id, [])
-            ).strip()
+            text = (
+                str(item.get("text") or "").strip()
+                or "".join(self._deltas.pop(item_id, [])).strip()
+            )
             if text:
                 self._completed_texts.append(text)
         elif item_type == "fileChange":
@@ -268,7 +269,11 @@ class AutomationExecutor:
             name=f"automation-run-{run_id}",
         )
         self._active_runs[run_id] = (task, emitter)
-        task.add_done_callback(lambda _t, rid=run_id: self._active_runs.pop(rid, None))
+
+        def _clear_active_run(_t: asyncio.Task[None], rid: str = run_id) -> None:
+            self._active_runs.pop(rid, None)
+
+        task.add_done_callback(_clear_active_run)
         return created
 
     async def _execute_run(

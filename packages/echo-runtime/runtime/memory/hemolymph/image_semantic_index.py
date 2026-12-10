@@ -480,7 +480,10 @@ def _face_app() -> Any:
         try:
             from runtime.safety.privacy import privacy_enabled
 
-            if privacy_enabled() and not (Path.home() / ".insightface" / "models" / "buffalo_l").is_dir():
+            if (
+                privacy_enabled()
+                and not (Path.home() / ".insightface" / "models" / "buffalo_l").is_dir()
+            ):
                 raise RuntimeError("privacy_model_assets_missing")
             from insightface.app import FaceAnalysis
 
@@ -520,7 +523,9 @@ def _open(path: Path):
         )
         conn.execute("CREATE TABLE IF NOT EXISTS image_ocr (path TEXT PRIMARY KEY, text TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS image_hashes (path TEXT PRIMARY KEY, dhash TEXT)")
-        conn.execute("CREATE TABLE IF NOT EXISTS image_quality (path TEXT PRIMARY KEY, sharpness REAL)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS image_quality (path TEXT PRIMARY KEY, sharpness REAL)"
+        )
         conn.execute(
             "CREATE TABLE IF NOT EXISTS image_categories (name TEXT PRIMARY KEY, prototype BLOB)"
         )

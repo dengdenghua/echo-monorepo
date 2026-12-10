@@ -65,7 +65,11 @@ def _grant_adaptive_team_orchestration(metadata: dict[str, Any]) -> None:
     mode = str(metadata.get("mode") or "").strip().lower()
     mesh = str(metadata.get("serve_mesh") or "").strip().lower()
     team_mode = str(metadata.get("team_mode") or "").strip().lower()
-    if mode != "team" and mesh not in {"cluster", "swarm", "0", "1", "true"} and team_mode != "cowork":
+    if (
+        mode != "team"
+        and mesh not in {"cluster", "swarm", "0", "1", "true"}
+        and team_mode != "cowork"
+    ):
         return
 
     existing = str(metadata.get("mode_contract") or "").strip()

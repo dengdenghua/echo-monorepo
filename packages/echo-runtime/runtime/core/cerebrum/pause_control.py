@@ -527,20 +527,32 @@ class PauseController:
 
         candidates: dict[str, set[str]] = {}
         for request in self.list_pending():
-            if request.reason == "user_request" and request.task_id.startswith("trn_") and request.thread_id:
+            if (
+                request.reason == "user_request"
+                and request.task_id.startswith("trn_")
+                and request.thread_id
+            ):
                 candidates.setdefault(request.thread_id, set()).add(request.task_id)
         for thread_id, task_ids in candidates.items():
             try:
                 log_path = thread_log_path(logs_root, thread_id)
                 if not log_path.is_file():
                     continue
-                terminal = {event.turn_id for event in EventLog(log_path).iter_events()
-                            if event.event == "turn_completed" and event.turn_id in task_ids}
+                terminal = {
+                    event.turn_id
+                    for event in EventLog(log_path).iter_events()
+                    if event.event == "turn_completed" and event.turn_id in task_ids
+                }
             except (ValueError, OSError):
                 continue
             with self._lock:
-                stale = [tid for tid in terminal if tid in self._pending
-                         and self._pending[tid].reason == "user_request" and tid not in self._active]
+                stale = [
+                    tid
+                    for tid in terminal
+                    if tid in self._pending
+                    and self._pending[tid].reason == "user_request"
+                    and tid not in self._active
+                ]
                 for tid in stale:
                     del self._pending[tid]
                 if stale:
@@ -593,7 +605,8 @@ class PauseController:
         recovered = 0
         with self._lock:
             stale_user_requests = [
-                tid for tid in terminal_tids
+                tid
+                for tid in terminal_tids
                 if tid in self._pending and self._pending[tid].reason == "user_request"
             ]
             for tid in stale_user_requests:

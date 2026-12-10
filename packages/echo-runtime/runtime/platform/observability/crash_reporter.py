@@ -105,9 +105,7 @@ class CrashRecord:
             occurrence_count=int(payload.get("occurrence_count") or 1),
             thread_name=str(payload.get("thread_name") or ""),
             context={str(k): str(v) for k, v in (payload.get("context") or {}).items()},
-            environment={
-                str(k): str(v) for k, v in (payload.get("environment") or {}).items()
-            },
+            environment={str(k): str(v) for k, v in (payload.get("environment") or {}).items()},
         )
 
 
@@ -222,9 +220,7 @@ class CrashStore:
             path = self._path_for(record.fingerprint)
             if path.exists():
                 try:
-                    existing = CrashRecord.from_wire(
-                        json.loads(path.read_text(encoding="utf-8"))
-                    )
+                    existing = CrashRecord.from_wire(json.loads(path.read_text(encoding="utf-8")))
                 except (OSError, json.JSONDecodeError, TypeError, ValueError):
                     existing = None
                 if existing is not None:
@@ -256,9 +252,7 @@ class CrashStore:
         records: list[CrashRecord] = []
         for path in self._dir.glob("*.json"):
             try:
-                records.append(
-                    CrashRecord.from_wire(json.loads(path.read_text(encoding="utf-8")))
-                )
+                records.append(CrashRecord.from_wire(json.loads(path.read_text(encoding="utf-8"))))
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 continue
         records.sort(key=lambda r: r.last_seen_at, reverse=True)
@@ -456,8 +450,7 @@ def render_report(record: CrashRecord, diagnosis: CrashDiagnosis) -> str:
     ]
     if record.context:
         lines.append(
-            "  context: "
-            + ", ".join(f"{k}={v}" for k, v in sorted(record.context.items()))
+            "  context: " + ", ".join(f"{k}={v}" for k, v in sorted(record.context.items()))
         )
     lines.extend(
         [

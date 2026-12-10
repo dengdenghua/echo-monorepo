@@ -500,9 +500,7 @@ def _score_capability(base: Path, capability: GapCapability) -> dict[str, Any]:
 
 
 def _path_status(base: Path, paths: tuple[str, ...]) -> dict[str, Any]:
-    rows = [
-        {"path": path, "exists": resolve_repo_path(base, path).exists()} for path in paths
-    ]
+    rows = [{"path": path, "exists": resolve_repo_path(base, path).exists()} for path in paths]
     present = sum(1 for row in rows if row["exists"])
     return {
         "present": present,

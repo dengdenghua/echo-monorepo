@@ -3,12 +3,3 @@
 # When you justify a site (add a noqa or logger line), DELETE it
 # here. New silent swallows not on this list will fail strict mode.
 
-runtime/execution/misc/document_extraction.py:205
-runtime/execution/misc/document_process_limits.py:427
-runtime/execution/workspace_isolation.py:131
-runtime/memory/hemolymph/_image_index_builder.py:495
-runtime/platform/system_memory.py:48
-runtime/platform/system_memory.py:73
-runtime/platform/system_memory.py:90
-runtime/platform/system_memory.py:111
-runtime/tentacle/continuity_bus.py:595

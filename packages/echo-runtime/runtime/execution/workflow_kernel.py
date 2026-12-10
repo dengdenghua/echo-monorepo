@@ -255,8 +255,7 @@ class AgentStep:
             tier_label = self.tier if self.tier != "auto" else "custom"
             return self.model, tier_label
         is_planner = self.tier == "planner" or (
-            self.tier == "auto"
-            and (self.read_only or self.role.strip().lower() in _PLANNER_ROLES)
+            self.tier == "auto" and (self.read_only or self.role.strip().lower() in _PLANNER_ROLES)
         )
         if is_planner:
             return (ctx.planner_model or ctx.executor_model, "planner")
@@ -317,7 +316,9 @@ class AgentStep:
                 "model": resolved_model,
                 "workspace_mode": ws_mode,
                 "work_path": isolated.work_path if isolated is not None else ctx.source_workspace,
-                "source_path": isolated.source_path if isolated is not None else ctx.source_workspace,
+                "source_path": isolated.source_path
+                if isolated is not None
+                else ctx.source_workspace,
                 "branch_name": isolated.branch_name if isolated is not None else None,
                 "upstream": upstream,
                 "phase": ctx.current_phase,
@@ -341,7 +342,12 @@ class AgentStep:
                     evidence={"output": str(output or "")[:600], "phase": ctx.current_phase},
                 )
 
-            if should_land and isolator is not None and isolated is not None and isolated.mode != "inherit":
+            if (
+                should_land
+                and isolator is not None
+                and isolated is not None
+                and isolated.mode != "inherit"
+            ):
                 with ctx._ws_lock:
                     landed_info = isolator.land(isolated)
                 landed_files = [
@@ -520,10 +526,7 @@ def pipeline(
     for stage in normalized:
         if isinstance(stage, (list, tuple)) and not callable(stage):
             group_results = parallel(ctx, list(stage), upstream=prev)
-            prev = [
-                res.output if isinstance(res, StepResult) else res
-                for res in group_results
-            ]
+            prev = [res.output if isinstance(res, StepResult) else res for res in group_results]
         else:
             res = _invoke_stage(stage, ctx, prev)
             prev = res.output if isinstance(res, StepResult) else res
@@ -626,9 +629,7 @@ def workflow_team_runner(
                 ]
                 outputs = parallel(ctx, steps)
                 sections = [
-                    f"## {res.role}\n{res.output}"
-                    for res in outputs
-                    if isinstance(res, StepResult)
+                    f"## {res.role}\n{res.output}" for res in outputs if isinstance(res, StepResult)
                 ]
                 return "\n\n".join(sections)
 
