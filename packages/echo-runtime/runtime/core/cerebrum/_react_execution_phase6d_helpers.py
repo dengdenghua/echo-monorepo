@@ -19,6 +19,7 @@ from runtime.core.cerebrum.react_convergence import (
     build_direct_answer_directive,
     read_only_evidence_convergence,
 )
+from runtime.core.cerebrum.react_explicit_reads import _narrow_command_direct_answer
 from runtime.core.cerebrum.react_loop_state import _LoopState
 from runtime.core.cerebrum.react_parsing import (
     _has_code_verification,
@@ -481,3 +482,104 @@ def _append_code_mode_post_write_diagnostics(
     prefetch = _prefetch_related_files(step.action, working_set)
     if prefetch:
         step.observation = (step.observation or observation) + "\n\n[关联文件预读]\n" + prefetch
+
+
+def _finalize_6d_post_observation(
+    state: _LoopState,
+    *,
+    step: Any,
+    i: int,
+    observation: Any,
+    beak_step: Any,
+    resolved_name: Any,
+    action_args: Any,
+    tool_ok: bool,
+    tool_action_requested: bool,
+    maybe_final: Any,
+    duplicate_action_count: int,
+    explicit_read_scope_note: str,
+    current_action_fingerprint: str,
+    repeated_failure_skipped: bool,
+    repeated_noop_skipped: bool,
+    model_supplied_update: bool,
+    per_action_outcomes: Callable[..., Any],
+    observation_is_noop: Callable[[str], bool],
+    result_checkpoint_is_meaningful: Callable[..., bool],
+    should_accumulate_quiet_evidence: Callable[..., bool],
+    quiet_evidence_checkpoint_due: Callable[..., bool],
+) -> Generator[dict[str, Any], None, None]:
+    """Run direct-answer check, convergence bookkeeping, public updates, and code diagnostics."""
+    intent = state.wiring.intent
+    steps = state.convo.steps
+    direct_command_answer = _narrow_command_direct_answer(
+        goal=intent.normalized_goal,
+        step=step,
+        beak_step=beak_step,
+        resolved_name=resolved_name,
+        succeeded=tool_ok,
+    )
+    if direct_command_answer is not None:
+        maybe_final = state.parse.maybe_final = direct_command_answer
+
+    (
+        evidence_convergence_active,
+        evidence_convergence_became_active,
+    ) = _record_post_observation_bookkeeping_and_convergence(
+        state,
+        step=step,
+        steps=steps,
+        intent=intent,
+        observation=observation,
+        duplicate_action_count=duplicate_action_count,
+        explicit_read_scope_note=explicit_read_scope_note,
+        tool_action_requested=tool_action_requested,
+        current_action_fingerprint=current_action_fingerprint,
+        tool_ok=tool_ok,
+        last_failed_action_fingerprint=state.iteration.last_failed_action_fingerprint,
+        last_noop_action_fingerprint=state.iteration.last_noop_action_fingerprint,
+        repeated_failure_skipped=repeated_failure_skipped,
+        repeated_noop_skipped=repeated_noop_skipped,
+        is_code_mode=state.mode.is_code_mode,
+        saw_successful_code_write=state.iteration.saw_successful_code_write,
+        clean_verification_rounds_after_write=state.iteration.clean_verification_rounds_after_write,
+        green_verification_convergence_active=state.iteration.green_verification_convergence_active,
+        evidence_convergence_active=state.iteration.evidence_convergence_active,
+        read_only_turn=state.mode.read_only_turn,
+        per_action_outcomes=per_action_outcomes,
+        observation_is_noop=observation_is_noop,
+    )
+    yield from _emit_post_observation_public_updates(
+        state,
+        step=step,
+        steps=steps,
+        intent=intent,
+        router=state.wiring.router,
+        effective_model=state.iteration.effective_model,
+        iteration_idx=i,
+        observation=observation,
+        tool_action_requested=tool_action_requested,
+        tool_ok=tool_ok,
+        maybe_final=maybe_final,
+        ordered_result_handoffs=state.wiring.ordered_result_handoffs,
+        realtime_public_narrative=state.wiring.realtime_public_narrative,
+        model_supplied_update=model_supplied_update,
+        quiet_evidence_steps=state.iteration.quiet_evidence_steps,
+        evidence_convergence_active=evidence_convergence_active,
+        evidence_convergence_became_active=evidence_convergence_became_active,
+        last_public_update_key=state.iteration.last_public_update_key,
+        result_checkpoint_is_meaningful=result_checkpoint_is_meaningful,
+        should_accumulate_quiet_evidence=should_accumulate_quiet_evidence,
+        quiet_evidence_checkpoint_due=quiet_evidence_checkpoint_due,
+    )
+    _append_code_mode_post_write_diagnostics(
+        is_code_mode=state.mode.is_code_mode,
+        observation=observation,
+        current_phase=state.iteration.current_phase,
+        resolved_name=resolved_name,
+        tool_ok=tool_ok,
+        action_args=action_args,
+        effective_wp=state.wiring.effective_wp,
+        step=step,
+        stack=state.wiring.stack,
+        working_set=state.convo.working_set,
+    )

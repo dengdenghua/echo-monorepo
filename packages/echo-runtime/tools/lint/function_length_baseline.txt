@@ -1,16 +1,12 @@
 # Functions >=200 lines in runtime/, captured by tools/lint/function_length_check.py
 # Shortening or splitting one? Remove (or lower) its line so the win is locked in.
 
-runtime/core/cerebrum/react_loop_impl.py::_stream_react_loop_impl	894
 runtime/sensing/gateway/team_rooms_router.py::create_team_rooms_router	806
-runtime/core/cerebrum/react_model_stream.py::_phase_6b_model_stream	736
 runtime/sensing/gateway/_team_stream_topology.py::_drive_team_topology	779
 runtime/_cli_parser.py::_build_parser	778
-runtime/core/cerebrum/_react_execution_phase6d.py::_phase_6d_dispatch_and_observe	769
 runtime/sensing/gateway/realtime_react_stream_drive_steps.py::_drive_react	767
 runtime/execution/suckers/ephemeral_runner.py::make_llm_ephemeral_runner	764
 runtime/execution/suckers/ephemeral_runner.py::make_llm_ephemeral_runner._runner	708
-runtime/execution/suckers/delegation_skills.py::register_delegation_skills	707
 runtime/execution/tool_engine/executor.py::ToolExecutor.execute_step	698
 runtime/core/cerebrum/react_phase_6c.py::_phase_6c_parse_and_guard	682
 runtime/platform/ui/_app_routers.py::mount_routers_a	678
