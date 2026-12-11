@@ -12,6 +12,13 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/core/api/request";
+import {
+  isArrayOf,
+  isBoolean,
+  isRecord,
+  isStringArray,
+  objectOf,
+} from "@/core/utils/guards";
 import { useI18n } from "@/core/i18n/hooks";
 import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { cn } from "@/lib/utils";
@@ -19,7 +26,7 @@ import { ReachControl } from "@/components/workspace/reach-control";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { formatAiModeDevice } from "./settings-resilience";
+import { formatAiModeDevice, type AiModeDevice } from "./settings-resilience";
 import { getSettingsUxCopy } from "./settings-ux-copy";
 import { PersonalSpaceFolderSettings } from "./personal-space-settings-page";
 import {
@@ -30,7 +37,6 @@ import {
 import {
   clearEchoBrowserState,
   isAbsoluteLikePath,
-  isConstitutionProfileStatus,
   isPathList,
 } from "./privacy-settings/privacy-helpers";
 import {
@@ -39,16 +45,107 @@ import {
 } from "./privacy-settings/privacy-sections";
 import type {
   AiModeId,
+  AiModeOption,
   AiModeStatus,
   ConstitutionProfile,
   ConstitutionProfileStatus,
-  FactoryResetResult,
   JudgeStatus,
   LoadState,
   LockStatus,
   PathDenylistStatus,
 } from "./privacy-settings/privacy-types";
 import { SettingsStateNotice } from "./privacy-settings/settings-state-notice";
+
+const isJudgeStatus = objectOf({
+  enabled: isBoolean,
+  available: isBoolean,
+});
+
+function isLockSource(value: unknown): value is LockStatus["source"] {
+  return value === "runtime" || value === "env" || value === "default";
+}
+
+function isConstitutionProfile(value: unknown): value is ConstitutionProfile {
+  return value === "strict" || value === "normal" || value === "lax";
+}
+
+function parseConstitutionProfileStatus(
+  value: unknown,
+): ConstitutionProfileStatus | null {
+  if (!isRecord(value) || !isConstitutionProfile(value.profile)) return null;
+  if (
+    !isArrayOf(value.available, isConstitutionProfile) ||
+    value.available.length === 0 ||
+    !value.available.includes(value.profile)
+  ) {
+    return null;
+  }
+  return {
+    profile: value.profile,
+    available: value.available,
+  };
+}
+
+function isAiModeId(value: unknown): value is AiModeId {
+  return value === "efficiency" || value === "privacy";
+}
+
+function parseAiModeDevice(value: unknown): AiModeDevice {
+  if (value === null || value === undefined || typeof value === "string") {
+    return value;
+  }
+  if (!isRecord(value)) return undefined;
+  return {
+    ...(typeof value.has_local_model === "boolean"
+      ? { has_local_model: value.has_local_model }
+      : {}),
+    ...(typeof value.has_gpu === "boolean" ? { has_gpu: value.has_gpu } : {}),
+    ...(typeof value.ram_gb === "number" ? { ram_gb: value.ram_gb } : {}),
+    ...(typeof value.cpu_count === "number"
+      ? { cpu_count: value.cpu_count }
+      : {}),
+    ...(typeof value.cloud_reachable === "boolean"
+      ? { cloud_reachable: value.cloud_reachable }
+      : {}),
+    ...(isStringArray(value.notes) ? { notes: value.notes } : {}),
+  };
+}
+
+function parseAiModeOptions(value: unknown): AiModeOption[] | null {
+  if (!Array.isArray(value)) return null;
+  const options: AiModeOption[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || !isAiModeId(item.id)) continue;
+    options.push({
+      id: item.id,
+      label: typeof item.label === "string" ? item.label : "",
+      description: typeof item.description === "string" ? item.description : "",
+      ...(typeof item.recommended_default === "boolean"
+        ? { recommended_default: item.recommended_default }
+        : {}),
+    });
+  }
+  return options;
+}
+
+function parseAiModeStatus(value: unknown): AiModeStatus | null {
+  if (!isRecord(value)) return null;
+  if (!isAiModeId(value.mode) || !isAiModeId(value.recommended)) return null;
+  const modes = parseAiModeOptions(value.modes);
+  if (
+    !modes ||
+    !modes.some((mode) => mode.id === "efficiency") ||
+    !modes.some((mode) => mode.id === "privacy")
+  ) {
+    return null;
+  }
+  return {
+    mode: value.mode,
+    recommended: value.recommended,
+    device: parseAiModeDevice(value.device),
+    modes,
+  };
+}
 
 export default function PrivacySettingsPage() {
   const { t, locale } = useI18n();
@@ -89,16 +186,11 @@ export default function PrivacySettingsPage() {
   const fetchIdentityLock = useCallback(async () => {
     setStatusLoadState("loading");
     try {
-      const next = (await apiGet(
-        "/api/config/identity-lock",
-      )) as LockStatus;
-      if (
-        typeof next?.locked !== "boolean" ||
-        !["runtime", "env", "default"].includes(next?.source)
-      ) {
+      const raw = await apiGet("/api/config/identity-lock");
+      if (typeof raw?.locked !== "boolean" || !isLockSource(raw.source)) {
         throw new Error("invalid data");
       }
-      setStatus(next);
+      setStatus({ ...raw, source: raw.source });
       setStatusLoadState("ready");
     } catch {
       setStatus(null);
@@ -109,10 +201,9 @@ export default function PrivacySettingsPage() {
   const fetchProfile = useCallback(async () => {
     setProfileLoadState("loading");
     try {
-      const next = (await apiGet(
-        "/api/safety/constitution-profile",
-      )) as ConstitutionProfileStatus;
-      if (!isConstitutionProfileStatus(next)) throw new Error("invalid data");
+      const raw = await apiGet("/api/safety/constitution-profile");
+      const next = parseConstitutionProfileStatus(raw);
+      if (!next) throw new Error("invalid data");
       setProfile(next);
       setProfileLoadState("ready");
     } catch {
@@ -124,14 +215,11 @@ export default function PrivacySettingsPage() {
   const fetchJudge = useCallback(async () => {
     setJudgeLoadState("loading");
     try {
-      const next = (await apiGet("/api/safety/llm-judge")) as JudgeStatus;
-      if (
-        typeof next?.enabled !== "boolean" ||
-        typeof next?.available !== "boolean"
-      ) {
+      const raw = await apiGet("/api/safety/llm-judge");
+      if (!isJudgeStatus(raw)) {
         throw new Error("invalid data");
       }
-      setJudge(next);
+      setJudge(raw);
       setJudgeLoadState("ready");
     } catch {
       setJudge(null);
@@ -142,15 +230,9 @@ export default function PrivacySettingsPage() {
   const fetchAiMode = useCallback(async () => {
     setAiModeLoadState("loading");
     try {
-      const data = (await apiGet("/api/ai-mode")) as AiModeStatus;
-      if (
-        (data?.mode !== "efficiency" && data?.mode !== "privacy") ||
-        (data?.recommended !== "efficiency" &&
-          data?.recommended !== "privacy") ||
-        !Array.isArray(data.modes) ||
-        !data.modes.some((mode) => mode?.id === "efficiency") ||
-        !data.modes.some((mode) => mode?.id === "privacy")
-      ) {
+      const raw = await apiGet("/api/ai-mode");
+      const data = parseAiModeStatus(raw);
+      if (!data) {
         throw new Error("invalid data");
       }
       setAiMode(data);
@@ -164,8 +246,10 @@ export default function PrivacySettingsPage() {
   const fetchDenylist = useCallback(async () => {
     setDenylistLoadState("loading");
     try {
-      const data = (await apiGet("/api/path-denylist")) as PathDenylistStatus;
-      if (!isPathList(data?.paths)) throw new Error("invalid data");
+      const data = await apiGet("/api/path-denylist");
+      if (!isRecord(data) || !isPathList(data.paths)) {
+        throw new Error("invalid data");
+      }
       setDenylist({ paths: data.paths });
       setDenylistLoadState("ready");
     } catch {
@@ -190,20 +274,23 @@ export default function PrivacySettingsPage() {
     setAiMode({ ...aiMode, mode });
     setAiModeBusy(true);
     try {
-      const payload = (await apiPost("/api/ai-mode", {
+      const payload = await apiPost("/api/ai-mode", {
         body: { mode },
-      })) as Partial<AiModeStatus>;
-      const resolvedMode =
-        payload.mode === "efficiency" || payload.mode === "privacy"
-          ? payload.mode
-          : mode;
+      });
+      const raw = isRecord(payload) ? payload : {};
+      const resolvedMode: AiModeId = isAiModeId(raw.mode) ? raw.mode : mode;
+      const recommended: AiModeId = isAiModeId(raw.recommended)
+        ? raw.recommended
+        : prev.recommended;
+      const parsedModes = parseAiModeOptions(raw.modes);
       const next: AiModeStatus = {
-        ...prev,
-        ...payload,
         mode: resolvedMode,
-        recommended: payload.recommended ?? prev.recommended,
-        device: payload.device ?? prev.device,
-        modes: Array.isArray(payload.modes) ? payload.modes : prev.modes,
+        recommended,
+        device:
+          raw.device !== undefined
+            ? parseAiModeDevice(raw.device)
+            : prev.device,
+        modes: parsedModes ?? prev.modes,
       };
       setAiMode(next);
       const label =
@@ -227,10 +314,10 @@ export default function PrivacySettingsPage() {
     }
     setDenylistBusy(true);
     try {
-      const payload = (await apiPost("/api/path-denylist", {
+      const payload = await apiPost("/api/path-denylist", {
         body: { path },
-      })) as Partial<PathDenylistStatus>;
-      if (isPathList(payload.paths)) {
+      });
+      if (isRecord(payload) && isPathList(payload.paths)) {
         setDenylist({ paths: payload.paths });
       } else {
         await fetchDenylist();
@@ -248,10 +335,10 @@ export default function PrivacySettingsPage() {
   async function removeDenylistPath(path: string): Promise<boolean> {
     setDenylistBusy(true);
     try {
-      const payload = (await apiDelete("/api/path-denylist", {
+      const payload = await apiDelete("/api/path-denylist", {
         body: { path },
-      })) as Partial<PathDenylistStatus>;
-      if (isPathList(payload.paths)) {
+      });
+      if (isRecord(payload) && isPathList(payload.paths)) {
         setDenylist({ paths: payload.paths });
       } else {
         await fetchDenylist();
@@ -269,10 +356,11 @@ export default function PrivacySettingsPage() {
   async function setConstitutionProfile(name: ConstitutionProfile) {
     setProfileBusy(true);
     try {
-      const next = (await apiPut("/api/safety/constitution-profile", {
+      const raw = await apiPut("/api/safety/constitution-profile", {
         body: { profile: name },
-      })) as ConstitutionProfileStatus;
-      if (!isConstitutionProfileStatus(next)) throw new Error("invalid data");
+      });
+      const next = parseConstitutionProfileStatus(raw);
+      if (!next) throw new Error("invalid data");
       setProfile(next);
       setProfileLoadState("ready");
       toast.success(t.privacySettings.toastProfileSwitched(name));
@@ -287,13 +375,10 @@ export default function PrivacySettingsPage() {
     if (judgeBusy) return;
     setJudgeBusy(true);
     try {
-      const next = (await apiPut("/api/safety/llm-judge", {
+      const next = await apiPut("/api/safety/llm-judge", {
         body: { enabled },
-      })) as JudgeStatus;
-      if (
-        typeof next?.enabled !== "boolean" ||
-        typeof next?.available !== "boolean"
-      ) {
+      });
+      if (!isJudgeStatus(next)) {
         throw new Error("invalid data");
       }
       setJudge(next);
@@ -313,16 +398,13 @@ export default function PrivacySettingsPage() {
   async function toggle(newLocked: boolean | null) {
     setBusy(true);
     try {
-      const next = (await apiPut("/api/config/identity-lock", {
+      const raw = await apiPut("/api/config/identity-lock", {
         body: { locked: newLocked },
-      })) as LockStatus;
-      if (
-        typeof next?.locked !== "boolean" ||
-        !["runtime", "env", "default"].includes(next?.source)
-      ) {
+      });
+      if (typeof raw?.locked !== "boolean" || !isLockSource(raw.source)) {
         throw new Error("invalid data");
       }
-      setStatus(next);
+      setStatus({ ...raw, source: raw.source });
       setStatusLoadState("ready");
       toast.success(
         newLocked === null
@@ -345,13 +427,15 @@ export default function PrivacySettingsPage() {
     }
     setFactoryResetPending(true);
     try {
-      const result = (await apiPost("/api/system/factory-reset", {
+      const result = await apiPost("/api/system/factory-reset", {
         body: {
           confirm: "RESET ECHO",
           clear_user_install_state: true,
         },
-      })) as FactoryResetResult;
-      if (result?.ok !== true) throw new Error("factory reset incomplete");
+      });
+      if (!isRecord(result) || result.ok !== true) {
+        throw new Error("factory reset incomplete");
+      }
       clearEchoBrowserState();
       queryClient.removeQueries({ queryKey: ["threads"] });
       queryClient.removeQueries({ queryKey: ["projects"] });

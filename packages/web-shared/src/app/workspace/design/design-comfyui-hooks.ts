@@ -3,6 +3,16 @@ import { toast } from "sonner";
 
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { apiGet, apiPost, untypedApi } from "@/core/api/request";
+import {
+  isArrayOf,
+  isNumber,
+  isObjectLike,
+  isRecord,
+  isString,
+  isStringArray,
+  objectOf,
+  optional,
+} from "@/core/utils/guards";
 
 import { COMFY_WORKFLOWS } from "./design-catalog";
 
@@ -120,6 +130,200 @@ export function formatModelSize(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
+const isComfyLocalModel = objectOf({
+  id: isString,
+  group: isString,
+  name: isString,
+  size_bytes: isNumber,
+  modified_at: optional(isString),
+});
+
+const isComfyModelBackup = objectOf({
+  id: isString,
+  group: isString,
+  name: isString,
+  size_bytes: isNumber,
+});
+
+const isComfyOutputItem = objectOf({
+  filename: isString,
+  url: isString,
+  kind: isString,
+});
+
+function parseNumberRecord(value: unknown): Record<string, number> {
+  if (!isRecord(value)) return {};
+  const result: Record<string, number> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "number") result[key] = entry;
+  }
+  return result;
+}
+
+function parseRemoteWorkflows(payload: unknown): ComfyRemoteWorkflow[] {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) return [];
+  const items: ComfyRemoteWorkflow[] = [];
+  for (const item of payload.items) {
+    if (!isRecord(item)) continue;
+    if (typeof item.id !== "string" || typeof item.name !== "string") continue;
+    if (item.source !== "bundled" && item.source !== "user") continue;
+    items.push({
+      id: item.id,
+      name: item.name,
+      description: typeof item.description === "string" ? item.description : "",
+      tags: isStringArray(item.tags) ? item.tags : [],
+      source: item.source,
+    });
+  }
+  return items;
+}
+
+function parseDependencies(payload: unknown): ComfyDependencies {
+  const raw = isRecord(payload) ? payload : {};
+  const manager = isRecord(raw.manager) ? raw.manager : {};
+  const job = isRecord(manager.job) ? manager.job : {};
+  const runtime = isRecord(manager.runtime) ? manager.runtime : undefined;
+  return {
+    detected: raw.detected === true,
+    path: typeof raw.path === "string" ? raw.path : null,
+    modelCounts: parseNumberRecord(raw.model_counts),
+    totalModels: typeof raw.total_models === "number" ? raw.total_models : 0,
+    customNodes: isStringArray(raw.custom_nodes) ? raw.custom_nodes : [],
+    totalCustomNodes:
+      typeof raw.total_custom_nodes === "number" ? raw.total_custom_nodes : 0,
+    managed: raw.managed === true,
+    manager: {
+      installed: manager.installed === true,
+      home: typeof manager.home === "string" ? manager.home : "",
+      job: {
+        ...(typeof job.running === "boolean" ? { running: job.running } : {}),
+        ...(typeof job.state === "string" ? { state: job.state } : {}),
+        ...(typeof job.phase === "string" ? { phase: job.phase } : {}),
+        ...(typeof job.action === "string" ? { action: job.action } : {}),
+        ...(typeof job.node_id === "string" || job.node_id === null
+          ? { node_id: job.node_id }
+          : {}),
+        ...(typeof job.model_group === "string" || job.model_group === null
+          ? { model_group: job.model_group }
+          : {}),
+        ...(typeof job.error === "string" || job.error === null
+          ? { error: job.error }
+          : {}),
+      },
+      runtime: runtime
+        ? {
+            ...(typeof runtime.version === "string" || runtime.version === null
+              ? { version: runtime.version }
+              : {}),
+            ...(typeof runtime.commit === "string" || runtime.commit === null
+              ? { commit: runtime.commit }
+              : {}),
+          }
+        : undefined,
+      logTail: isStringArray(manager.log_tail) ? manager.log_tail : [],
+    },
+  };
+}
+
+function parseRegistryNodes(payload: unknown): ComfyRegistryNode[] {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) return [];
+  const items: ComfyRegistryNode[] = [];
+  for (const item of payload.items) {
+    if (!isRecord(item)) continue;
+    if (typeof item.id !== "string" || typeof item.name !== "string") continue;
+    const backups: ComfyRegistryNode["backups"] = [];
+    if (Array.isArray(item.backups)) {
+      for (const backup of item.backups) {
+        if (!isRecord(backup) || typeof backup.id !== "string") continue;
+        backups.push({
+          id: backup.id,
+          ...(typeof backup.created_at === "string"
+            ? { created_at: backup.created_at }
+            : {}),
+        });
+      }
+    }
+    items.push({
+      id: item.id,
+      name: item.name,
+      description: typeof item.description === "string" ? item.description : "",
+      publisher: typeof item.publisher === "string" ? item.publisher : "",
+      repository: typeof item.repository === "string" ? item.repository : "",
+      downloads: typeof item.downloads === "number" ? item.downloads : 0,
+      stars: typeof item.stars === "number" ? item.stars : 0,
+      version: typeof item.version === "string" ? item.version : "",
+      dependencies: isStringArray(item.dependencies) ? item.dependencies : [],
+      deprecated: item.deprecated === true,
+      installed: item.installed === true,
+      backups,
+    });
+  }
+  return items;
+}
+
+function parseWorkflowDetail(payload: unknown): ComfyWorkflowDetail {
+  const rawWorkflow =
+    isRecord(payload) && isRecord(payload.workflow) ? payload.workflow : {};
+  const workflow: ComfyWorkflowDetail["workflow"] = {};
+  for (const [nodeId, nodeVal] of Object.entries(rawWorkflow)) {
+    if (!isRecord(nodeVal)) continue;
+    workflow[nodeId] = {
+      ...(typeof nodeVal.class_type === "string"
+        ? { class_type: nodeVal.class_type }
+        : {}),
+      ...(isRecord(nodeVal.inputs) ? { inputs: nodeVal.inputs } : {}),
+    };
+  }
+  return { workflow };
+}
+
+function parseWorkflowDiagnostics(
+  payload: unknown,
+): ComfyWorkflowDiagnostics | null {
+  if (!isRecord(payload)) return null;
+  const counts = isRecord(payload.counts) ? payload.counts : {};
+  const issues: ComfyWorkflowDiagnostics["issues"] = [];
+  if (Array.isArray(payload.issues)) {
+    for (const issue of payload.issues) {
+      if (!isRecord(issue)) continue;
+      if (
+        typeof issue.kind !== "string" ||
+        typeof issue.detail !== "string" ||
+        (issue.severity !== "error" && issue.severity !== "warning")
+      ) {
+        continue;
+      }
+      issues.push({
+        kind: issue.kind,
+        severity: issue.severity,
+        detail: issue.detail,
+        ...(typeof issue.nodeId === "string" ? { nodeId: issue.nodeId } : {}),
+        ...(typeof issue.classType === "string"
+          ? { classType: issue.classType }
+          : {}),
+        ...(typeof issue.value === "string" ? { value: issue.value } : {}),
+      });
+    }
+  }
+  return {
+    compatible: payload.compatible === true,
+    fullyChecked: payload.fullyChecked === true,
+    counts: {
+      nodes: typeof counts.nodes === "number" ? counts.nodes : 0,
+      nodeTypes: typeof counts.nodeTypes === "number" ? counts.nodeTypes : 0,
+      modelReferences:
+        typeof counts.modelReferences === "number" ? counts.modelReferences : 0,
+      errors: typeof counts.errors === "number" ? counts.errors : 0,
+      warnings: typeof counts.warnings === "number" ? counts.warnings : 0,
+    },
+    issues,
+  };
+}
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof Error || isRecord(error)) && error.name === "AbortError";
+}
+
 export function useComfyUIManager() {
   const { confirm, confirmDialog } = useConfirmDialog();
   const [checking, setChecking] = useState(false);
@@ -166,22 +370,8 @@ export function useComfyUIManager() {
 
   const loadWorkflows = useCallback(async () => {
     try {
-      const payload = (await apiGet("/api/design/comfyui/workflows")) as {
-        items?: Array<{
-          id: string;
-          name: string;
-          description?: string;
-          tags?: string[];
-          source: "bundled" | "user";
-        }>;
-      };
-      setRemoteWorkflows(
-        (payload.items ?? []).map((item) => ({
-          ...item,
-          description: item.description ?? "",
-          tags: item.tags ?? [],
-        })),
-      );
+      const payload = await apiGet("/api/design/comfyui/workflows");
+      setRemoteWorkflows(parseRemoteWorkflows(payload));
     } catch {
       // The static marketplace remains available when the local bridge is down.
     }
@@ -189,46 +379,8 @@ export function useComfyUIManager() {
 
   const loadDependencies = useCallback(async () => {
     try {
-      const payload = (await apiGet("/api/design/comfyui/dependencies")) as {
-        detected?: boolean;
-        path?: string | null;
-        model_counts?: Record<string, number>;
-        total_models?: number;
-        custom_nodes?: string[];
-        total_custom_nodes?: number;
-        managed?: boolean;
-        manager?: {
-          installed?: boolean;
-          home?: string;
-          job?: {
-            running?: boolean;
-            state?: string;
-            phase?: string;
-            action?: string;
-            node_id?: string | null;
-            model_group?: string | null;
-            error?: string | null;
-          };
-          runtime?: { version?: string | null; commit?: string | null };
-          log_tail?: string[];
-        };
-      };
-      setDependencies({
-        detected: payload.detected === true,
-        path: payload.path ?? null,
-        modelCounts: payload.model_counts ?? {},
-        totalModels: payload.total_models ?? 0,
-        customNodes: payload.custom_nodes ?? [],
-        totalCustomNodes: payload.total_custom_nodes ?? 0,
-        managed: payload.managed === true,
-        manager: {
-          installed: payload.manager?.installed === true,
-          home: payload.manager?.home ?? "",
-          job: payload.manager?.job ?? {},
-          runtime: payload.manager?.runtime,
-          logTail: payload.manager?.log_tail ?? [],
-        },
-      });
+      const payload = await apiGet("/api/design/comfyui/dependencies");
+      setDependencies(parseDependencies(payload));
     } catch {
       // Dependency inventory is optional and never blocks the workflow market.
     }
@@ -238,11 +390,11 @@ export function useComfyUIManager() {
     setNodeLoading(true);
     try {
       const trimmed = search.trim();
-      const payload = (await apiGet(
+      const payload = await apiGet(
         "/api/design/comfyui/custom-nodes/registry",
         trimmed ? { query: { query: trimmed } } : undefined,
-      )) as { items?: ComfyRegistryNode[] };
-      setRegistryNodes(payload.items ?? []);
+      );
+      setRegistryNodes(parseRegistryNodes(payload));
     } catch {
       toast.error("暂时无法读取 Comfy Registry");
     } finally {
@@ -252,14 +404,17 @@ export function useComfyUIManager() {
 
   const loadLocalModels = useCallback(async () => {
     try {
-      const payload = (await apiGet("/api/design/comfyui/models")) as {
-        items?: ComfyLocalModel[];
-        backups?: ComfyModelBackup[];
-        groups?: string[];
-      };
-      setLocalModels(payload.items ?? []);
-      setModelBackups(payload.backups ?? []);
-      if (payload.groups?.length) setModelGroups(payload.groups);
+      const payload = await apiGet("/api/design/comfyui/models");
+      if (!isRecord(payload)) return;
+      setLocalModels(
+        isArrayOf(payload.items, isComfyLocalModel) ? payload.items : [],
+      );
+      setModelBackups(
+        isArrayOf(payload.backups, isComfyModelBackup) ? payload.backups : [],
+      );
+      if (isStringArray(payload.groups) && payload.groups.length > 0) {
+        setModelGroups(payload.groups);
+      }
     } catch {
       // Model inventory remains optional until the managed engine exists.
     }
@@ -366,25 +521,18 @@ export function useComfyUIManager() {
       apiGet("/api/design/comfyui/workflows/{workflow_id}", {
         path: { workflow_id: selectedWorkflowId },
         signal: controller.signal,
-      }) as Promise<{
-        workflow?: Record<
-          string,
-          { class_type?: string; inputs?: Record<string, unknown> }
-        >;
-      }>,
-      (
-        apiGet("/api/design/comfyui/workflows/{workflow_id}/diagnostics", {
-          path: { workflow_id: selectedWorkflowId },
-          signal: controller.signal,
-        }) as Promise<ComfyWorkflowDiagnostics>
-      ).catch(() => null),
+      }),
+      apiGet("/api/design/comfyui/workflows/{workflow_id}/diagnostics", {
+        path: { workflow_id: selectedWorkflowId },
+        signal: controller.signal,
+      }).catch(() => null),
     ])
       .then(([detail, diagnostics]) => {
-        setSelectedWorkflowDetail({ workflow: detail.workflow ?? {} });
-        setSelectedWorkflowDiagnostics(diagnostics);
+        setSelectedWorkflowDetail(parseWorkflowDetail(detail));
+        setSelectedWorkflowDiagnostics(parseWorkflowDiagnostics(diagnostics));
       })
       .catch((error: unknown) => {
-        if ((error as { name?: string }).name !== "AbortError") {
+        if (!isAbortError(error)) {
           setSelectedWorkflowDetail(null);
           setSelectedWorkflowDiagnostics(null);
         }
@@ -421,16 +569,15 @@ export function useComfyUIManager() {
   const check = async () => {
     setChecking(true);
     try {
-      const payload = (await apiGet("/api/design/comfyui/status", {
+      const payload = await apiGet("/api/design/comfyui/status", {
         signal: AbortSignal.timeout(2800),
-      })) as {
-        online?: boolean;
-        process?: { owned?: boolean; running?: boolean };
-      };
-      setOnline(payload.online === true);
+      });
+      const raw = isRecord(payload) ? payload : undefined;
+      const proc = isRecord(raw?.process) ? raw.process : undefined;
+      setOnline(raw?.online === true);
       setComfyProcess({
-        owned: payload.process?.owned === true,
-        running: payload.process?.running === true,
+        owned: proc?.owned === true,
+        running: proc?.running === true,
       });
     } catch {
       setOnline(false);
@@ -637,11 +784,13 @@ export function useComfyUIManager() {
 
   const importWorkflow = async (file: File) => {
     try {
-      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
-      const workflow =
-        parsed.workflow && typeof parsed.workflow === "object"
-          ? (parsed.workflow as Record<string, unknown>)
-          : parsed;
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!isObjectLike(parsed)) {
+        throw new Error("Invalid workflow JSON");
+      }
+      const workflow = isObjectLike(parsed.workflow)
+        ? parsed.workflow
+        : parsed;
       await apiPost("/api/design/comfyui/workflows/import", {
         body: {
           name: file.name.replace(/\.json$/i, ""),
@@ -664,17 +813,16 @@ export function useComfyUIManager() {
       outputs: [],
     });
     try {
-      const payload = (await apiPost("/api/design/comfyui/queue", {
+      const payload = await apiPost("/api/design/comfyui/queue", {
         body: { workflow_id: workflowId },
-      })) as {
-        prompt_id?: string;
-        detail?: string;
-      };
-      if (!payload.prompt_id)
-        throw new Error(payload.detail || "工作流运行失败");
+      });
+      const raw = isRecord(payload) ? payload : undefined;
+      const promptId = typeof raw?.prompt_id === "string" ? raw.prompt_id : "";
+      const detail = typeof raw?.detail === "string" ? raw.detail : undefined;
+      if (!promptId) throw new Error(detail || "工作流运行失败");
       setRunState({
         workflowId,
-        promptId: payload.prompt_id,
+        promptId,
         state: "running",
         outputs: [],
       });
@@ -694,19 +842,20 @@ export function useComfyUIManager() {
     let cancelled = false;
     const poll = async () => {
       try {
-        const payload = (await apiGet("/api/design/comfyui/history/{prompt_id}", {
+        const payload = await apiGet("/api/design/comfyui/history/{prompt_id}", {
           path: { prompt_id: runState.promptId },
-        })) as {
-          state?: "pending" | "running" | "completed";
-          outputs?: Array<{ filename: string; url: string; kind: string }>;
-        };
+        });
         if (cancelled) return;
+        const raw = isRecord(payload) ? payload : undefined;
+        const outputs = isArrayOf(raw?.outputs, isComfyOutputItem)
+          ? raw.outputs
+          : [];
         setRunState((current) =>
           current?.promptId === runState.promptId
             ? {
                 ...current,
-                state: payload.state === "completed" ? "completed" : "running",
-                outputs: payload.outputs ?? [],
+                state: raw?.state === "completed" ? "completed" : "running",
+                outputs,
               }
             : current,
         );

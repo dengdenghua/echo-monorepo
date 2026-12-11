@@ -1,6 +1,7 @@
 /* Browser tab container: Electron <webview>, native workspace apps, or backend fallback. */
 
 import {
+  createElement,
   forwardRef,
   lazy,
   Suspense,
@@ -12,6 +13,8 @@ import {
   useState,
   type CSSProperties,
   type ComponentType,
+  type HTMLAttributes,
+  type RefObject,
 } from "react";
 import { PlugIcon } from "lucide-react";
 
@@ -42,13 +45,58 @@ const BrowserHome = lazy(() =>
   })),
 );
 
+type WebviewTagProps = Omit<HTMLAttributes<WebviewElement>, "ref"> & {
+  ref?: RefObject<WebviewElement | null>;
+  src?: string;
+  partition?: string;
+  plugins?: string;
+  allowpopups?: string;
+  "data-echo-webcontents-adoption-lease"?: string;
+  "data-echo-adopted-web-contents-id"?: string;
+};
+
 // <webview> flag attributes. React treats `webview` (no hyphen) as a plain
 // element and drops boolean `true` props, so they are passed as strings;
 // Electron only checks that the attribute is present.
-const WEBVIEW_FLAG_ATTRIBUTES = {
-  plugins: "true",
-  allowpopups: "true",
-} as unknown as { plugins: boolean; allowpopups: boolean };
+function ElectronWebview(props: WebviewTagProps) {
+  return createElement("webview", props);
+}
+
+interface FoundInPageResult {
+  requestId: number;
+  matches: number;
+  activeMatchOrdinal: number;
+  finalUpdate: boolean;
+}
+
+function readFoundInPageResult(event: Event): FoundInPageResult | null {
+  if (
+    !("result" in event) ||
+    !event.result ||
+    typeof event.result !== "object"
+  ) {
+    return null;
+  }
+  const res = event.result;
+  if (
+    !("requestId" in res) ||
+    !("matches" in res) ||
+    !("activeMatchOrdinal" in res) ||
+    !("finalUpdate" in res) ||
+    typeof res.requestId !== "number" ||
+    typeof res.matches !== "number" ||
+    typeof res.activeMatchOrdinal !== "number" ||
+    typeof res.finalUpdate !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    requestId: res.requestId,
+    matches: res.matches,
+    activeMatchOrdinal: res.activeMatchOrdinal,
+    finalUpdate: res.finalUpdate,
+  };
+}
 
 interface Props {
   tab: BrowserTab;
@@ -285,16 +333,7 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
               resolve(null);
             }, 1500);
             function onFound(event: Event) {
-              const result = (
-                event as Event & {
-                  result?: {
-                    requestId: number;
-                    matches: number;
-                    activeMatchOrdinal: number;
-                    finalUpdate: boolean;
-                  };
-                }
-              ).result;
+              const result = readFoundInPageResult(event);
               if (
                 !result ||
                 result.requestId !== requestId ||
@@ -401,19 +440,25 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
       };
       wv.addEventListener("dom-ready", onDomReady);
 
-      const onTitle = (e: Event & { title?: string }) => {
-        const nextTitle = e.title || wv.getTitle();
+      const onTitle = (e: Event) => {
+        const eventTitle =
+          "title" in e && typeof e.title === "string" ? e.title : undefined;
+        const nextTitle = eventTitle || wv.getTitle();
         if (nextTitle) onPatch({ title: nextTitle });
       };
-      const onFavicon = (e: Event & { favicons?: string[] }) => {
-        const favicon = e.favicons?.[0];
+      const onFavicon = (e: Event) => {
+        const favicons =
+          "favicons" in e && Array.isArray(e.favicons) ? e.favicons : undefined;
+        const favicon =
+          typeof favicons?.[0] === "string" ? favicons[0] : undefined;
         if (favicon) onPatch({ favicon });
       };
       const onStart = () => onPatch({ isLoading: true });
       const onStop = () => onPatch({ isLoading: false });
-      const onNavigated = (e: Event & { url?: string }) => {
-        if (!e.url) return;
-        onPatch({ url: e.url });
+      const onNavigated = (e: Event) => {
+        const url = "url" in e && typeof e.url === "string" ? e.url : undefined;
+        if (!url) return;
+        onPatch({ url });
         if (isPrivateTab) return;
         const api = window.echo?.browser;
         if (!api?.getNavigationHistory) return;
@@ -428,7 +473,7 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
           .catch(swallow);
       };
 
-      const onCrashed = (e: Event & { reason?: string; exitCode?: number }) => {
+      const onCrashed = (e: Event) => {
         readyRef.current = false;
         const occurredAt = Date.now();
         crashTimesRef.current = [
@@ -438,9 +483,15 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
           occurredAt,
         ];
         const attempts = crashTimesRef.current.length;
+        const reason =
+          "reason" in e && typeof e.reason === "string" ? e.reason : undefined;
+        const exitCode =
+          "exitCode" in e && typeof e.exitCode === "number"
+            ? e.exitCode
+            : undefined;
         const info: CrashInfo = {
-          reason: e.reason || "render-process-gone",
-          exitCode: e.exitCode ?? -1,
+          reason: reason || "render-process-gone",
+          exitCode: exitCode ?? -1,
           occurredAt,
           attempts,
           autoRecovering: attempts === 1,
@@ -460,34 +511,25 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
         }
       };
 
-      wv.addEventListener("page-title-updated", onTitle as EventListener);
-      wv.addEventListener("page-favicon-updated", onFavicon as EventListener);
+      wv.addEventListener("page-title-updated", onTitle);
+      wv.addEventListener("page-favicon-updated", onFavicon);
       wv.addEventListener("did-start-loading", onStart);
       wv.addEventListener("did-stop-loading", onStop);
-      wv.addEventListener("did-navigate", onNavigated as EventListener);
-      wv.addEventListener("crashed", onCrashed as EventListener);
-      wv.addEventListener("render-process-gone", onCrashed as EventListener);
-      wv.addEventListener("did-navigate-in-page", onNavigated as EventListener);
+      wv.addEventListener("did-navigate", onNavigated);
+      wv.addEventListener("crashed", onCrashed);
+      wv.addEventListener("render-process-gone", onCrashed);
+      wv.addEventListener("did-navigate-in-page", onNavigated);
 
       return () => {
         wv.removeEventListener("dom-ready", onDomReady);
-        wv.removeEventListener("page-title-updated", onTitle as EventListener);
-        wv.removeEventListener(
-          "page-favicon-updated",
-          onFavicon as EventListener,
-        );
+        wv.removeEventListener("page-title-updated", onTitle);
+        wv.removeEventListener("page-favicon-updated", onFavicon);
         wv.removeEventListener("did-start-loading", onStart);
         wv.removeEventListener("did-stop-loading", onStop);
-        wv.removeEventListener("did-navigate", onNavigated as EventListener);
-        wv.removeEventListener(
-          "did-navigate-in-page",
-          onNavigated as EventListener,
-        );
-        wv.removeEventListener("crashed", onCrashed as EventListener);
-        wv.removeEventListener(
-          "render-process-gone",
-          onCrashed as EventListener,
-        );
+        wv.removeEventListener("did-navigate", onNavigated);
+        wv.removeEventListener("did-navigate-in-page", onNavigated);
+        wv.removeEventListener("crashed", onCrashed);
+        wv.removeEventListener("render-process-gone", onCrashed);
       };
     }, [adoptionLease, isPrivateTab, onPatch, reloadSeed]);
 
@@ -791,12 +833,13 @@ export const WebviewTab = forwardRef<WebviewTabHandle, Props>(
   .echo-browser-webview-edge-light { animation: none !important; transition: none !important; }
 }`}
         </style>
-        <webview
+        <ElectronWebview
           key={`wv-${tab.id}-${reloadSeed}`}
-          ref={ref as unknown as React.RefObject<HTMLElement>}
+          ref={ref}
           src={restoreQueued ? tab.url : undefined}
           partition={tab.private ? "echo-private" : "persist:echo-browser"}
-          {...WEBVIEW_FLAG_ATTRIBUTES}
+          plugins="true"
+          allowpopups="true"
           data-echo-webcontents-adoption-lease={adoptionLease}
           data-echo-adopted-web-contents-id="pending"
           style={{ width: "100%", height: "100%" }}

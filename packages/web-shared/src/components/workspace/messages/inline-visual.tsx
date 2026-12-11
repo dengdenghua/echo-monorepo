@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { AIMessage, Message } from "@/core/api/types";
+import type { Message } from "@/core/api/types";
 import { untypedApi } from "@/core/api/request";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { dispatchQuickReply } from "@/core/messages/quick-reply";
 import { findToolCallResult } from "@/core/messages/utils";
 
 type VisualReceipt = {
+  ok?: true;
   kind: "echo.visual.v1";
   visual_id: string;
   receipt_token: string;
@@ -29,15 +30,30 @@ export function parseVisualReceipt(result: unknown): VisualReceipt | null {
     }
   }
   if (!value || typeof value !== "object") return null;
-  const row = value as Record<string, unknown>;
-  if (row.kind !== "echo.visual.v1" || row.ok !== true) return null;
   if (
-    ![row.visual_id, row.receipt_token, row.thread_id].every(
-      (v) => typeof v === "string",
-    )
-  )
+    !("kind" in value) ||
+    !("ok" in value) ||
+    !("visual_id" in value) ||
+    !("receipt_token" in value) ||
+    !("thread_id" in value)
+  ) {
     return null;
-  return row as unknown as VisualReceipt;
+  }
+  if (value.kind !== "echo.visual.v1" || value.ok !== true) return null;
+  if (
+    typeof value.visual_id !== "string" ||
+    typeof value.receipt_token !== "string" ||
+    typeof value.thread_id !== "string"
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    kind: "echo.visual.v1",
+    visual_id: value.visual_id,
+    receipt_token: value.receipt_token,
+    thread_id: value.thread_id,
+  };
 }
 
 // Both partial and final frames have an opaque origin. Only completed HTML may
@@ -174,13 +190,15 @@ export function InlineVisual({
     const listener = (event: MessageEvent) => {
       if (
         event.source !== frame.current?.contentWindow ||
-        event.data?.channel !== channel
+        !event.data ||
+        typeof event.data !== "object" ||
+        !("channel" in event.data) ||
+        event.data.channel !== channel
       )
         return;
-      const { type, detail: message } = event.data as {
-        type: string;
-        detail: unknown;
-      };
+      const type = "type" in event.data ? event.data.type : undefined;
+      const message = "detail" in event.data ? event.data.detail : undefined;
+      if (typeof type !== "string") return;
       if (type === "resize") {
         if (typeof message === "number" && Number.isFinite(message))
           setHeight(Math.min(1200, Math.max(160, message)));
@@ -332,7 +350,7 @@ export function InlineVisualMessages({ messages }: { messages: Message[] }) {
   const seen = new Set<string>();
   for (const message of messages) {
     if (message.type !== "ai") continue;
-    for (const call of (message as AIMessage).tool_calls ?? []) {
+    for (const call of message.tool_calls ?? []) {
       if (call.name !== "show_visual" || !call.id || seen.has(call.id))
         continue;
       seen.add(call.id);

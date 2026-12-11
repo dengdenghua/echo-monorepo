@@ -127,7 +127,10 @@ function textOf(el: Element): string {
   }
   const wrappedLabel = el.closest("label")?.textContent?.trim();
   if (wrappedLabel) return wrappedLabel;
-  const placeholder = (el as HTMLInputElement).placeholder?.trim();
+  const placeholder =
+    el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+      ? el.placeholder.trim()
+      : undefined;
   if (placeholder) return placeholder;
   return (el.textContent || "").replace(/\s+/g, " ").trim();
 }
@@ -192,7 +195,11 @@ function classifyRisk(
   for (const [needle, reason] of mediumPatterns) {
     if (text.includes(needle)) reasons.push(reason);
   }
-  if (kind === "link" && (el as HTMLAnchorElement).target === "_blank") {
+  if (
+    kind === "link" &&
+    el instanceof HTMLAnchorElement &&
+    el.target === "_blank"
+  ) {
     reasons.push("new-tab");
   }
   return {
@@ -265,15 +272,14 @@ function cssPath(el: Element): string {
 
 function isVisible(el: Element): boolean {
   if (el.closest("[data-echo-agent-ignore='true']")) return false;
-  const html = el as HTMLElement;
-  const rect = html.getBoundingClientRect();
-  const style = window.getComputedStyle(html);
+  const rect = el.getBoundingClientRect();
+  const style = window.getComputedStyle(el);
   return (
     rect.width > 0 &&
     rect.height > 0 &&
     style.visibility !== "hidden" &&
     style.display !== "none" &&
-    !html.closest("[hidden],[aria-hidden='true']")
+    !el.closest("[hidden],[aria-hidden='true']")
   );
 }
 
@@ -283,6 +289,59 @@ function ensureAgentId(el: Element, index: number): string {
   const id = `el-${index}-${Math.random().toString(36).slice(2, 8)}`;
   el.setAttribute("data-echo-ai-id", id);
   return id;
+}
+
+function elementInputType(el: Element): string | undefined {
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLButtonElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLAnchorElement
+  ) {
+    return el.type;
+  }
+  return undefined;
+}
+
+function elementValue(el: Element): string {
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLButtonElement
+  ) {
+    return el.value;
+  }
+  return "";
+}
+
+function isElementDisabled(el: Element): boolean {
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLButtonElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLTextAreaElement
+  )
+    ? el.disabled
+    : false;
+}
+
+function isElementRequired(el: Element): boolean {
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLTextAreaElement
+  )
+    ? el.required
+    : false;
+}
+
+function elementPlaceholder(el: Element): string | undefined {
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    return el.placeholder || undefined;
+  }
+  return undefined;
 }
 
 function collectElements(root: ParentNode = document): PageAgentElement[] {
@@ -300,28 +359,23 @@ function collectElements(root: ParentNode = document): PageAgentElement[] {
     .slice(0, 180)
     .map((el, index) => {
       const kind = elementKind(el) ?? "button";
-      const html = el as
-        | HTMLInputElement
-        | HTMLButtonElement
-        | HTMLSelectElement;
       const label = textOf(el) || el.getAttribute("name") || kind;
-      const inputType = "type" in html ? html.type : undefined;
+      const inputType = elementInputType(el);
       const risk = classifyRisk(el, label, kind);
-      const value =
-        "value" in html && typeof html.value === "string" ? html.value : "";
+      const value = elementValue(el);
       return {
         id: ensureAgentId(el, index),
         kind,
         label,
         selector: cssPath(el),
         disabled:
-          Boolean((html as HTMLButtonElement).disabled) ||
+          isElementDisabled(el) ||
           el.getAttribute("aria-disabled") === "true",
         risk: risk.risk,
         riskReasons: risk.riskReasons,
         requiresConfirmation: risk.risk === "high",
-        required: Boolean((html as HTMLInputElement).required),
-        placeholder: (html as HTMLInputElement).placeholder || undefined,
+        required: isElementRequired(el),
+        placeholder: elementPlaceholder(el),
         inputType,
         valueSummary: value ? `<${value.length} chars>` : undefined,
       };
@@ -347,9 +401,11 @@ function collectForms(
         .filter((item) => item.kind === "button")
         .filter((item) => {
           const el = form.querySelector(`[data-echo-ai-id="${item.id}"]`);
-          return (
-            el && ((el as HTMLButtonElement).type || "submit") === "submit"
-          );
+          if (!el) return false;
+          if (el instanceof HTMLButtonElement) {
+            return (el.type || "submit") === "submit";
+          }
+          return (el.getAttribute("type") || "submit") === "submit";
         })
         .map((item) => item.id);
       return {
@@ -396,21 +452,21 @@ function snapshot(options?: PageAgentSnapshotOptions): PageAgentSnapshot {
 }
 
 function setNativeFormValue(
-  input: HTMLInputElement | HTMLTextAreaElement,
+  input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
   value: string,
 ) {
-  let prototype = Object.getPrototypeOf(input) as object | null;
-  let setter: ((this: typeof input, nextValue: string) => void) | undefined;
+  let prototype: unknown = Object.getPrototypeOf(input);
 
-  while (prototype && !setter) {
-    setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set as
-      | ((this: typeof input, nextValue: string) => void)
-      | undefined;
-    prototype = Object.getPrototypeOf(prototype) as object | null;
+  while (prototype !== null && typeof prototype === "object") {
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    if (setter) {
+      setter.call(input, value);
+      return;
+    }
+    prototype = Object.getPrototypeOf(prototype);
   }
 
-  if (setter) setter.call(input, value);
-  else input.value = value;
+  input.value = value;
 }
 
 async function run(action: Parameters<EchoPageAgentBridge["run"]>[0]) {
@@ -508,13 +564,22 @@ async function run(action: Parameters<EchoPageAgentBridge["run"]>[0]) {
   if (action.type === "click" || action.type === "submit") {
     el.click();
   } else {
+    if (
+      !(el instanceof HTMLInputElement) &&
+      !(el instanceof HTMLTextAreaElement) &&
+      !(el instanceof HTMLSelectElement)
+    ) {
+      return {
+        ok: false,
+        error: `page agent element does not support input: ${action.id}`,
+      };
+    }
     el.focus();
-    const input = el as HTMLInputElement | HTMLTextAreaElement;
     const nextValue =
-      action.clear === false ? `${input.value}${action.text}` : action.text;
-    setNativeFormValue(input, nextValue);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+      action.clear === false ? `${el.value}${action.text}` : action.text;
+    setNativeFormValue(el, nextValue);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
   }
   await new Promise((resolve) => window.setTimeout(resolve, 250));
   const after = runState();

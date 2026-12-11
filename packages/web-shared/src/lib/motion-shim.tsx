@@ -179,33 +179,41 @@ type MotionComponent = ComponentType<
     >
 >;
 
-type MotionFactory = {
-  create: (
-    component: ElementType | string,
-    _options?: unknown,
-  ) => MotionComponent;
-  div: MotionComponent;
-  button: MotionComponent;
-  h1: MotionComponent;
-  span: MotionComponent;
-} & Record<string, MotionComponent>;
+type MotionTagComponents = {
+  [K in keyof React.JSX.IntrinsicElements]: MotionComponent;
+};
 
-// Double cast on purpose: the Proxy answers every tag name (`motion.section`,
-// `motion.p`, ...), which no object type can express next to `create`.
-// MotionFactory is the call-site contract; the target only holds the
-// eagerly built members.
-export const motion = new Proxy(
-  {
-    create: (component: ElementType) => createMotionComponent(component),
-    div: createMotionComponent("div"),
-    button: createMotionComponent("button"),
-    h1: createMotionComponent("h1"),
-    span: createMotionComponent("span"),
-  } as unknown as MotionFactory,
-  {
-    get(target, prop) {
-      if (prop in target) return target[prop as keyof MotionFactory];
-      return createMotionComponent(prop as string);
-    },
+type MotionCreate = (
+  component: ElementType | string,
+  _options?: unknown,
+) => MotionComponent;
+
+type MotionFactory = MotionTagComponents & {
+  create: MotionCreate;
+};
+
+const motionComponentCache = new Map<string, MotionComponent>();
+
+function getMotionComponent(tag: string): MotionComponent {
+  const cached = motionComponentCache.get(tag);
+  if (cached) return cached;
+  const component = createMotionComponent(tag);
+  motionComponentCache.set(tag, component);
+  return component;
+}
+
+const motionTarget: Partial<MotionFactory> = {
+  create: (component: ElementType | string) => createMotionComponent(component),
+  div: getMotionComponent("div"),
+  button: getMotionComponent("button"),
+  h1: getMotionComponent("h1"),
+  span: getMotionComponent("span"),
+};
+
+export const motion: MotionFactory = new Proxy(motionTarget, {
+  get(target, prop) {
+    if (prop === "create") return target.create;
+    if (typeof prop === "string") return getMotionComponent(prop);
+    return undefined;
   },
-);
+}) as MotionFactory;

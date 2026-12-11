@@ -182,9 +182,7 @@ export function useAgentDisplayEvents({
           footer: `${new Date().toLocaleDateString(locale)} · ${t.realtime.replay.footer}`,
           locale,
         },
-        workBlockLabelsFromShape(
-          (t as unknown as { workBlocks?: unknown }).workBlocks,
-        ),
+        workBlockLabelsFromShape(t.workBlocks),
       ),
     );
     downloadTextFile(html, `echo-replay-${shareSlug(title)}.html`);

@@ -1,5 +1,9 @@
-import type { EngineCapabilityChecks } from "@/core/agents/engine-capability-checks";
+import {
+  parseCapabilityChecks,
+  type EngineCapabilityChecks,
+} from "@/core/agents/engine-capability-checks";
 import type { components } from "@/core/api/openapi-types";
+import { isRecord } from "@/core/utils/guards";
 import {
   EchoAPIError,
   apiFetch,
@@ -12,6 +16,7 @@ import {
 type CodexSchemas = components["schemas"];
 type CodexAccountResponseWire = CodexSchemas["CodexAccountResponse"];
 type CodexAccountWire = CodexSchemas["CodexAccountWire"];
+type CodexAppsResponseWire = CodexSchemas["CodexAppsResponse"];
 type CodexDailyUsageBucketWire = CodexSchemas["CodexDailyUsageBucket"];
 type CodexLoginResponseWire = CodexSchemas["CodexLoginResponse"];
 type CodexModelWire = CodexSchemas["CodexModelWire"];
@@ -162,13 +167,7 @@ export class CoderAPIError extends Error {
  * ``"<fallback> (<status>)"`` — this module's historical wording. */
 function coderErrorMessage(fallback: string) {
   return (failure: ApiFailure): string => {
-    const payload = failure.payload as
-      | {
-          detail?: unknown;
-          message?: unknown;
-        }
-      | null
-      | undefined;
+    const payload = isRecord(failure.payload) ? failure.payload : undefined;
     const detail = payload?.detail ?? payload?.message;
     return typeof detail === "string"
       ? detail
@@ -198,13 +197,13 @@ const JSON_CONTENT_TYPE = { "Content-Type": "application/json" };
 export async function getCoderAccount(
   signal?: AbortSignal,
 ): Promise<CoderAccountState> {
-  return coderRequest(
-    "Coder account unavailable",
-    async (errorMessage) =>
-      (await apiGet("/api/coder/codex/account", {
+  return coderRequest("Coder account unavailable", async (errorMessage) =>
+    normalizeAccountState(
+      await apiGet("/api/coder/codex/account", {
         signal,
         errorMessage,
-      })) as CoderAccountState,
+      }),
+    ),
   );
 }
 
@@ -230,10 +229,8 @@ export async function cancelCoderLogin(loginId: string): Promise<boolean> {
       }),
   );
   // An empty or non-JSON success body still means "not cancelled".
-  const payload = (await response.json().catch(() => null)) as {
-    cancelled?: unknown;
-  } | null;
-  return payload?.cancelled === true;
+  const payload: unknown = await response.json().catch(() => null);
+  return isRecord(payload) && payload.cancelled === true;
 }
 
 export async function logoutCoderAccount(): Promise<void> {
@@ -248,51 +245,51 @@ export async function logoutCoderAccount(): Promise<void> {
 export async function getCoderModels(
   signal?: AbortSignal,
 ): Promise<CoderModelsResponse> {
-  return coderRequest(
-    "Coder models unavailable",
-    async (errorMessage) =>
-      (await apiGet("/api/coder/codex/models", {
+  return coderRequest("Coder models unavailable", async (errorMessage) =>
+    normalizeModelsResponse(
+      await apiGet("/api/coder/codex/models", {
         query: { include_hidden: false },
         signal,
         errorMessage,
-      })) as CoderModelsResponse,
+      }),
+    ),
   );
 }
 
 export async function getCoderRateLimits(
   signal?: AbortSignal,
 ): Promise<CoderRateLimits> {
-  return coderRequest(
-    "Coder rate limits unavailable",
-    async (errorMessage) =>
-      (await apiGet("/api/coder/codex/rate-limits", {
+  return coderRequest("Coder rate limits unavailable", async (errorMessage) =>
+    normalizeRateLimits(
+      await apiGet("/api/coder/codex/rate-limits", {
         signal,
         errorMessage,
-      })) as CoderRateLimits,
+      }),
+    ),
   );
 }
 
 export async function getCoderUsage(signal?: AbortSignal): Promise<CoderUsage> {
-  return coderRequest(
-    "Coder usage unavailable",
-    async (errorMessage) =>
-      (await apiGet("/api/coder/codex/usage", {
+  return coderRequest("Coder usage unavailable", async (errorMessage) =>
+    normalizeUsage(
+      await apiGet("/api/coder/codex/usage", {
         signal,
         errorMessage,
-      })) as CoderUsage,
+      }),
+    ),
   );
 }
 
 export async function getCoderApps(
   signal?: AbortSignal,
 ): Promise<CoderAppsResponse> {
-  return coderRequest(
-    "Coder connectors unavailable",
-    async (errorMessage) =>
-      (await apiGet("/api/coder/codex/apps", {
+  return coderRequest("Coder connectors unavailable", async (errorMessage) =>
+    normalizeAppsResponse(
+      await apiGet("/api/coder/codex/apps", {
         signal,
         errorMessage,
-      })) as CoderAppsResponse,
+      }),
+    ),
   );
 }
 
@@ -302,10 +299,12 @@ export async function updateCoderApps(
   return coderRequest(
     "Coder connectors update failed",
     async (errorMessage) =>
-      (await apiPut("/api/coder/codex/apps", {
-        body: { app_ids: appIds },
-        errorMessage,
-      })) as CoderAppsResponse,
+      normalizeAppsResponse(
+        await apiPut("/api/coder/codex/apps", {
+          body: { app_ids: appIds },
+          errorMessage,
+        }),
+      ),
   );
 }
 
@@ -349,41 +348,138 @@ export async function updateCoderModelProfile(
 export async function getCoderUpstreamUpdate(
   signal?: AbortSignal,
 ): Promise<CoderUpstreamUpdate> {
-  return coderRequest(
-    "Codex update status unavailable",
-    async (errorMessage) =>
-      (await apiGet("/api/coder/codex/upstream-update", {
+  return coderRequest("Codex update status unavailable", async (errorMessage) =>
+    normalizeUpstreamUpdate(
+      await apiGet("/api/coder/codex/upstream-update", {
         signal,
         errorMessage,
-      })) as CoderUpstreamUpdate,
+      }),
+    ),
   );
 }
 
 export async function checkCoderUpstreamUpdate(): Promise<CoderUpstreamUpdate> {
-  return coderRequest(
-    "Codex update check failed",
-    async (errorMessage) =>
-      (await apiPost("/api/coder/codex/upstream-update/check", {
+  return coderRequest("Codex update check failed", async (errorMessage) =>
+    normalizeUpstreamUpdate(
+      await apiPost("/api/coder/codex/upstream-update/check", {
         errorMessage,
-      })) as CoderUpstreamUpdate,
+      }),
+    ),
   );
 }
 
 export async function approveCoderUpstreamUpdate(
   version: string,
 ): Promise<CoderUpstreamUpdate> {
-  return coderRequest(
-    "Codex update approval failed",
-    async (errorMessage) =>
-      (await apiPost("/api/coder/codex/upstream-update/approve", {
+  return coderRequest("Codex update approval failed", async (errorMessage) =>
+    normalizeUpstreamUpdate(
+      await apiPost("/api/coder/codex/upstream-update/approve", {
         body: { version },
         errorMessage,
-      })) as CoderUpstreamUpdate,
+      }),
+    ),
   );
 }
 
+function normalizeAccount(
+  account: CodexAccountWire | null | undefined,
+): CoderAccount | null {
+  if (!account) return null;
+  return {
+    ...account,
+    email: account.email ?? null,
+    plan_type: account.plan_type ?? null,
+  };
+}
+
+function normalizeAccountState(
+  wire: CodexAccountResponseWire,
+): CoderAccountState {
+  return {
+    ...wire,
+    account: normalizeAccount(wire.account),
+    login_id: wire.login_id ?? null,
+    login_error: wire.login_error ?? null,
+  };
+}
+
+function normalizeModelsResponse(
+  wire: CodexModelsResponseWire,
+): CoderModelsResponse {
+  return {
+    ...wire,
+    models: wire.models.map((model) => ({
+      ...model,
+      reasoning_efforts: model.reasoning_efforts ?? [],
+      input_modalities: model.input_modalities ?? [],
+    })),
+  };
+}
+
+function normalizeRateLimits(
+  wire: CodexRateLimitsResponseWire,
+): CoderRateLimits {
+  return {
+    ...wire,
+    buckets: (wire.buckets ?? []).map((bucket) => ({
+      ...bucket,
+      limit_name: bucket.limit_name ?? null,
+      primary: bucket.primary ?? null,
+      secondary: bucket.secondary ?? null,
+      plan_type: bucket.plan_type ?? null,
+      rate_limit_reached_type: bucket.rate_limit_reached_type ?? null,
+    })),
+    reset_credits_available: wire.reset_credits_available ?? null,
+  };
+}
+
+function normalizeUsage(wire: CodexUsageResponseWire): CoderUsage {
+  return {
+    ...wire,
+    summary: {
+      ...wire.summary,
+      lifetime_tokens: wire.summary.lifetime_tokens ?? null,
+      peak_daily_tokens: wire.summary.peak_daily_tokens ?? null,
+      longest_running_turn_sec: wire.summary.longest_running_turn_sec ?? null,
+      current_streak_days: wire.summary.current_streak_days ?? null,
+      longest_streak_days: wire.summary.longest_streak_days ?? null,
+    },
+    daily_usage_buckets: (wire.daily_usage_buckets ?? []).map((bucket) => ({
+      ...bucket,
+      tokens: bucket.tokens ?? null,
+    })),
+  };
+}
+
+function normalizeAppsResponse(
+  wire: CodexAppsResponseWire,
+): CoderAppsResponse {
+  return {
+    apps: (wire.apps ?? []).map((app) => ({
+      ...app,
+      logo_url: app.logo_url ?? null,
+      install_url: app.install_url ?? null,
+    })),
+  };
+}
+
+function normalizeUpstreamUpdate(
+  wire: CodexSchemas["CodexUpdateStatusResponse"],
+): CoderUpstreamUpdate {
+  return {
+    ...wire,
+    approved_at: wire.approved_at ?? null,
+    approved_version: wire.approved_version ?? null,
+    checked_at: wire.checked_at ?? null,
+    error: wire.error ?? null,
+    integrity: wire.integrity ?? null,
+    latest_version: wire.latest_version ?? null,
+    tarball_url: wire.tarball_url ?? null,
+  };
+}
+
 function normalizeModelProfile(payload: unknown): CoderModelProfile {
-  const row = (payload ?? {}) as Record<string, unknown>;
+  const row = isRecord(payload) ? payload : {};
   const rawModelSource = row.model_source;
   return {
     source: row.mode === "chatgpt" ? "codex_account" : "follow_system",
@@ -410,8 +506,7 @@ function normalizeModelProfile(payload: unknown): CoderModelProfile {
     provider: typeof row.provider === "string" ? row.provider : null,
     proxy_required: row.proxy_required === true,
     execution_available: row.execution_available === true,
-    capability_checks:
-      row.capability_checks as CoderModelProfile["capability_checks"],
+    capability_checks: parseCapabilityChecks(row.capability_checks),
     execution_unavailable_reason:
       typeof row.execution_unavailable_reason === "string"
         ? row.execution_unavailable_reason

@@ -9,6 +9,7 @@ import {
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import { isInternalAutoParallelFailure } from "@/components/workspace/agent-workbench-utils";
+import { isRecord, isString, isUnknownArray } from "@/core/utils/guards";
 import { KimiStyleSubagentCard } from "./inline-subagent-card";
 import {
   compactSubagentTask,
@@ -39,19 +40,15 @@ function extractProgressFromEvent(
 ): number | null {
   // 1. Direct percent from input.progress
   const progressObj = event.input?.progress;
-  if (
-    progressObj &&
-    typeof progressObj === "object" &&
-    !Array.isArray(progressObj)
-  ) {
-    const p = (progressObj as Record<string, unknown>).percent;
+  if (isRecord(progressObj)) {
+    const p = progressObj.percent;
     if (typeof p === "number" && Number.isFinite(p)) {
       // Normalize: 0-1 → as-is, 0-100 → divide by 100
       const normalized = p > 1 ? p / 100 : p;
       return Math.max(0, Math.min(1, normalized));
     }
-    const current = (progressObj as Record<string, unknown>).current;
-    const total = (progressObj as Record<string, unknown>).total;
+    const current = progressObj.current;
+    const total = progressObj.total;
     if (typeof current === "number" && typeof total === "number" && total > 0) {
       return Math.max(0, Math.min(1, current / total));
     }
@@ -148,8 +145,9 @@ export function deriveInlineSubagents(
     if (!isSubagentEvent || !key || key === "__main__") continue;
 
     const existing = byId.get(key);
-    const outputObj = event.output as Record<string, unknown> | undefined;
-    const outputIsString = typeof event.output === "string";
+    const outputObj = isRecord(event.output) ? event.output : undefined;
+    const outputStr =
+      typeof event.output === "string" ? event.output : undefined;
     const outputError = firstString(outputObj, ["error", "error_type"]);
     const outputIndicatesError =
       outputObj?.ok === false || Boolean(outputError);
@@ -180,8 +178,8 @@ export function deriveInlineSubagents(
         "",
     );
     const summary = isTerminalAgentEvent
-      ? (outputIsString
-          ? (event.output as string)
+      ? (outputStr !== undefined
+          ? outputStr
           : firstString(outputObj, [
               "summary",
               "result",
@@ -195,16 +193,14 @@ export function deriveInlineSubagents(
         event.observation ||
         existing?.summary
       : existing?.summary;
-    const filesTouched = Array.isArray(outputObj?.files_touched)
-      ? (outputObj.files_touched as unknown[]).filter(
-          (p): p is string => typeof p === "string",
-        )
+    const filesTouched = isUnknownArray(outputObj?.files_touched)
+      ? outputObj.files_touched.filter(isString)
       : (event.filesTouched ?? existing?.filesTouchedCount ?? 0);
     const inputName = firstString(event.input, ["name", "display_name"]);
     const errorMsg =
       isTerminalAgentEvent && status === "error"
-        ? (outputIsString
-            ? (event.output as string)
+        ? (outputStr !== undefined
+            ? outputStr
             : outputError || firstString(outputObj, ["message"])) ||
           event.thought ||
           existing?.error
@@ -351,17 +347,14 @@ export function deriveSubagentsFromMessages(
         args.status === "failed" ||
         (typeof args.exit_code === "number" && args.exit_code !== 0);
 
-      const resultObj =
-        result && typeof result === "object" && !Array.isArray(result)
-          ? (result as Record<string, unknown>)
-          : null;
-      const successes = Array.isArray(resultObj?.successes)
-        ? (resultObj.successes as Array<Record<string, unknown>>)
+      const resultObj = isRecord(result) ? result : null;
+      const successes = isUnknownArray(resultObj?.successes)
+        ? resultObj.successes.filter(isRecord)
         : [];
-      const failures = Array.isArray(resultObj?.failures)
-        ? (resultObj.failures as Array<Record<string, unknown>>)
+      const failures = isUnknownArray(resultObj?.failures)
+        ? resultObj.failures.filter(isRecord)
         : [];
-      const resultIsString = typeof result === "string";
+      const resultStr = typeof result === "string" ? result : undefined;
 
       // Command-execution history stores nested preview values as JSON text.
       // Decode legacy stringified batches here; otherwise the whole parallel
@@ -475,9 +468,9 @@ export function deriveSubagentsFromMessages(
               iterationCount = failure.iteration_count;
             if (Array.isArray(failure.files_touched))
               filesTouched = failure.files_touched.length;
-          } else if (resultIsString && hasToolResult) {
-            summary = result as string;
-            if (toolErrored) error = result as string;
+          } else if (resultStr !== undefined && hasToolResult) {
+            summary = resultStr;
+            if (toolErrored) error = resultStr;
           } else if (resultObj && hasToolResult && !success && !failure) {
             summary =
               firstString(resultObj, [
@@ -620,20 +613,20 @@ export function deriveSubagentsFromMessages(
             iterationCount = resultObj.iteration_count;
           if (Array.isArray(resultObj.files_touched))
             filesTouched = resultObj.files_touched.length;
-        } else if (resultIsString) {
+        } else if (resultStr !== undefined) {
           if (toolErrored) {
             status = "error";
-            error = result as string;
+            error = resultStr;
           } else status = "done";
-          summary = result as string;
+          summary = resultStr;
         } else if (toolErrored) {
           status = "error";
         }
 
-        if (Array.isArray(args.files_touched)) {
+        if (isUnknownArray(args.files_touched)) {
           filesTouched = Math.max(
             filesTouched,
-            (args.files_touched as unknown[]).length,
+            args.files_touched.length,
           );
         }
 

@@ -1,44 +1,11 @@
-import { RemovedThreadsButton } from "./removed-threads-button";
-import { isMainConversationRoute } from "@/core/workspace/knowledge-application";
 import { GlobeIcon, LayersIcon, SparklesIcon } from "lucide-react";
-import {
-  isFocusHiddenRoute,
-  useWorkspaceFocusView,
-} from "@/core/settings/workspace-view-mode";
-import { useQueryClient } from "@tanstack/react-query";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { toast } from "sonner";
-import { swallow } from "@/core/utils/log";
-import { useEvent, emitProjectsChanged } from "@/core/events";
-
-import {
-  normalizeSettingsSection,
-  type SettingsSection,
-} from "./settings/settings-sections";
-import { AgentFooter } from "./sidebar-footer";
-import { ProjectGroupTrigger } from "./project-group-trigger";
-import { useWorkspaceWindowFocused } from "./embedded-window-bridge";
-
-const LazySettingsDialog = lazy(() =>
-  import("./settings/settings-dialog").then((module) => ({
-    default: module.SettingsDialog,
-  })),
-);
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import {
   inElectron,
   useElectronTitleBar,
 } from "@/components/electron-title-bar";
-
 import {
   Sidebar,
   SidebarContent,
@@ -47,38 +14,12 @@ import {
   SidebarHeader,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { getAPIClient } from "@/core/api";
-import { pickLocalDirectory } from "@/core/workspace/pick-local-directory";
-import { useI18n } from "@/core/i18n/hooks";
-import {
-  useDeleteProject,
-  useProjects,
-  useThreadMap,
-} from "@/core/projects/hooks";
-import { useThreads } from "@/core/threads/hooks";
-import {
-  activeTeamTaskRoomId,
-  activeWorkspaceThreadIdFromPathname,
-  buildConversationThreadSummaries,
-  buildProjectThreadSummaries,
-  buildThreadRunStatusByHref,
-  isProjectThreadMode,
-  mergeThreadRunStatus,
-  projectNameForThread,
-  summarizeThreadForSidebar,
-  withThreadSidebarMode,
-  type ThreadSummary,
-} from "@/core/threads/sidebar";
-import type { AgentThread } from "@/core/threads/types";
-
-import {
-  BROWSER_WORKSPACE_ROUTE,
-  isAgentSurfaceActive,
-  isCompanySurfaceActive,
-  isNavRouteActive,
-} from "@/core/workspace/sidebar-routing";
-
 import { ModuleEditorDialog } from "@/components/workspace/module-editor-dialog";
+import { WorkspaceSurfaceHeader } from "@/components/workspace/workspace-surface-header";
+import { WorkspaceSwitcher } from "@/components/workspace/workspace-switcher";
+import { useActiveAgentId } from "@/core/agents/active";
+import { useEvent } from "@/core/events";
+import { useI18n } from "@/core/i18n/hooks";
 import {
   isInstallableModule,
   useEnabledModuleIds,
@@ -88,39 +29,51 @@ import {
   filterRoutesByEnabled,
   removableModuleForRoute,
 } from "@/core/modules/module-routing";
-
-import { useThreadRunStatusByHref } from "@/components/workspace/use-thread-run-status-by-href";
-import { useActiveAgentId } from "@/core/agents/active";
-import { basename, isAbsolutePath } from "@/lib/path-utils";
-import { cn } from "@/lib/utils";
-import { WorkspaceSurfaceHeader } from "@/components/workspace/workspace-surface-header";
-import { useDesktopShell } from "./desktop-shell-context";
-import { WorkspaceSwitcher } from "@/components/workspace/workspace-switcher";
+import {
+  isFocusHiddenRoute,
+  useWorkspaceFocusView,
+} from "@/core/settings/workspace-view-mode";
+import {
+  activeTeamTaskRoomId,
+  buildConversationThreadSummaries,
+  buildProjectThreadSummaries,
+  buildThreadRunStatusByHref,
+  isProjectThreadMode,
+  mergeThreadRunStatus,
+  projectNameForThread,
+  summarizeThreadForSidebar,
+  withThreadSidebarMode,
+} from "@/core/threads/sidebar";
+import { stringAt } from "@/core/utils/guards";
 import {
   useWorkspaceWebShortcuts,
   workspaceWebAppRoute,
 } from "@/core/workbench/apps";
-import { stringAt } from "@/core/utils/guards";
-import { isAssistantThreadId } from "@/core/threads/assistant-thread";
+import { isMainConversationRoute } from "@/core/workspace/knowledge-application";
+import {
+  BROWSER_WORKSPACE_ROUTE,
+  isAgentSurfaceActive,
+  isCompanySurfaceActive,
+  isNavRouteActive,
+} from "@/core/workspace/sidebar-routing";
+import { cn } from "@/lib/utils";
 
+import { useDesktopShell } from "./desktop-shell-context";
+import { useWorkspaceWindowFocused } from "./embedded-window-bridge";
+import { ProjectGroupTrigger } from "./project-group-trigger";
+import { RemovedThreadsButton } from "./removed-threads-button";
+import { AgentFooter } from "./sidebar-footer";
 import {
   CHAT_CAPABILITY_ROUTES,
   COMMUNITY_ROUTES,
-  PROJECT_GROUPING_KEY,
-  RECENT_WORKDIRS_KEY,
   SIDEBAR_THREAD_QUERY_PARAMS,
   STORAGE_LIBRARY_ROUTES,
   buildProjectOsSidebarIndex,
-  emitWorkDirSelected,
   prioritizeActiveThread,
   projectThreadsForPreview,
-  readProjectGroupingEnabled,
-  readUserProjects,
   syncedSidebarPathname,
   transientThreadModeFromHref,
-  writeUserProjects,
   type NavRoute,
-  type SidebarFileExplorerTarget,
 } from "./workspace-sidebar/helpers";
 import {
   CollapseToggle,
@@ -139,13 +92,58 @@ import {
   buildChatsSectionActions,
   buildProjectSectionActions,
 } from "./workspace-sidebar/sidebar-sections";
+import { useSidebarSettings } from "./workspace-sidebar/use-sidebar-settings";
+import { useSidebarThreads } from "./workspace-sidebar/use-sidebar-threads";
+
+const LazySettingsDialog = lazy(() =>
+  import("./settings/settings-dialog").then((module) => ({
+    default: module.SettingsDialog,
+  })),
+);
 
 export { CollapseToggle, syncedSidebarPathname };
 
+function FocusViewToggleRow({
+  focusView,
+  onToggleFocusView,
+}: {
+  focusView: boolean;
+  onToggleFocusView: () => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="workspace-focus-view-toggle"
+        aria-pressed={focusView}
+        onClick={onToggleFocusView}
+        title={
+          focusView
+            ? "当前为极简视图（已折叠工程/进阶入口），点击恢复完整视图"
+            : "切换极简视图：折叠工程监控与进阶菜单，聚焦日常对话与任务"
+        }
+        className={cn(
+          "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors group-data-[collapsible=icon]:hidden",
+          focusView
+            ? "bg-primary/12 text-primary hover:bg-primary/20"
+            : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+        )}
+      >
+        {focusView ? (
+          <SparklesIcon className="size-3" aria-hidden="true" />
+        ) : (
+          <LayersIcon className="size-3" aria-hidden="true" />
+        )}
+        <span>{focusView ? "极简视图" : "完整视图"}</span>
+      </button>
+      <RemovedThreadsButton variant="corner" />
+    </>
+  );
+}
+
 export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const framed = useDesktopShell();
-  const { pathname, search, state: routeState } = useLocation();
-  const navigateSettings = useNavigate();
+  const { pathname, search } = useLocation();
   const { t } = useI18n();
   const {
     isMobile,
@@ -156,8 +154,6 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
   useEffect(() => {
     setOpenMobile(false);
   }, [pathname, search, setOpenMobile]);
-  const queryClient = useQueryClient();
-  const apiClient = useMemo(() => getAPIClient(), []);
   const electron = inElectron();
   const windowFocused = useWorkspaceWindowFocused();
   const { controlsSide } = useElectronTitleBar();
@@ -242,481 +238,28 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
       (item) => !isFocusHiddenRoute(item.to) || pathname.startsWith(item.to),
     );
   }, [focusView, pathname, resolveRoutes]);
-  // Settings dialog state
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsHostActivated, setSettingsHostActivated] = useState(false);
+
   const [moduleEditorOpen, setModuleEditorOpen] = useState(false);
-  const [settingsDefaultSection, setSettingsDefaultSection] =
-    useState<SettingsSection>("appearance");
-  const pendingSettingsOpenRef = useRef<number | null>(null);
-  const projectPickerRequestRef = useRef<AbortController | null>(null);
-  const pendingSettingsFocusRef = useRef<number | null>(null);
-  const restoreSettingsFocusRef = useRef(false);
 
-  const openSettingsSection = useCallback(
-    (tab?: string) => {
-      projectPickerRequestRef.current?.abort();
-      const next: SettingsSection = normalizeSettingsSection(tab);
-
-      const openDialog = () => {
-        pendingSettingsOpenRef.current = null;
-        setSettingsHostActivated(true);
-        setSettingsDefaultSection(next);
-        setSettingsOpen(true);
-      };
-
-      if (isMobile && openMobile) {
-        restoreSettingsFocusRef.current = true;
-        setOpenMobile(false);
-        if (pendingSettingsOpenRef.current !== null) {
-          window.clearTimeout(pendingSettingsOpenRef.current);
-        }
-        // Radix needs one event turn to release the Sheet's focus guards.
-        // Opening the settings Dialog in the same turn leaves two modal roots
-        // mounted and can immediately dismiss or trap focus behind the dialog.
-        pendingSettingsOpenRef.current = window.setTimeout(openDialog, 0);
-        return;
-      }
-
-      openDialog();
-    },
-    [isMobile, openMobile, setOpenMobile],
-  );
-
-  useEffect(
-    () => () => {
-      projectPickerRequestRef.current?.abort();
-      if (pendingSettingsOpenRef.current !== null) {
-        window.clearTimeout(pendingSettingsOpenRef.current);
-      }
-      if (pendingSettingsFocusRef.current !== null) {
-        window.clearTimeout(pendingSettingsFocusRef.current);
-      }
-    },
-    [],
-  );
-
-  const handleSettingsOpenChange = useCallback((nextOpen: boolean) => {
-    setSettingsOpen(nextOpen);
-    if (nextOpen || !restoreSettingsFocusRef.current) return;
-
-    restoreSettingsFocusRef.current = false;
-    pendingSettingsFocusRef.current = window.setTimeout(() => {
-      pendingSettingsFocusRef.current = null;
-      const trigger = document.querySelector<HTMLElement>(
-        '[data-sidebar="trigger"]',
-      );
-      if (trigger && trigger.getClientRects().length > 0) trigger.focus();
-    }, 0);
-  }, []);
-
-  useEffect(() => {
-    if (!routeState || typeof routeState.settingsSection !== "string") return;
-    openSettingsSection(routeState.settingsSection);
-    const { settingsSection: _consumed, ...remainingState } = routeState;
-    void navigateSettings(
-      { pathname, search },
-      { replace: true, state: remainingState },
-    );
-  }, [routeState, pathname, search, openSettingsSection, navigateSettings]);
-
-  // Listen for open-settings event via EventBus
-  useEvent(
-    "ui:open-settings",
-    (payload) => {
-      if (!windowFocused) return;
-      openSettingsSection(payload.tab);
-    },
-    [windowFocused],
-  );
-
-  useEffect(() => {
-    if (!windowFocused) return;
-    const handler = (event: Event) => {
-      const tab =
-        event instanceof CustomEvent && typeof event.detail?.tab === "string"
-          ? event.detail.tab
-          : undefined;
-      openSettingsSection(tab);
-    };
-    window.addEventListener("echo:open-settings", handler);
-    return () => window.removeEventListener("echo:open-settings", handler);
-  }, [openSettingsSection, windowFocused]);
-
-  useEffect(() => {
-    const handler = () => handleSettingsOpenChange(false);
-    window.addEventListener("echo:close-settings", handler);
-    return () => window.removeEventListener("echo:close-settings", handler);
-  }, [handleSettingsOpenChange]);
-
-  // Conversation history stays scoped to the currently-active agent
-  // so the left-bottom persona switch only affects the current chat lane.
-  // Solo project conversations follow the same role boundary below. Shared
-  // team sessions are queried separately and remain visible to the team.
-  const { data: rawConversationThreads } = useThreads(
-    SIDEBAR_THREAD_QUERY_PARAMS,
-    undefined,
+  const threadsState = useSidebarThreads({
     activeAgentId,
-  );
-  const { data: rawProjectThreads } = useThreads(
-    SIDEBAR_THREAD_QUERY_PARAMS,
-    "code",
-    activeAgentId,
-  );
-  const { data: rawTeamThreads } = useThreads(
-    SIDEBAR_THREAD_QUERY_PARAMS,
-    "team",
-    null,
-  );
-  const { data: projectOsProjects = [] } = useProjects();
-  const { data: threadProjectMap = {} } = useThreadMap();
-  const deleteProjectMutation = useDeleteProject();
-
-  const mergedConversationRaw = (() => {
-    const m = new Map<string, AgentThread>();
-    for (const t of rawConversationThreads ?? []) m.set(t.thread_id, t);
-    for (const t of rawTeamThreads ?? []) {
-      m.set(t.thread_id, withThreadSidebarMode(t, "team"));
-    }
-    return Array.from(m.values()).sort((a, b) =>
-      (b.updated_at || "").localeCompare(a.updated_at || ""),
-    );
-  })();
-
-  const mergedProjectRaw = (() => {
-    const m = new Map<string, AgentThread>();
-    for (const t of rawProjectThreads ?? []) {
-      m.set(t.thread_id, withThreadSidebarMode(t, "code"));
-    }
-    for (const t of rawTeamThreads ?? []) {
-      m.set(t.thread_id, withThreadSidebarMode(t, "team"));
-    }
-    return Array.from(m.values()).sort((a, b) =>
-      (b.updated_at || "").localeCompare(a.updated_at || ""),
-    );
-  })();
-
-  const queriedProjectThreads = buildProjectThreadSummaries(mergedProjectRaw);
-  const projectOsSidebar = buildProjectOsSidebarIndex(
-    projectOsProjects,
-    threadProjectMap,
-    queriedProjectThreads,
-  );
-  const projectThreads = projectOsSidebar.threads;
-  const conversationThreads: ThreadSummary[] = buildConversationThreadSummaries(
-    mergedConversationRaw,
-  ).filter((thread) => !projectOsSidebar.projectNameByThreadId.has(thread.id));
-
-  // User-defined projects (localStorage) — so an empty project still
-  // shows in the sidebar before any threads are tagged with it.
-  const [userProjects, setUserProjects] = useState<string[]>(() =>
-    readUserProjects(),
-  );
-  useEffect(() => {
-    const refresh = () => setUserProjects(readUserProjects());
-    window.addEventListener("storage", refresh);
-    window.addEventListener("echo:projects-changed", refresh);
-    return () => {
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("echo:projects-changed", refresh);
-    };
-  }, []);
-  const [projectGroupingEnabled, setProjectGroupingEnabled] = useState<boolean>(
-    () => readProjectGroupingEnabled(),
-  );
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        PROJECT_GROUPING_KEY,
-        projectGroupingEnabled ? "1" : "0",
-      );
-    } catch (e) {
-      swallow(e);
-    }
-  }, [projectGroupingEnabled]);
-  const toggleProjectGrouping = useCallback(() => {
-    setProjectGroupingEnabled((enabled) => !enabled);
-  }, []);
-
-  const saveProjectName = useCallback((name: string) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const next = Array.from(new Set([trimmed, ...readUserProjects()]));
-    writeUserProjects(next);
-    setUserProjects(next);
-    emitProjectsChanged();
-  }, []);
-
-  // The same system chooser is used by the desktop shell and local web app.
-  // In web mode the local backend opens the OS dialog and returns the absolute
-  // path, which keeps the project label, workspace binding, and permissions in
-  // sync instead of creating a name-only project.
-  const pickProjectFolder = useCallback(async () => {
-    projectPickerRequestRef.current?.abort();
-    const request = new AbortController();
-    projectPickerRequestRef.current = request;
-    try {
-      const selected = await pickLocalDirectory("", { signal: request.signal });
-      if (!selected || request.signal.aborted) return;
-      saveProjectName(basename(selected) || selected);
-      emitWorkDirSelected(selected);
-    } catch (error) {
-      if (request.signal.aborted) return;
-      swallow(error);
-      toast.error(t.sidebar.projectPickerFailed);
-    }
-  }, [saveProjectName, t.sidebar.projectPickerFailed]);
-
-  useEffect(
-    () => () => projectPickerRequestRef.current?.abort(),
-    [pathname, search],
-  );
-
-  // Group code/team threads by project. Team history defaults to its bound
-  // workspace folder, so multi-agent work sits with the project instead of
-  // falling back to loose chat recents.
-  const activeThreadId = activeWorkspaceThreadIdFromPathname(sidebarPathname);
-
-  const activeThread = useMemo(() => {
-    if (!activeThreadId) return null;
-    return (
-      mergedConversationRaw.find((t) => t.thread_id === activeThreadId) ||
-      mergedProjectRaw.find((t) => t.thread_id === activeThreadId) ||
-      null
-    );
-  }, [activeThreadId, mergedConversationRaw, mergedProjectRaw]);
-
-  const activeTaskWorkspacePath = useMemo(() => {
-    if (activeThread) {
-      const value =
-        activeThread.metadata?.["workspace_path"] ??
-        activeThread.values?.["workspace_path"];
-      if (typeof value === "string" && isAbsolutePath(value)) return value;
-    }
-    const routeValue = new URLSearchParams(search).get("workspace_path") ?? "";
-    return isAbsolutePath(routeValue) ? routeValue : null;
-  }, [activeThread, search]);
-
-  // Tracks the active remote-workspace id (if the thread is bound to one).
-  // Threads bound to a remote workspace carry ``workspace_id`` in their
-  // metadata; threads bound to a plain local path keep ``workspace_path``
-  // and have no ``workspace_id``.
-  const activeWorkspaceId = useMemo(() => {
-    if (!activeThread) return null;
-    const value =
-      activeThread.metadata?.["workspace_id"] ??
-      activeThread.values?.["workspace_id"];
-    return typeof value === "string" && value ? value : null;
-  }, [activeThread]);
-
-  // Switching workspace persists the new ``workspace_id`` (and clears
-  // ``workspace_path``) on the active thread so the rest of the app —
-  // file tree, FS endpoints, members panel — re-targets to the new
-  // workspace. When no thread is active we no-op; the caller can still
-  // see the switch in the trigger label via the ``activeWorkspaceId``
-  // prop, but persistence will happen on the next thread state update.
-  const handleSwitchWorkspace = useCallback(
-    async (workspace: { id: string }) => {
-      if (!activeThreadId) return;
-      try {
-        await apiClient.threads.updateState(activeThreadId, {
-          metadata: {
-            workspace_id: workspace.id,
-            workspace_path: "",
-          },
-        });
-        void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-      } catch (error) {
-        console.error("Failed to switch workspace", error);
-      }
-    },
-    [activeThreadId, apiClient, queryClient],
-  );
-
-  const activeTaskRoomId = activeTeamTaskRoomId(sidebarPathname, activeThread);
-
-  const activeWorkDir = useMemo(() => {
-    if (activeThread) {
-      const path =
-        activeThread.metadata?.["workspace_path"] ??
-        activeThread.values?.["workspace_path"];
-      if (typeof path === "string" && path) return path;
-    }
-    // Fallback: use the most-recent workdir from localStorage so the
-    // file explorer is visible even on the "new task" page.
-    try {
-      const raw = window.localStorage.getItem(RECENT_WORKDIRS_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const first = parsed[0];
-        if (typeof first === "string" && first) return first;
-      }
-    } catch {
-      /* ignore */
-    }
-    return null;
-  }, [activeThread]);
-
-  const [fileExplorerTarget, setFileExplorerTarget] =
-    useState<SidebarFileExplorerTarget | null>(null);
-  const openThreadFiles = useCallback(
-    (thread: ThreadSummary, project: string) => {
-      const workDir = thread.workspacePath ?? activeWorkDir;
-      setFileExplorerTarget({
-        project,
-        title: thread.title,
-        threadId: thread.id,
-        workDir: workDir ?? null,
-        href: thread.href,
-      });
-      if (workDir) emitWorkDirSelected(workDir);
-    },
-    [activeWorkDir],
-  );
-
-  const threadHrefById = useMemo(
-    () =>
-      new Map(
-        [...projectThreads, ...conversationThreads].map((thread) => [
-          thread.id,
-          thread.href,
-        ]),
-      ),
-    [conversationThreads, projectThreads],
-  );
-  const runStatusByHref = useThreadRunStatusByHref({
-    activeTaskRoomId,
-    threadHrefById,
+    pathname,
+    search,
+    sidebarPathname,
   });
 
-  const byProject: Record<string, ThreadSummary[]> = {};
-  const threadIdsByProject: Record<string, string[]> = {};
-  const ungroupedProjectThreads: ThreadSummary[] = [];
-  for (const name of projectOsSidebar.projectNames) byProject[name] = [];
-  for (const name of userProjects) byProject[name] = [];
-  const rawThreadMap = new Map(mergedProjectRaw.map((r) => [r.thread_id, r]));
-  for (const thread of projectThreads) {
-    const raw = rawThreadMap.get(thread.id);
-    const meta = raw?.metadata ?? {};
-    const project =
-      projectOsSidebar.projectNameByThreadId.get(thread.id) ??
-      projectNameForThread(thread, meta, t.codeMode.personalSpace);
-    if (!project) {
-      ungroupedProjectThreads.push(thread);
-      continue;
-    }
-    (threadIdsByProject[project] ??= []).push(thread.id);
-    (byProject[project] ??= []).push(thread);
-  }
-  const projectOrder = Object.keys(byProject).filter(
-    (p) =>
-      (byProject[p]?.length ?? 0) > 0 ||
-      userProjects.includes(p) ||
-      projectOsSidebar.projectNames.includes(p),
-  );
-  const deletableProjects = new Set(projectOrder);
-  const [deletingProject, setDeletingProject] = useState<string | null>(null);
-
-  const deleteProject = async (project: string) => {
-    const threadIds = threadIdsByProject[project] ?? [];
-    const next = readUserProjects().filter((p) => p !== project);
-    const serverProjectId = projectOsSidebar.projectIdByName.get(project);
-
-    setDeletingProject(project);
-    try {
-      if (serverProjectId) {
-        await deleteProjectMutation.mutateAsync(serverProjectId);
-      }
-      if (threadIds.length > 0) {
-        await Promise.all(
-          threadIds.map((threadId) =>
-            apiClient.threads.updateState(threadId, {
-              metadata: { project: "", workspace_path: "" },
-            }),
-          ),
-        );
-      }
-      writeUserProjects(next);
-      setUserProjects(next);
-      emitProjectsChanged();
-      window.dispatchEvent(new Event("echo:projects-changed"));
-      queryClient.setQueriesData(
-        { queryKey: ["threads", "search"], exact: false },
-        (oldData: AgentThread[] | undefined) => {
-          if (!oldData) return oldData;
-          const ids = new Set(threadIds);
-          return oldData.map((thread) =>
-            ids.has(thread.thread_id)
-              ? {
-                  ...thread,
-                  metadata: {
-                    ...(thread.metadata ?? {}),
-                    project: "",
-                    workspace_path: "",
-                  },
-                }
-              : thread,
-          );
-        },
-      );
-      void queryClient.invalidateQueries({ queryKey: ["projects"] });
-      void queryClient.invalidateQueries({ queryKey: ["thread-map"] });
-      void queryClient.invalidateQueries({ queryKey: ["portfolio"] });
-      toast.success("项目已成功移除");
-    } catch (error) {
-      swallow(error);
-      toast.error(t.sidebar.deleteProjectFailed);
-    } finally {
-      setDeletingProject(null);
-      void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-    }
-  };
-  const sidebarConversationThreads = conversationThreads;
-  const allHistoryThreads = [
-    ...sidebarConversationThreads,
-    ...ungroupedProjectThreads,
-  ].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
-  // Keep a fallback summary for an older/deep-linked task that was not present
-  // in the bounded history queries. It is inserted into the normal Chat list
-  // below instead of becoming a separate pinned conversation above navigation.
-  const activeThreadSummary = useMemo<ThreadSummary | null>(() => {
-    const activeId = activeWorkspaceThreadIdFromPathname(sidebarPathname);
-    if (!activeId) return null;
-    // 助理是固定对话，本身就是一个持久会话，不当作"当前任务"重复置顶。
-    if (isAssistantThreadId(activeId)) return null;
-    return (
-      [...projectThreads, ...conversationThreads, ...allHistoryThreads].find(
-        (thread) => thread.id === activeId,
-      ) ?? {
-        id: activeId,
-        title: t.sidebar.currentTaskSession,
-        updatedAt: "",
-        mode: transientThreadModeFromHref(sidebarPathname),
-        href: sidebarPathname,
-        workspacePath: activeTaskWorkspacePath ?? undefined,
-        agents: activeAgentId ? [activeAgentId] : [],
-      }
-    );
-  }, [
-    activeAgentId,
-    activeTaskWorkspacePath,
-    allHistoryThreads,
-    conversationThreads,
-    projectThreads,
-    sidebarPathname,
-    t.sidebar.currentTaskSession,
-  ]);
-  const sidebarHistoryThreads = useMemo(() => {
-    if (!activeThreadSummary) return allHistoryThreads;
-    const activeIsProjectThread = projectThreads.some(
-      (thread) => thread.id === activeThreadSummary.id,
-    );
-    const activeIsInHistory = allHistoryThreads.some(
-      (thread) => thread.id === activeThreadSummary.id,
-    );
-    if (activeIsProjectThread || activeIsInHistory) return allHistoryThreads;
-    return [activeThreadSummary, ...allHistoryThreads];
-  }, [activeThreadSummary, allHistoryThreads, projectThreads]);
+  const {
+    settingsOpen,
+    settingsHostActivated,
+    settingsDefaultSection,
+    handleSettingsOpenChange,
+  } = useSidebarSettings({
+    isMobile,
+    openMobile,
+    setOpenMobile,
+    windowFocused,
+    onBeforeOpen: threadsState.abortProjectPicker,
+  });
 
   return (
     <>
@@ -788,14 +331,14 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
               <>
                 <SidebarGroup className="p-0 px-1 pb-0.5 group-data-[collapsible=icon]:hidden">
                   <WorkspaceSwitcher
-                    activeWorkspaceId={activeWorkspaceId}
-                    onSwitch={handleSwitchWorkspace}
+                    activeWorkspaceId={threadsState.activeWorkspaceId}
+                    onSwitch={threadsState.handleSwitchWorkspace}
                   />
                 </SidebarGroup>
                 <SidebarGroup className="p-0 px-1 pb-0.5 group-data-[collapsible=icon]:px-0">
                   <SurfaceCreateButton
                     agentId={activeAgentId}
-                    workspacePath={activeTaskWorkspacePath}
+                    workspacePath={threadsState.activeTaskWorkspacePath}
                   />
                 </SidebarGroup>
               </>
@@ -819,35 +362,35 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
               </>
             )}
             {conversationNavigation &&
-              (fileExplorerTarget ? (
+              (threadsState.fileExplorerTarget ? (
                 <ProjectFileExplorerView
-                  target={fileExplorerTarget}
-                  fallbackWorkDir={activeWorkDir}
-                  onBack={() => setFileExplorerTarget(null)}
+                  target={threadsState.fileExplorerTarget}
+                  fallbackWorkDir={threadsState.activeWorkDir}
+                  onBack={() => threadsState.setFileExplorerTarget(null)}
                 />
               ) : (
                 <>
                   <ProjectsSection
-                    groups={projectOrder}
-                    byProject={byProject}
-                    projectIcons={projectOsSidebar.projectIconByName}
+                    groups={threadsState.projectOrder}
+                    byProject={threadsState.byProject}
+                    projectIcons={threadsState.projectIcons}
                     pathname={sidebarPathname}
-                    deletableProjects={deletableProjects}
-                    deletingProject={deletingProject}
-                    groupingEnabled={projectGroupingEnabled}
-                    runStatusByHref={runStatusByHref}
-                    onDeleteProject={deleteProject}
-                    onToggleGrouping={toggleProjectGrouping}
-                    onOpenFiles={openThreadFiles}
-                    onNewProject={() => void pickProjectFolder()}
+                    deletableProjects={threadsState.deletableProjects}
+                    deletingProject={threadsState.deletingProject}
+                    groupingEnabled={threadsState.projectGroupingEnabled}
+                    runStatusByHref={threadsState.runStatusByHref}
+                    onDeleteProject={threadsState.deleteProject}
+                    onToggleGrouping={threadsState.toggleProjectGrouping}
+                    onOpenFiles={threadsState.openThreadFiles}
+                    onNewProject={() => void threadsState.pickProjectFolder()}
                   />
                   <ChatsSection
-                    threads={sidebarHistoryThreads}
+                    threads={threadsState.sidebarHistoryThreads}
                     pathname={sidebarPathname}
                     label={t.sidebar.sectionChats}
                     agentId={activeAgentId}
-                    workspacePath={activeTaskWorkspacePath}
-                    runStatusByHref={runStatusByHref}
+                    workspacePath={threadsState.activeTaskWorkspacePath}
+                    runStatusByHref={threadsState.runStatusByHref}
                   />
                 </>
               ))}
@@ -855,62 +398,20 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
 
           {framed && conversationNavigation && (
             <SidebarFooter className="flex-row items-center justify-between gap-1 px-2 py-1.5 group-data-[collapsible=icon]:justify-center">
-              <button
-                type="button"
-                data-testid="workspace-focus-view-toggle"
-                aria-pressed={focusView}
-                onClick={toggleFocusView}
-                title={
-                  focusView
-                    ? "当前为极简视图（已折叠工程/进阶入口），点击恢复完整视图"
-                    : "切换极简视图：折叠工程监控与进阶菜单，聚焦日常对话与任务"
-                }
-                className={cn(
-                  "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors group-data-[collapsible=icon]:hidden",
-                  focusView
-                    ? "bg-primary/12 text-primary hover:bg-primary/20"
-                    : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
-                )}
-              >
-                {focusView ? (
-                  <SparklesIcon className="size-3" aria-hidden="true" />
-                ) : (
-                  <LayersIcon className="size-3" aria-hidden="true" />
-                )}
-                <span>{focusView ? "极简视图" : "完整视图"}</span>
-              </button>
-              <RemovedThreadsButton variant="corner" />
+              <FocusViewToggleRow
+                focusView={focusView}
+                onToggleFocusView={toggleFocusView}
+              />
             </SidebarFooter>
           )}
           {!framed && (
             <SidebarFooter className="border-t border-border-subtle p-1.5">
               {conversationNavigation && (
                 <div className="flex items-center justify-between gap-1 px-1 group-data-[collapsible=icon]:justify-center">
-                  <button
-                    type="button"
-                    data-testid="workspace-focus-view-toggle"
-                    aria-pressed={focusView}
-                    onClick={toggleFocusView}
-                    title={
-                      focusView
-                        ? "当前为极简视图（已折叠工程/进阶入口），点击恢复完整视图"
-                        : "切换极简视图：折叠工程监控与进阶菜单，聚焦日常对话与任务"
-                    }
-                    className={cn(
-                      "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors group-data-[collapsible=icon]:hidden",
-                      focusView
-                        ? "bg-primary/12 text-primary hover:bg-primary/20"
-                        : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
-                    )}
-                  >
-                    {focusView ? (
-                      <SparklesIcon className="size-3" aria-hidden="true" />
-                    ) : (
-                      <LayersIcon className="size-3" aria-hidden="true" />
-                    )}
-                    <span>{focusView ? "极简视图" : "完整视图"}</span>
-                  </button>
-                  <RemovedThreadsButton variant="corner" />
+                  <FocusViewToggleRow
+                    focusView={focusView}
+                    onToggleFocusView={toggleFocusView}
+                  />
                 </div>
               )}
               <AgentFooter />
