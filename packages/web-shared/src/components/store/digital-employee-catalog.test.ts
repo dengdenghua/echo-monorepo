@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { CloudExpertAgent } from "@/core/agents/agent-world-api";
 import { CURATED_ROLE_NAMES, CURATED_TEAM_IDS, FINANCE_TEAM_IDS, DIGITAL_EMPLOYEE_GROUPS, DIGITAL_EMPLOYEE_IDS, selectDigitalEmployees } from "./digital-employee-catalog";
 
-const source = JSON.parse(readFileSync("../extensions/workbuddy-experts/storefront/data/expert-store.json", "utf8"));
+const source = JSON.parse(
+  readFileSync(
+    resolve(
+      __dirname,
+      "../../../../../extensions/workbuddy-experts/storefront/data/expert-store.json",
+    ),
+    "utf8",
+  ),
+);
 const experts = source.experts.map((e: { plugin: string; expertType: string }) => ({ id: `wb_${e.plugin}`, is_team: e.expertType === "team" }) as CloudExpertAgent);
 describe("digital employee catalog", () => {
   it("groups restored finance roles and retained finance teams without duplicate memberships", () => {

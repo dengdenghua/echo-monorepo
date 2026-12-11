@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -17,14 +17,17 @@ import { describe, expect, it } from "vitest";
  * debt that is too large to clear in one pass: the only legal direction is
  * down, so any new violation turns CI red.
  */
-const root = process.cwd();
+const root = resolve(__dirname, "../..");
 // Normalize line endings so multi-line selectors match on CRLF checkouts too.
 const readCss = (path: string) =>
   readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n");
 const globalsCss = readCss("src/styles/globals.css");
 const echoTokensCss = readCss("src/styles/echo-tokens.css");
 const loginCss = readFileSync(join(root, "src/app/login/login.css"), "utf8");
-const indexHtml = readFileSync(join(root, "index.html"), "utf8");
+const indexHtml = readFileSync(
+  resolve(root, "../../apps/echo-ai-web/index.html"),
+  "utf8",
+);
 
 type Rgb = [number, number, number];
 

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -85,6 +85,7 @@ describe("readGraphPalette", () => {
 });
 
 describe("knowledge graph sources", () => {
+  const webSharedRoot = resolve(__dirname, "../../..");
   const files = [
     "src/components/workspace/knowledge-graph-panel.tsx",
     "src/components/workspace/knowledge-graph-view.tsx",
@@ -92,7 +93,7 @@ describe("knowledge graph sources", () => {
   ];
 
   it.each(files)("%s has no hand-picked colours", (file) => {
-    const source = readFileSync(join(process.cwd(), file), "utf8");
+    const source = readFileSync(join(webSharedRoot, file), "utf8");
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(source).not.toMatch(/\bbg-\[#/);
     expect(source).not.toMatch(

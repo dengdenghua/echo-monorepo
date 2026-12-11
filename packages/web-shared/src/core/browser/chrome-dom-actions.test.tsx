@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 
-import "../../../../extensions/echo-browser-relay/dom-actions.js";
+import "../../../../../extensions/echo-browser-relay/dom-actions.js";
 
 interface DomActionApi {
   run(action: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;

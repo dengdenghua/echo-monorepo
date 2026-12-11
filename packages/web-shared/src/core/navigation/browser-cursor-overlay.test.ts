@@ -24,10 +24,7 @@ describe("browser relay cursor overlay", () => {
       },
     });
     const source = readFileSync(
-      resolve(
-        process.cwd(),
-        "../extensions/echo-browser-relay/cursor-overlay.js",
-      ),
+      resolve(__dirname, "../../../../../extensions/echo-browser-relay/cursor-overlay.js"),
       "utf8",
     );
     window.eval(source);
@@ -91,8 +88,8 @@ describe("browser relay cursor overlay", () => {
 
   it("is loaded before page actions and bracketed around every relay command", () => {
     const extensionRoot = resolve(
-      process.cwd(),
-      "../extensions/echo-browser-relay",
+      __dirname,
+      "../../../../../extensions/echo-browser-relay",
     );
     const manifest = JSON.parse(
       readFileSync(resolve(extensionRoot, "manifest.json"), "utf8"),

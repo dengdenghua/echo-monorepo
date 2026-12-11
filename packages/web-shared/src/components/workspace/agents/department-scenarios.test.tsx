@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { renderWithProviders } from "@/test/harness";
 import {
   DEPARTMENT_SCENARIOS,
@@ -82,12 +83,13 @@ describe("department templates", () => {
         scenario.roles.length,
       );
       // `twin_*` roles live in the Echo catalog extension; the built-in
-      // personas stay under `agents/`. A scenario may mix both.
+      // personas stay under `packages/echo-runtime/agents/`. A scenario may mix both.
+      const repoRoot = resolve(__dirname, "../../../../../..");
       for (const [roleId] of scenario.roles) {
         const id = canonicalAgentId(roleId);
         expect(
-          existsSync(`../agents/${id}`) ||
-            existsSync(`../extensions/echo-agent-catalog/agents/${id}`),
+          existsSync(join(repoRoot, "packages/echo-runtime/agents", id)) ||
+            existsSync(join(repoRoot, "extensions/echo-agent-catalog/agents", id)),
         ).toBe(true);
       }
       expect(resolveDepartment(scenario, []).missing).toHaveLength(
