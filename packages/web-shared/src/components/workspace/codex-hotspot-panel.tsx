@@ -1,18 +1,32 @@
-import { ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon, TerminalIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
-import { failureDetail, untypedApi, type HttpMethod } from "@/core/api/request";
-import { hotspotModelConfig, hotspotOpenCodeConfig } from "@/core/agents/hotspot-config";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  hotspotModelConfig,
+  hotspotOpenCodeConfig,
+  hotspotSshTunnelCommand,
+} from "@/core/agents/hotspot-config";
+import { useI18n } from "@/core/i18n/hooks";
 
-type Member = {
-  id: string;
-  label: string;
-  expires: number;
-  used: number;
-  max_requests: number;
-  revoked: number;
+import {
+  CodexHotspotUsage,
+  type HotspotMember,
+  type HotspotUsageEntry,
+} from "./codex-hotspot-usage";
+import { hotspotAdminRequest } from "./settings/hotspot-api";
+import { hotspotSharingCopy } from "./settings/hotspot-copy";
+
+type Status = {
+  enabled: boolean;
+  port?: number;
+  members: HotspotMember[];
+  usage?: HotspotUsageEntry[];
 };
-type Status = { enabled: boolean; members: Member[] };
+
 type Invitation = {
   id: string;
   token: string;
@@ -20,37 +34,17 @@ type Invitation = {
   base_url: string;
 };
 
-const METHOD_MAP: Record<string, HttpMethod> = {
-  get: "get",
-  post: "post",
-  put: "put",
-  patch: "patch",
-  delete: "delete",
-};
-
-async function request<T>(
-  path: string,
-  method = "GET",
-  body?: unknown,
-): Promise<T> {
-  const httpMethod = METHOD_MAP[method.toLowerCase()] ?? "get";
-  return untypedApi[httpMethod]<T>(`/api/a2a/hotspot/${path}`, {
-    reason: "Codex hotspot management",
-    body,
-    errorMessage: (f) => {
-      const detail = failureDetail(f);
-      return typeof detail === "string" ? detail : "热点操作失败";
-    },
-  });
-}
-
 export function CodexHotspotPanel({
   onRoleRegistered,
 }: {
   onRoleRegistered?: () => void;
 }) {
+  const { locale } = useI18n();
+  const copy = hotspotSharingCopy(locale).host;
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [label, setLabel] = useState("");
@@ -59,14 +53,20 @@ export function CodexHotspotPanel({
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [taskEngine, setTaskEngine] = useState("codex");
   const [model, setModel] = useState("gpt-5.5");
+  const [modelEdited, setModelEdited] = useState(false);
   const [guestPort, setGuestPort] = useState(18322);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const hostPort = status?.port ?? 8322;
+
   const refresh = useCallback(async () => {
     try {
-      setStatus(await request<Status>("status"));
+      setStatus(await hotspotAdminRequest<Status>("status"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "无法读取热点状态");
+      setError(err instanceof Error ? err.message : copy.readStatusFailed);
     }
-  }, []);
+  }, [copy.readStatusFailed]);
+
   useEffect(() => {
     if (!open) return;
     void refresh();
@@ -75,6 +75,30 @@ export function CodexHotspotPanel({
     }, 5000);
     return () => clearInterval(timer);
   }, [open, refresh]);
+
+  useEffect(() => {
+    if (!open || !status?.enabled) return;
+    let alive = true;
+    void hotspotAdminRequest<{ models?: unknown }>("models")
+      .then((res) => {
+        if (!alive || !Array.isArray(res?.models)) return;
+        const models = res.models.filter(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        );
+        setAvailableModels(models);
+        const firstModel = models[0];
+        if (!modelEdited && firstModel) {
+          setModel(firstModel);
+        }
+      })
+      .catch(() => {
+        // Model discovery is best-effort enhancement; older servers omit this endpoint.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, status?.enabled, modelEdited]);
+
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -82,22 +106,61 @@ export function CodexHotspotPanel({
       await action();
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "热点操作失败");
+      setError(err instanceof Error ? err.message : copy.actionFailed);
     } finally {
       setBusy(false);
     }
   };
+
+  const copyPayload = async (key: string, build: () => string) => {
+    setError("");
+    try {
+      const text = build();
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      toast.success(copy.copied);
+      window.setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : copy.actionFailed);
+    }
+  };
+
+  const toggleAllowedModel = (modelId: string) => {
+    setSelectedModels((prev) =>
+      prev.includes(modelId)
+        ? prev.filter((item) => item !== modelId)
+        : [...prev, modelId],
+    );
+  };
+
+  const sshCommand =
+    guestPort >= 1 && guestPort <= 65535 && Number.isInteger(guestPort)
+      ? hotspotSshTunnelCommand(guestPort, hostPort)
+      : "";
+
   return (
-    <section className="border-b px-4 py-3 text-xs">
+    <section className="px-4 py-3.5 text-xs">
       <button
         type="button"
         className="flex w-full items-center justify-between gap-2 font-medium"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
       >
-        <span>共享我的模型</span>
+        <span className="inline-flex items-center gap-2">
+          <span>{copy.toggleTitle}</span>
+          {status && (
+            <Badge
+              variant={status.enabled ? "secondary" : "outline"}
+              className="h-5 px-1.5 text-[11px] font-normal"
+            >
+              {status.enabled ? copy.statusActive(hostPort) : copy.statusInactive}
+            </Badge>
+          )}
+        </span>
         <span className="inline-flex items-center gap-1 font-normal text-muted-foreground">
-          {open ? "收起" : "管理"}
+          {open ? copy.collapse : copy.manage}
           <ChevronDownIcon
             aria-hidden="true"
             className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`}
@@ -106,207 +169,285 @@ export function CodexHotspotPanel({
       </button>
       {open && (
         <div className="mt-3 space-y-3">
-          <p className="text-muted-foreground">
-            当前共享来源为本机 Codex 套餐。同事可在自己的 ECHO AI 模型设置中连接，也支持其他 Responses 客户端。
-            远程角色可选择 Codex 或 OpenCode。
-          </p>
-          <button
-            type="button"
-            disabled={busy || !status}
-            className="rounded border px-3 py-1.5 disabled:opacity-50"
-            onClick={() =>
-              void run(async () => {
-                await request("enabled", "POST", { enabled: !status?.enabled, task_engine: taskEngine });
-              })
-            }
-          >
-            {busy ? "处理中…" : status?.enabled ? "关闭热点" : "开启热点"}
-          </button>
+          <p className="text-muted-foreground">{copy.intro}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={status?.enabled ? "outline" : "default"}
+              size="sm"
+              disabled={busy || !status}
+              onClick={() =>
+                void run(async () => {
+                  await hotspotAdminRequest("enabled", "POST", {
+                    enabled: !status?.enabled,
+                    task_engine: taskEngine,
+                  });
+                })
+              }
+            >
+              {status?.enabled ? copy.turnOff : copy.turnOn}
+            </Button>
+            {status?.enabled && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await hotspotAdminRequest("local-role", "POST", {
+                      task_engine: taskEngine,
+                    });
+                    onRoleRegistered?.();
+                  })
+                }
+              >
+                {copy.addLocalRole(taskEngine === "opencode" ? "OpenCode" : "Codex")}
+              </Button>
+            )}
+          </div>
           {error && (
             <p role="alert" className="text-destructive">
               {error}
             </p>
           )}
           <label className="block">
-            远程角色引擎
-            <select value={taskEngine} onChange={(e) => setTaskEngine(e.target.value)} className="ml-2 rounded border bg-background p-1">
+            {copy.remoteEngineLabel}
+            <select
+              value={taskEngine}
+              onChange={(e) => setTaskEngine(e.target.value)}
+              className="ml-2 rounded-md border border-border-default bg-background px-2 py-1 text-xs"
+            >
               <option value="codex">Codex</option>
               <option value="opencode">OpenCode</option>
             </select>
           </label>
-          {taskEngine === "opencode" && <p className="text-muted-foreground">OpenCode 角色使用 Zen 的免费模型（需连接 OpenCode Zen 并填入 API Key），仅支持对话任务。</p>}
-          {status?.enabled && (
-            <button
-              type="button"
-              disabled={busy}
-              className="ml-2 rounded border px-3 py-1.5"
-              onClick={() =>
-                void run(async () => {
-                  await request("local-role", "POST", { task_engine: taskEngine });
-                  onRoleRegistered?.();
-                })
-              }
-            >
-              添加本机 {taskEngine === "opencode" ? "OpenCode" : "Codex"} 为远程角色
-            </button>
+          {taskEngine === "opencode" && (
+            <p className="text-muted-foreground">{copy.opencodeHint}</p>
           )}
           {status?.enabled && (
             <form
-              className="space-y-2"
+              className="space-y-2.5 rounded-lg border border-border-default bg-background/50 p-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 void run(async () => {
+                  const payload: Record<string, unknown> = {
+                    label,
+                    hours,
+                    max_requests: limit,
+                    task_engine: taskEngine,
+                  };
+                  if (selectedModels.length > 0) {
+                    payload.allowed_models = selectedModels;
+                  }
                   setInvitation(
-                    await request<Invitation>("members", "POST", {
-                      label,
-                      hours,
-                      max_requests: limit,
-                      task_engine: taskEngine,
-                    }),
+                    await hotspotAdminRequest<Invitation>("members", "POST", payload),
                   );
                 });
               }}
             >
               <label className="block">
-                同事名称
-                <input
+                {copy.colleagueNameLabel}
+                <Input
                   required
                   maxLength={80}
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
-                  className="mt-1 block w-full rounded border bg-background p-2"
+                  className="mt-1 h-8 text-xs"
                 />
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-3">
                 <label>
-                  有效小时
-                  <input
+                  {copy.hoursLabel}
+                  <Input
                     type="number"
                     min={1}
                     max={168}
                     value={hours}
                     onChange={(e) => setHours(Number(e.target.value))}
-                    className="mt-1 block w-24 rounded border bg-background p-2"
+                    className="mt-1 h-8 w-24 text-xs"
                   />
                 </label>
                 <label>
-                  调用次数上限
-                  <input
+                  {copy.limitLabel}
+                  <Input
                     type="number"
                     min={1}
                     max={10000}
                     value={limit}
                     onChange={(e) => setLimit(Number(e.target.value))}
-                    className="mt-1 block w-28 rounded border bg-background p-2"
+                    className="mt-1 h-8 w-28 text-xs"
                   />
                 </label>
               </div>
-              <p className="text-muted-foreground">
-                每个任务或模型请求计一次；这不是套餐积分。模型执行一个任务可能需要多次请求。
-              </p>
-              <button
-                disabled={busy || !label.trim()}
-                type="submit"
-                className="rounded border px-3 py-1.5 disabled:opacity-50"
-              >
-                创建邀请
-              </button>
+              {availableModels.length > 0 && (
+                <details className="rounded border border-border-default/70 px-2.5 py-1.5">
+                  <summary className="cursor-pointer text-xs text-muted-foreground">
+                    {copy.allowedModelsSummary(selectedModels.length)}
+                  </summary>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {copy.allowedModelsHint}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {availableModels.map((item) => (
+                      <label key={item} className="inline-flex items-center gap-1 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={selectedModels.includes(item)}
+                          onChange={() => toggleAllowedModel(item)}
+                        />
+                        <span>{item}</span>
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <p className="text-muted-foreground">{copy.quotaHint}</p>
+              <Button disabled={busy || !label.trim()} type="submit" size="sm">
+                {copy.createInvite}
+              </Button>
             </form>
           )}
           {invitation && (
-            <div className="space-y-2 rounded border p-2">
-              <p>连接资料（凭证仅显示本次，请私下交给受邀同事）</p>
+            <div className="space-y-2.5 rounded-lg border border-border-default bg-background/60 p-3">
+              <p className="font-medium text-foreground">{copy.invitationTitle}</p>
               <label className="block">
-                访问凭证
-                <input
+                {copy.tokenFieldLabel}
+                <Input
                   readOnly
                   type="password"
                   value={invitation.token}
-                  className="block w-full rounded border bg-background p-1"
+                  className="mt-1 h-8 text-xs"
                 />
               </label>
-              <button
-                type="button"
-                className="rounded border px-2 py-1"
-                onClick={() =>
-                  void run(async () => {
-                    await navigator.clipboard.writeText(
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    void copyPayload("credentials", () =>
                       JSON.stringify(invitation, null, 2),
-                    );
-                  })
-                }
-              >
-                复制连接资料
-              </button>
-              <p className="break-all">任务角色地址：{invitation.task_url}</p>
-              <p className="break-all">
-                模型地址：{invitation.base_url}（Responses）
+                    )
+                  }
+                >
+                  {copiedKey === "credentials" ? (
+                    <CheckIcon className="size-3" aria-hidden="true" />
+                  ) : (
+                    <CopyIcon className="size-3" aria-hidden="true" />
+                  )}
+                  {copiedKey === "credentials" ? copy.copied : copy.copyCredentials}
+                </Button>
+              </div>
+              <p className="break-all text-muted-foreground">
+                {copy.taskUrlPrefix}
+                {invitation.task_url}
               </p>
-              <p className="text-muted-foreground">
-                同事先建立到本机的 SSH 8322
-                端口隧道。任务模式在「添加远程角色」填写地址和凭证；模型模式配置自定义
-                Responses 服务。
+              <p className="break-all text-muted-foreground">
+                {copy.baseUrlPrefix}
+                {invitation.base_url}（Responses）
               </p>
-              <label className="block">
-                同事端模型隧道端口
-                <input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={guestPort}
-                  onChange={(event) => setGuestPort(Number(event.target.value))}
-                  className="mt-1 block w-28 rounded border bg-background p-1"
-                />
-              </label>
-              <button
-                type="button"
-                className="rounded border px-2 py-1"
-                onClick={() =>
-                  void run(async () => {
-                    await navigator.clipboard.writeText(
-                      hotspotModelConfig(guestPort),
-                    );
-                  })
-                }
-              >
-                复制 Codex 模型配置
-              </button>
-              <label className="block">模型 ID<input value={model} onChange={(e) => setModel(e.target.value)} className="ml-2 rounded border bg-background p-1" /></label>
-              <button type="button" className="rounded border px-2 py-1" onClick={() => void run(async () => { await navigator.clipboard.writeText(hotspotOpenCodeConfig(guestPort, model)); })}>复制 OpenCode 模型配置</button>
-              <p className="text-muted-foreground">
-                配置不含凭证。将邀请凭证放入同事端 ECHO_HOTSPOT_TOKEN 环境变量，
-                合并配置时保留原有模型选择。Codex 配置关闭自动重试；OpenCode 的重试由其客户端控制。
-                这里只修改模型隧道端口，任务角色仍使用 8322 端口。
-              </p>
+              <p className="text-muted-foreground">{copy.tunnelHint(hostPort)}</p>
+              {sshCommand && (
+                <div className="space-y-1.5 rounded border border-border-default/70 bg-muted/30 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                      <TerminalIcon className="size-3" aria-hidden="true" />
+                      {copy.sshCommandLabel}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() =>
+                        void copyPayload("ssh", () =>
+                          hotspotSshTunnelCommand(guestPort, hostPort),
+                        )
+                      }
+                    >
+                      {copiedKey === "ssh" ? copy.copied : copy.copySshCommand}
+                    </Button>
+                  </div>
+                  <code className="block break-all font-mono text-[11px] text-muted-foreground">
+                    {sshCommand}
+                  </code>
+                </div>
+              )}
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="block">
+                  {copy.guestPortLabel}
+                  <Input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={guestPort}
+                    onChange={(event) => setGuestPort(Number(event.target.value))}
+                    className="mt-1 h-8 w-28 text-xs"
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    void copyPayload("codex", () => hotspotModelConfig(guestPort))
+                  }
+                >
+                  {copiedKey === "codex" ? copy.copied : copy.copyCodexConfig}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="block">
+                  {copy.modelIdLabel}
+                  <Input
+                    value={model}
+                    onChange={(e) => {
+                      setModelEdited(true);
+                      setModel(e.target.value);
+                    }}
+                    className="mt-1 h-8 w-44 text-xs"
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    void copyPayload("opencode", () =>
+                      hotspotOpenCodeConfig(guestPort, model),
+                    )
+                  }
+                >
+                  {copiedKey === "opencode" ? copy.copied : copy.copyOpenCodeConfig}
+                </Button>
+              </div>
+              <p className="text-muted-foreground">{copy.configNote(hostPort)}</p>
             </div>
           )}
-          {status?.members.map((member) => (
-            <div
-              key={member.id}
-              className="flex items-center justify-between gap-2 rounded border p-2"
-            >
-              <span>
-                {member.label} · {member.used}/{member.max_requests} 次 ·{" "}
-                {member.revoked
-                  ? "已撤销"
-                  : member.expires * 1000 <= Date.now()
-                    ? "已过期"
-                    : "有效"}
-              </span>
-              <button
-                type="button"
-                disabled={busy || Boolean(member.revoked)}
-                onClick={() =>
-                  void run(async () => {
-                    await request(`members/${member.id}`, "DELETE");
-                    if (invitation?.id === member.id) setInvitation(null);
-                  })
-                }
-              >
-                撤销
-              </button>
-            </div>
-          ))}
+          <CodexHotspotUsage
+            members={status?.members ?? []}
+            usage={status?.usage}
+            busy={busy}
+            copy={copy}
+            onExtend={(memberId) =>
+              void run(async () => {
+                await hotspotAdminRequest(`members/${memberId}`, "PATCH", {
+                  add_hours: 8,
+                  add_requests: 50,
+                });
+              })
+            }
+            onRevoke={(memberId) =>
+              void run(async () => {
+                await hotspotAdminRequest(`members/${memberId}`, "DELETE");
+                if (invitation?.id === memberId) setInvitation(null);
+              })
+            }
+          />
         </div>
       )}
     </section>

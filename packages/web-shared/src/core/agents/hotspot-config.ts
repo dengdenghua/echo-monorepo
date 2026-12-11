@@ -39,3 +39,77 @@ export function hotspotOpenCodeConfig(port: number, model: string): string {
     },
   }, null, 2);
 }
+
+/** Command for the guest to forward a local loopback port to the host hotspot. */
+export function hotspotSshTunnelCommand(
+  guestPort: number,
+  hostPort = 8322,
+  hostTarget = "<user@host>",
+): string {
+  hotspotModelConfig(guestPort);
+  if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) {
+    throw new Error("主机热点端口必须在 1 到 65535 之间");
+  }
+  const host = hostTarget.trim() || "<user@host>";
+  return `ssh -N -L ${guestPort}:127.0.0.1:${hostPort} ${host}`;
+}
+
+export interface ParsedHotspotInvitation {
+  baseUrl?: string;
+  token?: string;
+  taskUrl?: string;
+  label?: string;
+}
+
+function readOptionalString(record: object, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    if (key in record) {
+      const value = Reflect.get(record, key);
+      if (typeof value === "string" && value.trim()) {
+        return value.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Parse pasted invitation JSON (or key-value text) copied from "复制连接资料". */
+export function parseHotspotInvitationText(raw: string): ParsedHotspotInvitation | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const baseUrl = readOptionalString(parsed, ["base_url", "baseUrl"]);
+        const token = readOptionalString(parsed, ["token", "api_key", "apiKey"]);
+        const taskUrl = readOptionalString(parsed, ["task_url", "taskUrl"]);
+        const label = readOptionalString(parsed, ["label", "name"]);
+        if (baseUrl || token) {
+          return { baseUrl, token, taskUrl, label };
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  let baseUrl: string | undefined;
+  let token: string | undefined;
+  for (const line of trimmed.split(/\r?\n/)) {
+    const clean = line.trim();
+    if (!clean) continue;
+    const urlMatch = clean.match(/(https?:\/\/[^\s"'<>]+\/v1)/i);
+    if (urlMatch && !baseUrl) {
+      baseUrl = urlMatch[1];
+    }
+    const tokenMatch = clean.match(
+      /^(?:访问凭证|邀请凭证|token|api[_-]?key)\s*[:：=]\s*([^\s"'`]+)$/i,
+    );
+    if (tokenMatch && !token) {
+      token = tokenMatch[1];
+    }
+  }
+  if (!baseUrl && !token) return null;
+  return { baseUrl, token };
+}

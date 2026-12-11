@@ -29,7 +29,9 @@ it("connects and registers a Responses source in Echo without requiring a Codex 
     return { ok: true, json: async () => ({ _status: { ok: true } }) };
   });
   vi.stubGlobal("fetch", fetchMock);
-  renderWithProviders(<EchoModelHotspotSettings onConnected={onConnected} />);
+  renderWithProviders(<EchoModelHotspotSettings onConnected={onConnected} />, {
+    locale: "zh-CN",
+  });
   expect(fetchMock).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("连接共享模型"));
   expect(screen.getByLabelText("模型地址")).toHaveValue("");
@@ -62,4 +64,26 @@ it("connects and registers a Responses source in Echo without requiring a Codex 
     ([, init]) => init?.method === "PUT",
   );
   expect(saved[0]?.[0]).not.toBe(saved[1]?.[0]);
+});
+
+it("auto-fills URL, token, and label when pasting invitation JSON", async () => {
+  vi.stubGlobal("fetch", vi.fn());
+  renderWithProviders(<EchoModelHotspotSettings onConnected={vi.fn()} />, {
+    locale: "zh-CN",
+  });
+  fireEvent.click(screen.getByText("连接共享模型"));
+  const urlInput = screen.getByLabelText("模型地址");
+  fireEvent.paste(urlInput, {
+    clipboardData: {
+      getData: () =>
+        JSON.stringify({
+          label: "同事丙",
+          base_url: "http://127.0.0.1:18322/v1",
+          token: "pasted-token-xyz",
+        }),
+    },
+  });
+  expect(urlInput).toHaveValue("http://127.0.0.1:18322/v1");
+  expect(screen.getByLabelText("邀请凭证")).toHaveValue("pasted-token-xyz");
+  expect(screen.getByLabelText("连接名称")).toHaveValue("同事丙");
 });

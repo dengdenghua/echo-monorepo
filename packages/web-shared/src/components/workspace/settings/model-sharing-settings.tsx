@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Users, Radio } from "lucide-react";
 
 import { canManageInstanceSettings } from "@/core/auth/control-plane-access";
+import { useI18n } from "@/core/i18n/hooks";
 import { useOptionalAuth } from "@/providers/AuthProvider";
 
 import { EchoModelHotspotSettings } from "./echo-model-hotspot";
+import { hotspotSharingCopy } from "./hotspot-copy";
 import { TeamGatewaySettings } from "./team-gateway-settings";
 
 export function ModelSharingSettings({
@@ -14,6 +16,8 @@ export function ModelSharingSettings({
   onConnected: () => void;
   hideHeader?: boolean;
 }) {
+  const { locale } = useI18n();
+  const copy = hotspotSharingCopy(locale);
   const [mode, setMode] = useState<"personal" | "team">("personal");
   const auth = useOptionalAuth();
   // The team gateway is configured by this computer's administrator; for
@@ -24,27 +28,25 @@ export function ModelSharingSettings({
   );
   return (
     <section
-      aria-label={hideHeader ? "热点" : "模型共享"}
+      aria-label={hideHeader ? "热点" : copy.sectionLabel}
       className={
         hideHeader ? "space-y-4" : "space-y-4 rounded-xl border p-4 sm:p-5"
       }
     >
       {!hideHeader ? (
         <div>
-          <h3 className="font-medium">模型共享</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            连接同事或团队提供的模型，在自己的 ECHO AI 中使用。
-          </p>
+          <h3 className="font-medium">{copy.title}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{copy.subtitle}</p>
         </div>
       ) : null}
       <div
         className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-        aria-label="共享方式"
+        aria-label={copy.modeAriaLabel}
       >
         {(
           [
-            ["personal", "个人共享", "连接同事的模型，或分享自己的模型", Radio],
-            ["team", "团队模型", "使用团队统一配置的模型与成员授权", Users],
+            ["personal", copy.personalModeTitle, copy.personalModeDescription, Radio],
+            ["team", copy.teamModeTitle, copy.teamModeDescription, Users],
           ] as const
         ).map(([id, title, description, Icon]) => (
           <button
@@ -69,10 +71,14 @@ export function ModelSharingSettings({
       </div>
       <div hidden={mode !== "team"}>
         {canManageTeam ? (
-          <TeamGatewaySettings embedded onConnected={onConnected} />
+          <TeamGatewaySettings
+            embedded
+            active={mode === "team"}
+            onConnected={onConnected}
+          />
         ) : (
           <p className="rounded-lg border border-dashed px-3 py-4 text-sm text-muted-foreground">
-            团队模型由这台电脑的管理员配置。需要使用时，请让管理员在设置里连接团队网关。
+            {copy.teamAdminOnlyHint}
           </p>
         )}
       </div>

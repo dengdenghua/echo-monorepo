@@ -27,7 +27,9 @@ it("does not call admin-only team gateway endpoints for an ordinary account", ()
     json: async () => ({ connections: [] }),
   }));
   vi.stubGlobal("fetch", fetchMock);
-  renderWithProviders(<ModelSharingSettings onConnected={vi.fn()} />);
+  renderWithProviders(<ModelSharingSettings onConnected={vi.fn()} />, {
+    locale: "zh-CN",
+  });
   fireEvent.click(screen.getByRole("button", { name: /团队模型.*使用/ }));
   expect(screen.getByText(/团队模型由这台电脑的管理员配置/)).toBeVisible();
   expect(screen.queryByText("加入团队")).toBeNull();
@@ -44,13 +46,16 @@ it("keeps connection drafts while switching sharing modes without submitting", (
     json: async () => ({ connections: [] }),
   }));
   vi.stubGlobal("fetch", fetchMock);
-  renderWithProviders(<ModelSharingSettings onConnected={vi.fn()} />);
+  renderWithProviders(<ModelSharingSettings onConnected={vi.fn()} />, {
+    locale: "zh-CN",
+  });
   expect(screen.getByLabelText("模型地址")).not.toBeVisible();
   fireEvent.click(screen.getByText("连接共享模型"));
   fireEvent.change(screen.getByLabelText("模型地址"), {
     target: { value: "https://example.com/v1" },
   });
   expect(screen.getByRole("button", { name: "验证并读取模型" })).toBeDisabled();
+  expect(fetchMock).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: /团队模型.*使用/ }));
   expect(screen.getByLabelText("模型地址")).not.toBeVisible();
   fireEvent.click(screen.getByText("加入团队"));

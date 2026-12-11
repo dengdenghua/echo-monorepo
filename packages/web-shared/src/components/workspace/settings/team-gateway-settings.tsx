@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-import { failureDetail, untypedApi, type HttpMethod } from "@/core/api/request";
+import { Button } from "@/components/ui/button";
+
+import { teamGatewayRequest as api } from "./hotspot-api";
 
 type TeamModel = {
   id: string;
@@ -42,39 +44,16 @@ const emptyModel = {
 const inputClass = "mt-1 block w-full rounded border bg-background px-3 py-2";
 const buttonClass = "rounded border px-3 py-2 text-sm disabled:opacity-50";
 
-const METHOD_MAP: Record<string, HttpMethod> = {
-  get: "get",
-  post: "post",
-  put: "put",
-  patch: "patch",
-  delete: "delete",
-};
-
-async function api<T>(
-  path: string,
-  method = "GET",
-  body?: unknown,
-): Promise<T> {
-  const httpMethod = METHOD_MAP[method.toLowerCase()] ?? "get";
-  return untypedApi[httpMethod]<T>(path, {
-    reason: "Team gateway settings API",
-    body,
-    errorMessage: (f) => {
-      const detail = failureDetail(f);
-      return typeof detail === "string"
-        ? detail
-        : "请求失败，请检查输入和网关状态";
-    },
-  });
-}
 const admin = "/api/team-gateway/admin/";
 
 export function TeamGatewaySettings({
   onConnected,
   embedded = false,
+  active = true,
 }: {
   onConnected: () => void;
   embedded?: boolean;
+  active?: boolean;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [draft, setDraft] = useState(emptyModel);
@@ -92,11 +71,13 @@ export function TeamGatewaySettings({
   const [connections, setConnections] = useState<Joined[]>([]);
   const [connectionsLoaded, setConnectionsLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [adminOpen, setAdminOpen] = useState(false);
   const onConnectedRef = useRef(onConnected);
   useEffect(() => {
     onConnectedRef.current = onConnected;
   }, [onConnected]);
   useEffect(() => {
+    if (!active) return;
     let alive = true;
     let previous = "";
     const load = async () => {
@@ -129,7 +110,7 @@ export function TeamGatewaySettings({
       window.clearInterval(timer);
       window.removeEventListener("focus", focus);
     };
-  }, []);
+  }, [active]);
   const refresh = async () => setStatus(await api<Status>(admin + "status"));
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -157,10 +138,11 @@ export function TeamGatewaySettings({
           </p>
         </div>
       )}
-      <details className="rounded-lg border p-4">
-        <summary className="cursor-pointer text-sm font-medium">
-          加入团队
-        </summary>
+      <div className="divide-y rounded-xl border border-border-default bg-card/45">
+        <details className="px-4 py-3.5">
+          <summary className="cursor-pointer text-sm font-medium">
+            加入团队
+          </summary>
         <fieldset disabled={busy} className="mt-4 space-y-3">
           <legend className="sr-only">接入团队</legend>
           <label className="block text-sm">
@@ -220,94 +202,26 @@ export function TeamGatewaySettings({
           </p>
         </fieldset>
       </details>
-      {loadError && (
-        <p role="alert" className="text-sm text-destructive">
-          {loadError}
-        </p>
-      )}
-      {connectionsLoaded && !loadError && connections.length === 0 && (
-        <p className="text-sm text-muted-foreground">
-          尚未加入团队。加入后，授权模型会自动显示在模型选择器中。
-        </p>
-      )}
-      {connections.map((connection) => (
-        <div
-          key={connection.id}
-          className="space-y-2 rounded border p-3 text-sm"
+      <div className="px-4 py-3.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-expanded={adminOpen}
+          onClick={() => setAdminOpen((prev) => !prev)}
         >
-          <p>
-            {connection.base_url} ·{" "}
-            {connection.error
-              ? "同步异常"
-              : connection.connected
-                ? "已连接"
-                : "待恢复兑换"}{" "}
-            · {connection.models.length} 个模型
-          </p>
-          {connection.error && (
-            <p role="alert" className="text-destructive">
-              {connection.error}
-            </p>
-          )}
-          <p>
-            {connection.models.length
-              ? connection.models.map((m) => m.display_name).join("、")
-              : "暂无可用团队模型"}
-          </p>
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const result = await api<Joined>(
-                  `/api/team-gateway/connections/${connection.id}/sync`,
-                  "POST",
-                  {},
-                );
-                setConnections((previous) =>
-                  previous.map((c) => (c.id === result.id ? result : c)),
-                );
-                onConnected();
-                if (result.error) throw new Error(result.error);
-                setMessage("团队模型目录已同步。");
-              })
-            }
-          >
-            立即同步
-          </button>
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await api(
-                  `/api/team-gateway/connections/${connection.id}`,
-                  "DELETE",
-                );
-                setConnections((previous) =>
-                  previous.filter((c) => c.id !== connection.id),
-                );
-                onConnected();
-              })
-            }
-          >
-            断开团队连接
-          </button>
-        </div>
-      ))}
-      <details>
-        <summary className="cursor-pointer">管理本机团队网关</summary>
-        <div className="mt-3 space-y-4">
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={busy}
-            onClick={() => void run(refresh)}
-          >
-            加载 / 启动网关
-          </button>
+          管理本机团队网关
+        </Button>
+        {adminOpen ? (
+          <div className="mt-3 space-y-4">
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy}
+              onClick={() => void run(refresh)}
+            >
+              加载 / 启动网关
+            </button>
           {status && (
             <>
               <p className="text-sm">
@@ -585,8 +499,89 @@ export function TeamGatewaySettings({
               </details>
             </>
           )}
+          </div>
+        ) : null}
+      </div>
+      </div>
+      {loadError && (
+        <p role="alert" className="text-sm text-destructive">
+          {loadError}
+        </p>
+      )}
+      {connectionsLoaded && !loadError && connections.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          尚未加入团队。加入后，授权模型会自动显示在模型选择器中。
+        </p>
+      )}
+      {connections.map((connection) => (
+        <div
+          key={connection.id}
+          className="space-y-2 rounded-xl border border-border-default bg-card/45 p-4 text-sm"
+        >
+          <p>
+            {connection.base_url} ·{" "}
+            {connection.error
+              ? "同步异常"
+              : connection.connected
+                ? "已连接"
+                : "待恢复兑换"}{" "}
+            · {connection.models.length} 个模型
+          </p>
+          {connection.error && (
+            <p role="alert" className="text-destructive">
+              {connection.error}
+            </p>
+          )}
+          <p>
+            {connection.models.length
+              ? connection.models.map((m) => m.display_name).join("、")
+              : "暂无可用团队模型"}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const result = await api<Joined>(
+                    `/api/team-gateway/connections/${connection.id}/sync`,
+                    "POST",
+                    {},
+                  );
+                  setConnections((previous) =>
+                    previous.map((c) => (c.id === result.id ? result : c)),
+                  );
+                  onConnected();
+                  if (result.error) throw new Error(result.error);
+                  setMessage("团队模型目录已同步。");
+                })
+              }
+            >
+              立即同步
+            </button>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await api(
+                    `/api/team-gateway/connections/${connection.id}`,
+                    "DELETE",
+                  );
+                  setConnections((previous) =>
+                    previous.filter((c) => c.id !== connection.id),
+                  );
+                  onConnected();
+                })
+              }
+            >
+              断开团队连接
+            </button>
+          </div>
         </div>
-      </details>
+      ))}
       {message && (
         <p role="status" className="text-sm">
           {message}
