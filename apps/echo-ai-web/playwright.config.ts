@@ -25,6 +25,7 @@ export default defineConfig({
   // belong to playwright.full.config.ts and must never leak into this lane.
   testMatch: [
     "chat.spec.ts",
+    "startup-status.spec.ts",
     "inline-visual.spec.ts",
     "native-ui.spec.ts",
     "stream-output-layout.spec.ts",
