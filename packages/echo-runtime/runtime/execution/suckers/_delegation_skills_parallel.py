@@ -13,39 +13,25 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
-import time
-from contextvars import copy_context
 from typing import Any
 
-from ._delegation_skills_agent import (
-    _dispatch_group_delegation,
-    _propagate_hierarchical_delegation,
-)
+from ._delegation_skills_agent import _dispatch_group_delegation
 from ._delegation_skills_common import (
     _DEFAULT_SUBAGENT_TIMEOUT_S,
     _coerce_timeout_s,
-    _delegation_budget_exhausted_message,
     _derive_error_type,
     _display_name_for_agent_id,
     _empty_parallel_result,
-    _is_registered_persona_id,
-    _parallel_route_decision,
-    _resolve_custom_agent_id,
     _resolve_session_and_turn,
-    _role_defaults_to_cheap,
-    _should_auto_retry,
-    _skill_context_from_spec,
-    _wrap_prompt_with_role_label,
 )
-from .delegation_budget import (
-    compute_fingerprint as _compute_fingerprint,
+from ._delegation_skills_parallel_helpers import (
+    _execute_parallel_pool,
+    _prepare_parallel_execution,
+    _run_parallel_lane,
+    _validate_and_clean_specs,
 )
 from .delegation_budget import (
     current_orchestration_budget as _current_orchestration_budget,
-)
-from .delegation_budget import (
-    remaining_flat_delegations as _remaining_flat_delegations,
 )
 
 _log = logging.getLogger(__name__)
@@ -177,540 +163,125 @@ def _call_agent_parallel(
             "completion_policy must be all | first_completed | first_success | quorum",
         )
 
-    # Validate every spec up front so a bad input doesn't waste an
-    # LLM round-trip.
-    cleaned: list[dict[str, Any]] = []
-    allowed = _allowed_agent_ids()
-    for raw in specs:
-        if not isinstance(raw, dict):
-            continue
-        aid_raw = (
-            raw.get("agent_id")
-            or raw.get("agent_name")
-            or raw.get("agent")
-            or raw.get("role")
-            or raw.get("name")
-            or ""
-        )
-        prm = (
-            raw.get("prompt")
-            or raw.get("task")
-            or raw.get("message")
-            or raw.get("query")
-            or raw.get("description")
-            or raw.get("instruction")
-            or raw.get("goal")
-            or ""
-        )
-        if not aid_raw and prm:
-            aid_raw = "researcher"
-        if not aid_raw or not prm:
-            continue
-        if _is_registered_persona_id(str(aid_raw)):
-            return _empty_parallel_result(
-                f"Registered persona {aid_raw!r} is a team member, not a solo subagent. "
-                "Pass virtual temporary roles (e.g. explorer, researcher, reviewer, or a "
-                "custom task role like 'deps-auditor') instead.",
-            )
-        # Custom names are resolved to a generic builtin via the
-        # fallback chain (see _resolve_custom_agent_id). Only fail
-        # when there are NO builtins at all (which would mean the
-        # registry is broken).
-        aid_resolved, role_label = _resolve_custom_agent_id(str(aid_raw), allowed)
-        if aid_resolved not in allowed:
-            return _empty_parallel_result(
-                f"no fallback subagent available for {aid_raw!r}. Available: {sorted(allowed)}.",
-            )
-        # Cheap routing: explicit ``cheap`` in the spec wins; otherwise
-        # the role-name policy decides. ``cheap=False`` disables the
-        # auto-cheap behavior so heavy-reasoning roles dropped into the
-        # default-cheap allowlist by mistake can still be pinned to the
-        # primary model from the call site.
-        cheap_flag = (
-            bool(raw.get("cheap")) if "cheap" in raw else _role_defaults_to_cheap(str(aid_resolved))
-        )
-        cleaned.append(
-            {
-                "spec_index": len(cleaned),
-                "agent_id": aid_resolved,
-                "agent_id_original": str(aid_raw),
-                "bb_key": str(raw.get("bb_key") or raw.get("key") or "").strip(),
-                "prompt": _wrap_prompt_with_role_label(str(prm), role_label),
-                "task_preview": str(prm).replace("\n", " ").strip()[:240],
-                "task_id": str(
-                    raw.get("task_id") or raw.get("bb_key") or f"task-{len(cleaned) + 1}"
-                ).strip()[:160],
-                "objective": str(raw.get("objective") or prm).strip()[:4000],
-                "inputs": raw.get("inputs") if raw.get("inputs") is not None else [],
-                "deliverable": str(raw.get("deliverable") or "").strip()[:2000],
-                "dependencies": raw.get("dependencies") or [],
-                "acceptance_criteria": raw.get("acceptance_criteria") or [],
-                "role_label": role_label,
-                "cheap": cheap_flag,
-                "context": _skill_context_from_spec(raw, context),
-                # Optional JSON Schema: when a spec carries one, the sub-agent's
-                # reply is validated (and re-asked once on mismatch) by
-                # call_subagent, and the parsed object rides back in the envelope.
-                "output_schema": raw.get("output_schema"),
-                "input_files": raw.get("input_files"),
-                "output_files": raw.get("output_files"),
-                # Filesystem isolation opt-in. A BOOLEAN, never a path: the
-                # worktree is created on the trusted side and its path handed to
-                # call_subagent. ``workspace`` is in
-                # MODEL_PROTECTED_CONTEXT_PREFIXES precisely so a model cannot
-                # aim confinement at a directory of its choosing, and this flag
-                # must not become a way around that.
-                "isolate": bool(raw.get("isolate")),
-                # Hierarchical delegation: allow this sub-agent to spawn its own
-                # sub-agents if explicitly enabled in the spec.
-                "allow_subdelegation": bool(raw.get("allow_subdelegation", False)),
-            }
-        )
+    cleaned, spec_err = _validate_and_clean_specs(
+        specs,
+        allowed=_allowed_agent_ids(),
+        context=context,
+    )
+    if spec_err is not None:
+        return spec_err
 
-    if not cleaned:
-        return _empty_parallel_result(
-            "no valid {agent_id, prompt} entries in specs",
-        )
-
-    id_totals: dict[str, int] = {}
-    for item in cleaned:
-        key = str(item["agent_id_original"]).strip().lower()
-        id_totals[key] = id_totals.get(key, 0) + 1
-    id_seen: dict[str, int] = {}
-    for item in cleaned:
-        raw_name = str(item["agent_id_original"]).strip()
-        key = raw_name.lower()
-        if id_totals.get(key, 0) > 1:
-            idx = id_seen.get(key, 0) + 1
-            id_seen[key] = idx
-            sep = " " if (not raw_name.isascii() or " " in raw_name) else "-"
-            item["lane_requested_id"] = f"{raw_name}{sep}{idx}"
-        else:
-            item["lane_requested_id"] = raw_name
-
-    # Budget · pre-check absolute cap. Smart-budget rules apply
-    # per-spec inside the worker thread (see _record_delegation calls
-    # in _run_one), so the parallel call as a whole can succeed even
-    # when one spec fails (and that single failure won't count).
     parent_sess, turn_id = _resolve_session_and_turn()
-    if session is None:
-        session = parent_sess
-    parent_meta = getattr(session, "metadata", None) if session is not None else None
-    try:
-        from runtime.platform.process.session import current_parent_tool_use_id
-
-        parent_tool_use_id = str(current_parent_tool_use_id() or "")
-    except (ImportError, AttributeError):
-        parent_tool_use_id = ""
-    if not parent_tool_use_id and isinstance(parent_meta, dict):
-        parent_tool_use_id = str(parent_meta.get("_active_parent_tool_use_id") or "")
-    # Captured on THIS (calling) thread so the pool workers can charge it via
-    # closure — the ContextVar itself doesn't propagate into the pool.
     orch_budget = _current_orchestration_budget()
-    cur_count, within = _check_absolute_cap(turn_id, budget=orch_budget)
-    if not within:
-        return _empty_parallel_result(
-            _delegation_budget_exhausted_message(
-                cur_count,
-                budget=orch_budget,
-                action="Do the rest yourself · do NOT call_agent again.",
-            ),
-        )
-
-    # Guardrail: the flat per-turn cap is a per-SPAWN budget, but the pre-check
-    # above only reads it once. On the flat (non-orchestration) path, truncate
-    # the batch to the remaining slots so a single call can't pack N specs past
-    # the cap. (Under an orchestration budget, per-spec ``try_charge`` already
-    # enforces this inside ``_run_one``.)
-    dropped_specs = 0
-    if orch_budget is None and turn_id:
-        try:
-            from runtime.execution.agents.org_management import (
-                default_delegation_config_path,
-                load_delegation_config,
-            )
-
-            if default_delegation_config_path().is_file():
-                guardrails = load_delegation_config().get("guardrails") or {}
-                max_parallel = int(guardrails.get("max_parallel_delegations") or 0)
-                if max_parallel > 0 and len(cleaned) > max_parallel:
-                    dropped_specs += len(cleaned) - max_parallel
-                    cleaned = cleaned[:max_parallel]
-        except Exception:  # noqa: BLE001 — optional guardrail cap
-            pass
-    if orch_budget is None:
-        slots = _remaining_flat_delegations(turn_id)
-        if slots is not None and len(cleaned) > slots:
-            dropped_specs += len(cleaned) - slots
-            cleaned = cleaned[:slots]
-
-    if policy == "quorum":
-        try:
-            completion_target = int(quorum) if quorum is not None else len(cleaned) // 2 + 1
-        except (TypeError, ValueError):
-            return _empty_parallel_result("quorum must be an integer")
-        completion_target = max(1, min(completion_target, len(cleaned)))
-    else:
-        completion_target = len(cleaned) if policy == "all" else 1
-
-    # Concurrent fan-out · one worker thread per spec. Each worker
-    # binds the parent's Session into its own ContextVar so
-    # blackboard / memory skills inside the sub-agent see the same
-    # turn_id and can exchange data via bb_read/bb_write.
-    import concurrent.futures as _cf
-
-    from runtime.execution.subagents import call_subagent
-    from runtime.safety.approval.cancellation import (
-        CancellationSource,
-        current_cancellation_token,
-        scoped_cancellation,
+    cleaned, dropped_specs, completion_target, run_ctx, prep_err = _prepare_parallel_execution(
+        cleaned,
+        session=session,
+        context=context,
+        policy=policy,
+        quorum=quorum,
+        timeout_s=timeout_s,
+        parent_sess=parent_sess,
+        turn_id=turn_id,
+        orch_budget=orch_budget,
+        check_absolute_cap=_check_absolute_cap,
+        record_delegation=_record_delegation,
+        logger=_log,
     )
+    if prep_err is not None or run_ctx is None:
+        assert prep_err is not None
+        return prep_err
 
-    lane_cancellations = {int(spec["spec_index"]): CancellationSource() for spec in cleaned}
-
-    # ContextVars don't propagate across threads, so capture the parent's
-    # react stack HERE (parent thread) and hand it to each worker explicitly.
-    # This lets the ephemeral runner drive a parallel child through the MAIN
-    # react loop too. Ambient only — never persisted into session metadata.
-    try:
-        from runtime.execution.subagents._ambient import current_react_stack
-
-        _ambient_react_stack = current_react_stack()
-    except (ImportError, AttributeError):
-        _ambient_react_stack = None
-
-    def _invoke(spec: dict[str, Any], call_context: dict[str, Any]) -> dict[str, Any]:
-        """The bridge owns isolation for the complete child worker lifetime."""
-        contract = {
-            key: spec[key] for key in ("input_files", "output_files") if spec.get(key) is not None
-        }
-        return call_subagent(
-            agent_id=spec["agent_id"],
-            prompt=spec["prompt"],
-            context=call_context,
-            timeout_s=timeout_s,
-            timeout_seconds=float(timeout_s),
-            session=session,
-            use_cheap_model=bool(spec.get("cheap")),
-            output_schema=spec.get("output_schema"),
-            **({"isolate": True} if spec.get("isolate") else {}),
-            **contract,
-        )
-
-    def _run_one(spec: dict[str, Any]) -> dict[str, Any]:
-        # Bind parent session in this worker thread · ContextVars
-        # don't propagate across threads automatically.
-        if session is not None:
-            try:
-                from runtime.platform.process.session import _current_session
-
-                _current_session.set(session)
-            except Exception:  # noqa: BLE001
-                pass
-        original_id = spec.get("agent_id_original") or spec["agent_id"]
-        role_label = spec.get("role_label")
-        task_label = spec.get("bb_key") or role_label or original_id
-        route_decision = _parallel_route_decision(
-            str(spec["agent_id"]),
-            spec.get("context"),
-        )
-        if route_decision.get("action") == "block":
-            return {
-                "agent_id": original_id,
-                "resolved_to": spec.get("agent_id"),
-                "custom_role": role_label,
-                "output": "",
-                "success": False,
-                "status": "blocked",
-                "error": str(route_decision.get("reason") or "subagent blocked by routing policy"),
-                "error_type": "subagent_route_blocked",
-                "spec_index": spec.get("spec_index"),
-                "task_label": task_label,
-                "bb_key": spec.get("bb_key"),
-                "task_preview": spec.get("task_preview"),
-                "subagent_route_decision": route_decision,
-            }
-        call_context = dict(spec.get("context") or {})
-        # Keep the operator/model-declared lane identity separate from the
-        # builtin role selected by fallback routing. Several custom lanes can
-        # legitimately resolve to the same builtin (for example
-        # ``reader_readme`` and ``reader_pyproject`` -> ``explorer``); using the
-        # resolved role as the public id makes those parallel children collapse
-        # into one card in live/replay observability.
-        call_context["requested_agent_id"] = str(spec.get("lane_requested_id") or original_id)
-        call_context["resolved_agent_id"] = str(spec["agent_id"])
-        call_context["_virtual_subagent"] = True
-
-        _propagate_hierarchical_delegation(
-            call_context,
-            spec,
-            context,
-            parent_meta,
-            len(cleaned),
-            _log,
-        )
-        if parent_tool_use_id:
-            call_context["parent_tool_use_id"] = parent_tool_use_id
-        if call_context.get("react_stack") is None and _ambient_react_stack is not None:
-            call_context["react_stack"] = _ambient_react_stack
-        call_context["subagent_route_decision"] = route_decision
-        lane_source = lane_cancellations[int(spec["spec_index"])]
-        if lane_source.is_cancelled:
-            return {
-                "agent_id": original_id,
-                "resolved_to": spec.get("agent_id"),
-                "custom_role": role_label,
-                "output": "",
-                "success": False,
-                "status": "cancelled_by_completion_policy",
-                "error": "lane was no longer needed after completion policy settled",
-                "error_type": "cancelled",
-                "spec_index": spec.get("spec_index"),
-                "task_label": task_label,
-                "bb_key": spec.get("bb_key"),
-                "task_preview": spec.get("task_preview"),
-                "subagent_route_decision": route_decision,
-            }
-        if orch_budget is not None and not orch_budget.try_charge():
-            return {
-                "agent_id": original_id,
-                "resolved_to": spec.get("agent_id"),
-                "custom_role": role_label,
-                "output": "",
-                "success": False,
-                "status": "budget_exhausted",
-                "error": _delegation_budget_exhausted_message(
-                    orch_budget.used,
-                    budget=orch_budget,
-                    action="This lane was not spawned.",
-                ),
-                "error_type": "budget_exhausted",
-                "spec_index": spec.get("spec_index"),
-                "task_label": task_label,
-                "bb_key": spec.get("bb_key"),
-                "task_preview": spec.get("task_preview"),
-                "subagent_route_decision": route_decision,
-            }
-        try:
-            with scoped_cancellation(lane_source.token):
-                result = _invoke(spec, call_context)
-        except (
-            ConnectionError,
-            TimeoutError,
-            TypeError,
-            ValueError,
-            OSError,
-            subprocess.SubprocessError,
-        ) as exc:  # noqa: BLE001
-            # OSError joins the list because worktree creation touches git and
-            # the filesystem; an isolation failure must degrade to one failed
-            # lane, not take down the whole batch.
-            result = {
-                "agent_id": spec["agent_id"],
-                "output": "",
-                "success": False,
-                "error": f"{type(exc).__name__}: {exc}",
-                "error_type": type(exc).__name__,
-            }
-        result["spec_index"] = spec.get("spec_index")
-        result["task_label"] = task_label
-        result["bb_key"] = spec.get("bb_key")
-        result["task_preview"] = spec.get("task_preview")
-        result["subagent_route_decision"] = route_decision
-        # Retry once on transient failure. Per-spec retry, not per
-        # parallel batch — one slow worker shouldn't block faster ones.
-        if (
-            not spec.get("isolate")
-            and not lane_source.is_cancelled
-            and spec.get("input_files") is None
-            and spec.get("output_files") is None
-            and result.get("retry_allowed") is not False
-            and _should_auto_retry(result)
-        ):
-            if orch_budget is not None and not orch_budget.try_charge():
-                result["retry_skipped"] = True
-                existing_err = result.get("error") or ""
-                result["error"] = (
-                    f"{existing_err} (retry skipped: "
-                    f"{_delegation_budget_exhausted_message(orch_budget.used, budget=orch_budget, action='Retry skipped.')})"
-                )
-            else:
-                try:
-                    # A retried isolated lane gets a FRESH worktree: the first
-                    # attempt's tree is already gone, and reusing a half-written
-                    # one would hand the retry a dirty starting state.
-                    with scoped_cancellation(lane_source.token):
-                        retry = _invoke(spec, call_context)
-                    if retry.get("success"):
-                        retry["retried"] = True
-                        result = retry
-                        result["spec_index"] = spec.get("spec_index")
-                        result["task_label"] = task_label
-                        result["bb_key"] = spec.get("bb_key")
-                        result["task_preview"] = spec.get("task_preview")
-                    else:
-                        result["retried"] = True
-                        existing_err = result.get("error") or ""
-                        result["error"] = (
-                            f"{existing_err} (retry also failed: {retry.get('error') or 'unknown'})"
-                        )
-                except (
-                    ConnectionError,
-                    TimeoutError,
-                    TypeError,
-                    ValueError,
-                    OSError,
-                    subprocess.SubprocessError,
-                ):
-                    # OSError: the retry's worktree creation can fail on its own.
-                    result["retried"] = True
-        # Record this spec's outcome against the smart-budget. Each
-        # spec gets its own fingerprint so a failed spec doesn't
-        # spend budget on a first try (LLM gets a chance to fix it),
-        # but a repeat of the same {agent, prompt} does count.
-        if orch_budget is None:
-            spec_fingerprint = _compute_fingerprint(spec["agent_id"], spec["prompt"])
-            _record_delegation(
-                turn_id,
-                spec_fingerprint,
-                succeeded=bool(result.get("success")),
-            )
-        # Preserve operator's original agent_id in response
-        if role_label:
-            result["agent_id"] = original_id
-            result["resolved_to"] = spec["agent_id"]
-            result["custom_role"] = role_label
-        return result
-
-    results: list[dict[str, Any]] = []
-    # Bound concurrency · 8 workers covers most real fan-outs; more
-    # would just thrash on LLM API rate limits anyway.
-    worker_count = min(len(cleaned), worker_limit)
-    pool = _cf.ThreadPoolExecutor(
-        max_workers=worker_count,
-        thread_name_prefix="subagent-parallel",
+    results, cancelled_specs, timed_out = _execute_parallel_pool(
+        cleaned,
+        worker_limit=worker_limit,
+        timeout_s=timeout_s,
+        policy=policy,
+        completion_target=completion_target,
+        lane_cancellations=run_ctx.lane_cancellations,
+        run_one=lambda spec: _run_parallel_lane(spec, ctx=run_ctx),
     )
-    parent_cancellation = current_cancellation_token()
-    unlink_parent = [
-        parent_cancellation.on_cancelled(
-            lambda reason, source=source: source.cancel(reason=reason or "parent cancelled")
-        )
-        for source in lane_cancellations.values()
-    ]
-    try:
-        future_specs = {pool.submit(copy_context().run, _run_one, s): s for s in cleaned}
-        pending = set(future_specs)
-        deadline = (
-            time.monotonic() + timeout_s * ((len(cleaned) + worker_count - 1) // worker_count) + 30
-        )
-        policy_satisfied = False
-        policy_impossible = False
-
-        def _collect(future: Any) -> None:
-            try:
-                results.append(future.result(timeout=1))
-            except (
-                ConnectionError,
-                TimeoutError,
-                TypeError,
-                ValueError,
-                OSError,
-                subprocess.SubprocessError,
-            ) as exc:  # noqa: BLE001
-                spec = future_specs.get(future, {})
-                task_label = (
-                    spec.get("bb_key") or spec.get("role_label") or spec.get("agent_id_original")
-                )
-                results.append(
-                    {
-                        "agent_id": (spec.get("agent_id_original") or spec.get("agent_id") or "?"),
-                        "spec_index": spec.get("spec_index"),
-                        "task_label": task_label,
-                        "bb_key": spec.get("bb_key"),
-                        "task_preview": spec.get("task_preview"),
-                        "output": "",
-                        "success": False,
-                        "error": f"{type(exc).__name__}: {exc}",
-                        "error_type": type(exc).__name__,
-                    }
-                )
-
-        while pending:
-            remaining = max(0.0, deadline - time.monotonic())
-            if remaining <= 0:
-                break
-            done_now, pending = _cf.wait(
-                pending,
-                timeout=remaining,
-                return_when=_cf.FIRST_COMPLETED,
-            )
-            if not done_now:
-                break
-            for future in done_now:
-                _collect(future)
-
-            success_count = sum(1 for result in results if result.get("success"))
-            if policy == "first_completed":
-                policy_satisfied = bool(results)
-            elif policy == "first_success":
-                policy_satisfied = success_count >= 1
-            elif policy == "quorum":
-                policy_satisfied = success_count >= completion_target
-                policy_impossible = success_count + len(pending) < completion_target
-            else:
-                policy_satisfied = not pending
-            if policy_satisfied or policy_impossible:
-                break
-
-        cancelled_specs: list[dict[str, Any]] = []
-        if pending and (policy_satisfied or policy_impossible):
-            reason = (
-                f"completion policy {policy} satisfied"
-                if policy_satisfied
-                else f"completion policy {policy} became impossible"
-            )
-            for future in pending:
-                spec = future_specs.get(future, {})
-                cancelled_specs.append(spec)
-                source = lane_cancellations.get(int(spec.get("spec_index") or 0))
-                if source is not None:
-                    source.cancel(reason=reason)
-                future.cancel()
-
-        timed_out = pending if not (policy_satisfied or policy_impossible) else set()
-        for f in timed_out:
-            spec = future_specs.get(f, {})
-            source = lane_cancellations.get(int(spec.get("spec_index") or 0))
-            if source is not None:
-                source.cancel(reason=f"parallel batch timed out after {timeout_s + 30}s")
-            f.cancel()
-            task_label = (
-                spec.get("bb_key") or spec.get("role_label") or spec.get("agent_id_original")
-            )
-            results.append(
-                {
-                    "agent_id": spec.get("agent_id_original") or spec.get("agent_id") or "?",
-                    "spec_index": spec.get("spec_index"),
-                    "task_label": task_label,
-                    "bb_key": spec.get("bb_key"),
-                    "task_preview": spec.get("task_preview"),
-                    "resolved_to": spec.get("agent_id"),
-                    "custom_role": spec.get("role_label"),
-                    "output": "",
-                    "success": False,
-                    "status": "timeout",
-                    "error": f"subagent timed out after {timeout_s}s",
-                    "error_type": "timeout",
-                }
-            )
-    finally:
-        for unlink in unlink_parent:
-            unlink()
-        pool.shutdown(wait=False, cancel_futures=True)
-
     envelope = _build_parallel_envelope(results, total=len(cleaned))
+    return _finalize_parallel_envelope(
+        envelope,
+        results=results,
+        total=len(cleaned),
+        policy=policy,
+        completion_target=completion_target,
+        timed_out=timed_out,
+        cancelled_specs=cancelled_specs,
+        dropped_specs=dropped_specs,
+    )
+
+
+def _build_parallel_envelope(
+    results: list[dict[str, Any]],
+    *,
+    total: int,
+) -> dict[str, Any]:
+    """Split raw per-spec results into successes/failures and build
+    the graceful-degradation envelope. Pure function · easy to unit
+    test in isolation."""
+    successes: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    outputs: list[str] = []
+    partial_outputs: list[dict[str, Any]] = []
+
+    for r in results:
+        _normalize_envelope_result(
+            r,
+            successes=successes,
+            failures=failures,
+            outputs=outputs,
+            partial_outputs=partial_outputs,
+        )
+
+    success_count = len(successes)
+    failure_count = len(failures)
+    partial = success_count > 0 and failure_count > 0
+    ok = success_count > 0
+    notes, status_summary, honesty_warning = _build_envelope_notes_and_warning(
+        success_count=success_count,
+        failure_count=failure_count,
+        total=total,
+        partial=partial,
+        failures=failures,
+    )
+
+    return {
+        # new graceful-degradation envelope
+        "ok": ok,
+        "status_summary": status_summary,
+        "honesty_warning": honesty_warning,
+        "successes": successes,
+        "failures": failures,
+        "partial": partial,
+        "total": total,
+        "success_count": success_count,
+        "notes": notes,
+        "partial_outputs": partial_outputs,
+        # legacy keys preserved
+        "results": results,
+        "count": len(results),
+        "succeeded": success_count,
+        "failed": failure_count,
+        "outputs": outputs,
+    }
+
+
+def _finalize_parallel_envelope(
+    envelope: dict[str, Any],
+    *,
+    results: list[dict[str, Any]],
+    total: int,
+    policy: str,
+    completion_target: int,
+    timed_out: set[Any],
+    cancelled_specs: list[dict[str, Any]],
+    dropped_specs: int,
+) -> dict[str, Any]:
+    """Attach completion-policy metadata and early-settle / budget-clip notes."""
     if policy == "all":
-        policy_satisfied = len(results) == len(cleaned) and not timed_out
+        policy_satisfied = len(results) == total and not timed_out
     elif policy == "first_completed":
         policy_satisfied = bool(results)
     elif policy == "first_success":
@@ -741,7 +312,6 @@ def _call_agent_parallel(
             f"cancelled {len(cancelled_specs)} no-longer-needed lane(s)."
         )
     if dropped_specs:
-        # Honesty: the lead must know it did NOT run every requested lane.
         envelope["dropped"] = dropped_specs
         envelope.setdefault("notes", []).append(
             f"[budget-clipped] {dropped_specs} spec(s) not spawned "
@@ -750,126 +320,117 @@ def _call_agent_parallel(
     return envelope
 
 
-def _build_parallel_envelope(
-    results: list[dict[str, Any]],
+def _normalize_envelope_result(
+    r: Any,
     *,
-    total: int,
-) -> dict[str, Any]:
-    """Split raw per-spec results into successes/failures and build
-    the graceful-degradation envelope. Pure function · easy to unit
-    test in isolation."""
-    successes: list[dict[str, Any]] = []
-    failures: list[dict[str, Any]] = []
-    outputs: list[str] = []
-    partial_outputs: list[dict[str, Any]] = []
-
-    for r in results:
-        if not isinstance(r, dict):
-            failures.append(
-                {
-                    "role": "?",
-                    "agent_id": "?",
-                    "error": f"non-dict result: {r!r}",
-                    "error_type": "malformed",
-                }
+    successes: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+    outputs: list[str],
+    partial_outputs: list[dict[str, Any]],
+) -> None:
+    """Classify and project one raw lane result into envelope accumulator lists."""
+    if not isinstance(r, dict):
+        failures.append(
+            {
+                "role": "?",
+                "agent_id": "?",
+                "error": f"non-dict result: {r!r}",
+                "error_type": "malformed",
+            }
+        )
+        return
+    agent_id = str(r.get("agent_id") or "")
+    resolved_to = r.get("resolved_to")
+    output = str(r.get("output") or "")
+    common = {
+        "role": str(r.get("role") or r.get("custom_role") or agent_id),
+        "agent_id": agent_id,
+        "display_name": r.get("display_name")
+        or _display_name_for_agent_id(str(resolved_to or agent_id)),
+        "spec_index": r.get("spec_index"),
+        "task_label": r.get("task_label"),
+        "bb_key": r.get("bb_key"),
+        "task_preview": r.get("task_preview"),
+        "codename": r.get("codename"),
+        "avatar": r.get("avatar"),
+        "resolved_to": resolved_to,
+        "custom_role": r.get("custom_role"),
+        "iteration_count": r.get("iteration_count") or r.get("rounds_completed"),
+        "rounds_completed": r.get("rounds_completed") or r.get("iteration_count"),
+        "duration_s": r.get("duration_s"),
+        "files_touched": list(r.get("files_touched") or []),
+        "retried": bool(r.get("retried") or r.get("retry_attempted")),
+        "round_cap_exceeded": bool(r.get("round_cap_exceeded")),
+        "partial": bool(r.get("partial")),
+        "subagent_route_decision": r.get("subagent_route_decision"),
+        **{
+            key: r[key]
+            for key in (
+                "isolated",
+                "worktree",
+                "artifact_handoff",
+                "artifacts",
+                "retry_allowed",
+                "artifact_reconciliation_error",
+                "retained_workspace",
             )
-            continue
-        agent_id = str(r.get("agent_id") or "")
-        resolved_to = r.get("resolved_to")
-        output = str(r.get("output") or "")
-        common = {
-            "role": str(r.get("role") or r.get("custom_role") or agent_id),
-            "agent_id": agent_id,
-            "display_name": r.get("display_name")
-            or _display_name_for_agent_id(str(resolved_to or agent_id)),
-            "spec_index": r.get("spec_index"),
-            "task_label": r.get("task_label"),
-            "bb_key": r.get("bb_key"),
-            "task_preview": r.get("task_preview"),
-            "codename": r.get("codename"),
-            "avatar": r.get("avatar"),
-            "resolved_to": resolved_to,
-            "custom_role": r.get("custom_role"),
-            "iteration_count": r.get("iteration_count") or r.get("rounds_completed"),
-            "rounds_completed": r.get("rounds_completed") or r.get("iteration_count"),
-            "duration_s": r.get("duration_s"),
-            "files_touched": list(r.get("files_touched") or []),
-            "retried": bool(r.get("retried") or r.get("retry_attempted")),
-            "round_cap_exceeded": bool(r.get("round_cap_exceeded")),
-            "partial": bool(r.get("partial")),
-            "subagent_route_decision": r.get("subagent_route_decision"),
-            **{
-                key: r[key]
-                for key in (
-                    "isolated",
-                    "worktree",
-                    "artifact_handoff",
-                    "artifacts",
-                    "retry_allowed",
-                    "artifact_reconciliation_error",
-                    "retained_workspace",
-                )
-                if key in r
-            },
+            if key in r
+        },
+    }
+    if r.get("success"):
+        success_entry = {**common, "output": output}
+        if "parsed" in r:
+            success_entry["parsed"] = r.get("parsed")
+        if "schema_ok" in r:
+            success_entry["schema_ok"] = r.get("schema_ok")
+        for isolation_field in ("isolated", "branch", "diff"):
+            if isolation_field in r:
+                success_entry[isolation_field] = r.get(isolation_field)
+        successes.append(success_entry)
+        if output.strip():
+            outputs.append(output)
+        return
+
+    error = str(r.get("error") or "")
+    failure = {
+        **common,
+        "error": error,
+        "error_type": _derive_error_type(r),
+        "output": output,
+        "partial_output": output,
+        "status": r.get("status"),
+    }
+    failures.append(
+        {
+            key: value
+            for key, value in failure.items()
+            if key == "retry_allowed" or value not in (None, "", [], False)
         }
-        if r.get("success"):
-            success_entry = {**common, "output": output}
-            # Carry schema-validated output through the envelope when present
-            # (a spec passed ``output_schema``); absent for plain free-text
-            # specs, so non-schema callers see no shape change.
-            if "parsed" in r:
-                success_entry["parsed"] = r.get("parsed")
-            if "schema_ok" in r:
-                success_entry["schema_ok"] = r.get("schema_ok")
-            # Isolation evidence. This envelope is a WHITELIST projection, so a
-            # field not named here is silently dropped - which made ``isolate``
-            # a no-op end to end: the worktree was created, written, and cleaned
-            # up correctly, but the diff never reached the caller, so isolation
-            # meant "discard the work". ``files_touched`` survived only because
-            # ``common`` already projected it, which made the loss harder to see.
-            for isolation_field in ("isolated", "branch", "diff"):
-                if isolation_field in r:
-                    success_entry[isolation_field] = r.get(isolation_field)
-            successes.append(success_entry)
-            if output.strip():
-                outputs.append(output)
-        else:
-            error = str(r.get("error") or "")
-            failure = {
-                **common,
+    )
+    if output.strip():
+        partial_outputs.append(
+            {
+                "agent_id": agent_id,
+                "spec_index": r.get("spec_index"),
+                "task_label": r.get("task_label"),
                 "error": error,
                 "error_type": _derive_error_type(r),
                 "output": output,
-                "partial_output": output,
-                "status": r.get("status"),
             }
-            failures.append(
-                {
-                    key: value
-                    for key, value in failure.items()
-                    if key == "retry_allowed" or value not in (None, "", [], False)
-                }
-            )
-            if output.strip():
-                partial_outputs.append(
-                    {
-                        "agent_id": agent_id,
-                        "spec_index": r.get("spec_index"),
-                        "task_label": r.get("task_label"),
-                        "error": error,
-                        "error_type": _derive_error_type(r),
-                        "output": output,
-                    }
-                )
+        )
 
-    success_count = len(successes)
-    failure_count = len(failures)
-    partial = success_count > 0 and failure_count > 0
-    ok = success_count > 0
 
+def _build_envelope_notes_and_warning(
+    *,
+    success_count: int,
+    failure_count: int,
+    total: int,
+    partial: bool,
+    failures: list[dict[str, Any]],
+) -> tuple[list[str], str, str]:
+    """Build degradation notes, status_summary, and honesty_warning for the envelope."""
     notes: list[str] = []
     if partial:
-        # Stable de-duplicated reason list, ordered by first appearance.
         seen: set[str] = set()
         reasons: list[str] = []
         for f in failures:
@@ -910,23 +471,4 @@ def _build_parallel_envelope(
             "a complete multi-agent result unless you independently filled "
             "the gaps and disclose that fallback."
         )
-
-    return {
-        # new graceful-degradation envelope
-        "ok": ok,
-        "status_summary": status_summary,
-        "honesty_warning": honesty_warning,
-        "successes": successes,
-        "failures": failures,
-        "partial": partial,
-        "total": total,
-        "success_count": success_count,
-        "notes": notes,
-        "partial_outputs": partial_outputs,
-        # legacy keys preserved
-        "results": results,
-        "count": len(results),
-        "succeeded": success_count,
-        "failed": failure_count,
-        "outputs": outputs,
-    }
+    return notes, status_summary, honesty_warning

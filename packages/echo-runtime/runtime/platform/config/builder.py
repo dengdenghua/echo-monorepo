@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from runtime.adapters.mcp_client import MCPClient
     from runtime.platform.config.schema import MCPServerConfigEntry
+    from runtime.sensing.model_router import ModelRouter
 
 
 from runtime.core.cerebrum import LLMPlanner, StaticPlanner
@@ -188,7 +190,10 @@ def _in_memory_journal_cap(max_bytes: int | None) -> int:
     return max(1_000, int(max_bytes) // 1024)
 
 
-def build_from_config(config: AgentConfig) -> BuiltStack:
+def build_from_config(
+    config: AgentConfig,
+    router_factory: Callable[[AgentConfig], Any] | None = None,
+) -> BuiltStack:
     """Assemble the complete runtime stack from ``AgentConfig``."""
     # 1. SkillRegistry: always retain the complete local coding surface.
     #    ``enable_web_skills`` controls external-web capability only; it must
@@ -294,10 +299,21 @@ def build_from_config(config: AgentConfig) -> BuiltStack:
         and not preload_requested
         and config.execution.background_model_calls is not True
     )
+
+    def _create_planner() -> Planner:
+        if router_factory is not None:
+            return _build_planner(
+                config,
+                registry,
+                journal,
+                router_factory=router_factory,
+            )
+        return _build_planner(config, registry, journal)
+
     planner = (
-        DeferredPlanner(lambda: _build_planner(config, registry, journal), config.planner.model)
+        DeferredPlanner(_create_planner, config.planner.model)
         if defer_native
-        else _build_planner(config, registry, journal)
+        else _create_planner()
     )
 
     # 8. Optional learning preload: rules and memory patterns.
@@ -378,10 +394,79 @@ def _build_effect_store(config: AgentConfig) -> EffectStore | None:
     )
 
 
+def _build_llm_router(config: AgentConfig) -> ModelRouter:
+    """Build the default LLM ``ModelRouter`` from ``config``."""
+    from runtime.sensing.model_router import MockModelRouter
+
+    p = config.planner
+    router: ModelRouter
+    if p.model.startswith("mock/") or p.mock_response is not None:
+        router = MockModelRouter(response=p.mock_response)
+    elif (
+        (getattr(config, "oct", None) and config.oct.enabled)
+        and not p.anthropic_api_key
+        and not os.environ.get("ANTHROPIC_API_KEY")
+        and not os.environ.get("ANTHROPIC_AUTH_TOKEN")
+    ):
+        from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
+        from runtime.sensing.model_router.live_fallback import LiveCustomModelFallback
+
+        # Self-configured model (custom_models.json) is the fallback so
+        # unresolved / guest requests run a real model. When none is
+        # configured, a clear "no model configured" error beats the old
+        # account fallback's confusing login gate. It follows the file,
+        # so a model deleted in Settings stops answering at once.
+        router = ModelDispatchRouter(fallback=LiveCustomModelFallback(p.model))
+    else:
+        from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
+        from runtime.sensing.model_router.live_fallback import LiveCustomModelFallback
+
+        # The packaged desktop app ships a keyless config on purpose. If no
+        # anthropic key is configured, fall back to a self-configured model
+        # (custom_models.json) or a clear "no model configured" router so the
+        # backend still boots offline — the user adds a key from the UI later.
+        _has_anthropic_key = bool(
+            p.anthropic_api_key
+            or os.environ.get("ANTHROPIC_API_KEY")
+            or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+        )
+        if not _has_anthropic_key:
+            router = ModelDispatchRouter(fallback=LiveCustomModelFallback(p.model))
+        else:
+            from runtime.sensing.model_router.anthropic_router import AnthropicModelRouter
+
+            # Wrap the anthropic router in a dispatcher so
+            # ``config_router._register`` can attach user-defined model
+            # aliases (``claude-mirror`` -> ``claude-sonnet-4-6``) on top.
+            # Without this wrap the alias hits the upstream proxy
+            # untranslated and gets a 403 "unsupported model type", which is
+            # exactly the bug the smoke logs surfaced.
+            _base_router = AnthropicModelRouter(
+                api_key=p.anthropic_api_key,
+                default_model=p.model,
+            )
+            router = ModelDispatchRouter(fallback=_base_router)
+    # Keep execution engine and model source independent.  The dispatcher
+    # prefix makes ``chatgpt/<model>`` use the principal's ChatGPT login
+    # while the surrounding LLMPlanner/ReAct loop remains Echo-native.
+    # Registration itself is keyless and side-effect free; credentials are
+    # resolved only when that route is actually selected.
+    from runtime.sensing.model_router.chatgpt_subscription_router import (
+        ChatGPTSubscriptionModelRouter,
+    )
+    from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
+
+    if isinstance(router, ModelDispatchRouter):
+        router.register("chatgpt", ChatGPTSubscriptionModelRouter())
+    return router
+
+
 def _build_planner(
     config: AgentConfig,
     registry: SkillRegistry,
     journal: Journal,
+    *,
+    router_factory: Callable[[AgentConfig], Any] | None = None,
 ) -> Planner:
     """æŒ‰ config.planner.type åˆ†æ”¯ã€‚"""
     p = config.planner
@@ -392,67 +477,7 @@ def _build_planner(
     )
 
     if p.type == "llm":
-        from runtime.sensing.model_router import MockModelRouter, ModelRouter
-
-        router: ModelRouter
-        if p.model.startswith("mock/") or p.mock_response is not None:
-            router = MockModelRouter(response=p.mock_response)
-        elif (
-            (getattr(config, "oct", None) and config.oct.enabled)
-            and not p.anthropic_api_key
-            and not os.environ.get("ANTHROPIC_API_KEY")
-            and not os.environ.get("ANTHROPIC_AUTH_TOKEN")
-        ):
-            from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
-            from runtime.sensing.model_router.live_fallback import LiveCustomModelFallback
-
-            # Self-configured model (custom_models.json) is the fallback so
-            # unresolved / guest requests run a real model. When none is
-            # configured, a clear "no model configured" error beats the old
-            # account fallback's confusing login gate. It follows the file,
-            # so a model deleted in Settings stops answering at once.
-            router = ModelDispatchRouter(fallback=LiveCustomModelFallback(p.model))
-        else:
-            from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
-            from runtime.sensing.model_router.live_fallback import LiveCustomModelFallback
-
-            # The packaged desktop app ships a keyless config on purpose. If no
-            # anthropic key is configured, fall back to a self-configured model
-            # (custom_models.json) or a clear "no model configured" router so the
-            # backend still boots offline — the user adds a key from the UI later.
-            _has_anthropic_key = bool(
-                p.anthropic_api_key
-                or os.environ.get("ANTHROPIC_API_KEY")
-                or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-            )
-            if not _has_anthropic_key:
-                router = ModelDispatchRouter(fallback=LiveCustomModelFallback(p.model))
-            else:
-                from runtime.sensing.model_router.anthropic_router import AnthropicModelRouter
-
-                # Wrap the anthropic router in a dispatcher so
-                # ``config_router._register`` can attach user-defined model
-                # aliases (``claude-mirror`` -> ``claude-sonnet-4-6``) on top.
-                # Without this wrap the alias hits the upstream proxy
-                # untranslated and gets a 403 "unsupported model type", which is
-                # exactly the bug the smoke logs surfaced.
-                _base_router = AnthropicModelRouter(
-                    api_key=p.anthropic_api_key,
-                    default_model=p.model,
-                )
-                router = ModelDispatchRouter(fallback=_base_router)
-        # Keep execution engine and model source independent.  The dispatcher
-        # prefix makes ``chatgpt/<model>`` use the principal's ChatGPT login
-        # while the surrounding LLMPlanner/ReAct loop remains Echo-native.
-        # Registration itself is keyless and side-effect free; credentials are
-        # resolved only when that route is actually selected.
-        from runtime.sensing.model_router.chatgpt_subscription_router import (
-            ChatGPTSubscriptionModelRouter,
-        )
-        from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
-
-        if isinstance(router, ModelDispatchRouter):
-            router.register("chatgpt", ChatGPTSubscriptionModelRouter())
+        router = router_factory(config) if router_factory is not None else _build_llm_router(config)
         from runtime.core.hearts.gill_pump import GillCache, retrieval_gill_enabled
 
         gill_cache = None

@@ -37,7 +37,7 @@ def build_default_service_bus(
         ``subscribe`` to it so blocks communicate by events, not imports.
     model_selector :
         Optional :class:`~runtime.platform.models.selector.ModelSelector`
-        (defaults to :class:`~runtime.sensing.model_router.selector.DefaultModelSelector`).
+        (defaults to :class:`~runtime.platform.models.selector.DefaultModelSelector`).
         Exposed as the ``model_router`` service so blocks can ask "which
         model for this role/budget" without knowing the policy.
 
@@ -48,7 +48,7 @@ def build_default_service_bus(
     """
     bus = ServiceBus(event_bus=event_bus)
     if model_selector is None:
-        from runtime.sensing.model_router.selector import DefaultModelSelector
+        from runtime.platform.models.selector import DefaultModelSelector
 
         model_selector = DefaultModelSelector()
     bus.register("model_router", "runtime.model_router", instance=model_selector)

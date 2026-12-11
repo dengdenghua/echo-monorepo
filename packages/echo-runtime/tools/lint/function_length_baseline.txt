@@ -1,12 +1,6 @@
 # Functions >=200 lines in runtime/, captured by tools/lint/function_length_check.py
 # Shortening or splitting one? Remove (or lower) its line so the win is locked in.
 
-runtime/execution/tool_engine/executor.py::ToolExecutor.execute_step	698
-runtime/core/cerebrum/react_phase_6c.py::_phase_6c_parse_and_guard	682
-runtime/platform/ui/_app_routers.py::mount_routers_a	678
-runtime/execution/suckers/_delegation_skills_parallel.py::_call_agent_parallel	633
-runtime/sensing/gateway/team_invitations_router.py::register_team_invitation_routes	615
-runtime/platform/ui/_app_routers_extra.py::mount_routers_b	589
 runtime/sensing/gateway/plugins_router.py::create_plugins_router	546
 runtime/sensing/gateway/task_runs_router.py::create_task_runs_router	508
 runtime/cloud_edge/router.py::create_cloud_edge_router	495

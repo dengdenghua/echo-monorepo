@@ -54,8 +54,10 @@ _EXCLUDE_PARTS: tuple[str, ...] = (
 )
 
 # Forbidden edges: (source package, forbidden target-module prefix).
-# ``platform`` is deliberately absent as a source — platform/ui/app.py is
-# the composition root and legitimately mounts gateway routers.
+# ``platform`` as a whole is deliberately absent as a source — both
+# ``platform.ui`` and ``platform.config.builder`` are explicit composition
+# roots allowed to mount gateway routers and wire concrete ``sensing``
+# implementations, while narrower ``platform.*`` subpackages are restricted.
 _FORBIDDEN_EDGES: tuple[tuple[str, str], ...] = (
     ("core", "sensing"),
     ("core", "projectos"),
@@ -82,7 +84,7 @@ _FORBIDDEN_EDGES: tuple[tuple[str, str], ...] = (
     ("adapters", "sensing.gateway"),
     ("tentacle", "sensing.gateway"),
     ("platform.plugins", "sensing"),
-    ("platform.process", "sensing.gateway"),
+    ("platform.process", "sensing"),
     ("platform.llm_infra", "sensing"),
 )
 
