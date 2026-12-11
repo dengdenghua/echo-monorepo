@@ -12,6 +12,7 @@ from typing import Any
 from runtime.execution.model_services import native_model_services
 from runtime.platform.process.paths import app_paths
 
+from ._app_background import stop_on_shutdown
 from ._app_context import AppContext
 
 
@@ -596,6 +597,7 @@ def mount_workbench_and_a2a_routers(ctx: AppContext) -> None:
     try:
         from runtime.sensing.gateway.a2a_router import create_a2a_router
         from runtime.sensing.gateway.a2a_server import mount_a2a_server
+        from runtime.sensing.gateway.hotspot_control import stop_hotspot_process
 
         app.include_router(
             create_a2a_router(
@@ -606,6 +608,7 @@ def mount_workbench_and_a2a_routers(ctx: AppContext) -> None:
                 jwt_audience=ctx.jwt_audience,
             )
         )
+        stop_on_shutdown(app, "codex_hotspot", stop_hotspot_process)
         mount_a2a_server(
             app,
             identity_store=ctx.identity_store,

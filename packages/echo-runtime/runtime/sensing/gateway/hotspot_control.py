@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import contextlib
 import os
 import subprocess
 import sys
@@ -13,11 +15,45 @@ import httpx
 from fastapi import HTTPException, Request
 
 from runtime.safety.auth.scope import scope_from_request
-from runtime.sensing.gateway.hotspot_local import ROOT, owner_token
+from runtime.sensing.gateway.hotspot_local import (
+    ROOT,
+    hotspot_port,
+    owner_token,
+    rotate_service_log,
+)
 
 BASE = "http://127.0.0.1:8322"
+_DEFAULT_BASE = BASE
 _lock = asyncio.Lock()
-_process = None
+_process: subprocess.Popen[bytes] | None = None
+
+
+def _base_url() -> str:
+    """Resolve the active hotspot URL while honoring explicit test overrides to ``BASE``."""
+    if BASE != _DEFAULT_BASE:
+        return BASE
+    return f"http://127.0.0.1:{hotspot_port()}"
+
+
+def stop_hotspot_process(timeout: float = 5.0) -> None:
+    """Terminate the spawned local hotspot daemon cleanly if still running."""
+    global _process
+    proc = _process
+    _process = None
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=max(0.5, float(timeout)))
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2.0)
+    except OSError:
+        return
+
+
+atexit.register(stop_hotspot_process)
 
 
 def _owner(request: Request) -> dict[str, str] | None:
@@ -40,7 +76,7 @@ def require_local_owner(request: Request):
 async def running():
     try:
         async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
-            response = await client.get(BASE + "/health")
+            response = await client.get(_base_url() + "/health")
             return response.json().get("service") == "echo-codex-hotspot"
     except (httpx.HTTPError, ValueError):
         return False
@@ -52,10 +88,19 @@ async def ensure_running():
         if await running():
             return
         owner_token(ROOT)
+        port = hotspot_port()
+        log_path = ROOT / "service.log"
+        rotate_service_log(log_path)
         workspace = Path(__file__).resolve().parents[3]
-        with (ROOT / "service.log").open("ab") as log:
+        with log_path.open("ab") as log:
             _process = subprocess.Popen(
-                [sys.executable, "-m", "runtime.sensing.gateway.codex_hotspot"],
+                [
+                    sys.executable,
+                    "-m",
+                    "runtime.sensing.gateway.codex_hotspot",
+                    "--port",
+                    str(port),
+                ],
                 cwd=workspace,
                 stdout=log,
                 stderr=log,
@@ -69,7 +114,7 @@ async def ensure_running():
             if _process.poll() is not None:
                 break
             await asyncio.sleep(0.25)
-        raise HTTPException(503, "热点服务启动失败，请检查 8322 端口和本机运行环境")
+        raise HTTPException(503, f"热点服务启动失败，请检查 {port} 端口和本机运行环境")
 
 
 async def control(method: str, path: str, body=None):
@@ -77,7 +122,7 @@ async def control(method: str, path: str, body=None):
         async with httpx.AsyncClient(timeout=45, trust_env=False) as client:
             response = await client.request(
                 method,
-                BASE + "/admin/" + path,
+                _base_url() + "/admin/" + path,
                 json=body,
                 headers={"Authorization": "Bearer " + owner_token(ROOT)},
             )
@@ -119,13 +164,27 @@ def mount_control(router):
         if body["enabled"]:
             await ensure_running()
         elif not await running():
-            return {"running": False, "enabled": False, "members": []}
+            return {"running": False, "enabled": False, "members": [], "usage": []}
         return {"running": True, **await control("POST", "enabled", body)}
+
+    @router.get("/hotspot/models")
+    async def models(request: Request):
+        require_local_owner(request)
+        if not await running():
+            return {"models": []}
+        return await control("GET", "models")
 
     @router.post("/hotspot/members")
     async def invite(request: Request, body: dict):
         require_local_owner(request)
         return await control("POST", "members", {**body, "owner": _owner(request)})
+
+    @router.patch("/hotspot/members/{member}")
+    async def update_member(request: Request, member: str, body: dict):
+        require_local_owner(request)
+        if not member.isalnum():
+            raise HTTPException(400, "无效邀请")
+        return await control("PATCH", "members/" + member, body)
 
     @router.delete("/hotspot/members/{member}")
     async def revoke(request: Request, member: str):

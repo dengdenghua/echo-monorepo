@@ -31,7 +31,19 @@ CREATE TABLE IF NOT EXISTS model_receipts(
     member TEXT NOT NULL, request_key TEXT NOT NULL, body_digest TEXT NOT NULL,
     PRIMARY KEY(member, request_key));
 """
-_MIGRATIONS = (Migration(1, _SCHEMA),)
+_MEMBER_MODELS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS member_models(
+    member TEXT NOT NULL,
+    model TEXT NOT NULL,
+    PRIMARY KEY(member, model)
+);
+"""
+_MIGRATIONS = (
+    Migration(1, _SCHEMA),
+    Migration(2, _MEMBER_MODELS_SCHEMA),
+)
+
+MAX_EXTENDED_REQUESTS = 50_000
 
 
 class HotspotStore:
@@ -51,6 +63,48 @@ class HotspotStore:
             raise ValueError("unsupported task engine")
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO task_engines VALUES(?,?)", (member, engine))
+
+    def set_allowed_models(self, member: str, models: list[str] | None) -> list[str]:
+        """Restrict a member grant to specific model IDs, or clear restrictions if empty."""
+        cleaned: list[str] = []
+        if models:
+            if not isinstance(models, list) or len(models) > 100:
+                raise ValueError("allowed_models must be a list of at most 100 models")
+            for item in models:
+                if not isinstance(item, str):
+                    raise ValueError("invalid model identifier")
+                name = item.strip()
+                if not name or len(name) > 200 or any(ord(ch) < 32 for ch in name):
+                    raise ValueError("invalid model identifier")
+                if name not in cleaned:
+                    cleaned.append(name)
+        with self.connect() as db:
+            db.execute("DELETE FROM member_models WHERE member=?", (member,))
+            for model in cleaned:
+                db.execute("INSERT INTO member_models(member, model) VALUES(?,?)", (member, model))
+        return cleaned
+
+    def allowed_models(self, member: str) -> list[str]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT model FROM member_models WHERE member=? ORDER BY rowid",
+                (member,),
+            ).fetchall()
+        return [str(r["model"]) for r in rows]
+
+    def is_model_allowed(self, member: str, model: str) -> bool:
+        with self.connect() as db:
+            restricted = db.execute(
+                "SELECT 1 FROM member_models WHERE member=? LIMIT 1",
+                (member,),
+            ).fetchone()
+            if restricted is None:
+                return True
+            allowed = db.execute(
+                "SELECT 1 FROM member_models WHERE member=? AND model=? LIMIT 1",
+                (member, model),
+            ).fetchone()
+        return allowed is not None
 
     def set_owner(self, member, owner):
         """Who opened this role: an identity, never a credential."""
@@ -144,30 +198,91 @@ class HotspotStore:
                     )
             return dict(grant)
 
-    def active(self, grant_id: str):
+    def active(self, grant_id: str) -> bool:
         with self.connect() as db:
-            grant = db.execute(
-                "SELECT revoked,expires FROM grants WHERE id=?", (grant_id,)
+            row = db.execute(
+                "SELECT (SELECT value FROM settings WHERE key='enabled') AS enabled, "
+                "revoked, expires FROM grants WHERE id=?",
+                (grant_id,),
             ).fetchone()
         return (
-            self.enabled()
-            and grant is not None
-            and not grant["revoked"]
-            and grant["expires"] > time.time()
+            row is not None
+            and bool(row["enabled"])
+            and not row["revoked"]
+            and row["expires"] > time.time()
         )
 
     def revoke(self, grant_id: str):
         with self.connect() as db:
             db.execute("UPDATE grants SET revoked=1 WHERE id=?", (grant_id,))
 
+    def extend(
+        self,
+        grant_id: str,
+        *,
+        add_hours: int = 0,
+        add_requests: int = 0,
+    ) -> dict[str, object]:
+        """Extend expiration and/or request budget for an unrevoked invitation."""
+        if (
+            type(add_hours) is not int
+            or type(add_requests) is not int
+            or not 0 <= add_hours <= 168
+            or not 0 <= add_requests <= 10_000
+            or (add_hours == 0 and add_requests == 0)
+        ):
+            raise HTTPException(400, "续期小时数 (0-168) 或追加次数 (0-10000) 无效")
+        now = time.time()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant = db.execute(
+                "SELECT id, label, expires, max_requests, used, revoked FROM grants WHERE id=?",
+                (grant_id,),
+            ).fetchone()
+            if grant is None:
+                raise HTTPException(404, "邀请不存在")
+            if grant["revoked"]:
+                raise HTTPException(409, "已撤销的邀请不能续期")
+            new_expires = (
+                max(now, float(grant["expires"])) + add_hours * 3600
+                if add_hours
+                else float(grant["expires"])
+            )
+            new_max = min(MAX_EXTENDED_REQUESTS, int(grant["max_requests"]) + add_requests)
+            db.execute(
+                "UPDATE grants SET expires=?, max_requests=? WHERE id=?",
+                (new_expires, new_max, grant_id),
+            )
+            engine_row = db.execute(
+                "SELECT engine FROM task_engines WHERE member=?", (grant_id,)
+            ).fetchone()
+            model_rows = db.execute(
+                "SELECT model FROM member_models WHERE member=? ORDER BY rowid", (grant_id,)
+            ).fetchall()
+        updated = dict(grant)
+        updated["expires"] = new_expires
+        updated["max_requests"] = new_max
+        updated["task_engine"] = str(engine_row["engine"]) if engine_row else "codex"
+        updated["allowed_models"] = [str(r["model"]) for r in model_rows]
+        return updated
+
     def list(self):
         with self.connect() as db:
-            return [
+            grants = [
                 dict(r)
                 for r in db.execute(
-                    "SELECT id,label,expires,max_requests,used,revoked FROM grants ORDER BY expires DESC"
+                    "SELECT g.id, g.label, g.expires, g.max_requests, g.used, g.revoked, "
+                    "COALESCE(te.engine, 'codex') AS task_engine "
+                    "FROM grants g LEFT JOIN task_engines te ON te.member = g.id "
+                    "ORDER BY g.expires DESC"
                 )
             ]
+            model_map: dict[str, list[str]] = {}
+            for row in db.execute("SELECT member, model FROM member_models ORDER BY rowid"):
+                model_map.setdefault(str(row["member"]), []).append(str(row["model"]))
+        for grant in grants:
+            grant["allowed_models"] = model_map.get(str(grant["id"]), [])
+        return grants
 
     def audit(self, call_id: str, member: str, mode: str, status: str, usage=None):
         usage = usage if isinstance(usage, dict) else {}

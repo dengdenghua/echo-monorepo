@@ -5,40 +5,43 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import hashlib
-import hmac
-import json
 import logging
 import os
-import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
-import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from runtime.execution.codex_backend.hotspot import (
     CodexRemoteConfig,
     SubscriptionAuth,
     stream_codex,
 )
+from runtime.sensing.gateway._codex_hotspot_responses import (
+    UPSTREAM as UPSTREAM,
+)
+from runtime.sensing.gateway._codex_hotspot_responses import (
+    ModelListCache,
+    SlotPool,
+    build_shared_client,
+    check_access_headers,
+    handle_responses_request,
+    has_file_reference,
+    model_list_payload,
+)
 from runtime.sensing.gateway.hotspot_local import ROOT as ROOT
 from runtime.sensing.gateway.hotspot_local import bounded_body as bounded_body
+from runtime.sensing.gateway.hotspot_local import hotspot_port
 from runtime.sensing.gateway.hotspot_local import owner_token as owner_token
 from runtime.sensing.gateway.hotspot_store import HotspotStore
 from runtime.sensing.gateway.workbuddy_bridge import RoleBridgeConfig, WorkBuddyExecutor
 from runtime.sensing.gateway.workbuddy_bridge import create_app as role_app
 
-UPSTREAM = "https://chatgpt.com/backend-api/codex/responses"
-
-
-def _has_file_reference(item: dict[str, object]) -> bool:
-    if item.get("type") == "item_reference":
-        return True
-    content = item.get("content")
-    if not isinstance(content, list):
-        return False
-    return any(isinstance(part, dict) and part.get("file_id") for part in content)
+_LOG = logging.getLogger(__name__)
+_has_file_reference = has_file_reference
+_model_list_payload = model_list_payload
 
 
 def _opencode_role(root: Path, store: HotspotStore, member: str):
@@ -51,7 +54,7 @@ def _opencode_role(root: Path, store: HotspotStore, member: str):
     return cfg, stream_opencode
 
 
-def _record_owner(store: HotspotStore, member: str, owner: object, *, revoke=True) -> None:
+def _record_owner(store: HotspotStore, member: str, owner: object, *, revoke: bool = True) -> None:
     try:
         store.set_owner(member, owner)
     except ValueError:
@@ -68,96 +71,96 @@ def _mount_owner_admin(app: FastAPI, store: HotspotStore) -> None:
         return {"ok": True}
 
 
-def _model_list_payload(result: object) -> dict[str, object]:
-    """Shape the Codex model list into the OpenAI ``/v1/models`` envelope.
-
-    The app-server payload is untyped JSON, so only a dict carrying a list under
-    ``data`` can be shaped, and only dict entries with a ``model`` key count.
-    Anything else yields an empty list instead of a TypeError deep in the route.
-    """
-    data = result.get("data") if isinstance(result, dict) else None
-    rows = data if isinstance(data, list) else []
-    return {
-        "object": "list",
-        "data": [
-            {"id": m["model"], "object": "model", "owned_by": "openai"}
-            for m in rows
-            if isinstance(m, dict) and m.get("model")
-        ],
-    }
-
-
-def create_hotspot(
-    root: Path = ROOT,
-    source_home: Path | None = None,
-    port: int = 8322,
+def _build_role_subapp(
     *,
-    auth=None,
-    transport=None,
-    task_runner=stream_codex,
-):
-    root = root.resolve()
-    store = HotspotStore(root)
-    secret = owner_token(root)
-    auth = auth or SubscriptionAuth(
-        source_home or Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+    app: FastAPI,
+    root: Path,
+    port: int,
+    store: HotspotStore,
+    auth: Any,
+    task_runner: Any,
+    slots: Any,
+    roles: dict[str, tuple[Any, Any]],
+    member: str,
+) -> None:
+    if member in roles:
+        return
+    engine = store.task_engine(member)
+    label = "OpenCode" if engine == "opencode" else "Codex"
+    runner = task_runner
+    cfg: RoleBridgeConfig = CodexRemoteConfig(root / "members" / member, auth.home, auth)
+    if engine == "opencode":
+        cfg, runner = _opencode_role(root, store, member)
+
+    class AuditedExecutor(WorkBuddyExecutor):
+        async def _run(self, prompt, key, task, updater):
+            store.audit(task.id, member, "task", "running")
+            try:
+                await super()._run(prompt, key, task, updater)
+            except BaseException:
+                store.audit(task.id, member, "task", "failed_or_cancelled")
+                raise
+            else:
+                store.audit(task.id, member, "task", "completed")
+
+    executor = AuditedExecutor(cfg, label=label, runner=runner)
+    executor.slots = slots
+    subapp = role_app(
+        cfg,
+        public_url=f"http://127.0.0.1:{port}",
+        executor=executor,
+        label=label,
+        path_prefix=f"/members/{member}",
     )
-    app = FastAPI(title="Echo AI Hotspot")
-    roles = {}
-    active = set()
-    slots = asyncio.Semaphore(2)
+    app.mount(f"/members/{member}", subapp)
+    roles[member] = (subapp, executor)
 
-    async def check(request: Request, *, reserve=False, body_digest=""):
-        header = request.headers.get("authorization", "")
-        token = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
-        request_key = request.headers.get("idempotency-key", "") if body_digest else ""
-        if request_key and (
-            len(request_key) > 200
-            or not request_key.isascii()
-            or any(not 33 <= ord(c) <= 126 for c in request_key)
-        ):
-            raise HTTPException(400, "Idempotency-Key 必须为 1 到 200 个可见 ASCII 字符")
-        return store.authorize(
-            token, reserve=reserve, request_key=request_key, body_digest=body_digest
-        )
 
-    def ensure_role(member: str):
-        if member not in roles:
-            engine = store.task_engine(member)
-            label = "OpenCode" if engine == "opencode" else "Codex"
-            runner = task_runner
-            cfg: RoleBridgeConfig = CodexRemoteConfig(root / "members" / member, auth.home, auth)
-            if engine == "opencode":
-                cfg, runner = _opencode_role(root, store, member)
+def _cancel_member_tasks(
+    member: str,
+    active: set[tuple[str, asyncio.Task[Any] | None]],
+    roles: dict[str, tuple[Any, Any]],
+) -> None:
+    for m_id, task in list(active):
+        if m_id == member and task is not None and not task.cancelling():
+            task.cancel()
+    entry = roles.get(member)
+    if entry is not None:
+        _, executor = entry
+        for task in list(executor.running.values()):
+            if not task.cancelling():
+                task.cancel()
 
-            class AuditedExecutor(WorkBuddyExecutor):
-                async def _run(self, prompt, key, task, updater):
-                    store.audit(task.id, member, "task", "running")
-                    try:
-                        await super()._run(prompt, key, task, updater)
-                    except BaseException:
-                        store.audit(task.id, member, "task", "failed_or_cancelled")
-                        raise
-                    else:
-                        store.audit(task.id, member, "task", "completed")
 
-            executor = AuditedExecutor(cfg, label=label, runner=runner)
-            executor.slots = slots
-            subapp = role_app(
-                cfg,
-                public_url=f"http://127.0.0.1:{port}",
-                executor=executor,
-                label=label,
-                path_prefix=f"/members/{member}",
-            )
-            app.mount(f"/members/{member}", subapp)
-            roles[member] = (subapp, executor)
+async def _prune_revoked_role(
+    app: FastAPI,
+    roles: dict[str, tuple[Any, Any]],
+    retired_handlers: list[Any],
+    member: str,
+) -> None:
+    entry = roles.pop(member, None)
+    if entry is None:
+        return
+    subapp, _ = entry
+    mount_path = f"/members/{member}"
+    app.router.routes[:] = [
+        route for route in app.router.routes if getattr(route, "path", None) != mount_path
+    ]
+    handler = getattr(getattr(subapp, "state", None), "a2a_handler", None)
+    if handler is not None:
+        retired_handlers.append(handler)
 
-    for member in store.list():
-        ensure_role(member["id"])
 
+def _install_access_middleware(
+    app: FastAPI,
+    *,
+    secret: str,
+    store: HotspotStore,
+    check: Any,
+    ensure_role: Callable[[str], None],
+) -> None:
     @app.middleware("http")
-    async def access(request, call_next):
+    async def access(request: Request, call_next):
         # Browser requests and DNS rebinding are not a trusted local control plane.
         if request.headers.get("origin") or request.url.hostname not in {
             "127.0.0.1",
@@ -168,9 +171,7 @@ def create_hotspot(
         try:
             path = request.url.path
             if path.startswith("/admin/"):
-                if not hmac.compare_digest(
-                    request.headers.get("authorization", ""), "Bearer " + secret
-                ):
+                if not check_access_headers(request, secret=secret):
                     raise HTTPException(401, "需要热点所有者凭证")
             elif path.startswith("/members/"):
                 member = await check(request)
@@ -193,10 +194,19 @@ def create_hotspot(
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
 
-    @app.get("/health")
-    def health():
-        return {"service": "echo-codex-hotspot", "status": "ready"}
 
+def _register_admin_routes(
+    *,
+    app: FastAPI,
+    store: HotspotStore,
+    auth: Any,
+    port: int,
+    model_cache: ModelListCache,
+    ensure_role: Callable[[str], None],
+    cancel_member: Callable[[str], None],
+    cancel_all: Callable[[], None],
+    prune_role: Callable[[str], Any],
+) -> None:
     @app.get("/admin/status")
     def status():
         return {
@@ -211,6 +221,21 @@ def create_hotspot(
             "limit_unit": "requests",
             "max_concurrency": 2,
         }
+
+    @app.get("/admin/models")
+    async def admin_models():
+        try:
+            envelope = await model_cache.get_envelope(auth)
+            rows = envelope.get("data")
+            ids = (
+                [str(row["id"]) for row in rows if isinstance(row, dict) and row.get("id")]
+                if isinstance(rows, list)
+                else []
+            )
+            return {"models": ids}
+        except Exception as exc:  # noqa: BLE001 - admin discovery degrades cleanly
+            _LOG.debug("Hotspot admin model discovery unavailable: %s", type(exc).__name__)
+            return {"models": []}
 
     @app.post("/admin/enabled")
     async def enabled(request: Request):
@@ -233,6 +258,8 @@ def create_hotspot(
             except Exception:
                 raise HTTPException(409, "本机 Codex 套餐登录不可用，请重新登录。") from None
         store.set_enabled(value)
+        if not value:
+            cancel_all()
         return status()
 
     @app.post("/admin/members")
@@ -246,12 +273,14 @@ def create_hotspot(
 
             if not executable():
                 raise HTTPException(409, "未找到本机 OpenCode 引擎")
+        allowed_models = body.get("allowed_models")
         try:
             member = store.invite(
                 str(body.get("label") or ""),
                 int(body.get("hours", 8)),
                 int(body.get("max_requests", 100)),
             )
+            cleaned_models = store.set_allowed_models(member["id"], allowed_models)
         except (TypeError, ValueError):
             raise HTTPException(400, "邀请参数无效") from None
         store.set_task_engine(member["id"], engine)
@@ -259,209 +288,189 @@ def create_hotspot(
         ensure_role(member["id"])
         return {
             "task_engine": engine,
+            "allowed_models": cleaned_models,
             **member,
             "task_url": f"http://127.0.0.1:{port}/members/{member['id']}",
             "base_url": f"http://127.0.0.1:{port}/v1",
         }
 
+    @app.patch("/admin/members/{member}")
+    async def update_member(member: str, request: Request):
+        body = await bounded_body(request)
+        updated: dict[str, object] | None = None
+        add_hours = body.get("add_hours", 0)
+        add_requests = body.get("add_requests", 0)
+        if add_hours or add_requests:
+            updated = store.extend(member, add_hours=add_hours, add_requests=add_requests)
+        if "allowed_models" in body:
+            try:
+                allowed = store.set_allowed_models(member, body.get("allowed_models"))
+            except ValueError:
+                raise HTTPException(400, "允许模型列表无效") from None
+            if updated is None:
+                found = next((item for item in store.list() if item["id"] == member), None)
+                if found is None:
+                    raise HTTPException(404, "邀请不存在")
+                updated = found
+            updated["allowed_models"] = allowed
+        if updated is None:
+            raise HTTPException(400, "未提供有效的更新参数")
+        return updated
+
     _mount_owner_admin(app, store)
 
     @app.delete("/admin/members/{member}")
-    def revoke(member: str):
+    async def revoke(member: str):
         store.revoke(member)
+        cancel_member(member)
+        await prune_role(member)
         return {"ok": True}
+
+
+def create_hotspot(
+    root: Path = ROOT,
+    source_home: Path | None = None,
+    port: int = 8322,
+    *,
+    auth=None,
+    transport=None,
+    task_runner=stream_codex,
+):
+    root = root.resolve()
+    store = HotspotStore(root)
+    secret = owner_token(root)
+    auth = auth or SubscriptionAuth(
+        source_home or Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+    )
+    roles: dict[str, tuple[Any, Any]] = {}
+    retired_handlers: list[Any] = []
+    active: set[tuple[str, asyncio.Task[Any] | None]] = set()
+    slots = SlotPool(limit=2)
+    model_cache = ModelListCache()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(hotspot_app: FastAPI):
+        async def watch():
+            while True:
+                has_inflight = bool(active) or any(
+                    bool(executor.running) for _, executor in list(roles.values())
+                )
+                await asyncio.sleep(0.25 if has_inflight else 1.0)
+                if not active and not any(executor.running for _, executor in roles.values()):
+                    continue
+                for member_id, task in list(active):
+                    if task is not None and not store.active(member_id):
+                        task.cancel()
+                for member_id, (_, executor) in list(roles.items()):
+                    if executor.running and not store.active(member_id):
+                        for task in list(executor.running.values()):
+                            if not task.cancelling():
+                                task.cancel()
+
+        hotspot_app.state.http_client = build_shared_client(transport)
+        watch_task = asyncio.create_task(watch())
+        hotspot_app.state.watch = watch_task
+        try:
+            yield
+        finally:
+            watch_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watch_task
+            for _, task in list(active):
+                if task is not None:
+                    task.cancel()
+            for subapp, executor in list(roles.values()):
+                for task in list(executor.running.values()):
+                    task.cancel()
+                await subapp.state.a2a_handler.aclose()
+            for handler in retired_handlers:
+                with contextlib.suppress(Exception):
+                    await handler.aclose()
+            http_client = getattr(hotspot_app.state, "http_client", None)
+            if http_client is not None:
+                await http_client.aclose()
+
+    app = FastAPI(title="Echo AI Hotspot", lifespan=lifespan)
+
+    async def check(request: Request, *, reserve: bool = False, body_digest: str = ""):
+        header = request.headers.get("authorization", "")
+        token = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+        request_key = request.headers.get("idempotency-key", "") if body_digest else ""
+        if request_key and (
+            len(request_key) > 200
+            or not request_key.isascii()
+            or any(not 33 <= ord(c) <= 126 for c in request_key)
+        ):
+            raise HTTPException(400, "Idempotency-Key 必须为 1 到 200 个可见 ASCII 字符")
+        return store.authorize(
+            token, reserve=reserve, request_key=request_key, body_digest=body_digest
+        )
+
+    def ensure_role(member: str) -> None:
+        _build_role_subapp(
+            app=app,
+            root=root,
+            port=port,
+            store=store,
+            auth=auth,
+            task_runner=task_runner,
+            slots=slots,
+            roles=roles,
+            member=member,
+        )
+
+    for member in store.list():
+        if not member["revoked"]:
+            ensure_role(str(member["id"]))
+
+    _install_access_middleware(
+        app,
+        secret=secret,
+        store=store,
+        check=check,
+        ensure_role=ensure_role,
+    )
+
+    @app.get("/health")
+    def health():
+        return {"service": "echo-codex-hotspot", "status": "ready"}
+
+    def _cancel_all() -> None:
+        for member_id in list(roles):
+            _cancel_member_tasks(member_id, active, roles)
+
+    _register_admin_routes(
+        app=app,
+        store=store,
+        auth=auth,
+        port=port,
+        model_cache=model_cache,
+        ensure_role=ensure_role,
+        cancel_member=lambda member_id: _cancel_member_tasks(member_id, active, roles),
+        cancel_all=_cancel_all,
+        prune_role=lambda member_id: _prune_revoked_role(app, roles, retired_handlers, member_id),
+    )
 
     @app.get("/v1/models")
     async def models():
-        from runtime.execution.codex_backend.client import CodexAppServerClient
-        from runtime.execution.codex_backend.command import resolve_codex_app_server_command
-        from runtime.execution.codex_backend.types import CodexAppServerConfig
-
         try:
-            async with CodexAppServerClient(
-                CodexAppServerConfig(
-                    command=resolve_codex_app_server_command(),
-                    env_overrides={"CODEX_HOME": str(auth.home)},
-                )
-            ) as client:
-                result = await client.list_models()
-            return _model_list_payload(result)
+            return await model_cache.get_envelope(auth)
         except Exception:
             raise HTTPException(502, "无法读取本机 Codex 模型列表") from None
 
     @app.post("/v1/responses")
     async def responses(request: Request):
-        body = await bounded_body(request)
-        if not isinstance(body.get("model"), str) or not body.get("input"):
-            raise HTTPException(400, "需要 model 和 input")
-        if body.get("previous_response_id") or body.get("conversation") or body.get("background"):
-            raise HTTPException(400, "请发送完整 input 历史；热点不支持服务端会话或后台响应")
-        if body.get("stream", True) is not True:
-            raise HTTPException(400, "模型热点当前需要 stream=true")
-        tools = body.get("tools", [])
-        if not isinstance(tools, list):
-            raise HTTPException(400, "模型热点仅支持客户端执行的 function/custom 工具")
-        if any(
-            not isinstance(tool, dict) or tool.get("type") not in {"function", "custom"}
-            for tool in tools
-        ):
-            raise HTTPException(400, "模型热点仅支持客户端执行的 function/custom 工具")
-        inputs = body.get("input")
-        if isinstance(inputs, list) and any(
-            isinstance(item, dict) and _has_file_reference(item) for item in inputs
-        ):
-            raise HTTPException(400, "请提供完整输入，不能引用提供方账号的已存储项目或文件")
-        if slots.locked():
-            raise HTTPException(429, "热点并发已满，请稍后重试")
-        digest = hashlib.sha256(
-            json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-        ).hexdigest()
-        member = await check(request, reserve=True, body_digest=digest)
-        body = {**body, "stream": True, "store": False}
-        # OpenCode's Responses SDK always supplies this field. The subscription
-        # endpoint rejects it; output limits are controlled by the upstream model.
-        body.pop("max_output_tokens", None)
-        body.setdefault("instructions", "")
-        # No account selection, cookies, provider URL, or host tool execution
-        # comes from the guest. Function/custom tool schemas remain wire data.
-        for field in ("metadata", "user", "prompt_cache_key", "safety_identifier"):
-            body.pop(field, None)
-        call_id = uuid.uuid4().hex
-        await slots.acquire()
-        client = httpx.AsyncClient(
-            timeout=httpx.Timeout(120, connect=15), transport=transport, trust_env=False
+        return await handle_responses_request(
+            request=request,
+            app=app,
+            store=store,
+            auth=auth,
+            transport=transport,
+            slots=slots,
+            active=active,
+            check=check,
+            bounded_body=bounded_body,
         )
-        upstream = None
-        connecting_task = asyncio.current_task()
-        active.add((member["id"], connecting_task))
-        try:
-            if not store.active(member["id"]):
-                raise HTTPException(401, "邀请已失效")
-            await auth.refresh()
-            headers = {
-                **auth.headers(),
-                "Content-Type": "application/json",
-                "Accept": "text/event-stream",
-                "originator": "codex_cli_rs",
-                "session_id": uuid.uuid4().hex,
-            }
-            upstream = await client.send(
-                client.build_request("POST", UPSTREAM, json=body, headers=headers), stream=True
-            )
-            if upstream.status_code >= 400:
-                status_code = upstream.status_code
-                await upstream.aclose()
-                await client.aclose()
-                slots.release()
-                store.audit(call_id, member["id"], "responses", f"upstream_{status_code}")
-                # Never echo upstream bodies that could include account metadata.
-                return JSONResponse(
-                    {
-                        "error": {
-                            "message": "Codex 套餐拒绝请求，请检查登录、额度或模型支持。",
-                            "type": "upstream_error",
-                        }
-                    },
-                    status_code=status_code,
-                )
-            if (
-                upstream.headers.get("content-type")
-                and "text/event-stream" not in upstream.headers["content-type"]
-            ):
-                raise ValueError("upstream did not return SSE")
-        except (Exception, asyncio.CancelledError) as exc:
-            logging.getLogger(__name__).warning(
-                "Codex upstream connection failed: %s", type(exc).__name__
-            )
-            if upstream is not None:
-                await upstream.aclose()
-            await client.aclose()
-            slots.release()
-            store.audit(
-                call_id,
-                member["id"],
-                "responses",
-                "cancelled" if isinstance(exc, asyncio.CancelledError) else "connection_failed",
-            )
-            if isinstance(exc, (asyncio.CancelledError, HTTPException)):
-                raise
-            raise HTTPException(502, "Codex 套餐连接失败") from None
-        finally:
-            active.discard((member["id"], connecting_task))
-
-        async def stream():
-            state, usage = "disconnected", None
-            task = asyncio.current_task()
-            active.add((member["id"], task))
-            store.audit(call_id, member["id"], "responses", "running")
-            buffer = b""
-            total = 0
-            try:
-                async with asyncio.timeout(300):
-                    async for chunk in upstream.aiter_bytes():
-                        if not store.active(member["id"]):
-                            state = "revoked"
-                            break
-                        total += len(chunk)
-                        if total > 16 * 1024 * 1024:
-                            state = "response_too_large"
-                            break
-                        buffer += chunk
-                        while b"\n" in buffer:
-                            line, buffer = buffer.split(b"\n", 1)
-                            if line.startswith(b"data: "):
-                                try:
-                                    event = json.loads(line[6:])
-                                    if event.get("type") == "response.completed":
-                                        state = "completed"
-                                        usage = (event.get("response") or {}).get("usage")
-                                    elif event.get("type") in {"error", "response.failed"}:
-                                        state = "failed"
-                                except (
-                                    ValueError,
-                                    TypeError,
-                                ):  # intentional: Forward raw SSE even if optional status parsing fails.
-                                    pass
-                        yield chunk
-            finally:
-                active.discard((member["id"], task))
-                await upstream.aclose()
-                await client.aclose()
-                slots.release()
-                store.audit(call_id, member["id"], "responses", state, usage)
-
-        return StreamingResponse(
-            stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
-        )
-
-    async def watch():
-        while True:
-            await asyncio.sleep(0.25)
-            for member, task in list(active):
-                if task is not None and not store.active(member):
-                    task.cancel()
-            for member, (_, executor) in list(roles.items()):
-                if not store.active(member):
-                    for task in list(executor.running.values()):
-                        if not task.cancelling():
-                            task.cancel()
-
-    @app.on_event("startup")
-    async def startup():
-        app.state.watch = asyncio.create_task(watch())
-
-    @app.on_event("shutdown")
-    async def shutdown():
-        app.state.watch.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await app.state.watch
-        for _, task in list(active):
-            if task is not None:
-                task.cancel()
-        for subapp, executor in roles.values():
-            for task in list(executor.running.values()):
-                task.cancel()
-            await subapp.state.a2a_handler.aclose()
 
     app.state.store = store
     return app
@@ -469,7 +478,7 @@ def create_hotspot(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8322)
+    parser.add_argument("--port", type=int, default=hotspot_port())
     parser.add_argument("--data-dir", type=Path, default=ROOT)
     parser.add_argument("--codex-home", type=Path)
     args = parser.parse_args()

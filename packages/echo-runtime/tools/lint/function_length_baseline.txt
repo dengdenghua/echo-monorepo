@@ -19,7 +19,6 @@ runtime/platform/ui/_app_stack.py::wire_stack	396
 runtime/execution/subagents/_bridge_run.py::_SubagentRunMixin.run	390
 runtime/sensing/gateway/realtime_project_initiation.py::initiate_project	388
 runtime/execution/subagents/bridge.py::call_subagent	387
-runtime/sensing/gateway/codex_hotspot.py::create_hotspot	378
 runtime/sensing/gateway/_observability_journal.py::register_journal_endpoints	372
 runtime/sensing/gateway/registry_consumer_router.py::create_registry_consumer_router	371
 runtime/safety/recovery/scheduler.py::RegenerationScheduler._tick_once_locked	358

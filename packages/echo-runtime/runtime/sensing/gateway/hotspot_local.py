@@ -11,6 +11,32 @@ from fastapi import HTTPException, Request
 
 ROOT = Path.home() / ".echo" / "codex-hotspot"
 MAX_BODY = 2 * 1024 * 1024
+DEFAULT_PORT = 8322
+MAX_LOG_BYTES = 2 * 1024 * 1024
+
+
+def hotspot_port() -> int:
+    """Return the configured local hotspot TCP port (defaults to 8322)."""
+    raw = os.environ.get("ECHO_HOTSPOT_PORT", "").strip()
+    if not raw:
+        return DEFAULT_PORT
+    try:
+        port = int(raw)
+    except ValueError:
+        return DEFAULT_PORT
+    return port if 1 <= port <= 65535 else DEFAULT_PORT
+
+
+def rotate_service_log(path: Path, max_bytes: int = MAX_LOG_BYTES) -> None:
+    """Rotate ``service.log`` -> ``service.log.1`` when it reaches ``max_bytes``."""
+    try:
+        if not path.is_file() or path.stat().st_size < max_bytes:
+            return
+        backup = path.with_name(f"{path.name}.1")
+        path.replace(backup)
+    except OSError:
+        # On Windows a running child holds an open append handle; skip rotation until restart.
+        return
 
 
 def owner_token(root: Path) -> str:
