@@ -815,6 +815,7 @@ export function buildShellCapabilityPosture({
   trayActive = false,
   hasEchoBrowserPipe = false,
   mediaPipeline = null,
+  globalShortcutRegistered = false,
 } = {}) {
   return {
     runtime: "echo-shell",
@@ -828,7 +829,9 @@ export function buildShellCapabilityPosture({
     timeMachineReady: true,
     trayActive: Boolean(trayActive),
     browserPipeReady: Boolean(hasEchoBrowserPipe),
-    globalSpotlightReady: Boolean(trayActive),
+    globalSpotlightReady: Boolean(trayActive || globalShortcutRegistered),
+    quickAskReady: true,
+    globalShortcutRegistered: Boolean(globalShortcutRegistered),
     mediaPipeline: mediaPipeline || probeNativeMediaTooling(),
     hostCpuCount: os.cpus().length,
     totalMemGb: Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10,
@@ -2854,7 +2857,16 @@ export async function launchEchoShellApp(options = {}) {
   fs.mkdirSync(effectiveUserDataDir, { recursive: true });
 
   const sdkUrl = resolveEchoSdkUrl();
-  const { app, BrowserWindow, ipcMain: nativeIPC, dialog, Tray, protocol } = await import(sdkUrl);
+  const {
+    app,
+    BrowserWindow,
+    ipcMain: nativeIPC,
+    dialog,
+    Tray,
+    protocol,
+    globalShortcut,
+  } = await import(sdkUrl);
+  let globalShortcutRegistered = false;
   const pendingInvokes = new Set();
   const ipcMain = {
     on: nativeIPC.on.bind(nativeIPC),
@@ -3052,6 +3064,15 @@ export async function launchEchoShellApp(options = {}) {
     clipboardManager.setAutoSync(Boolean(enabled)),
   );
   ipcMain.handle("clipboard:clearHistory", async () => clipboardManager.clearHistory());
+  const triggerQuickAsk = () => {
+    try {
+      win?.show?.();
+      win?.focus?.();
+      win?.webContents?.send?.("shell:open-quick-ask");
+    } catch {}
+    return { ok: true };
+  };
+  ipcMain.handle("shell:openQuickAsk", async () => triggerQuickAsk());
   ipcMain.handle("shell:getCapabilityPosture", async () =>
     buildShellCapabilityPosture({
       platform: process.platform,
@@ -3062,6 +3083,7 @@ export async function launchEchoShellApp(options = {}) {
       trayActive: Boolean(tray),
       hasEchoBrowserPipe: Boolean(_defaultEgoPipeName()),
       mediaPipeline: probeNativeMediaTooling(),
+      globalShortcutRegistered,
     }),
   );
   ipcMain.handle("shell:windowControl", async (_evt, payload) => {
@@ -3746,10 +3768,27 @@ export async function launchEchoShellApp(options = {}) {
     }
   }
 
+  if (globalShortcut && typeof globalShortcut.register === "function" && !smoke) {
+    for (const accelerator of ["Alt+Space", "CommandOrControl+Shift+Space"]) {
+      try {
+        if (globalShortcut.register(accelerator, triggerQuickAsk)) {
+          globalShortcutRegistered = true;
+          break;
+        }
+      } catch {
+        // Accelerator may be held by another app; try fallback.
+      }
+    }
+  }
+
   try {
     tray = new Tray("", appName);
     await tray.setContextMenu([
       { label: `Show ${appName}`, click: () => win.show() },
+      {
+        label: "Echo Quick-Ask (Alt+Space)",
+        click: triggerQuickAsk,
+      },
       {
         label: "唤起 Spotlight 聚焦搜索",
         click: () => {
@@ -3771,6 +3810,9 @@ export async function launchEchoShellApp(options = {}) {
   }
 
   app.on("window-all-closed", () => {
+    try {
+      globalShortcut?.unregisterAll?.();
+    } catch {}
     try {
       clipboardManager.stop();
     } catch {}

@@ -1,6 +1,8 @@
 import type { Message } from "@/core/api/types";
 import type { CoworkRoomMessage } from "@/core/cowork";
 import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CopyIcon,
   GitForkIcon,
   MessageSquareQuoteIcon,
@@ -35,6 +37,11 @@ import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 import { messageActionsCopy } from "@/core/i18n/locales/message-actions";
 import { useForkThread } from "@/core/threads/hooks";
+import {
+  archiveMessageBranch,
+  computeBranchAnchor,
+  useMessageBranches,
+} from "@/core/threads/message-branches";
 import {
   extractContentFromMessage,
   extractTextFromMessage,
@@ -163,6 +170,7 @@ export const MessageListItem = memo(function MessageListItem({
   allowThreadFork = true,
   threadId: explicitThreadId,
   allowConversationActions = true,
+  branchPrompt = null,
 }: {
   className?: string;
   message: Message;
@@ -181,6 +189,8 @@ export const MessageListItem = memo(function MessageListItem({
   threadId?: string | null;
   /** Disable conversation-mutating actions when rendered inside isolated subviews. */
   allowConversationActions?: boolean;
+  /** Preceding human prompt text used as a stable anchor for in-place branch switching. */
+  branchPrompt?: string | null;
 }) {
   const { locale, t } = useI18n();
   const humanTimestamp = useMemo(
@@ -323,7 +333,29 @@ export const MessageListItem = memo(function MessageListItem({
       },
     );
   };
+  const branchAnchor = useMemo(
+    () =>
+      !isHuman ? computeBranchAnchor(message.id, branchPrompt) : null,
+    [isHuman, message.id, branchPrompt],
+  );
+  const branchState = useMessageBranches(
+    threadIdForFeedback,
+    branchAnchor,
+    clipboardText,
+  );
+  const activeCopyText =
+    branchState.viewingHistorical && branchState.activeVariant
+      ? branchState.activeVariant.content
+      : clipboardText;
   const editOrRegenerate = () => {
+    if (!isHuman && threadIdForFeedback && branchAnchor && clipboardText.trim()) {
+      archiveMessageBranch({
+        threadId: threadIdForFeedback,
+        anchor: branchAnchor,
+        content: clipboardText,
+        prompt: branchPrompt ?? undefined,
+      });
+    }
     window.dispatchEvent(
       new CustomEvent(isHuman ? "echo:edit-message" : "echo:regenerate", {
         detail: isHuman
@@ -369,7 +401,7 @@ export const MessageListItem = memo(function MessageListItem({
           label: t.clipboard.copyToClipboard,
           icon: <CopyIcon />,
           onSelect: () => {
-            void copyTextToClipboard(clipboardText)
+            void copyTextToClipboard(activeCopyText)
               .then(() => toast.success(t.clipboard.copiedToClipboard))
               .catch(() => toast.error(t.clipboard.failedToCopyToClipboard));
           },
@@ -448,6 +480,11 @@ export const MessageListItem = memo(function MessageListItem({
           threadId={threadIdForFeedback}
           isOtherHuman={isOtherHuman}
           otherHumanLabel={otherHumanLabel}
+          branchOverrideContent={
+            branchState.viewingHistorical && branchState.activeVariant
+              ? branchState.activeVariant.content
+              : null
+          }
         />
         {isHuman ? (
           <>
@@ -487,19 +524,46 @@ export const MessageListItem = memo(function MessageListItem({
               {t.conversation.regenerateResponse}
             </button>
           )}
-        {showMessageActions && (
+        {(showMessageActions || (!isHuman && branchState.hasBranches && !isLoading)) && (
           <div
             data-testid="message-actions"
             className={cn(
               "flex items-center gap-1 text-muted-foreground transition-opacity duration-150 group-hover/conversation-message:opacity-100 group-hover/conversation-message:pointer-events-auto group-focus-within/conversation-message:opacity-100 group-focus-within/conversation-message:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto motion-reduce:transition-none",
-              !isHuman && isLastMessage && assistantIsSettledAnswer
-                ? "opacity-75 pointer-events-auto hover:opacity-100"
+              (!isHuman && isLastMessage && assistantIsSettledAnswer) ||
+                (!isHuman && branchState.hasBranches)
+                ? "opacity-85 pointer-events-auto hover:opacity-100"
                 : "opacity-0 pointer-events-none",
               isHuman
                 ? "absolute top-full right-0 z-20 mt-1 w-auto justify-end rounded-lg border border-border-subtle/80 bg-background/95 px-1 py-0.5 shadow-sm backdrop-blur-md"
                 : "mt-1.5 w-full",
             )}
           >
+            {!isHuman && branchState.hasBranches && !isLoading ? (
+              <div
+                data-testid="message-branch-switcher"
+                className="mr-1 inline-flex items-center gap-0.5 rounded-md border border-border-subtle/80 bg-muted/35 px-1 py-0.5 font-mono text-[11px] tabular-nums"
+              >
+                <button
+                  type="button"
+                  aria-label="Previous version"
+                  onClick={branchState.goPrev}
+                  className="hover:text-foreground inline-flex size-5 items-center justify-center rounded transition-colors hover:bg-muted"
+                >
+                  <ChevronLeftIcon className="size-3" />
+                </button>
+                <span className="px-1 select-none">
+                  {branchState.activeIndex + 1} / {branchState.total}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next version"
+                  onClick={branchState.goNext}
+                  className="hover:text-foreground inline-flex size-5 items-center justify-center rounded transition-colors hover:bg-muted"
+                >
+                  <ChevronRightIcon className="size-3" />
+                </button>
+              </div>
+            ) : null}
             {menuActions
               .filter((action) =>
                 ["copy", "like", "dislike", "edit-or-regenerate"].includes(action.id),
@@ -542,6 +606,7 @@ function MessageContent_({
   threadId: explicitThreadId,
   isOtherHuman = false,
   otherHumanLabel = null,
+  branchOverrideContent = null,
 }: {
   className?: string;
   message: Message;
@@ -552,6 +617,7 @@ function MessageContent_({
   threadId?: string | null;
   isOtherHuman?: boolean;
   otherHumanLabel?: string | null;
+  branchOverrideContent?: string | null;
 }) {
   const rehypePlugins = useRehypeSplitWordsIntoSpans(isLoading);
   const humanMessagePlugins = useHumanMessagePlugins();
@@ -583,7 +649,7 @@ function MessageContent_({
     [thread_id],
   );
 
-  const rawContent = extractContentFromMessage(message);
+  const rawContent = branchOverrideContent ?? extractContentFromMessage(message);
   const files = useMemo(() => {
     const files = message.additional_kwargs?.files;
     if (!Array.isArray(files) || files.length === 0) {

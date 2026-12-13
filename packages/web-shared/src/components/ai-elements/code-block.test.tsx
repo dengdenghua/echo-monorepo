@@ -70,24 +70,29 @@ describe("CodeBlockCopyButton", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps rendering live code updates without freezing while streaming", () => {
+  it("keeps rendering live code updates with syntax highlighting while streaming", () => {
     const { rerender } = renderWithProviders(
       <CodeBlock code={"const a = 1;"} language="ts" isStreaming />,
     );
-    expect(screen.getByText(/const a = 1;/)).toBeInTheDocument();
+    const liveCode = screen.getByTestId("streaming-highlighted-code");
+    expect(liveCode).toHaveTextContent("const a = 1;");
+    expect(liveCode.querySelector("span")).not.toBeNull();
 
     rerender(
       <CodeBlock code={"const a = 1;\nconst b = 2;"} language="ts" isStreaming />,
     );
-    expect(screen.getByText(/const b = 2;/)).toBeInTheDocument();
+    expect(screen.getByTestId("streaming-highlighted-code")).toHaveTextContent(
+      /const b = 2;/,
+    );
   });
 
-  it("shows line count, line-number toggle, long-code folding and sandboxed HTML preview when settled", () => {
+  it("shows localized line count, line-number toggle, long-code folding and sandboxed HTML preview when settled", () => {
     const longCode = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
     renderWithProviders(
       <CodeBlock code={longCode} language="ts">
         <CodeBlockCopyButton />
       </CodeBlock>,
+      { locale: "zh-CN" },
     );
     expect(screen.getByText("30 行")).toBeInTheDocument();
     const foldBtn = screen.getByRole("button", { name: "折叠代码" });
@@ -100,9 +105,18 @@ describe("CodeBlockCopyButton", () => {
       <CodeBlock code="<h1>Hi</h1>" language="html">
         <CodeBlockCopyButton />
       </CodeBlock>,
+      { locale: "zh-CN" },
     );
     fireEvent.click(screen.getByRole("button", { name: "沙箱预览" }));
     const frame = screen.getByTitle("代码安全预览");
     expect(frame).toHaveAttribute("sandbox", "");
+
+    renderWithProviders(
+      <CodeBlock code="const x = 1;" language="ts">
+        <CodeBlockCopyButton />
+      </CodeBlock>,
+      { locale: "en-US" },
+    );
+    expect(screen.getByText("1 lines")).toBeInTheDocument();
   });
 });

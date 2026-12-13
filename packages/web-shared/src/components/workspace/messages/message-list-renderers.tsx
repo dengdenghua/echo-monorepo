@@ -23,6 +23,7 @@ import type { Translations } from "@/core/i18n/locales/types";
 import {
   extractContentFromMessage,
   extractPresentFilesFromMessage,
+  extractTextFromMessage,
   hasContent,
   hasPresentFiles,
   hasReasoning,
@@ -99,6 +100,23 @@ function triggerInspectAgentProcess({
     tab: "agent",
     view: "screen",
   });
+}
+
+function precedingHumanPromptFor(
+  messages: readonly Message[],
+  msg: Message,
+): string | null {
+  if (msg.type !== "ai") return null;
+  const idx = messages.indexOf(msg);
+  if (idx <= 0) return null;
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const candidate = messages[i];
+    if (candidate?.type === "human") {
+      const text = extractTextFromMessage(candidate).trim();
+      if (text) return text;
+    }
+  }
+  return null;
 }
 
 export interface GroupRendererContext {
@@ -350,6 +368,7 @@ export function createGroupRenderers({
           afterContent={afterContent}
           projectMessageActions={projectMessageActions}
           allowThreadFork={allowThreadFork}
+          branchPrompt={precedingHumanPromptFor(messages, msg)}
         />
       </div>
     );
@@ -383,6 +402,7 @@ export function createGroupRenderers({
           afterContent={afterContent}
           projectMessageActions={projectMessageActions}
           allowThreadFork={allowThreadFork}
+          branchPrompt={precedingHumanPromptFor(messages, msg)}
         />
       </>
     );

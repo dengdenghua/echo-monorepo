@@ -71,6 +71,11 @@ const AssistantMobileCompanionPage = lazy(() =>
     default: m.AssistantMobileCompanion,
   })),
 );
+const QuickAskOverlay = lazy(() =>
+  import("@/components/workspace/quick-ask-overlay").then((m) => ({
+    default: m.QuickAskOverlay,
+  })),
+);
 const SLOW_PAGE_LOADING_MS = 8_000;
 
 export function PageLoading() {
@@ -171,6 +176,14 @@ export function AppRouter() {
           </Routes>
         </Suspense>
         {pathname !== "/receive-report" && <WebCompanionPet brand="Echo AI" />}
+        {pathname !== "/receive-report" &&
+          pathname !== "/" &&
+          pathname !== "/login" &&
+          pathname !== "/register" && (
+            <Suspense fallback={null}>
+              <QuickAskOverlay />
+            </Suspense>
+          )}
       </ElectronTitleBarProvider>
     </ErrorBoundary>
   );

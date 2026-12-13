@@ -197,3 +197,36 @@ def test_voice_upload_is_bounded_and_provider_errors_are_private(monkeypatch) ->
         assert calls == [b"abc"]
         assert response.status_code == 502
         assert "private provider details" not in response.text
+
+
+def test_realtime_voice_session_fallback_and_ephemeral_token(monkeypatch) -> None:
+    from runtime.platform.assistant_voice import create_realtime_voice_session
+
+    monkeypatch.delenv("ECHO_VOICE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_MEDIA_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    with _build_client() as client:
+        resp = client.post("/api/assistant/voice/realtime-session", json={"voice": "nova"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["available"] is False
+        assert data["transport"] == "fallback"
+        assert data["fallback"] == "neural_tts_whisper"
+
+    monkeypatch.setenv("ECHO_VOICE_API_KEY", "sk-test-rt-key")
+    monkeypatch.setenv("ECHO_VOICE_BASE_URL", "https://voice.example.com/v1")
+    fake_rt = _FakeHttpxClient(
+        _FakeResponse(
+            json_data={
+                "client_secret": {"value": "ek_ephemeral_123", "expires_at": 1999999999}
+            }
+        )
+    )
+    session = create_realtime_voice_session(voice="echo", client=fake_rt)
+    assert session["available"] is True
+    assert session["transport"] == "webrtc"
+    assert session["client_secret"] == "ek_ephemeral_123"
+    assert session["voice"] == "echo"
+    assert fake_rt.calls[0][0] == "https://voice.example.com/v1/realtime/sessions"
+    assert "sk-test-rt-key" not in str(session)

@@ -73,6 +73,7 @@ import { Tooltip } from "../tooltip";
 
 import { ArtifactFilePreview } from "./artifact-file-preview";
 import { ArtifactReadError } from "./artifact-load-error";
+import { supportsLiveArtifactSandbox } from "./live-artifact-sandbox";
 import { useArtifacts } from "./context";
 import { useInstallSkill } from "./use-install-skill";
 import { rawArtifactFrameSandbox } from "./raw-artifact-frame";
@@ -178,8 +179,13 @@ export function ArtifactFileDetail({
     return checkCodeFile(filepath);
   }, [filepath, isWriteFile, isSkillFile]);
   const isSupportPreview = useMemo(() => {
-    return language === "html" || language === "markdown" || !!officeKind;
-  }, [language, officeKind]);
+    return (
+      language === "html" ||
+      language === "markdown" ||
+      !!officeKind ||
+      supportsLiveArtifactSandbox(filepath, language ?? undefined)
+    );
+  }, [filepath, language, officeKind]);
   const { content, url, error, isLoading, refetch } = useArtifactContent({
     threadId,
     filepath: filepathFromProps,

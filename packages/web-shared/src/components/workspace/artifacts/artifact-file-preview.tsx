@@ -38,6 +38,11 @@ import { useThread } from "../messages/context";
 
 import { ArtifactProposalReview } from "./artifact-proposal-review";
 import { ArtifactRevisionHistory } from "./artifact-revision-history";
+import { CanvasSelectionEditor } from "./canvas-selection-editor";
+import {
+  LiveArtifactSandbox,
+  supportsLiveArtifactSandbox,
+} from "./live-artifact-sandbox";
 import {
   buildArtifactEditPrompt,
   buildInspectableHtml,
@@ -74,23 +79,25 @@ export function ArtifactFilePreview({
 }) {
   if (language === "markdown") {
     return (
-      <div className="size-full px-4">
-        <Suspense
-          fallback={
-            <div className="size-full whitespace-pre-wrap break-words py-4">
-              {content ?? ""}
-            </div>
-          }
-        >
-          <LazyStreamdown
-            className="size-full"
-            {...streamdownPlugins}
-            components={{ a: ArtifactLink }}
+      <CanvasSelectionEditor filepath={filepath} threadId={threadId}>
+        <div className="size-full px-4">
+          <Suspense
+            fallback={
+              <div className="size-full whitespace-pre-wrap break-words py-4">
+                {content ?? ""}
+              </div>
+            }
           >
-            {content ?? ""}
-          </LazyStreamdown>
-        </Suspense>
-      </div>
+            <LazyStreamdown
+              className="size-full"
+              {...streamdownPlugins}
+              components={{ a: ArtifactLink }}
+            >
+              {content ?? ""}
+            </LazyStreamdown>
+          </Suspense>
+        </div>
+      </CanvasSelectionEditor>
     );
   }
   if (language === "html") {
@@ -104,6 +111,15 @@ export function ArtifactFilePreview({
         onSaved={onSaved}
         onReload={onReload}
         onEditProtectionChange={onEditProtectionChange}
+      />
+    );
+  }
+  if (supportsLiveArtifactSandbox(filepath, language, content)) {
+    return (
+      <LiveArtifactSandbox
+        content={content ?? ""}
+        filepath={filepath}
+        language={language}
       />
     );
   }

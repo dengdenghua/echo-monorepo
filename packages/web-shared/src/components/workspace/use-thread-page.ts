@@ -8,6 +8,10 @@ import type { BaseStream } from "@/core/api/use-stream-types";
 import type { AgentThreadState } from "@/core/threads";
 import type { PromptInputMessage } from "@/core/uploads";
 import { extractTextFromMessage } from "@/core/messages/utils";
+import {
+  archiveMessageBranch,
+  computeBranchAnchor,
+} from "@/core/threads/message-branches";
 import { swallow } from "@/core/utils/log";
 
 export function useRegenerateHandler(
@@ -40,12 +44,33 @@ export function useRegenerateHandler(
         retryFailedTask();
         return;
       }
-      const lastHuman = currentThread.messages
-        .filter((m) => m.type === "human")
-        .at(-1);
+      const lastHumanIndex = currentThread.messages.reduce(
+        (acc, msg, idx) => (msg.type === "human" ? idx : acc),
+        -1,
+      );
+      const lastHuman =
+        lastHumanIndex >= 0 ? currentThread.messages[lastHumanIndex] : undefined;
       if (!lastHuman) return;
       const text = extractTextFromMessage(lastHuman);
       if (text) {
+        const lastAiAfterHuman = currentThread.messages
+          .slice(lastHumanIndex + 1)
+          .filter((m) => m.type === "ai")
+          .at(-1);
+        const priorAiText = lastAiAfterHuman
+          ? extractTextFromMessage(lastAiAfterHuman).trim()
+          : "";
+        if (priorAiText) {
+          const anchor = computeBranchAnchor(lastAiAfterHuman?.id, text);
+          if (anchor) {
+            archiveMessageBranch({
+              threadId,
+              anchor,
+              content: priorAiText,
+              prompt: text,
+            });
+          }
+        }
         // A realtime stop is asynchronous and may be rejected by the active
         // worker. Wait for its acknowledgement before regenerating so the new
         // message cannot race the still-running turn.

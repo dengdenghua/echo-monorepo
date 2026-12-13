@@ -28,6 +28,7 @@ _PLACEHOLDER_KEYS = frozenset(
     {"dummy", "none", "null", "placeholder", "sk-placeholder", "changeme"}
 )
 _AUDIO_MODEL_HINTS = ("tts-1", "gpt-4o-mini-tts", "whisper-1", "gpt-4o-transcribe")
+DEFAULT_REALTIME_VOICE_MODEL = "gpt-4o-realtime-preview"
 
 
 def _normalize_openai_base_url(raw: str) -> str:
@@ -124,6 +125,12 @@ def get_voice_status() -> dict[str, Any]:
         "schema": VOICE_STATUS_SCHEMA,
         "neural_tts_available": configured,
         "neural_stt_available": configured,
+        "realtime_webrtc_available": configured,
+        "realtime_model": (
+            (os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL).strip()
+            if configured
+            else None
+        ),
         "provider": "openai-compatible" if configured else "browser",
         "config_source": "env" if env_configured else ("custom_models" if configured else None),
         "tts_model": tts_model if configured else None,
@@ -226,9 +233,87 @@ def transcribe_audio(
         return {"text": str(parsed.get("text") or "").strip()}
 
 
+def create_realtime_voice_session(
+    *,
+    voice: str = "nova",
+    model: str | None = None,
+    instructions: str | None = None,
+    client: Any = None,
+) -> dict[str, Any]:
+    """Mint an ephemeral OpenAI Realtime WebRTC session token for full-duplex voice.
+
+    Falls back gracefully with ``available=False`` when no neural voice key is configured
+    so desktop/web clients drop seamlessly to Whisper STT + Neural/Browser TTS.
+    """
+    base_url, api_key, _, _ = resolve_neural_voice_config()
+    if not api_key:
+        return {
+            "available": False,
+            "transport": "fallback",
+            "fallback": "neural_tts_whisper",
+            "reason": "realtime_voice_unconfigured",
+        }
+
+    safe_voice = (voice or "nova").strip().lower()
+    if safe_voice not in _ALLOWED_VOICE_IDS:
+        safe_voice = "nova"
+    realtime_model = (
+        (model or os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL)
+        .strip()
+    )
+    payload: dict[str, Any] = {
+        "model": realtime_model,
+        "voice": safe_voice,
+        "modalities": ["audio", "text"],
+        "turn_detection": {"type": "server_vad"},
+    }
+    clean_instructions = (instructions or "").strip()
+    if clean_instructions:
+        payload["instructions"] = clean_instructions[:2000]
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    import httpx  # type: ignore[import-untyped]
+
+    if client is not None:
+        resp = client.post(f"{base_url}/realtime/sessions", json=payload, headers=headers)
+        resp.raise_for_status()
+        parsed = resp.json()
+    else:
+        with httpx.Client(timeout=15.0) as http_client:
+            resp = http_client.post(f"{base_url}/realtime/sessions", json=payload, headers=headers)
+            resp.raise_for_status()
+            parsed = resp.json()
+
+    secret = parsed.get("client_secret") if isinstance(parsed, dict) else None
+    ephemeral_key = (
+        str(secret.get("value") or "")
+        if isinstance(secret, dict)
+        else str(parsed.get("ephemeral_key") or "")
+        if isinstance(parsed, dict)
+        else ""
+    )
+    expires_at = secret.get("expires_at") if isinstance(secret, dict) else None
+    return {
+        "available": bool(ephemeral_key),
+        "transport": "webrtc" if ephemeral_key else "fallback",
+        "fallback": "neural_tts_whisper",
+        "model": realtime_model,
+        "voice": safe_voice,
+        "webrtc_url": f"{base_url}/realtime?model={realtime_model}",
+        "client_secret": ephemeral_key or None,
+        "expires_at": expires_at,
+    }
+
+
 __all__ = [
     "ALLOWED_VOICES",
+    "DEFAULT_REALTIME_VOICE_MODEL",
     "VOICE_STATUS_SCHEMA",
+    "create_realtime_voice_session",
     "get_voice_status",
     "resolve_neural_voice_config",
     "synthesize_speech",

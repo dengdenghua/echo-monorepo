@@ -25,10 +25,15 @@ import {
   type HTMLAttributes,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import type { ShikiTransformer } from "shiki";
+import {
+  STREAM_TOKEN_CLASSES,
+  tokenizeStreamingCode,
+} from "./code-streaming-highlight";
 
 type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   code: string;
@@ -132,10 +137,92 @@ const WRAP_PRE_CLASS =
   "[&>pre]:whitespace-pre-wrap [&>pre]:[overflow-wrap:anywhere]";
 const SCROLL_PRE_CLASS = "[&>pre]:whitespace-pre";
 
-function LightweightCodeBlock({ code, wrap }: { code: string; wrap: boolean }) {
-  // Exactly the same <pre> shape the Shiki output uses — just without
-  // syntax coloring. The `overflow-auto` wrapper and class contract
-  // matches the highlighted variant below.
+const CODE_BLOCK_COPY = {
+  "zh-CN": {
+    lines: (n: number) => `${n} 行`,
+    viewSource: "查看源码",
+    sandboxPreview: "沙箱预览",
+    source: "源码",
+    preview: "预览",
+    expandCode: "展开代码",
+    foldCode: "折叠代码",
+    expandWithLines: (n: number) => `展开 (${n} 行)`,
+    fold: "折叠",
+    hideLineNumbers: "隐藏行号",
+    showLineNumbers: "显示行号",
+    safePreviewTitle: "代码安全预览",
+    expandAll: (n: number) => `展开全部 (${n} 行)`,
+  },
+  "en-US": {
+    lines: (n: number) => `${n} lines`,
+    viewSource: "View source",
+    sandboxPreview: "Sandbox preview",
+    source: "Source",
+    preview: "Preview",
+    expandCode: "Expand code",
+    foldCode: "Collapse code",
+    expandWithLines: (n: number) => `Expand (${n} lines)`,
+    fold: "Collapse",
+    hideLineNumbers: "Hide line numbers",
+    showLineNumbers: "Show line numbers",
+    safePreviewTitle: "Safe code preview",
+    expandAll: (n: number) => `Expand all (${n} lines)`,
+  },
+  "ja-JP": {
+    lines: (n: number) => `${n} 行`,
+    viewSource: "ソースを表示",
+    sandboxPreview: "サンドボックスプレビュー",
+    source: "ソース",
+    preview: "プレビュー",
+    expandCode: "コードを展開",
+    foldCode: "コードを折りたたむ",
+    expandWithLines: (n: number) => `展開 (${n} 行)`,
+    fold: "折りたたむ",
+    hideLineNumbers: "行番号を隠す",
+    showLineNumbers: "行番号を表示",
+    safePreviewTitle: "安全なコードプレビュー",
+    expandAll: (n: number) => `すべて展開 (${n} 行)`,
+  },
+  "ko-KR": {
+    lines: (n: number) => `${n}줄`,
+    viewSource: "소스 보기",
+    sandboxPreview: "샌드박스 미리보기",
+    source: "소스",
+    preview: "미리보기",
+    expandCode: "코드 펼치기",
+    foldCode: "코드 접기",
+    expandWithLines: (n: number) => `펼치기 (${n}줄)`,
+    fold: "접기",
+    hideLineNumbers: "줄 번호 숨기기",
+    showLineNumbers: "줄 번호 표시",
+    safePreviewTitle: "안전 코드 미리보기",
+    expandAll: (n: number) => `모두 펼치기 (${n}줄)`,
+  },
+} as const;
+
+function codeBlockCopy(locale: string) {
+  if (locale.startsWith("zh")) return CODE_BLOCK_COPY["zh-CN"];
+  if (locale.startsWith("ja")) return CODE_BLOCK_COPY["ja-JP"];
+  if (locale.startsWith("ko")) return CODE_BLOCK_COPY["ko-KR"];
+  return CODE_BLOCK_COPY["en-US"];
+}
+
+function LightweightCodeBlock({
+  code,
+  language,
+  wrap,
+}: {
+  code: string;
+  language: string;
+  wrap: boolean;
+}) {
+  // Exactly the same <pre> shape the Shiki output uses, enhanced with
+  // synchronous lexical colors matched to Shiki's palette so streaming code
+  // highlights in real time with zero geometry shift on settle.
+  const tokens = useMemo(
+    () => tokenizeStreamingCode(code, language),
+    [code, language],
+  );
   return (
     <pre
       className={cn(
@@ -145,7 +232,17 @@ function LightweightCodeBlock({ code, wrap }: { code: string; wrap: boolean }) {
           : "whitespace-pre",
       )}
     >
-      <code>{code}</code>
+      <code data-testid="streaming-highlighted-code">
+        {tokens.map((tok, idx) =>
+          tok.kind === "plain" ? (
+            tok.text
+          ) : (
+            <span key={idx} className={STREAM_TOKEN_CLASSES[tok.kind]}>
+              {tok.text}
+            </span>
+          ),
+        )}
+      </code>
       <span className="inline-block w-0.5 h-4 bg-primary/60 ml-0.5 align-middle animate-pulse" />
     </pre>
   );
@@ -200,7 +297,8 @@ export const CodeBlock = ({
   ...props
 }: CodeBlockProps) => {
   const { resolvedTheme } = useTheme();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const copy = codeBlockCopy(locale);
   const isDark = resolvedTheme === "dark";
   const shikiTheme = isDark ? "one-dark-pro" : "one-light";
   const [lineNumbers, setLineNumbers] = useState(showLineNumbers);
@@ -308,7 +406,7 @@ export const CodeBlock = ({
               {language}
             </span>
             <span className="text-micro text-muted-foreground/80 font-mono">
-              {lineCount} 行
+              {copy.lines(lineCount)}
             </span>
             {streamingHeader && (
               <>
@@ -326,11 +424,11 @@ export const CodeBlock = ({
                 variant={previewOpen ? "secondary" : "ghost"}
                 size="sm"
                 className="h-7 gap-1 px-2 text-xs"
-                aria-label={previewOpen ? "查看源码" : "沙箱预览"}
+                aria-label={previewOpen ? copy.viewSource : copy.sandboxPreview}
                 onClick={() => setPreviewOpen((v) => !v)}
               >
                 {previewOpen ? <Code2Icon size={12} /> : <EyeIcon size={12} />}
-                <span>{previewOpen ? "源码" : "预览"}</span>
+                <span>{previewOpen ? copy.source : copy.preview}</span>
               </Button>
             )}
             {!isStreaming && canFold && (
@@ -339,11 +437,11 @@ export const CodeBlock = ({
                 variant="ghost"
                 size="sm"
                 className="h-7 gap-1 px-2 text-xs"
-                aria-label={folded ? "展开代码" : "折叠代码"}
+                aria-label={folded ? copy.expandCode : copy.foldCode}
                 onClick={() => setFolded((v) => !v)}
               >
                 {folded ? <ChevronDownIcon size={12} /> : <ChevronUpIcon size={12} />}
-                <span>{folded ? `展开 (${lineCount} 行)` : "折叠"}</span>
+                <span>{folded ? copy.expandWithLines(lineCount) : copy.fold}</span>
               </Button>
             )}
             {!isStreaming && (
@@ -352,8 +450,8 @@ export const CodeBlock = ({
                 variant={lineNumbers ? "secondary" : "ghost"}
                 size="icon"
                 className="shrink-0 size-8"
-                title={lineNumbers ? "隐藏行号" : "显示行号"}
-                aria-label={lineNumbers ? "隐藏行号" : "显示行号"}
+                title={lineNumbers ? copy.hideLineNumbers : copy.showLineNumbers}
+                aria-label={lineNumbers ? copy.hideLineNumbers : copy.showLineNumbers}
                 onClick={() => setLineNumbers((v) => !v)}
               >
                 <HashIcon size={12} />
@@ -390,7 +488,7 @@ export const CodeBlock = ({
             <iframe
               sandbox=""
               srcDoc={previewDoc}
-              title="代码安全预览"
+              title={copy.safePreviewTitle}
               className="h-64 w-full border-0 bg-white"
             />
           ) : showHighlighted ? (
@@ -413,7 +511,7 @@ export const CodeBlock = ({
               className="w-full min-w-0 overflow-auto overscroll-x-contain"
               data-testid="code-block-scroll"
             >
-              <LightweightCodeBlock code={code} wrap={wrap} />
+              <LightweightCodeBlock code={code} language={language} wrap={wrap} />
             </div>
           ) : (
             // Settled historical block still waiting for its first
@@ -430,7 +528,7 @@ export const CodeBlock = ({
                 className="h-7 text-xs"
                 onClick={() => setFolded(false)}
               >
-                展开全部 ({lineCount} 行)
+                {copy.expandAll(lineCount)}
               </Button>
             </div>
           )}

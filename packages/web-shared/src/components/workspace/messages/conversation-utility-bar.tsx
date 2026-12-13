@@ -1,22 +1,31 @@
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  Columns2Icon,
   DownloadIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { Message } from "@/core/api/types";
+import { useI18n } from "@/core/i18n/hooks";
 import {
   downloadMarkdownFile,
   exportMessagesToMarkdown,
 } from "@/core/messages/export-markdown";
 import { extractTextFromMessage, type MessageGroup } from "@/core/messages/utils";
 import type { StreamVitals } from "@/core/realtime/stream-vitals";
+import { OPEN_SPLIT_COMPARE_EVENT } from "@/components/workspace/realtime/split-compare-dialog";
 import { cn } from "@/lib/utils";
 import type { MessageTurnSlice } from "./message-list-turns";
+
+const SplitCompareDialog = lazy(() =>
+  import("@/components/workspace/realtime/split-compare-dialog").then((m) => ({
+    default: m.SplitCompareDialog,
+  })),
+);
 
 export interface TurnSearchItem {
   key: string;
@@ -67,10 +76,35 @@ export function ConversationUtilityBar({
   vitals?: StreamVitals | null;
   onSelectTurn: (key: string) => void;
 }) {
+  const { locale } = useI18n();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareSeedPrompt, setCompareSeedPrompt] = useState("");
   const [query, setQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const latestHumanPrompt = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m?.type === "human") {
+        const text = extractTextFromMessage(m).trim();
+        if (text) return text;
+      }
+    }
+    return "";
+  }, [messages]);
+
+  useEffect(() => {
+    const onOpenCompare = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      setCompareSeedPrompt(detail?.prompt?.trim() || latestHumanPrompt);
+      setCompareOpen(true);
+    };
+    window.addEventListener(OPEN_SPLIT_COMPARE_EVENT, onOpenCompare);
+    return () =>
+      window.removeEventListener(OPEN_SPLIT_COMPARE_EVENT, onOpenCompare);
+  }, [latestHumanPrompt]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -114,7 +148,7 @@ export function ConversationUtilityBar({
     vitals.phase !== "idle" &&
     (vitals.elapsedMs > 0 || vitals.ttftMs != null);
 
-  if (!showVitals && !hasSearchableTurns && messages.length === 0) {
+  if (!showVitals && !hasSearchableTurns && messages.length === 0 && !compareOpen) {
     return null;
   }
 
@@ -161,6 +195,20 @@ export function ConversationUtilityBar({
             className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted/70 hover:text-foreground"
           >
             <SearchIcon className="size-3" />
+          </button>
+        )}
+        {messages.length > 0 && (
+          <button
+            type="button"
+            aria-label={locale.startsWith("zh") ? "多模型同屏对比" : "Split-compare models"}
+            title={locale.startsWith("zh") ? "多模型同屏对比 (Arena)" : "Multi-model split compare"}
+            onClick={() => {
+              setCompareSeedPrompt(latestHumanPrompt);
+              setCompareOpen(true);
+            }}
+            className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+          >
+            <Columns2Icon className="size-3" />
           </button>
         )}
         {messages.length > 0 && (
@@ -236,6 +284,16 @@ export function ConversationUtilityBar({
           </button>
         </div>
       )}
+      {compareOpen ? (
+        <Suspense fallback={null}>
+          <SplitCompareDialog
+            open={compareOpen}
+            onOpenChange={setCompareOpen}
+            initialPrompt={compareSeedPrompt}
+            threadId={threadId}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

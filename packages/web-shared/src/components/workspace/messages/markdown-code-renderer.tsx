@@ -24,6 +24,20 @@ const MermaidBlock = lazy(() =>
   })),
 );
 
+const ChartBlock = lazy(() =>
+  import("./chart-block").then((module) => ({
+    default: module.ChartBlock,
+  })),
+);
+
+const CHART_FENCE_LANGS = new Set([
+  "chart",
+  "echo-chart",
+  "echarts",
+  "recharts",
+  "plot",
+]);
+
 /**
  * Streaming-state channel for custom renderer components.
  *
@@ -68,6 +82,18 @@ export function StreamingCodeRenderer(
         return (
           <Suspense fallback={null}>
             <MermaidBlock
+              code={code}
+              isStreaming={isStreaming}
+              className="my-3"
+            />
+          </Suspense>
+        );
+      }
+
+      if (CHART_FENCE_LANGS.has(normalizedLanguage)) {
+        return (
+          <Suspense fallback={null}>
+            <ChartBlock
               code={code}
               isStreaming={isStreaming}
               className="my-3"

@@ -31,6 +31,8 @@ const EVENT_CHANNELS = [
   "backend:bootstrap-progress",
   "window:fullscreen-changed",
   "notification:clicked",
+  "shell:open-quick-ask",
+  "shell:open-spotlight",
 ] as const;
 
 export function isEchoShellRuntime(): boolean {
@@ -288,6 +290,11 @@ export async function installEchoShellBridge(): Promise<boolean> {
       disconnect: "kvm:disconnect",
       sendEvent: "kvm:sendEvent",
       pingPeer: "kvm:pingPeer",
+    }),
+    shell: createChannelMap(ipc, {
+      openQuickAsk: "shell:openQuickAsk",
+      getCapabilityPosture: "shell:getCapabilityPosture",
+      windowControl: "shell:windowControl",
     }),
     bridge: {
       setActiveTab: (webContentsId: unknown) =>

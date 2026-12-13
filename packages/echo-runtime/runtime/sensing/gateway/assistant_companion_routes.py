@@ -16,6 +16,7 @@ from runtime.platform.assistant_pulse import (
 )
 from runtime.platform.assistant_voice import (
     MAX_AUDIO_BYTES,
+    create_realtime_voice_session,
     get_voice_status,
     synthesize_speech,
     transcribe_audio,
@@ -42,6 +43,12 @@ class VoiceSpeakBody(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     voice: str = Field(default="nova", max_length=32)
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+class VoiceRealtimeSessionBody(BaseModel):
+    voice: str = Field(default="nova", max_length=32)
+    model: str | None = Field(default=None, max_length=96)
+    instructions: str | None = Field(default=None, max_length=2000)
 
 
 def register_companion_routes(
@@ -154,6 +161,29 @@ def register_companion_routes(
             raise HTTPException(502, "neural STT request failed") from None
         except Exception:  # Transport exceptions can include private provider URLs.
             raise HTTPException(502, "neural STT request failed") from None
+
+
+    @router.post("/voice/realtime-session")
+    def assistant_voice_realtime_session(
+        request: Request,
+        response: Response,
+        body: VoiceRealtimeSessionBody | None = None,
+    ) -> dict[str, Any]:
+        _scope(request, response)
+        try:
+            return create_realtime_voice_session(
+                voice=body.voice if body else "nova",
+                model=body.model if body else None,
+                instructions=body.instructions if body else None,
+            )
+        except Exception:
+            # Degrade cleanly instead of hard-failing so clients fall back to Whisper+TTS.
+            return {
+                "available": False,
+                "transport": "fallback",
+                "fallback": "neural_tts_whisper",
+                "reason": "realtime_session_upstream_error",
+            }
 
 
 __all__ = ["register_companion_routes"]

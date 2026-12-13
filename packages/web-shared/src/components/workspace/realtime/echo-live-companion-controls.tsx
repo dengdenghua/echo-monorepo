@@ -24,6 +24,7 @@ import {
   useLiveScreenWatch,
   useScreenSnapshot,
 } from "@/core/ambient/use-screen-snapshot";
+import { useRealtimeVoiceWebRtc } from "@/core/ambient/use-realtime-voice-webrtc";
 import { useVoiceDictation } from "@/core/ambient/use-voice-dictation";
 import {
   requestNeuralSpeechAudio,
@@ -133,6 +134,10 @@ export function useEchoLiveCompanion({
   const voiceStatus = useOptionalVoiceStatus();
   const neuralAvailable = Boolean(voiceStatus?.neural_tts_available);
   const neuralSttAvailable = Boolean(voiceStatus?.neural_stt_available);
+  const realtimeVoiceAvailable = Boolean(
+    (voiceStatus as { realtime_webrtc_available?: boolean } | undefined)
+      ?.realtime_webrtc_available ?? neuralAvailable,
+  );
   const availableVoices = voiceStatus?.voices ?? [];
   const selectedVoice =
     preferredVoice && availableVoices.some((v) => v.id === preferredVoice)
@@ -554,14 +559,38 @@ export function useEchoLiveCompanion({
     void speakReply(clean);
   }, [autoSpeak, isLoading, latestAssistantText, speakReply, voice.duplex, voice.listening, voiceModeEngaged]);
 
-  const isListening = voice.listening || neuralRecording;
-  const isSpeaking = voice.speaking || neuralSpeaking;
+  const realtimeWebRtc = useRealtimeVoiceWebRtc({
+    voice: selectedVoice,
+    onUserTranscript: (text) => {
+      if (text.trim()) onVoiceTranscript(text);
+    },
+  });
+
+  const toggleRealtimeWebRtc = useCallback(() => {
+    if (realtimeWebRtc.connected || realtimeWebRtc.connecting) {
+      realtimeWebRtc.disconnect();
+      return;
+    }
+    void realtimeWebRtc.connect().then((ok) => {
+      if (!ok) {
+        // Automatic seamless fallback to Whisper STT / Browser Speech
+        toggleVoice();
+      }
+    });
+  }, [realtimeWebRtc, toggleVoice]);
+
+  const isListening =
+    voice.listening || neuralRecording || realtimeWebRtc.connected;
+  const isSpeaking =
+    voice.speaking || neuralSpeaking || realtimeWebRtc.speaking;
   const showLiveStrip =
     isListening ||
     neuralTranscribing ||
     isSpeaking ||
     liveWatch.watching ||
+    realtimeWebRtc.connecting ||
     Boolean(voice.interimTranscript) ||
+    Boolean(realtimeWebRtc.liveTranscript) ||
     Boolean(voice.error) ||
     Boolean(neuralSttError) ||
     Boolean(screen.error) ||
@@ -574,6 +603,9 @@ export function useEchoLiveCompanion({
     liveWatch,
     neuralAvailable,
     neuralSttAvailable,
+    realtimeVoiceAvailable,
+    realtimeWebRtc,
+    toggleRealtimeWebRtc,
     availableVoices,
     selectedVoice,
     selectNeuralVoice,
@@ -610,6 +642,9 @@ export function EchoLiveCompanionPills({
     neuralTranscribing,
     isSpeaking,
     toggleVoice,
+    realtimeVoiceAvailable,
+    realtimeWebRtc,
+    toggleRealtimeWebRtc,
   } = companion;
 
   return (
@@ -656,6 +691,34 @@ export function EchoLiveCompanionPills({
                 : copy.voice}
         </span>
       </button>
+
+      {realtimeVoiceAvailable ? (
+        <button
+          type="button"
+          onClick={toggleRealtimeWebRtc}
+          aria-pressed={realtimeWebRtc.connected || realtimeWebRtc.connecting}
+          title="WebRTC Full-Duplex Live Voice"
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 rounded-full border font-medium transition-colors",
+            compact ? "min-h-8 px-2.5 text-xs" : "h-6 px-2 text-micro",
+            realtimeWebRtc.connected
+              ? "border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+              : realtimeWebRtc.connecting
+                ? "border-primary/45 bg-primary/12 text-primary"
+                : "border-border-subtle bg-card/80 text-muted-foreground hover:border-primary/40 hover:bg-muted/70 hover:text-foreground",
+          )}
+        >
+          <RadioIcon
+            className={cn(
+              "size-3",
+              (realtimeWebRtc.connected || realtimeWebRtc.connecting) &&
+                "animate-pulse",
+            )}
+            aria-hidden="true"
+          />
+          <span>{realtimeWebRtc.connected ? "Live" : "RTC"}</span>
+        </button>
+      ) : null}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
