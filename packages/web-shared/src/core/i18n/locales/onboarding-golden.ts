@@ -1,5 +1,7 @@
 import { normalizeLocale, type Locale } from "../locale";
 
+export const OPEN_ONBOARDING_EVENT = "echo:open-onboarding";
+
 export interface OnboardingGoldenCopy {
   detectedEnginesTitle: (count: number) => string;
   workspaceModeLabel: string;
@@ -11,6 +13,10 @@ export interface OnboardingGoldenCopy {
   pulseSectionHint: string;
   pulseSubscribed: string;
   pulsePresets: ReadonlyArray<{ id: string; label: string; query: string }>;
+  openGuideAction: string;
+  openGuideHint: string;
+  reopenGuideButton: string;
+  toggleFocusAction: (isFocus: boolean) => string;
 }
 
 const ZH_CN: OnboardingGoldenCopy = {
@@ -28,6 +34,13 @@ const ZH_CN: OnboardingGoldenCopy = {
     { id: "open-source", label: "开源热榜", query: "GitHub trending developer tools AI" },
     { id: "industry", label: "行业竞品动态", query: "AI desktop assistant productivity launch" },
   ],
+  openGuideAction: "新手快速引导",
+  openGuideHint: "探测本机引擎、切换个人专注 / 团队工作台，并一键订阅 Echo Pulse 主题。",
+  reopenGuideButton: "打开快速引导",
+  toggleFocusAction: (isFocus) =>
+    isFocus
+      ? "切换到团队工作台（展开组织与全部应用）"
+      : "切换到个人专注模式（精简左侧栏）",
 };
 
 const EN_US: OnboardingGoldenCopy = {
@@ -45,6 +58,13 @@ const EN_US: OnboardingGoldenCopy = {
     { id: "open-source", label: "Open Source Radar", query: "GitHub trending developer tools AI" },
     { id: "industry", label: "Product Launches", query: "AI desktop assistant productivity launch" },
   ],
+  openGuideAction: "Quick start guide",
+  openGuideHint: "Inspect detected local engines, pick Personal Focus vs. Team Workbench, and subscribe Echo Pulse topics.",
+  reopenGuideButton: "Open quick start",
+  toggleFocusAction: (isFocus) =>
+    isFocus
+      ? "Switch to Team Workbench (expand Organizations & apps)"
+      : "Switch to Personal Focus mode (calm minimal rail)",
 };
 
 const JA_JP: OnboardingGoldenCopy = {
@@ -62,6 +82,13 @@ const JA_JP: OnboardingGoldenCopy = {
     { id: "open-source", label: "オープンソース注目", query: "GitHub trending developer tools AI" },
     { id: "industry", label: "競合・新製品ニュース", query: "AI desktop assistant productivity launch" },
   ],
+  openGuideAction: "クイックスタートガイド",
+  openGuideHint: "検出済みローカルエンジンの確認、個人/チーム表示切替、Echo Pulse トピック購読を行います。",
+  reopenGuideButton: "ガイドを開く",
+  toggleFocusAction: (isFocus) =>
+    isFocus
+      ? "チームワークベンチに切替（組織と全アプリを表示）"
+      : "個人フォーカスモードに切替（左バーを簡潔化）",
 };
 
 const KO_KR: OnboardingGoldenCopy = {
@@ -79,6 +106,13 @@ const KO_KR: OnboardingGoldenCopy = {
     { id: "open-source", label: "오픈소스 트렌드", query: "GitHub trending developer tools AI" },
     { id: "industry", label: "업계 신제품 소식", query: "AI desktop assistant productivity launch" },
   ],
+  openGuideAction: "빠른 시작 가이드",
+  openGuideHint: "감지된 로컬 엔진 확인, 개인/팀 모드 전환, Echo Pulse 주제 구독을 다시 설정합니다.",
+  reopenGuideButton: "가이드 열기",
+  toggleFocusAction: (isFocus) =>
+    isFocus
+      ? "팀 워크벤치로 전환 (조직 및 전체 앱 펼치기)"
+      : "개인 집중 모드로 전환 (왼쪽 레일 간소화)",
 };
 
 const COPY_BY_LOCALE: Record<Locale, OnboardingGoldenCopy> = {

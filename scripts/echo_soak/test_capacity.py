@@ -11,10 +11,11 @@ import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import psutil
 import pytest
 
-from scripts.echo_soak import capacity, monitor
+psutil = pytest.importorskip("psutil")
+
+from scripts.echo_soak import capacity, monitor  # noqa: E402
 
 
 def exhausted():

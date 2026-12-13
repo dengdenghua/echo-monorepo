@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { ActivityIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,17 @@ import {
 } from "@/core/assistant/activity";
 import { cn } from "@/lib/utils";
 
-import { AssistantActivityPanel } from "./assistant-activity-panel";
+const LazyAssistantActivityPanel = lazy(() =>
+  import("./assistant-activity-panel").then((m) => ({
+    default: m.AssistantActivityPanel,
+  })),
+);
 
 export function AssistantActivityTrigger() {
   const { locale } = useI18n();
   const focus = focusCopy(locale);
   const [open, setOpen] = useState(false);
+  const [panelMounted, setPanelMounted] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { queryKey } = useAssistantActivityScope();
   const activity = useAssistantActivity(true);
@@ -53,7 +58,10 @@ export function AssistantActivityTrigger() {
         aria-haspopup="dialog"
         aria-expanded={open}
         title={label}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setPanelMounted(true);
+          setOpen(true);
+        }}
       >
         {attentionCount > 0 ? (
           <span
@@ -85,15 +93,19 @@ export function AssistantActivityTrigger() {
           </span>
         ) : null}
       </Button>
-      <AssistantActivityPanel
-        key={JSON.stringify(queryKey)}
-        open={open}
-        onOpenChange={setOpen}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          trigger.current?.focus();
-        }}
-      />
+      {panelMounted ? (
+        <Suspense fallback={null}>
+          <LazyAssistantActivityPanel
+            key={JSON.stringify(queryKey)}
+            open={open}
+            onOpenChange={setOpen}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              trigger.current?.focus();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

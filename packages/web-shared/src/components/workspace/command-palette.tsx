@@ -8,10 +8,12 @@ import {
   CableIcon,
   GlobeIcon,
   KeyboardIcon,
+  LayersIcon,
   LayoutGridIcon,
   MessageSquarePlusIcon,
   MonitorSmartphoneIcon,
   PlugIcon,
+  RocketIcon,
   SettingsIcon,
   SparklesIcon,
   StoreIcon,
@@ -41,6 +43,11 @@ import { emitOpenSettings, useEvent } from "@/core/events";
 import { useI18n } from "@/core/i18n/hooks";
 import { ORG_COPY } from "@/core/organizations/copy";
 import { creationCopy } from "@/core/i18n/locales/asset-creation";
+import {
+  onboardingGoldenCopy,
+  OPEN_ONBOARDING_EVENT,
+} from "@/core/i18n/locales/onboarding-golden";
+import { useWorkspaceFocusView } from "@/core/settings/workspace-view-mode";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { desktopCopy } from "@/core/workspace/desktop-navigation";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
@@ -56,6 +63,8 @@ export function CommandPalette({
   openSignal?: number;
 } = {}) {
   const { t, locale } = useI18n();
+  const goldenCopy = onboardingGoldenCopy(locale);
+  const { focusView, toggleFocusView } = useWorkspaceFocusView();
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const windowFocused = useWorkspaceWindowFocused();
@@ -96,6 +105,16 @@ export function CommandPalette({
     setOpen(false);
     setShortcutsOpen(true);
   }, []);
+
+  const handleOpenOnboarding = useCallback(() => {
+    setOpen(false);
+    window.dispatchEvent(new Event(OPEN_ONBOARDING_EVENT));
+  }, []);
+
+  const handleToggleWorkspaceMode = useCallback(() => {
+    toggleFocusView();
+    setOpen(false);
+  }, [toggleFocusView]);
 
   const shortcuts = useMemo(
     () =>
@@ -307,6 +326,22 @@ export function CommandPalette({
                 <KeyboardIcon className="mr-2 h-4 w-4" />
                 {t.shortcuts.keyboardShortcuts}
                 <CommandShortcut>{metaKey}/</CommandShortcut>
+              </CommandItem>
+              <CommandItem
+                data-testid="command-palette-toggle-focus"
+                value={`${goldenCopy.toggleFocusAction(focusView)} focus personal team workspace mode 个人专注 团队工作台`}
+                onSelect={handleToggleWorkspaceMode}
+              >
+                <LayersIcon className="mr-2 h-4 w-4" />
+                {goldenCopy.toggleFocusAction(focusView)}
+              </CommandItem>
+              <CommandItem
+                data-testid="command-palette-open-onboarding"
+                value={`${goldenCopy.openGuideAction} onboarding quick start 新手引导 快速上手`}
+                onSelect={handleOpenOnboarding}
+              >
+                <RocketIcon className="mr-2 h-4 w-4" />
+                {goldenCopy.openGuideAction}
               </CommandItem>
             </CommandGroup>
             <CommandGroup heading={t.shortcuts.pages}>

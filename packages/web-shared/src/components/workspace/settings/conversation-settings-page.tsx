@@ -9,6 +9,8 @@ import { useI18n } from "@/core/i18n/hooks";
 import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useLocalSettings } from "@/core/settings";
 
+import { VoiceSettingsCard } from "./voice-settings-card";
+
 function SettingRow({
   title,
   description,
@@ -142,6 +144,8 @@ export default function ConversationSettingsPage() {
           </Select>
         </SettingRow>
       </div>
+
+      <VoiceSettingsCard />
     </section>
   );
 }

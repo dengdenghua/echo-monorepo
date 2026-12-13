@@ -1,6 +1,12 @@
+import { RocketIcon } from "lucide-react";
 import { Suspense, lazy } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  onboardingGoldenCopy,
+  OPEN_ONBOARDING_EVENT,
+} from "@/core/i18n/locales/onboarding-golden";
 import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 
 import { getAboutMarkdown, type AboutBrand } from "./about-content";
@@ -21,6 +27,7 @@ function stripHeroMarkdown(markdown: string): string {
 export default function AboutSettingsPage() {
   const { t, locale } = useI18n();
   const aboutCopy = settingsPagesCopy(locale).about;
+  const goldenCopy = onboardingGoldenCopy(locale);
   const brand: AboutBrand =
     typeof document !== "undefined" &&
     document.documentElement.dataset.echoBrand === "ECHO OS"
@@ -53,6 +60,27 @@ export default function AboutSettingsPage() {
             {aboutBody}
           </LazyStreamdown>
         </Suspense>
+      </div>
+      <div className="flex flex-col gap-3 rounded-xl border border-border-default bg-card/35 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+            <RocketIcon className="size-4 text-primary" aria-hidden="true" />
+            <span>{goldenCopy.openGuideAction}</span>
+          </div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {goldenCopy.openGuideHint}
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid="settings-open-onboarding"
+          onClick={() => window.dispatchEvent(new Event(OPEN_ONBOARDING_EVENT))}
+          className="shrink-0"
+        >
+          {goldenCopy.reopenGuideButton}
+        </Button>
       </div>
       <BundleInfo />
       <CodexUpdateRadar />

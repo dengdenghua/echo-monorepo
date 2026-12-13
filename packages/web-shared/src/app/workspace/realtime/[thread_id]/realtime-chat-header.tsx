@@ -404,9 +404,9 @@ function RealtimeEchoAssistantHeader({
   ) : null;
   return (
     <>
-      <SidebarTrigger className="size-[42px] shrink-0 md:hidden" />
+      <SidebarTrigger className="size-9 shrink-0 sm:size-[42px] md:hidden" />
       {headerAgentIdentity}
-      <div className="flex shrink-0 items-center sm:order-2">{headerEnvironment}</div>
+      <div className="hidden shrink-0 items-center sm:order-2 sm:flex">{headerEnvironment}</div>
       {isEchoPersona ? (
         <button
           type="button"
@@ -416,7 +416,7 @@ function RealtimeEchoAssistantHeader({
             if (petHidden) setPetVisible(true);
             emitCompanionGreet();
           }}
-          className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border-subtle bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+          className="hidden h-6 shrink-0 items-center gap-1.5 rounded-full border border-border-subtle bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 sm:inline-flex"
         >
           <span
             aria-hidden="true"
@@ -462,7 +462,7 @@ function RealtimeEchoAssistantHeader({
             }
           }}
           className={cn(
-            "h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8",
+            "hidden h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:inline-flex sm:h-8",
             showAutomationPanel && "bg-muted/60 text-foreground",
           )}
         >
@@ -477,7 +477,7 @@ function RealtimeEchoAssistantHeader({
           aria-label={petCopy.handoffHint}
           title={petCopy.handoffHint}
           onClick={() => setHandoffOpen(true)}
-          className="h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+          className="hidden h-[42px] gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:inline-flex sm:h-8"
         >
           <ArrowRightLeftIcon className="size-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">{petCopy.handoff}</span>
@@ -491,12 +491,31 @@ function RealtimeEchoAssistantHeader({
               data-testid="echo-header-more-menu"
               aria-label={t.common.more}
               title={t.common.more}
-              className="size-[42px] text-muted-foreground hover:text-foreground sm:size-8"
+              className="size-9 text-muted-foreground hover:text-foreground sm:size-8"
             >
               <MoreHorizontalIcon className="size-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={8} className="w-56">
+            <DropdownMenuItem
+              className="sm:hidden"
+              onClick={() => {
+                requestAutomationPanelTab("team-roster");
+                if (!showAutomationPanel) {
+                  toggleAutomationPanel();
+                }
+              }}
+            >
+              <UsersIcon className="mr-2 size-4" />
+              <span>{petCopy.roster}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="sm:hidden"
+              onClick={() => setHandoffOpen(true)}
+            >
+              <ArrowRightLeftIcon className="mr-2 size-4" />
+              <span>{petCopy.handoff}</span>
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={toggleAutomationPanel}>
               <Settings2Icon className="mr-2 size-4" />
               <span>{headerCopy.automationAndSubscriptions}</span>
@@ -534,10 +553,10 @@ function RealtimeEchoAssistantHeader({
               className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
               onClick={(e) => e.stopPropagation()}
             >
-              <span className="text-foreground">自动开启新会话</span>
+              <span className="text-foreground">{headerCopy.autoNewSession}</span>
               <Switch
                 checked={autoNewSessionEnabled}
-                aria-label="自动开启新会话"
+                aria-label={headerCopy.autoNewSession}
                 onCheckedChange={(checked) =>
                   setSettings("session", {
                     auto_new_session_hours: checked ? 6 : 0,
@@ -547,7 +566,9 @@ function RealtimeEchoAssistantHeader({
             </div>
           </DropdownMenuContent>
         </DropdownMenu>
-        {headerEchoShare}
+        {headerEchoShare ? (
+          <div className="hidden shrink-0 sm:flex">{headerEchoShare}</div>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center sm:order-3">{headerWorkbench}</div>
       <AssistantChannels hideTrigger />

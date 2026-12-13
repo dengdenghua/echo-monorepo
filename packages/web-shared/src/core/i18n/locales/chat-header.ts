@@ -10,6 +10,7 @@ export interface ChatHeaderCopy {
   /** Channels with a local name; Telegram, Slack and Discord keep theirs. */
   channelNames: Partial<Record<string, string>>;
   automationAndSubscriptions: string;
+  autoNewSession: string;
 }
 
 const zhCN: ChatHeaderCopy = {
@@ -22,6 +23,7 @@ const zhCN: ChatHeaderCopy = {
     wecom: "企业微信",
   },
   automationAndSubscriptions: "自动化与订阅",
+  autoNewSession: "自动开启新会话",
 };
 
 const enUS: ChatHeaderCopy = {
@@ -34,6 +36,7 @@ const enUS: ChatHeaderCopy = {
     wecom: "WeCom",
   },
   automationAndSubscriptions: "Automations and subscriptions",
+  autoNewSession: "Start new session automatically",
 };
 
 const jaJP: ChatHeaderCopy = {
@@ -46,6 +49,7 @@ const jaJP: ChatHeaderCopy = {
     wecom: "WeCom",
   },
   automationAndSubscriptions: "オートメーションと購読",
+  autoNewSession: "新しいセッションを自動で開始",
 };
 
 const koKR: ChatHeaderCopy = {
@@ -58,6 +62,7 @@ const koKR: ChatHeaderCopy = {
     wecom: "WeCom",
   },
   automationAndSubscriptions: "자동화와 구독",
+  autoNewSession: "새 세션 자동 시작",
 };
 
 export function chatHeaderCopy(locale: string): ChatHeaderCopy {

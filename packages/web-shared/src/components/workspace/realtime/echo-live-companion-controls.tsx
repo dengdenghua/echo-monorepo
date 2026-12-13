@@ -109,6 +109,16 @@ export function useEchoLiveCompanion({
   const [neuralSttError, setNeuralSttError] = useState<string | null>(null);
   const [preferredVoice, setPreferredVoice] = useState<string | null>(readSavedNeuralVoice);
 
+  useEffect(() => {
+    const syncVoice = () => setPreferredVoice(readSavedNeuralVoice());
+    window.addEventListener("echo:assistant-neural-voice-change", syncVoice);
+    window.addEventListener("storage", syncVoice);
+    return () => {
+      window.removeEventListener("echo:assistant-neural-voice-change", syncVoice);
+      window.removeEventListener("storage", syncVoice);
+    };
+  }, []);
+
   const duplexEnabledRef = useRef(false);
   const wasLoadingRef = useRef(isLoading);
   const lastSpokenTextRef = useRef(latestAssistantText.trim());

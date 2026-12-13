@@ -27,5 +27,9 @@ describe("ConversationSettingsPage", () => {
     expect(
       screen.getByRole("combobox", { name: "聊天字号" }),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("settings-voice-engine-card")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-voice-status-badge")).toHaveTextContent(
+      "浏览器原生语音",
+    );
   });
 });

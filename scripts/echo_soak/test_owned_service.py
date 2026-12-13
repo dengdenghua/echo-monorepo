@@ -12,11 +12,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
-import psutil
 import pytest
 
-from scripts.echo_soak import owned_service
-from scripts.echo_soak.owned_service import ServiceGroup
+psutil = pytest.importorskip("psutil")
+
+from scripts.echo_soak import owned_service  # noqa: E402
+from scripts.echo_soak.owned_service import ServiceGroup  # noqa: E402
 
 _HELPER = """
 import json, os, subprocess, sys, time

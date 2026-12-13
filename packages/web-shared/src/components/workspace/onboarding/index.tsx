@@ -36,7 +36,10 @@ import { useEngines } from "@/core/engines/api";
 import { emitOpenSettings } from "@/core/events/event-bus";
 import { useI18n } from "@/core/i18n/hooks";
 import { FIRST_TASK_COPY } from "@/core/i18n/locales/first-task";
-import { onboardingGoldenCopy } from "@/core/i18n/locales/onboarding-golden";
+import {
+  onboardingGoldenCopy,
+  OPEN_ONBOARDING_EVENT,
+} from "@/core/i18n/locales/onboarding-golden";
 import { useModels } from "@/core/models/hooks";
 import { hasAnsweringModel } from "@/core/models/readiness";
 import { useWorkspaceFocusView } from "@/core/settings/workspace-view-mode";
@@ -51,7 +54,7 @@ const STORAGE_KEY = "echo:onboarding_completed";
 const onboardingStorageKey = () => actorScopedStorageKey(STORAGE_KEY);
 const TOTAL_STEPS = 4;
 
-export const OPEN_ONBOARDING_EVENT = "echo:open-onboarding";
+export { OPEN_ONBOARDING_EVENT };
 
 function hasOnboardingQueryFlag(): boolean {
   if (typeof window === "undefined") return false;

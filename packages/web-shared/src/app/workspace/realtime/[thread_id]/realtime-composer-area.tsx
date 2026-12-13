@@ -1,4 +1,4 @@
-import { memo, useId, type ReactNode } from "react";
+import { lazy, memo, Suspense, useId, type ReactNode } from "react";
 import { XIcon } from "lucide-react";
 
 import { AutomationControlDock } from "@/components/workspace/automation-control-dock";
@@ -17,7 +17,11 @@ import type {
 import { RealtimeApprovalPrompt } from "@/components/workspace/realtime-approval-toasts";
 import { TaskFollowups } from "@/components/workspace/task-followups";
 import { TaskSideQuestion } from "@/components/workspace/task-side-question";
-import { TeamWelcomeCard } from "@/components/workspace/team-welcome-card";
+const LazyTeamWelcomeCard = lazy(() =>
+  import("@/components/workspace/team-welcome-card").then((m) => ({
+    default: m.TeamWelcomeCard,
+  })),
+);
 import { Welcome } from "@/components/workspace/welcome";
 import type { Agent } from "@/core/agents";
 import type { AutomationTarget } from "@/core/computer/api";
@@ -340,12 +344,21 @@ const RealtimeComposerPreamble = memo(function RealtimeComposerPreamble({
       {isNewThread && selectedCollaboratorCount > 0 && !welcomeTeamId ? <div className="mb-3 rounded-lg border p-3 text-sm"><p>{copy.teamReady(selectedCollaboratorNames)}</p><p className="mt-1 text-xs text-muted-foreground">{copy.teamReadyHint}</p></div> : null}
       {isNewThread ? (
         <div data-composer-welcome="true">
-          {welcomeTeamId ? <TeamWelcomeCard teamId={welcomeTeamId} onLoaded={handleWelcomeTeamLoaded} /> : <Welcome
-            className="workspace-start-heading"
-            showPersonalTasks={showPersonalTasks && selectedCollaboratorCount === 0}
-            agent={perspectiveDisplayAgent}
-            agentName={mainPerspectiveAgentId}
-          />}
+          {welcomeTeamId ? (
+            <Suspense fallback={null}>
+              <LazyTeamWelcomeCard
+                teamId={welcomeTeamId}
+                onLoaded={handleWelcomeTeamLoaded}
+              />
+            </Suspense>
+          ) : (
+            <Welcome
+              className="workspace-start-heading"
+              showPersonalTasks={showPersonalTasks && selectedCollaboratorCount === 0}
+              agent={perspectiveDisplayAgent}
+              agentName={mainPerspectiveAgentId}
+            />
+          )}
         </div>
       ) : null}
     </>
